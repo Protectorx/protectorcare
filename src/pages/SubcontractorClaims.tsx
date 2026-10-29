@@ -26,7 +26,8 @@ import { rpcMessage } from "@/lib/admin-design";
 import {
   amountChangeWarning, amountClearsOtherSignOff, aud as AUD, claimAction, claimAmount, claimItem, feePreview, initialGross, LEG_NAME,
   legChips, MODEL_HINT, MODEL_LABEL, modelOf, parseGross, reviewArgs, reviewErrorText, reviewMode, reviewToast,
-  shiftAuthToast, SIGN_LABEL, signingLeg, type ReviewClaim, type ReviewResult, type ShiftAuthResult, type ToastSpec,
+  shiftAuthToast, SIGN_LABEL, signingLeg, signOffsCleared, type ReviewClaim, type ReviewResult, type ShiftAuthResult,
+  type ToastSpec,
 } from "@/lib/subcontractor-claims";
 
 // Rows come from the get_subcontractor_review_claims RPC (the PostgREST embed it replaced 400'd —
@@ -225,6 +226,8 @@ export default function SubcontractorClaims() {
   const givenLeg = reviewing?.coordinator_done ? "coordinator" : reviewing?.prtcas_done ? "prtcas" : null;
   // Mirror: the support item the sign-offs agree on (the server checks it against the price guide at the visit date).
   const reviewingItem = reviewingModel === "mirror" ? reviewing?.approved_item?.trim() || null : undefined;
+  // Mirror: the visit's item changed after a sign-off, so both were cleared and this is a first sign-off again.
+  const reviewingCleared = reviewing ? signOffsCleared(reviewing) : false;
 
   return (
     <div className="space-y-4">
@@ -369,8 +372,14 @@ export default function SubcontractorClaims() {
               {reviewingItem === null && (
                 <p className="text-[11px] text-muted-foreground">The visit has no NDIS support item that is current in the price guide on its date. An NDIA-managed claim can't be billed without one.</p>
               )}
+              {reviewingCleared && (
+                <div className="flex gap-2 rounded-md border border-warning bg-warning/10 p-2 text-xs text-warning-emphasis">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>The visit's support item changed after the earlier sign-offs, so both were cleared. Two people must sign again{reviewingItem ? ` for item ${reviewingItem}` : ""}.</span>
+                </div>
+              )}
               {reviewingItem && givenLeg && signing && (
-                <p className="text-[11px] text-muted-foreground">If the visit's support item has changed since then, signing clears the other sign-off.</p>
+                <p className="text-[11px] text-muted-foreground">If the visit's support item changes before you sign, both sign-offs are cleared and nothing is recorded.</p>
               )}
 
               {signing && mode?.kind !== "space" && mode ? (
@@ -395,6 +404,8 @@ export default function SubcontractorClaims() {
                       <p className="text-[11px] text-muted-foreground mb-1">
                         Approved at the {givenLeg ? LEG_NAME[givenLeg] : "first"} sign-off: <span className="font-medium text-foreground">{AUD(mode.approved)}</span>
                       </p>
+                    ) : mode.earlier !== undefined ? (
+                      <p className="text-[11px] text-muted-foreground mb-1">Agreed at the earlier sign-offs, before the item changed: {AUD(mode.earlier)}. Check it before you sign.</p>
                     ) : reviewingAmount?.value !== null && reviewingAmount?.value !== undefined ? (
                       <p className="text-[11px] text-muted-foreground mb-1">Suggested from the staged claim: {AUD(reviewingAmount.value)}. Check it before you sign.</p>
                     ) : null}

@@ -7,8 +7,9 @@
 // Two delivery models (docs/business-rules.md, BR-1):
 //   - space:  the visit is a PRTCAS shift. The two sign-offs live on the shift and the amount is the shift's price.
 //   - mirror: the visit was delivered from the subcontractor's own workspace. The claim carries the two sign-offs
-//             and the approved amount; both sign-offs must agree on the same amount.
-import { refusalText } from "@/lib/billing-week";
+//             and the approved amount; both sign-offs must agree on the same amount and the same support item. When
+//             the visit's item changes after a sign-off, the server clears both and records nothing (item_changed).
+import { BILL_REFUSAL_REASONS, refusalText } from "@/lib/billing-week";
 import { rpcMessage } from "@/lib/admin-design";
 
 export type DeliveryModel = "space" | "mirror";
@@ -25,24 +26,30 @@ export type ReviewClaim = {
   est_amount: number | string | null;
   /** Space only: the shift's price x the claim's hours. */
   shift_amount: number | string | null;
-  /** Mirror only: the amount the first sign-off approved. */
+  /** Mirror only: the amount the first sign-off approved. With no sign-off counting (the visit's support item
+   *  changed, so both were cleared) it is the earlier amount, kept only as a suggestion. */
   approved_gross: number | string | null;
   coordinator_done: boolean | null;
   prtcas_done: boolean | null;
   signed_by_me: ClaimLeg | null;
   /** What review_subcontractor_claim would record for the caller now; null whenever blocked_reason is set. */
   next_leg_for_me: ClaimLeg | null;
-  /** Mirror only: the NDIS support item the sign-offs agreed (once a leg exists), else the item the first sign-off
-   *  would record. Only a price-guide item current at the visit date counts; null = no item. */
+  /** Mirror only: the NDIS support item the sign-offs agreed (once a leg counts), else the item the first sign-off
+   *  would record (also the new item after an item change). Only a price-guide item current at the visit date
+   *  counts; null = no item. */
   approved_item: string | null;
-  /** Why the caller can't sign now (the review's own refusal), or the code auditor_login_cannot_sign. */
+  /** Why the caller can't sign now (the review's own refusal), or the code auditor_login_cannot_sign. Mirror claims
+   *  can also carry the engagement refusals of the money gate (no plan, two plans, not claimable, no claim route,
+   *  an NDIA claim with no item); engagementProblemText puts those into plain words. */
   blocked_reason: string | null;
 };
 
 /** The jsonb review_subcontractor_claim() returns. */
 export type ReviewResult = {
-  /** billing_retried: a space shift already had both sign-offs, so billing ran again and no leg was recorded. */
-  status: "leg_recorded" | "authorized" | "rejected" | "billing_retried" | string;
+  /** billing_retried: a space shift already had both sign-offs, so billing ran again and no leg was recorded.
+   *  item_changed (mirror): the visit's support item changed since the earlier sign-off, so both sign-offs were
+   *  cleared, the new item was taken, and NO leg was recorded: the next sign-off is a first one again. */
+  status: "leg_recorded" | "authorized" | "rejected" | "billing_retried" | "item_changed" | string;
   model: DeliveryModel | null;
   leg: ClaimLeg | null;
   coordinator_done: boolean | null;
@@ -51,7 +58,7 @@ export type ReviewResult = {
   /** Mirror only: the support item now agreed (null = none). */
   approved_item?: string | null;
   amount_reset: boolean | null;
-  /** Mirror only: the visit's support item changed since the earlier sign-off, so that sign-off was cleared. */
+  /** Mirror only: true only with status item_changed (both sign-offs cleared, nothing recorded). */
   item_reset?: boolean | null;
   remittance_id: string | null;
   invoice_id: string | null;
@@ -114,6 +121,17 @@ const SIGNER: Record<ClaimLeg, string> = { coordinator: "a coordinator", prtcas:
 
 export type ClaimAmount = { value: number | null; note: string };
 
+const anyLeg = (c: Pick<ReviewClaim, "coordinator_done" | "prtcas_done">) => !!(c.coordinator_done || c.prtcas_done);
+
+/**
+ * Mirror: an amount was agreed, but no sign-off counts any more. The server clears both sign-offs (and keeps the
+ * amount as a suggestion) only when the visit's support item changed after a sign-off, so the next sign-off is a
+ * first one again: it states the amount, and two people must sign the new item.
+ */
+export function signOffsCleared(c: ReviewClaim): boolean {
+  return modelOf(c) === "mirror" && !anyLeg(c) && asAmount(c.approved_gross) !== null;
+}
+
 /** The amount a row shows: the shift's price (space), else the approved amount, else the suggestion (mirror). */
 export function claimAmount(c: ReviewClaim): ClaimAmount {
   const model = modelOf(c);
@@ -123,7 +141,9 @@ export function claimAmount(c: ReviewClaim): ClaimAmount {
   }
   if (model === "mirror") {
     const approved = asAmount(c.approved_gross);
-    if (approved !== null) return { value: approved, note: "Approved at the first sign-off" };
+    if (approved !== null) {
+      return { value: approved, note: anyLeg(c) ? "Approved at the first sign-off" : "Agreed before the item changed — sign again" };
+    }
     const est = asAmount(c.est_amount);
     if (est !== null) return { value: est, note: "Suggested — not approved yet" };
     return { value: null, note: "No amount suggested" };
@@ -136,7 +156,7 @@ export function claimItem(c: ReviewClaim): string | null {
   if (modelOf(c) !== "mirror") return null;
   const item = c.approved_item?.trim();
   if (!item) return "No NDIS support item";
-  return `${c.coordinator_done || c.prtcas_done ? "Agreed item" : "Item"} ${item}`;
+  return `${anyLeg(c) ? "Agreed item" : "Item"} ${item}`;
 }
 
 export type LegChip = { leg: ClaimLeg; label: string; done: boolean; mine: boolean };
@@ -160,6 +180,38 @@ const AUDITOR_TEXT = "Auditor logins can't sign off deliveries.";
 /** Ends a server text with a full stop (the leg refusals have none; the visit re-check's text already does). */
 const asSentence = (s: string) => (/[.!?]$/.test(s) ? s : `${s}.`);
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** 2026-10-16 → 16 Oct 2026 (any other text is returned as it is). */
+export function visitDateText(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  const month = m ? Number(m[2]) : 0;
+  return m && month >= 1 && month <= 12 ? `${Number(m[3])} ${MONTHS[month - 1]} ${m[1]}` : iso;
+}
+
+/** What blocks the claim in the participant's plan, with what to do about it (the server's texts carry codes). */
+const ENGAGEMENT_PROBLEMS: Array<[RegExp, (date: string, reason: string) => string]> = [
+  [/^No active plan of the participant covers (\S+) \(no_engagement_for_service_date\): the claim can't be billed\.?$/,
+    (d) => `No active plan of the participant covers the visit date (${d}), so this claim can't be billed. Add or correct the participant's plan for that date, or reject the claim.`],
+  [/^More than one active plan of the participant covers (\S+) \(ambiguous_engagement\): the claim can't be billed\.?$/,
+    (d) => `More than one active plan of the participant covers the visit date (${d}), so it isn't clear which plan to bill. Leave one active plan for that date, or reject the claim.`],
+  [/^The participant's engagement is not claimable on (\S+) \(([a-z0-9_]+)\): the claim can't be billed\.?$/,
+    (d, r) => `The participant's plan can't be claimed on ${d}: ${BILL_REFUSAL_REASONS[r] ?? r.replace(/_/g, " ")}. Fix the plan, or reject the claim.`],
+  [/^The participant's engagement has no claim route on (\S+): the claim can't be billed\.?$/,
+    (d) => `The participant's plan doesn't say how it is claimed on ${d}, so this claim can't be billed. Set how the plan is claimed, or reject the claim.`],
+  [/^An NDIA-managed claim needs an NDIS support item on the visit: the claim can't be billed\.?$/,
+    () => "The participant's plan is NDIA-managed, so the claim needs an NDIS support item, and the visit has none that is in the price guide on its date. Ask the subcontractor to set the visit's support item, or reject the claim."],
+];
+
+/** The money gate's engagement refusal (list blocked_reason or review error) in plain words; null for any other text. */
+export function engagementProblemText(msg: string | null | undefined): string | null {
+  const m = (msg ?? "").trim();
+  for (const [re, text] of ENGAGEMENT_PROBLEMS) {
+    const hit = re.exec(m);
+    if (hit) return text(visitDateText(hit[1] ?? ""), hit[2] ?? "");
+  }
+  return null;
+}
+
 /** What the row's button does: the server's next_leg_for_me, or why the caller can't sign (blocked_reason). */
 export function claimAction(c: ReviewClaim): ClaimAction {
   if (!modelOf(c)) {
@@ -169,7 +221,8 @@ export function claimAction(c: ReviewClaim): ClaimAction {
   if (blocked) {
     // An auditor login can't reject either (the review refuses both); every other refusal still allows a reject.
     if (blocked === AUDITOR_CANNOT_SIGN) return { kind: "blocked", reason: AUDITOR_TEXT, canReject: false };
-    return { kind: "blocked", reason: asSentence(blocked), canReject: true };
+    // The engagement refusals come before any sign-off, but rejecting comes first in the review: it is still allowed.
+    return { kind: "blocked", reason: engagementProblemText(blocked) ?? asSentence(blocked), canReject: true };
   }
   if (c.next_leg_for_me === "coordinator" || c.next_leg_for_me === "prtcas") {
     const leg = c.next_leg_for_me;
@@ -198,8 +251,9 @@ export function claimAction(c: ReviewClaim): ClaimAction {
 export type ReviewMode =
   /** Space: no amount to enter — it comes from the shift's price. */
   | { kind: "space" }
-  /** Mirror, no sign-off yet: the reviewer sets the amount (prefilled with the suggestion). */
-  | { kind: "mirror_first" }
+  /** Mirror, no sign-off counting: the reviewer sets the amount (prefilled with the suggestion). earlier: the
+   *  amount agreed before an item change cleared both sign-offs (signOffsCleared). */
+  | { kind: "mirror_first"; earlier?: number }
   /** Mirror, one sign-off given: the approved amount is shown; changing it clears that sign-off. */
   | { kind: "mirror_second"; approved: number };
 
@@ -208,7 +262,9 @@ export function reviewMode(c: ReviewClaim): ReviewMode | null {
   if (model === "space") return { kind: "space" };
   if (model === "mirror") {
     const approved = asAmount(c.approved_gross);
-    return approved !== null ? { kind: "mirror_second", approved } : { kind: "mirror_first" };
+    if (approved === null) return { kind: "mirror_first" };
+    // An amount with no sign-off counting is only a suggestion: this is a first sign-off, not a second.
+    return anyLeg(c) ? { kind: "mirror_second", approved } : { kind: "mirror_first", earlier: approved };
   }
   return null;
 }
@@ -310,21 +366,24 @@ function invoiceTail(n: string | null | undefined): string {
   return isDraftInvoiceNumber(n) ? ", added to the week's draft invoice" : `, invoice ${n.trim()}`;
 }
 
-/** Whose sign-off was cleared and why, after the amount or the support item changed (mirror). */
+/** The amount changed at a mirror second sign-off: whose sign-off was cleared, and who signs next. */
 function resetWarning(leg: ClaimLeg, res: ReviewResult): ToastSpec {
   const approved = asAmount(res.approved_gross);
-  const item = res.approved_item?.trim() || null;
-  const amount = !!res.amount_reset;
-  const itemChanged = !!res.item_reset;
   const at = approved !== null ? ` at ${aud(approved)}` : "";
-  const forItem = itemChanged ? (item ? ` for item ${item}` : " with no support item") : "";
-  const what = amount && itemChanged ? "The amount and the support item changed"
-    : amount ? "The amount changed" : "The visit's support item changed";
-  const signAt = amount && itemChanged ? "at the new amount and item" : amount ? "at the new amount" : "for the new item";
   // Either earlier leg may have been the one cleared (the server re-picks the caller's leg), so say "earlier".
   return {
     tone: "warning",
-    message: `${LEG_LABEL[leg]} sign-off recorded${at}${forItem}. ${what}, so the earlier sign-off was cleared — ${SIGNER[otherLeg(leg)]} must sign ${signAt}.`,
+    message: `${LEG_LABEL[leg]} sign-off recorded${at}. The amount changed, so the earlier sign-off was cleared — ${SIGNER[otherLeg(leg)]} must sign at the new amount.`,
+  };
+}
+
+/** item_changed: nothing was recorded; both people sign again for the new item. */
+function itemChangedWarning(res: ReviewResult): ToastSpec {
+  const item = res.approved_item?.trim() || null;
+  return {
+    tone: "warning",
+    message: `The visit's support item changed after the earlier sign-off (${item ? `it is now ${item}` : "it now has no NDIS support item"}), so both sign-offs were cleared. Your sign-off was not recorded.`,
+    description: "Both people must sign again for the new item. Check the item and the amount, then sign.",
   };
 }
 
@@ -334,21 +393,28 @@ export function reviewToast(res: ReviewResult | null | undefined): ToastSpec {
     return { tone: "warning", message: "The server didn't confirm the result — reload to check this claim." };
   }
   if (res.status === "rejected") return { tone: "success", message: "Claim rejected — this visit won't be billed." };
+  if (res.status === "item_changed") return itemChangedWarning(res);
+  // The headline follows billing.billed, not the legs: a shift can be billed while its claim still isn't authorised.
+  const billed = res.billing?.billed === true;
   if (res.status === "billing_retried") {
     // Both sign-offs were already on the shift: no leg was recorded, billing ran again and the claim isn't authorised.
     return {
       tone: "warning",
-      message: "Both sign-offs were already recorded. Billing was tried again, but the shift wasn't billed.",
+      message: billed
+        ? "Both sign-offs were already recorded. Billing was tried again: the shift is billed, but the claim wasn't authorised."
+        : "Both sign-offs were already recorded. Billing was tried again, but the shift wasn't billed.",
       description: sentence(billingReasonText(res.billing_reason ?? res.billing?.reason)),
     };
   }
   if (res.status === "leg_recorded") {
     const leg = res.leg === "coordinator" || res.leg === "prtcas" ? res.leg : null;
-    if ((res.amount_reset || res.item_reset) && leg) return resetWarning(leg, res);
+    if (res.amount_reset && leg) return resetWarning(leg, res);
     if (res.coordinator_done && res.prtcas_done) {
       return {
         tone: "warning",
-        message: "Both sign-offs are recorded, but the shift wasn't billed.",
+        message: billed
+          ? "Both sign-offs are recorded and the shift was billed, but the claim wasn't authorised."
+          : "Both sign-offs are recorded, but the shift wasn't billed.",
         description: sentence(billingReasonText(res.billing_reason ?? res.billing?.reason)),
       };
     }
@@ -381,11 +447,11 @@ export function reviewToast(res: ReviewResult | null | undefined): ToastSpec {
     const invoice = res.invoice_number ?? res.billing?.invoice_number ?? null;
     // The amount actually billed: the agreed amount (mirror), or the line's total from billing (space) — which can
     // differ from the roster estimate when attendance differs.
-    const billed = res.model === "mirror" ? asAmount(res.approved_gross)
+    const total = res.model === "mirror" ? asAmount(res.approved_gross)
       : res.model === "space" ? asAmount(res.billing?.total) : null;
     return {
       tone: "success",
-      message: `Authorised${billed !== null ? ` at ${aud(billed)}` : ""} — remittance created${invoiceTail(invoice)}.`,
+      message: `Authorised${total !== null ? ` at ${aud(total)}` : ""} — remittance created${invoiceTail(invoice)}.`,
     };
   }
   return { tone: "warning", message: `The server returned "${res.status}" — reload to check this claim.` };
@@ -397,12 +463,13 @@ const CLAIM_ERRORS: Record<string, string> = {
   claim_not_found: "This claim no longer exists — the list has been refreshed.",
   billed_through_prtcas_claim: "This visit is billed through its subcontractor claim — sign it in the claims list.",
   unauthenticated: "Your session has ended — sign in again.",
+  "a positive gross claim amount is required": "Enter an amount above $0.00 — this sign-off states the amount.",
 };
 
 /** The server's error message, in words where we know a code. */
 export function reviewErrorText(msg: string | null | undefined): string {
   const m = (msg ?? "").trim();
-  return CLAIM_ERRORS[m] ?? rpcMessage(m);
+  return CLAIM_ERRORS[m] ?? engagementProblemText(m) ?? rpcMessage(m);
 }
 
 /** The jsonb authorize_shift() returns. */

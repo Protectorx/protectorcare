@@ -8,8 +8,9 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   amountChangeWarning, amountClearsOtherSignOff, asAmount, billingReasonText, claimAction, claimAmount, claimItem,
-  feePreview, initialGross, isDraftInvoiceNumber, legChips, modelOf, parseGross, reviewArgs, reviewErrorText, reviewMode,
-  reviewToast, round2, shiftAuthToast, signingLeg, type ReviewClaim, type ReviewResult,
+  engagementProblemText, feePreview, initialGross, isDraftInvoiceNumber, legChips, modelOf, parseGross, reviewArgs,
+  reviewErrorText, reviewMode, reviewToast, round2, shiftAuthToast, signingLeg, signOffsCleared, visitDateText,
+  type ReviewClaim, type ReviewResult,
 } from "@/lib/subcontractor-claims";
 import { rpcMessage } from "@/lib/admin-design";
 
@@ -64,7 +65,28 @@ const SIGNED_COORD = "You signed the coordinator leg: another person must sign t
 const VISIT_PROBLEM = "The visit is now cancelled, not completed: this claim can't be authorised. Reject it, or correct the visit first.";
 const WAITING_BILLING = "Both sign-offs are in: the visit is waiting to be billed";
 const ITEM = "01_011_0107_1_1";
+const ITEM_B = "01_013_0107_1_1";
 const DRAFT = "DRAFT-1010c6af-80c4-4098-896c-0b09a26181d0";
+
+// Round 2, copied from the real server (rolled-back probe on the local DB with the migration applied,
+// scratchpad rsc/fix2-ui/probe/ui_contract_probe.out). The money gate's engagement refusals: the claims list's
+// blocked_reason and the review's error (23514) carry the same text.
+const NO_PLAN = "No active plan of the participant covers 2026-10-16 (no_engagement_for_service_date): the claim can't be billed.";
+const TWO_PLANS = "More than one active plan of the participant covers 2026-10-12 (ambiguous_engagement): the claim can't be billed.";
+const NOT_CLAIMABLE = "The participant's engagement is not claimable on 2026-10-15 (classification_pending): the claim can't be billed.";
+const NO_ROUTE = "The participant's engagement has no claim route on 2026-10-16: the claim can't be billed.";
+const NDIA_NO_ITEM = "An NDIA-managed claim needs an NDIS support item on the visit: the claim can't be billed.";
+// mc10: the coordinator signed at $200 on item A, then the subcontractor changed its visit to item B. The list row
+// (identical before and after the reset call), and the review's answer to the next sign-off.
+const LIST_AFTER_ITEM_CHANGE: Partial<ReviewClaim> = {
+  delivery_model: "mirror", est_amount: 200.0, shift_amount: null, approved_gross: 200.0, approved_item: ITEM_B,
+  coordinator_done: false, prtcas_done: false, signed_by_me: null, next_leg_for_me: "prtcas", blocked_reason: null,
+};
+const ITEM_CHANGED: ReviewResult = {
+  leg: null, model: "mirror", status: "item_changed", billing: null, invoice_id: null, item_reset: true, prtcas_done: false,
+  amount_reset: false, approved_item: ITEM_B, invoice_number: null, remittance_id: null, approved_gross: 200.0,
+  billing_reason: null, coordinator_done: false,
+};
 
 describe("amount shown per model", () => {
   it("space: the shift's price, read-only", () => {
@@ -74,7 +96,8 @@ describe("amount shown per model", () => {
     expect(claimAmount(claim({ delivery_model: "space", shift_amount: null })).note).toMatch(/no price/);
   });
   it("mirror: the approved amount once set, else the suggestion", () => {
-    expect(claimAmount(claim({ approved_gross: 180, est_amount: 200 }))).toEqual({ value: 180, note: "Approved at the first sign-off" });
+    // (the server sends approved_gross with no sign-off counting only after an item change: see signOffsCleared)
+    expect(claimAmount(claim({ approved_gross: 180, est_amount: 200, coordinator_done: true }))).toEqual({ value: 180, note: "Approved at the first sign-off" });
     expect(claimAmount(claim({ approved_gross: null, est_amount: 200 }))).toEqual({ value: 200, note: "Suggested — not approved yet" });
     expect(claimAmount(claim({ approved_gross: null, est_amount: null })).value).toBeNull();
   });
@@ -130,6 +153,45 @@ describe("the action follows next_leg_for_me", () => {
     expect(claimAction(claim({ delivery_model: "space", next_leg_for_me: null, coordinator_done: true, prtcas_done: true, blocked_reason: WAITING_BILLING })))
       .toEqual({ kind: "blocked", canReject: true, reason: "Both sign-offs are in: the visit is waiting to be billed." });
   });
+  it("the money gate's engagement refusals are put into plain words, and reject stays open (AZ1-F3)", () => {
+    const blocked = (b: string) => claimAction(claim({ next_leg_for_me: null, blocked_reason: b }));
+    expect(blocked(NO_PLAN)).toEqual({ kind: "blocked", canReject: true,
+      reason: "No active plan of the participant covers the visit date (16 Oct 2026), so this claim can't be billed. Add or correct the participant's plan for that date, or reject the claim." });
+    expect(blocked(TWO_PLANS)).toEqual({ kind: "blocked", canReject: true,
+      reason: "More than one active plan of the participant covers the visit date (12 Oct 2026), so it isn't clear which plan to bill. Leave one active plan for that date, or reject the claim." });
+    expect(blocked(NOT_CLAIMABLE)).toEqual({ kind: "blocked", canReject: true,
+      reason: "The participant's plan can't be claimed on 15 Oct 2026: the care plan's NDIS plan management type isn't set. Fix the plan, or reject the claim." });
+    expect(blocked(NO_ROUTE)).toEqual({ kind: "blocked", canReject: true,
+      reason: "The participant's plan doesn't say how it is claimed on 16 Oct 2026, so this claim can't be billed. Set how the plan is claimed, or reject the claim." });
+    expect(blocked(NDIA_NO_ITEM)).toEqual({ kind: "blocked", canReject: true,
+      reason: "The participant's plan is NDIA-managed, so the claim needs an NDIS support item, and the visit has none that is in the price guide on its date. Ask the subcontractor to set the visit's support item, or reject the claim." });
+    // no code or ISO date is ever shown
+    for (const b of [NO_PLAN, TWO_PLANS, NOT_CLAIMABLE, NO_ROUTE, NDIA_NO_ITEM]) {
+      const a = blocked(b);
+      expect(a.kind === "blocked" && a.reason).not.toMatch(/_|\d{4}-\d{2}-\d{2}/);
+    }
+  });
+  it("engagement texts: every classification reason has words; anything else is not an engagement refusal", () => {
+    expect(engagementProblemText("The participant's engagement is not claimable on 2026-10-15 (classification_superseded): the claim can't be billed."))
+      .toBe("The participant's plan can't be claimed on 15 Oct 2026: the plan classification for that date was replaced. Fix the plan, or reject the claim.");
+    expect(engagementProblemText("The participant's engagement is not claimable on 2026-10-15 (no_classification): the claim can't be billed."))
+      .toMatch(/: the care plan has no billing classification\. /);
+    expect(engagementProblemText("The participant's engagement is not claimable on 2026-10-15 (config_missing): the claim can't be billed."))
+      .toMatch(/: the plan's billing route is not configured\. /);
+    // a reason with no words yet is still shown without underscores
+    expect(engagementProblemText("The participant's engagement is not claimable on 2026-10-15 (classification_frozen): the claim can't be billed."))
+      .toBe("The participant's plan can't be claimed on 15 Oct 2026: classification frozen. Fix the plan, or reject the claim.");
+    expect(engagementProblemText(` ${NO_PLAN} `)).toMatch(/^No active plan of the participant covers the visit date \(16 Oct 2026\)/);
+    expect(engagementProblemText(VISIT_PROBLEM)).toBeNull();
+    expect(engagementProblemText(SIGNED_COORD)).toBeNull();
+    expect(engagementProblemText(null)).toBeNull();
+    // the visit-problem and leg texts are still shown as the server sends them
+    expect(claimAction(claim({ next_leg_for_me: null, blocked_reason: VISIT_PROBLEM }))).toMatchObject({ reason: VISIT_PROBLEM });
+    expect(visitDateText("2026-10-16")).toBe("16 Oct 2026");
+    expect(visitDateText("2026-01-05")).toBe("5 Jan 2026");
+    expect(visitDateText("2026-13-05")).toBe("2026-13-05");
+    expect(visitDateText("soon")).toBe("soon");
+  });
   it("an auditor login gets plain words and neither sign nor reject", () => {
     expect(claimAction(claim({ next_leg_for_me: null, blocked_reason: "auditor_login_cannot_sign" })))
       .toEqual({ kind: "blocked", canReject: false, reason: "Auditor logins can't sign off deliveries." });
@@ -162,6 +224,24 @@ describe("review dialog", () => {
     expect(initialGross(claim({ est_amount: null }))).toBe("");
     expect(reviewMode(claim({ approved_gross: 180, coordinator_done: true }))).toEqual({ kind: "mirror_second", approved: 180 });
     expect(initialGross(claim({ approved_gross: 180, est_amount: 200 }))).toBe("180.00");
+  });
+  it("after the item changed (an agreed amount, no sign-off counting) it is a first sign-off again (AZ1-F2)", () => {
+    const c = claim(LIST_AFTER_ITEM_CHANGE);
+    expect(signOffsCleared(c)).toBe(true);
+    expect(reviewMode(c)).toEqual({ kind: "mirror_first", earlier: 200 });
+    // the earlier amount is only a suggestion: prefilled, and changing it clears nobody's sign-off
+    expect(initialGross(c)).toBe("200.00");
+    expect(amountClearsOtherSignOff(c, "250")).toBe(false);
+    expect(signingLeg(c, "250", true)).toBe("prtcas");
+    expect(claimAmount(c)).toEqual({ value: 200, note: "Agreed before the item changed — sign again" });
+    expect(claimItem(c)).toBe(`Item ${ITEM_B}`);
+    expect(legChips(c).map((l) => l.label)).toEqual(["Coordinator pending", "PRTCAS pending"]);
+    // not cleared: a leg counts, no amount yet, or a space claim
+    expect(signOffsCleared(claim({ ...LIST_AFTER_ITEM_CHANGE, prtcas_done: true }))).toBe(false);
+    expect(signOffsCleared(claim({ ...LIST_AFTER_ITEM_CHANGE, coordinator_done: true }))).toBe(false);
+    expect(signOffsCleared(claim({ ...LIST_AFTER_ITEM_CHANGE, approved_gross: null }))).toBe(false);
+    expect(signOffsCleared(claim({ ...LIST_AFTER_ITEM_CHANGE, delivery_model: "space", shift_amount: 200 }))).toBe(false);
+    expect(reviewMode(claim({ approved_gross: null }))).toEqual({ kind: "mirror_first" });
   });
   it("warns only when the second leg's amount differs from the approved one", () => {
     const second = claim({ approved_gross: 180, coordinator_done: true, next_leg_for_me: "prtcas" });
@@ -240,15 +320,23 @@ describe("review toasts", () => {
     expect(t.tone).toBe("warning");
     expect(t.message).toBe("PRTCAS sign-off recorded at $250.00. The amount changed, so the earlier sign-off was cleared — a coordinator must sign at the new amount.");
   });
-  it("an item reset is a warning like the amount reset, naming the new item", () => {
-    expect(reviewToast(result({ item_reset: true, approved_item: ITEM, approved_gross: 200 }))).toEqual({
+  it("item_changed: a warning that nothing was recorded and both people must sign again for the new item", () => {
+    expect(reviewToast(ITEM_CHANGED)).toEqual({
       tone: "warning",
-      message: `Coordinator sign-off recorded at $200.00 for item ${ITEM}. The visit's support item changed, so the earlier sign-off was cleared — PRTCAS must sign for the new item.`,
+      message: `The visit's support item changed after the earlier sign-off (it is now ${ITEM_B}), so both sign-offs were cleared. Your sign-off was not recorded.`,
+      description: "Both people must sign again for the new item. Check the item and the amount, then sign.",
     });
-    expect(reviewToast(result({ leg: "prtcas", coordinator_done: false, prtcas_done: true, item_reset: true, approved_item: null })).message)
-      .toBe("PRTCAS sign-off recorded at $200.00 with no support item. The visit's support item changed, so the earlier sign-off was cleared — a coordinator must sign for the new item.");
-    expect(reviewToast(result({ amount_reset: true, item_reset: true, approved_item: ITEM, approved_gross: 250 })).message)
-      .toBe(`Coordinator sign-off recorded at $250.00 for item ${ITEM}. The amount and the support item changed, so the earlier sign-off was cleared — PRTCAS must sign at the new amount and item.`);
+    // a visit that now has no support item (allowed off the NDIA route)
+    expect(reviewToast({ ...ITEM_CHANGED, approved_item: null }).message)
+      .toBe("The visit's support item changed after the earlier sign-off (it now has no NDIS support item), so both sign-offs were cleared. Your sign-off was not recorded.");
+    // never a success, whatever else the body says
+    expect(reviewToast({ ...ITEM_CHANGED, coordinator_done: true, leg: "coordinator" }).tone).toBe("warning");
+  });
+  it("item_reset rides only on item_changed: a recorded leg is reported as recorded", () => {
+    // The server no longer records a leg when the item changed; amount_reset still does (and stays a warning).
+    expect(reviewToast(result({ item_reset: true, approved_item: ITEM_B }))).toEqual({ tone: "success", message: "Coordinator sign-off recorded — PRTCAS must sign next." });
+    expect(reviewToast(result({ amount_reset: true, approved_gross: 250 })).message)
+      .toBe("Coordinator sign-off recorded at $250.00. The amount changed, so the earlier sign-off was cleared — PRTCAS must sign at the new amount.");
   });
   it("billing retried (both sign-offs were already in) is a warning with the reason, never a success", () => {
     expect(reviewToast(result({ status: "billing_retried", model: "space", leg: null, coordinator_done: true, prtcas_done: true,
@@ -258,6 +346,17 @@ describe("review toasts", () => {
       description: "Billing failed and a billing alert was raised for the shift.",
     });
     expect(reviewToast(result({ status: "billing_retried", model: "space", leg: null, billing_reason: "no_unit_price" })).description).toBe("No price.");
+  });
+  it("the headline follows billing.billed: a billed shift whose claim wasn't authorised is not called unbilled", () => {
+    expect(reviewToast(result({ model: "space", leg: "prtcas", coordinator_done: true, prtcas_done: true,
+      billing: { billed: true, existing: true, invoice_number: "NDIS-0007" }, billing_reason: "remittance_not_created" }))).toEqual({
+      tone: "warning",
+      message: "Both sign-offs are recorded and the shift was billed, but the claim wasn't authorised.",
+      description: "Billing didn't create the subcontractor's remittance.",
+    });
+    expect(reviewToast(result({ status: "billing_retried", model: "space", leg: null, coordinator_done: true, prtcas_done: true,
+      billing: { billed: true, existing: true }, billing_reason: "remittance_not_created" })).message)
+      .toBe("Both sign-offs were already recorded. Billing was tried again: the shift is billed, but the claim wasn't authorised.");
   });
   it("billing failed at the second sign-off is a warning (billing_reason 'billing_failed')", () => {
     expect(reviewToast(result({ model: "space", leg: "prtcas", coordinator_done: true, prtcas_done: true,
@@ -327,6 +426,12 @@ describe("billing reasons and errors", () => {
     expect(reviewErrorText("not_authorised")).toBe("You don't have permission to do that.");
     expect(reviewErrorText("already_reviewed")).toMatch(/already been decided/);
     expect(reviewErrorText("")).toBe("Something went wrong.");
+  });
+  it("puts the review's engagement refusals and the missing-amount refusal into plain words", () => {
+    expect(reviewErrorText(NO_PLAN)).toBe(engagementProblemText(NO_PLAN));
+    expect(reviewErrorText(NDIA_NO_ITEM)).toMatch(/^The participant's plan is NDIA-managed/);
+    expect(reviewErrorText(TWO_PLANS)).not.toContain("ambiguous_engagement");
+    expect(reviewErrorText("a positive gross claim amount is required")).toBe("Enter an amount above $0.00 — this sign-off states the amount.");
   });
   it("puts the auditor refusal and prtcas_only into plain words", () => {
     expect(reviewErrorText("auditor_login_cannot_sign")).toBe("Auditor logins can't sign off deliveries.");
@@ -437,21 +542,79 @@ describe("SubcontractorClaims page", () => {
     expect(call[1]).toMatchObject({ _decision: "reject", _gross: null });
   });
 
-  it("mirror dialog shows the agreed support item; an item reset is a warning toast", async () => {
+  it("mirror dialog shows the agreed support item; item_changed is a warning that nothing was recorded", async () => {
     operator = true;
-    rpc.get_subcontractor_review_claims = { data: [claim({ approved_gross: 180, approved_item: ITEM, coordinator_done: true, next_leg_for_me: "prtcas" })], error: null };
-    rpc.review_subcontractor_claim = { data: result({ leg: "prtcas", coordinator_done: false, prtcas_done: true, approved_gross: 180,
-      item_reset: true, approved_item: "04_104_0125_6_1" }), error: null };
+    rpc.get_subcontractor_review_claims = { data: [claim({ approved_gross: 200, approved_item: ITEM, coordinator_done: true, next_leg_for_me: "prtcas" })], error: null };
+    rpc.review_subcontractor_claim = { data: ITEM_CHANGED, error: null };
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Sign as PRTCAS" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(`${ITEM} (agreed at the coordinator sign-off)`)).toBeInTheDocument();
-    expect(within(dialog).getByText(/support item has changed since then, signing clears the other sign-off/)).toBeInTheDocument();
+    expect(within(dialog).getByText("If the visit's support item changes before you sign, both sign-offs are cleared and nothing is recorded.")).toBeInTheDocument();
+    const listCalls = dbRpcMock.mock.calls.filter(([fn]) => fn === "get_subcontractor_review_claims").length;
     fireEvent.click(within(dialog).getByRole("button", { name: "Sign as PRTCAS" }));
-    await waitFor(() => expect(toastMock.warning).toHaveBeenCalled());
-    expect(toastMock.warning.mock.calls[0][0]).toBe(
-      "PRTCAS sign-off recorded at $180.00 for item 04_104_0125_6_1. The visit's support item changed, so the earlier sign-off was cleared — a coordinator must sign for the new item.");
+    await waitFor(() => expect(toastMock.warning).toHaveBeenCalledWith(
+      `The visit's support item changed after the earlier sign-off (it is now ${ITEM_B}), so both sign-offs were cleared. Your sign-off was not recorded.`,
+      { description: "Both people must sign again for the new item. Check the item and the amount, then sign." }));
     expect(toastMock.success).not.toHaveBeenCalled();
+    // the list is read again, so the next sign-off is offered on the new item
+    await waitFor(() => expect(dbRpcMock.mock.calls.filter(([fn]) => fn === "get_subcontractor_review_claims").length).toBeGreaterThan(listCalls));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("after the item changed, the row and the dialog treat the claim as a first sign-off on the new item", async () => {
+    operator = true;
+    rpc.get_subcontractor_review_claims = { data: [claim({ participant_name: "Mo", ...LIST_AFTER_ITEM_CHANGE })], error: null };
+    rpc.review_subcontractor_claim = { data: result({ leg: "prtcas", coordinator_done: false, prtcas_done: true, approved_gross: 250, approved_item: ITEM_B }), error: null };
+    renderPage();
+    const row = (await screen.findByText(/Mo ·/)).closest("tr")!;
+    expect(within(row).getByText("Agreed before the item changed — sign again")).toBeInTheDocument();
+    expect(within(row).getByText(`Item ${ITEM_B}`)).toBeInTheDocument();
+    expect(within(row).getByText("Coordinator pending")).toBeInTheDocument();
+    expect(within(row).getByText("PRTCAS pending")).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button", { name: "Sign as PRTCAS" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(`The visit's support item changed after the earlier sign-offs, so both were cleared. Two people must sign again for item ${ITEM_B}.`)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Agreed at the earlier sign-offs, before the item changed: \$200\.00\. Check it before you sign\./)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Approved at the/)).not.toBeInTheDocument();
+    const input = within(dialog).getByLabelText(/NDIS claimable amount/) as HTMLInputElement;
+    expect(input.value).toBe("200.00");
+    fireEvent.change(input, { target: { value: "250" } });
+    // a first sign-off states the amount: nobody else's sign-off is cleared by changing it
+    expect(within(dialog).queryByText(/Changing the amount clears the other sign-off/)).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Sign as PRTCAS" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("PRTCAS sign-off recorded — a coordinator must sign next.", undefined));
+    const call = dbRpcMock.mock.calls.find(([fn]) => fn === "review_subcontractor_claim")!;
+    expect(call[1]).toMatchObject({ _decision: "authorize", _gross: 250, _fee_pct: 18 });
+  });
+
+  it("an engagement-blocked mirror claim says why in plain words, offers no sign-off, and can be rejected", async () => {
+    rpc.get_subcontractor_review_claims = { data: [claim({ participant_name: "Pip", next_leg_for_me: null, blocked_reason: NO_PLAN })], error: null };
+    rpc.review_subcontractor_claim = { data: result({ status: "rejected", leg: null, coordinator_done: false }), error: null };
+    renderPage();
+    const row = (await screen.findByText(/Pip ·/)).closest("tr")!;
+    const words = "No active plan of the participant covers the visit date (16 Oct 2026), so this claim can't be billed. Add or correct the participant's plan for that date, or reject the claim.";
+    expect(within(row).getByText(words)).toBeInTheDocument();
+    expect(within(row).queryByText(/no_engagement_for_service_date/)).not.toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: /Sign as/ })).not.toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button", { name: "Reject…" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(words)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Reject" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Claim rejected — this visit won't be billed.", undefined));
+    expect(dbRpcMock.mock.calls.find(([fn]) => fn === "review_subcontractor_claim")![1]).toMatchObject({ _decision: "reject", _gross: null });
+  });
+
+  it("an engagement refusal from the review is a toast.error in plain words, never a success", async () => {
+    rpc.get_subcontractor_review_claims = { data: [claim({ est_amount: 200, next_leg_for_me: "coordinator" })], error: null };
+    rpc.review_subcontractor_claim = { data: null, error: { message: NOT_CLAIMABLE } };
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Sign as coordinator" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Sign as coordinator" }));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith(
+      "The participant's plan can't be claimed on 15 Oct 2026: the care plan's NDIS plan management type isn't set. Fix the plan, or reject the claim."));
+    expect(toastMock.success).not.toHaveBeenCalled();
+    expect(toastMock.warning).not.toHaveBeenCalled();
   });
 
   it("mirror first leg with no current price-guide item says so in the dialog", async () => {
