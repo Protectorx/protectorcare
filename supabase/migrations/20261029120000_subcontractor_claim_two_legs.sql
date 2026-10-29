@@ -30,10 +30,31 @@
 --   * Mirror: the support item is validated against the PAPL and snapshotted at the first sign-off; a different item at
 --     a later sign-off clears the other leg, as a different amount does. A visit already billed in the subcontractor's
 --     own workspace is never staged or authorised again.
---   * A login that is or ever was an auditor signs nothing (the minimum close of the second-identity route; the durable
---     fix is separate). The list tells each caller what they can do and why not.
+--   * An auditor login (the auditor role or an auditor assignment) signs nothing (the minimum close of the
+--     second-identity route; the durable fix is task #5). The list tells each caller what they can do and why not.
 --   * A billing failure is reported as {billed:false, reason:'billing_failed'}; an authorised space claim records both
 --     signers; after a post-billing correction the claim points at the live remittance, which accounting pushes.
+--
+-- Review round 2 (findings R1-1..R1-5, AZ1-F1..F3, R1-C1..C7):
+--   * Space: an attendance change clears the legs of a staged visit whose claim is a draft too, not only once it is
+--     submitted (R1-1); a tenant price-guide change of the visit's item clears them as well (R1-2); and when a billed
+--     visit leaves its invoice (line removed, invoice deleted) its legs are cleared and an authorised claim goes back
+--     to pending_review, so billing it again needs two fresh sign-offs (R1-3). A remittance failure on a staged
+--     visit rolls the whole billing back instead of leaving it billed with nothing to pay (R1-C3).
+--   * Mirror: when the visit's support item changed since the first sign-off, the next call clears both sign-offs and
+--     takes a new snapshot but records no leg (status 'item_changed'), so every leg is given by someone shown the item
+--     it binds (AZ1-F2). The engagement gates that do not depend on the caller (one active plan covering the date, a
+--     claimable classification, a claim route, an item on the NDIA route) refuse every sign-off, and the claims list
+--     shows the same reason (AZ1-F3).
+--   * _is_auditor_login reads only the auditor role and auditor_assignments rows: audit_logs rows can be inserted by
+--     any login with a tenant, so they can't decide who may sign (AZ1-F1).
+--   * Accounting: a rebill created after the subcontractor's invoice was pushed posts as adjusted (R1-5).
+--
+-- Known limitation, not fixed here (R1-4): a sign-off carries nothing the signer saw. The review records the leg for
+-- the amount (space) or item (mirror) current when it runs, so a change made between loading the claims list and
+-- clicking binds the leg to a value the signer was not shown. Changes made after a leg exists clear it (attendance,
+-- price, time, price guide, amount, item); only the window before the first leg is open. Closing it needs the review
+-- to take the value the dialog showed and refuse a mismatch (a signature change).
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- 1. The mirror model's two legs live on the claim (a space claim copies its shift's legs when billing authorises
@@ -110,11 +131,12 @@ comment on function public._subcontractor_claim_leg_refusal(uuid, uuid, uuid) is
 revoke all on function public._subcontractor_claim_leg_refusal(uuid, uuid, uuid) from public, anon, authenticated;
 
 -- AUTHZ-1 (the minimum close of the second-identity route; the durable fix, permanent auditor accounts and audited
--- role grants, is separate): a login that is or ever was an auditor signs no leg. Its controller can re-role it
--- (user_roles) and delete its assignment rows, so the immutable auditor_session_started audit row counts too.
-create index if not exists audit_logs_auditor_session_user_idx
-  on public.audit_logs (user_id) where action = 'auditor_session_started';
-
+-- role grants, is separate): a login that is an auditor, or has any auditor assignment, signs no leg.
+-- AZ1-F1: it reads ONLY the auditor role and auditor_assignments rows. It deliberately does not read audit_logs
+-- ('auditor_session_started'): any login with a tenant can insert an audit_logs row naming any user, so that arm let
+-- anyone block any signer for good. The controller of an auditor login can still re-role it and delete its
+-- assignment rows (the deleted-assignment variant); task #5's durable auditor marker (auditor_accounts) closes that
+-- and redefines this function to consult it too, after this migration is merged.
 create or replace function public._is_auditor_login(_uid uuid)
 returns boolean
 language sql
@@ -124,12 +146,11 @@ set search_path to 'public', 'pg_catalog'
 as $$
   select _uid is not null and (
     exists (select 1 from public.user_roles ur where ur.user_id = _uid and ur.role = 'auditor'::app_role)
-    or exists (select 1 from public.auditor_assignments aa where aa.auditor_user_id = _uid)
-    or exists (select 1 from public.audit_logs l where l.user_id = _uid and l.action = 'auditor_session_started'));
+    or exists (select 1 from public.auditor_assignments aa where aa.auditor_user_id = _uid));
 $$;
 
 comment on function public._is_auditor_login(uuid) is
-  'True for a login that holds the auditor role, has any auditor_assignments row, or has ever started an auditor session (audit_logs auditor_session_started, which cannot be deleted). Such a login never signs a delivery leg (authorize_shift, review_subcontractor_claim). Indexed lookups only (user_roles_user_id_role_key, auditor_assignments_auditor_user_id_tenant_id_status_key, audit_logs_auditor_session_user_idx). Server-side only.';
+  'True for a login that holds the auditor role or has any auditor_assignments row. Such a login never signs a delivery leg (authorize_shift, review_subcontractor_claim). audit_logs is not consulted (any login with a tenant can insert rows there). Task #5 extends it with its durable auditor marker. Indexed lookups only (user_roles_user_id_role_key, auditor_assignments_auditor_user_id_tenant_id_status_key). Server-side only.';
 
 revoke all on function public._is_auditor_login(uuid) from public, anon, authenticated;
 
@@ -279,6 +300,85 @@ comment on function public._later_leg_signer(uuid, timestamptz, uuid, timestampt
 
 revoke all on function public._later_leg_signer(uuid, timestamptz, uuid, timestamptz, uuid) from public, anon, authenticated;
 
+-- AZ1-F3: the mirror money step's gates that don't depend on who signs, as at the visit date (as bill_completed_shift
+-- does for a space visit): exactly one active plan of the participant's programme covers the date, its classification
+-- is claimable, it has a claim route, and the NDIA route has an item. review_subcontractor_claim refuses every
+-- sign-off while one fails (a claim that can never be billed is not signed), with this message, and the claims list
+-- shows the same message as blocked_reason. Returns {problem (null when billable), segment, participant_name,
+-- care_plan_id, config} - the plan and config only when billable.
+create or replace function public._subcontractor_claim_engagement(_participant_id uuid, _shift_date date, _item text)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path to 'public', 'pg_catalog'
+as $function$
+declare v_seg text; v_name text; v_n int; v_plan uuid; v_cfg jsonb; v_problem text;
+begin
+  select case when coalesce(cl.segment, 'ndis') in ('aged_care', 'agedcare', 'hcp', 'sah') then 'aged_care'
+              else coalesce(cl.segment, 'ndis') end, cl.name
+    into v_seg, v_name
+    from public.clients cl where cl.id = _participant_id;
+  select count(*), (array_agg(cp.id))[1] into v_n, v_plan
+    from public.care_plans cp
+   where cp.client_id = _participant_id
+     and case when coalesce(cp.segment, cp.plan_type) in ('aged_care', 'agedcare', 'hcp', 'sah')
+              then 'aged_care' else coalesce(cp.segment, cp.plan_type) end = v_seg
+     and _shift_date between cp.plan_start_date and cp.plan_end_date
+     and coalesce(cp.status, 'active') = 'active' and coalesce(cp.review_status, 'active') = 'active';
+  if v_n = 0 then
+    v_problem := format('No active plan of the participant covers %s (no_engagement_for_service_date): the claim can''t be billed.', _shift_date);
+  elsif v_n > 1 then
+    v_problem := format('More than one active plan of the participant covers %s (ambiguous_engagement): the claim can''t be billed.', _shift_date);
+  else
+    v_cfg := public.resolve_engagement_config(v_plan, _shift_date);
+    if not coalesce((v_cfg->>'claimable')::boolean, false) then
+      v_problem := format('The participant''s engagement is not claimable on %s (%s): the claim can''t be billed.',
+                          _shift_date, coalesce(v_cfg->>'reason', 'classification_not_claimable'));
+    elsif v_cfg->>'claim_route' is null or v_cfg->>'claim_route' = 'none' then
+      v_problem := format('The participant''s engagement has no claim route on %s: the claim can''t be billed.', _shift_date);
+    elsif v_cfg->>'claim_route' = 'ndia_proda' and _item is null then
+      v_problem := 'An NDIA-managed claim needs an NDIS support item on the visit: the claim can''t be billed.';
+    end if;
+  end if;
+  return jsonb_build_object('problem', v_problem, 'segment', v_seg, 'participant_name', v_name,
+                            'care_plan_id', case when v_problem is null then v_plan end,
+                            'config', case when v_problem is null then v_cfg end);
+end $function$;
+
+comment on function public._subcontractor_claim_engagement(uuid, date, text) is
+  'The caller-independent gates of a mirror claim''s money step at the visit date (one active plan covering it, claimable classification, a claim route, an item on the NDIA route): {problem, segment, participant_name, care_plan_id, config}. review_subcontractor_claim refuses every sign-off with problem; get_subcontractor_review_claims shows it as blocked_reason. Server-side only.';
+
+revoke all on function public._subcontractor_claim_engagement(uuid, date, text) from public, anon, authenticated;
+
+-- The remittance an authorised space claim points at (what the subcontractor accounting push reads): the row it
+-- already points at while that row is still payable (once money has moved the claim keeps its paid row, and the
+-- adjustment rows are flagged for manual posting), else the delivery's latest live original or rebill in the shift's
+-- tenant (after a correction or a re-billing the earlier rows are superseded).
+create or replace function public._claim_payable_remittance(_claim_id uuid)
+returns uuid
+language sql
+stable
+security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+  select coalesce(
+    (select pr.id from public.subcontractor_shift_claims c
+       join public.provider_remittances pr on pr.id = c.remittance_id
+      where c.id = _claim_id and pr.status <> 'superseded'),
+    (select pr.id from public.subcontractor_shift_claims c
+       join public.client_shifts cs on cs.id = c.shift_id
+       join public.provider_remittances pr on pr.shift_id = c.shift_id and pr.tenant_id = cs.tenant_id
+      where c.id = _claim_id and pr.entry_kind in ('original', 'rebill') and pr.status <> 'superseded'
+      order by pr.created_at desc, (pr.entry_kind = 'rebill') desc, pr.id desc
+      limit 1));
+$$;
+
+comment on function public._claim_payable_remittance(uuid) is
+  'The payable remittance a space claim points at once authorised: its current row while not superseded, else the delivery''s latest live original or rebill in the shift''s tenant. Server-side only.';
+
+revoke all on function public._claim_payable_remittance(uuid) from public, anon, authenticated;
+
 -- ---------------------------------------------------------------------------------------------------------------
 -- 3. authorize_shift: the PRTCAS (provider) leg is any PRTCAS operator, not platform_admin only (owner decision
 --    2026-10-29). The tenant check is unchanged. A mirror-client visit is refused: it is signed on its claim. An
@@ -299,7 +399,7 @@ declare
   v_prov boolean;
 begin
   if v_uid is null then raise exception 'unauthenticated'; end if;
-  -- A login that is or ever was an auditor signs no leg: whoever controls it could give the other leg (AUTHZ-1).
+  -- An auditor login signs no leg: whoever controls it could give the other leg (AUTHZ-1).
   if public._is_auditor_login(v_uid) then
     raise exception 'auditor_login_cannot_sign' using errcode = '42501';
   end if;
@@ -463,7 +563,9 @@ comment on function public.get_shifts_awaiting_authorization() is
 --    unauthorised delivery; (c) the claim takes the remittance billing creates, and records the shift's two signers
 --    (reviewed_by = the later one; whoever ran this billing is billed_by in the audit row, AUTHZ-3); (d) the hours,
 --    quantity, unit and total come from _shift_billable_amount, the same rule as before moved into one helper that the
---    claims list uses too (MP-1, C2). Everything else is unchanged.
+--    claims list uses too (MP-1, C2); (e) round 2: a remittance failure on a staged visit rolls the billing back
+--    (R1-C3), and the claim takes the delivery's payable row (_claim_payable_remittance), which is the reconcile's
+--    rebill when a visit that left its invoice is billed again (R1-3). Everything else is unchanged.
 -- ---------------------------------------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.bill_completed_shift(_shift_id uuid, _actor uuid DEFAULT NULL::uuid)
  RETURNS jsonb
@@ -789,6 +891,14 @@ begin
                                  'remittance', v_remit_amt, 'fee_tier', v_fee_tier,
                                  'fee_model', 'flat'));
     exception when others then
+      -- R1-C3: a staged visit's claim is authorised with the remittance created here; billed without one, the visit
+      -- would sit on the invoice with nothing to pay and its claim stuck. Roll the whole billing back instead: the
+      -- caller reports billing_failed (authorize_shift and the claim review raise the billing_failed alert with this
+      -- message), and a retry bills it cleanly.
+      if v_claim_id is not null then
+        raise exception 'The subcontractor''s remittance could not be recorded, so the visit was not billed: %', sqlerrm
+          using errcode = sqlstate;
+      end if;
       perform public._raise_shift_alert(s.tenant_id, _shift_id, s.client_id, s.employee_id,
         'remittance_failed', 'high',
         'Shift billed but the subcontractor remittance was not recorded',
@@ -796,16 +906,18 @@ begin
     end;
   end if;
 
-  -- ---- THE STAGED CLAIM FOLLOWS THE SHIFT: its remittance is the one just created ----
-  -- (the space accounting push needs claim.status = 'authorized' and its remittance_id). The claim records the shift's
-  -- two signers; the later one authorised it. Whoever ran this billing (a retry, the sweeper: null) is billed_by.
-  if v_remit and v_claim_id is not null and v_claim_status = 'pending_review' then
+  -- ---- THE STAGED CLAIM FOLLOWS THE SHIFT: its remittance is the delivery's payable row ----
+  -- (the space accounting push needs claim.status = 'authorized' and its remittance_id): the original just created,
+  -- or, when the visit is billed again after it left its invoice (R1-3), the rebill the reconcile posted when the new
+  -- line was linked. The claim records the shift's two signers; the later one authorised it. Whoever ran this billing
+  -- (a retry, the sweeper: null) is billed_by.
+  if v_claim_id is not null and v_claim_status = 'pending_review'
+     and public._claim_payable_remittance(v_claim_id) is not null then
     v_signer := public._later_leg_signer(s.coordinator_authorized_by, s.coordinator_authorized_at,
                                          s.provider_authorized_by, s.provider_authorized_at, _actor);
     update public.subcontractor_shift_claims sc
        set status = 'authorized',
-           remittance_id = (select pr.id from public.provider_remittances pr
-                             where pr.shift_id = _shift_id and pr.entry_kind = 'original' limit 1),
+           remittance_id = public._claim_payable_remittance(v_claim_id),
            reviewed_by = v_signer, reviewed_at = now(),
            coordinator_reviewed_by = s.coordinator_authorized_by, coordinator_reviewed_at = s.coordinator_authorized_at,
            prtcas_reviewed_by = s.provider_authorized_by, prtcas_reviewed_at = s.provider_authorized_at,
@@ -1095,6 +1207,10 @@ revoke execute on function public.resolve_invoice_participant(uuid) from public,
 --    and snapshotted at the first sign-off, and a different item at a later sign-off clears the other leg (MP-3,
 --    AUTHZ-2); a space visit whose shift already has both legs is billed again and reported as 'billing_retried', and
 --    the authorised claim records the shift's two signers (AUTHZ-3); a billing failure is 'billing_failed' (C1).
+--    Round 2: a mirror claim whose visit's item changed since the first sign-off is reset with no leg recorded
+--    ('item_changed', AZ1-F2); the caller-independent engagement gates refuse every mirror sign-off, the first too
+--    (AZ1-F3, shared with the list); money needs both signer columns, not only the times (R1-C1); a link to an
+--    existing billing takes the payable row, never a superseded one.
 -- ---------------------------------------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.review_subcontractor_claim(_claim_id uuid, _decision text, _gross numeric DEFAULT NULL::numeric, _fee_pct numeric DEFAULT NULL::numeric, _fee_tier text DEFAULT NULL::text, _note text DEFAULT NULL::text)
  RETURNS jsonb
@@ -1107,17 +1223,17 @@ declare
   v_shift_id uuid; v_model text; v_is_op boolean; v_is_staff boolean; v_valid boolean := true; v_problem text;
   v_coord_by uuid; v_prtcas_by uuid; v_coord_done boolean; v_prtcas_done boolean;
   v_leg text; v_amount numeric; v_reset boolean := false; v_old_amount numeric; v_old_coord uuid; v_old_prtcas uuid;
-  v_live_item text; v_item_reset boolean := false; v_old_item text;
+  v_live_item text; v_old_item text;
   v_auth jsonb; v_bill jsonb; v_billing_reason text; v_status text; v_retried boolean := false; v_signer uuid;
   v_remit_id uuid; v_invoice_id uuid; v_invoice_no text;
   -- mirror money
   v_gross numeric; v_tier text; v_frac numeric; v_fee_pct numeric; v_fee numeric; v_remit numeric;
-  v_seg text; v_n int; v_plan uuid; v_cfg jsonb; v_route text; v_prefix text; v_class_id uuid;
+  v_seg text; v_eng jsonb; v_plan uuid; v_cfg jsonb; v_route text; v_prefix text; v_class_id uuid;
   v_item text; v_uom text; v_hours numeric; v_qty numeric; v_unit numeric; v_pname text;
   v_code text; v_bucket uuid; v_debited boolean := false; v_pm uuid; v_ndis uuid;
 begin
   if v_uid is null then raise exception 'unauthenticated'; end if;
-  -- A login that is or ever was an auditor signs (or rejects) nothing: whoever controls it could give the other leg.
+  -- An auditor login signs (or rejects) nothing: whoever controls it could give the other leg.
   if public._is_auditor_login(v_uid) then
     raise exception 'auditor_login_cannot_sign' using errcode = '42501';
   end if;
@@ -1224,11 +1340,11 @@ begin
     select * into s from public.client_shifts where id = r.shift_id;
     select * into r from public.subcontractor_shift_claims where id = _claim_id;
     -- Billed before this claim was submitted for review (a claim from before 20261029120000, or one whose
-    -- remittance billing created): the claim takes that billing's remittance, and the shift's two signers.
+    -- remittance billing created), or its deleted invoice was restored after both legs were signed again: the claim
+    -- takes that billing's payable remittance (never a superseded row), and the shift's two signers.
     if r.status = 'pending_review' and coalesce(s.authorization_status, 'pending') = 'authorized'
        and public.shift_invoice_id(s.id) is not null then
-      select pr.id into v_remit_id from public.provider_remittances pr
-       where pr.shift_id = s.id and pr.tenant_id = r.tenant_id and pr.entry_kind = 'original' limit 1;
+      v_remit_id := public._claim_payable_remittance(_claim_id);
       if v_remit_id is not null then
         v_signer := coalesce(public._later_leg_signer(s.coordinator_authorized_by, s.coordinator_authorized_at,
                                                       s.provider_authorized_by, s.provider_authorized_at, v_uid), v_uid);
@@ -1275,6 +1391,13 @@ begin
   -- item current at the visit date (free text is no item).
   v_live_item := coalesce(public._papl_item_at(s.ndis_support_item_number, r.shift_date),
                           public._papl_item_at(r.service_type, r.shift_date));
+  -- AZ1-F3: a claim that can't be billed as it stands is not signed at all, first sign-off included (the claims list
+  -- shows the same reason): one active plan covering the date, a claimable classification, a claim route, and an item
+  -- on the NDIA route.
+  v_eng := public._subcontractor_claim_engagement(r.participant_id, r.shift_date, v_live_item);
+  if v_eng->>'problem' is not null then
+    raise exception '%', v_eng->>'problem' using errcode = 'check_violation';
+  end if;
   v_amount := round(_gross, 2);
   -- checked after rounding, so 0.004 is not a positive amount
   if _gross is not null and not (v_amount > 0) then
@@ -1283,16 +1406,32 @@ begin
   if v_coord_by is null and v_prtcas_by is null then
     if v_amount is null then raise exception 'a positive gross claim amount is required' using errcode = '22023'; end if;
   else
+    -- AZ1-F2: the visit's item changed since the first sign-off (the subcontractor can edit its own shift). The
+    -- earlier sign-off was for another item, so it no longer counts, and the caller was shown the old one: clear both
+    -- sign-offs, take the new snapshot and record NO leg (status item_changed). The next sign-off is a first one again
+    -- (it states the amount), given by someone the claims list shows the new item.
+    if v_live_item is distinct from r.approved_item then
+      update public.subcontractor_shift_claims
+         set approved_item = v_live_item,
+             coordinator_reviewed_by = null, coordinator_reviewed_at = null,
+             prtcas_reviewed_by = null, prtcas_reviewed_at = null,
+             updated_at = now()
+       where id = _claim_id;
+      insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, old_data, new_data)
+      values (r.tenant_id, v_uid, 'subcontractor_claim_item_reset', 'subcontractor_shift_claims', _claim_id,
+              jsonb_build_object('approved_item', v_old_item, 'coordinator_by', v_old_coord, 'prtcas_by', v_old_prtcas),
+              jsonb_build_object('approved_item', v_live_item, 'leg', null, 'note', _note));
+      return jsonb_build_object('status', 'item_changed', 'model', 'mirror', 'leg', null,
+        'coordinator_done', false, 'prtcas_done', false,
+        'approved_gross', r.approved_gross, 'approved_item', v_live_item, 'amount_reset', false, 'item_reset', true,
+        'remittance_id', null, 'invoice_id', null, 'invoice_number', null, 'billing', null, 'billing_reason', null);
+    end if;
     if v_amount is null then
       v_amount := r.approved_gross;
     elsif v_amount is distinct from r.approved_gross then
+      -- A different amount: the earlier sign-off was for another amount, so it no longer counts. Two people always
+      -- agree on the same amount.
       v_reset := true;
-    end if;
-    -- The visit's item changed since the first sign-off (the subcontractor can edit its own shift).
-    v_item_reset := v_live_item is distinct from r.approved_item;
-    -- A different amount or item: the earlier sign-off was for something else, so it no longer counts. Two people
-    -- always agree on the same amount and item.
-    if v_reset or v_item_reset then
       v_coord_by := null; v_prtcas_by := null;
     end if;
   end if;
@@ -1320,23 +1459,19 @@ begin
             jsonb_build_object('approved_gross', v_old_amount, 'coordinator_by', v_old_coord, 'prtcas_by', v_old_prtcas),
             jsonb_build_object('approved_gross', v_amount, 'leg', v_leg));
   end if;
-  if v_item_reset then
-    insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, old_data, new_data)
-    values (r.tenant_id, v_uid, 'subcontractor_claim_item_reset', 'subcontractor_shift_claims', _claim_id,
-            jsonb_build_object('approved_item', v_old_item, 'coordinator_by', v_old_coord, 'prtcas_by', v_old_prtcas),
-            jsonb_build_object('approved_item', v_live_item, 'leg', v_leg));
-  end if;
   insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, new_data)
   values (r.tenant_id, v_uid, 'subcontractor_claim_leg_recorded', 'subcontractor_shift_claims', _claim_id,
           jsonb_build_object('model', 'mirror', 'leg', v_leg, 'approved_gross', v_amount, 'amount_reset', v_reset,
-                             'approved_item', v_live_item, 'item_reset', v_item_reset,
+                             'approved_item', v_live_item,
                              'coordinator_done', r.coordinator_reviewed_at is not null,
                              'prtcas_done', r.prtcas_reviewed_at is not null, 'note', _note));
 
-  if r.coordinator_reviewed_at is null or r.prtcas_reviewed_at is null then
+  -- Both legs, by two recorded people (R1-C1: the signer columns too, not only the times).
+  if r.coordinator_reviewed_at is null or r.prtcas_reviewed_at is null
+     or r.coordinator_reviewed_by is null or r.prtcas_reviewed_by is null then
     return jsonb_build_object('status', 'leg_recorded', 'model', 'mirror', 'leg', v_leg,
       'coordinator_done', r.coordinator_reviewed_at is not null, 'prtcas_done', r.prtcas_reviewed_at is not null,
-      'approved_gross', v_amount, 'approved_item', r.approved_item, 'amount_reset', v_reset, 'item_reset', v_item_reset,
+      'approved_gross', v_amount, 'approved_item', r.approved_item, 'amount_reset', v_reset, 'item_reset', false,
       'remittance_id', null, 'invoice_id', null, 'invoice_number', null, 'billing', null, 'billing_reason', null);
   end if;
 
@@ -1345,45 +1480,19 @@ begin
   -- replaces the earlier "the payout stands" behaviour — success is never reported when part of it failed).
   v_gross := v_amount;
 
-  -- Engagement as at the service date, as bill_completed_shift does: one active plan of the participant's
-  -- programme covers the date, its classification is claimable, and it has a claim route.
-  select case when coalesce(cl.segment, 'ndis') in ('aged_care', 'agedcare', 'hcp', 'sah') then 'aged_care'
-              else coalesce(cl.segment, 'ndis') end, cl.name
-    into v_seg, v_pname
-    from public.clients cl where cl.id = r.participant_id;
-  select count(*), (array_agg(cp.id))[1] into v_n, v_plan
-    from public.care_plans cp
-   where cp.client_id = r.participant_id
-     and case when coalesce(cp.segment, cp.plan_type) in ('aged_care', 'agedcare', 'hcp', 'sah')
-              then 'aged_care' else coalesce(cp.segment, cp.plan_type) end = v_seg
-     and r.shift_date between cp.plan_start_date and cp.plan_end_date
-     and coalesce(cp.status, 'active') = 'active' and coalesce(cp.review_status, 'active') = 'active';
-  if v_n = 0 then
-    raise exception 'No active plan of the participant covers % (no_engagement_for_service_date): the claim can''t be billed.',
-      r.shift_date using errcode = 'check_violation';
-  elsif v_n > 1 then
-    raise exception 'More than one active plan of the participant covers % (ambiguous_engagement): the claim can''t be billed.',
-      r.shift_date using errcode = 'check_violation';
-  end if;
-  v_cfg := public.resolve_engagement_config(v_plan, r.shift_date);
-  if not coalesce((v_cfg->>'claimable')::boolean, false) then
-    raise exception 'The participant''s engagement is not claimable on % (%): the claim can''t be billed.',
-      r.shift_date, coalesce(v_cfg->>'reason', 'classification_not_claimable') using errcode = 'check_violation';
-  end if;
+  -- Engagement as at the service date (checked above, before the leg, by _subcontractor_claim_engagement): the one
+  -- active plan of the participant's programme covering the date, its claimable classification and its claim route.
+  v_seg := v_eng->>'segment';
+  v_pname := v_eng->>'participant_name';
+  v_plan := (v_eng->>'care_plan_id')::uuid;
+  v_cfg := v_eng->'config';
   v_route := v_cfg->>'claim_route';
-  if v_route is null or v_route = 'none' then
-    raise exception 'The participant''s engagement has no claim route on %: the claim can''t be billed.', r.shift_date
-      using errcode = 'check_violation';
-  end if;
   v_prefix := coalesce(v_cfg->>'invoice_prefix', 'NDIS');
   v_class_id := nullif(v_cfg->>'classification_id', '')::uuid;
 
-  -- Support item: only the one both sign-offs agreed (validated against the PAPL when it was snapshotted).
+  -- Support item: only the one both sign-offs agreed (validated against the PAPL when it was snapshotted; the NDIA
+  -- route's need for one was checked with it above).
   v_item := r.approved_item;
-  if v_route = 'ndia_proda' and v_item is null then
-    raise exception 'An NDIA-managed claim needs an NDIS support item on the visit: the claim can''t be billed.'
-      using errcode = 'check_violation';
-  end if;
   if v_item is not null then
     select pc.unit into v_uom from ndis.papl_catalogue pc
      where pc.item_number = v_item and pc.effective_from <= r.shift_date
@@ -1492,13 +1601,13 @@ begin
 
   return jsonb_build_object('status', 'authorized', 'model', 'mirror', 'leg', v_leg,
     'coordinator_done', true, 'prtcas_done', true, 'approved_gross', v_gross, 'approved_item', v_item,
-    'amount_reset', v_reset, 'item_reset', v_item_reset,
+    'amount_reset', v_reset, 'item_reset', false,
     'remittance_id', v_remit_id, 'invoice_id', v_invoice_id, 'invoice_number', v_invoice_no,
     'billing', null, 'billing_reason', null);
 end; $function$;
 
 comment on function public.review_subcontractor_claim(uuid, text, numeric, numeric, text, text) is
-  'Sign or reject a subcontractor delivery claim; two different people sign (coordinator: manager/company_admin/platform_admin of the tenant; PRTCAS: a PRTCAS operator), never an auditor login. Space claim: records the caller''s leg on the shift through authorize_shift; bill_completed_shift bills it once both legs are in and the claim becomes authorized with that remittance and the shift''s two signers (_gross must be null); when the shift already has both legs the call bills it again (billing_retried). Mirror claim: the legs, the agreed amount and the agreed PAPL support item are on the claim (a different amount or item clears the other leg); with both legs the invoice, remittance, NDIA draft or plan-manager review and budget debit are created all or nothing. Returns {status leg_recorded|authorized|rejected|billing_retried, model, leg, coordinator_done, prtcas_done, approved_gross, approved_item, amount_reset, item_reset, remittance_id, invoice_id, invoice_number, billing, billing_reason}.';
+  'Sign or reject a subcontractor delivery claim; two different people sign (coordinator: manager/company_admin/platform_admin of the tenant; PRTCAS: a PRTCAS operator), never an auditor login. Space claim: records the caller''s leg on the shift through authorize_shift; bill_completed_shift bills it once both legs are in and the claim becomes authorized with that remittance and the shift''s two signers (_gross must be null); when the shift already has both legs the call bills it again (billing_retried). Mirror claim: the legs, the agreed amount and the agreed PAPL support item are on the claim (a different amount clears the other leg; a different item clears both and records no leg: item_changed); a claim whose engagement can''t be billed (no or two active plans covering the date, unclaimable classification, no claim route, no item on the NDIA route) is refused at every sign-off; with both legs the invoice, remittance, NDIA draft or plan-manager review and budget debit are created all or nothing. Returns {status leg_recorded|authorized|rejected|billing_retried|item_changed, model, leg, coordinator_done, prtcas_done, approved_gross, approved_item, amount_reset, item_reset, remittance_id, invoice_id, invoice_number, billing, billing_reason}.';
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- 10. get_subcontractor_review_claims: the return type gains the model, the amounts, the legs, the agreed item and why
@@ -1506,6 +1615,8 @@ comment on function public.review_subcontractor_claim(uuid, text, numeric, numer
 --     result columns). EXECUTE as before: authenticated (and service_role), not anon.
 --     shift_amount is exactly what billing will bill (_shift_billable_amount); next_leg_for_me is what
 --     review_subcontractor_claim would record for the caller now, and blocked_reason is why not when it is null.
+--     Round 2: blocked_reason includes the mirror engagement gates (AZ1-F3); a mirror claim whose visit's item changed
+--     since the first sign-off is listed as the next call leaves it (no sign-off counts, the new item, AZ1-F2).
 -- ---------------------------------------------------------------------------------------------------------------
 drop function if exists public.get_subcontractor_review_claims();
 
@@ -1535,18 +1646,16 @@ BEGIN
          CASE WHEN lg.coord_by = v_uid THEN 'coordinator' WHEN lg.prtcas_by = v_uid THEN 'prtcas' END,
          -- what review_subcontractor_claim would record for the caller now (the same rule and checks it applies)
          CASE WHEN st.blocked IS NULL THEN st.leg END,
-         -- mirror: the item the sign-offs agreed (snapshot), or before the first one the item it would snapshot
+         -- mirror: the item the sign-offs agreed (snapshot), or with no sign-off counting the item the next one binds
          CASE WHEN lg.model = 'mirror' THEN
-           CASE WHEN lg.coord_by IS NOT NULL OR lg.prtcas_by IS NOT NULL THEN c.approved_item
-                ELSE coalesce(public._papl_item_at(cs.ndis_support_item_number, c.shift_date),
-                              public._papl_item_at(c.service_type, c.shift_date)) END
+           CASE WHEN lg.coord_by IS NOT NULL OR lg.prtcas_by IS NOT NULL THEN c.approved_item ELSE lr.live_item END
          END,
          st.blocked
   FROM public.subcontractor_shift_claims c
   LEFT JOIN public.clients cl ON cl.id = c.participant_id
   LEFT JOIN public.business_entities b ON b.id = c.entity_id
   LEFT JOIN public.client_shifts cs ON cs.id = c.shift_id
-  -- space: the shift's two legs (authorize_shift); mirror: the claim's own two legs
+  -- space: the shift's two legs (authorize_shift); mirror: the claim's own two legs, and the PAPL item the visit has now
   CROSS JOIN LATERAL (
     SELECT CASE WHEN c.subcontractor_tenant_id IS NULL THEN 'space' ELSE 'mirror' END AS model,
            CASE WHEN c.subcontractor_tenant_id IS NULL
@@ -1554,13 +1663,26 @@ BEGIN
                 ELSE CASE WHEN c.coordinator_reviewed_at IS NOT NULL THEN c.coordinator_reviewed_by END END AS coord_by,
            CASE WHEN c.subcontractor_tenant_id IS NULL
                 THEN CASE WHEN cs.provider_authorized_at IS NOT NULL THEN cs.provider_authorized_by END
-                ELSE CASE WHEN c.prtcas_reviewed_at IS NOT NULL THEN c.prtcas_reviewed_by END END AS prtcas_by
+                ELSE CASE WHEN c.prtcas_reviewed_at IS NOT NULL THEN c.prtcas_reviewed_by END END AS prtcas_by,
+           CASE WHEN c.subcontractor_tenant_id IS NOT NULL
+                THEN coalesce(public._papl_item_at(cs.ndis_support_item_number, c.shift_date),
+                              public._papl_item_at(c.service_type, c.shift_date)) END AS live_item
+  ) lr
+  -- AZ1-F2: a mirror visit whose item changed since the first sign-off is reset by the next call, which records no
+  -- leg (item_changed): the list shows it as that call leaves it (no sign-off counts, the new item)
+  CROSS JOIN LATERAL (
+    SELECT lr.model,
+           CASE WHEN lr.model = 'mirror' AND lr.live_item IS DISTINCT FROM c.approved_item THEN NULL ELSE lr.coord_by END AS coord_by,
+           CASE WHEN lr.model = 'mirror' AND lr.live_item IS DISTINCT FROM c.approved_item THEN NULL ELSE lr.prtcas_by END AS prtcas_by
   ) lg
   -- space: exactly what billing will bill
   LEFT JOIN LATERAL (SELECT x.total FROM public._shift_billable_amount(c.shift_id) x
                       WHERE c.subcontractor_tenant_id IS NULL) ba ON true
   CROSS JOIN LATERAL (
     SELECT public._subcontractor_claim_visit_problem(lg.model, c.tenant_id, c.entity_id, c.participant_id, c.shift_id) AS problem,
+           -- AZ1-F3: the mirror engagement gates the review applies before any sign-off
+           CASE WHEN lg.model = 'mirror'
+                THEN public._subcontractor_claim_engagement(c.participant_id, c.shift_date, lr.live_item)->>'problem' END AS money,
            public._subcontractor_claim_next_leg(v_uid, v_op, v_staff, lg.coord_by, lg.prtcas_by) AS leg
   ) vp
   -- why the caller can't sign now: the refusal review_subcontractor_claim would give
@@ -1569,6 +1691,7 @@ BEGIN
            CASE WHEN v_auditor THEN 'auditor_login_cannot_sign'
                 WHEN vp.problem IS NOT NULL
                   THEN vp.problem || ': this claim can''t be authorised. Reject it, or correct the visit first.'
+                WHEN vp.money IS NOT NULL THEN vp.money
                 WHEN lg.model = 'space' AND coalesce(cs.authorization_status, 'pending') = 'authorized'
                   THEN 'Both sign-offs are in: the visit is waiting to be billed'
                 WHEN vp.leg IS NULL THEN public._subcontractor_claim_leg_refusal(v_uid, lg.coord_by, lg.prtcas_by)
@@ -1579,7 +1702,7 @@ BEGIN
 END; $function$;
 
 comment on function public.get_subcontractor_review_claims() is
-  'The caller tenant''s subcontractor claims awaiting review (manager, company_admin, platform_admin). Per claim: delivery_model space|mirror, est_amount, shift_amount (space: exactly what billing will bill, _shift_billable_amount), approved_gross and approved_item (mirror: what the sign-offs agreed, or before the first one the PAPL item it would record), coordinator_done / prtcas_done (space: the shift''s legs; mirror: the claim''s), signed_by_me, next_leg_for_me (what review_subcontractor_claim would record for the caller now) and blocked_reason (why not, when next_leg_for_me is null: the message the review would raise, or that both sign-offs are in and billing is pending). An auditor login is never offered a leg.';
+  'The caller tenant''s subcontractor claims awaiting review (manager, company_admin, platform_admin). Per claim: delivery_model space|mirror, est_amount, shift_amount (space: exactly what billing will bill, _shift_billable_amount), approved_gross and approved_item (mirror: what the sign-offs agreed, or with no sign-off counting the PAPL item the next one records), coordinator_done / prtcas_done (space: the shift''s legs; mirror: the claim''s), signed_by_me, next_leg_for_me (what review_subcontractor_claim would record for the caller now) and blocked_reason (why not, when next_leg_for_me is null: the message the review would raise, including a mirror engagement that can''t be billed, or that both sign-offs are in and billing is pending). A mirror claim whose visit''s item changed since the first sign-off is listed with no sign-off counting and the new item: the next review call clears the sign-offs and records no leg (status item_changed), and the call after it records next_leg_for_me. An auditor login is never offered a leg.';
 
 revoke all on function public.get_subcontractor_review_claims() from public, anon;
 grant execute on function public.get_subcontractor_review_claims() to authenticated, service_role;
@@ -1709,14 +1832,59 @@ comment on function public.tg_stage_subcontractor_claim() is
   'On completion, stages the subcontractor''s claim: a BR-1 space visit (claim in the PRTCAS tenant, no subcontractor_tenant_id) or a legacy own-tenant subcontractor''s mirror-client visit (claim in the umbrella tenant). A mirror visit already on a live invoice in the subcontractor''s own tenant is not staged.';
 
 -- ---------------------------------------------------------------------------------------------------------------
--- 13. MP-1: an attendance change on a staged space visit clears both shift legs, as a price, time, item or provider
+-- 13. The one way a staged visit's sign-offs are cleared when what they agreed changes (attendance, the price guide,
+--     the visit leaving its invoice): both shift legs and the authorised status go, as tg_client_shift_authorization_
+--     scope clears them for a price, time, item or provider change, audited the same way (shift_authorization_reset,
+--     changed [<what>]). Only a shift that holds a leg (or is authorised) is touched. True when it cleared something.
+-- ---------------------------------------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public._reset_shift_legs(_shift_id uuid, _changed text)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_catalog'
+AS $function$
+declare cs record;
+begin
+  select c.id, c.tenant_id, c.authorization_status, c.coordinator_authorized_by, c.provider_authorized_by
+    into cs
+  from public.client_shifts c
+  where c.id = _shift_id
+    and (c.authorization_status = 'authorized' or c.coordinator_authorized_at is not null
+         or c.provider_authorized_at is not null)
+  for update;
+  if cs.id is null then return false; end if;
+
+  update public.client_shifts
+     set authorization_status = 'pending',
+         coordinator_authorized_by = null, coordinator_authorized_at = null,
+         provider_authorized_by = null, provider_authorized_at = null,
+         updated_at = now()
+   where id = _shift_id;
+  insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, old_data, new_data)
+  values (cs.tenant_id, auth.uid(), 'shift_authorization_reset', 'client_shift', _shift_id,
+          jsonb_build_object('authorization_status', cs.authorization_status,
+                             'coordinator_authorized_by', cs.coordinator_authorized_by,
+                             'provider_authorized_by', cs.provider_authorized_by),
+          jsonb_build_object('changed', to_jsonb(array[_changed]::text[])));
+  return true;
+end $function$;
+
+comment on function public._reset_shift_legs(uuid, text) is
+  'Clear both authorisation legs of a shift that holds one (authorization_status pending), audited as shift_authorization_reset {changed:[_changed]}. Used when what a staged subcontractor visit''s signers agreed changes (attendance, price guide, the visit leaving its invoice). Server-side only.';
+
+revoke all on function public._reset_shift_legs(uuid, text) from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- 13a. MP-1: an attendance change on a staged space visit clears both shift legs, as a price, time, item or provider
 --     change already does (tg_client_shift_authorization_scope): the signers agreed the amount the claims list showed,
 --     and attendance is what billing bills (_shift_billable_amount). Same columns cleared, same audit action
---     (shift_authorization_reset, changed ['attendance']).
---     Only for a shift whose claim is pending_review (submitted, awaiting its sign-offs) and that is not on a live
---     invoice (a billed shift's money follows its invoice and the reconcile). A shift without a staged claim is left
---     alone ON PURPOSE: the native flow authorises a subcontractor's shift BEFORE delivery, and its check-in and
---     check-out must not undo that.
+--     (shift_authorization_reset, changed ['attendance'], through _reset_shift_legs).
+--     Only for a shift whose claim is not yet decided - a draft (staged at completion, not yet submitted) or
+--     pending_review (R1-1: a draft counts too, otherwise legs given before the subcontractor submits would survive an
+--     attendance raise and bill an amount nobody signed) - and that is not on a live invoice (a billed shift's money
+--     follows its invoice and the reconcile). A shift without a staged claim is left alone ON PURPOSE: the native flow
+--     authorises a subcontractor's shift BEFORE delivery, and its check-in and check-out happen before completion
+--     stages the claim (worker_mobile_clock_out writes attendance, then completes the shift), so they don't undo it.
 --     Columns that change what is billed or supported: worked_hours (the billed hours), check_in / check_out and
 --     overrun_approved_at / _by (the supported hours the reconcile follows), and shift_id (moves hours between shifts);
 --     an attendance row added or removed counts too.
@@ -1728,7 +1896,7 @@ CREATE OR REPLACE FUNCTION public.tg_attendance_claim_legs_reset()
  SET search_path TO 'public', 'pg_catalog'
 AS $function$
 declare
-  v_shifts uuid[] := '{}'; v_shift uuid; cs record;
+  v_shifts uuid[] := '{}'; v_shift uuid;
 begin
   if tg_op = 'UPDATE' then
     if new.worked_hours is not distinct from old.worked_hours and new.check_in is not distinct from old.check_in
@@ -1746,36 +1914,16 @@ begin
   end if;
 
   for v_shift in select distinct x from unnest(v_shifts) x where x is not null loop
-    select c.id, c.tenant_id, c.authorization_status, c.coordinator_authorized_by, c.provider_authorized_by
-      into cs
-    from public.client_shifts c
-    where c.id = v_shift
-      and (c.authorization_status = 'authorized' or c.coordinator_authorized_at is not null
-           or c.provider_authorized_at is not null)
-    for update;
-    continue when cs.id is null;
     continue when not exists (select 1 from public.subcontractor_shift_claims sc
-                               where sc.shift_id = v_shift and sc.status = 'pending_review');
+                               where sc.shift_id = v_shift and sc.status in ('draft', 'pending_review'));
     continue when public.shift_invoice_id(v_shift) is not null;
-
-    update public.client_shifts
-       set authorization_status = 'pending',
-           coordinator_authorized_by = null, coordinator_authorized_at = null,
-           provider_authorized_by = null, provider_authorized_at = null,
-           updated_at = now()
-     where id = v_shift;
-    insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, old_data, new_data)
-    values (cs.tenant_id, auth.uid(), 'shift_authorization_reset', 'client_shift', v_shift,
-            jsonb_build_object('authorization_status', cs.authorization_status,
-                               'coordinator_authorized_by', cs.coordinator_authorized_by,
-                               'provider_authorized_by', cs.provider_authorized_by),
-            jsonb_build_object('changed', to_jsonb(array['attendance']::text[])));
+    perform public._reset_shift_legs(v_shift, 'attendance');
   end loop;
   return null;
 end $function$;
 
 comment on function public.tg_attendance_claim_legs_reset() is
-  'After an attendance change (worked_hours, check_in/out, overrun approval, shift_id, a row added or removed) on a subcontractor visit whose claim is pending_review and that is not invoiced: clear both shift legs (shift_authorization_reset, changed [attendance]) so the two signers agree the amount billing will bill. Shifts without a staged claim (native pre-authorisation before delivery) are untouched.';
+  'After an attendance change (worked_hours, check_in/out, overrun approval, shift_id, a row added or removed) on a subcontractor visit whose claim is a draft or pending_review and that is not invoiced: clear both shift legs (shift_authorization_reset, changed [attendance]) so the two signers agree the amount billing will bill. Shifts without a staged claim (native pre-authorisation before delivery) are untouched.';
 
 revoke all on function public.tg_attendance_claim_legs_reset() from public, anon, authenticated;
 
@@ -1785,13 +1933,139 @@ create trigger client_attendance_claim_legs_reset
   for each row execute function public.tg_attendance_claim_legs_reset();
 
 -- ---------------------------------------------------------------------------------------------------------------
+-- 13b. R1-2: a tenant price-guide change of an item's unit (or the item number, or its effective date, which pick the
+--      unit) changes what a space visit of that item bills when the PAPL has no current row for it
+--      (_shift_billable_amount falls back to the tenant's price guide). So any insert, update or delete of those columns
+--      clears the legs of that tenant's staged visits of the item - claim a draft or pending_review, not on a live
+--      invoice - as an attendance change does (changed ['price_guide']). Tenant staff can write the price guide.
+--      Driven from the staged claims (indexed by tenant and status), so a bulk price-guide import stays cheap.
+-- ---------------------------------------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.tg_price_guide_claim_legs_reset()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_catalog'
+AS $function$
+declare v_keys text[][] := '{}'; k int; v_shift uuid;
+begin
+  if tg_op = 'UPDATE' then
+    if new.unit is not distinct from old.unit and new.support_item_number is not distinct from old.support_item_number
+       and new.effective_from is not distinct from old.effective_from and new.tenant_id is not distinct from old.tenant_id then
+      return null;
+    end if;
+    v_keys := array[[old.tenant_id::text, old.support_item_number], [new.tenant_id::text, new.support_item_number]];
+  elsif tg_op = 'INSERT' then
+    v_keys := array[[new.tenant_id::text, new.support_item_number]];
+  else
+    v_keys := array[[old.tenant_id::text, old.support_item_number]];
+  end if;
+
+  for k in 1 .. array_length(v_keys, 1) loop
+    for v_shift in
+      select cs.id
+        from public.subcontractor_shift_claims sc
+        join public.client_shifts cs on cs.id = sc.shift_id
+       where sc.tenant_id = v_keys[k][1]::uuid and sc.status in ('draft', 'pending_review')
+         and cs.tenant_id = v_keys[k][1]::uuid and cs.ndis_support_item_number = v_keys[k][2]
+    loop
+      continue when public.shift_invoice_id(v_shift) is not null;
+      perform public._reset_shift_legs(v_shift, 'price_guide');
+    end loop;
+  end loop;
+  return null;
+end $function$;
+
+comment on function public.tg_price_guide_claim_legs_reset() is
+  'After a tenant price-guide row''s unit, item number, effective date or tenant changes (or a row is added or removed): clear both shift legs of that tenant''s staged visits of the item (claim draft or pending_review, not invoiced), shift_authorization_reset changed [price_guide], since the unit decides what the visit bills.';
+
+revoke all on function public.tg_price_guide_claim_legs_reset() from public, anon, authenticated;
+
+drop trigger if exists ndis_price_guide_claim_legs_reset on public.ndis_price_guide;
+create trigger ndis_price_guide_claim_legs_reset
+  after insert or update of tenant_id, support_item_number, unit, effective_from or delete on public.ndis_price_guide
+  for each row execute function public.tg_price_guide_claim_legs_reset();
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- 13c. R1-3: a space visit that leaves its invoice is billed again only with two fresh sign-offs. When a live invoice
+--      link of a shift with a (not rejected) space claim is released or deleted - Remove line
+--      (remove_weekly_invoice_line, 'removed_by_staff'), the invoice deleted (tg_invoices_release_shift_links,
+--      'invoice_deleted'), a link row deleted or released directly by staff, or a cascade - and the shift is no longer
+--      on any live invoice: its legs are cleared (shift_authorization_reset, changed ['invoice_removed']), and an
+--      authorised claim goes back to pending_review (subcontractor_claim_reopened), losing the signers it copied from
+--      the shift. Billing it again then waits for both legs (awaiting_claim_review, never an unauthorised delivery);
+--      the claim keeps remittance_id until then (a paid row stays the one the accounting post reads; an unpaid one
+--      is superseded by the reconcile, and re-billing points the claim at the new payable row). While a claim of the
+--      subcontractor's invoice is pending_review that invoice is not pushed to accounting.
+--      Not a release: cancelling (voiding) an invoice keeps its links, so the visit can't be billed again (its money is
+--      reversed, and un-cancelling restores the agreed line). Correcting a line (correct_weekly_invoice_line) re-prices
+--      it in place (task #11). Restoring a deleted invoice re-links the agreed line; the claim stays pending_review
+--      until both legs are given again, and the review then links it to that billing.
+--      A mirror claim's money is PRTCAS's claim invoice, never a shift link, so it is not affected.
+-- ---------------------------------------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.tg_shift_link_release_claim_reset()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_catalog'
+AS $function$
+declare c record; v_released text;
+begin
+  if tg_op = 'UPDATE' then
+    if not (old.released_at is null and new.released_at is not null) then return null; end if;
+    v_released := coalesce(new.released_reason, 'released');
+  else
+    if old.released_at is not null then return null; end if;
+    v_released := 'link_deleted';
+  end if;
+
+  select sc.id, sc.tenant_id, sc.status, sc.remittance_id, sc.coordinator_reviewed_by, sc.prtcas_reviewed_by, sc.reviewed_by
+    into c
+  from public.subcontractor_shift_claims sc
+  where sc.shift_id = old.shift_id and sc.subcontractor_tenant_id is null and sc.status <> 'rejected'
+  for update;
+  if c.id is null then return null; end if;
+  -- still billed on another live invoice: it can't be billed again, so nothing to re-sign
+  if public.shift_invoice_id(old.shift_id) is not null then return null; end if;
+
+  perform public._reset_shift_legs(old.shift_id, 'invoice_removed');
+  if c.status = 'authorized' then
+    update public.subcontractor_shift_claims
+       set status = 'pending_review', reviewed_by = null, reviewed_at = null,
+           coordinator_reviewed_by = null, coordinator_reviewed_at = null,
+           prtcas_reviewed_by = null, prtcas_reviewed_at = null,
+           updated_at = now()
+     where id = c.id;
+    insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, old_data, new_data)
+    values (c.tenant_id, auth.uid(), 'subcontractor_claim_reopened', 'subcontractor_shift_claims', c.id,
+            jsonb_build_object('status', c.status, 'reviewed_by', c.reviewed_by,
+                               'coordinator_by', c.coordinator_reviewed_by, 'prtcas_by', c.prtcas_reviewed_by,
+                               'remittance_id', c.remittance_id),
+            jsonb_build_object('status', 'pending_review', 'reason', 'invoice_removed', 'released', v_released,
+                               'shift_id', old.shift_id, 'invoice_id', old.invoice_id));
+  end if;
+  return null;
+end $function$;
+
+comment on function public.tg_shift_link_release_claim_reset() is
+  'When a live invoice link of a shift with a space subcontractor claim (not rejected) is released or deleted and the shift is on no other live invoice: clear the shift''s legs (shift_authorization_reset, changed [invoice_removed]) and put an authorised claim back to pending_review (subcontractor_claim_reopened), so billing it again needs two fresh sign-offs.';
+
+revoke all on function public.tg_shift_link_release_claim_reset() from public, anon, authenticated;
+
+drop trigger if exists invoice_shift_links_claim_release on public.invoice_shift_links;
+create trigger invoice_shift_links_claim_release
+  after update of released_at or delete on public.invoice_shift_links
+  for each row execute function public.tg_shift_link_release_claim_reset();
+
+-- ---------------------------------------------------------------------------------------------------------------
 -- 14. MP-5: the subcontractor accounting push follows the claim's live payable row (reconcile re-points the claim to
 --     its rebill, section 7). Narrowest change, main's text otherwise:
 --     * accounting_subcontractor_invoices_to_push: a claim whose row is superseded with nothing re-posted (reconciled
 --       to zero) has no line; the amount is the pointed row's (the rebill's after a correction).
 --     * accounting_subcontractor_remittances_to_post: a re-pointed rebill posts once paid (entry_kind original or
 --       rebill), and 'adjusted' (needs manual posting) means another live row exists on the delivery; a superseded
---       row was never paid, so a correction made before payment posts normally.
+--       row was never paid, so a correction made before payment posts normally - unless the correction came after
+--       the subcontractor's invoice was pushed (a rebill created at or after sync_attempted_at, which is frozen once
+--       external_id is set): the pushed line carries the earlier amount, so it is adjusted too (R1-5).
 -- ---------------------------------------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.accounting_subcontractor_invoices_to_push(_tenant_id uuid, _limit integer DEFAULT 25)
  RETURNS TABLE(id uuid, invoice_number text, contact_name text, issued_date date, due_date date, lines jsonb)
@@ -1840,9 +2114,12 @@ begin
   select pr.id, public._sub_remittance_key(pr.id, _provider), si.invoice_number, si.external_id, ut.name,
          coalesce(pr.paid_at, pr.updated_at)::date, pr.gross_amount, pr.remittance_amount, pr.platform_fee_amount,
          s.payment_external_id, s.retention_external_id, coalesce(s.retention_applied, false),
-         -- adjusted after payment: another live row on the delivery (a superseded row was never paid)
-         exists (select 1 from public.provider_remittances x
-                  where x.shift_id = pr.shift_id and x.id <> pr.id and x.status <> 'superseded')
+         -- adjusted (posted by hand): another live row on the delivery (a superseded row was never paid), or the row is
+         -- a rebill created once the subcontractor's invoice was pushed, whose pushed line has the earlier amount (R1-5;
+         -- a pushed invoice with no push time counts as pushed before it)
+         (exists (select 1 from public.provider_remittances x
+                   where x.shift_id = pr.shift_id and x.id <> pr.id and x.status <> 'superseded')
+          or (pr.entry_kind = 'rebill' and coalesce(pr.created_at >= si.sync_attempted_at, true)))
     from public.subcontractor_shift_claims c
     join public.subcontractor_invoices si on si.id = c.sub_invoice_id
     join public.tenants ut on ut.id = si.tenant_id
