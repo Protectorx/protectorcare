@@ -47,7 +47,7 @@ begin
               where table_schema='public' and table_name='clients' and grantee='authenticated'
                 and privilege_type='SELECT'
                 and column_name in ('atsi_status','country_of_birth','means_test_class')) then
-    fails := fails || '[F1 authenticated still holds a SELECT grant on a restricted column] ';
+    fails := fails || coalesce('[F1 authenticated still holds a SELECT grant on a restricted column] ', '[field_visibility_regression.sql:50 failure (message had a NULL part)]');
   end if;
 
   -- ---- F2: a worker cannot read them, at all -----------------------------
@@ -57,37 +57,37 @@ begin
 
   begin
     execute 'select atsi_status from public.clients where id=$1' into v_txt using v_client;
-    fails := fails || '[F2a a support worker read atsi_status directly — this feature is theatre] ';
+    fails := fails || coalesce('[F2a a support worker read atsi_status directly — this feature is theatre] ', '[field_visibility_regression.sql:60 failure (message had a NULL part)]');
   exception when insufficient_privilege then null;
-            when others then fails := fails || '[F2a unexpected: ' || SQLERRM || '] ';
+            when others then fails := fails || coalesce('[F2a unexpected: ' || SQLERRM || '] ', '[field_visibility_regression.sql:62 failure (message had a NULL part)]');
   end;
 
   begin
     execute 'select to_jsonb(c) from public.clients c where c.id=$1' into v_json using v_client;
-    fails := fails || '[F2b select * succeeded for a support worker — the revoke is bypassable] ';
+    fails := fails || coalesce('[F2b select * succeeded for a support worker — the revoke is bypassable] ', '[field_visibility_regression.sql:67 failure (message had a NULL part)]');
   exception when insufficient_privilege then null;
-            when others then fails := fails || '[F2b unexpected: ' || SQLERRM || '] ';
+            when others then fails := fails || coalesce('[F2b unexpected: ' || SQLERRM || '] ', '[field_visibility_regression.sql:69 failure (message had a NULL part)]');
   end;
 
   -- ---- F3: but they can still do their job -------------------------------
   begin
     execute 'select name from public.clients where id=$1' into v_txt using v_client;
-    if v_txt is null then fails := fails || '[F3 worker cannot read a client name] '; end if;
+    if v_txt is null then fails := fails || coalesce('[F3 worker cannot read a client name] ', '[field_visibility_regression.sql:75 failure (message had a NULL part)]'); end if;
   exception when others then
-    fails := fails || '[F3 worker lost ordinary client access: ' || SQLERRM || '] ';
+    fails := fails || coalesce('[F3 worker lost ordinary client access: ' || SQLERRM || '] ', '[field_visibility_regression.sql:77 failure (message had a NULL part)]');
   end;
 
   -- ---- F4: the accessor omits rather than nulls --------------------------
   v_json := public.client_record_for_caller(v_client);
   if v_json ? 'atsi_status' then
-    fails := fails || '[F4a the accessor returned atsi_status to a support worker] ';
+    fails := fails || coalesce('[F4a the accessor returned atsi_status to a support worker] ', '[field_visibility_regression.sql:83 failure (message had a NULL part)]');
   end if;
-  if not (v_json->'_withheld' @> '["atsi_status"]'::jsonb) then
-    fails := fails || '[F4b _withheld does not report atsi_status, so the UI cannot say it is hidden] ';
+  if not coalesce(v_json->'_withheld' @> '["atsi_status"]'::jsonb, false) then
+    fails := fails || coalesce('[F4b _withheld does not report atsi_status, so the UI cannot say it is hidden] ', '[field_visibility_regression.sql:86 failure (message had a NULL part)]');
   end if;
   -- Culturally safe care depends on this one being visible.
-  if not (v_json ? 'cultural_considerations') then
-    fails := fails || '[F4c cultural_considerations was withheld from a support worker] ';
+  if not coalesce(v_json ? 'cultural_considerations', false) then
+    fails := fails || coalesce('[F4c cultural_considerations was withheld from a support worker] ', '[field_visibility_regression.sql:90 failure (message had a NULL part)]');
   end if;
 
   -- ---- F5: a manager sees the restricted fields --------------------------
@@ -98,26 +98,26 @@ begin
 
   v_json := public.client_record_for_caller(v_client);
   if coalesce(v_json->>'atsi_status','') <> 'aboriginal' then
-    fails := fails || '[F5a a company_admin cannot see atsi_status — the rule is too tight] ';
+    fails := fails || coalesce('[F5a a company_admin cannot see atsi_status — the rule is too tight] ', '[field_visibility_regression.sql:101 failure (message had a NULL part)]');
   end if;
   if coalesce(v_json->>'means_test_class','') <> 'full_pension' then
-    fails := fails || '[F5b a company_admin cannot see means_test_class] ';
+    fails := fails || coalesce('[F5b a company_admin cannot see means_test_class] ', '[field_visibility_regression.sql:104 failure (message had a NULL part)]');
   end if;
   if jsonb_array_length(v_json->'_withheld') <> 0 then
-    fails := fails || '[F5c a company_admin was told fields are withheld when none are] ';
+    fails := fails || coalesce('[F5c a company_admin was told fields are withheld when none are] ', '[field_visibility_regression.sql:107 failure (message had a NULL part)]');
   end if;
 
   -- ---- F6: an unruled field stays visible --------------------------------
   -- Rules narrow the default. A field nobody has written a rule for must not silently vanish.
   ok := public.can_see_field('clients', 'a_field_with_no_rule');
-  if not ok then
-    fails := fails || '[F6 a field with no rule was treated as forbidden] ';
+  if not coalesce(ok, false) then
+    fails := fails || coalesce('[F6 a field with no rule was treated as forbidden] ', '[field_visibility_regression.sql:114 failure (message had a NULL part)]');
   end if;
 
   reset role;
 
-  if fails <> '' then
-    raise exception 'FIELD VISIBILITY REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'FIELD VISIBILITY REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'field visibility regression: all checks passed';
 end $$;

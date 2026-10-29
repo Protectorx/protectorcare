@@ -97,45 +97,45 @@ begin
                                            payment_requested_by, payment_requested_at)
   values (v_t, v_prov, 10, 1.8, 8.2, 'pending', v_m2, now()) returning id into v_forged;
   if (select payment_requested_by from public.provider_remittances where id = v_forged) is not null then
-    fails := fails || '[T4 forged payment request kept on insert] ';
+    fails := fails || coalesce('[T4 forged payment request kept on insert] ', '[tier2_dual_approval_regression.sql:100 failure (message had a NULL part)]');
   end if;
 
   perform set_config('role', 'authenticated', true);
 
   -- ── T1 ────────────────────────────────────────────────────────────────────────────────────────
   perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated', 'aal', 'aal2')::text, true);
-  begin perform public.mark_remittance_paid(r_single); fails := fails || '[T1a paid without a request] ';
-  exception when others then if sqlerrm <> 'payment_request_required' then fails := fails || '[T1a ' || sqlerrm || '] '; end if; end;
-  begin perform public.mark_remittance_paid(v_forged); fails := fails || '[T1b forged-request row paid] ';
-  exception when others then if sqlerrm <> 'payment_request_required' then fails := fails || '[T1b ' || sqlerrm || '] '; end if; end;
+  begin perform public.mark_remittance_paid(r_single); fails := fails || coalesce('[T1a paid without a request] ', '[tier2_dual_approval_regression.sql:107 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'payment_request_required' then fails := fails || coalesce('[T1a ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:108 failure (message had a NULL part)]'); end if; end;
+  begin perform public.mark_remittance_paid(v_forged); fails := fails || coalesce('[T1b forged-request row paid] ', '[tier2_dual_approval_regression.sql:109 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'payment_request_required' then fails := fails || coalesce('[T1b ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:110 failure (message had a NULL part)]'); end if; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated', 'aal', 'aal1')::text, true);
-  begin perform public.request_remittance_payment(r_single); fails := fails || '[T1c request at aal1] ';
-  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[T1c ' || sqlerrm || '] '; end if; end;
+  begin perform public.request_remittance_payment(r_single); fails := fails || coalesce('[T1c request at aal1] ', '[tier2_dual_approval_regression.sql:112 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || coalesce('[T1c ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:113 failure (message had a NULL part)]'); end if; end;
 
   -- ── T2 ────────────────────────────────────────────────────────────────────────────────────────
   perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   v_txt := public.request_remittance_payment(r_single);
-  if v_txt <> 'payment_requested' then fails := fails || '[T2a request: ' || v_txt || '] '; end if;
-  begin perform public.mark_remittance_paid(r_single); fails := fails || '[T2b requester approved own request] ';
-  exception when others then if sqlerrm <> 'second_approver_required' then fails := fails || '[T2b ' || sqlerrm || '] '; end if; end;
+  if v_txt is distinct from 'payment_requested' then fails := fails || coalesce('[T2a request: ' || v_txt || '] ', '[tier2_dual_approval_regression.sql:118 failure (message had a NULL part)]'); end if;
+  begin perform public.mark_remittance_paid(r_single); fails := fails || coalesce('[T2b requester approved own request] ', '[tier2_dual_approval_regression.sql:119 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'second_approver_required' then fails := fails || coalesce('[T2b ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:120 failure (message had a NULL part)]'); end if; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_m2, 'role', 'authenticated')::text, true);
-  begin perform public.mark_remittance_paid(r_single); fails := fails || '[T2c approved at aal1] ';
-  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[T2c ' || sqlerrm || '] '; end if; end;
+  begin perform public.mark_remittance_paid(r_single); fails := fails || coalesce('[T2c approved at aal1] ', '[tier2_dual_approval_regression.sql:122 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || coalesce('[T2c ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:123 failure (message had a NULL part)]'); end if; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_wuser, 'role', 'authenticated', 'aal', 'aal2')::text, true);
-  begin perform public.mark_remittance_paid(r_single); fails := fails || '[T2d worker paid] ';
-  exception when others then if sqlerrm <> 'forbidden' then fails := fails || '[T2d ' || sqlerrm || '] '; end if; end;
+  begin perform public.mark_remittance_paid(r_single); fails := fails || coalesce('[T2d worker paid] ', '[tier2_dual_approval_regression.sql:125 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'forbidden' then fails := fails || coalesce('[T2d ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:126 failure (message had a NULL part)]'); end if; end;
 
   -- ── T3 ────────────────────────────────────────────────────────────────────────────────────────
   perform set_config('request.jwt.claims', json_build_object('sub', v_m2, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   v_txt := public.mark_remittance_paid(r_single);
   perform set_config('role', 'postgres', true); reset role;
-  if v_txt <> 'paid' or (select status from public.provider_remittances where id = r_single) <> 'paid'
+  if v_txt is distinct from 'paid' or (select status from public.provider_remittances where id = r_single) is distinct from 'paid'
      or (select paid_by from public.provider_remittances where id = r_single) is distinct from v_m2 then
-    fails := fails || '[T3a not paid by the second approver] ';
+    fails := fails || coalesce('[T3a not paid by the second approver] ', '[tier2_dual_approval_regression.sql:134 failure (message had a NULL part)]');
   end if;
   if not exists (select 1 from public.audit_logs where entity_id = r_single and action = 'remittance_paid'
                   and user_id = v_m2 and new_data->>'requested_by' = v_m1::text) then
-    fails := fails || '[T3b no audit of the two approvers] ';
+    fails := fails || coalesce('[T3b no audit of the two approvers] ', '[tier2_dual_approval_regression.sql:138 failure (message had a NULL part)]');
   end if;
 
   -- ── T5 adjusted shift ────────────────────────────────────────────────────────────────────────
@@ -153,22 +153,22 @@ begin
   perform public.request_remittance_payment(r2_re);
   select count(*) into n from public.provider_remittances
    where shift_id = s2 and status in ('pending', 'approved') and payment_requested_by is null;
-  if n <> 0 then fails := fails || '[T5a request left ' || n || ' open rows of the shift unrequested] '; end if;
+  if n <> 0 then fails := fails || coalesce('[T5a request left ' || n || ' open rows of the shift unrequested] ', '[tier2_dual_approval_regression.sql:156 failure (message had a NULL part)]'); end if;
   -- a row the request didn't cover (a later re-post) blocks the payment
   perform set_config('role', 'postgres', true); reset role;
   update public.provider_remittances set payment_requested_by = null
    where id = (select id from public.provider_remittances where shift_id = s2 and entry_kind = 'reversal' and status = 'pending' limit 1);
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_m2, 'role', 'authenticated', 'aal', 'aal2')::text, true);
-  begin perform public.mark_remittance_paid(r2_re); fails := fails || '[T5b paid a net with an unrequested row] ';
-  exception when others then if sqlerrm <> 'payment_request_required' then fails := fails || '[T5b ' || sqlerrm || '] '; end if; end;
+  begin perform public.mark_remittance_paid(r2_re); fails := fails || coalesce('[T5b paid a net with an unrequested row] ', '[tier2_dual_approval_regression.sql:163 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'payment_request_required' then fails := fails || coalesce('[T5b ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:164 failure (message had a NULL part)]'); end if; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   perform public.request_remittance_payment(r2_re);
   perform set_config('request.jwt.claims', json_build_object('sub', v_m2, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   v_txt := public.mark_remittance_paid(r2_re);
   perform set_config('role', 'postgres', true); reset role;
   if exists (select 1 from public.provider_remittances where shift_id = s2 and status not in ('paid', 'superseded')) then
-    fails := fails || '[T5c the shift net was not settled] ';
+    fails := fails || coalesce('[T5c the shift net was not settled] ', '[tier2_dual_approval_regression.sql:171 failure (message had a NULL part)]');
   end if;
 
   -- ── T6 bank change ───────────────────────────────────────────────────────────────────────────
@@ -177,30 +177,30 @@ begin
   returning id into pcr;
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated')::text, true);
-  begin perform public.review_profile_change(pcr, true, null); fails := fails || '[T6a bank approved at aal1] ';
-  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[T6a ' || sqlerrm || '] '; end if; end;
+  begin perform public.review_profile_change(pcr, true, null); fails := fails || coalesce('[T6a bank approved at aal1] ', '[tier2_dual_approval_regression.sql:180 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || coalesce('[T6a ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:181 failure (message had a NULL part)]'); end if; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   j := public.review_profile_change(pcr, true, 'checked with the worker');
-  if j->>'status' <> 'pending_second_approval' then fails := fails || '[T6b first approval: ' || j::text || '] '; end if;
-  begin perform public.review_profile_change(pcr, true, null); fails := fails || '[T6c same approver twice] ';
-  exception when others then if sqlerrm <> 'second_approver_required' then fails := fails || '[T6c ' || sqlerrm || '] '; end if; end;
+  if j->>'status' is distinct from 'pending_second_approval' then fails := fails || coalesce('[T6b first approval: ' || j::text || '] ', '[tier2_dual_approval_regression.sql:184 failure (message had a NULL part)]'); end if;
+  begin perform public.review_profile_change(pcr, true, null); fails := fails || coalesce('[T6c same approver twice] ', '[tier2_dual_approval_regression.sql:185 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'second_approver_required' then fails := fails || coalesce('[T6c ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:186 failure (message had a NULL part)]'); end if; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_m2, 'role', 'authenticated', 'aal', 'aal1')::text, true);
-  begin perform public.review_profile_change(pcr, true, null); fails := fails || '[T6d second approval at aal1] ';
-  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[T6d ' || sqlerrm || '] '; end if; end;
+  begin perform public.review_profile_change(pcr, true, null); fails := fails || coalesce('[T6d second approval at aal1] ', '[tier2_dual_approval_regression.sql:188 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || coalesce('[T6d ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:189 failure (message had a NULL part)]'); end if; end;
   perform set_config('role', 'postgres', true); reset role;
-  if (select status from public.profile_change_requests where id = pcr) <> 'pending'
+  if (select status from public.profile_change_requests where id = pcr) is distinct from 'pending'
      or (select effective_at from public.profile_change_requests where id = pcr) is not null
      or (select first_approved_by from public.profile_change_requests where id = pcr) is distinct from v_m1 then
-    fails := fails || '[T6e first approval started the cooling-off or was not recorded] ';
+    fails := fails || coalesce('[T6e first approval started the cooling-off or was not recorded] ', '[tier2_dual_approval_regression.sql:194 failure (message had a NULL part)]');
   end if;
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_m2, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   j := public.review_profile_change(pcr, true, null);
   perform set_config('role', 'postgres', true); reset role;
-  if j->>'status' <> 'approved' or (select effective_at from public.profile_change_requests where id = pcr) is null then
-    fails := fails || '[T6f second approval did not start the cooling-off: ' || j::text || '] ';
+  if j->>'status' is distinct from 'approved' or (select effective_at from public.profile_change_requests where id = pcr) is null then
+    fails := fails || coalesce('[T6f second approval did not start the cooling-off: ' || j::text || '] ', '[tier2_dual_approval_regression.sql:201 failure (message had a NULL part)]');
   end if;
-  if (select bank_bsb from public.employees where id = v_e_w) <> '000-000' then fails := fails || '[T6g bank changed before the cooling-off] '; end if;
+  if (select bank_bsb from public.employees where id = v_e_w) is distinct from '000-000' then fails := fails || coalesce('[T6g bank changed before the cooling-off] ', '[tier2_dual_approval_regression.sql:203 failure (message had a NULL part)]'); end if;
 
   -- ── T7 super + single-action reject ──────────────────────────────────────────────────────────
   insert into public.profile_change_requests (tenant_id, employee_id, requested_by, field_section, requested_changes, status)
@@ -208,54 +208,54 @@ begin
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_adm, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   j := public.review_profile_change(pcr2, true, null);
-  if j->>'status' <> 'pending_second_approval' then fails := fails || '[T7a super single approval: ' || j::text || '] '; end if;
+  if j->>'status' is distinct from 'pending_second_approval' then fails := fails || coalesce('[T7a super single approval: ' || j::text || '] ', '[tier2_dual_approval_regression.sql:211 failure (message had a NULL part)]'); end if;
   perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated')::text, true);
   j := public.review_profile_change(pcr2, false, 'not verified');
-  if j->>'status' <> 'rejected' then fails := fails || '[T7b reject: ' || j::text || '] '; end if;
+  if j->>'status' is distinct from 'rejected' then fails := fails || coalesce('[T7b reject: ' || j::text || '] ', '[tier2_dual_approval_regression.sql:214 failure (message had a NULL part)]'); end if;
 
   -- ── T8 direct writes ─────────────────────────────────────────────────────────────────────────
   perform set_config('request.jwt.claims', json_build_object('sub', v_wuser, 'role', 'authenticated')::text, true);
   begin
     insert into public.profile_change_requests (tenant_id, employee_id, requested_by, field_section, requested_changes, status, effective_at)
     values (v_t, v_e_w, v_wuser, 'bank', '{"bank_bsb":"999-999"}', 'approved', now() - interval '1 day');
-    fails := fails || '[T8a worker inserted an approved bank change] ';
-  exception when others then if sqlstate <> '42501' then fails := fails || '[T8a ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[T8a worker inserted an approved bank change] ', '[tier2_dual_approval_regression.sql:221 failure (message had a NULL part)]');
+  exception when others then if sqlstate <> '42501' then fails := fails || coalesce('[T8a ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:222 failure (message had a NULL part)]'); end if; end;
   insert into public.profile_change_requests (tenant_id, employee_id, requested_by, field_section, requested_changes, status, first_approved_by, first_approved_at)
   values (v_t, v_e_w, v_wuser, 'bank', '{"bank_bsb":"999-999"}', 'pending', v_m1, now()) returning id into pcr2;
   perform set_config('request.jwt.claims', json_build_object('sub', v_adm, 'role', 'authenticated')::text, true);
   begin
     update public.profile_change_requests set status = 'approved', effective_at = now() - interval '1 day' where id = pcr2;
     get diagnostics n = row_count;
-    if n > 0 then fails := fails || '[T8b admin approved by UPDATE] '; end if;
-  exception when others then if sqlstate <> '42501' then fails := fails || '[T8b ' || sqlerrm || '] '; end if; end;
+    if n > 0 then fails := fails || coalesce('[T8b admin approved by UPDATE] ', '[tier2_dual_approval_regression.sql:229 failure (message had a NULL part)]'); end if;
+  exception when others then if sqlstate <> '42501' then fails := fails || coalesce('[T8b ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:230 failure (message had a NULL part)]'); end if; end;
   perform set_config('role', 'postgres', true); reset role;
   if (select first_approved_by from public.profile_change_requests where id = pcr2) is not null then
-    fails := fails || '[T8c forged first approval kept on insert] ';
+    fails := fails || coalesce('[T8c forged first approval kept on insert] ', '[tier2_dual_approval_regression.sql:233 failure (message had a NULL part)]');
   end if;
 
   -- ── T10 cross-tenant platform_admin, override on ─────────────────────────────────────────────
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_ops, 'role', 'authenticated', 'aal', 'aal2')::text, true);
-  begin perform public.request_remittance_payment(v_forged); fails := fails || '[T10a other-tenant platform_admin requested a payment] ';
-  exception when others then if sqlerrm <> 'forbidden' then fails := fails || '[T10a ' || sqlerrm || '] '; end if; end;
+  begin perform public.request_remittance_payment(v_forged); fails := fails || coalesce('[T10a other-tenant platform_admin requested a payment] ', '[tier2_dual_approval_regression.sql:239 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'forbidden' then fails := fails || coalesce('[T10a ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:240 failure (message had a NULL part)]'); end if; end;
   -- a request made in the tenant can't be approved or withdrawn from outside it
   perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   v_txt := public.request_remittance_payment(v_forged);
-  if v_txt <> 'payment_requested' then fails := fails || '[T10b fixture request: ' || v_txt || '] '; end if;
+  if v_txt is distinct from 'payment_requested' then fails := fails || coalesce('[T10b fixture request: ' || v_txt || '] ', '[tier2_dual_approval_regression.sql:244 failure (message had a NULL part)]'); end if;
   perform set_config('request.jwt.claims', json_build_object('sub', v_ops, 'role', 'authenticated', 'aal', 'aal2')::text, true);
-  begin perform public.mark_remittance_paid(v_forged); fails := fails || '[T10c other-tenant platform_admin paid a remittance] ';
-  exception when others then if sqlerrm <> 'forbidden' then fails := fails || '[T10c ' || sqlerrm || '] '; end if; end;
-  begin perform public.cancel_remittance_payment_request(v_forged); fails := fails || '[T10d other-tenant platform_admin withdrew a request] ';
-  exception when others then if sqlerrm <> 'forbidden' then fails := fails || '[T10d ' || sqlerrm || '] '; end if; end;
+  begin perform public.mark_remittance_paid(v_forged); fails := fails || coalesce('[T10c other-tenant platform_admin paid a remittance] ', '[tier2_dual_approval_regression.sql:246 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'forbidden' then fails := fails || coalesce('[T10c ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:247 failure (message had a NULL part)]'); end if; end;
+  begin perform public.cancel_remittance_payment_request(v_forged); fails := fails || coalesce('[T10d other-tenant platform_admin withdrew a request] ', '[tier2_dual_approval_regression.sql:248 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'forbidden' then fails := fails || coalesce('[T10d ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:249 failure (message had a NULL part)]'); end if; end;
   perform set_config('role', 'postgres', true); reset role;
-  if (select status from public.provider_remittances where id = v_forged) <> 'pending'
+  if (select status from public.provider_remittances where id = v_forged) is distinct from 'pending'
      or (select payment_requested_by from public.provider_remittances where id = v_forged) is distinct from v_m1 then
-    fails := fails || '[T10e a refused cross-tenant call changed the remittance] ';
+    fails := fails || coalesce('[T10e a refused cross-tenant call changed the remittance] ', '[tier2_dual_approval_regression.sql:253 failure (message had a NULL part)]');
   end if;
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   v_txt := public.cancel_remittance_payment_request(v_forged);
-  if v_txt <> 'cancelled' then fails := fails || '[T10f in-tenant withdraw: ' || v_txt || '] '; end if;
+  if v_txt is distinct from 'cancelled' then fails := fails || coalesce('[T10f in-tenant withdraw: ' || v_txt || '] ', '[tier2_dual_approval_regression.sql:258 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true); reset role;
 
   -- ── T9 override off ──────────────────────────────────────────────────────────────────────────
@@ -265,7 +265,7 @@ begin
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated', 'aal', 'aal1')::text, true);
   j := public.review_profile_change(pcr_e, true, null);
-  if j->>'status' <> 'applied' then fails := fails || '[T9a emergency contact, override on, aal1: ' || j::text || '] '; end if;
+  if j->>'status' is distinct from 'applied' then fails := fails || coalesce('[T9a emergency contact, override on, aal1: ' || j::text || '] ', '[tier2_dual_approval_regression.sql:268 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true); reset role;
 
   update public.platform_policies set value = 'false'::jsonb where key = 'dual_factor_override';
@@ -275,33 +275,33 @@ begin
   values (v_t, v_e_w, v_wuser, 'emergency_contact', '{"emergency_contact_name":"Kin Two"}', 'pending') returning id into pcr_e2;
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated', 'aal', 'aal1')::text, true);
-  begin perform public.review_profile_change(pcr2, true, null); fails := fails || '[T9b override off: bank approved at aal1] ';
-  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[T9b ' || sqlerrm || '] '; end if; end;
-  begin perform public.review_profile_change(pcr_s, true, null); fails := fails || '[T9c override off: super approved at aal1] ';
-  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[T9c ' || sqlerrm || '] '; end if; end;
+  begin perform public.review_profile_change(pcr2, true, null); fails := fails || coalesce('[T9b override off: bank approved at aal1] ', '[tier2_dual_approval_regression.sql:278 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || coalesce('[T9b ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:279 failure (message had a NULL part)]'); end if; end;
+  begin perform public.review_profile_change(pcr_s, true, null); fails := fails || coalesce('[T9c override off: super approved at aal1] ', '[tier2_dual_approval_regression.sql:280 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || coalesce('[T9c ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:281 failure (message had a NULL part)]'); end if; end;
   -- no claims at all (no aal) is refused too
   perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated')::text, true);
-  begin perform public.review_profile_change(pcr2, true, null); fails := fails || '[T9d override off: bank approved without aal] ';
-  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[T9d ' || sqlerrm || '] '; end if; end;
+  begin perform public.review_profile_change(pcr2, true, null); fails := fails || coalesce('[T9d override off: bank approved without aal] ', '[tier2_dual_approval_regression.sql:284 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || coalesce('[T9d ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:285 failure (message had a NULL part)]'); end if; end;
   -- emergency contact with the override OFF: still one approver at aal1
   j := public.review_profile_change(pcr_e2, true, null);
-  if j->>'status' <> 'applied' then fails := fails || '[T9e emergency contact, override off, aal1: ' || j::text || '] '; end if;
+  if j->>'status' is distinct from 'applied' then fails := fails || coalesce('[T9e emergency contact, override off, aal1: ' || j::text || '] ', '[tier2_dual_approval_regression.sql:288 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true); reset role;
-  if (select status from public.profile_change_requests where id = pcr2) <> 'pending'
+  if (select status from public.profile_change_requests where id = pcr2) is distinct from 'pending'
      or (select first_approved_by from public.profile_change_requests where id = pcr2) is not null
-     or (select status from public.profile_change_requests where id = pcr_s) <> 'pending' then
-    fails := fails || '[T9f a refused aal1 approval changed the request] ';
+     or (select status from public.profile_change_requests where id = pcr_s) is distinct from 'pending' then
+    fails := fails || coalesce('[T9f a refused aal1 approval changed the request] ', '[tier2_dual_approval_regression.sql:293 failure (message had a NULL part)]');
   end if;
   if (select emergency_contact_name from public.employees where id = v_e_w) is distinct from 'Kin Two' then
-    fails := fails || '[T9g emergency contact not applied] ';
+    fails := fails || coalesce('[T9g emergency contact not applied] ', '[tier2_dual_approval_regression.sql:296 failure (message had a NULL part)]');
   end if;
   -- one approver at aal2 approves bank and super outright (no second approver with the override off)
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   j := public.review_profile_change(pcr2, true, null);
-  if j->>'status' <> 'approved' then fails := fails || '[T9h override off: bank single approval at aal2 ' || j::text || '] '; end if;
+  if j->>'status' is distinct from 'approved' then fails := fails || coalesce('[T9h override off: bank single approval at aal2 ' || j::text || '] ', '[tier2_dual_approval_regression.sql:302 failure (message had a NULL part)]'); end if;
   j := public.review_profile_change(pcr_s, true, null);
-  if j->>'status' <> 'approved' then fails := fails || '[T9i override off: super single approval at aal2 ' || j::text || '] '; end if;
+  if j->>'status' is distinct from 'approved' then fails := fails || coalesce('[T9i override off: super single approval at aal2 ' || j::text || '] ', '[tier2_dual_approval_regression.sql:304 failure (message had a NULL part)]'); end if;
   -- rejecting stays a single action at any level
   perform set_config('role', 'postgres', true); reset role;
   insert into public.profile_change_requests (tenant_id, employee_id, requested_by, field_section, requested_changes, status)
@@ -309,58 +309,58 @@ begin
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_m2, 'role', 'authenticated', 'aal', 'aal1')::text, true);
   j := public.review_profile_change(pcr, false, 'not verified');
-  if j->>'status' <> 'rejected' then fails := fails || '[T9j override off: reject at aal1 ' || j::text || '] '; end if;
+  if j->>'status' is distinct from 'rejected' then fails := fails || coalesce('[T9j override off: reject at aal1 ' || j::text || '] ', '[tier2_dual_approval_regression.sql:312 failure (message had a NULL part)]'); end if;
   -- remittances with the override off: one Tier 2 user, but MFA (aal2) is still required (20261002050300)
   perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated')::text, true);
-  begin perform public.mark_remittance_paid(r1); fails := fails || '[T9k1 override off: paid without aal] ';
-  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[T9k1 ' || sqlerrm || '] '; end if; end;
+  begin perform public.mark_remittance_paid(r1); fails := fails || coalesce('[T9k1 override off: paid without aal] ', '[tier2_dual_approval_regression.sql:315 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || coalesce('[T9k1 ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:316 failure (message had a NULL part)]'); end if; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated', 'aal', 'aal1')::text, true);
-  begin perform public.mark_remittance_paid(r1); fails := fails || '[T9k2 override off: paid at aal1] ';
-  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[T9k2 ' || sqlerrm || '] '; end if; end;
+  begin perform public.mark_remittance_paid(r1); fails := fails || coalesce('[T9k2 override off: paid at aal1] ', '[tier2_dual_approval_regression.sql:318 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || coalesce('[T9k2 ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:319 failure (message had a NULL part)]'); end if; end;
   perform set_config('role', 'postgres', true); reset role;
-  if (select status from public.provider_remittances where id = r1) = 'paid' then fails := fails || '[T9k3 an aal1 attempt paid the remittance] '; end if;
+  if (select status from public.provider_remittances where id = r1) = 'paid' then fails := fails || coalesce('[T9k3 an aal1 attempt paid the remittance] ', '[tier2_dual_approval_regression.sql:321 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'authenticated', true);
   -- a platform_admin of another tenant is refused at aal2 with the override off too
   perform set_config('request.jwt.claims', json_build_object('sub', v_ops, 'role', 'authenticated', 'aal', 'aal2')::text, true);
-  begin perform public.mark_remittance_paid(r1); fails := fails || '[T10g override off: other-tenant platform_admin paid] ';
-  exception when others then if sqlerrm <> 'forbidden' then fails := fails || '[T10g ' || sqlerrm || '] '; end if; end;
+  begin perform public.mark_remittance_paid(r1); fails := fails || coalesce('[T10g override off: other-tenant platform_admin paid] ', '[tier2_dual_approval_regression.sql:325 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'forbidden' then fails := fails || coalesce('[T10g ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:326 failure (message had a NULL part)]'); end if; end;
   -- one Tier 2 user of the tenant at aal2 pays it with no request and no second approver
   perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   v_txt := public.mark_remittance_paid(r1);
-  if v_txt <> 'paid' then fails := fails || '[T9k override off: single-approver pay at aal2 ' || v_txt || '] '; end if;
+  if v_txt is distinct from 'paid' then fails := fails || coalesce('[T9k override off: single-approver pay at aal2 ' || v_txt || '] ', '[tier2_dual_approval_regression.sql:330 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true); reset role;
-  if (select paid_by from public.provider_remittances where id = r1) is distinct from v_m1 then fails := fails || '[T9k4 paid_by not recorded] '; end if;
+  if (select paid_by from public.provider_remittances where id = r1) is distinct from v_m1 then fails := fails || coalesce('[T9k4 paid_by not recorded] ', '[tier2_dual_approval_regression.sql:332 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated')::text, true);
-  begin perform public.request_remittance_payment(v_forged); fails := fails || '[T9l request accepted with override off] ';
-  exception when others then if sqlerrm <> 'dual_factor_off' then fails := fails || '[T9l ' || sqlerrm || '] '; end if; end;
+  begin perform public.request_remittance_payment(v_forged); fails := fails || coalesce('[T9l request accepted with override off] ', '[tier2_dual_approval_regression.sql:335 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'dual_factor_off' then fails := fails || coalesce('[T9l ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:336 failure (message had a NULL part)]'); end if; end;
   perform set_config('role', 'postgres', true); reset role;
 
   -- ── T11 audit exports, override still off ────────────────────────────────────────────────────
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_ops, 'role', 'authenticated', 'aal', 'aal1')::text, true);
-  begin perform public.prtcas_request_audit_export(v_t, 'screening_audit', null, null, 'override off check'); fails := fails || '[T11a override off: export requested at aal1] ';
-  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[T11a ' || sqlerrm || '] '; end if; end;
+  begin perform public.prtcas_request_audit_export(v_t, 'screening_audit', null, null, 'override off check'); fails := fails || coalesce('[T11a override off: export requested at aal1] ', '[tier2_dual_approval_regression.sql:342 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || coalesce('[T11a ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:343 failure (message had a NULL part)]'); end if; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_ops, 'role', 'authenticated')::text, true);
-  begin perform public.prtcas_request_audit_export(v_t, 'screening_audit', null, null, 'override off check'); fails := fails || '[T11b override off: export requested without aal] ';
-  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[T11b ' || sqlerrm || '] '; end if; end;
+  begin perform public.prtcas_request_audit_export(v_t, 'screening_audit', null, null, 'override off check'); fails := fails || coalesce('[T11b override off: export requested without aal] ', '[tier2_dual_approval_regression.sql:345 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || coalesce('[T11b ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:346 failure (message had a NULL part)]'); end if; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_ops, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   v_xreq := public.prtcas_request_audit_export(v_t, 'screening_audit', null, null, 'override off check');
   perform set_config('request.jwt.claims', json_build_object('sub', v_ops, 'role', 'authenticated', 'aal', 'aal1')::text, true);
-  begin perform public.prtcas_screening_audit(v_t); fails := fails || '[T11c override off: export run at aal1] ';
-  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[T11c ' || sqlerrm || '] '; end if; end;
+  begin perform public.prtcas_screening_audit(v_t); fails := fails || coalesce('[T11c override off: export run at aal1] ', '[tier2_dual_approval_regression.sql:350 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || coalesce('[T11c ' || sqlerrm || '] ', '[tier2_dual_approval_regression.sql:351 failure (message had a NULL part)]'); end if; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_ops, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   perform public.prtcas_screening_audit(v_t);
   perform set_config('role', 'postgres', true); reset role;
   if not exists (select 1 from public.audit_export_requests where id = v_xreq and status = 'approved' and auto_approved
                     and decided_by is null and export_count = 1) then
-    fails := fails || '[T11d override off: aal2 single-approver export not approved on creation / not counted] ';
+    fails := fails || coalesce('[T11d override off: aal2 single-approver export not approved on creation / not counted] ', '[tier2_dual_approval_regression.sql:357 failure (message had a NULL part)]');
   end if;
   if not exists (select 1 from public.audit_logs where tenant_id = v_t and action = 'audit_export' and entity_id = v_xreq and user_id = v_ops) then
-    fails := fails || '[T11e export not logged] ';
+    fails := fails || coalesce('[T11e export not logged] ', '[tier2_dual_approval_regression.sql:360 failure (message had a NULL part)]');
   end if;
 
-  if fails <> '' then raise exception 'FAIL tier2 dual approval: %', fails; end if;
+  if fails is distinct from '' then raise exception 'FAIL tier2 dual approval: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'PASS tier2 dual approval (T1-T11)';
 end $$;
 

@@ -36,30 +36,30 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   select string_agg(full_name || ':' || status || ':' || capacity_hours::int || ':' || rostered_hours::int, ',' order by full_name) into v_s
     from public.worker_capacity_week(v_wk);
-  if v_s is distinct from 'Alice Near:near:10:9,Bob Open:idle:38:0,Dana Blocked:blocked:20:0' then fails := fails || '[C1 ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from 'Alice Near:near:10:9,Bob Open:idle:38:0,Dana Blocked:blocked:20:0' then fails := fails || coalesce('[C1 ' || coalesce(v_s, 'null') || '] ', '[worker_capacity_regression.sql:39 failure (message had a NULL part)]'); end if;
 
   perform public.set_worker_capacity(v_a, 8);
   select status into v_s from public.worker_capacity_week(v_wk) where employee_id = v_a;
-  if v_s is distinct from 'over' then fails := fails || '[C2 over ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from 'over' then fails := fails || coalesce('[C2 over ' || coalesce(v_s, 'null') || '] ', '[worker_capacity_regression.sql:43 failure (message had a NULL part)]'); end if;
   begin
     perform public.set_worker_capacity(v_a, 200);
-    fails := fails || '[C3 accepted 200 h] ';
-  exception when others then if sqlerrm <> 'invalid_hours' then fails := fails || '[C3 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[C3 accepted 200 h] ', '[worker_capacity_regression.sql:46 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'invalid_hours' then fails := fails || coalesce('[C3 unexpected: ' || sqlerrm || '] ', '[worker_capacity_regression.sql:47 failure (message had a NULL part)]'); end if; end;
 
   -- matcher: only Bob has compliant open capacity
   perform set_config('role', 'postgres', true); reset role;
   perform public.suggest_roster_fills();
   select message into v_msg from public.notifications where user_id = v_mgr and title like 'Unfilled shift%' order by created_at desc limit 1;
-  if v_msg is null or v_msg not like '%1 with open capacity: Bob Open.%' then fails := fails || '[M1 ' || coalesce(v_msg, 'null') || '] '; end if;
+  if v_msg is null or v_msg not like '%1 with open capacity: Bob Open.%' then fails := fails || coalesce('[M1 ' || coalesce(v_msg, 'null') || '] ', '[worker_capacity_regression.sql:53 failure (message had a NULL part)]'); end if;
 
   -- workers can't see capacity
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', gen_random_uuid(), 'role', 'authenticated')::text, true);
   select count(*) into v_n from public.worker_capacity_week(v_wk);
-  if v_n <> 0 then fails := fails || '[X1 leaked] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[X1 leaked] ', '[worker_capacity_regression.sql:59 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true); reset role;
 
-  if fails <> '' then raise exception 'worker capacity regression failed: %', fails; end if;
+  if fails is distinct from '' then raise exception 'worker capacity regression failed: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'worker capacity regression: all checks passed';
 end $$;
 

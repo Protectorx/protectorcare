@@ -57,9 +57,9 @@ begin
   insert into storage.objects (bucket_id, name, owner) values ('intake-uploads', v_p1, null);
   select * into r from public.upload_scans where bucket = 'intake-uploads' and path = v_p1;
   if r.path is null then
-    fails := fails || '[Q1 storage trigger recorded no scan row] ';
+    fails := fails || coalesce('[Q1 storage trigger recorded no scan row] ', '[upload_release_tenant_regression.sql:60 failure (message had a NULL part)]');
   elsif r.tenant_id is not null or r.submission_id is not null then
-    fails := fails || '[Q1 trigger row already attributed — the race this pins has changed] ';
+    fails := fails || coalesce('[Q1 trigger row already attributed — the race this pins has changed] ', '[upload_release_tenant_regression.sql:62 failure (message had a NULL part)]');
   end if;
   -- submit-form now upserts the attribution (the old plain insert hit the primary key here).
   update public.upload_scans set scan_status = 'error', scan_detail = 'no AV provider' where bucket = 'intake-uploads' and path = v_p1;
@@ -69,9 +69,9 @@ begin
     set tenant_id = excluded.tenant_id, submission_id = excluded.submission_id, sha256 = excluded.sha256,
         declared_type = excluded.declared_type, size_bytes = excluded.size_bytes;
   select * into r from public.upload_scans where bucket = 'intake-uploads' and path = v_p1;
-  if r.tenant_id is distinct from v_plat or r.submission_id is distinct from v_sub or r.scan_status::text <> 'error' then
-    fails := fails || '[Q1 upsert: tenant=' || coalesce(r.tenant_id::text, 'null') || ' sub=' || coalesce(r.submission_id::text, 'null')
-             || ' status=' || r.scan_status || '] ';
+  if r.tenant_id is distinct from v_plat or r.submission_id is distinct from v_sub or r.scan_status::text is distinct from 'error' then
+    fails := fails || coalesce('[Q1 upsert: tenant=' || coalesce(r.tenant_id::text, 'null') || ' sub=' || coalesce(r.submission_id::text, 'null')
+             || ' status=' || r.scan_status || '] ', '[upload_release_tenant_regression.sql:73 failure (message had a NULL part)]');
   end if;
 
   -- Unattributed rows, exactly as production holds them after the race (scanner unavailable).
@@ -85,9 +85,9 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_oadmin, 'role', 'authenticated')::text, true);
   begin
     perform public.release_quarantined_upload('intake-uploads', v_p2);
-    fails := fails || '[Q4 another organisation''s admin released a PRTCAS receipt] ';
+    fails := fails || coalesce('[Q4 another organisation''s admin released a PRTCAS receipt] ', '[upload_release_tenant_regression.sql:88 failure (message had a NULL part)]');
   exception when others then
-    if sqlerrm <> 'forbidden' then fails := fails || '[Q4 ' || sqlstate || ' ' || sqlerrm || '] '; end if;
+    if sqlerrm <> 'forbidden' then fails := fails || coalesce('[Q4 ' || sqlstate || ' ' || sqlerrm || '] ', '[upload_release_tenant_regression.sql:90 failure (message had a NULL part)]'); end if;
   end;
 
   -- ---- Q2 platform admin releases an unattributed receipt ------------------------------------------
@@ -95,7 +95,7 @@ begin
   begin
     perform public.release_quarantined_upload('intake-uploads', v_p2);
   exception when others then
-    fails := fails || '[Q2 release failed: ' || sqlstate || ' ' || sqlerrm || '] ';
+    fails := fails || coalesce('[Q2 release failed: ' || sqlstate || ' ' || sqlerrm || '] ', '[upload_release_tenant_regression.sql:98 failure (message had a NULL part)]');
   end;
 
   -- ---- Q3 PRTCAS company admin releases one too ------------------------------------------------------
@@ -103,23 +103,23 @@ begin
   begin
     perform public.release_quarantined_upload('intake-uploads', v_p3);
   exception when others then
-    fails := fails || '[Q3 PRTCAS admin release failed: ' || sqlstate || ' ' || sqlerrm || '] ';
+    fails := fails || coalesce('[Q3 PRTCAS admin release failed: ' || sqlstate || ' ' || sqlerrm || '] ', '[upload_release_tenant_regression.sql:106 failure (message had a NULL part)]');
   end;
 
   -- ---- Q5 infected is never released ------------------------------------------------------------------
   perform set_config('request.jwt.claims', json_build_object('sub', v_padmin, 'role', 'authenticated')::text, true);
   begin
     perform public.release_quarantined_upload('intake-uploads', v_p4);
-    fails := fails || '[Q5 an infected file was released] ';
+    fails := fails || coalesce('[Q5 an infected file was released] ', '[upload_release_tenant_regression.sql:113 failure (message had a NULL part)]');
   exception when others then
-    if sqlerrm <> 'cannot release an infected file' then fails := fails || '[Q5 ' || sqlerrm || '] '; end if;
+    if sqlerrm <> 'cannot release an infected file' then fails := fails || coalesce('[Q5 ' || sqlerrm || '] ', '[upload_release_tenant_regression.sql:115 failure (message had a NULL part)]'); end if;
   end;
 
   -- ---- Q6 unattributable object elsewhere -------------------------------------------------------------
   begin
     perform public.release_quarantined_upload('files', v_files);
   exception when others then
-    fails := fails || '[Q6 release failed: ' || sqlstate || ' ' || sqlerrm || '] ';
+    fails := fails || coalesce('[Q6 release failed: ' || sqlstate || ' ' || sqlerrm || '] ', '[upload_release_tenant_regression.sql:122 failure (message had a NULL part)]');
   end;
 
   perform set_config('request.jwt.claims', '', true);
@@ -127,35 +127,35 @@ begin
 
   -- ---- outcomes ---------------------------------------------------------------------------------------
   select * into r from public.upload_scans where bucket = 'intake-uploads' and path = v_p2;
-  if r.scan_status::text <> 'clean' or r.tenant_id is distinct from v_plat or r.submission_id is distinct from v_sub2 then
-    fails := fails || '[Q2 row status=' || r.scan_status || ' tenant=' || coalesce(r.tenant_id::text, 'null') || ' sub=' || coalesce(r.submission_id::text, 'null') || '] ';
+  if r.scan_status::text is distinct from 'clean' or r.tenant_id is distinct from v_plat or r.submission_id is distinct from v_sub2 then
+    fails := fails || coalesce('[Q2 row status=' || r.scan_status || ' tenant=' || coalesce(r.tenant_id::text, 'null') || ' sub=' || coalesce(r.submission_id::text, 'null') || '] ', '[upload_release_tenant_regression.sql:131 failure (message had a NULL part)]');
   end if;
   select count(*) into n from public.audit_logs
    where action = 'upload_quarantine_manual_release' and tenant_id = v_plat and user_id = v_padmin
      and entity_id = v_sub2 and new_data->>'path' = v_p2 and new_data->>'prev_status' = 'error';
-  if n <> 1 then fails := fails || '[Q2 audit rows against the PRTCAS tenant: ' || n || '] '; end if;
+  if n <> 1 then fails := fails || coalesce('[Q2 audit rows against the PRTCAS tenant: ' || n || '] ', '[upload_release_tenant_regression.sql:136 failure (message had a NULL part)]'); end if;
 
   select * into r from public.upload_scans where bucket = 'intake-uploads' and path = v_p3;
-  if r.scan_status::text <> 'clean' or r.tenant_id is distinct from v_plat then
-    fails := fails || '[Q3 row status=' || r.scan_status || ' tenant=' || coalesce(r.tenant_id::text, 'null') || '] ';
+  if r.scan_status::text is distinct from 'clean' or r.tenant_id is distinct from v_plat then
+    fails := fails || coalesce('[Q3 row status=' || r.scan_status || ' tenant=' || coalesce(r.tenant_id::text, 'null') || '] ', '[upload_release_tenant_regression.sql:140 failure (message had a NULL part)]');
   end if;
   select count(*) into n from public.audit_logs where action = 'upload_quarantine_manual_release' and user_id = v_cadmin and tenant_id = v_plat;
-  if n <> 1 then fails := fails || '[Q3 audit rows: ' || n || '] '; end if;
+  if n <> 1 then fails := fails || coalesce('[Q3 audit rows: ' || n || '] ', '[upload_release_tenant_regression.sql:143 failure (message had a NULL part)]'); end if;
 
   select count(*) into n from public.audit_logs where action = 'upload_quarantine_manual_release' and user_id = v_oadmin;
-  if n <> 0 then fails := fails || '[Q4 refused release left an audit row] '; end if;
+  if n <> 0 then fails := fails || coalesce('[Q4 refused release left an audit row] ', '[upload_release_tenant_regression.sql:146 failure (message had a NULL part)]'); end if;
 
   select * into r from public.upload_scans where bucket = 'intake-uploads' and path = v_p4;
-  if r.scan_status::text <> 'infected' then fails := fails || '[Q5 infected row became ' || r.scan_status || '] '; end if;
+  if r.scan_status::text is distinct from 'infected' then fails := fails || coalesce('[Q5 infected row became ' || r.scan_status || '] ', '[upload_release_tenant_regression.sql:149 failure (message had a NULL part)]'); end if;
 
   select * into r from public.upload_scans where bucket = 'files' and path = v_files;
-  if r.scan_status::text <> 'clean' or r.tenant_id is not null then
-    fails := fails || '[Q6 row status=' || r.scan_status || ' tenant=' || coalesce(r.tenant_id::text, 'null') || '] ';
+  if r.scan_status::text is distinct from 'clean' or r.tenant_id is not null then
+    fails := fails || coalesce('[Q6 row status=' || r.scan_status || ' tenant=' || coalesce(r.tenant_id::text, 'null') || '] ', '[upload_release_tenant_regression.sql:153 failure (message had a NULL part)]');
   end if;
   select count(*) into n from public.audit_logs
    where action = 'upload_quarantine_manual_release' and tenant_id = v_plat and new_data->>'path' = v_files
      and new_data->'attributed_tenant' = 'null'::jsonb;
-  if n <> 1 then fails := fails || '[Q6 audit rows against the platform tenant: ' || n || '] '; end if;
+  if n <> 1 then fails := fails || coalesce('[Q6 audit rows against the platform tenant: ' || n || '] ', '[upload_release_tenant_regression.sql:158 failure (message had a NULL part)]'); end if;
 
   -- ---- Q7 grants --------------------------------------------------------------------------------------
   if has_function_privilege('anon', 'public._upload_scan_tenant(text, text, uuid, uuid)', 'execute')
@@ -163,10 +163,10 @@ begin
      or has_function_privilege('anon', 'public._upload_scan_submission(text, text, uuid)', 'execute')
      or has_function_privilege('authenticated', 'public._upload_scan_submission(text, text, uuid)', 'execute')
      or has_function_privilege('anon', 'public.release_quarantined_upload(text, text)', 'execute') then
-    fails := fails || '[Q7 a quarantine helper / the release is executable by anon or authenticated] ';
+    fails := fails || coalesce('[Q7 a quarantine helper / the release is executable by anon or authenticated] ', '[upload_release_tenant_regression.sql:166 failure (message had a NULL part)]');
   end if;
 
-  if fails <> '' then raise exception 'upload release tenant regression FAILED: %', fails; end if;
+  if fails is distinct from '' then raise exception 'upload release tenant regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'upload release tenant regression: PASS (Q1-Q7)';
 end $$;
 

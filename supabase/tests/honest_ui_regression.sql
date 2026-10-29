@@ -55,27 +55,27 @@ begin
   -- ─── manager of A: own tenant only ───
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   v_j := public.my_ai_billing_status();
-  if (v_j->>'current_usage')::numeric <> 12.5 then fails := fails || format('[B1 manager A should see A usage 12.5, got %s] ', v_j->>'current_usage'); end if;
-  if v_j->>'plan' <> 'business' then fails := fails || format('[B2 plan should be business, got %s] ', v_j->>'plan'); end if;
+  if (v_j->>'current_usage')::numeric is distinct from 12.5 then fails := fails || coalesce(format('[B1 manager A should see A usage 12.5, got %s] ', v_j->>'current_usage'), '[honest_ui_regression.sql:58 failure (message had a NULL part)]'); end if;
+  if v_j->>'plan' is distinct from 'business' then fails := fails || coalesce(format('[B2 plan should be business, got %s] ', v_j->>'plan'), '[honest_ui_regression.sql:59 failure (message had a NULL part)]'); end if;
   select count(*), coalesce(sum(total_cost), 0) into v_n, v_total from public.my_ai_usage_summary();
-  if v_n <> 1 or v_total <> 2.00 then fails := fails || format('[B3 usage summary should be A only (1 agent, 2.00), got %s / %s] ', v_n, v_total); end if;
+  if v_n <> 1 or v_total <> 2.00 then fails := fails || coalesce(format('[B3 usage summary should be A only (1 agent, 2.00), got %s / %s] ', v_n, v_total), '[honest_ui_regression.sql:61 failure (message had a NULL part)]'); end if;
   v_j := public.my_ai_billing_breakdown();
-  if (v_j->>'tenant_id')::uuid <> v_a or (v_j->>'total_cost')::numeric <> 2.00 then
-    fails := fails || format('[B4 breakdown should be tenant A total 2.00, got %s] ', v_j);
+  if (v_j->>'tenant_id')::uuid is distinct from v_a or (v_j->>'total_cost')::numeric is distinct from 2.00 then
+    fails := fails || coalesce(format('[B4 breakdown should be tenant A total 2.00, got %s] ', v_j), '[honest_ui_regression.sql:64 failure (message had a NULL part)]');
   end if;
   v_j := public.evaluate_my_system_health();
-  if not (v_j ? 'alerts_created') then fails := fails || '[B5 health evaluation did not run] '; end if;
+  if not coalesce(v_j ? 'alerts_created', false) then fails := fails || coalesce('[B5 health evaluation did not run] ', '[honest_ui_regression.sql:67 failure (message had a NULL part)]'); end if;
   -- A manager cannot lock a billing snapshot.
   begin
     perform public.generate_my_billing_snapshot(date_trunc('month', now()) - interval '1 month', date_trunc('month', now()));
-    fails := fails || '[B6 manager locked a billing snapshot] ';
+    fails := fails || coalesce('[B6 manager locked a billing snapshot] ', '[honest_ui_regression.sql:71 failure (message had a NULL part)]');
   exception when insufficient_privilege then null;
   end;
 
   -- ─── manager of B sees B, not A ───
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr_b, 'role', 'authenticated')::text, true);
   v_j := public.my_ai_billing_status();
-  if (v_j->>'current_usage')::numeric <> 77 then fails := fails || format('[B7 manager B should see B usage 77, got %s] ', v_j->>'current_usage'); end if;
+  if (v_j->>'current_usage')::numeric is distinct from 77 then fails := fails || coalesce(format('[B7 manager B should see B usage 77, got %s] ', v_j->>'current_usage'), '[honest_ui_regression.sql:78 failure (message had a NULL part)]'); end if;
 
   -- ─── employee refused ───
   perform set_config('request.jwt.claims', json_build_object('sub', v_emp, 'role', 'authenticated')::text, true);
@@ -84,35 +84,35 @@ begin
     perform public.my_ai_billing_status();
   exception when insufficient_privilege then v_raised := true;
   end;
-  if not v_raised then fails := fails || '[B8 employee read AI billing status] '; end if;
+  if not v_raised then fails := fails || coalesce('[B8 employee read AI billing status] ', '[honest_ui_regression.sql:87 failure (message had a NULL part)]'); end if;
 
   -- ─── admin locks last month; cannot lock an unfinished period ───
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
   v_j := public.generate_my_billing_snapshot(date_trunc('month', now()) - interval '1 month', date_trunc('month', now()));
-  if (v_j->>'locked')::boolean is not true then fails := fails || format('[B9 admin snapshot not locked: %s] ', v_j); end if;
+  if (v_j->>'locked')::boolean is not true then fails := fails || coalesce(format('[B9 admin snapshot not locked: %s] ', v_j), '[honest_ui_regression.sql:92 failure (message had a NULL part)]'); end if;
   if not exists (select 1 from public.billing_snapshots where tenant_id = v_a and locked) then
-    fails := fails || '[B10 snapshot not written for tenant A] ';
+    fails := fails || coalesce('[B10 snapshot not written for tenant A] ', '[honest_ui_regression.sql:94 failure (message had a NULL part)]');
   end if;
   if exists (select 1 from public.billing_snapshots where tenant_id = v_b) then
-    fails := fails || '[B11 snapshot written for another tenant] ';
+    fails := fails || coalesce('[B11 snapshot written for another tenant] ', '[honest_ui_regression.sql:97 failure (message had a NULL part)]');
   end if;
   v_raised := false;
   begin
     perform public.generate_my_billing_snapshot(date_trunc('month', now()), now() + interval '1 day');
   exception when invalid_parameter_value then v_raised := true;
   end;
-  if not v_raised then fails := fails || '[B12 snapshot of an unfinished period accepted] '; end if;
+  if not v_raised then fails := fails || coalesce('[B12 snapshot of an unfinished period accepted] ', '[honest_ui_regression.sql:104 failure (message had a NULL part)]'); end if;
   -- Overlapping / partial-month periods would bill the same usage twice.
   v_raised := false;
   begin
     perform public.generate_my_billing_snapshot(date_trunc('month', now()) - interval '1 month' + interval '1 day', date_trunc('month', now()));
   exception when invalid_parameter_value then v_raised := true;
   end;
-  if not v_raised then fails := fails || '[B12b partial-month snapshot accepted] '; end if;
+  if not v_raised then fails := fails || coalesce('[B12b partial-month snapshot accepted] ', '[honest_ui_regression.sql:111 failure (message had a NULL part)]'); end if;
   v_j := public.generate_my_billing_snapshot(date_trunc('month', now()) - interval '1 month', date_trunc('month', now()));
-  if v_j->>'error' is distinct from 'snapshot_already_locked' then fails := fails || format('[B12c second snapshot of the same month not refused: %s] ', v_j); end if;
+  if v_j->>'error' is distinct from 'snapshot_already_locked' then fails := fails || coalesce(format('[B12c second snapshot of the same month not refused: %s] ', v_j), '[honest_ui_regression.sql:113 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.billing_snapshots where tenant_id = v_a;
-  if v_n <> 1 then fails := fails || format('[B12d expected 1 snapshot for A, got %s] ', v_n); end if;
+  if v_n <> 1 then fails := fails || coalesce(format('[B12d expected 1 snapshot for A, got %s] ', v_n), '[honest_ui_regression.sql:115 failure (message had a NULL part)]'); end if;
 
   -- ─── signed out ───
   perform set_config('request.jwt.claims', '', true);
@@ -121,7 +121,7 @@ begin
     perform public.my_ai_billing_status();
   exception when insufficient_privilege then v_raised := true;
   end;
-  if not v_raised then fails := fails || '[B13 anonymous call returned billing data] '; end if;
+  if not v_raised then fails := fails || coalesce('[B13 anonymous call returned billing data] ', '[honest_ui_regression.sql:124 failure (message had a NULL part)]'); end if;
 
   -- ─── grants / definitions ───
   if not has_function_privilege('authenticated', 'public.my_ai_billing_status()', 'execute')
@@ -129,46 +129,46 @@ begin
      or not has_function_privilege('authenticated', 'public.my_ai_billing_breakdown()', 'execute')
      or not has_function_privilege('authenticated', 'public.generate_my_billing_snapshot(timestamptz, timestamptz)', 'execute')
      or not has_function_privilege('authenticated', 'public.evaluate_my_system_health()', 'execute') then
-    fails := fails || '[G1 wrappers not executable by authenticated] ';
+    fails := fails || coalesce('[G1 wrappers not executable by authenticated] ', '[honest_ui_regression.sql:132 failure (message had a NULL part)]');
   end if;
-  if has_function_privilege('anon', 'public.my_ai_billing_status()', 'execute') then fails := fails || '[G2 anon can execute wrapper] '; end if;
-  if has_function_privilege('authenticated', 'public._ai_billing_caller_tenant(boolean)', 'execute') then fails := fails || '[G3 helper exposed] '; end if;
+  if has_function_privilege('anon', 'public.my_ai_billing_status()', 'execute') then fails := fails || coalesce('[G2 anon can execute wrapper] ', '[honest_ui_regression.sql:134 failure (message had a NULL part)]'); end if;
+  if has_function_privilege('authenticated', 'public._ai_billing_caller_tenant(boolean)', 'execute') then fails := fails || coalesce('[G3 helper exposed] ', '[honest_ui_regression.sql:135 failure (message had a NULL part)]'); end if;
   select string_agg(f, ', ') into v_t from unnest(array[
     'public.get_usage_summary(uuid)', 'public.check_billing_limit(uuid)', 'public.calculate_tenant_billing(uuid)',
     'public.generate_billing_snapshot(uuid, timestamptz, timestamptz)', 'public.evaluate_system_health(uuid)']) f
    where has_function_privilege('authenticated', f, 'execute') or has_function_privilege('anon', f, 'execute');
-  if v_t is not null then fails := fails || '[G4 tenant-argument originals exposed: ' || v_t || '] '; end if;
+  if v_t is not null then fails := fails || coalesce('[G4 tenant-argument originals exposed: ' || v_t || '] ', '[honest_ui_regression.sql:140 failure (message had a NULL part)]'); end if;
   select string_agg(p.oid::regprocedure::text, ', ') into v_t from pg_proc p
    where p.pronamespace = 'public'::regnamespace
      and p.proname in ('my_ai_usage_summary','my_ai_billing_status','my_ai_billing_breakdown','generate_my_billing_snapshot','evaluate_my_system_health','_ai_billing_caller_tenant')
      and (not p.prosecdef or not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%'));
-  if v_t is not null then fails := fails || '[G5 wrappers not definer with pinned search_path: ' || v_t || '] '; end if;
+  if v_t is not null then fails := fails || coalesce('[G5 wrappers not definer with pinned search_path: ' || v_t || '] ', '[honest_ui_regression.sql:145 failure (message had a NULL part)]'); end if;
   select string_agg(p.proname, ', ') into v_t from pg_proc p
    where p.pronamespace = 'public'::regnamespace
      and p.proname in ('my_ai_billing_status','generate_my_billing_snapshot','evaluate_my_system_health') and p.provolatile <> 'v';
-  if v_t is not null then fails := fails || '[G6 writing wrappers not VOLATILE: ' || v_t || '] '; end if;
+  if v_t is not null then fails := fails || coalesce('[G6 writing wrappers not VOLATILE: ' || v_t || '] ', '[honest_ui_regression.sql:149 failure (message had a NULL part)]'); end if;
 
   -- ─── integration_status ───
   select string_agg(k, ', ') into v_t from unnest(array['email','sms','accounting','bank_feeds']) k
    where not exists (select 1 from public.integration_status s where s.integration_key = k);
-  if v_t is not null then fails := fails || '[I1 missing integration rows: ' || v_t || '] '; end if;
+  if v_t is not null then fails := fails || coalesce('[I1 missing integration rows: ' || v_t || '] ', '[honest_ui_regression.sql:154 failure (message had a NULL part)]'); end if;
   if exists (select 1 from public.integration_status where integration_key = 'stripe' and status_message ilike '%no automated charges%') then
-    fails := fails || '[I2 stale Stripe status] ';
+    fails := fails || coalesce('[I2 stale Stripe status] ', '[honest_ui_regression.sql:156 failure (message had a NULL part)]');
   end if;
   if exists (select 1 from public.integration_status where integration_key = 'trial_expiry' and status_message ilike '%don''t auto-disable%') then
-    fails := fails || '[I3 stale trial-expiry status] ';
+    fails := fails || coalesce('[I3 stale trial-expiry status] ', '[honest_ui_regression.sql:159 failure (message had a NULL part)]');
   end if;
 
   -- ─── plan features ───
   if exists (select 1 from public.subscription_plans
               where features::text ilike '%helpdesk%' or features::text ilike '%knowledge base%' or features::text ilike '%team chat%') then
-    fails := fails || '[P1 plan advertises a placeholder module] ';
+    fails := fails || coalesce('[P1 plan advertises a placeholder module] ', '[honest_ui_regression.sql:165 failure (message had a NULL part)]');
   end if;
 
   -- ─── communications ───
   if exists (select 1 from public.communications
               where direction = 'outbound' and channel = 'email' and status = 'sent' and template_name is null) then
-    fails := fails || '[C1 a template-less email is recorded as sent] ';
+    fails := fails || coalesce('[C1 a template-less email is recorded as sent] ', '[honest_ui_regression.sql:171 failure (message had a NULL part)]');
   end if;
 
   -- ─── ai_form_generation captured from prod ───
@@ -176,10 +176,10 @@ begin
     'generated_at','schema_version','reviewed_by','reviewed_at']) c
    where not exists (select 1 from information_schema.columns
                       where table_schema = 'public' and table_name = 'surveys' and column_name = c);
-  if v_t is not null then fails := fails || '[F1 surveys missing columns: ' || v_t || '] '; end if;
+  if v_t is not null then fails := fails || coalesce('[F1 surveys missing columns: ' || v_t || '] ', '[honest_ui_regression.sql:179 failure (message had a NULL part)]'); end if;
   if not exists (select 1 from pg_constraint where conrelid = 'public.surveys'::regclass and conname = 'surveys_form_kind_check')
      or not exists (select 1 from pg_constraint where conrelid = 'public.surveys'::regclass and conname = 'surveys_questions_is_array') then
-    fails := fails || '[F2 surveys constraints missing] ';
+    fails := fails || coalesce('[F2 surveys constraints missing] ', '[honest_ui_regression.sql:182 failure (message had a NULL part)]');
   end if;
   insert into public.surveys (tenant_id, title, questions, generated_by_ai, form_kind)
   values (v_a, 'AI intake', '[]'::jsonb, true, 'intake') returning id into v_survey;
@@ -188,11 +188,11 @@ begin
     update public.surveys set is_published = true where id = v_survey;
   exception when insufficient_privilege then v_raised := true;
   end;
-  if not v_raised then fails := fails || '[F3 unreviewed AI form was published] '; end if;
+  if not v_raised then fails := fails || coalesce('[F3 unreviewed AI form was published] ', '[honest_ui_regression.sql:191 failure (message had a NULL part)]'); end if;
   update public.surveys set reviewed_at = now(), is_published = true where id = v_survey;
-  if not (select is_published from public.surveys where id = v_survey) then fails := fails || '[F4 reviewed AI form could not be published] '; end if;
+  if not coalesce((select is_published from public.surveys where id = v_survey), false) then fails := fails || coalesce('[F4 reviewed AI form could not be published] ', '[honest_ui_regression.sql:193 failure (message had a NULL part)]'); end if;
 
-  if fails <> '' then raise exception 'honest_ui_regression FAIL: %', fails; end if;
+  if fails is distinct from '' then raise exception 'honest_ui_regression FAIL: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'honest_ui_regression PASS';
 end $$;
 

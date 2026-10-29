@@ -49,35 +49,35 @@ begin
     values (v_t, v_c, 'death', 'critical', 'REGTEST awareness anchor', now(), v_aware, v_e)
     returning id, notification_due_at into v_i, v_due;
   if v_due is null or abs(extract(epoch from (v_due - (v_aware + interval '24 hours')))) > 60 then
-    fails := fails || format(' [A1 due should be awareness+24h, got %s for awareness %s]', v_due, v_aware);
+    fails := fails || coalesce(format(' [A1 due should be awareness+24h, got %s for awareness %s]', v_due, v_aware), '[incident_clocks_regression.sql:52 failure (message had a NULL part)]');
   end if;
-  if v_due >= now() then
-    fails := fails || ' [A1b an incident known for 30h must already be OVERDUE]';
+  if v_due is null or v_due >= now() then
+    fails := fails || coalesce(' [A1b an incident known for 30h must already be OVERDUE]', '[incident_clocks_regression.sql:55 failure (message had a NULL part)]');
   end if;
   select id, due_at into v_nid, v_ndue from public.regulatory_notifications where incident_id = v_i;
   if v_nid is null then
-    fails := fails || ' [A1c no notification row was created]';
-  elsif abs(extract(epoch from (v_ndue - v_due))) > 60 then
-    fails := fails || format(' [A1d notification due %s diverges from incident due %s]', v_ndue, v_due);
+    fails := fails || coalesce(' [A1c no notification row was created]', '[incident_clocks_regression.sql:59 failure (message had a NULL part)]');
+  elsif coalesce(abs(extract(epoch from (v_ndue - v_due))) > 60, true) then
+    fails := fails || coalesce(format(' [A1d notification due %s diverges from incident due %s]', v_ndue, v_due), '[incident_clocks_regression.sql:61 failure (message had a NULL part)]');
   end if;
 
   -- ---- A2: correcting awareness RECOMPUTES both clocks -------------------
   v_aware := now() - interval '2 hours';
   update public.incidents set became_aware_at = v_aware where id = v_i;
   select notification_due_at into v_due from public.incidents where id = v_i;
-  if abs(extract(epoch from (v_due - (v_aware + interval '24 hours')))) > 60 then
-    fails := fails || format(' [A2 corrected awareness did not move the incident clock: %s]', v_due);
+  if coalesce(abs(extract(epoch from (v_due - (v_aware + interval '24 hours')))) > 60, true) then
+    fails := fails || coalesce(format(' [A2 corrected awareness did not move the incident clock: %s]', v_due), '[incident_clocks_regression.sql:69 failure (message had a NULL part)]');
   end if;
   select due_at into v_ndue from public.regulatory_notifications where id = v_nid;
-  if abs(extract(epoch from (v_ndue - v_due))) > 60 then
-    fails := fails || format(' [A2b the pending notification clock did not follow: %s vs %s]', v_ndue, v_due);
+  if coalesce(abs(extract(epoch from (v_ndue - v_due))) > 60, true) then
+    fails := fails || coalesce(format(' [A2b the pending notification clock did not follow: %s vs %s]', v_ndue, v_due), '[incident_clocks_regression.sql:73 failure (message had a NULL part)]');
   end if;
 
   -- ---- S1: the s20 content gate blocks an incomplete SUBMISSION ----------
   begin
     update public.regulatory_notifications set status = 'submitted', submitted_at = now()
      where id = v_nid;
-    fails := fails || ' [S1 an s20 with no content was marked submitted]';
+    fails := fails || coalesce(' [S1 an s20 with no content was marked submitted]', '[incident_clocks_regression.sql:80 failure (message had a NULL part)]');
   exception when others then null; end;
 
   -- Partial drafts save freely…
@@ -89,7 +89,7 @@ begin
   begin
     update public.regulatory_notifications set status = 'submitted', submitted_at = now()
      where id = v_nid;
-    fails := fails || ' [S1b a partial s20 was marked submitted]';
+    fails := fails || coalesce(' [S1b a partial s20 was marked submitted]', '[incident_clocks_regression.sql:92 failure (message had a NULL part)]');
   exception when others then null; end;
 
   update public.regulatory_notifications
@@ -107,35 +107,35 @@ begin
        set status = 'submitted', submitted_at = now(), reference_number = 'REG-TEST-1'
      where id = v_nid;
   exception when others then
-    fails := fails || ' [S1c a COMPLETE s20 was refused: '||sqlerrm||']'; end;
+    fails := fails || coalesce(' [S1c a COMPLETE s20 was refused: '||sqlerrm||']', '[incident_clocks_regression.sql:110 failure (message had a NULL part)]'); end;
 
   -- ---- F1: the 60-business-day final report ------------------------------
   perform set_config('request.jwt.claims', jsonb_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
   begin
     v_fid := public.require_final_report(v_nid);
   exception when others then
-    fails := fails || ' [F1 require_final_report failed: '||sqlerrm||']'; end;
+    fails := fails || coalesce(' [F1 require_final_report failed: '||sqlerrm||']', '[incident_clocks_regression.sql:117 failure (message had a NULL part)]'); end;
   perform set_config('request.jwt.claims', null, true);
 
   if v_fid is not null then
     v_expected := public.add_business_days(now(), 60, public.tenant_jurisdiction(v_t));
     select due_at into v_ndue from public.regulatory_notifications where id = v_fid;
-    if abs(extract(epoch from (v_ndue - v_expected))) > 120 then
-      fails := fails || format(' [F1b final due %s should be 60 business days out (%s)]', v_ndue, v_expected);
+    if coalesce(abs(extract(epoch from (v_ndue - v_expected))) > 120, true) then
+      fails := fails || coalesce(format(' [F1b final due %s should be 60 business days out (%s)]', v_ndue, v_expected), '[incident_clocks_regression.sql:124 failure (message had a NULL part)]');
     end if;
-    if (select kind from public.regulatory_notifications where id = v_fid) <> 'final' then
-      fails := fails || ' [F1c final row is not kind=final]';
+    if (select kind from public.regulatory_notifications where id = v_fid) is distinct from 'final' then
+      fails := fails || coalesce(' [F1c final row is not kind=final]', '[incident_clocks_regression.sql:127 failure (message had a NULL part)]');
     end if;
     -- Idempotent: asking again returns the same row.
     perform set_config('request.jwt.claims', jsonb_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
-    if public.require_final_report(v_nid) <> v_fid then
-      fails := fails || ' [F1d a second final-report row was created]';
+    if public.require_final_report(v_nid) is distinct from v_fid then
+      fails := fails || coalesce(' [F1d a second final-report row was created]', '[incident_clocks_regression.sql:132 failure (message had a NULL part)]');
     end if;
     perform set_config('request.jwt.claims', null, true);
   end if;
 
-  if fails <> '' then
-    raise exception 'INCIDENT CLOCKS REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'INCIDENT CLOCKS REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'incident clocks regression: all checks passed';
 end $$;

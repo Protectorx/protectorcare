@@ -36,29 +36,29 @@ begin
      and grantee in ('anon', 'authenticated', 'service_role')
      and privilege_type in ('UPDATE', 'DELETE', 'TRUNCATE');
   if v_n <> 0 then
-    fails := fails || format('[N3 audit_logs carries %s mutable grants] ', v_n);
+    fails := fails || coalesce(format('[N3 audit_logs carries %s mutable grants] ', v_n), '[nfr_gates_regression.sql:39 failure (message had a NULL part)]');
   end if;
 
   insert into public.audit_logs (tenant_id, action, entity_type, new_data)
   values (v_t, 'nfr_a', 'x', '{"n":1}'), (v_t, 'nfr_b', 'x', '{"n":2}'), (v_t, 'nfr_c', 'x', '{"n":3}');
   begin
     update public.audit_logs set action = 'tampered' where tenant_id = v_t;
-    fails := fails || '[N3 an audit entry was UPDATED] ';
+    fails := fails || coalesce('[N3 an audit entry was UPDATED] ', '[nfr_gates_regression.sql:46 failure (message had a NULL part)]');
   exception when others then null; end;
   begin
     delete from public.audit_logs where tenant_id = v_t;
-    fails := fails || '[N3 an audit entry was DELETED] ';
+    fails := fails || coalesce('[N3 an audit entry was DELETED] ', '[nfr_gates_regression.sql:50 failure (message had a NULL part)]');
   exception when others then null; end;
 
   -- The chain populated, links, and verifies. (Other fixture writes — e.g.
   -- the clients insert — audit too, so count OUR rows and use >=.)
   if (select count(*) from public.audit_logs
        where tenant_id = v_t and entry_hash is not null and action like 'nfr\_%') <> 3 then
-    fails := fails || '[N3 chain hashes did not populate] ';
+    fails := fails || coalesce('[N3 chain hashes did not populate] ', '[nfr_gates_regression.sql:57 failure (message had a NULL part)]');
   end if;
   v_res := public.verify_audit_chain(v_t, 100);
-  if not (v_res->>'ok')::boolean or (v_res->>'checked')::int < 3 then
-    fails := fails || format('[N3 an intact chain failed verification: %s] ', v_res);
+  if not coalesce((v_res->>'ok')::boolean, false) or coalesce((v_res->>'checked')::int, 0) < 3 then
+    fails := fails || coalesce(format('[N3 an intact chain failed verification: %s] ', v_res), '[nfr_gates_regression.sql:61 failure (message had a NULL part)]');
   end if;
   -- Tampering is detected even when an OWNER disables the guard triggers —
   -- that attacker is exactly who the hash chain exists to catch.
@@ -72,8 +72,8 @@ begin
     alter table public.audit_logs enable trigger audit_logs_no_mutate;
     alter table public.audit_logs enable trigger trg_audit_logs_immutable;
     v_res := public.verify_audit_chain(v_t, 100);
-    if (v_res->>'ok')::boolean or coalesce((v_res->>'first_break_seq')::bigint, 0) <> v_target_seq then
-      fails := fails || format('[N3 tampering was NOT detected: %s] ', v_res);
+    if coalesce((v_res->>'ok')::boolean, true) or coalesce((v_res->>'first_break_seq')::bigint, 0) is distinct from v_target_seq then
+      fails := fails || coalesce(format('[N3 tampering was NOT detected: %s] ', v_res), '[nfr_gates_regression.sql:76 failure (message had a NULL part)]');
     end if;
   end;
 
@@ -81,16 +81,16 @@ begin
   -- The numbers are MIRRORS of src/lib/rates-engine.ts (which itself pins the
   -- verified catalogue/pay-guide values). If either side drifts, this fails.
   if (select price_national from ndis.papl_catalogue where item_number = '01_011_0107_1_1'
-       order by effective_from desc limit 1) <> 73.58 then
-    fails := fails || '[N4 core weekday hourly diverged from 73.58] ';
+       order by effective_from desc limit 1) is distinct from 73.58 then
+    fails := fails || coalesce('[N4 core weekday hourly diverged from 73.58] ', '[nfr_gates_regression.sql:85 failure (message had a NULL part)]');
   end if;
   if (select price_national from ndis.papl_catalogue where item_number = '01_010_0107_1_1'
-       order by effective_from desc limit 1) <> 311.79 then
-    fails := fails || '[N4 sleepover occurrence diverged from 311.79] ';
+       order by effective_from desc limit 1) is distinct from 311.79 then
+    fails := fails || coalesce('[N4 sleepover occurrence diverged from 311.79] ', '[nfr_gates_regression.sql:89 failure (message had a NULL part)]');
   end if;
   if (select price_national from ndis.papl_catalogue where item_number = '01_811_0138_1_1'
-       order by effective_from desc limit 1) <> 79.60 then
-    fails := fails || '[N4 SIL high-intensity weekday diverged from 79.60] ';
+       order by effective_from desc limit 1) is distinct from 79.60 then
+    fails := fails || coalesce('[N4 SIL high-intensity weekday diverged from 79.60] ', '[nfr_gates_regression.sql:93 failure (message had a NULL part)]');
   end if;
   -- SCHADS parity only bites where award rows EXIST: the award load is
   -- per-tenant (seeded on tenant creation from the live template), so a
@@ -100,11 +100,11 @@ begin
      and not exists (select 1 from public.schads_pay_rates
                       where is_active and classification_level = 2 and pay_point = 1
                         and employment_type = 'casual' and base_hourly_rate = 45.28) then
-    fails := fails || '[N4 the published SCHADS L2.1 casual weekday cell (45.28) is missing from the active award] ';
+    fails := fails || coalesce('[N4 the published SCHADS L2.1 casual weekday cell (45.28) is missing from the active award] ', '[nfr_gates_regression.sql:103 failure (message had a NULL part)]');
   end if;
-  if public.statutory_claim_window_days(date '2026-11-30') <> 730
-     or public.statutory_claim_window_days(date '2026-12-01') <> 90 then
-    fails := fails || '[N4 the statutory claim window fns diverged from the engine] ';
+  if public.statutory_claim_window_days(date '2026-11-30') is distinct from 730
+     or public.statutory_claim_window_days(date '2026-12-01') is distinct from 90 then
+    fails := fails || coalesce('[N4 the statutory claim window fns diverged from the engine] ', '[nfr_gates_regression.sql:107 failure (message had a NULL part)]');
   end if;
 
   -- ---- N5: restore-drill evidence (warning-only until the first drill) ---
@@ -120,7 +120,7 @@ begin
   begin
     insert into public.api_idempotency_keys (api_client_id, tenant_id, idem_key, endpoint, response_status, response_body)
     values (v_apiclient, v_t, 'key-1', '/v1/bookings', 201, '{"id":"DIFFERENT"}');
-    fails := fails || '[N7 a duplicate idempotency key stored a SECOND result] ';
+    fails := fails || coalesce('[N7 a duplicate idempotency key stored a SECOND result] ', '[nfr_gates_regression.sql:123 failure (message had a NULL part)]');
   exception when unique_violation then null; end;
 
   -- ---- Retention: no interactive delete; holds freeze the sweep ----------
@@ -128,7 +128,7 @@ begin
   values (v_t, v_client, 'NFR retention incident') returning id into v_incident;
   begin
     delete from public.incidents where id = v_incident;
-    fails := fails || '[R1 a retention-classed incident was deleted interactively] ';
+    fails := fails || coalesce('[R1 a retention-classed incident was deleted interactively] ', '[nfr_gates_regression.sql:131 failure (message had a NULL part)]');
   exception when others then null; end;
 
   -- Age the record past 7 years; a legal hold must freeze destruction.
@@ -137,22 +137,22 @@ begin
   values (v_t, 'incident', v_incident, 'litigation hold — NFR test') returning id into v_hold;
   v_res := public.run_retention_sweep();
   if not exists (select 1 from public.incidents where id = v_incident) then
-    fails := fails || '[R2 the sweep destroyed a record under LEGAL HOLD] ';
+    fails := fails || coalesce('[R2 the sweep destroyed a record under LEGAL HOLD] ', '[nfr_gates_regression.sql:140 failure (message had a NULL part)]');
   end if;
   -- Released hold → destroyed, with its own audit entry.
   update public.legal_holds set released_at = now() where id = v_hold;
   v_res := public.run_retention_sweep();
   if exists (select 1 from public.incidents where id = v_incident) then
-    fails := fails || '[R3 the sweep did not destroy an expired, unheld record] ';
+    fails := fails || coalesce('[R3 the sweep did not destroy an expired, unheld record] ', '[nfr_gates_regression.sql:146 failure (message had a NULL part)]');
   end if;
   if not exists (select 1 from public.audit_logs
                   where tenant_id = v_t and action = 'retention_destruction'
                     and entity_id = v_incident) then
-    fails := fails || '[R3 destruction left no audit entry] ';
+    fails := fails || coalesce('[R3 destruction left no audit entry] ', '[nfr_gates_regression.sql:151 failure (message had a NULL part)]');
   end if;
 
-  if fails <> '' then
-    raise exception 'NFR GATES REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'NFR GATES REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'nfr gates regression: all checks passed';
 end $$;

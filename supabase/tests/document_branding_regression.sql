@@ -35,29 +35,29 @@ begin
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_u, 'role', 'authenticated')::text, true);
   j := public.get_document_branding(null);
-  if (j->>'show_logo')::boolean or j->>'name' <> 'Brand Org' then fails := fails || '[B1a unverified logo offered: ' || j::text || '] '; end if;
+  if (j->>'show_logo')::boolean or j->>'name' is distinct from 'Brand Org' then fails := fails || coalesce('[B1a unverified logo offered: ' || j::text || '] ', '[document_branding_regression.sql:38 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true); reset role;
   insert into public.tenant_registrations (tenant_id, program, status, verified_at) values (v_t, 'ndis', 'registered', now());
   perform set_config('role', 'authenticated', true);
   j := public.get_document_branding(null);
-  if not (j->>'show_logo')::boolean or j->>'logo_url' <> 'https://cdn.example.test/brand.png' then fails := fails || '[B1b verified logo missing: ' || j::text || '] '; end if;
+  if not coalesce((j->>'show_logo')::boolean, false) or j->>'logo_url' is distinct from 'https://cdn.example.test/brand.png' then fails := fails || coalesce('[B1b verified logo missing: ' || j::text || '] ', '[document_branding_regression.sql:43 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true); reset role;
   update public.invoice_settings set logo_url = 'javascript:alert(1)' where tenant_id = v_t;
   perform set_config('role', 'authenticated', true);
   j := public.get_document_branding(null);
-  if (j->>'show_logo')::boolean or j->>'logo_url' is not null then fails := fails || '[B2 non-https logo offered] '; end if;
+  if (j->>'show_logo')::boolean or j->>'logo_url' is not null then fails := fails || coalesce('[B2 non-https logo offered] ', '[document_branding_regression.sql:48 failure (message had a NULL part)]'); end if;
 
   perform set_config('request.jwt.claims', json_build_object('sub', v_m, 'role', 'authenticated')::text, true);
   j := public.get_document_branding(v_e);
-  if j->>'name' <> 'Firm PM' or j->>'logo_url' <> 'https://cdn.example.test/firm.png' then fails := fails || '[B3 firm branding: ' || j::text || '] '; end if;
+  if j->>'name' is distinct from 'Firm PM' or j->>'logo_url' is distinct from 'https://cdn.example.test/firm.png' then fails := fails || coalesce('[B3 firm branding: ' || j::text || '] ', '[document_branding_regression.sql:52 failure (message had a NULL part)]'); end if;
   j := public.get_document_branding(v_e2);
-  if j->>'name' <> 'Loose Firm Pty Ltd' or (j->>'show_logo')::boolean or j->>'logo_url' is not null then fails := fails || '[B4a loose firm: ' || j::text || '] '; end if;
+  if j->>'name' is distinct from 'Loose Firm Pty Ltd' or (j->>'show_logo')::boolean or j->>'logo_url' is not null then fails := fails || coalesce('[B4a loose firm: ' || j::text || '] ', '[document_branding_regression.sql:54 failure (message had a NULL part)]'); end if;
   perform set_config('request.jwt.claims', json_build_object('sub', v_out, 'role', 'authenticated')::text, true);
-  begin perform public.get_document_branding(v_e); fails := fails || '[B4b non-member got firm branding] ';
-  exception when others then if sqlerrm <> 'not_found' then fails := fails || '[B4b ' || sqlerrm || '] '; end if; end;
+  begin perform public.get_document_branding(v_e); fails := fails || coalesce('[B4b non-member got firm branding] ', '[document_branding_regression.sql:56 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_found' then fails := fails || coalesce('[B4b ' || sqlerrm || '] ', '[document_branding_regression.sql:57 failure (message had a NULL part)]'); end if; end;
   perform set_config('role', 'postgres', true); reset role;
 
-  if fails <> '' then raise exception 'FAIL document branding: %', fails; end if;
+  if fails is distinct from '' then raise exception 'FAIL document branding: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'PASS document branding (B1-B4)';
 end $$;
 

@@ -34,14 +34,14 @@ begin
                                     'ndis_claims', 'claim-1', '[]'::jsonb,
                                     '{"net": -150}'::jsonb, null, 'grp-A');
   if v_e1 is distinct from v_e2 then
-    fails := fails || '[F1a re-emitting the same source must refresh, not duplicate] ';
+    fails := fails || coalesce('[F1a re-emitting the same source must refresh, not duplicate] ', '[ops_inbox_regression.sql:37 failure (message had a NULL part)]');
   end if;
   if (select count(*) from public.ops_exceptions
        where tenant_id = v_t and source_id = 'claim-1' and status = 'open') <> 1 then
-    fails := fails || '[F1a duplicate open exceptions for one source] ';
+    fails := fails || coalesce('[F1a duplicate open exceptions for one source] ', '[ops_inbox_regression.sql:41 failure (message had a NULL part)]');
   end if;
-  if (select cause from public.ops_exceptions where id = v_e1) <> 'refreshed cause' then
-    fails := fails || '[F1a the re-emit did not refresh the cause] ';
+  if (select cause from public.ops_exceptions where id = v_e1) is distinct from 'refreshed cause' then
+    fails := fails || coalesce('[F1a the re-emit did not refresh the cause] ', '[ops_inbox_regression.sql:44 failure (message had a NULL part)]');
   end if;
 
   -- ---- F1b: cause-level group resolution is atomic -----------------------
@@ -51,12 +51,12 @@ begin
   perform set_config('request.jwt.claims', jsonb_build_object('sub', v_staff, 'role', 'authenticated')::text, true);
   v_res := public.resolve_ops_exception_group('grp-A', 'resubmit', 'repriced and resubmitted');
   perform set_config('request.jwt.claims', null, true);
-  if (v_res->>'resolved')::int <> 2 then
-    fails := fails || format('[F1b expected the whole group (2) resolved, got %s] ', v_res->>'resolved');
+  if (v_res->>'resolved')::int is distinct from 2 then
+    fails := fails || coalesce(format('[F1b expected the whole group (2) resolved, got %s] ', v_res->>'resolved'), '[ops_inbox_regression.sql:55 failure (message had a NULL part)]');
   end if;
   if exists (select 1 from public.ops_exceptions
               where tenant_id = v_t and group_key = 'grp-A' and status = 'open') then
-    fails := fails || '[F1b group members left open] ';
+    fails := fails || coalesce('[F1b group members left open] ', '[ops_inbox_regression.sql:59 failure (message had a NULL part)]');
   end if;
 
   -- ---- F1c: THE HARD FLOOR — statutory never resolves in bulk ------------
@@ -69,12 +69,12 @@ begin
   perform set_config('request.jwt.claims', jsonb_build_object('sub', v_staff, 'role', 'authenticated')::text, true);
   begin
     v_res := public.resolve_ops_exception_group('grp-B', 'resubmit', null);
-    fails := fails || '[F1c a group containing a STATUTORY item resolved in bulk] ';
+    fails := fails || coalesce('[F1c a group containing a STATUTORY item resolved in bulk] ', '[ops_inbox_regression.sql:72 failure (message had a NULL part)]');
   exception when others then null; end;
   -- The statutory item still resolves INDIVIDUALLY (a human commit).
   v_res := public.resolve_ops_exception(v_stat, 'stage_reassignment', 'reassigned the roster');
-  if (v_res->>'resolved')::int <> 1 then
-    fails := fails || '[F1c individual statutory resolution must work] ';
+  if (v_res->>'resolved')::int is distinct from 1 then
+    fails := fails || coalesce('[F1c individual statutory resolution must work] ', '[ops_inbox_regression.sql:77 failure (message had a NULL part)]');
   end if;
   perform set_config('request.jwt.claims', null, true);
 
@@ -84,25 +84,25 @@ begin
   update public.ops_policy_rules set params = '{"tolerance_minutes": 20}'::jsonb
    where tenant_id = v_t and rule_id = 'TS-01';
   select version into v_ver from public.ops_policy_rules where tenant_id = v_t and rule_id = 'TS-01';
-  if v_ver <> 2 then
-    fails := fails || format('[F1d a params change must bump the version (got v%s)] ', v_ver);
+  if v_ver is distinct from 2 then
+    fails := fails || coalesce(format('[F1d a params change must bump the version (got v%s)] ', v_ver), '[ops_inbox_regression.sql:88 failure (message had a NULL part)]');
   end if;
   -- A no-op update must NOT bump.
   update public.ops_policy_rules set updated_by = null
    where tenant_id = v_t and rule_id = 'TS-01';
   select version into v_ver from public.ops_policy_rules where tenant_id = v_t and rule_id = 'TS-01';
-  if v_ver <> 2 then
-    fails := fails || '[F1d a no-op update bumped the version] ';
+  if v_ver is distinct from 2 then
+    fails := fails || coalesce('[F1d a no-op update bumped the version] ', '[ops_inbox_regression.sql:95 failure (message had a NULL part)]');
   end if;
 
   -- ---- F1e: the sweep runs without error (service context) ---------------
   v_res := public.sweep_ops_exceptions();
   if v_res->>'run_at' is null then
-    fails := fails || '[F1e the sweep did not report a run] ';
+    fails := fails || coalesce('[F1e the sweep did not report a run] ', '[ops_inbox_regression.sql:101 failure (message had a NULL part)]');
   end if;
 
-  if fails <> '' then
-    raise exception 'OPS INBOX REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'OPS INBOX REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'ops inbox regression: all checks passed';
 end $$;
@@ -133,7 +133,7 @@ begin
   perform public.resolve_ops_exception(v_ex, 'approve', null);
   select status into v_status from public.worker_timesheets where id = v_wt;
   if v_status is distinct from 'approved' then
-    fails := fails || '[L1 the approve action left the timesheet '||coalesce(v_status,'?')||'] ';
+    fails := fails || coalesce('[L1 the approve action left the timesheet '||coalesce(v_status,'?')||'] ', '[ops_inbox_regression.sql:136 failure (message had a NULL part)]');
   end if;
 
   -- ---- L2: 'mark_booked' confirms the handoff AND creates the escort -----
@@ -151,10 +151,10 @@ begin
   perform public.resolve_ops_exception(v_ex, 'mark_booked', null);
   select state, escort_shift_id into v_state, v_escort from public.clinical_appointments where id = v_a1;
   if v_state is distinct from 'confirmed' then
-    fails := fails || '[L2 mark_booked left the appointment '||coalesce(v_state,'?')||'] ';
+    fails := fails || coalesce('[L2 mark_booked left the appointment '||coalesce(v_state,'?')||'] ', '[ops_inbox_regression.sql:154 failure (message had a NULL part)]');
   end if;
   if v_escort is null then
-    fails := fails || '[L2b mark_booked confirmed an escorted appointment without the escort shift] ';
+    fails := fails || coalesce('[L2b mark_booked confirmed an escorted appointment without the escort shift] ', '[ops_inbox_regression.sql:157 failure (message had a NULL part)]');
   end if;
 
   -- ---- L3: 'confirm_private' records the answer and the emitter skips it -
@@ -171,15 +171,15 @@ begin
    where tenant_id = v_t and source_id = v_a2::text and status = 'open';
   perform public.resolve_ops_exception(v_ex, 'confirm_private', null);
   select privately_funded into v_priv from public.clinical_appointments where id = v_a2;
-  if not v_priv then
-    fails := fails || '[L3 confirm_private did not record privately_funded] ';
+  if not coalesce(v_priv, false) then
+    fails := fails || coalesce('[L3 confirm_private did not record privately_funded] ', '[ops_inbox_regression.sql:175 failure (message had a NULL part)]');
   end if;
   -- The sweep must NOT re-emit for a privately-funded booking.
   perform public.sweep_ops_exceptions();
   if exists (select 1 from public.ops_exceptions
               where tenant_id = v_t and type = 'unfunded_booking'
                 and source_id = v_a2::text and status = 'open') then
-    fails := fails || '[L3b the sweep re-nagged a privately-funded booking] ';
+    fails := fails || coalesce('[L3b the sweep re-nagged a privately-funded booking] ', '[ops_inbox_regression.sql:182 failure (message had a NULL part)]');
   end if;
 
   -- ---- L4: a healed statutory card closes itself -------------------------
@@ -189,11 +189,11 @@ begin
   perform public.close_healed_ops_exceptions();
   if not exists (select 1 from public.ops_exceptions
                   where tenant_id = v_t and type = 'incident_clock' and status = 'superseded') then
-    fails := fails || '[L4 close_healed left a healed statutory card open] ';
+    fails := fails || coalesce('[L4 close_healed left a healed statutory card open] ', '[ops_inbox_regression.sql:192 failure (message had a NULL part)]');
   end if;
 
-  if fails <> '' then
-    raise exception 'OPS ACTIONS (PHASE L) REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'OPS ACTIONS (PHASE L) REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'ops actions (phase L) regression: all checks passed';
 end $$;
@@ -232,15 +232,15 @@ begin
 
   if not exists (select 1 from public.ops_exceptions
                   where tenant_id = v_t and source_id = v_paid::text and status = 'superseded') then
-    fails := fails || '[M1 the paid item''s card did not heal] ';
+    fails := fails || coalesce('[M1 the paid item''s card did not heal] ', '[ops_inbox_regression.sql:235 failure (message had a NULL part)]');
   end if;
   if not exists (select 1 from public.ops_exceptions
                   where tenant_id = v_t and source_id = v_pending::text and status = 'open') then
-    fails := fails || '[M2 the pending item''s card must stay open] ';
+    fails := fails || coalesce('[M2 the pending item''s card must stay open] ', '[ops_inbox_regression.sql:239 failure (message had a NULL part)]');
   end if;
 
-  if fails <> '' then
-    raise exception 'CANCELLATION CARD HEAL (PHASE M) REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'CANCELLATION CARD HEAL (PHASE M) REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'cancellation card heal (phase M) regression: all checks passed';
 end $$;

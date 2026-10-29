@@ -28,7 +28,7 @@ begin
   insert into public.thread_participants (thread_id, user_id) values (v_th, v_wu), (v_th, v_mgr);
   insert into public.secure_messages (tenant_id, thread_id, sender_id, encrypted_content) values (v_t, v_th, v_mgr, public._msg_encode('Morning Alice'));
   select name || '|' || role || '|' || last_message || '|' || unread into v_s from public.worker_mobile_get_threads_detail(v_tok);
-  if v_s is distinct from 'Grace Kim|Provider Manager|Morning Alice|1' then fails := fails || '[M1 ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from 'Grace Kim|Provider Manager|Morning Alice|1' then fails := fails || coalesce('[M1 ' || coalesce(v_s, 'null') || '] ', '[worker_mobile_design_c_regression.sql:31 failure (message had a NULL part)]'); end if;
 
   -- P1: employee file
   insert into public.employee_qualifications (tenant_id, employee_id, qualification_type, expiry_date, document_url)
@@ -38,7 +38,7 @@ begin
   if v_j->>'full_name' is distinct from 'Alice Johnson' or (v_j->'emergency'->>'relationship') is distinct from 'Sister'
      or (v_j->>'voluntary_super_pct')::int is distinct from 5 or jsonb_array_length(v_j->'qualifications') <> 1
      or (v_j->'qualifications'->0->>'days')::int is distinct from 20 or (v_j->>'employer_super')::numeric is distinct from 0.12 then
-    fails := fails || '[P1 ' || v_j::text || '] ';
+    fails := fails || coalesce('[P1 ' || v_j::text || '] ', '[worker_mobile_design_c_regression.sql:41 failure (message had a NULL part)]');
   end if;
 
   -- S1: payment summaries — three financial years, this one YTD
@@ -48,24 +48,24 @@ begin
   values (v_t, v_run, v_emp, 1000, 150, 120, 850);
   update public.payroll_runs set status = 'approved' where id = v_run;  -- runs are created draft, then approved (payroll lock)
   select count(*), max(gross) filter (where current_year) into v_n, v_s from public.worker_mobile_get_payment_summaries(v_tok);
-  if v_n <> 3 or v_s::numeric is distinct from 1000 then fails := fails || '[S1 ' || v_n || ' ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_n <> 3 or v_s::numeric is distinct from 1000 then fails := fails || coalesce('[S1 ' || v_n || ' ' || coalesce(v_s, 'null') || '] ', '[worker_mobile_design_c_regression.sql:51 failure (message had a NULL part)]'); end if;
 
   -- Q1: a read renews the expiry and waits for a tick; only staff can tick
   perform public.worker_mobile_set_qualification_ai_read(v_tok, v_q, jsonb_build_object('expiry_date', (current_date + 1100)::text, 'number', 'FA-1'));
   select expiry_date::text || '|' || coalesce(qualification_number, '') || '|' || (verified_at is null) into v_s from public.employee_qualifications where id = v_q;
-  if v_s is distinct from (current_date + 1100)::text || '|FA-1|true' then fails := fails || '[Q1 ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from (current_date + 1100)::text || '|FA-1|true' then fails := fails || coalesce('[Q1 ' || coalesce(v_s, 'null') || '] ', '[worker_mobile_design_c_regression.sql:56 failure (message had a NULL part)]'); end if;
   perform set_config('request.jwt.claims', json_build_object('sub', v_wu, 'role', 'authenticated')::text, true);
   begin
     perform public.verify_employee_qualification(v_q);
-    if exists (select 1 from public.employee_qualifications where id = v_q and verified_at is not null) then fails := fails || '[Q2 worker ticked own] '; end if;
+    if exists (select 1 from public.employee_qualifications where id = v_q and verified_at is not null) then fails := fails || coalesce('[Q2 worker ticked own] ', '[worker_mobile_design_c_regression.sql:60 failure (message had a NULL part)]'); end if;
   exception when others then null; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   perform public.verify_employee_qualification(v_q);
   perform set_config('request.jwt.claims', '', true);
-  if not exists (select 1 from public.employee_qualifications where id = v_q and verified_by = v_mgr) then fails := fails || '[Q3 tick missing] '; end if;
-  if has_function_privilege('anon', 'public.worker_mobile_set_qualification_ai_read(text, uuid, jsonb)', 'execute') then fails := fails || '[Q4 anon can write reads] '; end if;
+  if not exists (select 1 from public.employee_qualifications where id = v_q and verified_by = v_mgr) then fails := fails || coalesce('[Q3 tick missing] ', '[worker_mobile_design_c_regression.sql:65 failure (message had a NULL part)]'); end if;
+  if has_function_privilege('anon', 'public.worker_mobile_set_qualification_ai_read(text, uuid, jsonb)', 'execute') then fails := fails || coalesce('[Q4 anon can write reads] ', '[worker_mobile_design_c_regression.sql:66 failure (message had a NULL part)]'); end if;
 
-  if fails <> '' then raise exception 'worker mobile design C regression failed: %', fails; end if;
+  if fails is distinct from '' then raise exception 'worker mobile design C regression failed: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'worker mobile design C regression: all checks passed';
 end $$;
 

@@ -23,10 +23,10 @@ begin
   -- ---- T0: static -------------------------------------------------------------------------------
   v_def := pg_get_functiondef('public._compute_shift_pay(uuid, uuid)'::regprocedure);
   if position('tenant_holiday_dates(s.tenant_id' in v_def) = 0 then
-    fails := fails || '[T0a _compute_shift_pay does not use tenant_holiday_dates(s.tenant_id, ...)] ';
+    fails := fails || coalesce('[T0a _compute_shift_pay does not use tenant_holiday_dates(s.tenant_id, ...)] ', '[payroll_tenant_holidays_regression.sql:26 failure (message had a NULL part)]');
   end if;
   if position('_schads_holidays' in v_def) > 0 or to_regprocedure('public._schads_holidays(text, date, date)') is not null then
-    fails := fails || '[T0b tenant-blind _schads_holidays still used or present] ';
+    fails := fails || coalesce('[T0b tenant-blind _schads_holidays still used or present] ', '[payroll_tenant_holidays_regression.sql:29 failure (message had a NULL part)]');
   end if;
 
   -- ---- fixtures: two NSW tenants with identical award data and workers --------------------------
@@ -86,24 +86,24 @@ begin
       left join public.shift_pay sp on sp.shift_id = x.shift_id
   loop
     if r.pay_status is distinct from 'calculated' then
-      fails := fails || format('[%s: shift_pay not calculated (%s)] ', r.label, coalesce(r.pay_status, 'no row'));
+      fails := fails || coalesce(format('[%s: shift_pay not calculated (%s)] ', r.label, coalesce(r.pay_status, 'no row')), '[payroll_tenant_holidays_regression.sql:89 failure (message had a NULL part)]');
     elsif r.day_type is distinct from r.expect then
-      fails := fails || format('[%s: day_type %s, expected %s] ', r.label, coalesce(r.day_type, 'null'), r.expect);
+      fails := fails || coalesce(format('[%s: day_type %s, expected %s] ', r.label, coalesce(r.day_type, 'null'), r.expect), '[payroll_tenant_holidays_regression.sql:91 failure (message had a NULL part)]');
     end if;
   end loop;
 
   -- Weekday 3h x $40 = $120; the public-holiday shift must cost more than its weekday twin.
   if (select pay_amount from public.shift_pay where shift_id = v_sb1) is distinct from 120.00
      or (select pay_amount from public.shift_pay where shift_id = v_sa2) is distinct from 120.00 then
-    fails := fails || '[T3 weekday-priced shifts are not 3h x $40 = $120] ';
+    fails := fails || coalesce('[T3 weekday-priced shifts are not 3h x $40 = $120] ', '[payroll_tenant_holidays_regression.sql:98 failure (message had a NULL part)]');
   end if;
   if coalesce((select pay_amount from public.shift_pay where shift_id = v_sa1), 0) <= 120
      or coalesce((select pay_amount from public.shift_pay where shift_id = v_sb2), 0) <= 120 then
-    fails := fails || '[T3 public-holiday shifts not priced above the weekday rate] ';
+    fails := fails || coalesce('[T3 public-holiday shifts not priced above the weekday rate] ', '[payroll_tenant_holidays_regression.sql:102 failure (message had a NULL part)]');
   end if;
 
-  if fails <> '' then
-    raise exception 'payroll_tenant_holidays_regression FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'payroll_tenant_holidays_regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'payroll_tenant_holidays_regression: all checks passed';
 end $$;
