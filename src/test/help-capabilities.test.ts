@@ -1,0 +1,88 @@
+// What the help assistant offers, and who it offers AI answers to (task #7, round 2):
+// - decision 1: after a help_answer failure asking again can't fix, written answers are neither offered nor
+//   described for the rest of the session, and the words never say "nothing has been written" when screens exist;
+// - decision 2 (RA-1, browser half): on /entity only members of active firms get AI answers; members of a firm
+//   that isn't active keep the panel (and "Talk to a person").
+import { describe, expect, it } from "vitest";
+import { helpDescription, helpIntro, helpNoAnswer, helpOffer } from "@/lib/help/capabilities";
+import { HELP_ANSWER_ENTITY_STATUS, helpAnswerPersonasFor, helpPersonasFor } from "@/lib/help/personas";
+
+const base = { guides: 0, screens: 0, staff: false, readOnly: false, aiModuleOn: false, picker: "unknown" as const };
+
+describe("helpOffer — why nothing can be answered", () => {
+  it("nothing written: no guides and no screens", () => {
+    const o = helpOffer(base);
+    expect(o).toMatchObject({ canAnswer: false, writtenAnswers: false, cantAnswer: "nothing_written", answersDown: null });
+    expect(helpDescription(o)).toMatch(/^Nothing has been written for these pages yet/);
+    expect(helpNoAnswer(o).title).toBe("I can't answer questions on this page yet.");
+  });
+
+  it("screens and a working AI: written answers, described as coming from screenshots", () => {
+    const o = helpOffer({ ...base, screens: 2 });
+    expect(o).toMatchObject({ canAnswer: true, writtenAnswers: true, cantAnswer: null });
+    expect(helpDescription(o)).toMatch(/Answers come from screenshots of this app/);
+  });
+
+  it("written answers down this session: not offered, not described, and never 'nothing has been written'", () => {
+    const down = "AI answers aren't set up yet, so the AI wasn't asked.";
+    const o = helpOffer({ ...base, screens: 2, answersDown: down });
+    expect(o).toMatchObject({ canAnswer: false, writtenAnswers: false, cantAnswer: "answers_down", answersDown: down });
+    for (const text of [helpDescription(o), helpIntro(o, []), helpNoAnswer(o).title, helpNoAnswer(o).note]) {
+      expect(text).not.toMatch(/screenshot|Nothing has been written|nothing has been written|try asking another way/i);
+    }
+    expect(helpNoAnswer(o)).toEqual({ title: "I can't answer questions on this page at the moment.", note: `${down} A person can answer instead.` });
+    // Staff still have their guides: the panel is a guide panel, with no screenshot claim.
+    const staff = helpOffer({ ...base, guides: 4, staff: true, screens: 2, answersDown: down });
+    expect(staff).toMatchObject({ canAnswer: true, writtenAnswers: false, cantAnswer: null });
+    expect(helpDescription(staff)).toBe("Step-by-step guides for this app.");
+    // An empty sentence is not "down".
+    expect(helpOffer({ ...base, screens: 2, answersDown: "" }).writtenAnswers).toBe(true);
+  });
+
+  it("a firm that isn't active: its screens are withheld, and it says so rather than 'nothing written'", () => {
+    const o = helpOffer({ ...base, withheldScreens: 3 });
+    expect(o).toMatchObject({ canAnswer: false, writtenAnswers: false, cantAnswer: "firm_not_active" });
+    expect(helpDescription(o)).toBe("Your organisation isn't active on ProtectorCare, so the assistant can't answer questions here. It can pass your question to a person.");
+    expect(helpIntro(o, [])).toMatch(/your organisation isn't active on ProtectorCare\. A person can help instead\.$/);
+    expect(helpNoAnswer(o).note).toBe("Your organisation isn't active on ProtectorCare. A person can answer instead.");
+    // With nothing written for anyone, "nothing written" is the truth (an active firm would get nothing either).
+    expect(helpOffer({ ...base, withheldScreens: 0 }).cantAnswer).toBe("nothing_written");
+  });
+
+  it("read-only access never gets written answers", () => {
+    expect(helpOffer({ ...base, screens: 2, readOnly: true }).writtenAnswers).toBe(false);
+    expect(helpOffer({ ...base, withheldScreens: 2, readOnly: true }).cantAnswer).toBe("nothing_written");
+  });
+});
+
+describe("helpAnswerPersonasFor — AI answers only for active firms (RA-1)", () => {
+  const at = (pathname: string, entities: Array<{ entity_type: string; status?: string | null }>, roles: string[] = [], hasTenant = false) => ({
+    panel: helpPersonasFor({ pathname, roles, hasTenant, entityTypes: entities.map((e) => e.entity_type) }),
+    answers: helpAnswerPersonasFor({ pathname, roles, hasTenant, entities }),
+  });
+
+  it("matches the server's check: status 'active'", () => {
+    expect(HELP_ANSWER_ENTITY_STATUS).toBe("active");
+  });
+
+  it("an active firm's members get the panel and answers", () => {
+    expect(at("/entity", [{ entity_type: "plan_management", status: "active" }])).toEqual({ panel: ["plan_manager"], answers: ["plan_manager"] });
+    expect(at("/entity/claims", [{ entity_type: "support_coordination", status: "active" }])).toEqual({ panel: ["support_coordinator"], answers: ["support_coordinator"] });
+  });
+
+  it.each([["invited"], ["onboarding"], ["suspended"], ["Active"], [null], [undefined]])("a %s firm's members keep the panel but get no answers", (status) => {
+    const entity = status === undefined ? { entity_type: "plan_management" } : { entity_type: "plan_management", status };
+    expect(at("/entity", [entity])).toEqual({ panel: ["plan_manager"], answers: [] });
+  });
+
+  it("with two firms, only the active one's persona gets answers", () => {
+    expect(at("/entity", [{ entity_type: "plan_management", status: "invited" }, { entity_type: "support_coordination", status: "active" }]))
+      .toEqual({ panel: ["plan_manager", "support_coordinator"], answers: ["support_coordinator"] });
+  });
+
+  it("changes nothing off /entity", () => {
+    expect(at("/dashboard", [], ["manager"], true)).toEqual({ panel: ["staff_admin"], answers: ["staff_admin"] });
+    expect(at("/worker", [], ["employee"], true)).toEqual({ panel: ["worker"], answers: ["worker"] });
+    expect(at("/provider-portal", [{ entity_type: "provider", status: "invited" }], ["provider"])).toEqual({ panel: ["provider"], answers: ["provider"] });
+  });
+});

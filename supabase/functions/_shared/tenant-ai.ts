@@ -17,7 +17,10 @@
 //     transient RPC failure): resolveTenantAi fails closed, records it on the connection (Settings →
 //     AI connection shows it), writes one audit_logs row per episode and logs an error line.
 //  2. Every real call records its outcome, so Settings → AI connection reflects whether the key
-//     actually works rather than whether it merely parses.
+//     actually works rather than whether it merely parses. A failed call is recorded as
+//     "provider returned <HTTP status>: <body>" (failedCallDetail), so a reader of last_error can tell a
+//     passing failure (busy, throttled, down for a moment) from one that lasts until someone fixes the
+//     connection (tenantAiFailureIsLasting) — ai-assistant's help_status relies on that (N1).
 
 import { chatCompletions, type ChatCallOptions } from "./ai.ts";
 
@@ -125,6 +128,42 @@ async function tenantAiUnreadable(svc: any, tenantId: string, cause: string): Pr
   };
 }
 
+/** What chatFor records for a failed call: the HTTP status first, then the start of the provider's reply. */
+export function failedCallDetail(status: number, body?: string): string {
+  return body ? `provider returned ${status}: ${body.slice(0, 400)}` : `provider returned ${status}`;
+}
+
+/** HTTP statuses after which the next call may well work: a timeout, throttling, or the provider erroring or overloaded (529). */
+export function isTransientAiStatus(status: number): boolean {
+  return status === 408 || status === 425 || status === 429 || (status >= 500 && status <= 599);
+}
+
+/**
+ * Text that marks a passing failure in a last_error recorded WITHOUT a status (before failedCallDetail, or
+ * visionRead's exception messages): the adapter's own timeout / unreachable codes (ai.ts), the providers'
+ * busy / rate-limit / server error types, gateway pages, and network failures.
+ */
+const TRANSIENT_TEXT_RE = /"code":"(?:ai_timeout|ai_provider_error)"|\boverloaded_error\b|\brate_limit_error\b|\bapi_error\b|\brate_limit_exceeded\b|\bserver_error\b|too many requests|internal server error|bad gateway|service unavailable|gateway time-?out|error sending request|fetch failed|connection (?:refused|reset|closed)|timed out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN/i;
+/** A 429 that is really an empty account (OpenAI answers "insufficient_quota" with 429): lasting, like a 402. */
+const OUT_OF_QUOTA_RE = /\binsufficient_quota\b|exceeded your current quota/i;
+
+/**
+ * Does this recorded failure (tenant_ai_connections.last_error) mean the organisation's connection can't be
+ * used until someone fixes it? Yes for an auth / permission refusal (401, 403) and for a setup problem: no
+ * credit (402), a model or endpoint the provider doesn't offer or a request it won't take (400, 404, 422 and
+ * any other 4xx), a saved key that can't be read (TENANT_AI_UNREADABLE), no key saved, an unknown provider.
+ * No for a passing failure (isTransientAiStatus: 429, 5xx, 529, timeouts, the provider unreachable) — the next
+ * call may well work, and one busy moment must not switch AI off for everyone (N1) — except a 429 that says
+ * the account's quota is used up (OpenAI's insufficient_quota), which lasts like a 402. Text with no status is
+ * lasting unless it says it is passing (TRANSIENT_TEXT_RE): an unknown failure is not assumed to be harmless.
+ */
+export function tenantAiFailureIsLasting(lastError: unknown): boolean {
+  if (typeof lastError !== "string" || lastError.trim() === "") return false;
+  const m = /^\s*provider returned (\d{3})\b/i.exec(lastError);
+  if (m) return !isTransientAiStatus(Number(m[1])) || (m[1] === "429" && OUT_OF_QUOTA_RE.test(lastError));
+  return OUT_OF_QUOTA_RE.test(lastError) || !TRANSIENT_TEXT_RE.test(lastError);
+}
+
 export async function recordAiCheck(svc: any, tenantId: string, ok: boolean, error?: string) {
   try {
     await svc.rpc("record_ai_connection_check", {
@@ -212,8 +251,8 @@ export async function chatFor(
   let detail: string | undefined;
   if (!res.ok) {
     detail = await res.clone().text().then(
-      (t) => t.slice(0, 400),
-      () => `provider returned ${res.status}`,
+      (t) => failedCallDetail(res.status, t),
+      () => failedCallDetail(res.status),
     );
   }
   await recordAiCheck(svc, tenantId!, res.ok, detail);

@@ -39,11 +39,22 @@ export function HelpAssistantAiCard({ canManageAi }: { canManageAi: boolean }) {
           {view && (view.anyOn ? <Badge className="ml-1">AI in use</Badge> : <Badge variant="outline" className="ml-1">AI not in use</Badge>)}
         </CardTitle>
         <CardDescription>
-          The help assistant (the ? button) answers from built-in guides first. AI is only asked when no guide matches your
-          words: to pick the closest guides (it sees the guide list and your question), or to write steps from screenshots of
-          this app (it sees those screens' titles and button labels, your question, and your last two questions in the same
-          conversation). Emails, phone, ID and account numbers and dates are removed from questions before the AI sees them, and
-          it never sees your organisation's records.
+          {/* Written answers are only described once there are screens to write them from (never while the library is empty). */}
+          {screensCaptured ? (
+            <>
+              The help assistant (the ? button) answers from built-in guides first. AI is only asked when no guide matches your
+              words: to pick the closest guides (it sees the guide list and your question), or to write steps from screenshots of
+              this app (it sees those screens' titles and button labels, your question, and your last two questions in the same
+              conversation).
+            </>
+          ) : (
+            <>
+              The help assistant (the ? button) answers from built-in guides. AI is only asked when no guide matches your words, to
+              pick the closest guides (it sees the guide list and your question).
+            </>
+          )}{" "}
+          Emails, phone, ID and account numbers and dates are removed from questions before the AI sees them, and it never sees
+          your organisation's records.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-2 text-sm">

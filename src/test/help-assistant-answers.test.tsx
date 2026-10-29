@@ -3,7 +3,7 @@
 // button is boxed on the screenshot, and anything unverifiable falls back to the closest screen. Runs on
 // a fixture screen library; help-assistant.test.tsx covers the guide flow on the real (empty) library.
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { HelpScreen } from "@/lib/help/screens";
 
@@ -99,12 +99,16 @@ describe("HelpAssistant — written answers", () => {
     expect(missCalls()[0][1]).toMatchObject({ _reason: "no_answer", _guide_ids: ["fleet"] });
   });
 
-  it("says it only helps with the app for an off-topic question", async () => {
+  it("says it only helps with the app for an off-topic question, and still offers a person (UX-R7)", async () => {
     invoke.mockResolvedValueOnce({ data: { answer: { off_topic: true, intro: null, steps: [], note: null } }, error: null });
     renderAt();
     openPanel();
     ask("which vehicle is the fastest in the fleet");
-    expect(await screen.findByText(/I can only help with using this app/)).toBeTruthy();
+    const bubble = (await screen.findByText(/I can only help with using this app/)).closest("div")!;
+    expect(within(bubble).getByRole("button", { name: /Talk to a person/ })).toBeTruthy();
+    await waitFor(() => expect(missCalls().map((c) => c[1]._reason)).toEqual(["no_answer"]));
+    fireEvent.click(within(bubble).getByRole("button", { name: /Talk to a person/ }));
+    expect(await screen.findByRole("region", { name: "Talk to a person" })).toBeTruthy();
   });
 
   it("records a 'No' to 'Did that answer your question?'", async () => {
@@ -129,7 +133,63 @@ describe("HelpAssistant — written answers", () => {
     expect(screen.getByText("This is the closest screen to your question.")).toBeTruthy();
     expect(screen.getByAltText("Screenshot of Fleet")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Talk to a person/ })).toBeTruthy();
-    expect(missCalls()).toHaveLength(0); // a passing outage isn't an unanswered-question signal
+    // An outage is counted apart ('ai_unavailable'), never as a missing guide (UX-R5).
+    await waitFor(() => expect(missCalls()).toHaveLength(1));
+    expect(missCalls()[0][1]).toMatchObject({ _reason: "ai_unavailable", _guide_ids: ["fleet"] });
+  });
+
+  it("failures that never reached the AI (a gateway page, a relay error, an expired session) are never counted as missing guides (UX-R5)", async () => {
+    invoke.mockResolvedValueOnce(aiError(502, { message: "Bad gateway" }));
+    invoke.mockResolvedValueOnce({ data: null, error: Object.assign(new Error("Relay Error invoking the Edge Function"), { name: "FunctionsRelayError", context: {} }) });
+    invoke.mockResolvedValueOnce({ data: null, error: Object.assign(new Error("x"), { name: "FunctionsHttpError", context: new Response("<html>546</html>", { status: 546 }) }) });
+    invoke.mockResolvedValueOnce(aiError(401, { msg: "Invalid JWT" }));
+    renderAt();
+    openPanel();
+    ask("how do I add a vehicle to the fleet");
+    await waitFor(() => expect(screen.getAllByText("Something went wrong getting an AI answer.")).toHaveLength(1));
+    ask("how do I add a vehicle to the fleet now");
+    await waitFor(() => expect(screen.getAllByText("Something went wrong getting an AI answer.")).toHaveLength(2));
+    ask("how do I add a vehicle to the fleet today");
+    await waitFor(() => expect(screen.getAllByText("Something went wrong getting an AI answer.")).toHaveLength(3));
+    ask("how do I add a vehicle to the fleet again");
+    expect(await screen.findByText("Your session has expired — sign in again, then ask again.")).toBeTruthy();
+    await waitFor(() => expect(missCalls()).toHaveLength(4));
+    expect(missCalls().map((c) => c[1]._reason)).toEqual(["ai_unavailable", "ai_unavailable", "ai_unavailable", "ai_unavailable"]);
+    // None of them promises that asking again will work; each keeps a person on offer.
+    expect(screen.queryByText(/Asking again|in a little while/)).toBeNull();
+    expect(screen.getAllByRole("button", { name: /Talk to a person/ })).toHaveLength(4);
+  });
+
+  it("ProtectorCare's own AI account refusing is said plainly, counted as an outage, and not asked again", async () => {
+    invoke.mockResolvedValueOnce(aiError(503, { error: "platform_ai_unavailable", detail: "ProtectorCare's AI provider account has no credit left." }));
+    renderAt();
+    openPanel();
+    ask("how do I add a vehicle to the fleet");
+    const platform = await screen.findByText(/^AI answers aren't working on ProtectorCare at the moment — ProtectorCare's AI provider is refusing its requests/);
+    // ProtectorCare's account, not the organisation's allowance; and not something asking again fixes.
+    expect(platform.textContent).not.toMatch(/allowance|organisation|again|in a minute|just now/i);
+    await waitFor(() => expect(missCalls()).toHaveLength(1));
+    expect(missCalls()[0][1]).toMatchObject({ _reason: "ai_unavailable", _guide_ids: ["fleet"] });
+    // Asking again can't fix it, so the next question doesn't go to help_answer (decision 1).
+    ask("how do I add a vehicle to the fleet please");
+    expect(await screen.findByText("I don't have a guide for that.")).toBeTruthy();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByRole("button", { name: /Talk to a person/ })).toHaveLength(2);
+  });
+
+  it("no captured screens on the server is said without describing screenshots, and counted as a question nothing answers", async () => {
+    invoke.mockResolvedValueOnce(aiError(422, { error: "screens_not_captured" }));
+    renderAt();
+    openPanel();
+    ask("how do I add a vehicle to the fleet");
+    expect(await screen.findByText("Written answers haven't been set up for these pages, so the AI wasn't asked.")).toBeTruthy();
+    await waitFor(() => expect(missCalls()).toHaveLength(1));
+    expect(missCalls()[0][1]).toMatchObject({ _reason: "no_answer", _guide_ids: ["fleet"] });
+    // The description no longer says answers come from screenshots (decision 1).
+    const dialog = screen.getByRole("dialog");
+    const description = document.getElementById(dialog.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
+    expect(description).not.toMatch(/screenshot/i);
+    expect(screen.getByRole("button", { name: /Talk to a person/ })).toBeTruthy();
   });
 
   it("AI not set up: no 'try again', the closest screen, a person on offer, and the question counted", async () => {
@@ -180,7 +240,7 @@ describe("HelpAssistant — written answers", () => {
   it("helps a plan manager on /entity from plan-manager screens only", async () => {
     auth = { user: { id: "u2" }, roles: [], isReadOnly: false, tenant: null };
     rpc.mockImplementation(async (fn: string) =>
-      fn === "get_my_entities" ? { data: [{ entity_type: "plan_management" }], error: null } : { data: null, error: null });
+      fn === "get_my_entities" ? { data: [{ entity_type: "plan_management", status: "active" }], error: null } : { data: null, error: null });
     answer({ steps: [{ text: "Click **Submit batch**.", screen_id: "pm-claims", label: "Submit batch" }] });
     renderAt("/entity?section=claims");
     fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
@@ -194,6 +254,181 @@ describe("HelpAssistant — written answers", () => {
     auth = { user: { id: "u3" }, roles: ["provider"], isReadOnly: false, tenant: null };
     renderAt("/provider-portal/shifts");
     expect(screen.getByRole("button", { name: "Open the help assistant" })).toBeTruthy();
+  });
+});
+
+describe("HelpAssistant — written answers that can't work this session (decision 1)", () => {
+  const description = () => {
+    const dialog = screen.getByRole("dialog");
+    return document.getElementById(dialog.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
+  };
+  const answerCalls = () => invoke.mock.calls.filter((c) => (c[1] as { body?: { mode?: string } })?.body?.mode === "help_answer");
+  const relay = { data: null, error: Object.assign(new Error("Failed to send a request to the Edge Function"), { name: "FunctionsFetchError", context: new TypeError("fetch failed") }) };
+  const gateway = { data: null, error: Object.assign(new Error("x"), { name: "FunctionsHttpError", context: new Response("<html>502</html>", { status: 502 }) }) };
+
+  it.each([
+    ["ai_not_configured", aiError(503, { error: "ai_not_configured" })],
+    ["ai_module_off", aiError(403, { error: "ai_module_off" })],
+    ["usage_limit", aiError(402, { error: "usage_limit", retry_after_seconds: 7200 })],
+    ["tenant_ai_unavailable", aiError(503, { error: "tenant_ai_unavailable" })],
+    ["platform_ai_unavailable", aiError(503, { error: "platform_ai_unavailable" })],
+    ["screens_not_captured", aiError(422, { error: "screens_not_captured" })],
+    ["persona_required", aiError(403, { error: "persona_required" })],
+    ["forbidden", aiError(403, { error: "forbidden" })],
+    ["session_expired", aiError(401, { msg: "Invalid JWT" })],
+  ])("after %s, help_answer isn't called again — not even after 'New question'", async (_code, failure) => {
+    invoke.mockResolvedValueOnce(failure);
+    renderAt();
+    openPanel();
+    expect(description()).toMatch(/Answers come from screenshots of this app/); // the fixture has staff screens
+    ask("how do I add a vehicle to the fleet");
+    expect(await screen.findByText("I couldn't get an answer from the AI.")).toBeTruthy();
+    // Written answers are no longer described: the panel is a guide panel for the rest of the session.
+    await waitFor(() => expect(description()).not.toMatch(/screenshot/i));
+    expect(description()).toMatch(/^Step-by-step guides for this app\./);
+    ask("how do I add a vehicle to the fleet please");
+    expect(await screen.findByText("I don't have a guide for that.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /New question/ }));
+    ask("how do I add a vehicle to the fleet today");
+    expect(await screen.findByText("I don't have a guide for that.")).toBeTruthy();
+    expect(answerCalls()).toHaveLength(1);
+  });
+
+  it.each([
+    ["rate_limited", aiError(429, { error: "rate_limited", retry_after_seconds: 30 })],
+    ["ai_timeout", aiError(504, { error: "ai_timeout" })],
+    ["ai_provider_error", aiError(503, { error: "ai_provider_error" })],
+    ["offline", relay],
+    ["a gateway page", gateway],
+  ])("after %s (asking again may work, or it isn't known to last) the next question is asked again", async (_code, failure) => {
+    invoke.mockResolvedValueOnce(failure);
+    answer({ steps: [{ text: "Click **Add Vehicle**.", screen_id: "fleet", label: "Add Vehicle" }] });
+    renderAt();
+    openPanel();
+    ask("how do I add a vehicle to the fleet");
+    expect(await screen.findByText("I couldn't get an answer from the AI.")).toBeTruthy();
+    expect(description()).toMatch(/Answers come from screenshots of this app/);
+    ask("how do I add a vehicle to the fleet please");
+    expect(await screen.findByText(/Written by AI from this app's screens/)).toBeTruthy();
+    expect(answerCalls()).toHaveLength(2);
+  });
+
+  it("with no guides either, the panel says AI answers aren't available — never 'nothing has been written' — and offers a person", async () => {
+    auth = { user: { id: "u3" }, roles: ["provider"], isReadOnly: false, tenant: null };
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "help_handover_route" ? { data: { to: "protectorcare" }, error: null } : defaultRpc(fn));
+    invoke.mockResolvedValueOnce(aiError(503, { error: "platform_ai_unavailable" }));
+    renderAt("/provider-portal/shifts");
+    openPanel();
+    expect(description()).toMatch(/Answers come from screenshots of this app/);
+    ask("how do I accept a shift");
+    expect(await screen.findByText("I couldn't get an answer from the AI.")).toBeTruthy();
+    await waitFor(() => expect(description()).toBe(
+      "AI answers aren't available on these pages at the moment, so the assistant can't answer questions here. It can pass your question to a person."));
+    expect(screen.getByText(/^I can't answer questions on this page at the moment — AI answers aren't available here/)).toBeTruthy();
+    ask("how do I decline a shift");
+    expect(await screen.findByText("I can't answer questions on this page at the moment.")).toBeTruthy();
+    expect(screen.getByText(/^AI answers aren't working on ProtectorCare at the moment.* A person can answer instead\.$/)).toBeTruthy();
+    expect(screen.queryByText(/Nothing has been written|screenshot|Try asking another way/i)).toBeNull();
+    expect(await screen.findByRole("region", { name: "Talk to a person" })).toBeTruthy(); // opened for them
+    expect(answerCalls()).toHaveLength(1);
+    // Both questions were asked during the same outage, and are counted as such.
+    await waitFor(() => expect(missCalls()).toHaveLength(2));
+    expect(missCalls().map((c) => c[1]._reason)).toEqual(["ai_unavailable", "ai_unavailable"]);
+  });
+
+  it("a reopened conversation reads the same once written answers are down", async () => {
+    auth = { user: { id: "u3" }, roles: ["provider"], isReadOnly: false, tenant: null };
+    const stored = { id: "c-5", title: "x", status: "unanswered", persona: "provider", updated_at: "2026-10-28T12:00:00Z", turns: [
+      { id: "s1", seq: 1, kind: "question", text: "how do I accept a shift", guide_ids: [], screen_ids: [], answer: null, verdict: null },
+      { id: "s2", seq: 2, kind: "none", text: null, guide_ids: [], screen_ids: [], answer: null, verdict: null },
+    ] };
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "help_conversations_mine" ? { data: [stored], error: null }
+      : fn === "help_conversation_get" ? { data: stored, error: null }
+      : defaultRpc(fn));
+    invoke.mockResolvedValueOnce(aiError(503, { error: "ai_not_configured" }));
+    renderAt("/provider-portal/shifts");
+    openPanel();
+    ask("how do I accept a shift");
+    expect(await screen.findByText("AI answers aren't set up yet, so the AI wasn't asked.")).toBeTruthy();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Your questions" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^x/ }));
+    expect(await screen.findByText("I can't answer questions on this page at the moment.")).toBeTruthy();
+    expect(screen.getByText("AI answers aren't set up yet, so the AI wasn't asked. A person can answer instead.")).toBeTruthy();
+    expect(screen.queryByText(/Nothing has been written|Try asking another way/)).toBeNull();
+  });
+});
+
+describe("HelpAssistant — a stale written answer reopened while written answers are off", () => {
+  it("doesn't tell staff to ask again for a written answer the panel won't ask for", async () => {
+    const stored = { id: "c-6", title: "an older one", status: "answered", persona: "staff_admin", updated_at: "2026-10-01T00:00:00Z", turns: [
+      { id: "s1", seq: 1, kind: "question", text: "an older one", guide_ids: [], screen_ids: [], answer: null, verdict: null },
+      { id: "s2", seq: 2, kind: "written", text: null, guide_ids: [], screen_ids: ["fleet"], verdict: null,
+        answer: { intro: null, steps: [{ text: "Click **Sell Vehicle**.", screenId: "fleet", label: "Sell Vehicle" }], note: null } },
+    ] };
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "help_conversations_mine" ? { data: [stored], error: null }
+      : fn === "help_conversation_get" ? { data: stored, error: null }
+      : defaultRpc(fn));
+    invoke.mockResolvedValueOnce(aiError(503, { error: "ai_not_configured" }));
+    renderAt();
+    openPanel();
+    ask("how do I add a vehicle to the fleet");
+    expect(await screen.findByText("AI answers aren't set up yet, so the AI wasn't asked.")).toBeTruthy();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Your questions" }));
+    fireEvent.click(await screen.findByRole("button", { name: /an older one/ }));
+    expect(await screen.findByText("This answer used screens that have changed since, and written answers aren't available here now.")).toBeTruthy();
+    expect(screen.queryByText(/Ask again for an up-to-date answer/)).toBeNull();
+  });
+});
+
+describe("HelpAssistant — firms that aren't active (RA-1, browser half)", () => {
+  const description = () => {
+    const dialog = screen.getByRole("dialog");
+    return document.getElementById(dialog.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
+  };
+  const asEntityMember = (entities: Array<Record<string, unknown>>) => {
+    auth = { user: { id: "u2" }, roles: [], isReadOnly: false, tenant: null };
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "get_my_entities" ? { data: entities, error: null }
+      : fn === "help_handover_route" ? { data: { to: "protectorcare" }, error: null }
+      : defaultRpc(fn));
+  };
+
+  it.each([["invited"], ["onboarding"], ["suspended"], [null], [undefined]])(
+    "a member of a firm whose status is %s gets the panel and a person, but no AI answer", async (status) => {
+      asEntityMember([{ entity_type: "plan_management", ...(status === undefined ? {} : { status }) }]);
+      renderAt("/entity?section=claims");
+      fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+      // The fixture has plan-manager screens, so this isn't "nothing written": the firm isn't active.
+      expect(description()).toBe("Your organisation isn't active on ProtectorCare, so the assistant can't answer questions here. It can pass your question to a person.");
+      expect(description()).not.toMatch(/screenshot/i);
+      const dialog = screen.getByRole("dialog");
+      expect(within(dialog).getByRole("button", { name: /Talk to a person/ })).toBeTruthy();
+      ask("how do I submit a batch of claims");
+      expect(await screen.findByText("I can't answer questions on this page.")).toBeTruthy();
+      expect(screen.getByText("Your organisation isn't active on ProtectorCare. A person can answer instead.")).toBeTruthy();
+      expect(await screen.findByRole("region", { name: "Talk to a person" })).toBeTruthy();
+      expect(invoke).not.toHaveBeenCalled();
+      // The hand-over is still theirs (saved as a plan manager); the question counts as one nothing answered.
+      await waitFor(() => expect(callsTo("help_conversation_start")).toHaveLength(1));
+      expect(callsTo("help_conversation_start")[0]).toMatchObject({ _persona: "plan_manager" });
+      await waitFor(() => expect(missCalls()).toHaveLength(1));
+      expect(missCalls()[0][1]).toMatchObject({ _reason: "no_answer" });
+    });
+
+  it("a member of an active firm and of one that isn't gets answers from the active firm's screens only", async () => {
+    asEntityMember([{ entity_type: "support_coordination", status: "invited" }, { entity_type: "plan_management", status: "active" }]);
+    answer({ steps: [{ text: "Click **Submit batch**.", screen_id: "pm-claims", label: "Submit batch" }] });
+    renderAt("/entity?section=claims");
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    ask("how do I submit a batch of claims");
+    await screen.findByText(/Written by AI/);
+    const opts = invoke.mock.calls[0][1] as { body: { screens: Array<{ id: string }> } };
+    expect(opts.body.screens.map((s) => s.id)).toEqual(["pm-claims"]);
+    await waitFor(() => expect(callsTo("help_conversation_start")).toHaveLength(1));
+    expect(callsTo("help_conversation_start")[0]).toMatchObject({ _persona: "plan_manager" });
   });
 });
 
@@ -213,6 +448,25 @@ describe("HelpAssistant — history, follow-ups and learning (PR C)", () => {
     await waitFor(() => expect(callsTo("help_conversation_verdict")).toHaveLength(1));
     expect(callsTo("help_conversation_verdict")[0]).toMatchObject({ _helpful: false });
     expect(callsTo("record_ai_extraction_feedback")[0]).toMatchObject({ _flow: "help_answer", _action: "rejected" });
+  });
+
+  it("the learning feedback carries only the screen ids — never the question (RA-3, browser half)", async () => {
+    answer({ steps: [{ text: "Click **Add Vehicle**.", screen_id: "fleet", label: "Add Vehicle" }] });
+    answer({ steps: [{ text: "Use **Service due**.", screen_id: "fleet", label: "Service due" }] });
+    renderAt();
+    openPanel();
+    ask("how do I add a vehicle to the fleet for jane.citizen@example.com");
+    await screen.findByText(/Written by AI/);
+    fireEvent.click(screen.getByRole("button", { name: "No" }));
+    ask("when is the fleet service due");
+    await waitFor(() => expect(screen.getAllByText(/Written by AI/)).toHaveLength(2));
+    fireEvent.click(screen.getByRole("button", { name: "Yes" }));
+    await waitFor(() => expect(callsTo("record_ai_extraction_feedback")).toHaveLength(2));
+    expect(callsTo("record_ai_extraction_feedback")).toEqual([
+      { _flow: "help_answer", _action: "rejected", _confidence: null, _notes: "→ fleet", _care_plan_id: null },
+      { _flow: "help_answer", _action: "approved", _confidence: null, _notes: "→ fleet", _care_plan_id: null },
+    ]);
+    expect(JSON.stringify(callsTo("record_ai_extraction_feedback"))).not.toMatch(/vehicle|jane|example\.com|service due/i);
   });
 
   it("answers a follow-up in context: the last answer's screens and the earlier question go with it", async () => {
@@ -258,6 +512,29 @@ describe("HelpAssistant — history, follow-ups and learning (PR C)", () => {
     fireEvent.click(await screen.findByRole("button", { name: /an older one/ }));
     expect(await screen.findByText(/used screens that have changed since/)).toBeTruthy();
     expect(screen.queryByText(/Sell Vehicle/)).toBeNull();
+  });
+
+  it("a failed history load is an error, never 'You haven't asked anything yet' (C-6)", async () => {
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "help_conversations_mine" ? { data: null, error: { message: "permission denied" } } : defaultRpc(fn));
+    renderAt();
+    openPanel();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Your questions" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't load your questions: permission denied");
+    expect(screen.queryByText(/You haven't asked anything yet/)).toBeNull();
+  });
+
+  it("a conversation that can't be opened from Your questions says so (C-6)", async () => {
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "help_conversations_mine"
+        ? { data: [{ id: "c-gone", title: "how do I add a vehicle", status: "answered", persona: "staff_admin", updated_at: "2026-10-20T00:00:00Z" }], error: null }
+      : fn === "help_conversation_get" ? { data: null, error: { message: "not_found" } }
+      : defaultRpc(fn));
+    renderAt();
+    openPanel();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Your questions" }));
+    fireEvent.click(await screen.findByRole("button", { name: /how do I add a vehicle/ }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't open that conversation: not_found");
   });
 
   it("offers no history to a read-only auditor", () => {
@@ -318,6 +595,57 @@ describe("HelpAssistant — talk to a person (PR D)", () => {
     ask("talk to support");
     expect(await screen.findByText(/Nobody can take questions right now/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Send to a person/ })).toBeNull();
+  });
+
+  it("a failed 'who can answer' lookup is an error, not 'nobody can take questions', and offers no Send (C-6)", async () => {
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "help_handover_route" ? { data: null, error: { message: "fetch failed" } } : defaultRpc(fn));
+    renderAt();
+    openPanel();
+    ask("talk to a person");
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't check who can answer. Try again in a minute.");
+    expect(screen.queryByText(/Nobody can take questions right now/)).toBeNull();
+    expect(screen.queryByText(/Checking who can answer/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Send to a person/ })).toBeNull();
+  });
+
+  it("a ?help= link to a conversation that can't be opened says so, with the panel open (C-6)", async () => {
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "help_conversation_get" ? { data: null, error: { message: "fetch failed" } } : defaultRpc(fn));
+    renderAt("/dashboard?help=c-1");
+    expect(await screen.findByText("Couldn't open that conversation. You'll find it under Your questions.")).toBeTruthy();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(callsTo("help_conversation_get")).toEqual([{ _id: "c-1" }]);
+  });
+
+  it("a login the server won't take questions from is told why — never 'press Send again'", async () => {
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "help_conversation_start" ? { data: null, error: { message: "persona_required" } }
+      : fn === "help_handover_route" ? { data: { to: "protectorcare" }, error: null }
+      : defaultRpc(fn));
+    renderAt();
+    openPanel();
+    ask("talk to a person");
+    expect(await screen.findByText(/^This conversation isn't being saved under Your questions\. This login isn't set up to ask for help here yet/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: /Send to a person/ }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/^This login isn't set up to ask for help here yet/);
+    expect(alert.textContent).not.toMatch(/Send again|connection|in a minute/);
+    expect(callsTo("help_handover")).toHaveLength(0);
+  });
+
+  it("too many conversations today: says to carry on in one already there", async () => {
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "help_conversation_start" ? { data: null, error: { message: "too_many_requests" } }
+      : fn === "help_handover_route" ? { data: { to: "protectorcare" }, error: null }
+      : defaultRpc(fn));
+    renderAt();
+    openPanel();
+    ask("talk to a person");
+    expect(await screen.findByText(/started a lot of help conversations today, so this one isn't being saved under Your questions/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: /Send to a person/ }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/can't be saved or sent\. Carry on in one you already have under Your questions\./);
+    expect(callsTo("help_handover")).toHaveLength(0);
   });
 
   it("explains a refusal in words", async () => {

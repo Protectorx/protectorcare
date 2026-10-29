@@ -3,7 +3,7 @@
 // honest sentence per code, where only the failures that waiting can fix say to ask again.
 import { describe, expect, it } from "vitest";
 import {
-  HELP_AI_CLIENT_TIMEOUT_MS, HELP_AI_ERROR_CODES, helpAiFailureText, readHelpAiFailure, whenAgain, type HelpAiFailure,
+  HELP_AI_CLIENT_TIMEOUT_MS, HELP_AI_ERROR_CODES, helpAiFailureText, helpAiMissReason, readHelpAiFailure, whenAgain, type HelpAiFailure,
 } from "@/lib/help/ai-errors";
 import { HELP_AI_TIMEOUT_MS } from "../../supabase/functions/ai-assistant/help";
 
@@ -64,6 +64,25 @@ describe("helpAiFailureText", () => {
     expect(helpAiFailureText({ code: "usage_limit" }, "guide", now).text).toBe("Your organisation's monthly AI allowance is used up.");
   });
 
+  it("ProtectorCare's own AI account (no credit, or a model / request its provider refuses) is never the organisation's allowance", () => {
+    expect(helpAiFailureText({ code: "platform_ai_unavailable" }, "guide", now)).toEqual({
+      text: "AI search isn't working on ProtectorCare at the moment — ProtectorCare's AI provider is refusing its requests until ProtectorCare fixes its AI account.",
+      retryable: false,
+    });
+    const answer = helpAiFailureText({ code: "platform_ai_unavailable" }, "answer", now);
+    expect(answer.text).toMatch(/^AI answers aren't working on ProtectorCare at the moment/);
+    expect(answer.text).not.toMatch(/organisation|allowance/i);
+    expect(helpAiFailureText({ code: "screens_not_captured" }, "answer", now)).toEqual({
+      text: "Written answers haven't been set up for these pages, so the AI wasn't asked.",
+      retryable: false,
+    });
+  });
+
+  it("no captured screens never says how answers would be made, or that they are coming (decision 1)", () => {
+    const t = helpAiFailureText({ code: "screens_not_captured" }, "answer", now).text;
+    expect(t).not.toMatch(/screenshot|screens of this app|captured|yet/i);
+  });
+
   it("says when a limit lifts, when the server knows", () => {
     expect(helpAiFailureText({ code: "rate_limited", retryAfterSeconds: 180 }, "answer", now).text).toMatch(/You can ask again in about 3 minutes\.$/);
     expect(helpAiFailureText({ code: "rate_limited" }, "answer", now).text).toMatch(/You can ask again in a few minutes\.$/);
@@ -75,5 +94,20 @@ describe("helpAiFailureText", () => {
     expect(whenAgain(600, now)).toBe("in about 10 minutes");
     expect(whenAgain(5 * 3600, now)).toBe("in about 5 hours");
     expect(whenAgain(40 * 3600, now)).toBe("on 31 Oct");
+  });
+});
+
+describe("helpAiMissReason (UX-R5)", () => {
+  const all: HelpAiFailure["code"][] = [...HELP_AI_ERROR_CODES, "offline", "session_expired", "unknown"];
+
+  it("counts a question as a missing guide only when AI isn't on offer here; every outage is counted apart", () => {
+    const noAnswer = all.filter((code) => helpAiMissReason({ code }) === "no_answer").sort();
+    expect(noAnswer).toEqual(["ai_module_off", "ai_not_configured", "forbidden", "persona_required", "screens_not_captured", "usage_limit"]);
+    // Everything else — including failures that never reached the AI (a gateway page or relay error is
+    // "unknown", an expired session) — is 'ai_unavailable', never 'no_answer'.
+    for (const code of all.filter((c) => !noAnswer.includes(c))) expect(helpAiMissReason({ code }), code).toBe("ai_unavailable");
+    expect(all.filter((code) => helpAiMissReason({ code }) === "ai_unavailable").sort()).toEqual([
+      "ai_provider_error", "ai_timeout", "offline", "platform_ai_unavailable", "rate_limited", "session_expired", "tenant_ai_unavailable", "unknown",
+    ]);
   });
 });

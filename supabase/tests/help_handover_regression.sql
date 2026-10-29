@@ -2,7 +2,8 @@
 -- against a database built from migrations; everything is rolled back.
 --
 -- Pins:
---   D1 a person with no organisation (plan manager) hands a conversation to ProtectorCare: a PS- request with
+--   D1 a person with no organisation (a plan manager: a member of an active plan-management firm) hands a
+--      conversation to ProtectorCare: a PS- request with
 --      the transcript built from the stored turns, the question and message redacted, PRTCAS operators
 --      notified; a conversation is handed over once
 --   D2 a worker goes to their own organisation (helpdesk_raise, 'managers' route without the module, category
@@ -19,7 +20,7 @@ begin;
 
 do $$
 declare
-  v_plat uuid; v_t uuid;
+  v_plat uuid; v_t uuid; v_pme uuid;
   v_op uuid := gen_random_uuid(); v_pm uuid := gen_random_uuid(); v_mgr uuid := gen_random_uuid();
   v_w uuid := gen_random_uuid(); v_aud uuid := gen_random_uuid();
   v_conv uuid; v_conv2 uuid; v_ref text; v_ticket uuid; v_j jsonb; v_q jsonb; v_title text; v_desc text;
@@ -41,6 +42,9 @@ begin
   insert into public.user_roles (user_id, role)
   values (v_op, 'platform_admin'), (v_mgr, 'manager'), (v_w, 'employee'), (v_aud, 'auditor') on conflict do nothing;
   insert into public.employees (tenant_id, user_id, full_name, is_active) values (v_t, v_w, 'HHO Worker', true);
+  -- the plan manager's firm (since 20261029140000 a help persona needs one; a claim alone is refused)
+  insert into public.business_entities (tenant_id, entity_type, legal_name, status) values (v_plat, 'plan_management', 'HHO Plans', 'active') returning id into v_pme;
+  insert into public.business_entity_members (entity_id, user_id, role, active) values (v_pme, v_pm, 'owner', true);
 
   perform set_config('role', 'authenticated', true);
 

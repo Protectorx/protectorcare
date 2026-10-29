@@ -99,7 +99,8 @@ export function helpAiFailureText(f: HelpAiFailure, leg: HelpAiLeg, now = new Da
         retryable: false,
       };
     case "screens_not_captured":
-      return { text: "Written answers come from screenshots of this app, and none have been captured for these pages yet.", retryable: false };
+      // The server's screen library is empty for these pages: say what isn't there, never how answers would be made.
+      return { text: "Written answers haven't been set up for these pages, so the AI wasn't asked.", retryable: false };
     case "tenant_ai_unavailable":
       return {
         text: "Your organisation's own AI connection isn't working, so nothing was sent to the AI. An admin can check it under Settings → AI connection.",

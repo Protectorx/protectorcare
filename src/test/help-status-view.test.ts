@@ -44,9 +44,22 @@ describe("describeHelpStatus", () => {
     expect(v.anyOn).toBe(false);
   });
 
+  it("an organisation connection whose last call failed is 'not working' too, though still configured (UX-R4)", () => {
+    const v = describeHelpStatus(status({
+      configured: true, provider: "tenant", model: "claude-haiku-4-5-20251001",
+      written_answers_available: false, guide_picker_available: false, reason: "tenant_ai_unavailable",
+    }), true);
+    expect(v.ai).toBe("Your organisation's own AI connection — not working");
+    expect(v.picker).toEqual({ on: false, text: "Off — your organisation's own AI connection can't be used right now (an admin can check it under AI connection)." });
+    expect(v.anyOn).toBe(false);
+    // A working one is named plainly.
+    expect(describeHelpStatus(status({ provider: "tenant" }), true).ai).toBe("Your organisation's own AI connection");
+  });
+
   it("written answers are only 'on' once screens are captured; the guide picker follows the module", () => {
     const uncaptured = describeHelpStatus(status({ guide_picker_available: false, reason: "ai_module_off" }), false);
-    expect(uncaptured.written).toEqual({ on: false, text: "Not offered yet — the screenshots they are written from haven't been captured for this app." });
+    // Nothing about screenshots while there are none (decision 1): only that written answers aren't set up.
+    expect(uncaptured.written).toEqual({ on: false, text: "Not offered — written answers haven't been set up for your pages." });
     expect(uncaptured.picker).toEqual({ on: false, text: "Off — the AI Assistant module is off for your organisation." });
     expect(uncaptured.anyOn).toBe(false);
     const captured = describeHelpStatus(status({ guide_picker_available: false, reason: "ai_module_off" }), true);
@@ -80,5 +93,31 @@ describe("fetchHelpStatus", () => {
     expect(isHelpStatus(status({ provider: "openai" as HelpStatus["provider"] }))).toBe(false);
     expect(isHelpStatus({ ...status({}), written_answers_available: undefined })).toBe(false);
     expect(isHelpStatus(null)).toBe(false);
+  });
+
+  it("isHelpStatus refuses a status with any of the six keys missing or of the wrong type (C-5d)", () => {
+    // The nulls each key may legitimately hold are accepted…
+    expect(isHelpStatus(status({ provider: null, model: null, reason: null }))).toBe(true);
+    expect(isHelpStatus(status({ written_answers_available: false, guide_picker_available: false }))).toBe(true);
+    // …but a missing key, or a string where a boolean belongs, is not the contract.
+    const wrong: Record<keyof HelpStatus, unknown> = {
+      configured: "true", provider: 1, model: 42, written_answers_available: "true", guide_picker_available: "true", reason: false,
+    };
+    for (const key of Object.keys(wrong) as Array<keyof HelpStatus>) {
+      const missing: Record<string, unknown> = { ...status({}) };
+      delete missing[key];
+      expect(isHelpStatus(missing), `${key} missing`).toBe(false);
+      expect(isHelpStatus({ ...status({}), [key]: wrong[key] }), `${key} of the wrong type`).toBe(false);
+    }
+  });
+
+  it("a status without guide_picker_available is a bad shape, never a picker that is on or off (C-5d)", async () => {
+    const { guide_picker_available: _dropped, ...noPicker } = status({});
+    invoke.mockResolvedValue({ data: noPicker, error: null });
+    const e = await fetchHelpStatus().catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(HelpStatusError);
+    expect((e as HelpStatusError).failure).toEqual({ code: "bad_shape" });
+    invoke.mockResolvedValue({ data: { ...status({}), guide_picker_available: "false" }, error: null });
+    await expect(fetchHelpStatus()).rejects.toThrow(/doesn't recognise/);
   });
 });

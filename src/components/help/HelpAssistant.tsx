@@ -14,7 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { HELP_LIBRARY_VERSION, type HelpGuide } from "@/lib/help/guides";
 import { guidesFor, redactQuestion, searchGuides, searchScreens } from "@/lib/help/search";
 import { helpAssistantVisibleOn } from "@/lib/help/surface";
-import { helpPersonasFor } from "@/lib/help/personas";
+import { helpAnswerPersonasFor, helpPersonasFor, type HelpEntityMembership } from "@/lib/help/personas";
 import { findLabel, screensFor, type HelpPersona, type HelpScreen } from "@/lib/help/screens";
 import {
   addTurn, getConversation, myConversations, setVerdict, startConversation,
@@ -23,11 +23,11 @@ import {
 import {
   handOver, handoverAudience, handoverRefusal, handoverRoute, replyToPerson, type Handover, type HandoverRoute,
 } from "@/lib/help/handover";
-import { helpDescription, helpIntro, helpOffer, replyNotifies, type GuidePickerState } from "@/lib/help/capabilities";
+import { helpDescription, helpIntro, helpNoAnswer, helpOffer, replyNotifies, type GuidePickerState } from "@/lib/help/capabilities";
 import {
   HELP_AI_CLIENT_TIMEOUT_MS, helpAiFailureText, helpAiMissReason, readHelpAiFailure, type HelpAiFailure, type HelpAiLeg,
 } from "@/lib/help/ai-errors";
-import { fetchHelpStatus } from "@/lib/help/ai-model";
+import { HelpStatusError, fetchHelpStatus } from "@/lib/help/ai-model";
 import { recordAiFeedback } from "@/lib/ai-learning";
 import {
   HELP_ANSWER_MAX_HISTORY, HELP_ANSWER_MAX_SCREENS, validateHelpAnswer,
@@ -73,20 +73,21 @@ export function HelpAssistant() {
   const { user, roles, tenant } = useAuth();
   const location = useLocation();
   const onEntity = location.pathname === "/entity" || location.pathname.startsWith("/entity/");
-  const [entityTypes, setEntityTypes] = useState<string[]>([]);
+  const [entities, setEntities] = useState<HelpEntityMembership[]>([]);
   const [entityError, setEntityError] = useState<string | null>(null);
   const [entityAttempt, setEntityAttempt] = useState(0);
 
-  // Which firms (plan management / support coordination) the person belongs to decides their /entity screens.
+  // Which firms (plan management / support coordination) the person belongs to decides their /entity screens,
+  // and whether each firm is active decides whether AI answers are offered for it (RA-1).
   useEffect(() => {
     if (!user || !onEntity) return;
     let live = true;
     setEntityError(null);
-    void Promise.resolve(dbRpc<Array<{ entity_type: string }>>("get_my_entities")).then(
+    void Promise.resolve(dbRpc<HelpEntityMembership[]>("get_my_entities")).then(
       (res) => {
         if (!live || !res) return;
         if (res.error) { setEntityError(res.error.message || "unknown error"); return; }
-        setEntityTypes((res.data ?? []).map((e) => e.entity_type));
+        setEntities((res.data ?? []).map((e) => ({ entity_type: e.entity_type, status: e.status ?? null })));
       },
       (e: unknown) => { if (live) setEntityError(e instanceof Error ? e.message : "unknown error"); },
     );
@@ -98,10 +99,12 @@ export function HelpAssistant() {
   if (onEntity && entityError) {
     return <HelpAssistantUnavailable reason={`Couldn't check which organisations you belong to (${entityError}), so the help assistant can't tell which pages are yours.`} onRetry={() => setEntityAttempt((n) => n + 1)} />;
   }
-  const personas = helpPersonasFor({ pathname: location.pathname, roles, hasTenant: !!tenant, entityTypes });
+  const personas = helpPersonasFor({ pathname: location.pathname, roles, hasTenant: !!tenant, entityTypes: entities.map((e) => e.entity_type) });
   // No persona yet (mid-onboarding, or a page this account has no screens for): offering nothing beats dead ends.
   if (personas.length === 0) return null;
-  return <HelpAssistantPanel personas={personas} />;
+  // Members of a firm that isn't active keep the panel and "Talk to a person", but get no AI answers (RA-1).
+  const answerPersonas = helpAnswerPersonasFor({ pathname: location.pathname, roles, hasTenant: !!tenant, entities });
+  return <HelpAssistantPanel personas={personas} answerPersonas={answerPersonas} />;
 }
 
 /** The help button when the assistant can't start: opening it says why, with a way to try again. */
@@ -128,6 +131,18 @@ function HelpAssistantUnavailable({ reason, onRetry }: { reason: string; onRetry
   );
 }
 
+/**
+ * Why the conversation isn't being saved, from the history RPC's refusal code. A refusal says what it is
+ * (it lasts); anything else is a passing failure.
+ */
+function notSavedBecause(code: string): string {
+  if (code === "persona_required") return `This conversation isn't being saved under Your questions. ${handoverRefusal(code) ?? ""}`.trim();
+  if (code === "too_many_requests") {
+    return "You've started a lot of help conversations today, so this one isn't being saved under Your questions. Carry on in one you already have there.";
+  }
+  return "Your questions aren't being saved right now, so this conversation won't appear under Your questions.";
+}
+
 /** One line on what an earlier answer said — the context a follow-up question is asked in. */
 function summarise(t: AnsweredTurn): string {
   if (t.kind === "written") return (t.answer.intro ?? t.answer.steps.map((s) => s.text).join(" ")).replace(/\*\*/g, "").slice(0, 400);
@@ -138,10 +153,11 @@ function summarise(t: AnsweredTurn): string {
  * A saved conversation back into turns, re-validated against today's screens and guides. `canAnswer` is
  * whether the assistant can answer anything on these pages today: when it can't, every unanswered turn
  * reads as "can't answer questions on this page yet" — never "try asking another way" (UX-R1), which no
- * wording could make work.
+ * wording could make work. `written`: whether written answers are offered now — only then does a stale
+ * written answer say to ask again.
  */
 function turnsFromStored(
-  conv: StoredConversation, visible: HelpGuide[], screens: HelpScreen[], canAnswer: boolean,
+  conv: StoredConversation, visible: HelpGuide[], screens: HelpScreen[], canAnswer: boolean, written: boolean,
 ): Array<{ body: TurnBody; serverId: string }> {
   const out: Array<{ body: TurnBody; serverId: string }> = [];
   let question = "";
@@ -164,7 +180,9 @@ function turnsFromStored(
       );
       body = v.kind === "answer"
         ? { kind: "written", question, answer: v, screens: used, verdict: st.verdict }
-        : { kind: "none", question, note: "This answer used screens that have changed since. Ask again for an up-to-date answer." };
+        : { kind: "none", question, note: written
+          ? "This answer used screens that have changed since. Ask again for an up-to-date answer."
+          : "This answer used screens that have changed since, and written answers aren't available here now." };
     } else if (st.kind === "off_topic") {
       body = { kind: "off_topic", question };
     } else {
@@ -178,7 +196,11 @@ function turnsFromStored(
   return out;
 }
 
-function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
+/**
+ * `personas`: who the panel is for (a hand-over is saved under the first). `answerPersonas`: whose screens
+ * AI answers may be written from — the same, less any firm that isn't active (helpAnswerPersonasFor).
+ */
+function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas: HelpPersona[]; answerPersonas?: HelpPersona[] }) {
   const { roles, isReadOnly, tenant } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
@@ -206,18 +228,25 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
   const [pickerCheck, setPickerCheck] = useState<PickerCheck | null>(null);
   const pickerRequest = useRef<Promise<PickerCheck> | null>(null);
   const [pickerDown, setPickerDown] = useState(false);
+  // Written answers likewise: after a help_answer failure asking again can't fix (not set up, refused, no
+  // screens, …), help_answer isn't called again this session and the panel stops offering written answers.
+  const [answersDown, setAnswersDown] = useState<{ text: string; miss: "no_answer" | "ai_unavailable" } | null>(null);
 
   const staff = personas.includes("staff_admin") || personas.includes("staff_employee");
   // Cheap (a few dozen modules / guides / screens), so recomputed per render rather than memoised.
   const enabledModules = modulesLoading || modulesError ? null : MODULE_REGISTRY.map((m) => m.id).filter((id) => isModuleEnabled(id));
   const visible = staff ? guidesFor({ roles, enabledModules, surface: "desktop" }) : [];
-  const screens = personas.flatMap((p) => screensFor({ persona: p, roles, enabledModules }));
+  const screens = answerPersonas.flatMap((p) => screensFor({ persona: p, roles, enabledModules }));
+  // Screens the person would have if their firm were active: what tells "not for you yet" from "nothing written".
+  const withheldScreens = personas.filter((p) => !answerPersonas.includes(p))
+    .reduce((n, p) => n + screensFor({ persona: p, roles, enabledModules }).length, 0);
   // Written answers: every organisation (owner decision), from the captured screens; never for read-only auditors.
   // The older guide picker: staff whose organisation has the AI Assistant module on.
   const picker: GuidePickerState = pickerDown || (pickerCheck?.ok && !pickerCheck.available) ? "unavailable"
     : pickerCheck?.ok ? "available" : "unknown";
   const offer = helpOffer({
     guides: visible.length, screens: screens.length, staff, readOnly: isReadOnly, aiModuleOn: !modulesLoading && isModuleEnabled("ai"), picker,
+    answersDown: answersDown?.text ?? null, withheldScreens,
   });
   const writtenAi = offer.writtenAnswers;
   const starters = STARTERS.map((id) => visible.find((g) => g.id === id)).filter(Boolean) as HelpGuide[];
@@ -232,6 +261,8 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
       const run = fetchHelpStatus().then(
         (st): PickerCheck => ({ ok: true, available: st.guide_picker_available }),
         (e: unknown): PickerCheck => {
+          // help_status refusing this account is an answer: help_guide refuses the same accounts.
+          if (e instanceof HelpStatusError && e.failure.code === "forbidden") return { ok: true, available: false };
           pickerRequest.current = null;
           return { ok: false, reason: e instanceof Error ? e.message : "something went wrong" };
         },
@@ -260,7 +291,7 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
     saving.current = saving.current.then(step).catch((e: unknown) => {
       console.warn("help assistant: history not saved", e);
       if (partOfConversation) saveFailed.current = true;
-      setHistoryError("Your questions aren't being saved right now, so this conversation won't appear under Your questions.");
+      setHistoryError(notSavedBecause((e as Partial<HistoryError> | null)?.code ?? ""));
     });
   };
   const saveQuestion = (question: string) => save(async () => {
@@ -373,6 +404,10 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
       if (failure) {
         reply({ kind: "none", question, closest: offered[0], aiFailed: true, note: failure.text });
         logMiss(failure.miss, question, offered.map((s) => s.id));
+        // Asking again can't fix it: no more help_answer calls this session, and no more "answers come from
+        // screenshots". An unknown failure (a gateway page) is worded without a retry promise but isn't known
+        // to last, so — as for the guide picker — it doesn't count here.
+        if (!failure.retryable && failure.code !== "unknown") setAnswersDown({ text: failure.text, miss: failure.miss });
         return;
       }
       // The server validated already; the browser checks again against its own library — this is the gate.
@@ -484,7 +519,8 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
     // Nothing to answer from on these pages: say so and offer the person straight away.
     if (!offer.canAnswer) {
       reply({ kind: "none", question, noAnswers: true });
-      logMiss("no_answer", question, []);
+      // Written answers that went down this session are counted as that failure was (an outage stays an outage).
+      logMiss(offer.cantAnswer === "answers_down" && answersDown ? answersDown.miss : "no_answer", question, []);
       if (!isReadOnly && !handover) setComposing(true);
       return;
     }
@@ -537,7 +573,7 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
 
   const openConversation = async (id: string) => {
     const conv = await getConversation(id);
-    const restored = turnsFromStored(conv, visible, screens, offer.canAnswer);
+    const restored = turnsFromStored(conv, visible, screens, offer.canAnswer, offer.writtenAnswers);
     conversation.current = conv.id;
     serverTurn.current.clear();
     saveFailed.current = false;
@@ -568,6 +604,7 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
 
   const description = helpDescription(offer);
   const intro = helpIntro(offer, visible.map((g) => g.id));
+  const noAnswer = helpNoAnswer(offer);
 
   return (
     <>
@@ -651,11 +688,11 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
                     return (
                       <div key={t.id} className="space-y-2">
                         <Bubble side="left">
-                          <p>{t.noAnswers ? "I can't answer questions on this page yet."
+                          <p>{t.noAnswers ? noAnswer.title
                             : t.aiFailed ? "I couldn't get an answer from the AI."
                             : t.closest ? "I couldn't find a sure answer." : "I don't have a guide for that."}</p>
                           <p className="mt-1 text-xs text-muted-foreground">{t.note ?? (t.noAnswers
-                            ? "Nothing has been written for these pages yet, so I won't guess. A person can answer instead."
+                            ? noAnswer.note
                             : staff
                               ? "Try other words, or browse all guides below."
                               : "Try asking another way, with the words you see on screen.")}</p>

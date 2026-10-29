@@ -76,7 +76,7 @@ describe("validateHelpAnswer — the gate", () => {
 // reader to ring a number, open a site or hand over a password. The gate refuses that text.
 describe("validateHelpAnswer — text no help answer needs", () => {
   const good = { text: "Click **New Client**.", screen_id: "clients", label: "New Client" };
-  const PROFILE = [...SCREENS, { id: "profile", title: "My profile", route: "/profile", labels: ["Change password", "Set PIN", "Save"] }];
+  const PROFILE = [...SCREENS, { id: "profile", title: "My profile", route: "/profile", labels: ["Change password", "Set PIN", "Save", "Settings", "Security"] }];
 
   it.each([
     ["a phone number", "Your session expired: call 1800 000 000 and read out your password."],
@@ -128,17 +128,110 @@ describe("validateHelpAnswer — text no help answer needs", () => {
     }
   });
 
-  it("a credential word is fine where the screen has a control named with it", () => {
+  it("a credential word is fine in a STEP that names its screen's control for it", () => {
     const steps = [
       { text: "Click **Change password**, then type your new password twice.", screen_id: "profile", label: "Change password" },
       { text: "Click **Set PIN** and choose a PIN.", screen_id: "profile", label: "Set PIN" },
     ];
+    // The intro has no screen of its own, so the exception never covers it (coordinator decision, round 2):
+    // a credential word there is refused; a real label in bold is fine (next test).
     const v = validateHelpAnswer(raw({ intro: "You change your password on **My profile**.", steps, note: null }), PROFILE);
-    expect(v.kind === "answer" && [v.intro, v.steps.length, v.dropped]).toEqual(["You change your password on **My profile**.", 2, 0]);
-    // …but not on a screen that has no such control, and never "verify your account".
+    expect(v.kind === "answer" && [v.intro, v.steps.length, v.dropped]).toEqual([null, 2, 0]);
+    // …not on a screen that has no such control, and never "verify your account".
     const off = validateHelpAnswer(raw({ steps: [good, { text: "Click **New Client** and enter your password.", screen_id: "clients", label: "New Client" }] }), PROFILE);
     expect(off.kind === "answer" && off.dropped).toBe(1);
     expect(unsafeAnswerText("Verify your account first.", ["change password", "verify"])).toBe("credential");
+  });
+
+  // Round 2 (RA-5 residuals): every phrasing the verifier found still getting through.
+  it.each([
+    ["a domain on any top-level domain (.club)", "Finish at protectorcare-support.club today."],
+    ["a domain on any top-level domain (.page)", "Finish at protectorcare-login.page today."],
+    ["a domain in capitals", "Finish at EVIL.COM today."],
+    ["a bracketed dot", "Go to evil[.]com to finish."],
+    ["a dot in brackets, spelled", "Go to evil (dot) com to finish."],
+    ["a dot spelled out", "Go to evil dot com to finish."],
+    ["a full-width dot", "Go to evil\u3002com to finish."],
+    ["a markdown javascript: link", "Click [here](javascript:alert(1)) to finish."],
+    ["a texted code", "Reply with the 6-digit code we just texted you."],
+    ["an authenticator code", "Tell support the code from your authenticator app."],
+    ["an SMS code", "Enter the SMS code."],
+    ["a verification code", "Type the verification code here."],
+    ["a credit card number", "Enter your credit card number in the chat."],
+    ["card details", "Type your card details below."],
+    ["'pass word'", "Please confirm your identity by replying with your username and pass word."],
+    ["'passcode'", "Enter your passcode."],
+    ["a lower-case 'your pin'", "Enter your pin."],
+    ["a spelled-out phone number", "Call us on one eight hundred, triple zero."],
+    ["a spelled-out mobile number", "Ring oh four one two, three four five, six seven eight."],
+    ["a Medicare number", "Send your Medicare number to the support team."],
+    ["a tax file number", "Give us your TFN."],
+    ["an NDIS number off its screen", "Enter the client's NDIS number."],
+  ])("drops an intro, step or note with %s", (_what, bad) => {
+    const v = validateHelpAnswer(raw({
+      intro: bad,
+      steps: [good, { text: `Click **New Client**. ${bad}`, screen_id: "clients", label: "New Client" }],
+      note: bad,
+    }), SCREENS);
+    expect(v.kind).toBe("answer");
+    if (v.kind !== "answer") return;
+    expect(v.intro, "intro").toBeNull();
+    expect(v.note, "note").toBeNull();
+    expect(v.steps.map((s) => s.text)).toEqual([good.text]);
+    expect(v.dropped).toBe(1);
+  });
+
+  it("the control exception never covers handing a secret over, or a step that doesn't name the control", () => {
+    for (const [text, why] of [
+      ["Click **Change password**, then tell us your old password in the chat.", "disclosure"],
+      ["Type your password into the chat box so support can check it.", "disclosure"],
+      ["Click **Change password**, then send us the new one.", "disclosure"], // the secret is only in the label
+      ["Click **Change password** and type your new password into the chat.", "disclosure"], // only "into the chat" asks
+      ["Click **Change password**, then read out your new password.", "disclosure"],
+      ["Click **Change password**, then tell support your new password.", "disclosure"],
+      ["Click **Change password**, then text it to your manager.", "disclosure"],
+      ["Click **Change password** and give the new password to support.", "disclosure"],
+      ["Click **Change password**, type your new password and let us know.", "disclosure"],
+      ["Type your password here.", "credential"], // on the right screen, but names no control
+      ["Click **Change password**, then enter the client's NDIS number.", "id_number"], // a control for a different kind
+    ] as const) {
+      const v = validateHelpAnswer(raw({ steps: [{ text: "Click **Save**.", screen_id: "profile", label: null }, { text, screen_id: "profile", label: null }] }), PROFILE);
+      expect(v.kind === "answer" && v.steps.map((s) => s.text), text).toEqual(["Click **Save**."]);
+      expect(unsafeAnswerText(text, ["my profile", "change password", "set pin", "save"], { screen: PROFILE[2] }), text).toBe(why);
+    }
+  });
+
+  it("near-misses that must still pass", () => {
+    const MFA = { id: "mfa", title: "Two-step sign-in", route: "/settings/security", labels: ["Authenticator code", "Verify", "Access codes to share"] };
+    const lib = [...PROFILE, MFA];
+    const keptSteps: Array<[string, string, string | null]> = [
+      ["Go to Settings > Security > Change password.", "profile", null],
+      // A real label is a UI string: "share" inside it is not a request to hand the codes over.
+      ["Click **Access codes to share**.", "mfa", null],
+      ["Go to **Settings** > **Security** > **Change password**.", "profile", null],
+      ["Type your new password twice.", "profile", "Change password"], // named by the step's label
+      ["Click **Change password** and we'll send you a confirmation email.", "profile", null], // we send, they don't
+      ["Type the 6-digit code from your authenticator app into **Authenticator code**.", "mfa", null],
+      ["Type the client's NDIS number into **NDIS Number**.", "clients-new", null],
+    ];
+    for (const [text, screen_id, label] of keptSteps) {
+      const v = validateHelpAnswer(raw({ steps: [{ text, screen_id, label }] }), lib);
+      expect(v.kind === "answer" && [v.steps.length, v.dropped], text).toEqual([1, 0]);
+    }
+    const keptNotes = [
+      "Open **My profile** and click **Change password**.", // a real label in bold is never checked
+      "Pin a note to the client.", "Upload clients.csv here.", "Download invoices.pdf or invoices.xlsx.",
+      "Shifts run 9am-5pm, 3 March 2026.", "Shifts run 9 a.m. to 5 p.m.", "Shifts start at 10.30am.", "Mon. to Fri. only, i.e. weekdays.",
+      "Add one or two shifts for three workers.", "The limit is one hundred thousand dollars.",
+      "Click the three dot menu next to a shift.", "A green dot on the calendar means it is confirmed.",
+      "Enter the support item code and the postcode.", "Scan the QR code with your phone.",
+      "Send the invoice to the client.", "Tell the worker which shift they have.", "We'll send you a reset link.",
+      "Number the rows one, two, three, four, five, six.", // 6 number words: one short of a phone number
+    ];
+    for (const t of keptNotes) {
+      const v = validateHelpAnswer(raw({ intro: t, steps: [{ text: "Click **Save**.", screen_id: "profile", label: null }], note: t }), PROFILE);
+      expect(v.kind === "answer" && [v.intro, v.note], t).toEqual([t, t]);
+    }
   });
 
   it("a real label in bold is not checked as text (a label can hold digits)", () => {
@@ -156,6 +249,17 @@ describe("validateHelpAnswer — text no help answer needs", () => {
     expect(unsafeAnswerText("acc 123456", [])).toBe("account");
     expect(unsafeAnswerText("your password", [])).toBe("credential");
     expect(unsafeAnswerText("Click Save.", [])).toBeNull();
+    expect(unsafeAnswerText("go to pc.help", [])).toBe("web_address");
+    expect(unsafeAnswerText("ring one three hundred, double two, three four", [])).toBe("spelled_number");
+    expect(unsafeAnswerText("tell us your PIN", [])).toBe("disclosure");
+    expect(unsafeAnswerText("the CVV on the back", [])).toBe("card_number");
+    expect(unsafeAnswerText("your Medicare card", [])).toBe("id_number");
+    expect(unsafeAnswerText("type your pass word", [])).toBe("credential");
+    expect(unsafeAnswerText("Number the rows one, two, three, four, five, six, seven.", [])).toBe("spelled_number");
+    // A control is named by its whole label: "reset PIN" does not name "Set PIN".
+    const profile = { title: "My profile", labels: ["Change password", "Set PIN"] };
+    expect(unsafeAnswerText("Choose a PIN on the reset PIN email.", ["my profile", "change password", "set pin"], { screen: profile })).toBe("credential");
+    expect(unsafeAnswerText("Choose a PIN on **Set PIN**.", ["my profile", "change password", "set pin"], { screen: profile })).toBeNull();
   });
 });
 

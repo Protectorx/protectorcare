@@ -22,6 +22,14 @@ export type HelpOffer = {
   guidePicker: boolean;
   /** Anything at all the assistant can answer from. */
   canAnswer: boolean;
+  /**
+   * Why nothing can be answered here (null when something can): nothing has been written for these pages,
+   * written answers failed this session in a way asking again can't fix, or the person's firm isn't active
+   * (its members get no AI answers — the pages have screens, but not for them).
+   */
+  cantAnswer: "nothing_written" | "answers_down" | "firm_not_active" | null;
+  /** What the person was told when written answers went down for this session (null while they work). */
+  answersDown: string | null;
 };
 
 /**
@@ -33,22 +41,55 @@ export type GuidePickerState = "available" | "unavailable" | "unknown";
 
 export function helpOffer(o: {
   guides: number; screens: number; staff: boolean; readOnly: boolean; aiModuleOn: boolean; picker: GuidePickerState;
+  /**
+   * The sentence a help_answer failure gave that asking again can't fix (not set up, refused, no screens…):
+   * written answers are then neither offered nor asked for again this session.
+   */
+  answersDown?: string | null;
+  /** Screens the person would have if their firm were active (helpAnswerPersonasFor left those personas out). */
+  withheldScreens?: number;
 }): HelpOffer {
-  const writtenAnswers = !o.readOnly && o.screens > 0;
+  const answersDown = o.answersDown || null;
+  const writtenAnswers = !o.readOnly && o.screens > 0 && !answersDown;
   const guidePickerPossible = o.staff && !o.readOnly && o.aiModuleOn && o.guides > 0 && o.picker !== "unavailable";
   const guidePicker = guidePickerPossible && o.picker === "available";
-  return { guides: o.guides, writtenAnswers, guidePickerPossible, guidePicker, canAnswer: o.guides > 0 || writtenAnswers };
+  const canAnswer = o.guides > 0 || writtenAnswers;
+  const cantAnswer = canAnswer ? null
+    : !o.readOnly && o.screens > 0 && answersDown ? "answers_down"
+    : !o.readOnly && (o.withheldScreens ?? 0) > 0 ? "firm_not_active"
+    : "nothing_written";
+  return { guides: o.guides, writtenAnswers, guidePickerPossible, guidePicker, canAnswer, cantAnswer, answersDown };
 }
 
 /** The panel's one-line description under its title. */
 export function helpDescription(offer: HelpOffer): string {
   if (!offer.canAnswer) {
+    if (offer.cantAnswer === "answers_down") {
+      return "AI answers aren't available on these pages at the moment, so the assistant can't answer questions here. It can pass your question to a person.";
+    }
+    if (offer.cantAnswer === "firm_not_active") {
+      return "Your organisation isn't active on ProtectorCare, so the assistant can't answer questions here. It can pass your question to a person.";
+    }
     return "Nothing has been written for these pages yet, so the assistant can't answer questions here. It can pass your question to a person.";
   }
   if (offer.writtenAnswers) {
     return "Ask how to do something. Answers come from screenshots of this app and point at the exact button — they never describe one that isn't there.";
   }
   return `Step-by-step guides for this app.${offer.guidePicker ? " If no guide matches your words, AI looks for the closest guide — it never makes up steps." : ""}`;
+}
+
+/**
+ * What an unanswered question gets when nothing can be answered here — the same words for a question asked
+ * now and for one reopened from Your questions (UX-R1), and never "try asking another way".
+ */
+export function helpNoAnswer(offer: HelpOffer): { title: string; note: string } {
+  if (offer.cantAnswer === "answers_down" && offer.answersDown) {
+    return { title: "I can't answer questions on this page at the moment.", note: `${offer.answersDown} A person can answer instead.` };
+  }
+  if (offer.cantAnswer === "firm_not_active") {
+    return { title: "I can't answer questions on this page.", note: "Your organisation isn't active on ProtectorCare. A person can answer instead." };
+  }
+  return { title: "I can't answer questions on this page yet.", note: "Nothing has been written for these pages yet, so I won't guess. A person can answer instead." };
 }
 
 /** Example questions, each answered by the guide it names — only offered when that guide is the person's. */
@@ -64,6 +105,12 @@ const EXAMPLES: Array<[guideId: string, example: string]> = [
 /** The assistant's opening line: examples from the person's own guides, or a plain "can't answer here yet". */
 export function helpIntro(offer: HelpOffer, visibleGuideIds: readonly string[]): string {
   if (!offer.canAnswer) {
+    if (offer.cantAnswer === "answers_down") {
+      return "I can't answer questions on this page at the moment — AI answers aren't available here, so I won't guess. A person can help instead.";
+    }
+    if (offer.cantAnswer === "firm_not_active") {
+      return "I can't answer questions on this page: your organisation isn't active on ProtectorCare. A person can help instead.";
+    }
     return "I can't answer questions on this page yet — nothing has been written for it, so I won't guess. A person can help instead.";
   }
   const ex = EXAMPLES.filter(([id]) => visibleGuideIds.includes(id)).slice(0, 2).map(([, e]) => e);

@@ -3,7 +3,7 @@
 
 import { HELP_GUIDES, type HelpGuide, type HelpRole, type HelpSurface } from "./guides";
 import type { HelpScreen } from "./screens";
-import { redactPii } from "../../../supabase/functions/_shared/pii-redact";
+import { redactHelpQuestion } from "../../../supabase/functions/_shared/help-answer-ai";
 
 const HELP_ROLE_SET = new Set<string>(["platform_admin", "company_admin", "manager", "employee", "viewer"]);
 
@@ -155,10 +155,13 @@ export function searchScreens(query: string, screens: HelpScreen[], limit = 6): 
 }
 
 /**
- * Strip things that look like personal data before a question leaves the browser — with the one help
- * scrubber the server uses too (supabase/functions/_shared/pii-redact.ts: emails, dates, phone and ID
- * numbers, BSBs, account numbers). Redacted first, shortened after, so a cut never leaves half a number.
+ * Strip things that look like personal data before a question leaves the browser. It IS the server's
+ * own question scrubber (help-answer-ai.ts redactHelpQuestion: the one help redactor in
+ * supabase/functions/_shared/pii-redact.ts — emails, dates, phone and ID numbers, BSBs, account numbers —
+ * then the same 300-character cut), imported rather than copied: both files are plain TypeScript with no
+ * Deno APIs, so the browser build bundles them as it does for validateHelpAnswer. Redacted first,
+ * shortened after, so a cut never leaves half a number.
  */
 export function redactQuestion(text: string): string {
-  return redactPii(text).slice(0, 300).trim();
+  return redactHelpQuestion(text);
 }

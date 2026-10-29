@@ -294,6 +294,21 @@ describe("HelpAssistant — the guide picker follows help_status (UX-R6)", () =>
     await waitFor(() => expect(missCalls().map((c) => c[1]._reason)).toEqual(["no_answer"]));
   });
 
+  it("help_status refusing the account is a 'no', not a failed check: no AI promise, no AI call, no error", async () => {
+    aiReplies([{ data: { guide_ids: ["create-client"] }, error: null }], aiError(403, { error: "forbidden" }));
+    renderAt();
+    openPanel();
+    await waitFor(() => expect(callsFor("help_status")).toHaveLength(1));
+    ask("zzz qqq");
+    expect(await screen.findByText("I don't have a guide for that.")).toBeTruthy();
+    expect(screen.queryByText(/Couldn't check whether AI search is available/)).toBeNull();
+    expect(description()).toBe("Step-by-step guides for this app.");
+    expect(guideCalls()).toHaveLength(0);
+    ask("qqq zzz");
+    await waitFor(() => expect(screen.getAllByText("I don't have a guide for that.")).toHaveLength(2));
+    expect(callsFor("help_status")).toHaveLength(1); // an answer, so not asked again
+  });
+
   it("a help_status check that fails is said, the AI isn't asked, and the next question checks again", async () => {
     let checks = 0;
     invoke.mockImplementation(async (_fn: string, opts: { body?: { mode?: string } }) => {

@@ -11,9 +11,12 @@ import { SCREEN_LIBRARY, type HelpPersona } from "@/lib/help/screens";
 import { HELP_GUIDES } from "@/lib/help/guides";
 import { guidesFor } from "@/lib/help/search";
 import { describeHelpStatus } from "@/lib/help/ai-model";
+import { helpAiFailureText } from "@/lib/help/ai-errors";
 
 let auth: { user: { id: string } | null; roles: string[]; isReadOnly: boolean; tenant: { id: string } | null };
 let entityTypes: string[] = [];
+/** business_entities.status of the firms in entityTypes ("active" unless a test says otherwise). */
+let entityStatus: string | null = "active";
 const invoke = vi.fn();
 const rpc = vi.fn();
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => auth }));
@@ -44,7 +47,7 @@ beforeEach(() => {
   rpc.mockReset();
   let seq = 0;
   rpc.mockImplementation(async (fn: string) =>
-    fn === "get_my_entities" ? { data: entityTypes.map((entity_type) => ({ entity_type })), error: null }
+    fn === "get_my_entities" ? { data: entityTypes.map((entity_type) => ({ entity_type, status: entityStatus })), error: null }
     : fn === "help_conversation_start" ? { data: "conv-1", error: null }
     : fn === "help_conversation_add_turn" ? { data: { id: `turn-${++seq}`, seq }, error: null }
     : fn === "help_handover_route" ? { data: { to: "protectorcare" }, error: null }
@@ -52,16 +55,18 @@ beforeEach(() => {
 });
 
 describe.each(PERSONAS)("help assistant for $persona on the real libraries", ({ persona, path, roles, tenant, entity }) => {
-  const open = async () => {
+  /** Renders the assistant at `at` and opens it — with the button, or (a ?help= link) on its own. */
+  const open = async (at = path) => {
     auth = { user: { id: "u1" }, roles, isReadOnly: false, tenant: tenant ? { id: "t1" } : null };
     entityTypes = entity ? [entity] : [];
-    render(<MemoryRouter initialEntries={[path]}><HelpAssistant /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
-    return screen.getByRole("dialog");
+    entityStatus = "active";
+    const r = render(<MemoryRouter initialEntries={[at]}><HelpAssistant /></MemoryRouter>);
+    if (!at.includes("help=")) fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    return { dialog: await screen.findByRole("dialog"), unmount: r.unmount };
   };
 
   it("advertises written answers only if screens.json has screens for this persona", async () => {
-    const dialog = await open();
+    const { dialog } = await open();
     const description = document.getElementById(dialog.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
     expect(description.length).toBeGreaterThan(10);
     if (/screenshots/i.test(description)) {
@@ -77,7 +82,7 @@ describe.each(PERSONAS)("help assistant for $persona on the real libraries", ({ 
 
   it("with nothing to answer from, says so plainly and offers a person first", async () => {
     if (screensOf(persona) > 0 || guidesOf(persona, roles) > 0) return; // this persona has answers
-    const dialog = await open();
+    const { dialog } = await open();
     expect(within(dialog).getByText(/can't answer questions here/)).toBeTruthy();
     expect(within(dialog).queryByText(/Step-by-step guides|screenshots/)).toBeNull();
     // The examples are never another persona's (the admin tasks "add prices" / "MFA").
@@ -92,9 +97,70 @@ describe.each(PERSONAS)("help assistant for $persona on the real libraries", ({ 
     expect(await screen.findByRole("region", { name: "Talk to a person" })).toBeTruthy();
     expect(invoke).not.toHaveBeenCalled();
   });
+
+  it("a reopened conversation says the same — from Your questions and from a reply's ?help= link (UX-R1)", async () => {
+    if (screensOf(persona) > 0 || guidesOf(persona, roles) > 0) return; // this persona has answers
+    const turn = (seq: number, kind: string, text: string | null) =>
+      ({ id: `s${seq}`, seq, kind, text, guide_ids: [], screen_ids: [], answer: null, verdict: null });
+    // As the live panel stored it: the unanswered turn has no text (and an off-topic turn, which only the AI gives).
+    const stored = {
+      id: "conv-9", title: "how do I update my bank details", status: "unanswered", persona, updated_at: "2026-10-28T12:00:00Z",
+      turns: [turn(1, "question", "how do I update my bank details"), turn(2, "none", null), turn(3, "question", "tell me a joke"), turn(4, "off_topic", null)],
+    };
+    const base = rpc.getMockImplementation()!;
+    rpc.mockImplementation(async (fn: string, args: unknown) =>
+      fn === "help_conversations_mine" ? { data: [stored], error: null }
+      : fn === "help_conversation_get" ? { data: stored, error: null }
+      : base(fn, args));
+    const honest = async () => {
+      expect(await screen.findByText("I can't answer questions on this page yet.")).toBeTruthy();
+      expect(screen.getByText(/Nothing has been written for these pages yet, so I won't guess/)).toBeTruthy();
+      expect(screen.getByText("I can only help with using this app.")).toBeTruthy();
+      expect(screen.queryByText(/Try asking another way|try other words|Try asking how to do something|I don't have a guide/i)).toBeNull();
+      // A person is on offer from the intro and from each unanswered turn.
+      expect(screen.getAllByRole("button", { name: /Talk to a person/ }).length).toBeGreaterThanOrEqual(3);
+    };
+
+    const first = await open();
+    fireEvent.mouseDown(within(first.dialog).getByRole("tab", { name: "Your questions" }));
+    fireEvent.click(await screen.findByRole("button", { name: /how do I update my bank details/ }));
+    await honest();
+    first.unmount();
+
+    await open(`${path}?help=conv-9`);
+    await honest();
+    expect(rpc.mock.calls.filter((c) => c[0] === "help_conversation_get")).toHaveLength(2);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe.each(PERSONAS.filter((p) => p.entity))("a $persona whose firm isn't active, on the real libraries (RA-1)", ({ path, entity }) => {
+  it.each([["invited"], ["onboarding"], ["suspended"]])("status %s: the panel and a person, never an AI answer or a word about screenshots", async (status) => {
+    auth = { user: { id: "u1" }, roles: [], isReadOnly: false, tenant: null };
+    entityTypes = [entity!];
+    entityStatus = status;
+    render(<MemoryRouter initialEntries={[path]}><HelpAssistant /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByText(/screenshots/i)).toBeNull();
+    expect(within(dialog).getByText(/can't answer questions here/)).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: /Talk to a person/ })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Your question"), { target: { value: "how do I submit a batch of claims" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+    expect(await screen.findByText(/A person can answer instead/)).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "Talk to a person" })).toBeTruthy();
+    expect(invoke).not.toHaveBeenCalled();
+  });
 });
 
 describe("Settings and the screen library", () => {
+  it("while the library is empty, no copy says answers come from screenshots (decision 1)", () => {
+    if (SCREEN_LIBRARY.screens.length > 0) return; // captured: describing them is true
+    const all = { configured: true, provider: "anthropic" as const, model: "claude-haiku-4-5-20251001", written_answers_available: true, guide_picker_available: true, reason: null };
+    expect(describeHelpStatus(all).written.text).not.toMatch(/screenshot|captured/i);
+    expect(helpAiFailureText({ code: "screens_not_captured" }, "answer").text).not.toMatch(/screenshot|captured/i);
+  });
+
   it("Settings only calls written answers 'on' when staff screens are captured", () => {
     const staffScreens = screensOf("staff_admin") + screensOf("staff_employee");
     const all = { configured: true, provider: "anthropic" as const, model: "claude-haiku-4-5-20251001", written_answers_available: true, guide_picker_available: true, reason: null };

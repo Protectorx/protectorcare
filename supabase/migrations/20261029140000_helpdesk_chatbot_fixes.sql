@@ -33,21 +33,26 @@
 --    (too_many_requests), so nobody can flood the PRTCAS "Unanswered questions" view, and misses older than
 --    180 days are deleted by a daily job (help-guide-misses-retention), like conversations. A third reason,
 --    'ai_unavailable', records a question asked while the AI couldn't be reached, so outages are counted
---    apart from questions no guide answers ('no_answer').
+--    apart from questions no guide answers ('no_answer'). Outage misses have their own 30-an-hour allowance:
+--    they don't use up the one for real misses ('no_answer' — the browser logs off-topic questions under it
+--    too — and 'not_answered'), so a question nobody can answer is still recorded during a long outage.
 --
 -- 4. Who is asking (SEC-4 / RA-4). help_conversation_start and help_handover work out the help persona from
 --    the login, not from what the browser says: organisation admins and managers (staff_admin), other
 --    organisation staff (staff_employee), provider-portal logins (provider), workers with a worker record
 --    (worker), and members of an active plan-management or support-coordination firm (plan_manager,
 --    support_coordinator) — the same people the browser offers the assistant to, by the same rules as the
---    ai-assistant edge function's helpPersonaOf. The persona the browser sends is kept when the login has it
---    and replaced by the login's own otherwise. Family and participant logins have no help assistant (their
---    questions go to their provider), so they are refused (persona_required), as are logins that claim a
---    staff, worker or provider persona they don't have. One exception, kept on purpose: a login with nothing
---    to check (no organisation, worker record, provider role or active firm — a firm still onboarding, or one
---    whose membership isn't set up) may still ask ProtectorCare as a plan manager or support coordinator;
---    the request it sends says the persona was not checked. One login starts at most 100 conversations in
---    any 24 hours (too_many_requests).
+--    ai-assistant edge function's helpPersonaOf. A member of a firm still being onboarded (any status but
+--    active, rejected or exited — a self-registered applicant's firm is 'invited') may also ask, as an
+--    applicant plan manager / support coordinator: ProtectorCare onboards them, and the request they send
+--    says they are an applicant and what state their firm is in. The persona the browser sends is kept when
+--    the login has it and replaced by the login's own otherwise. Everyone else is refused (persona_required):
+--    family and participant logins have no help assistant (their questions go to their provider), and a
+--    login with no organisation, worker record, provider role or such firm membership — a fresh signup, a
+--    removed member, a rejected or exited firm — has nothing to ask as, whatever it claims. "Talk to a person"
+--    (help_handover_route) answers {to: null} for all of them. One login starts at most 100 conversations
+--    in any 24 hours (too_many_requests), and sends at most 10 requests to ProtectorCare in any 24 hours
+--    (unchanged, now serialised per login so parallel hand-overs can't race past it).
 --
 -- 5. Hand-over (SEC-4, W6). What is sent to a person is built here from the stored turns and the optional
 --    message only, and says where each part came from: questions ("Asked:") and the message ("Message:") are
@@ -247,7 +252,8 @@ comment on column public.help_guide_misses.reason is
 create index if not exists help_guide_misses_user_idx on public.help_guide_misses (user_id, created_at desc);
 
 -- Unchanged from 20261028170000 except: the shared _help_redact (applied before the cut), the
--- 'ai_unavailable' reason, and at most 30 misses per login in any hour.
+-- 'ai_unavailable' reason, and at most 30 misses per login in any hour — 30 real misses ('no_answer',
+-- 'not_answered') and, apart from them, 30 outage misses ('ai_unavailable').
 create or replace function public.submit_help_guide_miss(
   _reason text, _query text, _guide_ids text[] default '{}', _library_version int default 1,
   _surface text default 'desktop')
@@ -261,6 +267,7 @@ declare
   v_uid uuid := auth.uid();
   v_query text;
   v_ids text[];
+  v_outage boolean;
 begin
   if v_uid is null then raise exception 'not_authenticated' using errcode = '42501'; end if;
   if exists (select 1 from public.user_roles where user_id = v_uid and role = 'auditor') then
@@ -272,13 +279,18 @@ begin
   -- Belt and braces on top of the client-side redaction (the same scrubber as every help writer).
   v_query := btrim(left(public._help_redact(left(coalesce(_query, ''), 2000)), 200));
   if length(v_query) < 2 then raise exception 'invalid_question' using errcode = '22023'; end if;
-  -- One login can't flood the PRTCAS view: at most 30 in any hour (serialised per login, so parallel calls
-  -- can't race past it).
-  perform pg_advisory_xact_lock(hashtextextended('help_guide_miss|' || v_uid::text, 0));
+  -- One login can't flood the PRTCAS view: at most 30 real misses in any hour, and apart from them at most
+  -- 30 outage misses, so an outage (every question logged as 'ai_unavailable') doesn't stop real misses being
+  -- recorded. Serialised per login and allowance, so parallel calls can't race past it.
+  v_outage := _reason = 'ai_unavailable';
+  perform pg_advisory_xact_lock(hashtextextended('help_guide_miss|' || v_uid::text || case when v_outage then '|outage' else '' end, 0));
   if (select count(*) from public.help_guide_misses
-       where user_id = v_uid and created_at > now() - interval '1 hour') >= 30 then
+       where user_id = v_uid and created_at > now() - interval '1 hour'
+         and (reason = 'ai_unavailable') = v_outage) >= 30 then
     raise exception 'too_many_requests' using errcode = '54000',
-      hint = 'Thirty unanswered questions have been recorded from this login in the last hour.';
+      hint = case when v_outage
+                  then 'Thirty questions asked while the AI couldn''t be reached have been recorded from this login in the last hour.'
+                  else 'Thirty unanswered questions have been recorded from this login in the last hour.' end;
   end if;
   -- Guide ids are the library's own (same pattern as help_guide_feedback_guide_chk); anything else is dropped.
   select coalesce(array_agg(distinct g), '{}') into v_ids
@@ -387,6 +399,28 @@ as $$
 $$;
 revoke all on function public._help_personas(uuid) from public, anon, authenticated;
 
+-- The applicant personas this login has: an active membership of a plan-management / support-coordination
+-- firm that is still being onboarded — not active yet, and not rejected or exited (a self-registered firm
+-- starts 'invited'). Not a checked persona (the edge function's helpPersonaOf doesn't count it, so no AI
+-- answers), but enough to ask ProtectorCare, who onboard them; help_handover labels the request.
+create or replace function public._help_applicant_personas(_uid uuid)
+returns text[]
+language sql
+stable
+security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+  select array_remove(array[
+           case when exists (select 1 from public.business_entity_members m join public.business_entities b on b.id = m.entity_id
+                              where m.user_id = _uid and m.active and b.entity_type = 'plan_management'
+                                and b.status not in ('active', 'rejected', 'exited')) then 'plan_manager' end,
+           case when exists (select 1 from public.business_entity_members m join public.business_entities b on b.id = m.entity_id
+                              where m.user_id = _uid and m.active and b.entity_type = 'support_coordination'
+                                and b.status not in ('active', 'rejected', 'exited')) then 'support_coordinator' end
+         ]::text[], null);
+$$;
+revoke all on function public._help_applicant_personas(uuid) from public, anon, authenticated;
+
 -- A family or participant portal login (they ask their provider, not the help assistant).
 create or replace function public._help_is_portal_login(_uid uuid)
 returns boolean
@@ -402,10 +436,9 @@ as $$
 $$;
 revoke all on function public._help_is_portal_login(uuid) from public, anon, authenticated;
 
--- The persona a help conversation / hand-over runs as: the one the browser sent when the login has it, else
--- the login's own best one. A login with none: family and participant logins are refused, and so is a claim
--- of a staff, worker or provider persona; a plan manager / support coordinator claim is kept (a firm still
--- onboarding, or a membership not set up yet — help_handover says it wasn't checked).
+-- The persona a help conversation / hand-over runs as: the one the browser sent when the login has it
+-- (checked or applicant), else the login's own best one (checked first). A login with neither is refused
+-- (persona_required), with a hint for family and participant logins.
 create or replace function public._help_persona_for(_uid uuid, _claimed text)
 returns text
 language plpgsql
@@ -413,7 +446,7 @@ stable
 security definer
 set search_path to 'public', 'pg_catalog'
 as $$
-declare v_set text[] := public._help_personas(_uid);
+declare v_set text[] := public._help_personas(_uid) || public._help_applicant_personas(_uid);
 begin
   if cardinality(v_set) > 0 then
     return case when _claimed = any(v_set) then _claimed else v_set[1] end;
@@ -422,9 +455,8 @@ begin
     raise exception 'persona_required' using errcode = '42501',
       hint = 'The help assistant is for people who work in ProtectorCare. For help with your care or services, ask your provider.';
   end if;
-  if _claimed in ('plan_manager', 'support_coordinator') then return _claimed; end if;
   raise exception 'persona_required' using errcode = '42501',
-    hint = 'This login has no organisation, worker record or provider account yet. Ask whoever invited you to finish setting it up.';
+    hint = 'This login has no organisation, worker record, provider account or firm yet. Ask whoever invited you to finish setting it up.';
 end;
 $$;
 revoke all on function public._help_persona_for(uuid, text) from public, anon, authenticated;
@@ -572,9 +604,59 @@ end;
 $$;
 revoke all on function public._help_handover_body(uuid, text, int, text) from public, anon, authenticated;
 
+-- The line a request from an applicant (_help_applicant_personas) carries under the legend: the persona,
+-- labelled as an applicant, and the firm of that kind they belong to (its name on one line — they typed it
+-- when registering) with its status.
+create or replace function public._help_applicant_note(_uid uuid, _persona text)
+returns text
+language sql
+stable
+security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+  select 'Persona: ' || replace(_persona, '_', ' ') || ' (applicant) — their firm "'
+         || left(btrim(regexp_replace(coalesce(nullif(btrim(b.trading_name), ''), b.legal_name, ''), '[\s\u0085\u2028\u2029]+', ' ', 'g')), 120)
+         || '" is not active (status: ' || b.status || ').'
+    from public.business_entity_members m join public.business_entities b on b.id = m.entity_id
+   where m.user_id = _uid and m.active
+     and b.entity_type = case _persona when 'plan_manager' then 'plan_management' when 'support_coordinator' then 'support_coordination' end
+     and b.status not in ('active', 'rejected', 'exited')
+   order by b.created_at, b.id
+   limit 1;
+$$;
+revoke all on function public._help_applicant_note(uuid, text) from public, anon, authenticated;
+
+-- Where "Talk to a person" would go. Unchanged from 20261028190000 except: nowhere ({to: null}) for a login
+-- help_handover refuses — family and participant logins, and logins with no help persona at all.
+create or replace function public.help_handover_route()
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+declare v_uid uuid; v_route text; r record;
+begin
+  v_uid := public._help_require_writer();
+  if cardinality(public._help_personas(v_uid) || public._help_applicant_personas(v_uid)) = 0 then
+    return jsonb_build_object('to', null);
+  end if;
+  v_route := public._help_handover_route();
+  if v_route = 'organisation' then
+    select * into r from public._helpdesk_requester();
+    return jsonb_build_object('to', 'organisation', 'desk', case when public._helpdesk_enabled(r.tenant) then 'helpdesk' else 'managers' end);
+  end if;
+  return jsonb_build_object('to', v_route);
+end;
+$$;
+revoke all on function public.help_handover_route() from public, anon;
+grant execute on function public.help_handover_route() to authenticated;
+
 -- Unchanged from 20261028190000 except: who is asking is worked out here (_help_persona_for; the request's
--- persona is the login's, and a persona that couldn't be checked is said so), and how the body is built
--- (_help_handover_body, 5,000 characters).
+-- persona is the login's, and an applicant — a member of a firm still being onboarded — is labelled as one,
+-- with the firm and its status), how the body is built (_help_handover_body, 5,000 characters), and the
+-- ProtectorCare limit of 10 a day is counted under a per-login lock, so parallel hand-overs from different
+-- conversations can't both see 9 and both go through.
 create or replace function public.help_handover(_conversation_id uuid, _message text default null)
 returns jsonb
 language plpgsql
@@ -602,8 +684,7 @@ begin
   if v_conv.id is null or v_conv.user_id <> v_uid then raise exception 'not_found' using errcode = '42704'; end if;
   v_persona := public._help_persona_for(v_uid, v_conv.persona);
   if not (v_persona = any(public._help_personas(v_uid))) then
-    v_note := 'Their login has no organisation, worker record or active firm to check, so "' || replace(v_persona, '_', ' ')
-           || '" is only what their app said.';
+    v_note := public._help_applicant_note(v_uid, v_persona);
   end if;
   if v_conv.helpdesk_ticket_id is not null or v_conv.support_ticket_id is not null then
     raise exception 'already_with_a_person' using errcode = '22023', hint = 'Reply on the request you already sent.';
@@ -627,6 +708,8 @@ begin
      where id = v_conv.id;
     return jsonb_build_object('to', 'organisation', 'desk', v_res->>'routed_to', 'ref', v_res->>'ref');
   elsif v_route = 'protectorcare' then
+    -- Serialised per login: a parallel hand-over waits here until this one commits, then counts it.
+    perform pg_advisory_xact_lock(hashtextextended('help_handover_protectorcare|' || v_uid::text, 0));
     select count(*) into v_recent from public.platform_support_tickets
      where requester_user_id = v_uid and created_at > now() - interval '24 hours';
     if v_recent >= 10 then

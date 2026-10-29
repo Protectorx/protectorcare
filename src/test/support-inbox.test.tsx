@@ -95,12 +95,21 @@ describe("PRTCAS Support inbox", () => {
 
 describe("PRTCAS Support inbox — unanswered questions & guide feedback (W3)", () => {
   const misses = [
-    { reason: "no_answer", query: "how do i export claims", times: 4, guide_ids: [], last_asked: "2026-10-28T03:00:00Z" },
-    { reason: "not_answered", query: "add prices", times: 2, guide_ids: ["add-prices", "gone-guide"], last_asked: "2026-10-27T03:00:00Z" },
+    { reason: "no_answer", query: "how do i export claims", times: 4, guide_ids: [], last_asked: "2026-10-28T12:00:00Z" },
+    { reason: "not_answered", query: "add prices", times: 2, guide_ids: ["add-prices", "gone-guide"], last_asked: "2026-10-27T12:00:00Z" },
+    { reason: "ai_unavailable", query: "export during an outage", times: 1, guide_ids: [], last_asked: "2026-10-26T12:00:00Z" },
   ];
   const feedback = [
     { guide_id: "create-client", guide_version: 1, helpful: 3, not_helpful: 2, recent_unhelpful_questions: ["create a participant from a referral"] },
+    // Votes on an older version of a guide that has changed since (turn-on-mfa is version 2 in the library).
+    { guide_id: "turn-on-mfa", guide_version: 1, helpful: 7, not_helpful: 5, recent_unhelpful_questions: [] },
   ];
+  /** The cells of the table row that holds `text`. */
+  const rowOf = async (text: string) => {
+    const tr = (await screen.findByText(text)).closest("tr");
+    if (!tr) throw new Error(`no table row holds ${text}`);
+    return Array.from(tr.querySelectorAll("td")).map((td) => td.textContent ?? "");
+  };
   const insights = (over: Record<string, unknown> = {}) => rpc.mockImplementation((fn: string, args: unknown) => {
     if (fn in over) return Promise.resolve(over[fn]);
     if (fn === "help_guide_misses_summary") return Promise.resolve({ data: misses, error: null, args });
@@ -117,6 +126,19 @@ describe("PRTCAS Support inbox — unanswered questions & guide feedback (W3)", 
     expect(screen.getByText("Add prices (NDIS price guide items), gone-guide (no longer in the library)")).toBeTruthy();
     expect(await screen.findByText("Create a client")).toBeTruthy();
     expect(screen.getByText("create a participant from a referral")).toBeTruthy();
+    // Each cell reads its own key (C-3): question, why, times, last asked, what it showed. (Midday UTC, so the
+    // date is the same in any Australian or UTC test clock.)
+    expect(await rowOf("how do i export claims")).toEqual(["how do i export claims", "No answer found", "4", "28 Oct 2026", "—"]);
+    expect(await rowOf("add prices")).toEqual([
+      "add prices", "Answer didn't help", "2", "27 Oct 2026", "Add prices (NDIS price guide items), gone-guide (no longer in the library)",
+    ]);
+    // A question asked while the AI couldn't be reached is listed apart from the missing guides.
+    expect(await rowOf("export during an outage")).toEqual(["export during an outage", "AI couldn't be reached", "1", "26 Oct 2026", "—"]);
+    // Helpful and Not helpful in their own columns; the version note only for a guide that changed since.
+    expect(await rowOf("Create a client")).toEqual(["Create a clientversion 1", "3", "2", "create a participant from a referral"]);
+    expect(await rowOf("Turn on two-factor authentication (MFA)")).toEqual([
+      "Turn on two-factor authentication (MFA)version 1 (the guide is now version 2)", "7", "5", "—",
+    ]);
     expect(rpc).toHaveBeenCalledWith("help_guide_misses_summary", { _days: 30 });
     fireEvent.click(screen.getByRole("button", { name: "Last 7 days" }));
     await waitFor(() => expect(rpc).toHaveBeenCalledWith("help_guide_misses_summary", { _days: 7 }));

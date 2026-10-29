@@ -33,7 +33,7 @@
 // A malformed request body is 400 { error: "invalid_help_request" } (a client bug, not an AI outcome).
 // index.ts sends every reply through serveHelpMode (below), so status and body reach the browser unchanged.
 
-import { chatFor, platformAnthropic, resolveTenantAi } from "../_shared/tenant-ai.ts";
+import { chatFor, platformAnthropic, resolveTenantAi, tenantAiFailureIsLasting } from "../_shared/tenant-ai.ts";
 import { platformChatTarget, tenantChatModel } from "../_shared/ai.ts";
 import { fetchHelpAnswerRejections } from "../_shared/ai-learning.ts";
 import { redactPii } from "../_shared/pii-redact.ts";
@@ -356,10 +356,15 @@ async function helpGuide(body: HelpBody, deps: HelpDeps, now: Date): Promise<Hel
  * AI checks for help_answer pass for this caller; whether screens are captured is screens.json, which the
  * server's allowlist is pinned equal to, so the browser's own screens check is the same answer.
  *
- * An organisation connection whose last recorded call failed (tenant_ai_connections.last_error, written by
- * every real call — chatFor / visionRead / resolveTenantAi) is reported as reason tenant_ai_unavailable with
- * nothing available (UX-R4): configured stays true (it is set up, and the next real call still tries it — a
- * success clears last_error), but Settings must not say "AI in use" for a key the provider is refusing.
+ * An organisation connection whose last recorded call failed in a way that lasts (tenant_ai_connections
+ * .last_error, written by every real call — chatFor / visionRead / resolveTenantAi — and read by
+ * tenantAiFailureIsLasting: an auth / permission refusal or a setup problem) is reported as reason
+ * tenant_ai_unavailable with nothing available (UX-R4): configured stays true (it is set up, and the next
+ * real call still tries it — a success clears last_error), but Settings must not say "AI in use" for a key
+ * the provider is refusing. A passing failure (429, 5xx, 529, a timeout, the provider unreachable) is
+ * ignored (N1): the help panel only asks the guide picker when this says it is available, so treating one
+ * busy moment as an outage would keep the picker off for every staff member until some other AI call
+ * happened to succeed.
  */
 async function helpStatus(deps: HelpDeps): Promise<HelpReply> {
   const caller = await callerOf(deps);
@@ -379,7 +384,7 @@ async function helpStatus(deps: HelpDeps): Promise<HelpReply> {
     const { data: health, error: healthErr } = await deps.admin
       .from("tenant_ai_connections").select("last_error").eq("tenant_id", deps.tenantId).maybeSingle();
     if (healthErr) return checkFailed("check your organisation's AI connection");
-    tenantFailing = typeof health?.last_error === "string" && health.last_error.trim() !== "";
+    tenantFailing = tenantAiFailureIsLasting(health?.last_error);
     if (tenantFailing) reason = "tenant_ai_unavailable";
   } else {
     const t = platformChatTarget(HELP_AI_MODEL, platformAnthropic() ? "anthropic" : undefined);

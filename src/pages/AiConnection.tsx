@@ -111,7 +111,7 @@ export default function AiConnection() {
         </p>
         <ul className="mt-1 grid gap-0.5 text-muted-foreground sm:grid-cols-2">
           <li>· The in-app assistant</li>
-          <li>· Help assistant AI answers</li>
+          <li>· The help assistant's AI</li>
           <li>· Automation agents</li>
           <li>· Form generation</li>
           <li>· Receipt scanning</li>
@@ -271,7 +271,7 @@ function HelpAssistantOnConnection() {
   const h = help.data;
   const view = describeHelpStatus(h);
   if (h.provider === "tenant" && h.configured) {
-    return <p className="text-muted-foreground">Help assistant AI answers use this connection · model <strong>{view.model}</strong></p>;
+    return <p className="text-muted-foreground">The help assistant's AI uses this connection · model <strong>{view.model}</strong></p>;
   }
   if (h.provider === "tenant") {
     return (

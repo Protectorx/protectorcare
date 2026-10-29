@@ -50,8 +50,11 @@ describe("Settings → Help assistant AI", () => {
     expect(await screen.findByText("ProtectorCare AI (Ollama)")).toBeTruthy();
     expect(screen.getByText("gpt-oss:120b")).toBeTruthy();
     expect(screen.queryByText(/Anthropic|Haiku/)).toBeNull();
-    // The real library has no screens yet, so written answers aren't offered — and the card says so.
-    expect(screen.getByText(/Not offered yet — the screenshots they are written from haven't been captured/)).toBeTruthy();
+    // The real library has no screens yet, so written answers aren't offered — and the card says so, without
+    // describing answers written from screenshots that don't exist (decision 1).
+    expect(screen.getByText("Not offered — written answers haven't been set up for your pages.")).toBeTruthy();
+    expect(screen.queryByText(/screenshot/i)).toBeNull();
+    expect(screen.getByText(/AI is only asked when no guide matches your words, to pick the closest guides/)).toBeTruthy();
     expect(screen.getByText(/On — when your words match no guide, AI picks the closest guides/)).toBeTruthy();
     expect(invoke).toHaveBeenCalledWith("ai-assistant", expect.objectContaining({ body: { mode: "help_status" } }));
   });
@@ -90,7 +93,7 @@ describe("Settings → AI connection", () => {
     rpc.mockResolvedValue(connected);
     invoke.mockResolvedValue({ data: status({ provider: "tenant", model: "gpt-4.1-mini" }), error: null });
     wrap(<AiConnection />);
-    expect(await screen.findByText(/Help assistant AI answers use this connection/)).toBeTruthy();
+    expect(await screen.findByText(/The help assistant's AI uses this connection/)).toBeTruthy();
     expect(screen.getAllByText("gpt-4.1-mini").length).toBeGreaterThan(0);
   });
 
@@ -111,7 +114,7 @@ describe("Settings → AI connection", () => {
     invoke.mockResolvedValue(failing("forbidden", 403));
     const r = wrap(<AiConnection />);
     expect((await screen.findByRole("alert")).textContent).toMatch(/Couldn't check what the help assistant runs on/);
-    expect(screen.queryByText(/use this connection · model/)).toBeNull();
+    expect(screen.queryByText(/uses this connection · model/)).toBeNull();
     r.unmount();
     rpc.mockResolvedValue({ data: null, error: { message: "permission denied for function ai_connection_status" } });
     wrap(<AiConnection />);

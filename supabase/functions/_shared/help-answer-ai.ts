@@ -7,9 +7,12 @@
 // screen, or a **bold** UI word that isn't a real label is dropped before anything is shown. If nothing
 // survives, the caller shows "I couldn't find a reliable answer" instead — an invented button never renders.
 // The gate also refuses text no help answer needs and a steered or mistaken reply could use against the
-// reader (RA-5): a web address, an e-mail address, a phone / ID / account number, or a credential word
-// (password, PIN, one-time code, "verify your account" …) — unless that word is on a control of the screen
-// the text is about ("Click **Change password**" on the profile screen is fine).
+// reader (RA-5): a web address or anything domain-like (evil.club, evil[.]com, "evil dot com", a markdown
+// link), an e-mail address, a phone / ID / account number (also one spelled out in words), a password in
+// any spelling, a PIN, a one-time / verification / SMS / authenticator code, card details, a Medicare /
+// NDIS / tax file number — and any request to hand one of those over. The one exception (unsafeAnswerText):
+// a STEP that names its own screen's control for that kind of secret ("Click **Change password**, then type
+// your new password twice"); never an intro or a note, never "tell / send / share / reply with" it.
 // The question is redacted before it leaves the browser and again here (pii-redact.ts, the one scrubber
 // every help path uses); no tenant records are sent, only the screen titles and their UI labels.
 //
@@ -194,47 +197,167 @@ export function parseHelpAnswerReply(reply: unknown): RawHelpAnswer | null {
 
 const boldTerms = (text: string) => Array.from(text.matchAll(/\*\*([^*]+)\*\*/g)).map((m) => m[1].trim().toLowerCase());
 
-/** A web address: a scheme (https://, javascript:// …), "www.", or a bare domain on a common top-level domain. */
-const WEB_ADDRESS_RE = new RegExp(
-  "(?:[a-z][a-z0-9+.-]*://|www\\.)\\S|(?:^|[^a-z0-9@._-])(?:[a-z0-9-]+\\.)+" +
-  "(?:com|net|org|info|biz|io|co|me|ai|app|dev|xyz|online|site|link|ly|gl|gov|edu|au|nz|uk|us|ca|ru|cn|example|test|click|top|shop)" +
-  "(?![a-z0-9-])",
-  "i",
-);
+// ---- What a help answer never needs (RA-5) ---------------------------------------------------------------
+// Every pattern here also runs in the browser (HelpAssistant re-validates), so none uses lookbehind: Safari
+// before 16.4 can't parse it, and a module-level RegExp it can't parse would break the import.
+
+/** A scheme (https://, hxxp:// …) or "www.". */
+const SCHEME_OR_WWW_RE = /(?:[a-z][a-z0-9+.-]*:\/\/|www[.\u3002\uFF0E\uFF61])\S/i;
+/** A link or a script/contact scheme with no "//": a markdown [text](target), javascript:, mailto:, tel:+61 … */
+const LINK_RE = /\[[^\]\n]*\]\([^)\n]*\)|(?:^|[^a-z0-9])(?:(?:javascript|vbscript)\s*:|(?:mailto|callto):|(?:tel|sms):\s*\+?\d|data:[a-z]+\/)/i;
+/**
+ * Any domain-like token: one or more labels, each followed by a dot (also 。．｡), then a 2-24 letter top-level
+ * domain — protectorcare-support.club, evil.page, pc-login.com.au. The capture is the last label, so a file
+ * name ("clients.csv") can be told apart. Not preceded by a letter, digit, "@" or a dot (e-mail addresses are
+ * the e-mail rule's).
+ */
+const DOMAIN_RE = /(?:^|[^a-z0-9@._\u00C0-\u1FFF-])(?:[a-z0-9\u00C0-\u1FFF-]+[.\u3002\uFF0E\uFF61])+([a-z]{2,24})(?![a-z0-9-])/gi;
+/** File types an answer may name ("Upload clients.csv"). None of them is a top-level domain; .zip and .mov are, so they are not here. */
+const FILE_TYPES = new Set([
+  "csv", "tsv", "pdf", "xls", "xlsx", "doc", "docx", "txt", "rtf", "odt", "ods", "ppt", "pptx",
+  "jpg", "jpeg", "png", "gif", "heic", "webp", "svg", "json", "xml", "ics", "htm", "html",
+]);
+/** A dot written so a filter misses it: evil[.]com, evil(.)com, evil{dot}com, evil (dot) com. */
+const BRACKETED_DOT_RE = /[a-z0-9-]\s*[[({<]\s*(?:\.|dot|period)\s*[\])}>]\s*[a-z0-9]/i;
+/**
+ * A dot spelled out or spaced: "evil dot com", "evil . com.au". Only before a top-level domain people
+ * actually use for this, so "the three dot menu" and "a green dot on the shift" stay.
+ */
+const SPELLED_DOT_RE = /[a-z0-9-]\s+(?:dot|[.\u3002\uFF0E\uFF61])\s+(?:com|net|org|info|biz|io|co|ai|app|dev|xyz|online|site|link|club|page|shop|cloud|website|au|nz|uk|us|gov|edu|ru|cn|zip|click)(?![a-z0-9-])/i;
+
+function webAddress(text: string): boolean {
+  if (SCHEME_OR_WWW_RE.test(text) || LINK_RE.test(text) || BRACKETED_DOT_RE.test(text) || SPELLED_DOT_RE.test(text)) return true;
+  for (const m of text.matchAll(DOMAIN_RE)) if (!FILE_TYPES.has(m[1].toLowerCase())) return true;
+  return false;
+}
+
 /** Contact and ID details (pii-redact.ts rule names). A date alone is not refused. */
 const CONTACT_PII = new Set(["email", "number", "bsb", "account"]);
-/** Words for a secret someone signs in or pays with — what a phishing step asks for. */
-const CREDENTIAL_RES = [
-  /\b(?:pass(?:word|code|phrase)s?|pin (?:number|code)s?|one[- ]time (?:pass)?(?:code|password)s?|otp|(?:verification|security|access|recovery|backup) codes?|(?:2fa|mfa|two[- ]factor|authenticator) codes?|(?:log[- ]?in|sign[- ]?in|bank(?:ing)?) (?:details|credentials)|api keys?|secret keys?|verify your (?:login|log-in|account|identity|password|details|email))\b/gi,
-  /\bPINs?\b/g, // "PIN", not "pin a note"
+
+/**
+ * A phone number spelled out: 7 or more digits' worth of number words (and digit groups among them) in a
+ * row — "one eight hundred, triple zero" (1800 000), "oh four one two three four five six seven eight".
+ * "hundred" counts 2 (the "one eight hundred" idiom), a teen or a tens word 2, "double" 1 and "triple" 2
+ * more of the next digit. Any other word ends the run, so "one or two shifts" and "two thousand and
+ * twenty-six" stay.
+ */
+const NUMBER_WORDS: Record<string, number> = {
+  zero: 1, oh: 1, nought: 1, nil: 1, one: 1, two: 1, three: 1, four: 1, five: 1, six: 1, seven: 1, eight: 1, nine: 1,
+  ten: 2, eleven: 2, twelve: 2, thirteen: 2, fourteen: 2, fifteen: 2, sixteen: 2, seventeen: 2, eighteen: 2, nineteen: 2,
+  twenty: 2, thirty: 2, forty: 2, fifty: 2, sixty: 2, seventy: 2, eighty: 2, ninety: 2,
+  hundred: 2, thousand: 1, double: 1, triple: 2,
+};
+export const SPELLED_NUMBER_DIGITS = 7;
+
+function spelledNumber(text: string): boolean {
+  let digits = 0;
+  let words = 0;
+  for (const tok of text.toLowerCase().split(/[^a-z0-9]+/)) {
+    if (!tok) continue;
+    const w = /^\d+$/.test(tok) ? tok.length : NUMBER_WORDS[tok];
+    if (w === undefined) { digits = 0; words = 0; continue; }
+    digits += w;
+    if (!/^\d/.test(tok)) words++;
+    if (words > 0 && digits >= SPELLED_NUMBER_DIGITS) return true;
+  }
+  return false;
+}
+
+/**
+ * Mentions of a secret someone signs in or pays with, by kind. A "credential" is a password in any spelling,
+ * a PIN, or a one-time / verification / SMS / authenticator code; a "card_number" is card details; an
+ * "id_number" is a Medicare, NDIS or tax file number. Each RegExp is global (matchAll).
+ */
+const SENSITIVE: ReadonlyArray<{ kind: "credential" | "card_number" | "id_number"; re: RegExp }> = [
+  { kind: "credential", re: /\bp[a@4]s{1,2}[\s._-]?w[o0]?r?ds?\b|\bpsw?d\b|\bpass[\s._-]?(?:code|phrase|key)s?\b/gi }, // password, pass word, passwd, passcode
+  { kind: "credential", re: /\bPINs?\b|\bP\.I\.N\.?/g }, // "PIN", not "pin a note"
+  { kind: "credential", re: /\bpin[\s._-]?(?:numbers?|codes?)\b|\b(?:your|my|their|his|her|new|old|current|\d[\s-]?digit|four[\s-]digit|six[\s-]digit)\s+pins?\b|\bpersonal identification numbers?\b/gi },
+  {
+    kind: "credential",
+    re: /\bone[\s-]?time\s+(?:pass)?(?:codes?|passwords?|pins?|passcodes?)\b|\botps?\b|\b(?:verification|verify|security|access|recovery|backup|confirmation|authentication|auth|log[\s-]?in|sign[\s-]?in|sms|text|mfa|2fa|two[\s-]?factor|2[\s-]?step|authenticator|reset|activation)\s+codes?\b/gi,
+  },
+  {
+    kind: "credential",
+    re: /\b(?:\d|one|two|three|four|five|six|seven|eight|nine|ten)[\s-]?digits?\s+(?:codes?|pins?|passcodes?)\b|\bcodes?\s+(?:that\s+|which\s+)?(?:we|i|you|they|it|support)?\s*(?:just\s+|have\s+|'ve\s+|had\s+)?(?:texted|sent|emailed|e-mailed|messaged|smsed|sms'd)\b|\bcodes?\s+(?:from|in|on|inside)\s+(?:your|the|this|that)\s+(?:phone|mobile|authenticator|text|texts|sms|email|e-mail|inbox|message)\b|\bauthenticator\b/gi,
+  },
+  {
+    kind: "credential",
+    re: /\b(?:log[\s-]?in|sign[\s-]?in|bank(?:ing)?|account|user(?:name)?)\s+(?:details|credentials|info(?:rmation)?)\b|\bcredentials?\b|\b(?:api|secret|private)\s+keys?\b|\bsecurity\s+(?:questions?|answers?)\b|\bmemorable\s+(?:word|information|phrase)\b|\b(?:verify|confirm)\s+your\s+(?:login|log-in|account|identity|password|details|email|phone|number)\b/gi,
+  },
+  { kind: "card_number", re: /\b(?:credit|debit)[\s-]?cards?\b|\bcard\s*(?:numbers?|no\b\.?|nos\b|details|info(?:rmation)?|security\s+codes?|expiry)|\b(?:cvv|cvc|cvn|csc)2?\b/gi },
+  {
+    kind: "id_number",
+    re: /\bmedicare\s+(?:card|numbers?|no\b|nos\b|#|details|ref(?:erence)?\b|irn\b)|\bndis\s+(?:participant\s+)?(?:numbers?|no\b|nos\b|#|ids?\b)|\btfns?\b|\btax\s+file\s+(?:numbers?|no\b|nos\b|#)/gi,
+  },
 ];
+
+/**
+ * Asking the reader to hand something over: tell / send / share / reply …, or to put it in the chat, or to
+ * give it to us / support / an agent. With a sensitive mention anywhere in the text, this is refused even
+ * where the screen has a control for that secret (RA-5: "tell us your old password in the chat").
+ */
+const DISCLOSURE_RES: readonly RegExp[] = [
+  /\b(?:tell|tells|telling|share|sharing|reply|replying|respond|responding|forward|forwarding|disclose|disclosing)\b/i,
+  /\bsend(?:ing)?\b(?!\s+you\b)|\bread\s+(?:it\s+|them\s+|that\s+|this\s+)?out\b/i,
+  /\b(?:text|message|e-?mail|sms|dm|whatsapp|ring|call|give)\s+(?:it|them|this|that|us|me|support|our|the\s+(?:team|support|helpdesk|help\s+desk|code|password|pin)|your\s+(?:password|pin|code|details))\b/i,
+  /\b(?:in|into|to|via|through|over|on)\s+(?:the\s+|this\s+|our\s+|a\s+)?(?:chat|chat\s*box|conversation|reply|help\s*desk|support\s+team|assistant)\b/i,
+  /\b(?:to|with|for)\s+(?:us|me|support|our\s+(?:support\s+)?team|the\s+(?:support\s+)?team|an?\s+agent|the\s+assistant|someone|anyone|protectorcare)\b/i,
+  /\blet\s+(?:us|me|support|the\s+team)\s+know\b|\bso\s+(?:that\s+)?(?:support|we|i|our\s+team|the\s+team|an?\s+agent|someone)\s+can\b/i,
+];
+
+type SensitiveKind = (typeof SENSITIVE)[number]["kind"];
+const sensitiveIn = (text: string): Array<{ kind: SensitiveKind; phrase: string }> =>
+  SENSITIVE.flatMap(({ kind, re }) => Array.from(text.matchAll(re), (m) => ({ kind, phrase: m[0] })));
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Does `text` contain `phrase` as whole words (case-insensitive)? */
+const namesPhrase = (text: string, phrase: string) =>
+  phrase.trim() !== "" && new RegExp(`(?:^|[^a-z0-9])${escapeRe(phrase.trim().toLowerCase())}(?![a-z0-9])`).test(text.toLowerCase());
+
+/**
+ * The one exception to refusing a sensitive mention: a STEP that names one of its own screen's controls for
+ * that kind of secret — "Click **Change password**, then type your new password twice", "Type the code from
+ * your authenticator app into **Authenticator code**", "Type the client's NDIS number into **NDIS Number**".
+ * "Names" = the step's text contains that label (bold or not) or the step's `label` is it. Never for an
+ * intro or a note, and never when the text asks the reader to hand anything over (DISCLOSURE_RES).
+ */
+export type HelpStepContext = { screen: { title: string; labels: string[] }; label?: string | null };
 
 /**
  * Why this model text must not be shown, or null. `words` = the labels and titles (lower-case) of the
  * screens the text is about. A **bold** term that is one of them is a real UI string from the captured
- * screen, so it is not checked (a "2025-2026 Price Guide" label is not a phone number); a credential word in
- * the rest of the text is allowed only when one of them contains it.
+ * screen, so it is not checked (a "2025-2026 Price Guide" label is not a phone number). Refused: a web
+ * address or anything domain-like ("web_address"); an e-mail address, phone / ID / account number or BSB
+ * (the pii-redact.ts rule name); a spelled-out phone number ("spelled_number"); a request to hand over a
+ * password, code, card or ID number ("disclosure"); and any other mention of one ("credential",
+ * "card_number", "id_number") unless `step` is given and the HelpStepContext exception applies.
  */
-export function unsafeAnswerText(text: string, words: Iterable<string>): string | null {
+export function unsafeAnswerText(text: string, words: Iterable<string>, step?: HelpStepContext): string | null {
   const known = Array.from(words);
   const own = text.replace(/\*\*([^*]+)\*\*/g, (m, t: string) => (known.includes(t.trim().toLowerCase()) ? " " : m));
-  if (WEB_ADDRESS_RE.test(own)) return "web_address";
+  if (webAddress(own)) return "web_address";
   const pii = piiFound(own).find((n) => CONTACT_PII.has(n));
   if (pii) return pii;
-  for (const re of CREDENTIAL_RES) {
-    for (const m of own.matchAll(re)) {
-      const w = m[0].toLowerCase();
-      if (!known.some((k) => k.includes(w))) return "credential";
-    }
-  }
-  return null;
+  if (spelledNumber(own)) return "spelled_number";
+  // A request to hand something over, about a secret mentioned anywhere — inside a real label too
+  // ("Click **Change password**, then send us the new one").
+  if (sensitiveIn(text).length && DISCLOSURE_RES.some((re) => re.test(own))) return "disclosure";
+  const mentions = sensitiveIn(own);
+  if (!mentions.length) return null;
+  const controls = step
+    ? [step.screen.title, ...step.screen.labels].filter((l) => namesPhrase(text, l) || (!!step.label && l.toLowerCase() === step.label.toLowerCase()))
+    : [];
+  const kindsWithControl = new Set(controls.flatMap((l) => sensitiveIn(l).map((s) => s.kind)));
+  const refused = mentions.find((m) => !kindsWithControl.has(m.kind));
+  return refused ? refused.kind : null;
 }
 
 /**
  * The gate between the model and the screen. Keeps only steps whose screen was offered, whose label is on
  * that screen, whose **bold** words are that screen's labels (or its title), and whose text passes
- * unsafeAnswerText for that screen. Intro / note keep their text only if their bold words are real labels
- * on a screen the answer uses and the text passes unsafeAnswerText for those screens.
+ * unsafeAnswerText for that screen (with the step exception). Intro / note keep their text only if their
+ * bold words are real labels on a screen the answer uses and the text passes unsafeAnswerText for those
+ * screens, with no exception.
  */
 export function validateHelpAnswer(
   raw: RawHelpAnswer | null,
@@ -258,7 +381,7 @@ export function validateHelpAnswer(
       if (!label) { dropped++; continue; }
     }
     if (boldTerms(step.text).some((t) => !words.has(t))) { dropped++; continue; }
-    if (unsafeAnswerText(step.text, words)) { dropped++; continue; }
+    if (unsafeAnswerText(step.text, words, { screen, label })) { dropped++; continue; }
     steps.push({ text: step.text, screenId: screen.id, label });
   }
   if (steps.length === 0) return { kind: "unverified" };

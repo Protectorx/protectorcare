@@ -112,7 +112,7 @@ export function describeHelpStatus(s: HelpStatus, screensCaptured = SCREEN_LIBRA
   const written = writtenOn
     ? { on: true, text: "On — when no guide matches, AI writes the steps from screenshots of this app." }
     : s.written_answers_available
-      ? { on: false, text: "Not offered yet — the screenshots they are written from haven't been captured for this app." }
+      ? { on: false, text: "Not offered — written answers haven't been set up for your pages." }
       : { on: false, text: because("Off.") };
   const picker = s.guide_picker_available
     ? { on: true, text: "On — when your words match no guide, AI picks the closest guides." }

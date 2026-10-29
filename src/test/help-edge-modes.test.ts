@@ -14,7 +14,7 @@ import {
 import { HELP_SCREEN_ALLOWLIST, type HelpScreenAllowlist } from "../../supabase/functions/ai-assistant/screen-allowlist";
 import { HELP_ANSWER_SYSTEM_PROMPT } from "../../supabase/functions/_shared/help-answer-ai";
 import { HELP_AI_MODEL } from "../../supabase/functions/_shared/help-guide-ai";
-import { TENANT_AI_UNREADABLE } from "../../supabase/functions/_shared/tenant-ai";
+import { TENANT_AI_UNREADABLE, chatFor, failedCallDetail, tenantAiFailureIsLasting } from "../../supabase/functions/_shared/tenant-ai";
 
 const CONTRACT_CODES = [
   "ai_not_configured", "ai_module_off", "rate_limited", "usage_limit", "tenant_ai_unavailable",
@@ -41,6 +41,8 @@ type World = {
   aiModule?: boolean; moduleError?: boolean; billingAllowed?: boolean; tenantRateAllowed?: boolean;
   secret?: { data?: unknown; error?: unknown }; connRow?: unknown; connError?: boolean;
   feedbackNotes?: string[];
+  /** A stateful tenant_ai_connections row: record_ai_connection_check writes last_error, help_status reads it (N1). */
+  health?: { lastError: string | null };
 };
 
 /** A fake service-role client over a small world; records RPCs, table reads and each query's filters. */
@@ -60,7 +62,9 @@ function fakeAdmin(w: World) {
       case "rate_limit_log":
         return { data: w.oldestHitSecondsAgo === undefined ? null : { hit_at: new Date(NOW.getTime() - w.oldestHitSecondsAgo * 1000).toISOString() }, error: null };
       case "ai_extraction_feedback": return { data: (w.feedbackNotes ?? []).map((notes) => ({ notes })), error: null };
-      case "tenant_ai_connections": return w.connError ? { data: null, error: { message: "boom" } } : { data: w.connRow ?? null, error: null };
+      case "tenant_ai_connections":
+        if (w.health) return { data: { is_active: true, last_error: w.health.lastError }, error: null };
+        return w.connError ? { data: null, error: { message: "boom" } } : { data: w.connRow ?? null, error: null };
       default: return single ? { data: null, error: null } : { data: [], error: null };
     }
   };
@@ -74,9 +78,13 @@ function fakeAdmin(w: World) {
   };
   const admin = {
     from: builder,
-    rpc: async (fn: string) => {
+    rpc: async (fn: string, args: Record<string, unknown> = {}) => {
       rpcs.push(fn);
       switch (fn) {
+        case "record_ai_connection_check":
+          // The real function: a success clears last_error, a failure stores the text (left(…, 500)).
+          if (w.health) w.health.lastError = args._ok ? null : String(args._error ?? "connection check failed").slice(0, 500);
+          return { data: null, error: null };
         case "check_rate_limit_window": return w.rateError ? { data: null, error: { message: "x" } } : { data: w.rateAllowed ?? true, error: null };
         case "check_billing_limit": return { data: { allowed: w.billingAllowed ?? true }, error: null };
         case "atomic_rate_check": return { data: { allowed: w.tenantRateAllowed ?? true }, error: null };
@@ -547,6 +555,94 @@ describe("help_status (W5/AI-3/TC-11)", () => {
     expect(fetched[0].url).toMatch(/^https:\/\/ollama\.com\//);
     expect(fetched[0].body.model).toBe(s.body.model);
     expect(s.body.provider).toBe("ollama");
+  });
+});
+
+// N1: one passing failure on the organisation's own key must not switch the guide picker off. The help
+// panel asks help_guide only while help_status says it is available, so a busy moment (a 529) recorded in
+// last_error would otherwise keep AI off for every staff member until some other AI call happened to succeed.
+// These run the REAL chatFor (which records the outcome) against a stubbed provider, and help_status reads
+// what it wrote.
+describe("help_status after a real failed call on the organisation's own key (N1)", () => {
+  const guideAsk = { question: "how do I add prices", catalogue: [{ id: "add-prices", title: "Add prices", summary: "s", keywords: [] }] };
+  const secret = { data: { connected: true, provider: "anthropic", api_key: "sk-tenant", model: null } };
+  const anthropic = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const providerError = (status: number, type: string, message = "x") => anthropic(status, { type: "error", error: { type, message } });
+  const AVAILABLE = { configured: true, provider: "tenant", model: HELP_AI_MODEL, written_answers_available: true, guide_picker_available: true, reason: null };
+  const UNAVAILABLE = { ...AVAILABLE, written_answers_available: false, guide_picker_available: false, reason: "tenant_ai_unavailable" };
+
+  function setup() {
+    const w: World & { health: { lastError: string | null } } = { roles: ["manager"], aiModule: true, secret, health: { lastError: null } };
+    const replies: Response[] = [];
+    vi.stubGlobal("fetch", vi.fn(async () => replies.shift() ?? anthropic(200, { content: [{ type: "text", text: '{"guide_ids":[]}' }] })));
+    return {
+      w,
+      guide: (reply: Response) => { replies.push(reply); return run("help_guide", guideAsk, w, { chat: chatFor }).promise; },
+      status: () => run("help_status", {}, w).promise,
+    };
+  }
+
+  it("one 529 → help_status still available; a 401 → unavailable; a success → available again", async () => {
+    const t = setup();
+    const busy = await t.guide(providerError(529, "overloaded_error", "Overloaded"));
+    expect([busy.status, busy.body.error]).toEqual([503, "ai_provider_error"]);
+    expect(t.w.health.lastError).toMatch(/^provider returned 529: /); // recorded, with its status
+    expect((await t.status()).body).toEqual(AVAILABLE);
+
+    const refused = await t.guide(providerError(401, "authentication_error", "invalid x-api-key"));
+    expect([refused.status, refused.body.error]).toEqual([503, "tenant_ai_unavailable"]);
+    expect(t.w.health.lastError).toMatch(/^provider returned 401: /);
+    expect((await t.status()).body).toEqual(UNAVAILABLE);
+
+    const ok = await t.guide(anthropic(200, { content: [{ type: "text", text: '{"guide_ids":["add-prices"]}' }] }));
+    expect(ok.body).toEqual({ guide_ids: ["add-prices"] });
+    expect(t.w.health.lastError).toBeNull();
+    expect((await t.status()).body).toEqual(AVAILABLE);
+  });
+
+  it.each([
+    [429, "rate_limit_error", "available"], [500, "api_error", "available"], [502, "api_error", "available"],
+    [503, "api_error", "available"], [504, "api_error", "available"], [529, "overloaded_error", "available"],
+    [401, "authentication_error", "unavailable"], [403, "permission_error", "unavailable"],
+    // A setup problem lasts too: no credit, a model the provider doesn't offer, a request it won't take.
+    [400, "invalid_request_error", "unavailable"], [402, "billing_error", "unavailable"],
+    [404, "not_found_error", "unavailable"], [422, "invalid_request_error", "unavailable"],
+  ] as const)("after a %i (%s), help_status says %s", async (code, type, expected) => {
+    const t = setup();
+    expect((await t.guide(providerError(code, type))).status).not.toBe(200);
+    expect(t.w.health.lastError).toMatch(new RegExp(`^provider returned ${code}: `));
+    expect((await t.status()).body).toEqual(expected === "available" ? AVAILABLE : UNAVAILABLE);
+  });
+
+  it("an organisation's own OpenAI account out of quota (429 insufficient_quota) is unavailable, not busy", async () => {
+    const t = setup();
+    await t.guide(anthropic(429, { error: { message: "You exceeded your current quota", type: "insufficient_quota", code: "insufficient_quota" } }));
+    expect((await t.status()).body).toEqual(UNAVAILABLE);
+  });
+
+  it("reads last_error the way every writer writes it", () => {
+    const lasting: unknown[] = [
+      failedCallDetail(401, '{"error":{"message":"invalid x-api-key"}}'), failedCallDetail(403), "provider returned 404", // visionRead
+      failedCallDetail(400, '{"error":{"message":"No API key is saved for your Anthropic connection."}}'),
+      failedCallDetail(429, '{"error":{"message":"{\\"error\\":{\\"type\\":\\"insufficient_quota\\"}}"}}'),
+      TENANT_AI_UNREADABLE, "No API key is saved for your OpenAI connection.", 'Unknown AI provider "acme".', // visionRead / resolveTenantAi
+      // Recorded before the status was (no "provider returned"): lasting unless the text says it is passing.
+      '{"error":{"message":"invalid x-api-key"}}', '{"error":{"message":"{\\"type\\":\\"error\\",\\"error\\":{\\"type\\":\\"authentication_error\\"}}"}}',
+      "something nobody recognises",
+    ];
+    const passing: unknown[] = [
+      null, undefined, "", "   ", 42,
+      failedCallDetail(529, "x"), failedCallDetail(500), failedCallDetail(429, '{"error":{"message":"rate limited"}}'), "provider returned 503",
+      failedCallDetail(504, '{"error":{"message":"The AI provider didn\'t answer within 25 s.","code":"ai_timeout"}}'),
+      '{"error":{"message":"{\\"type\\":\\"error\\",\\"error\\":{\\"type\\":\\"overloaded_error\\",\\"message\\":\\"Overloaded\\"}}"}}',
+      '{"error":{"message":"The AI provider didn\'t answer within 25 s.","code":"ai_timeout"}}',
+      '{"error":{"message":"your AI endpoint failed: dns lookup","code":"ai_provider_error"}}',
+      "<html><head><title>502 Bad Gateway</title></head></html>",
+      "error sending request for url (https://llm.example/v1/chat/completions): connection refused", // visionRead's exception text
+    ];
+    for (const e of lasting) expect(tenantAiFailureIsLasting(e), String(e)).toBe(true);
+    for (const e of passing) expect(tenantAiFailureIsLasting(e), String(e)).toBe(false);
+    expect(failedCallDetail(529, "y".repeat(900))).toBe(`provider returned 529: ${"y".repeat(400)}`);
   });
 });
 
