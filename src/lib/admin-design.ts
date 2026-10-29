@@ -25,7 +25,7 @@ export function noticeWindow(priority: 1 | 2 | null): string {
 
 const RPC_ERRORS: Record<string, string> = {
   not_authorised: "You don't have permission to do that.",
-  prtcas_only: "Only PRTCAS platform admins can do that.",
+  prtcas_only: "Only PRTCAS operators can do that.",
   mfa_required: "This needs a session verified with two-factor authentication. Turn MFA on in Settings → Security (or sign in again with your code), then try again.",
   second_approver_required: "A second Tier 2 approver must approve this — not the person who requested or first approved it.",
   payment_request_required: "Request the payment first — a second Tier 2 approver then pays it.",

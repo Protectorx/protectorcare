@@ -99,6 +99,24 @@ registered NDIS or Agedcare provider, no acception".
   model) keep it. It stays set once, never moved or shared, and pinned to "unregistered under PRTCAS" until
   they leave through the 30-day transition.
 
+**Who signs a subcontractor delivery (owner decision, 2026-10-29).** Asked who may give the PRTCAS sign-off, the
+owner chose "Any PRTCAS operator" (before this, platform_admin only).
+
+- Every subcontractor delivery is signed by **two different people**: a coordinator leg (a manager, company_admin
+  or platform_admin of the tenant) and a PRTCAS leg (any PRTCAS operator, `is_prtcas_operator`: a platform_admin,
+  or a company_admin of the PRTCAS platform tenant). A PRTCAS manager can't give the PRTCAS leg.
+- Its money is created **once**. A space visit is signed through its shift (`authorize_shift`, also from the claims
+  list) and billed only by `bill_completed_shift`; its claim becomes authorized with that remittance. A legacy
+  own-tenant (mirror) visit is signed on its claim, both people agreeing the same amount and the same NDIS support
+  item (a PAPL item current at the visit date), and billed only by `review_subcontractor_claim`, all or nothing.
+- The two people sign **what is billed**: the claims list shows a space visit's amount exactly as billing computes
+  it, and an attendance change on a submitted visit clears both sign-offs (as a price or time change does); a
+  different amount or item on a mirror visit clears the other sign-off.
+- A login that is or ever was an **auditor** (the auditor role, an auditor assignment, or a recorded auditor
+  session) never gives either sign-off.
+- Enforced in `20261029120000_subcontractor_claim_two_legs.sql`; pinned by
+  `supabase/tests/subcontractor_claim_two_legs_regression.sql`.
+
 **Where it is enforced**
 
 | Layer | Enforcement |

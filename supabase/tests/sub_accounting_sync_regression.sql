@@ -9,6 +9,7 @@ do $$
 declare
   v_t uuid; v_t1 uuid; v_t2 uuid; v_p uuid; v_pr uuid; v_pr2 uuid; v_e uuid; v_e2 uuid;
   v_own uuid; v_mgr uuid; v_x uuid; v_wk uuid; v_emp uuid; v_mirror uuid; v_sa uuid; v_inv uuid; v_claim uuid; v_rem uuid;
+  v_op uuid; v_plan uuid;
   v_d date := current_date - 1; v_n int; v_s text; v_j jsonb;
   fails text := '';
 begin
@@ -55,7 +56,24 @@ begin
   select string_agg(i.kind || ':' || i.status, ',') into v_s from public.get_my_accounting_sync_items('xero') i;
   if v_s is distinct from 'invoice:waiting_pricing' then fails := fails || '[S1 ' || coalesce(v_s, 'null') || '] '; end if;
 
+  -- A mirror claim is signed by two different people (20261029120000): the manager gives the coordinator leg and a
+  -- PRTCAS operator (company_admin of the platform tenant) the PRTCAS leg, at the same amount. Billing it needs the
+  -- participant's claimable engagement as at the service date.
+  perform set_config('role', 'postgres', true); reset role;
+  v_op := gen_random_uuid();
+  insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
+  values (v_op, 'as-op-' || substr(md5(random()::text),1,10) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated');
+  insert into public.profiles (id, tenant_id, full_name) values (v_op, v_t, 'PRTCAS Operator')
+    on conflict (id) do update set tenant_id = excluded.tenant_id, full_name = excluded.full_name;
+  insert into public.user_roles (user_id, role) values (v_op, 'company_admin') on conflict do nothing;
+  insert into public.care_plans (tenant_id, client_id, plan_type, segment, status, plan_start_date, plan_end_date, total_budget)
+  values (v_t, v_p, 'aged_care', 'aged_care', 'active', v_d - 30, v_d + 300, 50000) returning id into v_plan;
+  insert into public.engagement_classifications (tenant_id, care_plan_id, client_id, version, config_key, program, status, effective_from, reason)
+  values (v_t, v_plan, v_p, 1, 'aged_care.sah', 'aged_care', 'active', v_d - 30, 'regression fixture');
+  perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  perform public.review_subcontractor_claim(v_claim, 'authorize', 100);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
   perform public.review_subcontractor_claim(v_claim, 'authorize', 100);
   perform set_config('role', 'postgres', true); reset role;
 

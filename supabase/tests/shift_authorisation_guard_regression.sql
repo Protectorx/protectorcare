@@ -29,8 +29,9 @@
 --   C1 a completed subcontractor shift moved to an in-house worker still bills as the subcontractor's (refused
 --      unauthorised); C2 the queue lists it under that subcontractor; C3 both legs bill it, paying that subcontractor
 --   C4 completed -> scheduled -> in-house worker -> completed still bills as the subcontractor's
---   C5 an entity-delivered shift with delivered_by_entity_id cleared, and C6 a BR-1 space shift moved out of the space
---      to an in-house worker, are still refused unauthorised; C7 a space shift with no worker is seen as subcontracted
+--   C5 an entity-delivered shift with delivered_by_entity_id cleared is still refused unauthorised; C6 a BR-1 space
+--      shift moved out of the space to an in-house worker, and C7 a space shift with no worker, are not billed: their
+--      staged claim waits for review (awaiting_claim_review, 20261029120000), so neither bills as in-house
 --   C8 'approved' is before delivery: an approved shift handed to an in-house worker before the visit bills in-house
 --   C9 a subcontractor's delivery recorded only by attendance (manual timesheet) is kept when the shift moves in-house
 --   C10 on a billed shift a time change leaves the authorisation alone, and the delivering subcontractor can't change
@@ -466,13 +467,13 @@ begin
   begin
     update public.client_shifts set subcontractor_entity_id = null, employee_id = v_e_in where id = s8;
     j := public.bill_selected_shifts(array[s8]);
-    if j->'results'->0->>'reason' is distinct from 'unauthorized_subcontractor' then
+    if coalesce((j->'results'->0->>'billed')::boolean, true) or j->'results'->0->>'reason' is distinct from 'awaiting_claim_review' then
       fails := fails || '[C6 a space shift moved to an in-house worker billed: ' || j::text || '] ';
     end if;
   exception when check_violation then null; end;   -- refused outright is fine too
   -- C7
   j := public.bill_selected_shifts(array[s9]);
-  if j->'results'->0->>'reason' is distinct from 'unauthorized_subcontractor' then
+  if coalesce((j->'results'->0->>'billed')::boolean, true) or j->'results'->0->>'reason' is distinct from 'awaiting_claim_review' then
     fails := fails || '[C7 a space shift with no worker billed as in-house: ' || j::text || '] ';
   end if;
 

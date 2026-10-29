@@ -19856,6 +19856,10 @@ export type Database = {
       }
       subcontractor_shift_claims: {
         Row: {
+          approved_gross: number | null
+          approved_item: string | null
+          coordinator_reviewed_at: string | null
+          coordinator_reviewed_by: string | null
           created_at: string
           entity_id: string
           hours: number | null
@@ -19864,6 +19868,8 @@ export type Database = {
           notes: string | null
           participant_id: string
           provider_id: string
+          prtcas_reviewed_at: string | null
+          prtcas_reviewed_by: string | null
           remittance_id: string | null
           review_note: string | null
           reviewed_at: string | null
@@ -19877,6 +19883,10 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          approved_gross?: number | null
+          approved_item?: string | null
+          coordinator_reviewed_at?: string | null
+          coordinator_reviewed_by?: string | null
           created_at?: string
           entity_id: string
           hours?: number | null
@@ -19885,6 +19895,8 @@ export type Database = {
           notes?: string | null
           participant_id: string
           provider_id: string
+          prtcas_reviewed_at?: string | null
+          prtcas_reviewed_by?: string | null
           remittance_id?: string | null
           review_note?: string | null
           reviewed_at?: string | null
@@ -19898,6 +19910,10 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          approved_gross?: number | null
+          approved_item?: string | null
+          coordinator_reviewed_at?: string | null
+          coordinator_reviewed_by?: string | null
           created_at?: string
           entity_id?: string
           hours?: number | null
@@ -19906,6 +19922,8 @@ export type Database = {
           notes?: string | null
           participant_id?: string
           provider_id?: string
+          prtcas_reviewed_at?: string | null
+          prtcas_reviewed_by?: string | null
           remittance_id?: string | null
           review_note?: string | null
           reviewed_at?: string | null
@@ -24186,17 +24204,27 @@ export type Database = {
       get_subcontractor_review_claims: {
         Args: never
         Returns: {
+          approved_gross: number
+          approved_item: string
+          blocked_reason: string
+          coordinator_done: boolean
           created_at: string
+          delivery_model: string
           entity_id: string
           entity_legal_name: string
           entity_trading_name: string
+          est_amount: number
           hours: number
           id: string
           is_complex: boolean
+          next_leg_for_me: string
           participant_id: string
           participant_name: string
+          prtcas_done: boolean
           service_type: string
+          shift_amount: number
           shift_date: string
+          signed_by_me: string
           status: string
         }[]
       }
