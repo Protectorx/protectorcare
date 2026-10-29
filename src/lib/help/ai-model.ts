@@ -110,7 +110,7 @@ export function describeHelpStatus(s: HelpStatus, screensCaptured = SCREEN_LIBRA
   const because = (fallback: string) => (s.reason && OFF_BECAUSE[s.reason] ? `Off — ${OFF_BECAUSE[s.reason]}.` : fallback);
   const writtenOn = s.written_answers_available && screensCaptured;
   const written = writtenOn
-    ? { on: true, text: "On — when no guide matches, AI writes the steps from screenshots of this app." }
+    ? { on: true, text: "On — when no guide matches, AI picks the buttons and fields to use from screenshots of this app, and the app writes the steps." }
     : s.written_answers_available
       ? { on: false, text: "Not offered — written answers haven't been set up for your pages." }
       : { on: false, text: because("Off.") };

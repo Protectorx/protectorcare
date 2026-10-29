@@ -64,6 +64,8 @@ describe("describeHelpStatus", () => {
     expect(uncaptured.anyOn).toBe(false);
     const captured = describeHelpStatus(status({ guide_picker_available: false, reason: "ai_module_off" }), true);
     expect(captured.written.on).toBe(true);
+    // The AI only picks the controls; the words are the app's own (RA-5, round 3).
+    expect(captured.written.text).toBe("On — when no guide matches, AI picks the buttons and fields to use from screenshots of this app, and the app writes the steps.");
     expect(captured.anyOn).toBe(true);
     expect(describeHelpStatus(status({ guide_picker_available: false, reason: "usage_limit" }), false).picker.text).toMatch(/allowance is used up/);
   });

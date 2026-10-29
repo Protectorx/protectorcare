@@ -3,7 +3,8 @@
 // shared AI modules), no URL imports.
 //
 //   help_answer  written answers from the captured screen library — every help persona (owner decision
-//                2026-10-28: not gated on the AI module)
+//                2026-10-28: not gated on the AI module). 200 body: { answer, verdict, structured_answer }
+//                — the model returns structure only and the server writes the sentences (help-answer-ai.ts)
 //   help_guide   the guide picker — organisation staff whose organisation has the AI Assistant module on
 //   help_status  what the two would run on right now, for Settings (no secrets)
 //
@@ -42,8 +43,8 @@ import {
   HELP_AI_MAX_TOKENS, HELP_AI_MODEL, buildHelpAiMessages, parseHelpAiReply, redactForAi, sanitiseCatalogue,
 } from "../_shared/help-guide-ai.ts";
 import {
-  HELP_ANSWER_MAX_TOKENS, buildHelpAnswerMessages, helpFeedbackSignal, parseHelpAnswerReply, redactHelpQuestion,
-  sanitiseHelpHistory, sanitiseScreenContext, toRawHelpAnswer, validateHelpAnswer,
+  HELP_ANSWER_MAX_TOKENS, buildHelpAnswerMessages, helpAnswerReplyBody, helpFeedbackSignal, redactHelpQuestion,
+  sanitiseHelpHistory, sanitiseScreenContext,
 } from "../_shared/help-answer-ai.ts";
 
 export const HELP_MODES = ["help_answer", "help_guide", "help_status"] as const;
@@ -300,9 +301,13 @@ async function helpAnswer(body: HelpBody, deps: HelpDeps, now: Date): Promise<He
     return reply;
   }
   const out = await res.json();
-  // Only what passed the gate leaves the server; the browser validates it again against its own library.
-  const verdict = validateHelpAnswer(parseHelpAnswerReply(out?.choices?.[0]?.message?.content), screens);
-  return ok({ answer: toRawHelpAnswer(verdict), verdict: verdict.kind });
+  // The model replies with structure only ({screen_id, steps: [{label, action}]}), checked strictly against
+  // the allowlisted screens; the step sentences are the server's own (help-answer-ai.ts helpAnswerReplyBody).
+  // Anything else refuses the whole answer. The browser validates the result again against its own library.
+  const { body: answerBody, refusal } = helpAnswerReplyBody(out?.choices?.[0]?.message?.content, screens);
+  // The refusal reason only — never the model's text, which a steered reply could fill with anything.
+  if (refusal) console.warn(JSON.stringify({ level: "warn", fn: "ai-assistant", mode: "help_answer", unverified: refusal }));
+  return ok(answerBody);
 }
 
 async function helpGuide(body: HelpBody, deps: HelpDeps, now: Date): Promise<HelpReply> {

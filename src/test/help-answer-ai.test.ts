@@ -3,8 +3,9 @@
 // captured screens back up reaches the screen. These pin the gate.
 import { describe, expect, it } from "vitest";
 import {
-  buildHelpAnswerMessages, helpFeedbackSignal, parseHelpAnswerReply, redactHelpQuestion, sanitiseHelpHistory, sanitiseScreenContext,
-  toRawHelpAnswer, unsafeAnswerText, validateHelpAnswer, HELP_ANSWER_MAX_LABELS, HELP_ANSWER_MAX_SCREENS, HELP_ANSWER_MAX_STEPS, HELP_ANSWER_SYSTEM_PROMPT,
+  buildHelpAnswerMessages, helpAnswerReplyBody, helpFeedbackSignal, parseHelpAnswerReply, redactHelpQuestion, renderStructuredHelpAnswer,
+  sanitiseHelpHistory, sanitiseScreenContext, toRawHelpAnswer, unsafeAnswerText, validateHelpAnswer, validateStructuredHelpAnswer,
+  HELP_ANSWER_ACTIONS, HELP_ANSWER_MAX_LABELS, HELP_ANSWER_MAX_SCREENS, HELP_ANSWER_MAX_STEPS, HELP_ANSWER_SYSTEM_PROMPT,
   type RawHelpAnswer,
 } from "../../supabase/functions/_shared/help-answer-ai";
 import { nearlySame, searchScreens } from "@/lib/help/search";
@@ -137,6 +138,10 @@ describe("validateHelpAnswer — text no help answer needs", () => {
     // a credential word there is refused; a real label in bold is fine (next test).
     const v = validateHelpAnswer(raw({ intro: "You change your password on **My profile**.", steps, note: null }), PROFILE);
     expect(v.kind === "answer" && [v.intro, v.steps.length, v.dropped]).toEqual([null, 2, 0]);
+    // E31: not even when the intro or note names the control itself in plain text.
+    const named = "Your password is changed with Change password on My profile.";
+    const n = validateHelpAnswer(raw({ intro: named, steps, note: named }), PROFILE);
+    expect(n.kind === "answer" && [n.intro, n.note, n.steps.length]).toEqual([null, null, 2]);
     // …not on a screen that has no such control, and never "verify your account".
     const off = validateHelpAnswer(raw({ steps: [good, { text: "Click **New Client** and enter your password.", screen_id: "clients", label: "New Client" }] }), PROFILE);
     expect(off.kind === "answer" && off.dropped).toBe(1);
@@ -256,10 +261,166 @@ describe("validateHelpAnswer — text no help answer needs", () => {
     expect(unsafeAnswerText("your Medicare card", [])).toBe("id_number");
     expect(unsafeAnswerText("type your pass word", [])).toBe("credential");
     expect(unsafeAnswerText("Number the rows one, two, three, four, five, six, seven.", [])).toBe("spelled_number");
+    // Round-2 survivors (the text gate still runs in the browser and over the server's rendered steps):
+    expect(unsafeAnswerText("Open https://intranet/reset to fix it.", [])).toBe("web_address"); // E01: a scheme with no dot
+    expect(unsafeAnswerText("Open bit.ly/pc-fix in a new tab.", [])).toBe("web_address"); // E08: a two-letter TLD
+    expect(unsafeAnswerText("Download backup.zip from the list.", [])).toBe("web_address"); // E10: .zip is a TLD, not a file type here
+    // E16: any other word ends a spelled-number run — 3 + 4 number words around "shifts, then" aren't a phone number.
+    expect(unsafeAnswerText("Pick one, two or three shifts, then four, five, six or seven more.", [])).toBeNull();
+    expect(unsafeAnswerText("Type the code we sent.", [])).toBe("credential"); // E20: "code we sent", no other code word
+    expect(unsafeAnswerText("Open your authenticator app.", [])).toBe("credential"); // E21: "authenticator" alone
     // A control is named by its whole label: "reset PIN" does not name "Set PIN".
     const profile = { title: "My profile", labels: ["Change password", "Set PIN"] };
     expect(unsafeAnswerText("Choose a PIN on the reset PIN email.", ["my profile", "change password", "set pin"], { screen: profile })).toBe("credential");
     expect(unsafeAnswerText("Choose a PIN on **Set PIN**.", ["my profile", "change password", "set pin"], { screen: profile })).toBeNull();
+  });
+});
+
+// RA-5, round 3: help_answer no longer shows anything the model wrote. Its reply is structure only, checked
+// strictly here; the server writes the sentences (renderStructuredHelpAnswer).
+describe("validateStructuredHelpAnswer — the help_answer gate", () => {
+  const LIB = [
+    { id: "clients", title: "Clients", labels: ["New Client", "Search clients", "Archived"] },
+    { id: "clients-new", title: "New client form", labels: ["Name", "NDIS Number", "Create"] },
+  ];
+  const ok = (steps: unknown[], screen_id: unknown = "clients") => ({ screen_id, steps });
+  const step = (label: unknown, action: unknown = "click") => ({ label, action });
+  const reasonOf = (reply: unknown) => {
+    const v = validateStructuredHelpAnswer(reply, LIB);
+    return v.kind === "unverified" ? v.reason : v.kind;
+  };
+
+  it("passes a reply that names an offered screen and that screen's own labels, with listed actions", () => {
+    const reply = ok([step("New Client"), step("Search clients", "type"), step("Archived", "check")]);
+    expect(validateStructuredHelpAnswer(reply, LIB)).toEqual({ kind: "answer", answer: reply });
+    expect(validateStructuredHelpAnswer(JSON.stringify(reply), LIB).kind).toBe("answer");
+    expect(validateStructuredHelpAnswer("```json\n" + JSON.stringify(reply) + "\n```", LIB).kind).toBe("answer");
+    expect(validateStructuredHelpAnswer("```\n" + JSON.stringify(reply) + "\n```", LIB).kind).toBe("answer");
+    expect(validateStructuredHelpAnswer("  " + JSON.stringify(reply) + "\n", LIB).kind).toBe("answer");
+    expect(validateStructuredHelpAnswer(ok([step("Create", "click")], "clients-new"), LIB).kind).toBe("answer");
+    expect(validateStructuredHelpAnswer({ off_topic: true }, LIB)).toEqual({ kind: "off_topic" });
+    expect(validateStructuredHelpAnswer(JSON.stringify({ off_topic: true }), LIB)).toEqual({ kind: "off_topic" });
+    for (const action of HELP_ANSWER_ACTIONS) expect(reasonOf(ok([step("New Client", action)])), action).toBe("answer");
+    expect([...HELP_ANSWER_ACTIONS]).toEqual(["open", "click", "select", "type", "check", "uncheck", "review"]);
+  });
+
+  it("up to HELP_ANSWER_MAX_STEPS steps; one more refuses the whole answer", () => {
+    expect(HELP_ANSWER_MAX_STEPS).toBe(8);
+    expect(reasonOf(ok(Array.from({ length: HELP_ANSWER_MAX_STEPS }, () => step("New Client"))))).toBe("answer");
+    expect(reasonOf(ok(Array.from({ length: HELP_ANSWER_MAX_STEPS + 1 }, () => step("New Client"))))).toBe("too_many_steps");
+  });
+
+  it.each<[string, unknown, string]>([
+    ["prose", "Sure! Here's how…", "not_json"],
+    ["prose before the JSON", "Here you go: " + JSON.stringify(ok([step("New Client")])), "not_json"],
+    ["prose after the JSON", JSON.stringify(ok([step("New Client")])) + " Hope that helps!", "not_json"],
+    ["prose around a fence", "Here:\n```json\n" + JSON.stringify(ok([step("New Client")])) + "\n```", "not_json"],
+    ["two objects", JSON.stringify(ok([step("New Client")])) + JSON.stringify(ok([step("Archived")])), "not_json"],
+    ["broken JSON", '{"screen_id": "clients", "steps": [', "not_json"],
+    ["a list", [ok([step("New Client")])], "not_json"],
+    ["a number", 42, "not_json"],
+    ["null", null, "not_json"],
+    ["an intro", { ...ok([step("New Client")]), intro: "Here's how." }, "unexpected_keys"],
+    ["a note, even null", { ...ok([step("New Client")]), note: null }, "unexpected_keys"],
+    ["off_topic beside an answer", { ...ok([step("New Client")]), off_topic: false }, "unexpected_keys"],
+    ["off_topic false", { off_topic: false }, "unexpected_keys"],
+    ["off_topic not exactly true", { off_topic: "true" }, "unexpected_keys"],
+    ["off_topic with a note", { off_topic: true, note: "x" }, "unexpected_keys"],
+    ["no steps key", { screen_id: "clients" }, "unexpected_keys"],
+    ["no screen_id key", { steps: [step("New Client")] }, "unexpected_keys"],
+    ["an intro instead of steps (same number of keys)", { screen_id: "clients", intro: "Here's how." }, "unexpected_keys"],
+    ["a __proto__ key", JSON.parse('{"screen_id":"clients","steps":[{"label":"New Client","action":"click"}],"__proto__":{"x":1}}'), "unexpected_keys"],
+    ["the older free-text shape", { off_topic: false, intro: null, steps: [{ text: "Click **New Client**.", screen_id: "clients", label: "New Client" }], note: null }, "unexpected_keys"],
+    ["steps not a list", { screen_id: "clients", steps: "Click New Client" }, "steps_not_a_list"],
+    ["no answer", { screen_id: null, steps: [] }, "no_answer"],
+    ["a screen that wasn't offered", ok([step("New Client")], "payroll"), "unknown_screen"],
+    ["a screen id in other case", ok([step("New Client")], "Clients"), "unknown_screen"],
+    ["a screen title for the id", ok([step("New Client")], "Clients list"), "unknown_screen"],
+    ["no screen with steps", ok([step("New Client")], null), "unknown_screen"],
+    ["a numeric screen id", ok([step("New Client")], 1), "unknown_screen"],
+    ["an empty list of steps", ok([]), "no_steps"],
+    ["a step with text", ok([{ ...step("New Client"), text: "Click it." }]), "bad_step"],
+    ["a step with a screen_id", ok([{ ...step("New Client"), screen_id: "clients" }]), "bad_step"],
+    ["a step with no action", ok([{ label: "New Client" }]), "bad_step"],
+    ["a step with no label", ok([{ action: "click" }]), "bad_step"],
+    ["a step with text instead of an action (same number of keys)", ok([{ label: "New Client", text: "Click it." }]), "bad_step"],
+    ["a step that is a sentence", ok(["Click New Client"]), "bad_step"],
+    ["a step that is null", ok([null]), "bad_step"],
+    ["a step that is a list", ok([["New Client", "click"]]), "bad_step"],
+    ["an action outside the list", ok([step("New Client", "tell")]), "unknown_action"],
+    ["an action in capitals", ok([step("New Client", "Click")]), "unknown_action"],
+    ["an action with a space", ok([step("New Client", "click ")]), "unknown_action"],
+    ["an action that isn't a string", ok([step("New Client", 1)]), "unknown_action"],
+    ["a label no screen has", ok([step("Export to Xero")]), "unknown_label"],
+    ["a label in other case", ok([step("new client")]), "unknown_label"],
+    ["a label with extra space", ok([step("New Client ")]), "unknown_label"],
+    ["a label in bold", ok([step("**New Client**")]), "unknown_label"],
+    ["the screen's title as a label", ok([step("Clients")]), "unknown_label"],
+    ["another offered screen's label", ok([step("Create")]), "unknown_label"],
+    ["a null label", ok([step(null)]), "unknown_label"],
+    ["a label that is an object", ok([step({ text: "New Client" })]), "unknown_label"],
+    ["one good step and one bad", ok([step("New Client"), step("Export to Xero")]), "unknown_label"],
+  ])("refuses %s (%s)", (_what, reply, reason) => {
+    expect(reasonOf(reply)).toBe(reason);
+  });
+
+  it("the server writes every sentence: one fixed verb per action, the label in bold, no intro, no note", () => {
+    const all = HELP_ANSWER_ACTIONS.map((action) => ({ label: "New Client", action }));
+    expect(renderStructuredHelpAnswer({ screen_id: "clients", steps: all })).toEqual({
+      off_topic: false, intro: null, note: null,
+      steps: ["Open", "Click", "Select", "Fill in", "Tick", "Untick", "Review"].map((verb) => ({
+        text: `${verb} **New Client**.`, screen_id: "clients", label: "New Client",
+      })),
+    });
+  });
+
+  it("helpAnswerReplyBody: the body help_answer sends, and why it refused", () => {
+    const reply = ok([step("New Client"), step("Name", "type")], "clients-new");
+    expect(helpAnswerReplyBody(reply, LIB).body.verdict).toBe("unverified"); // "New Client" isn't on clients-new
+    const good = ok([step("Name", "type"), step("Create")], "clients-new");
+    expect(helpAnswerReplyBody(JSON.stringify(good), LIB)).toEqual({
+      body: {
+        answer: {
+          off_topic: false, intro: null, note: null,
+          steps: [
+            { text: "Fill in **Name**.", screen_id: "clients-new", label: "Name" },
+            { text: "Click **Create**.", screen_id: "clients-new", label: "Create" },
+          ],
+        },
+        verdict: "answer",
+        structured_answer: good,
+      },
+      refusal: null,
+    });
+    // What leaves is exactly what the browser's own gate keeps.
+    const sent = helpAnswerReplyBody(good, LIB).body.answer;
+    expect(validateHelpAnswer(sent, LIB)).toEqual({ kind: "answer", intro: null, note: null, dropped: 0, steps: sent!.steps.map((s) => ({ text: s.text, screenId: s.screen_id, label: s.label })) });
+    expect(helpAnswerReplyBody({ off_topic: true }, LIB)).toEqual({
+      body: { answer: { off_topic: true, intro: null, steps: [], note: null }, verdict: "off_topic", structured_answer: null }, refusal: null,
+    });
+    expect(helpAnswerReplyBody({ ...good, note: "Ring 1300 PC HELP." }, LIB)).toEqual({
+      body: { answer: null, verdict: "unverified", structured_answer: null }, refusal: "unexpected_keys",
+    });
+  });
+
+  it("refuses the whole answer when a rendered step wouldn't pass the browser's gate (a label that breaks the bold)", () => {
+    // "Click **Draft**copy**." bolds "Draft", which isn't a label of the screen.
+    const lib = [{ id: "odd", title: "Odd", labels: ["Draft**copy", "Save"] }];
+    expect(helpAnswerReplyBody(ok([step("Save")], "odd"), lib).body.verdict).toBe("answer");
+    expect(helpAnswerReplyBody(ok([step("Save"), step("Draft**copy")], "odd"), lib)).toEqual({
+      body: { answer: null, verdict: "unverified", structured_answer: null }, refusal: "render_check",
+    });
+  });
+
+  it("the prompt asks for that structure and nothing else", () => {
+    const replyLine = HELP_ANSWER_SYSTEM_PROMPT.split("\n").find((l) => l.startsWith("Reply with JSON only:"));
+    expect(replyLine).toBe(
+      'Reply with JSON only: {"screen_id": string, "steps": [{"label": string, "action": "open" | "click" | "select" | "type" | "check" | "uncheck" | "review"}]}',
+    );
+    expect(HELP_ANSWER_SYSTEM_PROMPT).toContain('reply exactly {"off_topic": true}');
+    expect(HELP_ANSWER_SYSTEM_PROMPT).toContain('reply exactly {"screen_id": null, "steps": []}');
+    expect(HELP_ANSWER_SYSTEM_PROMPT).toMatch(/no intro, note, explanation, link, phone number/);
+    expect(HELP_ANSWER_SYSTEM_PROMPT).toContain(`At most ${HELP_ANSWER_MAX_STEPS} steps`);
   });
 });
 

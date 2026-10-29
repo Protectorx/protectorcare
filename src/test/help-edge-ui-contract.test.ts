@@ -4,6 +4,7 @@
 // "Something went wrong" or a Settings error card.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HELP_ERROR_CODES, handleHelpMode, type HelpStatus as EdgeHelpStatus } from "../../supabase/functions/ai-assistant/help";
+import { validateHelpAnswer } from "../../supabase/functions/_shared/help-answer-ai";
 import { HELP_AI_ERROR_CODES } from "@/lib/help/ai-errors";
 import { HELP_STATUS_ROLES, isHelpStatus, type HelpStatus as UiHelpStatus } from "@/lib/help/ai-model";
 
@@ -36,6 +37,7 @@ function admin(roles: string[], w: { aiModule?: boolean; billingAllowed?: boolea
   };
   const rpc = async (fn: string) => {
     if (fn === "check_billing_limit") return { data: { allowed: w.billingAllowed ?? true }, error: null };
+    if (fn === "check_rate_limit_window") return { data: true, error: null };
     if (fn === "get_ai_connection_secret") {
       return { data: w.connected ? { connected: true, provider: "anthropic", api_key: "k", model: null } : { connected: false }, error: null };
     }
@@ -67,6 +69,46 @@ describe("edge and browser agree on the help contract (C-5)", () => {
           );
         }
       }
+    }
+  });
+});
+
+// help_answer's 200 body (round 3): { answer, verdict, structured_answer }. `answer` keeps the shape the
+// browser renders and re-validates (HelpAssistant → validateHelpAnswer); structured_answer is new and the
+// browser may ignore it. Steps are the server's own sentences, so the browser's gate keeps all of them.
+describe("help_answer's body is one the browser renders as sent (C-5, RA-5 round 3)", () => {
+  const library = {
+    capturedAt: "2026-10-29T00:00:00Z", commit: "abc1234",
+    screens: [{ id: "clients", title: "Clients", route: "/client-management", labels: ["New Client", "Search clients"] }],
+  };
+  // What HelpAssistant sends as `screens` (and validates the reply against).
+  const context = [{ id: "clients", title: "Clients", route: "/client-management", labels: ["New Client", "Search clients"] }];
+  const answerWith = (content: unknown) => handleHelpMode("help_answer", { mode: "help_answer", question: "how do I add a client", screens: context }, {
+    admin: admin(["manager"]), userId: "u", tenantId: "t", screenLibrary: library,
+    chat: vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }), { status: 200 })),
+  });
+
+  it("a structured answer: every step survives the browser's own gate, with no intro or note", async () => {
+    const structured = { screen_id: "clients", steps: [{ label: "Search clients", action: "type" }, { label: "New Client", action: "click" }] };
+    const out = await answerWith(structured);
+    expect(out.status).toBe(200);
+    expect(Object.keys(out.body).sort()).toEqual(["answer", "structured_answer", "verdict"]);
+    expect(out.body.structured_answer).toEqual(structured);
+    const shown = validateHelpAnswer(out.body.answer as Parameters<typeof validateHelpAnswer>[0], context);
+    expect(shown).toEqual({
+      kind: "answer", intro: null, note: null, dropped: 0,
+      steps: [
+        { text: "Fill in **Search clients**.", screenId: "clients", label: "Search clients" },
+        { text: "Click **New Client**.", screenId: "clients", label: "New Client" },
+      ],
+    });
+  });
+
+  it("off-topic and refused bodies have the same three keys", async () => {
+    for (const [content, verdict] of [[{ off_topic: true }, "off_topic"], [{ screen_id: "clients", steps: [], note: "x" }, "unverified"]] as const) {
+      const out = await answerWith(content);
+      expect(Object.keys(out.body).sort()).toEqual(["answer", "structured_answer", "verdict"]);
+      expect([out.body.verdict, out.body.structured_answer]).toEqual([verdict, null]);
     }
   });
 });

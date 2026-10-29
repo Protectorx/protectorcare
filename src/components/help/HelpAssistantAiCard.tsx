@@ -43,9 +43,9 @@ export function HelpAssistantAiCard({ canManageAi }: { canManageAi: boolean }) {
           {screensCaptured ? (
             <>
               The help assistant (the ? button) answers from built-in guides first. AI is only asked when no guide matches your
-              words: to pick the closest guides (it sees the guide list and your question), or to write steps from screenshots of
-              this app (it sees those screens' titles and button labels, your question, and your last two questions in the same
-              conversation).
+              words: to pick the closest guides (it sees the guide list and your question), or to pick the buttons and fields to use
+              from screenshots of this app, which the app then writes out as steps (it sees those screens' titles and button
+              labels, your question, and your last two questions in the same conversation).
             </>
           ) : (
             <>

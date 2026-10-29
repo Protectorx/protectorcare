@@ -97,6 +97,18 @@ describe("Settings → AI connection", () => {
     expect(screen.getAllByText("gpt-4.1-mini").length).toBeGreaterThan(0);
   });
 
+  it("lists the help assistant's AI among what runs on the connection, without claiming written answers (U22)", async () => {
+    rpc.mockResolvedValue(connected);
+    invoke.mockResolvedValue({ data: status({ provider: "tenant", model: "gpt-4.1-mini" }), error: null });
+    wrap(<AiConnection />);
+    const heading = await screen.findByText("What runs on your connection");
+    const items = Array.from(heading.parentElement!.querySelectorAll("li")).map((li) => li.textContent);
+    expect(items).toContain("· The help assistant's AI");
+    expect(items.filter((t) => /help assistant/i.test(t ?? ""))).toEqual(["· The help assistant's AI"]);
+    // Nothing writes answers while the screen library is empty, so the page never names them.
+    expect(document.body.textContent ?? "").not.toMatch(/AI answers/);
+  });
+
   it("says so when the help assistant can't use the connection, or doesn't run on it", async () => {
     rpc.mockResolvedValue(connected);
     invoke.mockResolvedValue({ data: status({ configured: false, provider: "tenant", model: null, reason: "tenant_ai_unavailable", written_answers_available: false, guide_picker_available: false }), error: null });

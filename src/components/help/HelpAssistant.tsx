@@ -15,13 +15,16 @@ import { HELP_LIBRARY_VERSION, type HelpGuide } from "@/lib/help/guides";
 import { guidesFor, redactQuestion, searchGuides, searchScreens } from "@/lib/help/search";
 import { helpAssistantVisibleOn } from "@/lib/help/surface";
 import { helpAnswerPersonasFor, helpPersonasFor, type HelpEntityMembership } from "@/lib/help/personas";
-import { findLabel, screensFor, type HelpPersona, type HelpScreen } from "@/lib/help/screens";
+import { screensFor, type HelpPersona, type HelpScreen } from "@/lib/help/screens";
+import {
+  answerSummary, readHelpAnswerReply, readStoredWrittenAnswer, stepSentence, storedWrittenAnswer, type ShownWrittenAnswer,
+} from "@/lib/help/written-answer";
 import {
   addTurn, getConversation, myConversations, setVerdict, startConversation,
   type ConversationSummary, type HelpTurnKind, type HistoryError, type StoredConversation,
 } from "@/lib/help/history";
 import {
-  handOver, handoverAudience, handoverRefusal, handoverRoute, replyToPerson, type Handover, type HandoverRoute,
+  HANDOVER_NOBODY, handOver, handoverAudience, handoverRefusal, handoverRoute, replyToPerson, type Handover, type HandoverRoute,
 } from "@/lib/help/handover";
 import { helpDescription, helpIntro, helpNoAnswer, helpOffer, replyNotifies, type GuidePickerState } from "@/lib/help/capabilities";
 import {
@@ -30,13 +33,13 @@ import {
 import { HelpStatusError, fetchHelpStatus } from "@/lib/help/ai-model";
 import { recordAiFeedback } from "@/lib/ai-learning";
 import {
-  HELP_ANSWER_MAX_HISTORY, HELP_ANSWER_MAX_SCREENS, validateHelpAnswer,
-  type HelpHistoryTurn, type RawHelpAnswer, type ValidatedHelpAnswer,
+  HELP_ANSWER_MAX_HISTORY, HELP_ANSWER_MAX_SCREENS, type HelpHistoryTurn,
 } from "../../../supabase/functions/_shared/help-answer-ai";
 import { AnnotatedScreenshot } from "./AnnotatedScreenshot";
 import { cn } from "@/lib/utils";
 
-type WrittenAnswer = Extract<ValidatedHelpAnswer, { kind: "answer" }>;
+/** A written answer: the library's own screen and labels, sentences written here (written-answer.ts). */
+type WrittenAnswer = ShownWrittenAnswer;
 type TurnBody =
   | { kind: "question"; text: string }
   | { kind: "answer"; question: string; guides: HelpGuide[]; via: "search" | "ai"; verdict?: boolean | null }
@@ -99,7 +102,9 @@ export function HelpAssistant() {
   if (onEntity && entityError) {
     return <HelpAssistantUnavailable reason={`Couldn't check which organisations you belong to (${entityError}), so the help assistant can't tell which pages are yours.`} onRetry={() => setEntityAttempt((n) => n + 1)} />;
   }
-  const personas = helpPersonasFor({ pathname: location.pathname, roles, hasTenant: !!tenant, entityTypes: entities.map((e) => e.entity_type) });
+  // A rejected or exited firm gives its members nothing to ask as (the server answers persona_required and
+  // {to: null}), so it counts for neither the panel nor "Talk to a person" (N2).
+  const personas = helpPersonasFor({ pathname: location.pathname, roles, hasTenant: !!tenant, entityTypes: [], entities });
   // No persona yet (mid-onboarding, or a page this account has no screens for): offering nothing beats dead ends.
   if (personas.length === 0) return null;
   // Members of a firm that isn't active keep the panel and "Talk to a person", but get no AI answers (RA-1).
@@ -145,7 +150,7 @@ function notSavedBecause(code: string): string {
 
 /** One line on what an earlier answer said — the context a follow-up question is asked in. */
 function summarise(t: AnsweredTurn): string {
-  if (t.kind === "written") return (t.answer.intro ?? t.answer.steps.map((s) => s.text).join(" ")).replace(/\*\*/g, "").slice(0, 400);
+  if (t.kind === "written") return answerSummary(t.answer).slice(0, 400);
   return `Guides shown: ${t.guides.map((g) => g.title).join("; ")}`.slice(0, 400);
 }
 
@@ -172,14 +177,14 @@ function turnsFromStored(
         ? { kind: "answer", question, guides, via: "search", verdict: st.verdict }
         : { kind: "none", question, note: "Those guides aren't available to you any more. Ask again for an up-to-date answer." };
     } else if (st.kind === "written") {
-      const used = st.screen_ids.map((id) => screens.find((s) => s.id === id)).filter(Boolean) as HelpScreen[];
-      const a = st.answer as { intro?: string | null; steps?: Array<{ text: string; screenId: string; label: string | null }>; note?: string | null } | null;
-      const v = validateHelpAnswer(
-        a ? { off_topic: false, intro: a.intro ?? null, note: a.note ?? null, steps: (a.steps ?? []).map((s) => ({ text: s.text, screen_id: s.screenId, label: s.label })) } : null,
-        used.map((s) => ({ id: s.id, title: s.title, labels: s.labels.map((l) => l.text) })),
-      );
-      body = v.kind === "answer"
-        ? { kind: "written", question, answer: v, screens: used, verdict: st.verdict }
+      // Rebuilt from its structure against today's screens; the sentences saved with it are never shown.
+      const a = readStoredWrittenAnswer(st.answer, screens);
+      body = a === "old_format"
+        ? { kind: "none", question, note: written
+          ? "This answer was saved by an earlier version of the help assistant, so it isn't shown. Ask again for an up-to-date answer."
+          : "This answer was saved by an earlier version of the help assistant, so it isn't shown, and written answers aren't available here now." }
+        : a
+        ? { kind: "written", question, answer: a, screens: [a.screen], verdict: st.verdict }
         : { kind: "none", question, note: written
           ? "This answer used screens that have changed since. Ask again for an up-to-date answer."
           : "This answer used screens that have changed since, and written answers aren't available here now." };
@@ -300,7 +305,7 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
   });
   /** How an answer-side turn is stored. */
   const storedFor = (t: TurnBody): { kind: HelpTurnKind; text?: string | null; guideIds?: string[]; screenIds?: string[]; answer?: unknown } | null =>
-    t.kind === "written" ? { kind: "written", screenIds: t.answer.steps.map((s) => s.screenId), answer: { intro: t.answer.intro, steps: t.answer.steps, note: t.answer.note } }
+    t.kind === "written" ? { kind: "written", screenIds: [t.answer.screen.id], answer: storedWrittenAnswer(t.answer) }
     : t.kind === "answer" ? { kind: "guides", guideIds: t.guides.map((g) => g.id) }
     : t.kind === "off_topic" ? { kind: "off_topic" }
     : t.kind === "none" ? { kind: "none", text: t.note ?? null, screenIds: t.closest ? [t.closest.id] : [] }
@@ -329,7 +334,7 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
 
   const onVerdict = (t: AnsweredTurn, yes: boolean) => {
     save(async () => { const sid = serverTurn.current.get(t.id); if (sid) await setVerdict(sid, yes); }, false);
-    const ids = t.kind === "written" ? Array.from(new Set(t.answer.steps.map((s) => s.screenId))) : t.guides.map((g) => g.id);
+    const ids = t.kind === "written" ? [t.answer.screen.id] : t.guides.map((g) => g.id);
     if (!yes) logMiss("not_answered", t.question, ids);
     // The learning loop: verdicts on written answers become the server's "didn't help" signal. Only
     // organisation admins and managers may write it (record_ai_extraction_feedback refuses everyone else).
@@ -389,7 +394,7 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
     setAsking(true);
     try {
       let failure: AiFailureNote | null = null;
-      let data: { answer?: unknown } | null = null;
+      let data: unknown = null;
       try {
         // No hint goes with the question: the server builds the learning signal itself (SEC-3).
         const res = await supabase.functions.invoke("ai-assistant", {
@@ -410,11 +415,19 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
         if (!failure.retryable && failure.code !== "unknown") setAnswersDown({ text: failure.text, miss: failure.miss });
         return;
       }
-      // The server validated already; the browser checks again against its own library — this is the gate.
-      const verdict = validateHelpAnswer((data?.answer ?? null) as RawHelpAnswer | null, context);
-      if (verdict.kind === "answer") reply({ kind: "written", question, answer: verdict, screens: offered });
-      else if (verdict.kind === "off_topic") { reply({ kind: "off_topic", question }); logMiss("no_answer", question, []); }
-      else {
+      // Only the structure the server checked is read, and checked again against the browser's own library:
+      // the screen, the labels and the words of every step are the library's and written-answer.ts's — no
+      // text from the reply (the server's `answer` included) is ever shown.
+      const read = readHelpAnswerReply(data, offered);
+      if (read.kind === "answer") reply({ kind: "written", question, answer: read.answer, screens: offered });
+      else if (read.kind === "off_topic") { reply({ kind: "off_topic", question }); logMiss("no_answer", question, []); }
+      else if (read.kind === "outdated_server") {
+        // An ai-assistant older than this page: nothing it sent is shown. Not a missing guide, and not known to
+        // last (the two are deployed apart), so it is counted as an outage and written answers stay on.
+        reply({ kind: "none", question, closest: offered[0], aiFailed: true,
+          note: "The help assistant's server answered in an older form that this page doesn't show, so no answer is shown." });
+        logMiss("ai_unavailable", question, offered.map((s) => s.id));
+      } else {
         reply({ kind: "none", question, closest: offered[0], note: "I couldn't put together a reliable answer from this app's screens. This is the closest screen — or try asking another way." });
         logMiss("no_answer", question, offered.map((s) => s.id));
       }
@@ -716,7 +729,7 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
                   if (t.kind === "written") {
                     return (
                       <div key={t.id} className="space-y-2">
-                        <WrittenAnswerCard answer={t.answer} screens={t.screens} onNavigate={() => setOpen(false)} />
+                        <WrittenAnswerCard answer={t.answer} onNavigate={() => setOpen(false)} />
                         <DidItAnswer initial={t.verdict ?? null} onAnswer={(yes) => onVerdict(t, yes)} onPerson={canHandOver && !handover ? startHandover : undefined} />
                       </div>
                     );
@@ -851,41 +864,31 @@ function Bubble({ side, children }: { side: "left" | "right"; children: React.Re
   );
 }
 
-/** **UI words** in a validated answer render bold; everything else is plain text (never HTML). */
-function withBold(text: string) {
-  return text.split(/(\*\*[^*]+\*\*)/g).filter(Boolean).map((part, i) =>
-    part.startsWith("**") && part.endsWith("**") ? <strong key={i}>{part.slice(2, -2)}</strong> : <span key={i}>{part}</span>);
-}
-
-function WrittenAnswerCard({ answer, screens, onNavigate }: { answer: WrittenAnswer; screens: HelpScreen[]; onNavigate: () => void }) {
-  const byId = new Map(screens.map((s) => [s.id, s]));
-  const used = Array.from(new Set(answer.steps.map((s) => s.screenId))).map((id) => byId.get(id)).filter(Boolean) as HelpScreen[];
-  let previous: string | null = null;
+/**
+ * A written answer. Every word is the screen library's (the screen title, each control's label) or
+ * written-answer.ts's (the verbs): the AI only chose the screen, the controls and what to do with each, so
+ * no text it wrote is ever shown (RA-5). Plain text throughout — the label renders bold as a React node,
+ * never by parsing markup.
+ */
+function WrittenAnswerCard({ answer, onNavigate }: { answer: WrittenAnswer; onNavigate: () => void }) {
+  const { screen } = answer;
   return (
     <section aria-label="Answer" className="space-y-2 rounded-lg border border-border bg-card px-3 py-2">
-      <p className="inline-flex items-center gap-1 text-xs text-muted-foreground"><Sparkles className="h-3.5 w-3.5" /> Written by AI from this app's screens</p>
-      {answer.intro && <p className="text-sm">{withBold(answer.intro)}</p>}
+      <p className="inline-flex items-center gap-1 text-xs text-muted-foreground"><Sparkles className="h-3.5 w-3.5" /> Steps chosen by AI from this app's screens</p>
       <ol className="list-decimal space-y-3 pl-5 text-sm">
         {answer.steps.map((step, i) => {
-          const screen = byId.get(step.screenId)!;
-          const label = step.label ? findLabel(screen, step.label) : undefined;
-          // A screenshot when the step points at a control, or when the answer moves to another screen.
-          const showShot = !!label || screen.id !== previous;
-          previous = screen.id;
+          const s = stepSentence(answer, i);
           return (
             <li key={i} className="space-y-1.5">
-              <span>{withBold(step.text)}</span>
-              {showShot && <AnnotatedScreenshot screen={screen} label={label} />}
+              <span>{s.lead}<strong>{s.label}</strong>{s.end}</span>
+              <AnnotatedScreenshot screen={screen} label={step.label} />
             </li>
           );
         })}
       </ol>
-      {answer.note && <p className="text-xs text-muted-foreground">{withBold(answer.note)}</p>}
       <p className="text-xs text-muted-foreground">
         Based on:{" "}
-        {used.map((s, i) => (
-          <span key={s.id}>{i > 0 ? ", " : ""}<Link to={s.route} onClick={onNavigate} className="font-medium text-primary underline-offset-2 hover:underline">{s.title}</Link></span>
-        ))}
+        <Link to={screen.route} onClick={onNavigate} className="font-medium text-primary underline-offset-2 hover:underline">{screen.title}</Link>
       </p>
     </section>
   );
@@ -950,7 +953,9 @@ function HandoverComposer({ onSend, onCancel, needsQuestion = false }: {
     <section aria-label="Talk to a person" className="space-y-2 rounded-lg border border-border bg-card px-3 py-2">
       <p className="inline-flex items-center gap-1.5 text-sm font-medium"><Headset className="h-4 w-4" /> Talk to a person</p>
       {!route && !error && <p className="inline-flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Checking who can answer…</p>}
-      {route?.to === null && <p className="text-xs text-muted-foreground">Nobody can take questions right now. Try again later.</p>}
+      {/* The server has nobody this login can ask (see HANDOVER_NOBODY): a refusal that lasts, so no
+          "try again later" (N2). */}
+      {route?.to === null && <p className="text-xs text-muted-foreground">{HANDOVER_NOBODY}</p>}
       {route?.to && (
         <>
           <p className="text-xs text-muted-foreground">

@@ -542,9 +542,10 @@ as $$
 $$;
 revoke all on function public._help_transcript(uuid) from public, anon, authenticated;
 
--- What help_handover sends: a legend (and, when given, a note on who is asking), the person's message (every
--- kind of line break in it — CR LF, CR, vertical tab, form feed, NEL, U+2028, U+2029 — becomes one quoted
--- "> " line), then the transcript. No line is longer than 1,500 characters (a long written answer is cut at
+-- What help_handover sends: a legend (and, when given, a note on who is asking: the applicant line of
+-- _help_applicant_note, whose firm name the applicant typed, so the legend then says the firm name is in their
+-- own words too), the person's message (every kind of line break in it — CR LF, CR, vertical tab, form feed,
+-- NEL, U+2028, U+2029 — becomes one quoted "> " line), then the transcript. No line is longer than 1,500 characters (a long written answer is cut at
 -- its end, "…"), so one answer can't push the questions out. When it would not fit in _limit characters the
 -- oldest lines are left out and that is said, and what is kept starts at a question; a newest line too long
 -- on its own is cut at its end too.
@@ -570,8 +571,10 @@ declare
   v_first int;
 begin
   v_n := coalesce(cardinality(v_lines), 0);
-  v_head := 'Sent from the help assistant. "Asked" and "Message" are in their own words; answers are as their app recorded them, not checked.'
-         || coalesce(E'\n' || nullif(btrim(_note), ''), '')
+  v_head := case when nullif(btrim(_note), '') is null
+                 then 'Sent from the help assistant. "Asked" and "Message" are in their own words; answers are as their app recorded them, not checked.'
+                 else 'Sent from the help assistant. "Asked", "Message" and the firm name are in their own words; answers are as their app recorded them, not checked.'
+                      || E'\n' || btrim(_note) end
          || E'\n\n'
          || coalesce('Message: ' || left(replace(v_msg, E'\n', E'\n> '), 2500) || E'\n\n', '')
          || 'The conversation:' || E'\n';
@@ -605,8 +608,12 @@ $$;
 revoke all on function public._help_handover_body(uuid, text, int, text) from public, anon, authenticated;
 
 -- The line a request from an applicant (_help_applicant_personas) carries under the legend: the persona,
--- labelled as an applicant, and the firm of that kind they belong to (its name on one line — they typed it
--- when registering) with its status.
+-- labelled as an applicant, the status of the firm of that kind they belong to (the oldest one, through an
+-- active membership), and then — last, so nothing in it can pass for the status — the firm's name as they
+-- typed it when registering: the trading name, or the legal name when the trading name is blank; every run
+-- of whitespace and line breaks folded to one space, trimmed, cut to 120 characters, and only then escaped —
+-- each \ doubled, each " preceded by \ — so the quoted name can't be closed early and the cut can't split an
+-- escape. The legend says the name is their own words.
 create or replace function public._help_applicant_note(_uid uuid, _persona text)
 returns text
 language sql
@@ -614,10 +621,12 @@ stable
 security definer
 set search_path to 'public', 'pg_catalog'
 as $$
-  select 'Persona: ' || replace(_persona, '_', ' ') || ' (applicant) — their firm "'
-         || left(btrim(regexp_replace(coalesce(nullif(btrim(b.trading_name), ''), b.legal_name, ''), '[\s\u0085\u2028\u2029]+', ' ', 'g')), 120)
-         || '" is not active (status: ' || b.status || ').'
+  select 'Persona: ' || replace(_persona, '_', ' ') || ' (applicant) — their firm is not active (status: ' || b.status
+         || '); firm name: "' || replace(replace(left(n.name, 120), '\', '\\'), '"', '\"') || '"'
     from public.business_entity_members m join public.business_entities b on b.id = m.entity_id
+         cross join lateral (
+           select coalesce(nullif(btrim(regexp_replace(b.trading_name, '[\s\u0085\u2028\u2029]+', ' ', 'g')), ''),
+                           btrim(regexp_replace(b.legal_name, '[\s\u0085\u2028\u2029]+', ' ', 'g')), '') as name) n
    where m.user_id = _uid and m.active
      and b.entity_type = case _persona when 'plan_manager' then 'plan_management' when 'support_coordinator' then 'support_coordination' end
      and b.status not in ('active', 'rejected', 'exited')

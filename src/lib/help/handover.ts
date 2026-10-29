@@ -50,6 +50,14 @@ const REASONS: Record<string, string> = {
   persona_required: "This login isn't set up to ask for help here yet — it has no organisation, worker record or provider account. Ask whoever invited you to finish setting it up.",
 };
 
+/**
+ * What "Talk to a person" says when help_handover_route answers {to: null}: the server has nobody this login
+ * can ask — the login has no organisation, worker record, provider account or firm it may ask for (a
+ * rejected or exited firm among them), or ProtectorCare has no support team set up at all. Retrying fixes
+ * neither, so it never says "try again later" (N2).
+ */
+export const HANDOVER_NOBODY = "This login can't ask for help here.";
+
 /** The words for a refusal code the hand-over RPCs raise, or null for one this file doesn't know. */
 export function handoverRefusal(code: string): string | null {
   return Object.prototype.hasOwnProperty.call(REASONS, code) ? REASONS[code] : null;
