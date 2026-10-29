@@ -21,26 +21,40 @@
 --      membership, no worker record), on every path including the service role. A marked login can never be given
 --      another role or a business-entity membership, and 'auditor' can't be given to a login that holds another role.
 --      The mark records the first tenant and the issuer (filled in from the assignment when the role came first, as
---      in create-auditor). current_user_is_auditor() is
+--      in create-auditor); a mark the auditor issues itself (auditor_begin_session / claim_auditor_access add its
+--      own 'auditor' row) records no issuer, never the auditor. current_user_is_auditor() is
 --      true for a marked login even after its role row is deleted, so the existing read-only enforcement (restrictive
 --      RLS and trg_auditor_read_only on every table) stays with the account. auditor_begin_session clears the stamp
 --      of a marked login with no live assignment even when the assignment rows are gone, and never stamps a login
 --      that holds another role. Signed-in users lose direct writes to auditor_assignments (the UI uses create-auditor
 --      and the prtcas_* RPCs).
+--      One exemption, kept on purpose: a direct database session of the table's owner (postgres, or a superuser:
+--      migrations, psql, test fixtures, data repairs) may still write an auditor login's business-entity membership
+--      (pm_onboarding_upload_regression's S6 fixture does). Only such a session can use it: _write_path() must be
+--      'migration' (not the service role, a signed-in user, Supabase Auth or pg_cron) AND the session's role (its SET
+--      ROLE, else its login) must be a member of the table owner. Any other direct session, e.g. a role that inherits
+--      authenticated or service_role, is refused like the application's paths.
 --   2. Staff roles change only through grant_user_role / revoke_user_role (O1), which keep the authority today's
 --      user_roles policies give and refuse manager / company_admin / platform_admin to a login with no organisation
 --      (5a) and 'auditor' always (create-auditor issues it). Signed-in users lose direct writes to user_roles. Every
---      user_roles change on every path is recorded in the append-only user_role_history (who, how, why) and in
---      audit_logs (in the login's organisation, else the actor's; a staff role with neither goes to PRTCAS's log, a
---      portal or auditor role with neither stays in the history only; atomic-onboard's founding admin in a still
---      unaudited organisation stays in the history only, so its failure rollback can still delete the organisation).
+--      user_roles change on every path is recorded in the append-only user_role_history (who, how, why), always, and
+--      in audit_logs only in an organisation it can be placed in, in this order: the login's organisation; for a
+--      revoke from a login that has none now (deleted, or a former member), the one it last had (its profile's, when
+--      this transaction deleted the profile or cleared its tenant, else the last one its history recorded); the
+--      actor's organisation. When none resolves, the history row is the only record: there is no fallback to PRTCAS's
+--      log for any login. atomic-onboard's founding admin in a still unaudited organisation stays in the history
+--      only, so its failure rollback can still delete the organisation.
 --      Only triggers write the history and the marks: no grant on either table, or on the recording functions, for
 --      the service role.
 --   3. PRTCAS operators are notified when manager / company_admin is granted in PRTCAS, when platform_admin is granted
 --      to anyone, and when an auditor assignment is created for PRTCAS (5b).
---   4. The functions that can set profiles.tenant_id (any statement that writes profiles and names tenant_id, and any
---      BEFORE INSERT/UPDATE trigger on profiles) are pinned to a reviewed list (5d): a new way into an organisation
---      fails CI until it is reviewed.
+--   4. Every way the database can set profiles.tenant_id without a reviewed function is caught (5d): functions and
+--      procedures whose statements write profiles and name tenant_id (statements split as the server's lexer does,
+--      outside literals and comments), BEFORE INSERT/UPDATE triggers on profiles, updatable views over profiles,
+--      rules that write profiles, a DEFAULT on profiles.tenant_id, tables that inherit from profiles and pg_cron jobs
+--      whose SQL writes it. The functions are pinned to a reviewed list and nothing else may appear: a new way into
+--      an organisation fails CI until it is reviewed. Not detectable by any text scan: dynamic SQL that assembles the
+--      table name from fragments (a variable, a concatenation).
 --   5. Tenant checks that compared get_user_tenant_id(...) with = or <> let a caller with no tenant through (NULL
 --      makes the refusing IF skip, or a boolean helper return NULL that a caller negates). Every such guard outside the
 --      functions task #4 replaces now uses IS DISTINCT FROM / IS NOT DISTINCT FROM, or coalesce(... = ..., false) where
@@ -134,7 +148,7 @@ create table if not exists public.auditor_accounts (
   marked_by       uuid
 );
 comment on table public.auditor_accounts is
-  'Every login that ever held the auditor role, had an auditor assignment or started an auditor session. A marked login is a dedicated, permanently read-only auditor account: current_user_is_auditor() is true for it, it can never hold another role or a business-entity membership, and it is never stamped into an organisation while it has no live assignment. Append-only: a row is never removed and never changed, except that a NULL first_tenant_id / marked_by is filled in once a later assignment knows it (create-auditor adds the role, which marks the login, before the assignment). Written only by SECURITY DEFINER triggers (no user, service-role or definer path removes a mark). No foreign key, so the mark outlives the login.';
+  'Every login that ever held the auditor role, had an auditor assignment or started an auditor session. A marked login is a dedicated, permanently read-only auditor account: current_user_is_auditor() is true for it, it can never hold another role or a business-entity membership, and it is never stamped into an organisation while it has no live assignment. Append-only: a row is never removed and never changed, except that a NULL first_tenant_id / marked_by is filled in once a later assignment knows it (create-auditor adds the role, which marks the login, before the assignment). marked_by is the issuer, never the auditor itself (a mark the auditor issues itself records none). Written only by SECURITY DEFINER triggers (no user, service-role or definer path removes a mark). No foreign key, so the mark outlives the login.';
 alter table public.auditor_accounts enable row level security;
 revoke all on public.auditor_accounts from public, anon, authenticated, service_role;
 grant select on public.auditor_accounts to authenticated, service_role;
@@ -193,7 +207,7 @@ create trigger trg_auditor_accounts_no_truncate before truncate on public.audito
 -- Backfill: every assignment (its first tenant and issuer), every logged auditor session (its tenant), and the auditor
 -- role. Re-running fills only what is still missing.
 insert into public.auditor_accounts as a (user_id, source, first_tenant_id, marked_by)
-select distinct on (aa.auditor_user_id) aa.auditor_user_id, 'backfill', aa.tenant_id, aa.assigned_by
+select distinct on (aa.auditor_user_id) aa.auditor_user_id, 'backfill', aa.tenant_id, nullif(aa.assigned_by, aa.auditor_user_id)
   from public.auditor_assignments aa
  order by aa.auditor_user_id, aa.assigned_at, aa.created_at
 on conflict (user_id) do update
@@ -226,7 +240,9 @@ revoke all on function public._is_auditor_account(uuid) from public, anon, authe
 grant execute on function public._is_auditor_account(uuid) to service_role;
 
 -- Marks a login (first mark wins), or fills in the first tenant / issuer an earlier mark did not know: create-auditor
--- adds the role (marked with neither, as the service role) before the assignment (which knows both).
+-- adds the role (marked with neither, as the service role) before the assignment (which knows both). A mark issued by
+-- the login itself (auditor_begin_session and claim_auditor_access add the auditor's own 'auditor' row) records no
+-- issuer: marked_by is never the auditor.
 create or replace function public._mark_auditor_account(_uid uuid, _source text, _tenant uuid, _by uuid)
 returns void
 language sql
@@ -235,7 +251,7 @@ security definer
 set search_path to 'public', 'pg_catalog'
 as $function$
   insert into public.auditor_accounts as a (user_id, source, first_tenant_id, marked_by)
-  values (_uid, _source, _tenant, _by)
+  values (_uid, _source, _tenant, nullif(_by, _uid))
   on conflict (user_id) do update
     set first_tenant_id = coalesce(a.first_tenant_id, excluded.first_tenant_id),
         marked_by = coalesce(a.marked_by, excluded.marked_by)
@@ -316,10 +332,11 @@ create trigger trg_user_roles_auditor_dedicated before insert or update of role,
 
 -- O3c for business-entity membership: an auditor login can't be made a member of a business entity on any path the
 -- application uses: the service role (invite-entity-member and register-business-entity link the login before granting
--- its role; refused here, nothing is left behind), signed-in users through definer functions, and cron. A direct
--- database session (a migration, psql: _write_path() = 'migration') still may, as test fixtures and data repairs do.
--- Winding down an existing membership (deactivating it, or an edit that changes neither who, whether nor what) is
--- always allowed.
+-- its role; refused here, nothing is left behind), signed-in users (PostgREST or definer functions), and cron. A direct
+-- database session of the table's owner (a migration, psql as postgres, a superuser: _write_path() = 'migration' and
+-- the session's role, its SET ROLE else its login, is a member of the owner) still may, as test fixtures and data
+-- repairs do; any other direct session may not. Winding down an existing membership (deactivating it, or an edit that
+-- changes neither who, whether nor what) is always allowed.
 create or replace function public.tg_business_entity_members_auditor_dedicated()
 returns trigger
 language plpgsql
@@ -331,7 +348,11 @@ begin
      and (not new.active or (old.active and new.role is not distinct from old.role)) then
     return new;
   end if;
-  if public._write_path() = 'migration' then return new; end if;
+  if public._write_path() = 'migration'
+     and pg_has_role(coalesce(nullif(current_setting('role', true), 'none'), session_user::text)::name,
+                     (select c.relowner from pg_class c where c.oid = tg_relid), 'MEMBER') then
+    return new;
+  end if;
   if public._is_auditor_account(new.user_id) then
     raise exception 'auditor_login_cannot_hold_role' using errcode = '42501',
       detail = 'An auditor login cannot be a member of a business entity: an auditor login stays a read-only auditor account. Invite a different login.';
@@ -462,7 +483,7 @@ create table if not exists public.user_role_history (
   role_row_id uuid
 );
 comment on table public.user_role_history is
-  'Every user_roles change, on every path (append-only). op grant/revoke (an UPDATE is a revoke plus a grant); tenant_id = the login''s organisation at the time (for a deleted login, the one its profile had when it was deleted, else the last one recorded here); actor = auth.uid() (null for the service role, cron and migrations); via = public._write_path(); source = the function whose statement made the change (public._calling_function), when one did; reason = what grant_user_role / revoke_user_role were given. Written only by the trg_user_roles_history trigger.';
+  'Every user_roles change, on every path (append-only). op grant/revoke (an UPDATE is a revoke plus a grant); tenant_id = the login''s organisation at the time (for a revoke from a login that has none then, a deleted login or a former member, the one it last had: its profile''s when the same transaction deleted the profile or cleared its tenant, else the last one recorded here); actor = auth.uid() (null for the service role, cron and migrations); via = public._write_path(); source = the function whose statement made the change (public._calling_function), when one did; reason = what grant_user_role / revoke_user_role were given. Written only by the trg_user_roles_history trigger.';
 create index if not exists user_role_history_user_idx on public.user_role_history (user_id, at desc);
 create index if not exists user_role_history_tenant_idx on public.user_role_history (tenant_id, at desc);
 alter table public.user_role_history enable row level security;
@@ -487,8 +508,10 @@ drop trigger if exists trg_user_role_history_no_truncate on public.user_role_his
 create trigger trg_user_role_history_no_truncate before truncate on public.user_role_history
   for each statement execute function public.tg_append_only();
 
--- A deleted login's profile is gone before its user_roles rows cascade (the profiles foreign key on auth.users fires
--- first), so its organisation is remembered for the rest of the transaction when the profile is deleted.
+-- The organisation a login last had, remembered for the rest of the transaction: a deleted login's profile is gone
+-- before its user_roles rows cascade (the profiles foreign key on auth.users fires first), and a former member's
+-- profile has no tenant any more, when its roles are revoked. Kept when the profile is deleted (BEFORE DELETE) and
+-- when its tenant changes (AFTER UPDATE OF tenant_id). Never writes profiles.
 create or replace function public.tg_profiles_remember_tenant()
 returns trigger
 language plpgsql
@@ -504,12 +527,17 @@ revoke all on function public.tg_profiles_remember_tenant() from public, anon, a
 drop trigger if exists trg_profiles_remember_tenant on public.profiles;
 create trigger trg_profiles_remember_tenant before delete on public.profiles
   for each row execute function public.tg_profiles_remember_tenant();
+drop trigger if exists trg_profiles_remember_left_tenant on public.profiles;
+create trigger trg_profiles_remember_left_tenant after update of tenant_id on public.profiles
+  for each row execute function public.tg_profiles_remember_tenant();
 
--- Records one change: the history row, the audit_logs row and (5b) the PRTCAS operators' notification.
---   tenant: the login's organisation; for a deleted login, the one its profile had (tg_profiles_remember_tenant), else
---     the last one its history recorded.
---   audit_logs: in that organisation, else the actor's; a staff role (manager / company_admin / platform_admin) with
---     neither is logged with PRTCAS (oversight, as 5b); a portal or auditor role with neither has only its history row.
+-- Records one change: the history row (always), the audit_logs row and (5b) the PRTCAS operators' notification.
+--   tenant: the login's organisation; for a revoke from a login with none (deleted, or a former member), the one it
+--     last had: its profile's when this transaction deleted the profile or cleared its tenant
+--     (tg_profiles_remember_tenant), else the last one its history recorded. A grant to a login with no organisation
+--     has none (it is not its former organisation's business).
+--   audit_logs: in that organisation, else the actor's, whichever exists; with neither, the history row only. Never
+--     PRTCAS's log for want of another one.
 --     A service-role change to company_admin in an organisation that an earlier transaction created and that has no
 --     audit entry yet (atomic-onboard's founding admin, and the role delete of its failure rollback) has only its
 --     history row too: audit_logs is append-only and cascades from tenants, so one row there would stop the rollback
@@ -532,7 +560,7 @@ declare
   v_by text;
 begin
   select p.tenant_id into v_tenant from public.profiles p where p.id = _user_id;
-  if not found then
+  if v_tenant is null and _op = 'revoke' then
     v_tenant := nullif(current_setting('protectorcare.gone_profile_tenant_' || replace(_user_id::text, '-', ''), true), '')::uuid;
     if v_tenant is null then
       select h.tenant_id into v_tenant from public.user_role_history h
@@ -545,9 +573,7 @@ begin
 
   v_log_tenant := coalesce(
     (select t.id from public.tenants t where t.id = v_tenant),
-    (select t.id from public.tenants t where t.id = public.get_user_tenant_id(v_actor)),
-    case when _role in ('manager'::public.app_role, 'company_admin'::public.app_role, 'platform_admin'::public.app_role)
-         then v_plat end);
+    (select t.id from public.tenants t where t.id = public.get_user_tenant_id(v_actor)));
   if _via = 'service_role' and _role = 'company_admin'::public.app_role
      and exists (select 1 from public.tenants t where t.id = v_log_tenant and t.created_at < now())
      and not exists (select 1 from public.audit_logs l where l.tenant_id = v_log_tenant) then
@@ -753,7 +779,7 @@ comment on function public.revoke_user_role(uuid, public.app_role, text) is
 revoke insert, update, delete on public.user_roles from authenticated, anon;
 
 -- ---------------------------------------------------------------------------------------------------------------
--- 9. 5d: the functions that can set profiles.tenant_id, pinned to a reviewed list (CI: two_person_identity_regression).
+-- 9. 5d: what can set profiles.tenant_id, pinned to a reviewed list of functions (CI: two_person_identity_regression).
 --    Reviewed, and why each can't put a login into an organisation it should not be in:
 --      auditor_begin_session(), claim_auditor_access()   stamp a dedicated auditor login (O3) into the tenant of its live
 --                                                       assignment; claim_auditor_access is service-role only, no caller
@@ -765,13 +791,169 @@ revoke insert, update, delete on public.user_roles from authenticated, anon;
 --      complete_due_subcontractor_transitions()         service role / cron: a subcontractor's own workspace tenant,
 --                                                       only for a login with no tenant (or leaving PRTCAS)
 -- ---------------------------------------------------------------------------------------------------------------
--- Detection, per statement of every function and procedure body (prosrc, or the parsed body of a BEGIN ATOMIC one), in
--- every schema but the system ones, temp schemas and extensions. Comments and double quotes are stripped, `schema .
--- table` is closed up and case is folded first. A statement is a writer when, from its UPDATE / INSERT INTO /
--- MERGE INTO on a table named profiles onward, it names tenant_id (any SET form, sub-selects, ON CONFLICT ... DO
--- UPDATE, a CTE), or it is a MERGE, or an INSERT without a column list; and any statement that EXECUTEs dynamic SQL
--- naming profiles. Every BEFORE INSERT / UPDATE row trigger on public.profiles is a writer too (it can assign
--- NEW.tenant_id). Not detectable by any text scan: dynamic SQL that assembles the table name from fragments.
+-- Detection. Function and procedure bodies (prosrc, or the parsed body of a BEGIN ATOMIC one) in every schema but the
+-- system ones, temp schemas and extensions, and pg_cron job commands, are split into statements the way the server's
+-- lexer does (public._sql_statements) and scanned by public._sql_writes_profiles. Also writers: every BEFORE INSERT /
+-- UPDATE row trigger on public.profiles (it can assign NEW.tenant_id), every view over profiles (directly or through
+-- other views) that can take an INSERT or UPDATE (auto-updatable, or with INSTEAD OF triggers or rules), every rule
+-- (on any table or view) that inserts, updates or merges into profiles, a DEFAULT on profiles.tenant_id, and every
+-- table that inherits from profiles (its rows read as profiles rows). Not detectable by any text scan: dynamic SQL
+-- that assembles the table name from fragments (a variable, a concatenation).
+
+-- Splits SQL / PL/pgSQL source into statements the way the server's lexer sees them: ';' ends a statement only in
+-- code, never inside a 'string', E'string', $tag$dollar quote$tag$, "quoted identifier", -- line comment or
+-- /* block comment */ (nested, as the server allows). Per statement: code = the statement with comments removed,
+-- every literal replaced by '' and quoted identifiers unquoted, lower-cased, whitespace collapsed and `schema . name`
+-- closed up; raw = the same but with each literal's text kept in place; lits = the text of each literal; uident = the
+-- statement has a U&"..." identifier (its name is not decoded).
+create or replace function public._sql_statements(_src text)
+returns table (code text, raw text, lits text[], uident boolean)
+language plpgsql
+immutable
+set search_path to 'public', 'pg_catalog'
+as $function$
+declare
+  toks text[];
+  t text;
+  i int := 1;
+  n int;
+  v_code text := '';
+  v_raw text := '';
+  v_lits text[] := '{}';
+  v_u boolean := false;
+  v_lit text;
+  v_tag text;
+  v_depth int;
+  v_e boolean;
+  v_prev text := '';
+begin
+  select coalesce(array_agg(m[1] order by k), '{}') into toks
+    from regexp_matches(coalesce(_src, ''),
+           '(--|/\*|\*/|''|"|\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$|[\n\r]|;|\\|[^-/*''"$;\n\r\\]+|.)', 'g') with ordinality as x(m, k);
+  n := coalesce(array_length(toks, 1), 0);
+  while i <= n loop
+    t := toks[i];
+    if t = '--' then                                            -- line comment: up to the end of the line
+      i := i + 1;
+      while i <= n and toks[i] !~ '^[\n\r]$' loop i := i + 1; end loop;
+      v_code := v_code || ' '; v_raw := v_raw || ' ';
+      v_prev := ' ';
+      continue;
+    elsif t = '/*' then                                         -- block comment, nested
+      v_depth := 1; i := i + 1;
+      while i <= n and v_depth > 0 loop
+        if toks[i] = '/*' then v_depth := v_depth + 1; elsif toks[i] = '*/' then v_depth := v_depth - 1; end if;
+        i := i + 1;
+      end loop;
+      v_code := v_code || ' '; v_raw := v_raw || ' ';
+      v_prev := ' ';
+      continue;
+    elsif t = '''' then                                         -- 'string', E'string', U&'string', B'..', X'..'
+      v_e := v_prev ~ '(^|[^A-Za-z0-9_$])[eE]$';
+      v_lit := ''; i := i + 1;
+      while i <= n loop
+        if v_e and toks[i] = '\' then
+          v_lit := v_lit || coalesce(toks[i + 1], ''); i := i + 2; continue;
+        elsif toks[i] = '''' then
+          if i < n and toks[i + 1] = '''' then v_lit := v_lit || ''''; i := i + 2; continue; end if;
+          exit;
+        end if;
+        v_lit := v_lit || toks[i]; i := i + 1;
+      end loop;
+      i := i + 1;
+      v_code := v_code || ''''' '; v_raw := v_raw || ' ' || v_lit || ' '; v_lits := v_lits || v_lit;
+      v_prev := '''';
+      continue;
+    elsif t = '"' then                                          -- "quoted identifier" / U&"identifier"
+      if v_prev ~ '[uU]&$' then v_u := true; end if;
+      v_lit := ''; i := i + 1;
+      while i <= n loop
+        if toks[i] = '"' then
+          if i < n and toks[i + 1] = '"' then v_lit := v_lit || '"'; i := i + 2; continue; end if;
+          exit;
+        end if;
+        v_lit := v_lit || toks[i]; i := i + 1;
+      end loop;
+      i := i + 1;
+      v_code := v_code || v_lit; v_raw := v_raw || v_lit;
+      v_prev := 'x';
+      continue;
+    elsif t ~ '^\$([A-Za-z_][A-Za-z0-9_]*)?\$$' and v_prev !~ '[A-Za-z0-9_$]$' then   -- $tag$ dollar quote $tag$
+      v_tag := t; v_lit := ''; i := i + 1;
+      while i <= n and toks[i] <> v_tag loop v_lit := v_lit || toks[i]; i := i + 1; end loop;
+      i := i + 1;
+      v_code := v_code || ''''' '; v_raw := v_raw || ' ' || v_lit || ' '; v_lits := v_lits || v_lit;
+      v_prev := '''';
+      continue;
+    elsif t = ';' then
+      code := btrim(regexp_replace(regexp_replace(lower(v_code), '\s*\.\s*', '.', 'g'), '\s+', ' ', 'g'));
+      raw := btrim(regexp_replace(regexp_replace(lower(v_raw), '\s*\.\s*', '.', 'g'), '\s+', ' ', 'g'));
+      lits := v_lits; uident := v_u;
+      if code <> '' or raw <> '' then return next; end if;
+      v_code := ''; v_raw := ''; v_lits := '{}'; v_u := false; v_prev := ' ';
+      i := i + 1;
+      continue;
+    end if;
+    v_code := v_code || t; v_raw := v_raw || t; v_prev := t;
+    i := i + 1;
+  end loop;
+  code := btrim(regexp_replace(regexp_replace(lower(v_code), '\s*\.\s*', '.', 'g'), '\s+', ' ', 'g'));
+  raw := btrim(regexp_replace(regexp_replace(lower(v_raw), '\s*\.\s*', '.', 'g'), '\s+', ' ', 'g'));
+  lits := v_lits; uident := v_u;
+  if code <> '' or raw <> '' then return next; end if;
+end $function$;
+
+-- Does _src (a function body, a cron command, a rule's definition) write profiles? _any: any INSERT / UPDATE / MERGE
+-- on a table named profiles counts (rules); otherwise only a write that can set tenant_id: from its UPDATE / INSERT
+-- INTO / MERGE INTO on profiles onward the statement names tenant_id (any SET form, sub-selects, ON CONFLICT ... DO
+-- UPDATE, a CTE), or it is a MERGE, or an INSERT without a column list. Also a writer: a statement that EXECUTEs
+-- dynamic SQL and names profiles anywhere (code or literal), a write statement with a U&"..." identifier, and a
+-- statement with a literal that is itself such a writer (SQL text handed to EXECUTE, format() or a helper; nested
+-- literals too: each is shorter than the text around it, so the recursion ends).
+create or replace function public._sql_writes_profiles(_src text, _any boolean default false)
+returns boolean
+language plpgsql
+immutable
+set search_path to 'public', 'pg_catalog'
+as $function$
+declare
+  s record;
+  w text;
+  l text;
+begin
+  for s in select * from public._sql_statements(_src) loop
+    w := substring(s.code from '\m(?:update|insert\s+into|merge\s+into)\s+(?:only\s+)?(?:[a-z_][a-z0-9_$]*\.)?profiles\M.*$');
+    if w is not null
+       and (_any
+            or w ~ '\mtenant_id\M'
+            or w ~ '^merge'
+            or (w ~ '^insert'
+                and w !~ '^insert\s+into\s+(?:[a-z_][a-z0-9_$]*\.)?profiles(?:\s+as\s+[a-z_][a-z0-9_$]*)?\s*\(\s*(?!select\M|with\M|values\M)[a-z_]')) then
+      return true;
+    end if;
+    if s.code ~ '\mexecute\M' and s.raw ~ '\mprofiles\M' then return true; end if;
+    if s.uident and s.code ~ '\m(?:update|insert|merge)\M' then return true; end if;
+    foreach l in array s.lits loop
+      if l ~* 'profiles|u&"' and public._sql_writes_profiles(l, _any) then return true; end if;
+    end loop;
+  end loop;
+  return false;
+end $function$;
+
+-- pg_cron's jobs (their command text is SQL the server runs on a schedule), when pg_cron is installed. Read as the
+-- owner (postgres bypasses cron.job's row security, which otherwise shows a user only its own jobs).
+create or replace function public._cron_job_commands()
+returns table (job text, command text)
+language plpgsql
+stable
+security definer
+set search_path to 'public', 'pg_catalog'
+as $function$
+begin
+  if to_regclass('cron.job') is null then return; end if;
+  return query execute 'select coalesce(j.jobname, j.jobid::text)::text, j.command::text from cron.job j';
+end $function$;
+
 create or replace function public._profile_tenant_writers()
 returns table (signature text)
 language sql
@@ -779,41 +961,50 @@ stable
 security definer
 set search_path to 'public', 'pg_catalog'
 as $function$
-  with fn as (
-    select p.oid,
-           lower(regexp_replace(regexp_replace(replace(regexp_replace(regexp_replace(
-             coalesce(case when p.prosqlbody is not null then pg_get_function_sqlbody(p.oid) end, p.prosrc, ''),
-             '/\*([^*]|\*+[^*/])*\*+/', ' ', 'g'),          -- block comments
-             '--[^\n]*', ' ', 'g'),                          -- line comments
-             '"', ''),                                        -- quoted identifiers
-             '\s*\.\s*', '.', 'g'),                           -- schema . table
-             '\s+', ' ', 'g')) as body
+  with recursive fn as (
+    select p.oid, coalesce(case when p.prosqlbody is not null then pg_get_function_sqlbody(p.oid) end, p.prosrc, '') as body
       from pg_proc p
       join pg_namespace n on n.oid = p.pronamespace
      where n.nspname not in ('pg_catalog', 'information_schema')
        and n.nspname not like 'pg\_temp\_%' and n.nspname not like 'pg\_toast\_temp\_%'   -- session-only, never a path
        and p.prokind in ('f', 'p')
        and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')
-  ), stmt as (
-    select fn.oid, st,
-           substring(st from '\m(?:update|insert\s+into|merge\s+into)\s+(?:only\s+)?(?:[a-z_][a-z0-9_$]*\.)?profiles\M.*$') as w
-      from fn, regexp_split_to_table(fn.body, ';') as st
-  ), writer as (
-    select stmt.oid from stmt
-     where stmt.w is not null
-       and (stmt.w ~ '\mtenant_id\M'
-            or stmt.w ~ '^merge'
-            or (stmt.w ~ '^insert'
-                and stmt.w !~ '^insert\s+into\s+(?:[a-z_][a-z0-9_$]*\.)?profiles(?:\s+as\s+[a-z_][a-z0-9_$]*)?\s*\(\s*(?!select\M|with\M|values\M)[a-z_]'))
+  ), views as (                       -- views reading profiles, directly or through other views
+    select r.ev_class as oid
+      from pg_depend d join pg_rewrite r on d.classid = 'pg_rewrite'::regclass and d.objid = r.oid
+     where d.refclassid = 'pg_class'::regclass and d.refobjid = 'public.profiles'::regclass and r.rulename = '_RETURN'
     union
-    select stmt.oid from stmt where stmt.st ~ '\mexecute\M' and stmt.st ~ '\mprofiles\M'
+    select r.ev_class
+      from views v
+      join pg_depend d on d.refclassid = 'pg_class'::regclass and d.refobjid = v.oid
+      join pg_rewrite r on d.classid = 'pg_rewrite'::regclass and d.objid = r.oid and r.rulename = '_RETURN'
+  )
+  select x.signature from (
+    select fn.oid::regprocedure::text as signature
+      from fn
+     where fn.body ~* 'profiles|u&"' and public._sql_writes_profiles(fn.body)
     union
-    select tg.tgfoid from pg_trigger tg
+    select tg.tgfoid::regprocedure::text from pg_trigger tg
      where tg.tgrelid = 'public.profiles'::regclass and not tg.tgisinternal
        and (tg.tgtype & 1) = 1 and (tg.tgtype & 2) = 2 and (tg.tgtype & (4 | 16)) <> 0
-  )
-  select distinct w.oid::regprocedure::text from writer w
-   order by 1;
+    union
+    select 'view ' || v.oid::regclass::text from views v
+     where (pg_relation_is_updatable(v.oid, true) & (4 | 8)) <> 0
+    union
+    select 'rule ' || r.rulename::text || ' on ' || r.ev_class::regclass::text
+      from pg_rewrite r
+     where public._sql_writes_profiles(pg_get_ruledef(r.oid), true)
+    union
+    select 'default on profiles.tenant_id'
+     where exists (select 1 from pg_attrdef ad join pg_attribute a on a.attrelid = ad.adrelid and a.attnum = ad.adnum
+                    where ad.adrelid = 'public.profiles'::regclass and a.attname = 'tenant_id')
+    union
+    select 'child table ' || i.inhrelid::regclass::text from pg_inherits i where i.inhparent = 'public.profiles'::regclass
+    union
+    select 'cron job ' || j.job from public._cron_job_commands() j
+     where j.command ~* 'profiles|u&"' and public._sql_writes_profiles(j.command)
+  ) x
+  order by 1;
 $function$;
 
 create or replace function public._reviewed_profile_tenant_writers()
@@ -839,9 +1030,14 @@ as $function$
    where w.signature <> all (public._reviewed_profile_tenant_writers())
    order by 1;
 $function$;
+revoke all on function public._sql_statements(text) from public, anon, authenticated;
+revoke all on function public._sql_writes_profiles(text, boolean) from public, anon, authenticated;
+revoke all on function public._cron_job_commands() from public, anon, authenticated, service_role;
 revoke all on function public._profile_tenant_writers() from public, anon, authenticated;
 revoke all on function public._reviewed_profile_tenant_writers() from public, anon, authenticated;
 revoke all on function public._unreviewed_profile_tenant_writers() from public, anon, authenticated;
+grant execute on function public._sql_statements(text) to service_role;
+grant execute on function public._sql_writes_profiles(text, boolean) to service_role;
 grant execute on function public._profile_tenant_writers() to service_role;
 grant execute on function public._reviewed_profile_tenant_writers() to service_role;
 grant execute on function public._unreviewed_profile_tenant_writers() to service_role;

@@ -17,8 +17,11 @@
 --      service role only; the helpers are not; the auditor write gates still hold
 --   D  5d: the functions that can set profiles.tenant_id are exactly the reviewed list; a planted writer of every shape
 --      is reported (sub-selects, row SET, BEGIN ATOMIC, quoting, comments, spacing, CTE, upsert, MERGE, EXECUTE, INSERT
---      without a column list, procedures, other schemas, BEFORE INSERT/UPDATE triggers on profiles) and a non-writer
---      is not
+--      without a column list, UPDATE ONLY, procedures, other schemas, BEFORE INSERT/UPDATE triggers on profiles; ';',
+--      '--' and '/*' inside string, E'' and dollar-quoted literals, nested comments, $ in identifiers, U&"" names,
+--      SQL text in a literal) and a non-writer is not; D0: so is every non-function shape (updatable views over
+--      profiles, directly or nested, rules that write profiles, a DEFAULT on profiles.tenant_id, a child table of
+--      profiles, a pg_cron job), and read-only views, quiet rules and reading cron jobs are not
 --   R2 for X = op and X = ca: a create-auditor login stamped into P can't be given any staff role (RPC, direct write or
 --      service role), stays read-only after X removes its auditor role, and is refused in every two-person control
 --   V1 X can't insert an assignment directly; V2 a login with its own role/tenant/membership/worker link can't be made an
@@ -30,11 +33,13 @@
 --      a tenant admin grants/revokes manager for a real colleague; op grants manager to a real PRTCAS colleague who then
 --      co-signs a shift with op; service-role grants are recorded
 --   G  5a and the RPC refusals (message = code); H history rows (and audit_logs) on every path (rpc, definer, service
---      role, migration, cron, a deleted login; 'auth' is session_user supabase_auth_admin, not reachable here); N 5b
---      notifications
---   EM an auditor login can't be made a business-entity member on the application's paths; every membership writer
---      still works for an ordinary login
---   OB atomic-onboard's failure rollback still deletes the half-made organisation, in every order of its requests
+--      role, migration, cron, a deleted login; 'auth' is session_user supabase_auth_admin, not reachable here); the
+--      audit row is placed only in the login's organisation, the one a deleted login or former member last had (for a
+--      revoke), or the actor's, never PRTCAS's for want of one; N 5b notifications
+--   EM an auditor login can't be made a business-entity member on the application's paths (nor by a direct session
+--      that is not the table owner); every membership writer still works for an ordinary login
+--   OB atomic-onboard's failure rollback still deletes the half-made organisation, in every order of its requests,
+--      writes nothing to PRTCAS's log and records the founder's grant and its rollback in the history
 --   RD what each persona reads of user_role_history and auditor_accounts
 --   MX the remaining mutation-test pins (5b on a moved assignment, NULL-tenant helper corners, re-typing a lone role)
 --   S  the NULL-tenant sweep: each fixed guard refuses a caller with no tenant (and the helpers return false, not NULL,
@@ -119,6 +124,65 @@ begin
   if current_user <> 'postgres' then raise exception 'tpi_notes must run as postgres, not %', current_user; end if;
   return (select count(*)::int from public.notifications where user_id = _uid and title = _title);
 end $f$;
+
+-- ===================================================================================================================
+-- D0 (5d): the ways into an organisation that are not a function body. Planted before the fixtures write profiles
+-- (ALTER TABLE profiles is refused while that table has deferred trigger events pending), all undone with their
+-- subtransaction.
+-- ===================================================================================================================
+do $$
+declare v_txt text; fails text := '';
+  c_writers constant text[] := array['default on profiles.tenant_id', 'child table tpi_gd_child', 'view tpi_gd_view',
+    'view tpi_gd_view_nested', 'view tpi_gd_view_io', 'view tpi_gd_view_ins', 'rule tpi_gd_view_ins_r on tpi_gd_view_ins',
+    'rule tpi_gd_join on tpi_gd_t', 'rule tpi_gd_join_lit on tpi_gd_t', 'cron job tpi-gd-writer'];
+begin
+  begin
+    -- writers: a column default (every new sign-up would join that organisation), a child table (its rows read as
+    -- profiles rows), updatable views (auto-updatable, nested, INSTEAD OF UPDATE, INSERT through a rule), rules that
+    -- write profiles (on a table, on a view, as SQL text in a literal), a pg_cron job
+    alter table public.profiles alter column tenant_id set default '00000000-0000-0000-0000-000000000001'::uuid;
+    create table public.tpi_gd_child () inherits (public.profiles);
+    create view public.tpi_gd_view as select * from public.profiles;
+    create view public.tpi_gd_view_nested as select v.id, v.tenant_id from public.tpi_gd_view v;
+    create view public.tpi_gd_view_io as select distinct p.id, p.tenant_id from public.profiles p;
+    create function public.tpi_gd_io() returns trigger language plpgsql as 'begin return new; end';
+    create trigger tpi_gd_io instead of update on public.tpi_gd_view_io for each row execute function public.tpi_gd_io();
+    create view public.tpi_gd_view_ins as select distinct p.id, p.tenant_id from public.profiles p;
+    create rule tpi_gd_view_ins_r as on insert to public.tpi_gd_view_ins
+      do instead insert into public.profiles (id, tenant_id) values (new.id, new.tenant_id);
+    create table public.tpi_gd_t (user_id uuid, tenant_id uuid);
+    create rule tpi_gd_join as on insert to public.tpi_gd_t
+      do also update public.profiles set full_name = full_name where id = new.user_id;
+    create rule tpi_gd_join_lit as on insert to public.tpi_gd_t
+      do also select length('update public.profiles set full_name = ''x''');
+    perform cron.schedule('tpi-gd-writer', '0 0 1 1 *', 'update public.profiles set tenant_id = null where false');
+    -- not writers: read-only views (an aggregate, a view over it, DELETE only through a trigger), rules that do not
+    -- write profiles (one reads it, one reads a view over it), pg_cron jobs that read it or write it but not tenant_id
+    create view public.tpi_gd_ro as select p.tenant_id, count(*) as n from public.profiles p group by p.tenant_id;
+    create view public.tpi_gd_ro_over as select * from public.tpi_gd_ro;
+    create view public.tpi_gd_del_only as select distinct p.id from public.profiles p;
+    create trigger tpi_gd_del instead of delete on public.tpi_gd_del_only for each row execute function public.tpi_gd_io();
+    create rule tpi_gd_quiet as on update to public.tpi_gd_t do also notify tpi_gate;
+    create rule tpi_gd_reads as on delete to public.tpi_gd_t do also select p.tenant_id from public.profiles p where p.id = old.user_id;
+    create rule tpi_gd_reads_view as on delete to public.tpi_gd_t do also select o.n from public.tpi_gd_ro_over o;
+    perform cron.schedule('tpi-gd-reader', '0 0 1 1 *', 'select count(*) from public.profiles where tenant_id is null');
+    perform cron.schedule('tpi-gd-toucher', '0 0 1 1 *', 'update public.profiles set updated_at = updated_at where false');
+
+    select string_agg(x, ', ') into v_txt from unnest(c_writers) x
+     where x not in (select w.signature from public._unreviewed_profile_tenant_writers() w);
+    if v_txt is not null then fails := fails || coalesce(format('[D0 non-function writers not reported: %s] ', v_txt), '[two_person_identity_regression.sql D0 failure (message had a NULL part)]'); end if;
+    select string_agg(w.signature, ', ') into v_txt from public._unreviewed_profile_tenant_writers() w where w.signature <> all (c_writers);
+    if v_txt is not null then fails := fails || coalesce(format('[D0 reported, but not writers: %s] ', v_txt), '[two_person_identity_regression.sql D0 failure (message had a NULL part)]'); end if;
+    raise exception 'tpi_d0_undo';
+  exception when others then
+    if sqlerrm is distinct from 'tpi_d0_undo' then fails := fails || coalesce(format('[D0 crashed: %s] ', sqlerrm), '[two_person_identity_regression.sql D0 failure (message had a NULL part)]'); end if;
+  end;
+  select string_agg(w.signature, ', ') into v_txt from public._unreviewed_profile_tenant_writers() w;
+  if v_txt is not null then fails := fails || coalesce(format('[D0 left behind: %s] ', v_txt), '[two_person_identity_regression.sql D0 failure (message had a NULL part)]'); end if;
+
+  if fails is null then raise exception 'two_person_identity D0: the failure text became NULL'; end if;
+  if fails is distinct from '' then raise exception 'two_person_identity D0: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
+end $$;
 
 -- ===================================================================================================================
 -- Fixtures (as postgres)
@@ -258,6 +322,7 @@ begin
       'trg_auditor_assignment_notify_prtcas:public.auditor_assignments:public.tg_auditor_assignment_notify_prtcas():21',
       'trg_business_entity_members_auditor_dedicated:public.business_entity_members:public.tg_business_entity_members_auditor_dedicated():23',
       'trg_profiles_remember_tenant:public.profiles:public.tg_profiles_remember_tenant():11',
+      'trg_profiles_remember_left_tenant:public.profiles:public.tg_profiles_remember_tenant():17',
       'trg_user_role_history_append_only:public.user_role_history:public.tg_append_only():27',
       'trg_user_role_history_no_truncate:public.user_role_history:public.tg_append_only():34',
       'trg_auditor_accounts_append_only:public.auditor_accounts:public.tg_auditor_accounts_fill_only():27',
@@ -283,7 +348,8 @@ begin
       'public.tg_auditor_assignment_notify_prtcas()', 'public.tg_append_only()', 'public._profile_tenant_writers()',
       'public._reviewed_profile_tenant_writers()', 'public._unreviewed_profile_tenant_writers()',
       'public.tg_auditor_accounts_fill_only()', 'public.tg_profiles_remember_tenant()',
-      'public.tg_business_entity_members_auditor_dedicated()'] loop
+      'public.tg_business_entity_members_auditor_dedicated()', 'public._sql_statements(text)',
+      'public._sql_writes_profiles(text,boolean)', 'public._cron_job_commands()'] loop
     if to_regprocedure(v_txt) is null then fails := fails || coalesce(format('[A5 %s is missing] ', v_txt), '[two_person_identity_regression.sql:277 failure (message had a NULL part)]');
     elsif has_function_privilege('authenticated', v_txt, 'execute') or has_function_privilege('anon', v_txt, 'execute') then
       fails := fails || coalesce(format('[A5 authenticated or anon can execute %s] ', v_txt), '[two_person_identity_regression.sql:279 failure (message had a NULL part)]');
@@ -294,7 +360,8 @@ begin
       'public._mark_auditor_account(uuid,text,uuid,uuid)', 'public.tg_user_roles_history()',
       'public.tg_user_roles_auditor_dedicated()', 'public.tg_auditor_assignment_dedicated_login()',
       'public.tg_auditor_assignment_notify_prtcas()', 'public.tg_append_only()', 'public.tg_auditor_accounts_fill_only()',
-      'public.tg_profiles_remember_tenant()', 'public.tg_business_entity_members_auditor_dedicated()'] loop
+      'public.tg_profiles_remember_tenant()', 'public.tg_business_entity_members_auditor_dedicated()',
+      'public._cron_job_commands()'] loop
     if has_function_privilege('service_role', v_txt, 'execute') then
       fails := fails || coalesce(format('[A5 the service role can execute %s] ', v_txt), '[two_person_identity_regression.sql:289 failure (message had a NULL part)]');
     end if;
@@ -341,6 +408,17 @@ begin
   select format('%s/%s/%s', a.source, a.first_tenant_id = pg_temp.tpi_id('T'), a.marked_by = pg_temp.tpi_id('tadm')) into v_txt
     from public.auditor_accounts a where a.user_id = v_u;
   if v_txt is distinct from 'auditor_role/t/t' then fails := fails || coalesce(format('[A7 a later mark replaced the issuer: %s] ', coalesce(v_txt, 'no row')), '[two_person_identity_regression.sql:333 failure (message had a NULL part)]'); end if;
+  -- (a mark the auditor issues itself records no issuer, never the auditor; a real issuer later fills it in)
+  v_u := gen_random_uuid();
+  perform public._mark_auditor_account(v_u, 'auditor_role', null, v_u);
+  perform public._mark_auditor_account(v_u, 'auditor_assignment', pg_temp.tpi_id('T'), v_u);
+  select format('%s/%s/%s', a.source, a.first_tenant_id = pg_temp.tpi_id('T'), coalesce((a.marked_by = v_u)::text, 'none')) into v_txt
+    from public.auditor_accounts a where a.user_id = v_u;
+  if v_txt is distinct from 'auditor_role/t/none' then fails := fails || coalesce(format('[A7 a self-issued mark names an issuer: %s] ', coalesce(v_txt, 'no row')), '[two_person_identity_regression.sql A7 failure (message had a NULL part)]'); end if;
+  perform public._mark_auditor_account(v_u, 'auditor_assignment', pg_temp.tpi_id('P'), pg_temp.tpi_id('tadm'));
+  if (select a.marked_by from public.auditor_accounts a where a.user_id = v_u) is distinct from pg_temp.tpi_id('tadm') then
+    fails := fails || coalesce('[A7 a real issuer did not fill a self-issued mark] ', '[two_person_identity_regression.sql A7 failure (message had a NULL part)]');
+  end if;
 
   -- ---- D: 5d ------------------------------------------------------------------------------------------------------
   v_arr := array['_provision_entity_worker(uuid,uuid,text,text,text)', 'auditor_begin_session()', 'claim_auditor_access()',
@@ -399,6 +477,42 @@ begin
     'update public.profiles set tenant_id = _t where id = _u'$d$;
   execute $d$create function tpi_gate_s.tpi_gp_schema(_u uuid, _t uuid) returns void language sql as
     'update public.profiles set tenant_id = _t where id = _u'$d$;
+  -- ';', '--' and '/*' inside literals (string, E-string, dollar-quoted), nested comments, a $ in an identifier,
+  -- a U&"" name, UPDATE ONLY, UPDATE ... FROM, format()'d EXECUTE, SQL text handed to a helper
+  execute $d$create function public.tpi_gp_only(_u uuid, _t uuid) returns void language sql as
+    $f$ update only public.profiles set tenant_id = _t where id = _u $f$ $d$;
+  execute $d$create function public.tpi_gp_semicolon(_u uuid, _t uuid) returns void language sql as
+    $f$ update public.profiles set full_name = coalesce(full_name, 'moved; see ticket'), tenant_id = _t where id = _u $f$ $d$;
+  execute $d$create function public.tpi_gp_dashes(_u uuid, _t uuid) returns void language sql as
+    $f$ update public.profiles set full_name = coalesce(full_name, 'n/a -- moved'), tenant_id = _t where id = _u $f$ $d$;
+  execute $d$create function public.tpi_gp_blockopen(_u uuid, _t uuid) returns void language plpgsql as
+    $f$ begin update public.profiles set full_name = coalesce(full_name, 'a/*b'), tenant_id = _t where id = _u; perform '*/'; end $f$ $d$;
+  execute $d$create function public.tpi_gp_dollar(_u uuid, _t uuid) returns void language plpgsql as
+    $f$ begin perform 1; update public.profiles set full_name = full_name || $x$; don't $x$, tenant_id = _t where id = _u; end $f$ $d$;
+  execute $d$create function public.tpi_gp_estring(_u uuid, _t uuid) returns void language plpgsql as
+    $f$ begin update public.profiles set full_name = e'it\'s; -- moved', tenant_id = _t where id = _u; end $f$ $d$;
+  execute $d$create function public.tpi_gp_dollar_ident(_u uuid, _t uuid) returns void language plpgsql as
+    $f$ declare v$a$b text := 'x'; begin update public.profiles set full_name = v$a$b, tenant_id = _t where id = _u; end $f$ $d$;
+  execute $d$create function public.tpi_gp_uident(_u uuid, _t uuid) returns void language sql as
+    $f$ update U&"\0070rofiles" set tenant_id = _t where id = _u $f$ $d$;
+  execute $d$create function public.tpi_gp_nested_comment(_u uuid, _t uuid) returns void language plpgsql as
+    $f$ begin /* outer /* inner */ it's still a comment */ update public.profiles set tenant_id = _t where id = _u; end $f$ $d$;
+  execute $d$create function public.tpi_gp_format(_u uuid, _t uuid) returns void language plpgsql as
+    $f$ begin execute format('update %I.%I set %I = $1 where id = $2', 'public', 'profiles', 'tenant_id') using _t, _u; end $f$ $d$;
+  execute $d$create function public.tpi_gp_helper_lit(_u uuid) returns void language plpgsql as
+    $f$ begin perform public.tpi_run('update public.profiles set tenant_id = null where id = ' || quote_literal(_u)); end $f$ $d$;
+  execute $d$create function public.tpi_gp_helper_dollar() returns void language plpgsql as
+    $f$ begin perform public.tpi_run($q$update public.profiles set tenant_id = null$q$); end $f$ $d$;
+  execute $d$create function public.tpi_gp_helper_quoted() returns void language plpgsql as
+    $f$ begin perform public.tpi_run('update public.profiles set full_name = ''x'', tenant_id = null'); end $f$ $d$;
+  execute $d$create function public.tpi_gp_helper_uident() returns void language plpgsql as
+    $f$ begin perform public.tpi_run('update U&"\0070rofiles" set tenant_id = null'); end $f$ $d$;
+  execute $d$create function public.tpi_gp_execute_upper(_s text) returns void language plpgsql as
+    $f$ begin execute 'UPDATE PUBLIC.PROFILES SET ' || _s; end $f$ $d$;
+  execute $d$create function public.tpi_gp_execute_dollar(_s text) returns void language plpgsql as
+    $f$ begin execute $q$update public.profiles set $q$ || _s; end $f$ $d$;
+  execute $d$create function public.tpi_gp_update_from(_u uuid, _t uuid) returns void language sql as
+    $f$ update public.profiles p set tenant_id = x.t from (select _t as t) x where p.id = _u $f$ $d$;
   execute $d$create function public.tpi_gp_trg_upd() returns trigger language plpgsql as
     'begin new.tenant_id := (select t.id from public.tenants t limit 1); return new; end'$d$;
   create trigger tpi_gp_trg_upd before update on public.profiles for each row execute function public.tpi_gp_trg_upd();
@@ -410,7 +524,11 @@ begin
       'tpi_gp_execute(text)', 'tpi_gp_subselect(uuid,uuid)', 'tpi_gp_rowset(uuid,uuid)', 'tpi_gp_atomic(uuid,uuid)',
       'tpi_gp_quoted(uuid,uuid)', 'tpi_gp_comment(uuid,uuid)', 'tpi_gp_linecomment(uuid,uuid)', 'tpi_gp_spaced(uuid,uuid)',
       'tpi_gp_upsert_row(uuid,uuid)', 'tpi_gp_insert_nocols(uuid)', 'tpi_gp_insert_subq(uuid)', 'tpi_gp_cte(uuid,uuid)', 'tpi_gp_upper(uuid,uuid)', 'tpi_gp_unqualified(uuid,uuid)',
-      'tpi_gp_proc(uuid,uuid)', 'tpi_gate_s.tpi_gp_schema(uuid,uuid)', 'tpi_gp_trg_upd()', 'tpi_gp_trg_ins()']) x
+      'tpi_gp_proc(uuid,uuid)', 'tpi_gate_s.tpi_gp_schema(uuid,uuid)', 'tpi_gp_trg_upd()', 'tpi_gp_trg_ins()',
+      'tpi_gp_only(uuid,uuid)', 'tpi_gp_semicolon(uuid,uuid)', 'tpi_gp_dashes(uuid,uuid)', 'tpi_gp_blockopen(uuid,uuid)',
+      'tpi_gp_dollar(uuid,uuid)', 'tpi_gp_estring(uuid,uuid)', 'tpi_gp_dollar_ident(uuid,uuid)', 'tpi_gp_uident(uuid,uuid)',
+      'tpi_gp_nested_comment(uuid,uuid)', 'tpi_gp_format(uuid,uuid)', 'tpi_gp_helper_lit(uuid)', 'tpi_gp_helper_dollar()',
+      'tpi_gp_helper_quoted()', 'tpi_gp_helper_uident()', 'tpi_gp_execute_upper(text)', 'tpi_gp_execute_dollar(text)', 'tpi_gp_update_from(uuid,uuid)']) x
    where x not in (select w.signature from public._unreviewed_profile_tenant_writers() w);
   if v_txt is not null then fails := fails || coalesce(format('[D4 new writers not reported: %s] ', v_txt), '[two_person_identity_regression.sql:405 failure (message had a NULL part)]'); end if;
   -- D5: and these are not writers (no false positives): tenant_id only before the write, an explicit column list
@@ -429,6 +547,29 @@ begin
   execute $d$create function public.tpi_gn_comment() returns int language sql as
     'select 1 /* update public.profiles set tenant_id = null */ -- update public.profiles set tenant_id = null
      '$d$;
+  -- (an aliased INSERT with a column list; tenant_id, ';' or '/*' only inside a literal; a literal that mentions
+  -- profiles.tenant_id but is no SQL write)
+  execute $d$create function public.tpi_gn_alias_cols(_u uuid) returns void language sql as
+    $f$ insert into public.profiles as p (id, full_name) values (_u, 'x') on conflict (id) do nothing $f$ $d$;
+  execute $d$create function public.tpi_gn_lit_tenant(_u uuid) returns void language sql as
+    $f$ update public.profiles set full_name = 'x; tenant_id' where id = _u $f$ $d$;
+  execute $d$create function public.tpi_gn_lit_mention() returns text language sql as
+    $f$ select 'update: profiles.tenant_id is set by onboarding only' $f$ $d$;
+  execute $d$create function public.tpi_gn_dollar_comment(_u uuid) returns void language plpgsql as
+    $f$ begin perform $c$ /* $c$; update public.profiles set full_name = 'x' where id = _u; perform '*/ tenant_id'; end $f$ $d$;
+  -- (a write commented out inside a nested comment; a U&"" name in a statement that writes nothing, before a write
+  -- that does not name tenant_id; EXECUTE named only inside a nested literal; SQL text in a literal that writes
+  -- profiles without tenant_id)
+  execute $d$create function public.tpi_gn_nested_comment() returns void language plpgsql as
+    $f$ begin /* outer /* inner */ update public.profiles set tenant_id = null; */ perform 1; end $f$ $d$;
+  execute $d$create function public.tpi_gn_uident_then(_u uuid) returns void language plpgsql as
+    $f$ begin perform U&"\0061"; update public.profiles set full_name = 'x' where id = _u; end $f$ $d$;
+  execute $d$create function public.tpi_gn_lit_nested() returns void language plpgsql as
+    $f$ begin perform 'select ''execute'' from profiles'; end $f$ $d$;
+  execute $d$create function public.tpi_gn_dollar_tenant(_u uuid) returns void language sql as
+    $f$ update public.profiles set full_name = $x$ tenant_id $x$ where id = _u $f$ $d$;
+  execute $d$create function public.tpi_gn_lit_write() returns void language plpgsql as
+    $f$ begin perform public.tpi_run('update public.profiles set full_name = ''x'''); end $f$ $d$;
   execute $d$create function public.tpi_gn_trg() returns trigger language plpgsql as 'begin return null; end'$d$;
   create trigger tpi_gn_trg_after after update on public.profiles for each row execute function public.tpi_gn_trg();
   create trigger tpi_gn_trg_del before delete on public.profiles for each row execute function public.tpi_gn_trg();
@@ -718,7 +859,7 @@ do $$
 declare
   v_p uuid; v_t uuid; v_op uuid; v_ca uuid; v_pm uuid; v_pw2 uuid; v_tadm uuid; v_tcol uuid; v_tw uuid; v_out uuid;
   v_aud uuid; v_asg uuid; v_cl uuid; v_fam2 uuid; v_free uuid; v_pb uuid; v_email text; v_role public.app_role;
-  v_n int; v_n2 int; v_txt text; j jsonb; r record; s uuid; fails text := '';
+  v_t2 uuid; v_n int; v_n2 int; v_txt text; j jsonb; r record; s uuid; fails text := '';
   c_grant constant text := 'PRTCAS access granted'; c_aud constant text := 'Auditor access issued for PRTCAS';
 begin
   v_p := pg_temp.tpi_id('P'); v_t := pg_temp.tpi_id('T'); v_op := pg_temp.tpi_id('op'); v_ca := pg_temp.tpi_id('ca');
@@ -829,8 +970,16 @@ begin
   select count(*) into v_n from public.audit_logs l
    where l.tenant_id = v_t and l.user_id = v_tadm and l.action = 'user_role_granted' and l.entity_type = 'user_roles'
      and l.entity_id = (select ur.id from public.user_roles ur where ur.user_id = v_tcol and ur.role = 'manager')
-     and l.new_data->>'user_id' = v_tcol::text and l.new_data->>'role' = 'manager' and l.new_data->>'via' = 'rpc' and l.new_data->>'reason' = 'promotion';
+     and l.new_data->>'user_id' = v_tcol::text and l.new_data->>'role' = 'manager' and l.new_data->>'via' = 'rpc' and l.new_data->>'reason' = 'promotion'
+     and l.new_data->>'source' = 'grant_user_role' and l.new_data->>'tenant_id' = v_t::text;
   if v_n <> 1 then fails := fails || coalesce(format('[H5 audit_logs rows for the grant: %s] ', v_n), '[two_person_identity_regression.sql:823 failure (message had a NULL part)]'); end if;
+  select string_agg(k.k, ',' order by k.k) into v_txt
+    from public.audit_logs l, jsonb_object_keys(l.new_data) as k(k)
+   where l.tenant_id = v_t and l.action = 'user_role_granted'
+     and l.entity_id = (select ur.id from public.user_roles ur where ur.user_id = v_tcol and ur.role = 'manager');
+  if v_txt is distinct from 'reason,role,source,tenant_id,user_id,via' then
+    fails := fails || coalesce(format('[H5 the audit row''s keys are %s] ', coalesce(v_txt, 'none')), '[two_person_identity_regression.sql H5 failure (message had a NULL part)]');
+  end if;
   perform pg_temp.tpi_as(v_tadm);
   j := public.revoke_user_role(v_tcol, 'manager', 'step down');
   if j is distinct from '{"revoked": true, "missing": false}'::jsonb then fails := fails || coalesce(format('[LF3 revoke returned %s] ', coalesce(j::text, 'null')), '[two_person_identity_regression.sql:826 failure (message had a NULL part)]'); end if;
@@ -947,6 +1096,9 @@ begin
   -- logged there (C4)
   v_free := pg_temp.tpi_login('h11', v_t, '{employee}');
   delete from auth.users where id = v_free;
+  if exists (select 1 from public.profiles p where p.id = v_free) or exists (select 1 from public.user_roles ur where ur.user_id = v_free) then
+    fails := fails || coalesce('[H11 the deleted login left its profile or a role behind] ', '[two_person_identity_regression.sql H11 failure (message had a NULL part)]');
+  end if;
   select count(*) into v_n from public.user_role_history h where h.user_id = v_free and h.op = 'revoke' and h.role = 'employee' and h.tenant_id = v_t;
   if v_n <> 1 then fails := fails || coalesce(format('[H11 deleting a login recorded %s revoke rows for its role in its organisation, expected 1] ', v_n), '[two_person_identity_regression.sql:941 failure (message had a NULL part)]'); end if;
   select count(*) filter (where l.tenant_id = v_t), count(*) filter (where l.tenant_id is distinct from v_t) into v_n, v_n2
@@ -956,6 +1108,9 @@ begin
   v_free := pg_temp.tpi_login('h11b', null, '{viewer}');
   update public.profiles set tenant_id = v_t where id = v_free;
   delete from auth.users where id = v_free;
+  if exists (select 1 from public.profiles p where p.id = v_free) then
+    fails := fails || coalesce('[H11b the deleted login left its profile behind] ', '[two_person_identity_regression.sql H11b failure (message had a NULL part)]');
+  end if;
   if not exists (select 1 from public.user_role_history h where h.user_id = v_free and h.op = 'revoke' and h.tenant_id = v_t) then
     fails := fails || coalesce('[H11b a login that joined after its grant was deleted without its organisation] ', '[two_person_identity_regression.sql:950 failure (message had a NULL part)]');
   end if;
@@ -968,11 +1123,70 @@ begin
   insert into public.user_roles (user_id, role) values (v_free, 'client');
   update public.profiles set tenant_id = v_p where id = v_free;
   delete from public.profiles where id = v_free;
+  if exists (select 1 from public.profiles p where p.id = v_free) then
+    fails := fails || coalesce('[H11c the profile delete was skipped] ', '[two_person_identity_regression.sql H11c failure (message had a NULL part)]');
+  end if;
   perform pg_temp.tpi_next_request(v_free);
   delete from public.user_roles where user_id = v_free;
   select string_agg(distinct coalesce((h.tenant_id = v_p)::text, 'null'), ',') into v_txt
     from public.user_role_history h where h.user_id = v_free and h.op = 'revoke';
   if v_txt is distinct from 'true' then fails := fails || coalesce(format('[H11c revokes after the profile was gone were not recorded in its last organisation (P): %s] ', coalesce(v_txt, 'none')), '[two_person_identity_regression.sql:965 failure (message had a NULL part)]'); end if;
+  -- H15: a former member (no organisation now) losing a role, by the service role: recorded and logged in the
+  -- organisation it last had: the one its profile had when this transaction cleared it (it moved T -> T2 -> none, its
+  -- history says T), else (a later request) the last one its history recorded. Nothing in PRTCAS's log.
+  insert into public.tenants (name, slug, plan) values ('TPI Former', 'tpi-former-' || substr(md5(random()::text), 1, 8), 'starter') returning id into v_t2;
+  v_free := pg_temp.tpi_login('h15', v_t, '{employee,viewer}');
+  update public.profiles set tenant_id = v_t2 where id = v_free;
+  update public.profiles set tenant_id = null where id = v_free;
+  perform pg_temp.tpi_service();
+  delete from public.user_roles where user_id = v_free and role = 'employee';
+  perform pg_temp.tpi_pg();
+  select string_agg(coalesce(h.tenant_id::text, 'none'), ',') into v_txt from public.user_role_history h where h.user_id = v_free and h.op = 'revoke';
+  select count(*) filter (where l.tenant_id = v_t2), count(*) filter (where l.tenant_id is distinct from v_t2) into v_n, v_n2
+    from public.audit_logs l where l.action = 'user_role_revoked' and l.new_data->>'user_id' = v_free::text;
+  if v_txt is distinct from v_t2::text or v_n <> 1 or v_n2 <> 0 then
+    fails := fails || coalesce(format('[H15 a former member''s revoke in the transaction it left: history %s, logged %s time(s) in its last organisation and %s elsewhere] ', coalesce(v_txt, 'none'), v_n, v_n2), '[two_person_identity_regression.sql H15 failure (message had a NULL part)]');
+  end if;
+  v_free := pg_temp.tpi_login('h15c', v_t, '{viewer}');
+  update public.profiles set tenant_id = v_t2 where id = v_free;
+  perform pg_temp.tpi_service();
+  delete from public.user_roles where user_id = v_free;
+  perform pg_temp.tpi_pg();
+  if (select string_agg(coalesce(h.tenant_id::text, 'none'), ',') from public.user_role_history h where h.user_id = v_free and h.op = 'revoke')
+     is distinct from v_t2::text then
+    fails := fails || coalesce('[H15c a member who moved organisation in this transaction was not recorded in its current one] ', '[two_person_identity_regression.sql H15c failure (message had a NULL part)]');
+  end if;
+  v_free := pg_temp.tpi_login('h15b', v_t, '{viewer}');
+  update public.profiles set tenant_id = null where id = v_free;
+  perform pg_temp.tpi_next_request(v_free);
+  perform pg_temp.tpi_service();
+  delete from public.user_roles where user_id = v_free;
+  perform pg_temp.tpi_pg();
+  select string_agg(coalesce(h.tenant_id::text, 'none'), ',') into v_txt from public.user_role_history h where h.user_id = v_free and h.op = 'revoke';
+  select count(*) filter (where l.tenant_id = v_t), count(*) filter (where l.tenant_id is distinct from v_t) into v_n, v_n2
+    from public.audit_logs l where l.action = 'user_role_revoked' and l.new_data->>'user_id' = v_free::text;
+  if v_txt is distinct from v_t::text or v_n <> 1 or v_n2 <> 0 then
+    fails := fails || coalesce(format('[H15b a former member''s revoke in a later request: history %s, logged %s time(s) in T and %s elsewhere] ', coalesce(v_txt, 'none'), v_n, v_n2), '[two_person_identity_regression.sql H15b failure (message had a NULL part)]');
+  end if;
+  -- H16: a grant to a former member (no organisation now, history in T), or to a login whose profile is gone, is not
+  -- its former organisation's business: history row with no organisation, no audit row anywhere
+  v_free := pg_temp.tpi_login('h16', v_t, '{employee}');
+  update public.profiles set tenant_id = null where id = v_free;
+  perform pg_temp.tpi_service();
+  insert into public.user_roles (user_id, role) values (v_free, 'family');
+  perform pg_temp.tpi_pg();
+  v_pb := pg_temp.tpi_login('h16b', v_t, '{employee}');
+  delete from public.profiles where id = v_pb;
+  perform pg_temp.tpi_service();
+  insert into public.user_roles (user_id, role) values (v_pb, 'family');
+  perform pg_temp.tpi_pg();
+  select string_agg(coalesce(h.tenant_id::text, 'none'), ',') into v_txt from public.user_role_history h
+   where h.user_id in (v_free, v_pb) and h.op = 'grant' and h.role = 'family';
+  select count(*) into v_n from public.audit_logs l where l.action = 'user_role_granted' and l.new_data->>'role' = 'family'
+     and l.new_data->>'user_id' in (v_free::text, v_pb::text);
+  if v_txt is distinct from 'none,none' or v_n <> 0 then
+    fails := fails || coalesce(format('[H16 a grant to a login with no organisation: history %s, %s audit row(s)] ', coalesce(v_txt, 'none'), v_n), '[two_person_identity_regression.sql H16 failure (message had a NULL part)]');
+  end if;
   -- H12: source = the function whose statement made the change, not the outer caller
   execute 'create function public.tpi_wrap_grant(_u uuid) returns jsonb language plpgsql as '
           || quote_literal('begin return public.grant_user_role(_u, ''viewer''::public.app_role, ''wrapped''); end');
@@ -1002,17 +1216,19 @@ begin
   if exists (select 1 from public.audit_logs l where l.action = 'user_role_granted' and l.new_data->>'user_id' = v_fam2::text) then
     fails := fails || coalesce('[H9 a tenant-less portal grant by the service role was written to an audit log] ', '[two_person_identity_regression.sql:993 failure (message had a NULL part)]');
   end if;
-  -- H9b: a staff role there is logged with PRTCAS (each of the three)
+  -- H9b: so is a staff role there (each of the three), and their removal: the history rows only, no PRTCAS fallback
   v_free := pg_temp.tpi_login('h9b', null, '{}');
   perform pg_temp.tpi_service();
   insert into public.user_roles (user_id, role) values (v_free, 'manager'), (v_free, 'company_admin'), (v_free, 'platform_admin');
   perform pg_temp.tpi_pg();
-  select string_agg(l.new_data->>'role', ',' order by l.new_data->>'role') into v_txt
-    from public.audit_logs l where l.tenant_id = v_p and l.action = 'user_role_granted' and l.new_data->>'user_id' = v_free::text;
-  if v_txt is distinct from 'company_admin,manager,platform_admin' then
-    fails := fails || coalesce(format('[H9b tenant-less staff grants by the service role logged with PRTCAS: %s] ', coalesce(v_txt, 'none')), '[two_person_identity_regression.sql:1003 failure (message had a NULL part)]');
-  end if;
   delete from public.user_roles where user_id = v_free;
+  select count(*) into v_n from public.audit_logs l where l.new_data->>'user_id' = v_free::text;
+  if v_n <> 0 then fails := fails || coalesce(format('[H9b tenant-less staff grants and revokes were written to %s audit rows (PRTCAS fallback?)] ', v_n), '[two_person_identity_regression.sql H9b failure (message had a NULL part)]'); end if;
+  select string_agg(h.op || ':' || h.role::text || ':' || coalesce(h.tenant_id::text, 'none'), ',' order by h.op, h.role::text) into v_txt
+    from public.user_role_history h where h.user_id = v_free;
+  if v_txt is distinct from 'grant:company_admin:none,grant:manager:none,grant:platform_admin:none,revoke:company_admin:none,revoke:manager:none,revoke:platform_admin:none' then
+    fails := fails || coalesce(format('[H9b history rows: %s] ', coalesce(v_txt, 'none')), '[two_person_identity_regression.sql H9b failure (message had a NULL part)]');
+  end if;
   -- H14: a reason given to the RPC is not carried over to a later change in the same transaction
   v_free := pg_temp.tpi_login('h14', v_t, '{}');
   perform pg_temp.tpi_as(v_tadm);
@@ -1082,7 +1298,7 @@ end $$;
 do $$
 declare
   v_t uuid; v_tadm uuid; v_aud uuid; v_ord uuid; v_own uuid; v_wk uuid; v_mem uuid; v_ent uuid; v_ent2 uuid; v_ws uuid;
-  v_new uuid; v_txt text; fails text := '';
+  v_new uuid; v_aud2 uuid; v_dir uuid; v_txt text; fails text := '';
 begin
   v_t := pg_temp.tpi_id('T'); v_tadm := pg_temp.tpi_id('tadm');
   perform pg_temp.tpi_pg();
@@ -1107,6 +1323,30 @@ begin
     'auditor_login_cannot_hold_role'), '[two_person_identity_regression.sql:1095 failure (message had a NULL part)]');
   perform pg_temp.tpi_pg();
   if exists (select 1 from public.business_entity_members m where m.user_id = v_aud) then fails := fails || coalesce('[EM1 the auditor login was left a membership] ', '[two_person_identity_regression.sql:1099 failure (message had a NULL part)]'); end if;
+  -- the durable mark refuses it, not the role row: an auditor login whose 'auditor' role is gone
+  v_aud2 := pg_temp.tpi_login('em_aud2', null, '{}');
+  perform pg_temp.tpi_create_auditor(v_tadm, v_aud2, v_t);
+  perform pg_temp.tpi_pg();
+  delete from public.user_roles where user_id = v_aud2;
+  perform pg_temp.tpi_service();
+  fails := fails || coalesce(pg_temp.tpi_expect('EM1 a marked login with no auditor role',
+    format('insert into public.business_entity_members (entity_id, user_id, role, active) values (%L, %L, ''member'', true)', v_ent, v_aud2),
+    'auditor_login_cannot_hold_role'), '[two_person_identity_regression.sql EM1 failure (message had a NULL part)]');
+  perform pg_temp.tpi_pg();
+  -- a company admin's own PostgREST write (RLS bem_admin_write): an ordinary login is linked, the auditor login is not
+  v_dir := pg_temp.tpi_login('em_direct', null, '{}');
+  perform pg_temp.tpi_as(v_tadm);
+  fails := fails || coalesce(pg_temp.tpi_ok('EM2 a company admin links an ordinary login directly',
+    format('insert into public.business_entity_members (entity_id, user_id, role, active) values (%L, %L, ''member'', true)', v_ent, v_dir)), '[two_person_identity_regression.sql EM2 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.tpi_ok('EM2 a company admin deactivates it directly',
+    format('update public.business_entity_members set active = false where entity_id = %L and user_id = %L', v_ent, v_dir)), '[two_person_identity_regression.sql EM2 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.tpi_expect('EM1 a company admin links the auditor login directly',
+    format('insert into public.business_entity_members (entity_id, user_id, role, active) values (%L, %L, ''member'', true)', v_ent, v_aud),
+    'auditor_login_cannot_hold_role'), '[two_person_identity_regression.sql EM1 failure (message had a NULL part)]');
+  perform pg_temp.tpi_pg();
+  if not exists (select 1 from public.business_entity_members m where m.entity_id = v_ent and m.user_id = v_dir and not m.active) then
+    fails := fails || coalesce('[EM2 the company admin''s direct link is missing] ', '[two_person_identity_regression.sql EM2 failure (message had a NULL part)]');
+  end if;
 
   -- invite-entity-member for an ordinary login: upsert, then grant_entity_member_access
   perform pg_temp.tpi_service();
@@ -1165,6 +1405,7 @@ begin
 
   -- a direct database session (a migration, a fixture: the 'migration' path) may still write one, e.g. a membership
   -- from before the trigger. On the application's paths it can be wound down, never re-granted or changed.
+  perform set_config('role', 'none', true);          -- the owner's own login, no SET ROLE (as a migration runs)
   fails := fails || coalesce(pg_temp.tpi_ok('EM9 a direct database session links an auditor login',
     format('insert into public.business_entity_members (entity_id, user_id, role, active) values (%L, %L, ''member'', true)', v_ent2, v_aud)), '[two_person_identity_regression.sql:1158 failure (message had a NULL part)]');
   select m.id into v_mem from public.business_entity_members m where m.entity_id = v_ent2 and m.user_id = v_aud;
@@ -1183,10 +1424,25 @@ begin
   perform pg_temp.tpi_service();
   fails := fails || coalesce(pg_temp.tpi_expect('EM8 promote a legacy auditor membership', format('update public.business_entity_members set role = ''admin'' where id = %L', v_mem), 'auditor_login_cannot_hold_role'), '[two_person_identity_regression.sql:1161 failure (message had a NULL part)]');
   fails := fails || coalesce(pg_temp.tpi_ok('EM8 touch a legacy auditor membership', format('update public.business_entity_members set created_at = created_at where id = %L', v_mem)), '[two_person_identity_regression.sql:1162 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.tpi_ok('EM8 re-save an active legacy auditor membership with the same values', format('update public.business_entity_members set user_id = user_id, active = active, role = role where id = %L', v_mem)), '[two_person_identity_regression.sql EM8 failure (message had a NULL part)]');
   fails := fails || coalesce(pg_temp.tpi_ok('EM8 deactivate and demote a legacy auditor membership', format('update public.business_entity_members set active = false, role = ''viewer'' where id = %L', v_mem)), '[two_person_identity_regression.sql:1163 failure (message had a NULL part)]');
   fails := fails || coalesce(pg_temp.tpi_ok('EM8 deactivate a legacy auditor membership', format('update public.business_entity_members set active = false where id = %L', v_mem)), '[two_person_identity_regression.sql:1164 failure (message had a NULL part)]');
   fails := fails || coalesce(pg_temp.tpi_expect('EM8 reactivate a legacy auditor membership', format('update public.business_entity_members set active = true where id = %L', v_mem), 'auditor_login_cannot_hold_role'), '[two_person_identity_regression.sql:1165 failure (message had a NULL part)]');
   fails := fails || coalesce(pg_temp.tpi_expect('EM8 re-role an inactive legacy auditor membership', format('update public.business_entity_members set role = ''owner'', active = true where id = %L', v_mem), 'auditor_login_cannot_hold_role'), '[two_person_identity_regression.sql:1166 failure (message had a NULL part)]');
+  perform pg_temp.tpi_pg();
+  -- EM10: the direct-session exemption is the table owner's only: a direct session as a role that inherits
+  -- authenticated (not postgres, not a superuser) is refused like the application's paths
+  v_new := pg_temp.tpi_login('em_direct2', null, '{}');
+  create role tpi_direct nologin inherit;
+  grant authenticated to tpi_direct;
+  grant tpi_direct to postgres;
+  perform set_config('role', 'tpi_direct', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_tadm, 'role', 'authenticated')::text, true);
+  fails := fails || coalesce(pg_temp.tpi_expect('EM10 a non-owner direct session links an auditor login',
+    format('insert into public.business_entity_members (entity_id, user_id, role, active) values (%L, %L, ''member'', true)', v_ent, v_aud),
+    'auditor_login_cannot_hold_role'), '[two_person_identity_regression.sql EM10 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.tpi_ok('EM10 a non-owner direct session links an ordinary login',
+    format('insert into public.business_entity_members (entity_id, user_id, role, active) values (%L, %L, ''member'', true)', v_ent, v_new)), '[two_person_identity_regression.sql EM10 failure (message had a NULL part)]');
   perform pg_temp.tpi_pg();
 
   if fails is null then raise exception 'two_person_identity EM: the failure text became NULL'; end if;
@@ -1205,7 +1461,7 @@ end $$;
 do $$
 declare
   v_p uuid; v_o uuid; v_u uuid; v_x uuid; v_fwd text; v_perm text; v_step text; v_err text; v_audit int; v_res text;
-  v_hist text; v_n int; fails text := '';
+  v_hist text; v_want text; v_prt int; v_n int; fails text := '';
   v_perms constant text[] := array['MRPT', 'MRTP', 'MPRT', 'MPTR', 'MTRP', 'MTPR', 'RMPT', 'RMTP', 'RPMT', 'RPTM', 'RTMP', 'RTPM',
                                    'PMRT', 'PMTR', 'PRMT', 'PRTM', 'PTMR', 'PTRM', 'TMRP', 'TMPR', 'TRMP', 'TRPM', 'TPMR', 'TPRM'];
 begin
@@ -1218,7 +1474,7 @@ begin
   delete from public.schads_pay_rates where tenant_id = v_o;
   foreach v_fwd in array array['profile_first', 'role_first'] loop
     foreach v_perm in array v_perms loop
-      v_res := null; v_hist := null;
+      v_res := null; v_hist := null; v_prt := null;
       begin
         v_err := ''; v_audit := null;
         perform pg_temp.tpi_service();
@@ -1249,6 +1505,7 @@ begin
                         exists (select 1 from public.tenants t where t.id = v_o), exists (select 1 from public.user_roles ur where ur.user_id = v_u));
         select string_agg(h.op || ':' || h.via || ':' || coalesce((h.tenant_id = v_o)::text, 'none'), ',' order by h.id) into v_hist
           from public.user_role_history h where h.user_id = v_u;
+        select count(*) into v_prt from public.audit_logs l where l.tenant_id = v_p and l.new_data->>'user_id' = v_u::text;
         raise exception 'tpi_ob_undo';
       exception when others then
         if sqlerrm is distinct from 'tpi_ob_undo' then v_res := 'crashed: ' || coalesce(sqlerrm, '?'); end if;
@@ -1256,9 +1513,18 @@ begin
       if v_res is distinct from 'ok audit_rows_in_O=0 O_left=f role_left=f' then
         fails := fails || coalesce(format('[OB %s %s: %s] ', v_fwd, v_perm, coalesce(v_res, 'null')), '[two_person_identity_regression.sql:1234 failure (message had a NULL part)]');
       end if;
-      -- the founding grant is still recorded (in O when the profile was written first) and so is its rollback
-      if v_fwd = 'profile_first' and v_perm in ('MRPT', 'RPMT') and v_hist is distinct from 'grant:service_role:true,revoke:service_role:true' then
-        fails := fails || coalesce(format('[OB %s %s history: %s] ', v_fwd, v_perm, coalesce(v_hist, 'none')), '[two_person_identity_regression.sql:1238 failure (message had a NULL part)]');
+      -- nothing in PRTCAS's log (no fallback for a login with no organisation)
+      if v_prt is distinct from 0 then
+        fails := fails || coalesce(format('[OB %s %s: %s audit row(s) in PRTCAS''s log] ', v_fwd, v_perm, coalesce(v_prt::text, '?')), '[two_person_identity_regression.sql OB failure (message had a NULL part)]');
+      end if;
+      -- the founding grant and its rollback are always in the history: the grant in O when the profile was written
+      -- first; the rollback revoke in O when the profile still had it, or (a later request) its history did
+      v_want := case when v_fwd = 'profile_first' then 'grant:service_role:true,revoke:service_role:true'
+                     when strpos(v_perm, 'R') < strpos(v_perm, 'P') and strpos(v_perm, 'R') < strpos(v_perm, 'T')
+                       then 'grant:service_role:none,revoke:service_role:true'
+                     else 'grant:service_role:none,revoke:service_role:none' end;
+      if v_hist is distinct from v_want then
+        fails := fails || coalesce(format('[OB %s %s history: %s, expected %s] ', v_fwd, v_perm, coalesce(v_hist, 'none'), v_want), '[two_person_identity_regression.sql:1238 failure (message had a NULL part)]');
       end if;
     end loop;
   end loop;
@@ -1295,6 +1561,36 @@ begin
   v_x := pg_temp.tpi_login('ob_g', v_o, '{company_admin}');
   if not exists (select 1 from public.audit_logs l where l.tenant_id = v_o and l.action = 'user_role_granted' and l.new_data->>'user_id' = v_x::text) then
     fails := fails || coalesce('[OB5 a migration-path company_admin grant in an unaudited organisation was not logged] ', '[two_person_identity_regression.sql:1274 failure (message had a NULL part)]');
+  end if;
+  -- OB6: ... and on the signed-in (definer) path
+  insert into public.tenants (name, slug, plan, created_at) values ('TPI OB def', 'tpi-obd-' || substr(md5(random()::text), 1, 8), 'starter', now() - interval '1 minute') returning id into v_o;
+  v_x := pg_temp.tpi_login('ob_d', v_o, '{}');
+  execute format('create function pg_temp.tpi_ob_definer_grant() returns void language sql security definer as %L',
+                 format('insert into public.user_roles (user_id, role) values (%L, ''company_admin'')', v_x));
+  perform pg_temp.tpi_as(pg_temp.tpi_id('tadm'));
+  perform pg_temp.tpi_ob_definer_grant();
+  perform pg_temp.tpi_pg();
+  if not exists (select 1 from public.audit_logs l where l.tenant_id = v_o and l.action = 'user_role_granted' and l.new_data->>'user_id' = v_x::text
+                    and l.new_data->>'via' = 'definer') then
+    fails := fails || coalesce('[OB6 a definer-path company_admin grant in an unaudited organisation was not logged] ', '[two_person_identity_regression.sql OB6 failure (message had a NULL part)]');
+  end if;
+  -- OB7: an organisation whose only audit entries are role changes is audited: its service-role company_admin grant
+  -- is logged
+  insert into public.tenants (name, slug, plan, created_at) values ('TPI OB roles', 'tpi-obr-' || substr(md5(random()::text), 1, 8), 'starter', now() - interval '1 minute') returning id into v_o;
+  v_x := pg_temp.tpi_login('ob_r', v_o, '{}');
+  perform pg_temp.tpi_service();
+  insert into public.user_roles (user_id, role) values (v_x, 'manager');
+  perform pg_temp.tpi_pg();
+  select count(*) into v_n from public.audit_logs l where l.tenant_id = v_o and l.action not like 'user\_role\_%';
+  if v_n <> 0 or not exists (select 1 from public.audit_logs l where l.tenant_id = v_o and l.action = 'user_role_granted') then
+    fails := fails || coalesce(format('[OB7 fixture: the organisation should hold only its manager grant''s audit row (%s other)] ', v_n), '[two_person_identity_regression.sql OB7 failure (message had a NULL part)]');
+  end if;
+  perform pg_temp.tpi_service();
+  insert into public.user_roles (user_id, role) values (v_x, 'company_admin');
+  perform pg_temp.tpi_pg();
+  if not exists (select 1 from public.audit_logs l where l.tenant_id = v_o and l.action = 'user_role_granted' and l.new_data->>'user_id' = v_x::text
+                    and l.new_data->>'role' = 'company_admin') then
+    fails := fails || coalesce('[OB7 a service-role company_admin grant in an organisation audited only for role changes was not logged] ', '[two_person_identity_regression.sql OB7 failure (message had a NULL part)]');
   end if;
 
   if fails is null then raise exception 'two_person_identity OB: the failure text became NULL'; end if;
@@ -1446,6 +1742,41 @@ begin
   fails := fails || coalesce(pg_temp.tpi_ok('MX5 re-type a lone viewer row to auditor', format('update public.user_roles set role = ''auditor'' where user_id = %L', v_x)), '[two_person_identity_regression.sql:1423 failure (message had a NULL part)]');
   perform pg_temp.tpi_pg();
   if not public._is_auditor_account(v_x) then fails := fails || coalesce('[MX5 the re-typed login is not marked] ', '[two_person_identity_regression.sql:1425 failure (message had a NULL part)]'); end if;
+
+  -- MX7: a mark the auditor issues itself names no issuer. A legacy assignment that names the auditor as its own
+  -- issuer, then the auditor's own auditor_begin_session adding its 'auditor' row: marked_by stays empty
+  v_x := pg_temp.tpi_login('mx_selfmark', null, '{}');
+  perform pg_temp.tpi_service();
+  insert into public.auditor_assignments (auditor_user_id, tenant_id, assigned_by, status) values (v_x, v_t, v_x, 'active');
+  perform pg_temp.tpi_as(v_x);
+  perform public.auditor_begin_session();
+  perform pg_temp.tpi_pg();
+  if not public.has_role(v_x, 'auditor') then fails := fails || coalesce('[MX7 fixture: the session did not add the auditor role] ', '[two_person_identity_regression.sql MX7 failure (message had a NULL part)]'); end if;
+  if (select format('%s/%s', a.first_tenant_id = v_t, coalesce(a.marked_by::text, 'none')) from public.auditor_accounts a where a.user_id = v_x) is distinct from 't/none' then
+    fails := fails || coalesce(format('[MX7 a self-issued mark: %s] ', (select coalesce(a.marked_by::text, 'none') from public.auditor_accounts a where a.user_id = v_x)), '[two_person_identity_regression.sql MX7 failure (message had a NULL part)]');
+  end if;
+  -- ... and a signed-in issuer is recorded: 'auditor' added for a bare login by T's admin through a definer function
+  v_x := pg_temp.tpi_login('mx_defmark', null, '{}');
+  execute format('create function pg_temp.tpi_definer_auditor() returns void language sql security definer as %L',
+                 format('insert into public.user_roles (user_id, role) values (%L, ''auditor'')', v_x));
+  perform pg_temp.tpi_as(v_tadm);
+  perform pg_temp.tpi_definer_auditor();
+  perform pg_temp.tpi_pg();
+  if (select format('%s/%s', a.source, a.marked_by = v_tadm) from public.auditor_accounts a where a.user_id = v_x) is distinct from 'auditor_role/t' then
+    fails := fails || coalesce('[MX7 a signed-in issuer of the auditor role is not recorded on the mark] ', '[two_person_identity_regression.sql MX7 failure (message had a NULL part)]');
+  end if;
+  -- ... and on an assignment the signed-in issuer is recorded, not the row's own assigned_by claim
+  v_x := pg_temp.tpi_login('mx_defasg', null, '{}');
+  execute format('create function pg_temp.tpi_definer_assign() returns void language sql security definer as %L',
+                 format('insert into public.auditor_assignments (auditor_user_id, tenant_id, assigned_by, status) values (%L, %L, %L, ''active'')',
+                        v_x, v_t, v_op));
+  perform pg_temp.tpi_as(v_tadm);
+  perform pg_temp.tpi_definer_assign();
+  perform pg_temp.tpi_pg();
+  if (select format('%s/%s/%s', a.source, a.first_tenant_id = v_t, a.marked_by = v_tadm) from public.auditor_accounts a where a.user_id = v_x)
+     is distinct from 'auditor_assignment/t/t' then
+    fails := fails || coalesce('[MX7 a signed-in issuer of an assignment is not recorded on the mark] ', '[two_person_identity_regression.sql MX7 failure (message had a NULL part)]');
+  end if;
 
   -- a SECURITY DEFINER function reached by an anonymous caller is recorded as 'definer'
   v_x := pg_temp.tpi_login('mx_anon', null, '{}');
