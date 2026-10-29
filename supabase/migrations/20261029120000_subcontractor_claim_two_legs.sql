@@ -1989,7 +1989,7 @@ create trigger ndis_price_guide_claim_legs_reset
 -- 13c. R1-3: a space visit that leaves its invoice is billed again only with two fresh sign-offs. When a live invoice
 --      link of a shift with a (not rejected) space claim is released or deleted - Remove line
 --      (remove_weekly_invoice_line, 'removed_by_staff'), the invoice deleted (tg_invoices_release_shift_links,
---      'invoice_deleted'), a link row deleted or released directly by staff, or a cascade - and the shift is no longer
+--      'invoice_deleted'), or a link row deleted (a cascade; the app can only read links) - and the shift is no longer
 --      on any live invoice: its legs are cleared (shift_authorization_reset, changed ['invoice_removed']), and an
 --      authorised claim goes back to pending_review (subcontractor_claim_reopened), losing the signers it copied from
 --      the shift. Billing it again then waits for both legs (awaiting_claim_review, never an unauthorised delivery);
