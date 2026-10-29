@@ -169,8 +169,8 @@
 -- Review round 3 (findings F-A, F-B; decisions D1..D5). More fixture: e_in = an in-house worker; TL_PG_PRE_ITEM = a
 -- second price-guide-only item; PatRev = a participant whose only active plan is under review.
 --   N2  D1: tenant staff can't insert a per-shift invoice (source_type client_shift or shift), point an invoice at a
---       shift or move one to another shift (42501); an ordinary edit of one, server code (as postgres) and a SECURITY
---       DEFINER function still can
+--       shift (its type and id, or only its type), or move one to another shift (42501), and a refused write changes
+--       nothing; an ordinary edit of one, server code (as postgres) and a SECURITY DEFINER function still can
 --   H5  _shift_on_live_invoice: a live weekly line counts; a per-shift invoice row, a released link and a link on a
 --       deleted invoice don't
 --   X7  D1 (atk8): a billed space visit with a per-shift invoice row naming it: removing its line still clears the legs
@@ -359,6 +359,7 @@ declare
   -- round 3
   v_case jsonb; v_att0 uuid; v_n3 int; v_txt2 text; v_txt3 text; v_txt4 text; v_txt5 text; j3 jsonb;
   v_e_in uuid; v_pg2 uuid; v_patrev uuid; v_m_patrev uuid; v_inv3 uuid; v_inv4 uuid; v_inv5 uuid; v_inv6 uuid;
+  v_inv7 uuid; v_txt6 text; v_txt7 text; v_txt8 text;
   v_att2 uuid; v_item2 text := '01_010_0107_1_1'; v_row2 record;
   sp_f1 uuid; c_f1 uuid; sp_f2 uuid; c_f2 uuid; s_g1f uuid; s_g2 uuid;
   s_p1 uuid; s_p2 uuid; s_p3 uuid; s_p3b uuid; s_p4 uuid; s_p5 uuid; s_p6 uuid; s_p6b uuid; s_p7 uuid; s_p8 uuid;
@@ -2811,23 +2812,41 @@ begin
   insert into public.invoices (tenant_id, invoice_number, status, subtotal, tax_amount, total, source_type, created_by)
   values (v_t, 'TL-N2-M-' || left(sp_f1::text, 8), 'draft', 10, 0, 10, 'manual', v_mgr) returning id into v_inv4;
   v_txt3 := pg_temp.tl_try(format('update public.invoices set source_type = ''client_shift'', source_id = %L where id = %L', sp_f1, v_inv4));
+  -- a manual invoice that already carries the visit's id as its source_id: only the type changes
+  insert into public.invoices (tenant_id, invoice_number, status, subtotal, tax_amount, total, source_type, source_id, created_by)
+  values (v_t, 'TL-N2-T-' || left(sp_f1::text, 8), 'draft', 10, 0, 10, 'manual', sp_f1, v_mgr) returning id into v_inv7;
+  v_txt6 := pg_temp.tl_try(format('update public.invoices set source_type = ''shift'' where id = %L', v_inv7));
   perform pg_temp.tl_su();
+  -- what those writes left (read now), then undo whatever a broken guard let through, so the per-shift fixture rows
+  -- below don't trip the one-source-row index (idx_invoices_source_dedup) and the later pins still see this visit
+  v_txt7 := coalesce((select source_type || '|' || coalesce(source_id::text, '-') from public.invoices where id = v_inv4), '-')
+            || '/' || coalesce((select source_type from public.invoices where id = v_inv7), '-')
+            || '/' || (select count(*) from public.invoices
+                        where invoice_number in ('TL-N2-A-' || left(sp_f1::text, 8), 'TL-N2-B-' || left(sp_f1::text, 8)))::text;
+  delete from public.invoices
+   where id = v_inv7 or invoice_number in ('TL-N2-A-' || left(sp_f1::text, 8), 'TL-N2-B-' || left(sp_f1::text, 8));
+  update public.invoices set source_type = 'manual', source_id = null where id = v_inv4;
   -- the same per-shift row written by server code (as postgres: a legacy row), and through a SECURITY DEFINER function
+  -- (on a visit no other per-shift row names)
   insert into public.invoices (tenant_id, invoice_number, status, subtotal, tax_amount, total, source_type, source_id)
   values (v_t, 'TL-LEG-' || left(sp_f1::text, 8), 'draft', 0, 0, 0, 'client_shift', sp_f1) returning id into v_inv3;
   perform pg_temp.tl_as(v_mgr);
   v_txt4 := pg_temp.tl_try(format('update public.invoices set source_id = %L where id = %L', s_ctrl, v_inv3));
   v_txt5 := pg_temp.tl_try(format('update public.invoices set notes = ''tl edited'' where id = %L', v_inv3));
-  v_uuid := pg_temp.tl_definer_shift_invoice(v_t, s_ctrl, 'TL-DEF-' || left(s_ctrl::text, 8));
+  v_uuid := pg_temp.tl_definer_shift_invoice(v_t, s_aud, 'TL-DEF-' || left(s_aud::text, 8));
   perform pg_temp.tl_su();
+  v_txt8 := coalesce((select source_type || '|' || coalesce(source_id::text, '-') from public.invoices where id = v_inv3), '-');
+  update public.invoices set source_type = 'client_shift', source_id = sp_f1 where id = v_inv3;
   if v_txt not like '42501 Per-shift invoices are retired%' or v_txt2 not like '42501 Per-shift invoices are retired%'
-     or v_txt3 not like '42501 Per-shift invoices are retired%' or v_txt4 not like '42501 Per-shift invoices are retired%' then
-    fails := fails || coalesce('[N2 staff wrote a per-shift invoice: ' || v_txt || ' / ' || v_txt2 || ' / ' || v_txt3 || ' / ' || v_txt4 || '] ', '[N2 (failed; its message had a NULL)] ');
+     or v_txt3 not like '42501 Per-shift invoices are retired%' or v_txt4 not like '42501 Per-shift invoices are retired%'
+     or v_txt6 not like '42501 Per-shift invoices are retired%' then
+    fails := fails || coalesce('[N2 staff wrote a per-shift invoice: ' || v_txt || ' / ' || v_txt2 || ' / ' || v_txt3 || ' / ' || v_txt4 || ' / ' || v_txt6 || '] ', '[N2 (failed; its message had a NULL)] ');
+  end if;
+  if v_txt7 is distinct from 'manual|-/manual/0' or v_txt8 is distinct from 'client_shift|' || sp_f1::text then
+    fails := fails || coalesce('[N2 a refused write changed an invoice anyway: ' || v_txt7 || ' / ' || v_txt8 || '] ', '[N2 (failed; its message had a NULL)] ');
   end if;
   if v_txt5 is distinct from 'ALLOWED' or (select notes from public.invoices where id = v_inv3) is distinct from 'tl edited'
-     or (select source_type from public.invoices where id = v_inv4) is distinct from 'manual'
-     or (select source_id from public.invoices where id = v_inv4) is not null
-     or not exists (select 1 from public.invoices where id = v_uuid and source_type = 'client_shift' and source_id = s_ctrl) then
+     or not exists (select 1 from public.invoices where id = v_uuid and source_type = 'client_shift' and source_id = s_aud) then
     fails := fails || coalesce('[N2 an ordinary edit, or a server-side per-shift invoice, was refused: ' || coalesce(v_txt5, '-') || '] ', '[N2 (failed; its message had a NULL)] ');
   end if;
   delete from public.invoices where id = v_uuid;
