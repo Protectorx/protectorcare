@@ -171,6 +171,7 @@ jobs:
             shift_cost_estimates_rls_regression.sql \
             swap_blocker_overlap_regression.sql \
             cross_tenant_function_guards_regression.sql \
+            restrictive_auditor_policies_regression.sql \
             production_only_schema_backport_regression.sql \
             help_guide_misses_regression.sql \
             help_conversations_regression.sql \
