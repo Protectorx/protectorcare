@@ -950,7 +950,9 @@ end; $function$;
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- 6. The hourly sweeper skips what bill_completed_shift now refuses without recording a liability (otherwise those
---    shifts would be rescanned every run, oldest first, and crowd billable shifts out of its batch).
+--    shifts would be rescanned every run, oldest first, and crowd billable shifts out of its batch). Round 2: when it
+--    fails to bill a staged visit (a remittance failure now rolls that billing back, R1-C3) it raises the billing_failed
+--    alert, as authorize_shift does; other failures stay a warning as before.
 -- ---------------------------------------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.bill_unbilled_completed_shifts(_limit integer DEFAULT 50)
  RETURNS jsonb
@@ -1002,6 +1004,16 @@ begin
     exception when others then
       v_skipped := v_skipped + 1;
       raise warning '[bill_unbilled_completed_shifts] shift % failed: %', r.id, sqlerrm;
+      -- A staged visit's billing now rolls back whole when its remittance fails (R1-C3), and this run may be its first
+      -- attempt: raise the alert authorize_shift raises, where staff look (de-duplicated while open).
+      if exists (select 1 from public.subcontractor_shift_claims sc where sc.shift_id = r.id) then
+        begin
+          perform public._raise_shift_alert(cs.tenant_id, cs.id, cs.client_id, cs.employee_id,
+                    'billing_failed', 'high', 'Shift authorized but billing failed', sqlerrm)
+             from public.client_shifts cs where cs.id = r.id;
+        exception when others then null;
+        end;
+      end if;
     end;
   end loop;
 
