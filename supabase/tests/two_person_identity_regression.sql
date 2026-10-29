@@ -18,10 +18,11 @@
 --   D  5d: the functions that can set profiles.tenant_id are exactly the reviewed list; a planted writer of every shape
 --      is reported (sub-selects, row SET, BEGIN ATOMIC, quoting, comments, spacing, CTE, upsert, MERGE, EXECUTE, INSERT
 --      without a column list, UPDATE ONLY, procedures, other schemas, BEFORE INSERT/UPDATE triggers on profiles; ';',
---      '--' and '/*' inside string, E'' and dollar-quoted literals, nested comments, $ in identifiers, U&"" names,
+--      '--' and '/*' inside string, E'' and dollar-quoted literals, nested comments, keywords glued to block
+--      comments, a backslash-ending standard (or typed) string before a '--' literal, $ in identifiers, U&"" names,
 --      SQL text in a literal) and a non-writer is not; D0: so is every non-function shape (updatable views over
 --      profiles, directly or nested, rules that write profiles, a DEFAULT on profiles.tenant_id, a child table of
---      profiles, a pg_cron job), and read-only views, quiet rules and reading cron jobs are not
+--      profiles, a pg_cron job, active or not, named or not), and read-only views, quiet rules and reading cron jobs are not
 --   R2 for X = op and X = ca: a create-auditor login stamped into P can't be given any staff role (RPC, direct write or
 --      service role), stays read-only after X removes its auditor role, and is refused in every two-person control
 --   V1 X can't insert an assignment directly; V2 a login with its own role/tenant/membership/worker link can't be made an
@@ -131,10 +132,10 @@ end $f$;
 -- subtransaction.
 -- ===================================================================================================================
 do $$
-declare v_txt text; fails text := '';
+declare v_txt text; v_job bigint; v_unnamed bigint; v_writers text[]; fails text := '';
   c_writers constant text[] := array['default on profiles.tenant_id', 'child table tpi_gd_child', 'view tpi_gd_view',
     'view tpi_gd_view_nested', 'view tpi_gd_view_io', 'view tpi_gd_view_ins', 'rule tpi_gd_view_ins_r on tpi_gd_view_ins',
-    'rule tpi_gd_join on tpi_gd_t', 'rule tpi_gd_join_lit on tpi_gd_t', 'cron job tpi-gd-writer'];
+    'rule tpi_gd_join on tpi_gd_t', 'rule tpi_gd_join_lit on tpi_gd_t', 'cron job tpi-gd-writer', 'cron job tpi-gd-writer-off'];
 begin
   begin
     -- writers: a column default (every new sign-up would join that organisation), a child table (its rows read as
@@ -156,6 +157,14 @@ begin
     create rule tpi_gd_join_lit as on insert to public.tpi_gd_t
       do also select length('update public.profiles set full_name = ''x''');
     perform cron.schedule('tpi-gd-writer', '0 0 1 1 *', 'update public.profiles set tenant_id = null where false');
+    -- (an inactive job too: cron.alter_job can switch it back on without changing its command)
+    v_job := cron.schedule('tpi-gd-writer-off', '0 0 1 1 *', 'update public.profiles set tenant_id = null where false');
+    perform cron.alter_job(job_id := v_job, active := false);
+    -- (and an unnamed job: the gate reports it by its jobid)
+    v_unnamed := cron.schedule('0 0 1 1 *', 'update public.profiles set tenant_id = null where false');
+    if (select j.active from cron.job j where j.jobid = v_job) is distinct from false then
+      fails := fails || coalesce(format('[D0 the planted cron job %s was not made inactive] ', v_job), '[two_person_identity_regression.sql D0 failure (message had a NULL part)]');
+    end if;
     -- not writers: read-only views (an aggregate, a view over it, DELETE only through a trigger), rules that do not
     -- write profiles (one reads it, one reads a view over it), pg_cron jobs that read it or write it but not tenant_id
     create view public.tpi_gd_ro as select p.tenant_id, count(*) as n from public.profiles p group by p.tenant_id;
@@ -168,10 +177,11 @@ begin
     perform cron.schedule('tpi-gd-reader', '0 0 1 1 *', 'select count(*) from public.profiles where tenant_id is null');
     perform cron.schedule('tpi-gd-toucher', '0 0 1 1 *', 'update public.profiles set updated_at = updated_at where false');
 
-    select string_agg(x, ', ') into v_txt from unnest(c_writers) x
+    v_writers := c_writers || format('cron job %s', v_unnamed);
+    select string_agg(x, ', ') into v_txt from unnest(v_writers) x
      where x not in (select w.signature from public._unreviewed_profile_tenant_writers() w);
     if v_txt is not null then fails := fails || coalesce(format('[D0 non-function writers not reported: %s] ', v_txt), '[two_person_identity_regression.sql D0 failure (message had a NULL part)]'); end if;
-    select string_agg(w.signature, ', ') into v_txt from public._unreviewed_profile_tenant_writers() w where w.signature <> all (c_writers);
+    select string_agg(w.signature, ', ') into v_txt from public._unreviewed_profile_tenant_writers() w where w.signature <> all (v_writers);
     if v_txt is not null then fails := fails || coalesce(format('[D0 reported, but not writers: %s] ', v_txt), '[two_person_identity_regression.sql D0 failure (message had a NULL part)]'); end if;
     raise exception 'tpi_d0_undo';
   exception when others then
@@ -513,6 +523,15 @@ begin
     $f$ begin execute $q$update public.profiles set $q$ || _s; end $f$ $d$;
   execute $d$create function public.tpi_gp_update_from(_u uuid, _t uuid) returns void language sql as
     $f$ update public.profiles p set tenant_id = x.t from (select _t as t) x where p.id = _u $f$ $d$;
+  -- (keywords glued to block comments, which still separate them; a standard string ending in a backslash, plain and
+  -- typed, then a '--' literal and the write on the same line: the backslash escapes nothing outside an E'' string,
+  -- so the '--' is a literal and the write is code)
+  execute $d$create function public.tpi_gp_glued_comment(_u uuid, _t uuid) returns void language plpgsql as
+    $f$ begin update/**/public.profiles/**/set tenant_id = _t where id = _u; end $f$ $d$;
+  execute $d$create function public.tpi_gp_bslash(_u uuid, _t uuid) returns void language plpgsql as
+    $f$ declare x text; y text; begin x := 'C:\'; y := '--'; update public.profiles set tenant_id = _t where id = _u; end $f$ $d$;
+  execute $d$create function public.tpi_gp_bslash_typed(_u uuid, _t uuid) returns void language plpgsql as
+    $f$ declare x text; y text; begin x := name'C:\'; y := '--'; update public.profiles set tenant_id = _t where id = _u; end $f$ $d$;
   execute $d$create function public.tpi_gp_trg_upd() returns trigger language plpgsql as
     'begin new.tenant_id := (select t.id from public.tenants t limit 1); return new; end'$d$;
   create trigger tpi_gp_trg_upd before update on public.profiles for each row execute function public.tpi_gp_trg_upd();
@@ -528,7 +547,8 @@ begin
       'tpi_gp_only(uuid,uuid)', 'tpi_gp_semicolon(uuid,uuid)', 'tpi_gp_dashes(uuid,uuid)', 'tpi_gp_blockopen(uuid,uuid)',
       'tpi_gp_dollar(uuid,uuid)', 'tpi_gp_estring(uuid,uuid)', 'tpi_gp_dollar_ident(uuid,uuid)', 'tpi_gp_uident(uuid,uuid)',
       'tpi_gp_nested_comment(uuid,uuid)', 'tpi_gp_format(uuid,uuid)', 'tpi_gp_helper_lit(uuid)', 'tpi_gp_helper_dollar()',
-      'tpi_gp_helper_quoted()', 'tpi_gp_helper_uident()', 'tpi_gp_execute_upper(text)', 'tpi_gp_execute_dollar(text)', 'tpi_gp_update_from(uuid,uuid)']) x
+      'tpi_gp_helper_quoted()', 'tpi_gp_helper_uident()', 'tpi_gp_execute_upper(text)', 'tpi_gp_execute_dollar(text)', 'tpi_gp_update_from(uuid,uuid)',
+      'tpi_gp_glued_comment(uuid,uuid)', 'tpi_gp_bslash(uuid,uuid)', 'tpi_gp_bslash_typed(uuid,uuid)']) x
    where x not in (select w.signature from public._unreviewed_profile_tenant_writers() w);
   if v_txt is not null then fails := fails || coalesce(format('[D4 new writers not reported: %s] ', v_txt), '[two_person_identity_regression.sql:405 failure (message had a NULL part)]'); end if;
   -- D5: and these are not writers (no false positives): tenant_id only before the write, an explicit column list
@@ -1228,6 +1248,28 @@ begin
     from public.user_role_history h where h.user_id = v_free;
   if v_txt is distinct from 'grant:company_admin:none,grant:manager:none,grant:platform_admin:none,revoke:company_admin:none,revoke:manager:none,revoke:platform_admin:none' then
     fails := fails || coalesce(format('[H9b history rows: %s] ', coalesce(v_txt, 'none')), '[two_person_identity_regression.sql H9b failure (message had a NULL part)]');
+  end if;
+  -- H9c: and the other roles the service role gives a tenant-less login (employee, viewer, provider), granted and revoked
+  -- by the service role: history rows with no organisation, no audit row anywhere (PRTCAS's included). P exists here,
+  -- so a PRTCAS fallback for any of them would show.
+  if public._prtcas_tenant_id() is null then
+    fails := fails || coalesce('[H9c no PRTCAS tenant, so the pin proves nothing] ', '[two_person_identity_regression.sql H9c failure (message had a NULL part)]');
+  end if;
+  v_free := pg_temp.tpi_login('h9c', null, '{}');
+  perform pg_temp.tpi_service();
+  insert into public.user_roles (user_id, role) values (v_free, 'employee'), (v_free, 'viewer'), (v_free, 'provider');
+  delete from public.user_roles where user_id = v_free;
+  perform pg_temp.tpi_pg();
+  select count(*) into v_n from public.audit_logs l
+   where l.new_data->>'user_id' = v_free::text
+      or (l.entity_type = 'user_roles' and l.entity_id in (select h.role_row_id from public.user_role_history h where h.user_id = v_free));
+  select count(*) into v_n2 from public.audit_logs l
+   where l.tenant_id = public._prtcas_tenant_id() and l.new_data->>'user_id' = v_free::text;
+  if v_n <> 0 then fails := fails || coalesce(format('[H9c tenant-less employee/viewer/provider grants and revokes by the service role were written to %s audit row(s), %s of them in PRTCAS''s log] ', v_n, v_n2), '[two_person_identity_regression.sql H9c failure (message had a NULL part)]'); end if;
+  select string_agg(h.op || ':' || h.role::text || ':' || coalesce(h.tenant_id::text, 'none') || ':' || h.via, ',' order by h.op, h.role::text) into v_txt
+    from public.user_role_history h where h.user_id = v_free;
+  if v_txt is distinct from 'grant:employee:none:service_role,grant:provider:none:service_role,grant:viewer:none:service_role,revoke:employee:none:service_role,revoke:provider:none:service_role,revoke:viewer:none:service_role' then
+    fails := fails || coalesce(format('[H9c history rows: %s] ', coalesce(v_txt, 'none')), '[two_person_identity_regression.sql H9c failure (message had a NULL part)]');
   end if;
   -- H14: a reason given to the RPC is not carried over to a later change in the same transaction
   v_free := pg_temp.tpi_login('h14', v_t, '{}');
