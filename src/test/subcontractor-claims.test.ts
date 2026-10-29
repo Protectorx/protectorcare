@@ -233,7 +233,7 @@ describe("review dialog", () => {
     expect(initialGross(c)).toBe("200.00");
     expect(amountClearsOtherSignOff(c, "250")).toBe(false);
     expect(signingLeg(c, "250", true)).toBe("prtcas");
-    expect(claimAmount(c)).toEqual({ value: 200, note: "Agreed before the item changed — sign again" });
+    expect(claimAmount(c)).toEqual({ value: 200, note: "Approved before the item changed — sign again" });
     expect(claimItem(c)).toBe(`Item ${ITEM_B}`);
     expect(legChips(c).map((l) => l.label)).toEqual(["Coordinator pending", "PRTCAS pending"]);
     // not cleared: a leg counts, no amount yet, or a space claim
@@ -323,12 +323,12 @@ describe("review toasts", () => {
   it("item_changed: a warning that nothing was recorded and both people must sign again for the new item", () => {
     expect(reviewToast(ITEM_CHANGED)).toEqual({
       tone: "warning",
-      message: `The visit's support item changed after the earlier sign-off (it is now ${ITEM_B}), so both sign-offs were cleared. Your sign-off was not recorded.`,
+      message: `The visit's support item changed after the earlier sign-off (it is now ${ITEM_B}), so the earlier sign-off was cleared. Your sign-off was not recorded.`,
       description: "Both people must sign again for the new item. Check the item and the amount, then sign.",
     });
     // a visit that now has no support item (allowed off the NDIA route)
     expect(reviewToast({ ...ITEM_CHANGED, approved_item: null }).message)
-      .toBe("The visit's support item changed after the earlier sign-off (it now has no NDIS support item), so both sign-offs were cleared. Your sign-off was not recorded.");
+      .toBe("The visit's support item changed after the earlier sign-off (it now has no NDIS support item), so the earlier sign-off was cleared. Your sign-off was not recorded.");
     // never a success, whatever else the body says
     expect(reviewToast({ ...ITEM_CHANGED, coordinator_done: true, leg: "coordinator" }).tone).toBe("warning");
   });
@@ -554,7 +554,7 @@ describe("SubcontractorClaims page", () => {
     const listCalls = dbRpcMock.mock.calls.filter(([fn]) => fn === "get_subcontractor_review_claims").length;
     fireEvent.click(within(dialog).getByRole("button", { name: "Sign as PRTCAS" }));
     await waitFor(() => expect(toastMock.warning).toHaveBeenCalledWith(
-      `The visit's support item changed after the earlier sign-off (it is now ${ITEM_B}), so both sign-offs were cleared. Your sign-off was not recorded.`,
+      `The visit's support item changed after the earlier sign-off (it is now ${ITEM_B}), so the earlier sign-off was cleared. Your sign-off was not recorded.`,
       { description: "Both people must sign again for the new item. Check the item and the amount, then sign." }));
     expect(toastMock.success).not.toHaveBeenCalled();
     // the list is read again, so the next sign-off is offered on the new item
@@ -568,15 +568,16 @@ describe("SubcontractorClaims page", () => {
     rpc.review_subcontractor_claim = { data: result({ leg: "prtcas", coordinator_done: false, prtcas_done: true, approved_gross: 250, approved_item: ITEM_B }), error: null };
     renderPage();
     const row = (await screen.findByText(/Mo ·/)).closest("tr")!;
-    expect(within(row).getByText("Agreed before the item changed — sign again")).toBeInTheDocument();
+    expect(within(row).getByText("Approved before the item changed — sign again")).toBeInTheDocument();
     expect(within(row).getByText(`Item ${ITEM_B}`)).toBeInTheDocument();
     expect(within(row).getByText("Coordinator pending")).toBeInTheDocument();
     expect(within(row).getByText("PRTCAS pending")).toBeInTheDocument();
     fireEvent.click(within(row).getByRole("button", { name: "Sign as PRTCAS" }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(`The visit's support item changed after the earlier sign-offs, so both were cleared. Two people must sign again for item ${ITEM_B}.`)).toBeInTheDocument();
-    expect(within(dialog).getByText(/Agreed at the earlier sign-offs, before the item changed: \$200\.00\. Check it before you sign\./)).toBeInTheDocument();
-    expect(within(dialog).queryByText(/Approved at the/)).not.toBeInTheDocument();
+    expect(within(dialog).getByText(`The visit's support item changed after the earlier sign-off, so it no longer counts. Two people must sign again for item ${ITEM_B}.`)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Approved at the earlier sign-off, before the item changed: \$200\.00\. Check it before you sign\./)).toBeInTheDocument();
+    // not the second sign-off's "Approved at the <leg> sign-off: $X" line
+    expect(within(dialog).queryByText(/Approved at the (coordinator|PRTCAS|first) sign-off/)).not.toBeInTheDocument();
     const input = within(dialog).getByLabelText(/NDIS claimable amount/) as HTMLInputElement;
     expect(input.value).toBe("200.00");
     fireEvent.change(input, { target: { value: "250" } });

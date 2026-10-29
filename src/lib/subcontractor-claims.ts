@@ -142,7 +142,7 @@ export function claimAmount(c: ReviewClaim): ClaimAmount {
   if (model === "mirror") {
     const approved = asAmount(c.approved_gross);
     if (approved !== null) {
-      return { value: approved, note: anyLeg(c) ? "Approved at the first sign-off" : "Agreed before the item changed — sign again" };
+      return { value: approved, note: anyLeg(c) ? "Approved at the first sign-off" : "Approved before the item changed — sign again" };
     }
     const est = asAmount(c.est_amount);
     if (est !== null) return { value: est, note: "Suggested — not approved yet" };
@@ -252,7 +252,7 @@ export type ReviewMode =
   /** Space: no amount to enter — it comes from the shift's price. */
   | { kind: "space" }
   /** Mirror, no sign-off counting: the reviewer sets the amount (prefilled with the suggestion). earlier: the
-   *  amount agreed before an item change cleared both sign-offs (signOffsCleared). */
+   *  amount approved before an item change cleared the earlier sign-off (signOffsCleared). */
   | { kind: "mirror_first"; earlier?: number }
   /** Mirror, one sign-off given: the approved amount is shown; changing it clears that sign-off. */
   | { kind: "mirror_second"; approved: number };
@@ -382,7 +382,7 @@ function itemChangedWarning(res: ReviewResult): ToastSpec {
   const item = res.approved_item?.trim() || null;
   return {
     tone: "warning",
-    message: `The visit's support item changed after the earlier sign-off (${item ? `it is now ${item}` : "it now has no NDIS support item"}), so both sign-offs were cleared. Your sign-off was not recorded.`,
+    message: `The visit's support item changed after the earlier sign-off (${item ? `it is now ${item}` : "it now has no NDIS support item"}), so the earlier sign-off was cleared. Your sign-off was not recorded.`,
     description: "Both people must sign again for the new item. Check the item and the amount, then sign.",
   };
 }
