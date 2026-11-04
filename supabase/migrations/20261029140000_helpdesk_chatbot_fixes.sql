@@ -703,7 +703,8 @@ declare
   v_lines text[] := (select coalesce(array_agg(case when length(l) > 1500 then left(l, 1499) || '…' else l end order by o), '{}'::text[])
                        from unnest(public._help_transcript_lines(_conversation_id)) with ordinality as u(l, o));
   v_n int;
-  v_msg text := nullif(btrim(regexp_replace(coalesce(_message, ''), '\r\n|[\r\v\f\u0085\u2028\u2029]', E'\n', 'g')), '');
+  -- their message as typed, without the characters _help_no_controls removes (line breaks kept, then normalised)
+  v_msg text := nullif(btrim(regexp_replace(public._help_no_controls(coalesce(_message, '')), '\r\n|[\r\v\f\u0085\u2028\u2029]', E'\n', 'g')), '');
   v_head text;
   v_all text;
   v_budget int;
@@ -896,7 +897,7 @@ grant execute on function public.help_handover_route() to authenticated;
 
 -- The organisation desk's raise (the worker's Support tab, the participant and family apps, and help_handover's
 -- organisation route). Unchanged from 20261001010000 except: the subject is put on one line (_help_one_line:
--- whitespace folded, control and bidirectional characters removed) before it is checked and stored, the
+-- whitespace folded, control and bidirectional characters removed; not cut) before it is checked and stored, the
 -- requester's name is stored on one line (at most 120 characters), and the managers' notification is one line
 -- whose name, kind and subject each go through _help_one_line (120 characters) and can't be NULL.
 create or replace function public.helpdesk_raise(_subject text, _description text default null,
@@ -909,8 +910,11 @@ set search_path = public, pg_catalog
 as $$
 declare r record; t public.helpdesk_tickets; v_recent int; v_prio text := coalesce(_priority, 'medium');
         v_enabled boolean; v_route text; v_link text; v_notified int;
-        -- one line (cut at 201, so the check below still refuses a subject longer than 200 characters)
-        v_subject text := public._help_one_line(_subject, 201);
+        -- one line, not cut: the check below refuses one longer than 200 characters (a cut could end on a
+        -- space, which the check trims, and so let a longer subject through cut short)
+        v_subject text := public._help_one_line(_subject, 2147483647);
+        -- the description as typed, without the characters _help_no_controls removes (line breaks kept)
+        v_desc text := nullif(btrim(public._help_no_controls(coalesce(_description, ''))), '');
 begin
   select * into r from public._helpdesk_requester();
   if r.kind is null then raise exception 'not_authorised' using errcode = '42501'; end if;
@@ -924,14 +928,14 @@ begin
       hint = 'Your organisation has no admin or manager to receive support requests. Contact them directly.';
   end if;
   if r.kind in ('participant','family') then v_prio := 'medium'; end if;
-  perform public._helpdesk_check_text(v_subject, _description, coalesce(_category, 'general'), v_prio);
+  perform public._helpdesk_check_text(v_subject, v_desc, coalesce(_category, 'general'), v_prio);
   select count(*) into v_recent from public.helpdesk_tickets
    where requester_user_id = auth.uid() and created_at > now() - interval '24 hours';
   if v_recent >= 20 then raise exception 'too_many_requests' using errcode = '54000', hint = 'You have raised 20 requests today. Add to an open one instead.'; end if;
 
   insert into public.helpdesk_tickets (tenant_id, subject, description, category, priority, requester_kind, requester_user_id,
                                        requester_name, employee_id, client_id, family_user_id, channel, created_by, routed_to)
-  values (r.tenant, v_subject, nullif(btrim(coalesce(_description, '')), ''), coalesce(_category, 'general'), v_prio, r.kind, auth.uid(),
+  values (r.tenant, v_subject, v_desc, coalesce(_category, 'general'), v_prio, r.kind, auth.uid(),
           public._help_one_line(r.who, 120), r.employee, r.client, r.family, case when r.kind in ('participant','family') then 'app' else 'portal' end, auth.uid(), v_route)
   returning * into t;
 
