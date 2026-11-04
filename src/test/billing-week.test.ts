@@ -21,9 +21,9 @@ vi.mock("@/integrations/supabase/db", () => {
 });
 
 import {
-  billBatchErrorText, billingFailedText, billingWeekEnd, billingWeekLabel, billingWeekStart, fetchShiftInvoiceMap,
-  invoiceDisplayNumber, isBillingFailure, isOpenWeeklyDraft, groupRefusals, issueReasonText, payerLabel, refusalText,
-  summariseBillResults, visitDateText, visitLabel, type BillResult,
+  billBatchErrorText, billingFailedText, billingWeekEnd, billingWeekLabel, billingWeekStart, completionBillingToast,
+  fetchShiftInvoiceMap, invoiceDisplayNumber, isBillingFailure, isOpenWeeklyDraft, groupRefusals, issueReasonText, payerLabel,
+  refusalText, summariseBillResults, visitDateText, visitLabel, type BillResult,
 } from "@/lib/billing-week";
 
 describe("billing week (Monday–Sunday)", () => {
@@ -256,7 +256,7 @@ const d10Label = (id: string) => {
   const k = Object.entries(D10).find(([, v]) => v === id)?.[0];
   return k ? visitLabel("RV Alice", D10_DATES[k]) : "a selected shift";
 };
-const REAUTH = "the sign-offs were cleared because the hours or price changed — both people need to sign again (Shift authorisation)";
+const REAUTH = "the sign-offs were cleared because the hours or price changed — both people need to sign again (Subcontractor Claims → Shift authorisations)";
 const results = (b: { results: unknown[] }) => b.results as unknown as BillResult[];
 
 describe("a visit whose sign-offs were cleared: awaiting re-authorisation (D10)", () => {
@@ -296,6 +296,58 @@ describe("a visit whose sign-offs were cleared: awaiting re-authorisation (D10)"
     const s = summariseBillResults(results(D10_AGAIN));
     expect(s.already.map((r) => r.shift_id)).toEqual([D10.r]);
     expect([s.added, s.refused, s.failed]).toEqual([[], [], []]);
+  });
+});
+
+// FIXES5 D15: the completion wizard (ShiftCompletionWizard) bills through bill_my_completed_shift and shows a visit that
+// wasn't billed in the same words as From Shifts' "Not invoiced" panel. Real bodies from the rolled-back round-5 probe on
+// 54322 (scratchpad rsc/fix5-ui/probe/d12_probe.sql; vt/fixtures.py checks these copies): W_R3 and W_U are the worker's own
+// call (r3 pre-authorised at $200, then raised to 2.4 h: sign-offs cleared; u delivered and never signed); W_N, W_N_AGAIN,
+// W_S2 and W_Q_PRE the manager's (in-house n billed, then again; s2 a staged space visit; q_pre not delivered yet).
+const W_R3 = {"billed": false, "reason": "awaiting_reauthorisation"};
+const W_U = {"billed": false, "reason": "unauthorized_subcontractor"};
+const W_N = {"unit": "H", "hours": 2.00, "total": 200.00, "billed": true, "fee_pct": null, "quantity": 2.00, "config_key": "ndis.ndia_managed", "invoice_id": "c3349843-7fbf-4098-9fab-e015fa354ae1", "week_start": "2026-10-19", "claim_route": "ndia_proda", "new_invoice": false, "week_closed": true, "line_item_id": "004ff257-2c03-4023-879d-19cb6b5f1205", "budget_debited": true, "claim_on_issue": true, "invoice_number": "DRAFT-c3349843-7fbf-4098-9fab-e015fa354ae1", "invoice_status": "draft", "ndis_claim_created": false, "remittance_created": false, "classification_version": "1"};
+const W_N_AGAIN = {"billed": true, "existing": true, "invoice_id": "c3349843-7fbf-4098-9fab-e015fa354ae1", "invoice_number": "DRAFT-c3349843-7fbf-4098-9fab-e015fa354ae1"};
+const W_S2 = {"billed": false, "reason": "awaiting_claim_review"};
+const W_Q_PRE = {"billed": false, "reason": "not_completed"};
+const OFFICE = "Your office will need to review it before it can be invoiced.";
+const NOT_BILLED = "Shift completed, but it wasn't billed automatically.";
+
+describe("the completion wizard's billing toast (D15)", () => {
+  it("a visit awaiting re-authorisation: From Shifts' words, then who reviews it", () => {
+    expect(completionBillingToast(W_R3, "RV Alice")).toEqual({
+      tone: "warning", message: NOT_BILLED,
+      description: `The sign-offs were cleared because the hours or price changed — both people need to sign again (Subcontractor Claims → Shift authorisations). ${OFFICE}`,
+    });
+  });
+  it("every other real refusal also uses refusalText, never the raw code", () => {
+    for (const [bill, words] of [
+      [W_U, "Subcontractor delivery not authorised."],
+      [W_S2, "Its subcontractor claim still needs both sign-offs (Subcontractor claims)."],
+      [W_Q_PRE, "Not completed."],
+    ] as const) {
+      const t = completionBillingToast(bill, "RV Alice")!;
+      expect(t).toEqual({ tone: "warning", message: NOT_BILLED, description: `${words} ${OFFICE}` });
+      expect(t.description).toBe(`${refusalText(bill).charAt(0).toUpperCase()}${refusalText(bill).slice(1)}. ${OFFICE}`);
+      expect(t.description).not.toContain(bill.reason);
+      expect(t.description).not.toContain("_");
+    }
+  });
+  it("a server blocker sentence is used as it is; no body or no reason says the server didn't say", () => {
+    expect(completionBillingToast({ billed: false, reason: "no_engagement_for_service_date", blocker: "No care plan covers RV Alice on 21 Oct 2026." }, "RV Alice")!.description)
+      .toBe(`No care plan covers RV Alice on 21 Oct 2026. ${OFFICE}`);
+    expect(completionBillingToast(null, "RV Alice")!.description).toBe(`The server didn't say why. ${OFFICE}`);
+    expect(completionBillingToast({ billed: false }, "RV Alice")!.description).toBe(`The server didn't say why. ${OFFICE}`);
+    expect(completionBillingToast({ billed: false, reason: "some_new_reason" }, "RV Alice")!.description).toBe(`Some new reason. ${OFFICE}`);
+  });
+  it("a billing failure is never reported as billed", () => {
+    expect(completionBillingToast({ billed: true, reason: "billing_failed", week_start: "2026-10-19" }, "RV Alice")!.tone).toBe("warning");
+  });
+  it("billed: names the participant's week; already on an invoice: nothing to say", () => {
+    expect(completionBillingToast(W_N, "RV Alice")).toEqual({ tone: "success", message: "Added to RV Alice's invoice for the week of 19–25 Oct." });
+    expect(completionBillingToast(W_N, null)).toEqual({ tone: "success", message: "Added to the participant's invoice for the week of 19–25 Oct." });
+    expect(completionBillingToast(W_N_AGAIN, "RV Alice")).toBeNull();
+    expect(completionBillingToast({ billed: true }, "RV Alice")).toBeNull();
   });
 });
 

@@ -39,10 +39,24 @@
 --      a worker's other fields; D2 adm can't unlink an entity from its provider
 --   E1 mgr can't insert or update a provider remittance, nor insert or reopen a subcontractor claim, and still reads
 --      remittances
---   F1 a manager with no tenant can't give (or reject) a leg on T's shift
+--   F1 a manager with no tenant can't give (or reject) a leg on T's shift (also, 20261029120000 round 5: refused as
+--      not authorised before any amount is asked for - these calls send none)
+--   (20261029120000 round 5, D12: every other sign-off here sends the amount the queue shows, sag_seen)
 
 \set ON_ERROR_STOP on
 begin;
+
+-- 20261029120000 (round 5, D12): authorize_shift takes the amount the caller was shown (_seen_total), and the app (a
+-- client session) must send it. A faithful app sends what the Shift authorisations card shows: what the shift bills
+-- now (_shift_billable_amount; 0 with no price), read here as postgres whoever is acting.
+create or replace function pg_temp.sag_seen(_shift uuid) returns numeric language plpgsql as $f$
+declare v_role text := current_setting('role'); v numeric;
+begin
+  perform set_config('role', 'postgres', true);
+  select coalesce(b.total, 0) into v from public._shift_billable_amount(_shift) b;
+  perform set_config('role', v_role, true);
+  return v;
+end $f$;
 
 do $$
 declare
@@ -301,19 +315,19 @@ begin
 
   -- ---- A9: the queue ------------------------------------------------------------------------------------------
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
-  j := public.authorize_shift(s1, 'coordinator', true, null);
+  j := public.authorize_shift(s1, 'coordinator', true, null, pg_temp.sag_seen(s1));
   if j->>'status' is distinct from 'pending' or not coalesce((j->>'coordinator_done')::boolean, false) then
     fails := fails || '[A9 coordinator leg through the queue returned ' || j::text || '] ';
   end if;
-  j := public.authorize_shift(s2, 'coordinator', true, null);
+  j := public.authorize_shift(s2, 'coordinator', true, null, pg_temp.sag_seen(s2));
   perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
-  j := public.authorize_shift(s1, 'provider', true, null);
+  j := public.authorize_shift(s1, 'provider', true, null, pg_temp.sag_seen(s1));
   if j->>'status' is distinct from 'authorized' then
     fails := fails || '[A9b provider leg through the queue returned ' || j::text || '] ';
   elsif not coalesce((j->'billing'->>'billed')::boolean, false) or not coalesce((j->'billing'->>'remittance_created')::boolean, false) then
     fails := fails || '[A9c the authorised shift was not billed with a remittance: ' || coalesce(j->>'billing', 'null') || '] ';
   end if;
-  j := public.authorize_shift(s2, 'provider', true, null);
+  j := public.authorize_shift(s2, 'provider', true, null, pg_temp.sag_seen(s2));
   perform set_config('role', 'postgres', true); reset role;
 
   select authorization_status into v_status from public.client_shifts where id = s1;
@@ -341,9 +355,9 @@ begin
   -- ---- B: an authorisation covers what was authorised (s4, a future rostered shift) ---------------------------
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
-  perform public.authorize_shift(s4, 'coordinator', true, null);
+  perform public.authorize_shift(s4, 'coordinator', true, null, pg_temp.sag_seen(s4));
   perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
-  perform public.authorize_shift(s4, 'provider', true, null);
+  perform public.authorize_shift(s4, 'provider', true, null, pg_temp.sag_seen(s4));
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   select authorization_status into v_status from public.client_shifts where id = s4;
   if v_status is distinct from 'authorized' then raise exception 'fixture: s4 was not authorised (%)', v_status; end if;
@@ -366,9 +380,9 @@ begin
   -- B2 / B3
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
-  perform public.authorize_shift(s4, 'coordinator', true, null);
+  perform public.authorize_shift(s4, 'coordinator', true, null, pg_temp.sag_seen(s4));
   perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
-  perform public.authorize_shift(s4, 'provider', true, null);
+  perform public.authorize_shift(s4, 'provider', true, null, pg_temp.sag_seen(s4));
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   update public.client_shifts set employee_id = v_e_sub_b where id = s4;
   select authorization_status into v_status from public.client_shifts where id = s4;
@@ -378,9 +392,9 @@ begin
   if v_status is distinct from 'pending' then fails := fails || '[B3 moving the shift to another subcontractor kept the authorisation] '; end if;
 
   -- B4 / B5
-  perform public.authorize_shift(s4, 'coordinator', true, null);
+  perform public.authorize_shift(s4, 'coordinator', true, null, pg_temp.sag_seen(s4));
   perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
-  perform public.authorize_shift(s4, 'provider', true, null);
+  perform public.authorize_shift(s4, 'provider', true, null, pg_temp.sag_seen(s4));
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   update public.client_shifts set notes = 'roster note' where id = s4;
   select authorization_status into v_status from public.client_shifts where id = s4;
@@ -390,9 +404,9 @@ begin
   if v_status is distinct from 'pending' then fails := fails || '[B4 a price change kept the authorisation] '; end if;
 
   -- B6: server code resets too
-  perform public.authorize_shift(s4, 'coordinator', true, null);
+  perform public.authorize_shift(s4, 'coordinator', true, null, pg_temp.sag_seen(s4));
   perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
-  perform public.authorize_shift(s4, 'provider', true, null);
+  perform public.authorize_shift(s4, 'provider', true, null, pg_temp.sag_seen(s4));
   perform set_config('role', 'service_role', true);
   update public.client_shifts set end_time = '13:00' where id = s4;
   perform set_config('role', 'postgres', true); reset role;
@@ -403,9 +417,9 @@ begin
   foreach v_k in array array['time', 'support item', 'client'] loop
     perform set_config('role', 'authenticated', true);
     perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
-    perform public.authorize_shift(s4, 'coordinator', true, null);
+    perform public.authorize_shift(s4, 'coordinator', true, null, pg_temp.sag_seen(s4));
     perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
-    perform public.authorize_shift(s4, 'provider', true, null);
+    perform public.authorize_shift(s4, 'provider', true, null, pg_temp.sag_seen(s4));
     perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
     select authorization_status into v_status from public.client_shifts where id = s4;
     if v_status is distinct from 'authorized' then raise exception 'fixture: s4 was not re-authorised before the % change (%)', v_k, v_status; end if;
@@ -442,9 +456,9 @@ begin
     fails := fails || '[C2 the queue does not list it under its subcontractor (' || coalesce(v_txt, 'not listed') || ')] ';
   end if;
   -- C3
-  perform public.authorize_shift(s5, 'coordinator', true, null);
+  perform public.authorize_shift(s5, 'coordinator', true, null, pg_temp.sag_seen(s5));
   perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
-  j := public.authorize_shift(s5, 'provider', true, null);
+  j := public.authorize_shift(s5, 'provider', true, null, pg_temp.sag_seen(s5));
   if not coalesce((j->'billing'->>'billed')::boolean, false) or not coalesce((j->'billing'->>'remittance_created')::boolean, false) then
     fails := fails || '[C3 both legs did not bill it with a remittance: ' || coalesce(j->>'billing', j::text) || '] ';
   end if;

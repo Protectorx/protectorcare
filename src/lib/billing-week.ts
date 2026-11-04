@@ -196,9 +196,10 @@ export const BILL_REFUSAL_REASONS: Record<string, string> = {
   classification_superseded: "the plan classification for that date was replaced",
   awaiting_claim_review: "its subcontractor claim still needs both sign-offs (Subcontractor claims)",
   // A subcontractor's visit whose two sign-offs were cleared after both were given, because what it bills changed
-  // (more hours, an approved overrun, another price-guide unit): nothing was billed and no liability was recorded.
-  // It waits for two fresh sign-offs, which bill it. A refusal waiting on people, not a billing failure.
-  awaiting_reauthorisation: "the sign-offs were cleared because the hours or price changed — both people need to sign again (Shift authorisation)",
+  // (more hours, an approved overrun, another price-guide unit, an edit of its price or times, or a raise found at
+  // billing or when it left its invoice): nothing was billed and no liability was recorded. It waits for two fresh
+  // sign-offs on the Shift authorisations card, which bill it. A refusal waiting on people, not a billing failure.
+  awaiting_reauthorisation: "the sign-offs were cleared because the hours or price changed — both people need to sign again (Subcontractor Claims → Shift authorisations)",
   claim_not_submitted: "the subcontractor hasn't submitted this visit on an invoice yet",
   claim_rejected: "its subcontractor claim was rejected",
   billed_through_prtcas_claim: "it is billed through its subcontractor claim (Subcontractor claims)",
@@ -214,6 +215,31 @@ export function refusalText(r: Pick<BillResult, "reason" | "blocker">): string {
   const blocker = r.blocker?.trim();
   if (blocker) return blocker;
   return BILL_REFUSAL_REASONS[r.reason ?? ""] ?? (r.reason ? r.reason.replace(/_/g, " ") : "refused");
+}
+
+/** What bill_my_completed_shift (bill_completed_shift for the caller's own visit) returns, as the completion wizard reads it. */
+export type CompletionBill = Pick<BillResult, "billed" | "existing" | "reason" | "blocker" | "week_start">;
+
+export type CompletionToast = { tone: "success" | "warning"; message: string; description?: string };
+
+/**
+ * The completion wizard's toast for its billing call (FIXES5 D15). A visit that wasn't billed is explained in the same
+ * words as From Shifts' "Not invoiced" panel (refusalText); a visit newly added to its week's invoice says so; one that
+ * was already on an invoice says nothing (null).
+ */
+export function completionBillingToast(bill: CompletionBill | null | undefined, participant: string | null | undefined): CompletionToast | null {
+  if (!bill || !isBilled(bill)) {
+    const why = bill && (bill.blocker?.trim() || bill.reason) ? refusalText(bill) : "the server didn't say why";
+    return {
+      tone: "warning",
+      message: "Shift completed, but it wasn't billed automatically.",
+      description: `${why.charAt(0).toUpperCase()}${why.slice(1)}${/[.!?]$/.test(why) ? "" : "."} Your office will need to review it before it can be invoiced.`,
+    };
+  }
+  if (!bill.existing && bill.week_start) {
+    return { tone: "success", message: `Added to ${participant || "the participant"}'s invoice for the week of ${billingWeekLabel(bill.week_start)}.` };
+  }
+  return null;
 }
 
 export type RefusalGroup = {

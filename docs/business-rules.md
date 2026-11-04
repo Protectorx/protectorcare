@@ -126,6 +126,14 @@ owner chose "Any PRTCAS operator" (before this, platform_admin only).
   approved, or a price-guide unit change of its item. Two fresh sign-offs on the new amount are needed. "On an
   invoice" means a live invoice line for the visit; a per-shift invoice row naming it does not count, and the app can
   no longer create one (visits are invoiced weekly).
+  - **Billing checks it again, whoever bills (2026-11-04, round 5).** At the money point - the hourly sweeper,
+    Invoicing's "bill selected", the worker's clock-out, the second sign-off, the claims list - a shift that holds a
+    sign-off is billed only up to what it covered: one that would bill more, or by another unit, has both sign-offs
+    cleared there and nothing billed (an authorised subcontractor's visit then waits for two fresh sign-offs, as
+    below). A visit on an invoice keeps its sign-offs while it stays there (its money follows the invoice), but when
+    it is taken off (line removed, invoice deleted) the same check runs, for every visit that holds a sign-off, with
+    or without a claim: hours raised, or an overrun approved, while it was invoiced clear them, so it is not billed
+    again on the old sign-offs. A visit that billed at or under what was signed keeps them and bills again.
   - **What a sign-off survives: only what can't raise the amount.** A check-in (an open row has no hours yet), a
     check-out at or before the rostered end (hours at or under the roster), one the roster guard holds at the roster
     (more than 30 minutes over, until a manager approves the overrun), a shorter visit, an hour taken off, or a change
@@ -139,18 +147,33 @@ owner chose "Any PRTCAS operator" (before this, platform_admin only).
   - **A visit whose sign-offs were cleared is awaiting re-authorisation, not an unauthorised delivery.** Billing a
     subcontractor's such shift (one with no claim; a staged space visit waits for its claim review as before) reports
     it as not billed, *awaiting re-authorisation*, and records no subcontractor liability, "subcontractor not
-    authorized" alert or contractor fault; two fresh sign-offs (Shift authorisation) bill it. This applies to a shift
-    that had both sign-offs when they were cleared, until it is authorised again or rejected; a delivery that was
-    never authorised (no sign-off, or one leg only) is still an unauthorised delivery. Which shifts are waiting is kept
-    server-side only (an audit-log row is not the marker: any login can write one). An in-house shift's billing never
-    needed the sign-offs, so it still bills. This covers sign-offs cleared by the rules in this section (an attendance,
-    overrun or price-guide change, or the visit leaving its invoice). Sign-offs cleared by an edit of the shift itself
-    (its price, times, support item or provider) are handled as before: a subcontractor's shift billed without fresh
-    sign-offs is recorded as an unauthorised delivery.
+    authorized" alert or contractor fault; two fresh sign-offs (Subcontractor Claims → Shift authorisations) bill it.
+    This applies to a shift that had both sign-offs when they were cleared, until it is authorised again or rejected;
+    a delivery that was never authorised (no sign-off, or one leg only) is still an unauthorised delivery. Which
+    shifts are waiting is kept server-side only (an audit-log row is not the marker: any login can write one). An
+    in-house shift's billing never needed the sign-offs, so it still bills. This covers every clearing of an
+    authorised shift: by the rules in this section (an attendance, overrun or price-guide change, the visit leaving
+    its invoice, billing above the sign-offs) and, since round 5, by an edit of the shift itself (its price, times,
+    support item or participant).
+  - **A change of subcontractor ends the wait.** Moving the visit to another subcontractor (another subcontractor's
+    worker, delivering entity or space) clears the sign-offs as before, and that subcontractor's delivery was never
+    authorised: billed without two fresh sign-offs, it is an unauthorised delivery of the new subcontractor
+    (liability, alert, contractor fault), whether the move clears the sign-offs or comes after they were cleared.
+    A delivered visit moved to an in-house worker stays the subcontractor's (as billing already treats it), so its
+    wait stands.
 - An **auditor** login (the auditor role or an auditor assignment) never gives either sign-off. An audit-log row is
   not an auditor marker (any login can write one); the durable marker comes with the two-person identity work.
-- Known limit: a sign-off is recorded for the value current when it is given; a change made between opening the list
-  and clicking is not detected before the first sign-off (changes after it clear it).
+- **The signer is shown what they sign, and the server checks it (2026-11-04, round 5).** The Shift authorisations
+  list (Subcontractor Claims → Shift authorisations) shows each visit's rostered times, the hours it bills (worked
+  hours, else the roster) and the amount, exactly as billing works them out. The app sends back the amount it showed
+  with every sign-off and rejection (`authorize_shift`'s `_seen_total`; 0 for a visit with no price yet): without it
+  the sign-off is refused (*amount required*), and if the visit now bills a different amount, to the cent, nothing
+  is recorded (*amount changed*) and the list is read again. So what a sign-off covers is the amount its signer saw.
+  Server code (service_role, server jobs) is not asked for it; the claims list's review of a space claim sends the
+  amount its row shows (the visit's amount when the review runs).
+- Known limit: on the claims list, a space claim's sign-off is recorded for the amount current when it is given; a
+  change made between opening the list and clicking is not detected before the first sign-off (changes after it
+  clear it). The Shift authorisations list and a mirror claim's support item no longer have this gap.
 - Enforced in `20261029120000_subcontractor_claim_two_legs.sql`; pinned by
   `supabase/tests/subcontractor_claim_two_legs_regression.sql`.
 

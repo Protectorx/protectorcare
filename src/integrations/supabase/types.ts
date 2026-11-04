@@ -23397,6 +23397,7 @@ export type Database = {
           _approve: boolean
           _note?: string
           _role: string
+          _seen_total?: number
           _shift_id: string
         }
         Returns: Json
@@ -24191,6 +24192,7 @@ export type Database = {
           coordinator_done: boolean
           employee_name: string
           end_time: string
+          hours: number
           provider_done: boolean
           provider_name: string
           shift_date: string
@@ -24198,6 +24200,8 @@ export type Database = {
           start_time: string
           status: string
           subcontractor_liability: boolean
+          total: number
+          unit: string
           unit_price: number
         }[]
       }

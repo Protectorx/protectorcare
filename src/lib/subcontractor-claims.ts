@@ -84,7 +84,8 @@ export type BillingResult = {
   total?: number | string | null;
 };
 
-export type ToastSpec = { tone: "success" | "warning" | "info"; message: string; description?: string };
+/** error: a refusal shown as it is (toast.error); warning: nothing went wrong, but nothing was done either. */
+export type ToastSpec = { tone: "success" | "warning" | "info" | "error"; message: string; description?: string };
 
 export const aud = (n: number) => new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(n || 0);
 
@@ -564,4 +565,123 @@ export function shiftAuthToast(res: ShiftAuthResult | null | undefined, role: "c
     };
   }
   return { tone: "warning", message: `The server returned "${res.status}" — reload to check this shift.` };
+}
+
+// ── The Shift authorisations card (FIXES5 D12): the signer is shown what they sign, and the server checks it ──────
+//
+// Each row says what the shift bills now — the hours, the unit and the total, from the helper billing uses — and every
+// sign-off or rejection sends that total back (authorize_shift's _seen_total). The server refuses it when the shift
+// now bills another amount (amount_changed: nothing is recorded, the card reads the list again) and when no amount is
+// sent at all (amount_required). So what a sign-off covers is the amount its signer saw.
+
+/** One row of get_shifts_awaiting_authorization(). */
+export type AuthShift = {
+  shift_id: string; shift_date: string; start_time: string | null; end_time: string | null; status: string;
+  client_name: string | null; employee_name: string | null; provider_name: string | null; authorization_status: string;
+  subcontractor_liability: boolean; coordinator_done: boolean; provider_done: boolean;
+  unit_price: number | string | null;
+  /** The hours the shift bills: its attendance hours, else the rostered span. */
+  hours: number | string | null;
+  /** 'H' hourly, else the item's unit: 'E' each, 'D' day, 'WK' week, 'MON' month, 'YR' year. */
+  unit: string | null;
+  /** What billing would bill now, to the cent; null when the shift has no price yet. */
+  total: number | string | null;
+};
+
+/** The roster as "09:00–11:00" (seconds and fractions dropped); null when either time is missing. */
+export function rosterText(start: string | null | undefined, end: string | null | undefined): string | null {
+  const hm = (t: string | null | undefined) => {
+    const m = /^(\d{1,2}):(\d{2})/.exec((t ?? "").trim());
+    return m ? `${m[1].padStart(2, "0")}:${m[2]}` : null;
+  };
+  const a = hm(start);
+  const b = hm(end);
+  return a && b ? `${a}–${b}` : null;
+}
+
+/** 2.33 → "2.33 h", 2 → "2 h"; null when there are no hours. */
+export function hoursText(h: unknown): string | null {
+  const n = asAmount(h);
+  return n === null ? null : `${round2(n)} h`;
+}
+
+/** How a non-hourly unit's price reads after the amount ("$100.00 each"). */
+const UNIT_TEXT: Record<string, string> = { E: "each", D: "per day", WK: "per week", MON: "per month", YR: "per year" };
+
+export type AuthShiftAmount =
+  /** The list didn't say what the shift bills (a server from before the amount was added): nothing to sign. */
+  | { kind: "missing"; basis: string }
+  /** No price yet: it bills nothing, so it is shown — and signed — at $0.00. */
+  | { kind: "unpriced"; total: 0; basis: string }
+  | { kind: "priced"; total: number; basis: string };
+
+/** What a row of the card shows as the amount (and how it is made up). */
+export function authShiftAmount(s: Pick<AuthShift, "hours" | "unit" | "total" | "unit_price">): AuthShiftAmount {
+  const hours = hoursText(s.hours);
+  if (s.total === null) {
+    return { kind: "unpriced", total: 0, basis: `No price set yet${hours ? ` · ${hours}` : ""}` };
+  }
+  const total = asAmount(s.total);
+  if (total === null) return { kind: "missing", basis: "The amount didn't load — reload the page before signing." };
+  const price = asAmount(s.unit_price);
+  const unit = s.unit?.trim() || "H";
+  let basis: string;
+  if (unit === "H") {
+    basis = hours && price !== null ? `${hours} × ${aud(price)}/h` : hours ?? "Hourly";
+  } else {
+    const per = UNIT_TEXT[unit] ?? `per ${unit}`;
+    basis = `${price !== null ? `1 × ${aud(price)} ${per}` : `1 ${per}`}${hours ? ` · ${hours}` : ""}`;
+  }
+  return { kind: "priced", total: round2(total), basis };
+}
+
+/** _seen_total: the amount the row displayed (0 for a shift with no price yet); null when it displayed none. */
+export function seenTotal(s: Pick<AuthShift, "hours" | "unit" | "total" | "unit_price">): number | null {
+  const a = authShiftAmount(s);
+  return a.kind === "missing" ? null : a.total;
+}
+
+/** Arguments for authorize_shift from the card: always the amount the row displayed (to sign or to reject). */
+export function authorizeShiftArgs(
+  s: AuthShift, role: "coordinator" | "provider", approve: boolean,
+): { _shift_id: string; _role: "coordinator" | "provider"; _approve: boolean; _note: null; _seen_total: number } {
+  const seen = seenTotal(s);
+  if (seen === null) throw new Error("The amount for this shift didn't load — reload the page before signing.");
+  return { _shift_id: s.shift_id, _role: role, _approve: approve, _note: null, _seen_total: seen };
+}
+
+export const AMOUNT_CHANGED = "amount_changed";
+export const AMOUNT_REQUIRED = "amount_required";
+
+/** An RPC error as supabase-js hands it over (PostgREST's code / message / details / hint). */
+export type RpcError = { message?: string | null; details?: string | null; hint?: string | null; code?: string | null };
+
+/** The server's "<now>; the amount shown was <shown>" detail of amount_changed, as two amounts (null if it isn't). */
+function amountChangedDetail(details: string | null | undefined): { now: number; shown: number } | null {
+  const m = /now bills (-?\d+(?:\.\d+)?); the amount shown was (-?\d+(?:\.\d+)?)/.exec(details ?? "");
+  return m ? { now: Number(m[1]), shown: Number(m[2]) } : null;
+}
+
+/**
+ * The toast for an authorize_shift refusal on the card. amount_changed and amount_required recorded nothing and are
+ * nobody's fault, so they are warnings (the page reads the list again); anything else is the error it is, in words.
+ */
+export function shiftAuthErrorToast(err: RpcError | null | undefined): ToastSpec {
+  const m = (err?.message ?? "").trim();
+  if (m === AMOUNT_CHANGED) {
+    const d = amountChangedDetail(err?.details);
+    return {
+      tone: "warning",
+      message: "The amount changed since the list was loaded, so nothing was recorded.",
+      description: `${d ? `This shift now bills ${aud(d.now)}; you were shown ${aud(d.shown)}. ` : ""}The list has been refreshed — check the new amount, then sign or reject again.`,
+    };
+  }
+  if (m === AMOUNT_REQUIRED) {
+    return {
+      tone: "warning",
+      message: "Nothing was recorded: the amount you were shown wasn't sent with your decision.",
+      description: "Reload the page, check the amount, then sign or reject again.",
+    };
+  }
+  return { tone: "error", message: reviewErrorText(m) };
 }

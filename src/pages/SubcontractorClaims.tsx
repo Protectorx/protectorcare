@@ -24,9 +24,10 @@ import { Link } from "react-router-dom";
 import { Tier2StepUp, useTier2Policy } from "@/components/admin/Tier2StepUp";
 import { rpcMessage } from "@/lib/admin-design";
 import {
-  amountChangeWarning, amountClearsOtherSignOff, aud as AUD, claimAction, claimAmount, claimItem, feePreview, initialGross,
-  itemChanged, itemChangeNotice, LEG_NAME, legChips, MODEL_HINT, MODEL_LABEL, modelOf, parseGross, reviewArgs, reviewErrorText,
-  reviewMode, reviewToast, shiftAuthToast, SIGN_LABEL, signingLeg, type ReviewClaim, type ReviewResult, type ShiftAuthResult,
+  amountChangeWarning, amountClearsOtherSignOff, aud as AUD, authorizeShiftArgs, authShiftAmount, claimAction, claimAmount,
+  claimItem, feePreview, initialGross, itemChanged, itemChangeNotice, LEG_NAME, legChips, MODEL_HINT, MODEL_LABEL, modelOf,
+  parseGross, reviewArgs, reviewErrorText, reviewMode, reviewToast, rosterText, shiftAuthErrorToast, shiftAuthToast, SIGN_LABEL,
+  signingLeg, visitDateText, type AuthShift, type ReviewClaim, type ReviewResult, type ShiftAuthResult,
   type ToastSpec,
 } from "@/lib/subcontractor-claims";
 
@@ -43,7 +44,13 @@ function showToast(t: ToastSpec) {
   const opts = t.description ? { description: t.description } : undefined;
   if (t.tone === "success") toast.success(t.message, opts);
   else if (t.tone === "warning") toast.warning(t.message, opts);
+  else if (t.tone === "error") { if (opts) toast.error(t.message, opts); else toast.error(t.message); }
   else toast.info(t.message, opts);
+}
+
+/** A refusal whose toast is already worked out (shiftAuthErrorToast). */
+class ToastError extends Error {
+  constructor(readonly spec: ToastSpec) { super(spec.message); }
 }
 
 /** PRTCAS review queue for subcontractor-delivered visits. PRTCAS is the registered provider of record. Every
@@ -134,12 +141,8 @@ export default function SubcontractorClaims() {
 
   // Shifts delivered by subcontractor WORKERS (employees.provider_id) blocked at the authorization gate.
   // A visit staged as a subcontractor claim is not listed here — it is signed from the claims list above —
-  // and neither is a visit from a subcontractor's own workspace (billed only through its claim).
-  type AuthShift = {
-    shift_id: string; shift_date: string; status: string; client_name: string | null;
-    employee_name: string | null; provider_name: string | null; authorization_status: string;
-    subcontractor_liability: boolean; coordinator_done: boolean; provider_done: boolean;
-  };
+  // and neither is a visit from a subcontractor's own workspace (billed only through its claim). Each row says what
+  // the shift bills now, and a sign-off or rejection sends that amount back (FIXES5 D12).
   const { data: authQueue = [], error: authError, refetch: refetchAuth, isFetching: authFetching } = useQuery({
     queryKey: ["shifts_awaiting_authorization", tenant?.id],
     meta: { errorInline: true },
@@ -148,10 +151,10 @@ export default function SubcontractorClaims() {
   });
 
   const authorize = useMutation({
-    mutationFn: async ({ shiftId, role, approve }: { shiftId: string; role: "coordinator" | "provider"; approve: boolean }) => {
-      const { data, error } = await dbRpc<ShiftAuthResult>(
-        "authorize_shift", { _shift_id: shiftId, _role: role, _approve: approve, _note: null });
-      if (error) throw new Error(reviewErrorText(error.message));
+    mutationFn: async ({ shift, role, approve }: { shift: AuthShift; role: "coordinator" | "provider"; approve: boolean }) => {
+      // The amount the row displayed goes with the decision; the server refuses it if the shift now bills another.
+      const { data, error } = await dbRpc<ShiftAuthResult>("authorize_shift", authorizeShiftArgs(shift, role, approve));
+      if (error) throw new ToastError(shiftAuthErrorToast(error));
       return data;
     },
     onSuccess: (res, v) => {
@@ -160,8 +163,10 @@ export default function SubcontractorClaims() {
       showToast(shiftAuthToast(res, v.role));
     },
     onError: (e: Error) => {
+      // The shift may have changed or been signed meanwhile — show the list as it is now.
       qc.invalidateQueries({ queryKey: ["shifts_awaiting_authorization"] });
-      toast.error(e.message);
+      if (e instanceof ToastError) showToast(e.spec);
+      else toast.error(e.message);
     },
   });
 
@@ -285,45 +290,58 @@ export default function SubcontractorClaims() {
 
       <Card>
         <CardHeader className="pb-2"><CardTitle className="text-sm">Shift authorisations ({authQueue.length})</CardTitle>
-          <CardDescription>Shifts delivered by subcontractor workers that need two sign-offs: support coordinator (any manager) and PRTCAS (PRTCAS operator). Once both are recorded, a completed shift is billed automatically. Visits a subcontractor stages as claims are signed in the claims list above, not here.</CardDescription></CardHeader>
+          <CardDescription>Shifts delivered by subcontractor workers that need two sign-offs: support coordinator (any manager) and PRTCAS (PRTCAS operator). Once both are recorded, a completed shift is billed automatically. Each row shows the rostered times, the hours and the amount the shift bills now: you sign for that amount, and if it changes before you click, nothing is recorded and the list is refreshed. Visits a subcontractor stages as claims are signed in the claims list above, not here.</CardDescription></CardHeader>
         <CardContent className="p-0 divide-y">
           {authError ? <div className="p-3"><QueryError compact what="shifts awaiting authorization" error={authError} onRetry={() => void refetchAuth()} retrying={authFetching} /></div>
           : authQueue.length === 0 ? <div className="py-8 text-center text-sm text-muted-foreground">No shifts awaiting authorisation.</div>
-          : authQueue.map((s) => (
-            <div key={s.shift_id} className="flex items-center justify-between gap-3 p-3">
+          : authQueue.map((s) => {
+            const roster = rosterText(s.start_time, s.end_time);
+            const amount = authShiftAmount(s);
+            // No amount shown, nothing to sign: the server would refuse it, and the signer would be signing blind.
+            const blocked = authorize.isPending || amount.kind === "missing";
+            return (
+            <div key={s.shift_id} data-testid="auth-shift" className="flex items-center justify-between gap-3 p-3">
               <div className="min-w-0">
                 <p className="text-sm font-medium truncate">
                   {s.client_name || "Participant"}
                   <span className="text-muted-foreground font-normal"> · {s.employee_name || s.provider_name || "Subcontractor"}</span>
                 </p>
                 <p className="text-[11px] text-muted-foreground">
-                  {s.shift_date} · {s.status}
+                  {visitDateText(s.shift_date)} · {roster ? `rostered ${roster}` : "no roster times"} · {s.status}
                   {s.authorization_status === "rejected" && <Badge variant="outline" className="ml-1 text-[10px] text-destructive border-destructive/40">Rejected</Badge>}
                   {s.subcontractor_liability && <Badge variant="outline" className="ml-1 text-[10px] border-warning text-warning-emphasis">Liability</Badge>}
                   {s.coordinator_done && <span className="ml-1">· SC ✓</span>}
                   {s.provider_done && <span className="ml-1">· PRTCAS ✓</span>}
                 </p>
+                <p className="text-[11px]">
+                  <span className="font-medium tabular-nums">{amount.kind === "missing" ? "—" : AUD(amount.total)}</span>
+                  <span className={amount.kind === "missing" ? "text-destructive" : "text-muted-foreground"}
+                    title="The hours come from attendance, or the rostered time when none was recorded.">
+                    {" "}· {amount.basis}
+                  </span>
+                </p>
               </div>
               <div className="flex gap-1 shrink-0">
                 {!s.coordinator_done && (
-                  <Button size="sm" variant="outline" className="h-7 text-xs" disabled={authorize.isPending}
-                    onClick={() => authorize.mutate({ shiftId: s.shift_id, role: "coordinator", approve: true })}>
+                  <Button size="sm" variant="outline" className="h-7 text-xs" disabled={blocked}
+                    onClick={() => authorize.mutate({ shift: s, role: "coordinator", approve: true })}>
                     Authorise (SC)
                   </Button>
                 )}
                 {!s.provider_done && isPrtcasOperator && (
-                  <Button size="sm" className="h-7 text-xs" disabled={authorize.isPending}
-                    onClick={() => authorize.mutate({ shiftId: s.shift_id, role: "provider", approve: true })}>
+                  <Button size="sm" className="h-7 text-xs" disabled={blocked}
+                    onClick={() => authorize.mutate({ shift: s, role: "provider", approve: true })}>
                     Authorise (PRTCAS)
                   </Button>
                 )}
-                <Button size="sm" variant="outline" className="h-7 text-xs text-destructive" disabled={authorize.isPending}
-                  onClick={() => authorize.mutate({ shiftId: s.shift_id, role: isPrtcasOperator ? "provider" : "coordinator", approve: false })}>
+                <Button size="sm" variant="outline" className="h-7 text-xs text-destructive" disabled={blocked}
+                  onClick={() => authorize.mutate({ shift: s, role: isPrtcasOperator ? "provider" : "coordinator", approve: false })}>
                   Reject
                 </Button>
               </div>
             </div>
-          ))}
+            );
+          })}
         </CardContent>
       </Card>
 
