@@ -182,6 +182,9 @@ export function billingFailedText(label: string): string {
   return `Couldn't invoice ${label} — billing failed; nothing was charged for this visit. The team has been alerted.`;
 }
 
+/** Where a subcontractor shift's two sign-offs are given (FIXES5 D16): the same words wherever the app points there. */
+export const SHIFT_AUTH_POINTER = "(Subcontractor Claims → Shift authorisations)";
+
 /** Short wording for a refusal reason when the server sent no blocker sentence. */
 export const BILL_REFUSAL_REASONS: Record<string, string> = {
   no_unit_price: "no price",
@@ -199,7 +202,7 @@ export const BILL_REFUSAL_REASONS: Record<string, string> = {
   // (more hours, an approved overrun, another price-guide unit, an edit of its price or times, or a raise found at
   // billing or when it left its invoice): nothing was billed and no liability was recorded. It waits for two fresh
   // sign-offs on the Shift authorisations card, which bill it. A refusal waiting on people, not a billing failure.
-  awaiting_reauthorisation: "the sign-offs were cleared because the hours or price changed — both people need to sign again (Subcontractor Claims → Shift authorisations)",
+  awaiting_reauthorisation: `the sign-offs were cleared because the hours or price changed — both people need to sign again ${SHIFT_AUTH_POINTER}`,
   claim_not_submitted: "the subcontractor hasn't submitted this visit on an invoice yet",
   claim_rejected: "its subcontractor claim was rejected",
   billed_through_prtcas_claim: "it is billed through its subcontractor claim (Subcontractor claims)",
