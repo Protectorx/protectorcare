@@ -647,7 +647,7 @@ insert into xt_tie values
   ('compliance_checklist_items', 'INSERT', 'checklist_id', 'public.compliance_checklists', 'tenant', null, null),
   ('compliance_checklist_items', 'UPDATE', 'checklist_id', 'public.compliance_checklists', 'tenant', null, null),
   ('compliance_checklists', 'INSERT', 'created_by', 'public.profiles', 'actor', null, null),
-  ('compliance_doc_purchases', 'INSERT', 'purchased_by', 'public.profiles', 'person', null, null),
+  -- (compliance_doc_purchases INSERT purchased_by: no client insert since 20261029152000 ST-1; its tie was dropped)
   ('compliance_escalations', 'INSERT', 'compliance_record_id', 'public.shift_compliance_records', 'tenant', null, null),
   ('compliance_escalations', 'INSERT', 'employee_id', 'public.employees', 'tenant', null, null),
   ('compliance_escalations', 'INSERT', 'resolved_by', 'public.profiles', 'person', null, null),
