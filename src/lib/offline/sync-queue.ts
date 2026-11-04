@@ -133,9 +133,32 @@ export async function getQueueItems(): Promise<SyncQueueItem[]> {
 }
 
 /**
+ * The held owner-less open items queued together with `start`: those linked to it through depends_on, either
+ * way and transitively (one offline shift completion is a compliance record and the rows that depend on it).
+ */
+async function unattributedGroup(start: SyncQueueItem): Promise<SyncQueueItem[]> {
+  const held = await offlineDb.syncQueue.where("status").anyOf(OPEN_STATUSES).filter((i) => !i.owner_user_id).toArray();
+  const group = new Map<string, SyncQueueItem>([[start.temp_id, start]]);
+  const todo = [start];
+  while (todo.length > 0) {
+    const cur = todo.pop()!;
+    for (const i of held) {
+      if (group.has(i.temp_id)) continue;
+      if (i.depends_on === cur.temp_id || cur.depends_on === i.temp_id) {
+        group.set(i.temp_id, i);
+        todo.push(i);
+      }
+    }
+  }
+  return [...group.values()];
+}
+
+/**
  * Retry one of the signed-in user's items. On a held owner-less item (shown only to the device's one recorded
- * user) this is the explicit claim: the item and its audit entry become that user's and are sent as theirs.
- * Returns false, changing nothing, for another user's item or when nobody is signed in.
+ * user) this is the explicit claim: the item and the held items queued with it (unattributedGroup), their audit
+ * entries and the cached photos they name become that user's, in one transaction, and are sent as theirs.
+ * Returns false, changing nothing, for another user's item, a held item that is no longer open, or when nobody
+ * is signed in.
  */
 export async function retryFailedItem(tempId: string): Promise<boolean> {
   const uid = await getSignedInUserId();
@@ -146,18 +169,30 @@ export async function retryFailedItem(tempId: string): Promise<boolean> {
     await offlineDb.syncQueue.update(item.id, { status: "pending", retries: 0, last_error: undefined });
     return true;
   }
-  if (!item.owner_user_id && (await mayClaimUnattributed(uid))) {
-    await offlineDb.syncQueue.update(item.id, { owner_user_id: uid, status: "pending", retries: 0, last_error: undefined });
+  if (item.owner_user_id || !OPEN_STATUSES.includes(item.status) || !(await mayClaimUnattributed(uid))) return false;
+
+  const group = await unattributedGroup(item);
+  const tempIds = new Set(group.map((i) => i.temp_id));
+  const photoPaths = new Set(group.map((i) => i.payload?.photo_path).filter((p): p is string => typeof p === "string" && p !== ""));
+  await offlineDb.transaction("rw", offlineDb.syncQueue, offlineDb.auditLog, offlineDb.files, async () => {
+    for (const g of group) {
+      await offlineDb.syncQueue.update(g.id!, { owner_user_id: uid, status: "pending", retries: 0, last_error: undefined });
+    }
     await offlineDb.auditLog
-      .filter((a) => !a.owner_user_id && a.entity_id === tempId)
+      .filter((a) => !a.owner_user_id && typeof a.entity_id === "string" && tempIds.has(a.entity_id))
       .modify((a) => {
         a.owner_user_id = uid;
         a.user_id = uid;
         if (!a.synced) a.queued_for = uid;
       });
-    return true;
-  }
-  return false;
+    await offlineDb.files
+      .filter((f) => !f.owner_user_id && typeof f.storage_path === "string" && photoPaths.has(f.storage_path))
+      .modify((f) => {
+        f.owner_user_id = uid;
+        if (!f.uploaded) f.queued_for = uid;
+      });
+  });
+  return true;
 }
 
 /** Device-wide on purpose (see the note at the top). */

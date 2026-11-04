@@ -7,7 +7,7 @@ vi.mock("@/integrations/supabase/client", async () => ({
   supabase: (await import("./helpers/fake-supabase-session")).fakeSupabase,
 }));
 
-import { resetFakeSupabase, sent, signInAs } from "./helpers/fake-supabase-session";
+import { afterEachGetSession, resetFakeSupabase, sent, signInAs, swapSessionSilently } from "./helpers/fake-supabase-session";
 import { logAudit, logAuditAction } from "@/lib/audit-log";
 
 const auditRows = () => sent().filter((r) => r.table === "audit_logs").flatMap((r) => r.rows);
@@ -33,6 +33,15 @@ describe("client audit writers record the signed-in user", () => {
     await logAudit("tenant-1", "user-b", "approved", "payroll_run", "run-1");
     expect(auditRows().map((r) => r.user_id)).toEqual(["user-a"]);
     expect(warn).toHaveBeenCalled();
+    expect(err).not.toHaveBeenCalled();
+  });
+
+  it("the row goes out with the token of the session its actor was read from (another tab signing in between)", async () => {
+    signInAs("user-a");
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    afterEachGetSession((call) => { if (call === 1) swapSessionSilently("user-b"); });
+    await logAudit("tenant-1", "user-a", "exported", "report");
+    expect(sent().map((r) => [r.as, r.pinned, r.rows[0].user_id])).toEqual([["user-a", true, "user-a"]]);
     expect(err).not.toHaveBeenCalled();
   });
 

@@ -379,7 +379,8 @@ consent token for B's Basiq user. The attacker needed B's ids from elsewhere: RL
   (`profiles.basiq_user_id`, now server-only) for a login of the connection's tenant, and of no other tenant. That
   check runs before any Basiq call (`supabase/functions/basiq-sync/identity.ts`), and both ids are URL-encoded into the
   request. `basiq-connect` refuses to mint a consent token for a Basiq user that is also recorded on a login of another
-  tenant, which would be a value left over from before the column was locked (production holds none).
+  tenant (or on a tenant-less login), which would be a value left over from before the column was locked (production
+  holds none; `supabase/functions/basiq-connect/identity.ts`).
 - **The sweep:** every column that `supabase/functions` reads and then sends to an external API, or uses to route
   inbound provider data, is in the reference map. A provider-side id or credential that server code uses with the
   platform's credentials (or with one only the server holds), or routes inbound data by, has the new kind `external`
@@ -445,11 +446,13 @@ example `'timesheet_' || v_new`), plus task #5's `user_role_granted` / `user_rol
 in `src/` writes was then removed, so `created`, `updated`, `deleted`, `data_import` and `childcare_rostering_override`
 stay client-writable. The gate's new rule **G7** reads the constant: when a client can insert into `audit_logs`, a
 RESTRICTIVE policy must refuse those names in every branch. The suite checks that each literal action a definer
-function inserts in the common shape (`insert into audit_logs (tenant_id, user_id, action, …) values (…, …, '<name>'`,
-119 names today) is in the constant or is a shared name. A new definer writer of that shape with a new name fails CI
-until the name is added; a writer in another shape (a CASE, a prefix, another column order) must be added by hand. The policy is ANDed with every permissive insert branch and with the auditor's own rule. Definer functions
-and the service role are not affected. A replay batch that carries another user's row is refused whole; that is the
-contract the offline engine's per-owner queue relies on.
+function inserts in the common shape
+(`insert into audit_logs (tenant_id, user_id, action, …) values (…, …, '<name>'`, 119 names today) is in the
+constant or is a shared name. A new definer writer of that shape with a new name fails CI until the name is added; a
+writer in another shape (a CASE, a prefix, another column order) must be added by hand. The policy is ANDed with
+every permissive insert branch and with the auditor's own rule. Definer functions and the service role are not
+affected. A replay batch that carries another user's row is refused whole; that is the contract the offline engine's
+per-owner queue relies on.
 
 ### The gate and the pins
 
@@ -475,8 +478,9 @@ excuse for `audit_logs` / `storage.objects`, so a regression there is listed wit
 - **C:** catalog checks.
 
 Mutation check: 63 single-change mutants of the migration's grants, policies, constant, `start_approval_workflow`,
-map rows and gate rules each make the suite fail. Six mutants of the `basiq-sync` identity check make its check script
-fail; that script lives in the task's scratch folder, because vitest only collects `src/**`. No mutant survives. Run
+map rows and gate rules each make the suite fail. Ten mutants of the two edge identity checks (six of
+`basiq-sync/identity.ts`, four of `basiq-connect/identity.ts`) make their check scripts fail; those scripts live in the
+task's scratch folder, because vitest only collects `src/**` and CI has no Deno step (task #13). No mutant survives. Run
 against the round-2 state (every round-3 grant, policy and function reverted in the suite's transaction), the suite
 fails on the E1, E2, E4, E5, A, S, P and C pins. E3 holds there too, because the billing guard predates round 3.
 
@@ -492,8 +496,9 @@ catalog fingerprint (policies, table and column ACLs, functions, triggers) uncha
   and would break platform admins' manual billing correction.
 - **`cross_tenant_write_ties_regression.sql` needs a one-line change.** Its G manifest still lists the
   `compliance_doc_purchases` INSERT tie, which ST-1 removes along with the client insert. The proposed patch (one line
-  replaced by a comment, so no line numbers move) is `scratchpad/t12/fix3-db/proposed/cross_tenant_write_ties_regression.patch`.
-  Without it that suite fails on C1 and G for this table only. With it the suite passes, and so does the CI replica.
+  replaced by a comment, so no line numbers move) is
+  `scratchpad/t12/fix3-db/proposed/cross_tenant_write_ties_regression.patch`. Without it that suite fails on C1 and G
+  for this table only. With it the suite passes, and so does the CI replica.
 
 ### Left open
 

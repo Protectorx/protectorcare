@@ -14,7 +14,8 @@ import { offlineDb } from "./db";
  *   AuthContext's user comes from; startOwnerTracking, started with the sync engine); until the first event,
  *   the stored auth session's user. It survives an access token that expired while offline (auth-js keeps the
  *   session and emits nothing on a failed refresh, while getSession() alone returns no session then).
- * - Replaying: the user of the session the request will carry (getSessionUserId), checked before each send.
+ * - Replaying: the user of the stored session (getSessionIdentity), checked before each send; the send then
+ *   carries that session's token (asSession), so it goes out as exactly the user just checked.
  *
  * Rows queued before owners were recorded and with no user id recorded alongside them (db.ts
  * attributeLegacyItems) have no owner. They are never replayed automatically. They are shown to, and can be
@@ -44,16 +45,30 @@ export function setOfflineQueueUser(userId: string | null): void {
   }
 }
 
-/** The user of the session the next request will carry, or null. */
-export async function getSessionUserId(): Promise<string | null> {
+/** The stored session's user and access token, or null when there is none. */
+export async function getSessionIdentity(): Promise<{ uid: string; token: string } | null> {
   try {
     const { data, error } = await supabase.auth.getSession();
-    if (error) return null;
-    return data.session?.user?.id ?? null;
+    const uid = data.session?.user?.id;
+    const token = data.session?.access_token;
+    if (error || !uid || !token) return null;
+    return { uid, token };
   } catch {
     return null;
   }
 }
+
+/** The user of the session the next request will carry, or null. */
+export async function getSessionUserId(): Promise<string | null> {
+  return (await getSessionIdentity())?.uid ?? null;
+}
+
+/**
+ * Headers that send a request as exactly this session. supabase-js reads the stored session again for every
+ * request and only adds its own Authorization header when the request has none, so a replay that names the
+ * token it has just checked cannot go out as another user who signed in (in another tab) in between.
+ */
+export const asSession = (token: string) => ({ Authorization: `Bearer ${token}` });
 
 /** The user the app shows as signed in, or null. */
 export async function getSignedInUserId(): Promise<string | null> {
@@ -103,4 +118,4 @@ export async function mayClaimUnattributed(userId: string | null): Promise<boole
 }
 
 export const UNATTRIBUTED_HELD_MESSAGE =
-  "Saved on this device before it recorded who made each change, so it is held. Tap retry only if you made it: it is then sent as yours.";
+  "Saved on this device before it recorded who made each change, so it is held. Tap retry only if you made it: it, and the changes saved with it, are then sent as yours.";

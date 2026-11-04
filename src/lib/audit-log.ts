@@ -5,7 +5,9 @@ import type { Json } from "@/integrations/supabase/types";
  * Write a client audit row. Its user_id is always the user of the session the insert is sent with: the database
  * refuses a client audit row whose user_id is not auth.uid() (task #12 G4), and the actor of a client write is
  * by definition the signed-in user. `userId` is kept for the call sites; if it names someone else the row still
- * records the signed-in user (and says so in the console), and with no session nothing is written.
+ * records the signed-in user (and says so in the console), and with no session nothing is written. The insert
+ * carries the token of the session the actor was read from, so the row and its auth.uid() always agree (no
+ * refusal if another tab signs in as someone else between the two).
  */
 export async function logAudit(
   tenantId: string,
@@ -19,7 +21,8 @@ export async function logAudit(
   try {
     const { data: auth, error: authError } = await supabase.auth.getSession();
     const actor = auth.session?.user?.id;
-    if (authError || !actor) {
+    const token = auth.session?.access_token;
+    if (authError || !actor || !token) {
       console.warn("Audit log skipped: no signed-in session", { action, entityType });
       return;
     }
@@ -34,7 +37,7 @@ export async function logAudit(
       entity_id: entityId || null,
       old_data: (oldData as Json) || null,
       new_data: (newData as Json) || null,
-    });
+    }).setHeader("Authorization", `Bearer ${token}`);
     if (error) console.error("Audit log failed:", error.message);
   } catch (err) {
     console.error("Audit log failed:", err);

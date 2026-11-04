@@ -18,7 +18,8 @@ vi.mock("@/integrations/supabase/client", async () => ({
 
 import type FakeDexie from "./helpers/fake-dexie";
 import {
-  afterEachSend, clearSent, refuseRowsWhere, refuseTable, resetFakeSupabase, sent, signInAs, swapSessionSilently,
+  afterEachGetSession, afterEachSend, clearSent, expireSessionToken, refuseRowsWhere, refuseTable, resetFakeSupabase, sent,
+  signInAs, swapSessionSilently,
 } from "./helpers/fake-supabase-session";
 import { offlineDb, attributeLegacyItems, type SyncQueueItem, type OfflineAuditEntry, type CachedFile } from "@/lib/offline/db";
 import { startOwnerTracking, UNATTRIBUTED_HELD_MESSAGE } from "@/lib/offline/owner";
@@ -200,6 +201,59 @@ describe("shared device: A queues, signs out, B signs in and syncs", () => {
     expect((await offlineDb.files.toArray())[0].uploaded).toBe(false);
   });
 
+  // getSession() call 1 is the run's identity, call 2 the check before the first send. A switch right after
+  // call 2 lands between that check and the request: the request must still go out as the user checked.
+  const switchToBAfterTheCheck = () => afterEachGetSession((call) => { if (call === 2) swapSessionSilently(B); });
+
+  it("a write sent right after the check goes out as the user checked, even if B signed in in between", async () => {
+    signInAs(A);
+    await enqueueWrite({ ...note("a-race", "A-RACE"), userId: A });
+    await enqueueWrite({ ...note("a-next", "A-NEXT"), userId: A });
+    clearSent();
+    switchToBAfterTheCheck();
+    await processSyncQueue();
+    expect(sent().map((r) => [r.table, r.as, r.pinned])).toEqual([["client_notes", A, true]]);
+    expect((await offlineDb.syncQueue.filter((i) => i.status === "pending").toArray()).map((i) => i.temp_id)).toEqual(["a-next"]);
+  });
+
+  it("an audit batch sent right after the check goes out as the user checked", async () => {
+    signInAs(A);
+    await logOfflineAction({ tenant_id: T, action: "a_action", entity_type: "x", entity_id: "e-1", timestamp: "2026-10-01T00:00:00.000Z", offline: true, synced: false });
+    clearSent();
+    switchToBAfterTheCheck();
+    await processSyncQueue();
+    expect(sent().map((r) => [r.table, r.as, r.pinned, r.rows.map((x) => x.user_id)])).toEqual([["audit_logs", A, true, [A]]]);
+    expect((await offlineDb.auditLog.toArray())[0].synced).toBe(true);
+  });
+
+  it("a file uploaded right after the check goes out as the user checked", async () => {
+    signInAs(A);
+    await cacheFileLocally({ tempId: "a-pic", file: new File(["p"], "a.jpg"), storagePath: `compliance/${T}/s/a-pic.jpg` });
+    clearSent();
+    switchToBAfterTheCheck();
+    await processSyncQueue();
+    expect(sent().map((r) => [r.table, r.as, r.pinned])).toEqual([["storage:files", A, true]]);
+  });
+
+  it("every replayed request names its session (writes, merges, audit rows and uploads)", async () => {
+    signInAs(A);
+    await enqueueWrite({ ...note("a-ins", "A-INS"), userId: A });
+    await enqueueWrite({ table: "client_shifts", action: "update", tempId: "a-up", tenantId: T, userId: A, payload: { id: "shift-2", notes: "n" } });
+    await cacheFileLocally({ tempId: "a-f", file: new File(["p"], "a.jpg"), storagePath: `compliance/${T}/s/a-f.jpg` });
+    clearSent();
+    await processSyncQueue();
+    expect(sent().map((r) => r.kind).sort()).toEqual(["insert", "insert", "update", "upload"]);
+    expect(sent().every((r) => r.pinned && r.as === A)).toBe(true);
+
+    await enqueueWrite({ table: "client_notes", action: "update", tempId: "a-m", tenantId: T, userId: A, payload: { id: "note-2", content: "m" } });
+    refuseTable("client_notes", { code: "23505", message: "duplicate key" });
+    clearSent();
+    await processSyncQueue();
+    const writes = sent().filter((r) => r.table === "client_notes");
+    expect(writes.length).toBe(2); // the write, then the last-write-wins merge
+    expect(writes.every((r) => r.pinned && r.as === A)).toBe(true);
+  });
+
   it("queues as the last signed-in user when the access token expired offline (no session from getSession)", async () => {
     signInAs(A);
     swapSessionSilently(null); // auth-js keeps the stored session and emits nothing; getSession() returns none
@@ -345,6 +399,21 @@ describe("replay failures are kept, not lost", () => {
     expect(await offlineDb.auditLog.filter((e) => !e.synced).count()).toBe(50);
   });
 
+  it("a token that expires right after the batch's check: the batch is refused, each row then goes with the fresh token", async () => {
+    signInAs(A);
+    for (const n of ["1", "2"]) {
+      await logOfflineAction({ tenant_id: T, action: "a_action", entity_type: "x", entity_id: `exp-${n}`, timestamp: `2026-10-01T00:00:0${n}.000Z`, offline: true, synced: false });
+    }
+    clearSent();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    // getSession() call 1 is the run's identity, call 2 the audit batch's check (no queued writes here).
+    afterEachGetSession((call) => { if (call === 2) expireSessionToken(A); });
+    await processSyncQueue();
+    vi.restoreAllMocks();
+    expect(sent().filter((r) => r.table === "audit_logs").map((r) => [r.rows.length, r.as])).toEqual([[2, A], [1, A], [1, A]]);
+    expect((await offlineDb.auditLog.toArray()).every((e) => e.synced)).toBe(true);
+  });
+
   it("an audit row is sent with the session user's id even if its stored user_id was altered", async () => {
     signInAs(A);
     await enqueueWrite({ ...note("a-alt", "A-ALT"), userId: A });
@@ -359,7 +428,12 @@ describe("replay failures are kept, not lost", () => {
     signInAs(A);
     for (const n of ["1", "2", "3"]) await enqueueWrite({ ...note(`a-${n}`, `A-${n}`), userId: A });
     refuseRowsWhere("audit_logs", (row) => row.entity_id === "a-2");
+    clearSent();
     await processSyncQueue();
+    // the refused batch, then one insert per row: each names A's session
+    expect(sent().filter((r) => r.table === "audit_logs").map((r) => [r.rows.length, r.as, r.pinned])).toEqual([
+      [3, A, true], [1, A, true], [1, A, true], [1, A, true],
+    ]);
     const audit = Object.fromEntries((await offlineDb.auditLog.toArray()).map((e) => [e.entity_id, [e.synced, e.sync_attempts ?? 0]]));
     expect(audit).toEqual({ "a-1": [true, 0], "a-2": [false, 1], "a-3": [true, 0] });
     await processSyncQueue();
@@ -407,8 +481,8 @@ describe("rows queued before owners were recorded (v3 upgrade)", () => {
     expect((await offlineDb.syncQueue.toArray())[0].owner_user_id).toBe(A);
     expect((await offlineDb.auditLog.toArray())[0].owner_user_id).toBe(A);
     expect((await offlineDb.files.toArray())[0].owner_user_id).toBe(A);
-    // The ledger is seeded with the session cached before the upgrade.
-    expect((await offlineDb.deviceUsers.toArray()).map((u) => u.user_id)).toEqual([B]);
+    // The ledger is seeded with every user the device has evidence of: A's audit row and B's cached session.
+    expect((await offlineDb.deviceUsers.toArray()).map((u) => u.user_id).sort()).toEqual([A, B]);
 
     signInAs(B);
     clearSent();
@@ -501,6 +575,79 @@ describe("rows queued before owners were recorded (v3 upgrade)", () => {
     await fake.runUpgrade(3);
     expect((await offlineDb.syncQueue.toArray())[0].owner_user_id).toBeUndefined();
     expect((await offlineDb.auditLog.toArray())[0].owner_user_id).toBe(A);
+  });
+
+  it("seeds the ledger with every user a legacy audit row names, so an unattributed row is claimable by nobody", async () => {
+    await seedLegacy({ tempId: "legacy-by-a", auditUser: A });
+    await seedLegacy({ tempId: "legacy-anon", auditUser: undefined });
+    // B is the session cached before the upgrade; A queued on this device too (the audit row above).
+    await offlineDb.sessions.put({ id: "current", user_id: B, access_token: "", refresh_token: "", expires_at: 0, cached_at: "2026-10-02T00:00:00.000Z" });
+    await fake.runUpgrade(3);
+    expect((await offlineDb.deviceUsers.toArray()).map((u) => u.user_id).sort()).toEqual([A, B]);
+    for (const who of [B, A]) {
+      signInAs(null);
+      signInAs(who);
+      expect((await getQueueItems()).map((i) => i.temp_id)).toEqual(who === A ? ["legacy-by-a"] : []);
+      expect(await retryFailedItem("legacy-anon")).toBe(false);
+    }
+    expect((await offlineDb.syncQueue.filter((i) => i.temp_id === "legacy-anon").first())!.owner_user_id).toBeUndefined();
+  });
+
+  it("a claim takes the whole held change: the rows queued with it, their audit rows and the photo they name", async () => {
+    const at = "2026-10-01T00:00:00.000Z";
+    const legacy = (temp_id: string, table: string, extra: Partial<SyncQueueItem> = {}, payload: Record<string, unknown> = {}) =>
+      offlineDb.syncQueue.add({ temp_id, table, action: "insert", created_at: at, status: "pending", retries: 0, max_retries: 10,
+        payload: { tenant_id: T, marker: `LEGACY-${temp_id}`, ...payload }, ...extra });
+    await legacy("rec", "shift_compliance_records", {}, { id: "rec" });
+    // a member that failed out before v3 (retries used up): the claim starts it again
+    await legacy("resp", "shift_compliance_responses", { depends_on: "rec", status: "failed", retries: 10, last_error: "old" },
+      { compliance_record_id: "rec", photo_path: `compliance/${T}/s/held.jpg` });
+    await legacy("shift", "client_shifts", { depends_on: "rec", action: "update" }, { id: "shift-7", status: "completed" });
+    await legacy("other", "client_notes", {}, { id: "other" });
+    // B's own row linked to the held record: a claim never takes another user's row
+    await legacy("b-linked", "client_notes", { depends_on: "rec", owner_user_id: B }, { id: "b-linked" });
+    for (const temp_id of ["rec", "resp", "shift", "other"]) {
+      await offlineDb.auditLog.add({ tenant_id: T, action: "legacy", entity_type: "x", entity_id: temp_id, timestamp: at, offline: true, synced: false, metadata: { temp_id } });
+    }
+    await offlineDb.files.add({ temp_id: "held-file", file_name: "held.jpg", mime_type: "image/jpeg", blob: new Blob(["x"]), size: 1,
+      storage_path: `compliance/${T}/s/held.jpg`, uploaded: false, created_at: at });
+    await offlineDb.sessions.put({ id: "current", user_id: A, access_token: "", refresh_token: "", expires_at: 0, cached_at: at });
+    await fake.runUpgrade(3);
+
+    signInAs(A);
+    expect(await retryFailedItem("shift")).toBe(true); // claimed from a dependent: its record and sibling come too
+    const owners = Object.fromEntries((await offlineDb.syncQueue.toArray()).map((i) => [i.temp_id, i.owner_user_id ?? null]));
+    expect(owners).toEqual({ rec: A, resp: A, shift: A, other: null, "b-linked": B });
+    const resp = await offlineDb.syncQueue.filter((i) => i.temp_id === "resp").first();
+    expect([resp!.status, resp!.retries, resp!.last_error]).toEqual(["pending", 0, undefined]);
+    const auditOwners = Object.fromEntries((await offlineDb.auditLog.toArray()).map((e) => [e.entity_id, [e.owner_user_id ?? null, e.queued_for ?? null]]));
+    expect(auditOwners).toEqual({ rec: [A, A], resp: [A, A], shift: [A, A], other: [null, null] });
+    const [file] = await offlineDb.files.toArray();
+    expect([file.owner_user_id, file.queued_for]).toEqual([A, A]);
+
+    clearSent();
+    await processSyncQueue();
+    await processSyncQueue();
+    const order = sent().map((r) => r.table);
+    expect(order.filter((t) => t !== "audit_logs")).toEqual(["shift_compliance_records", "shift_compliance_responses", "client_shifts", "storage:files"]);
+    expect(sent().every((r) => r.as === A)).toBe(true);
+    expect(sentMentioning("LEGACY-other").length).toBe(0);
+    expect(sentMentioning("LEGACY-b-linked").length).toBe(0);
+    expect(sent().filter((r) => r.table === "audit_logs").flatMap((r) => r.rows.map((x) => x.entity_id)).sort()).toEqual(["rec", "resp", "shift"]);
+  });
+
+  it("a held row that is no longer open (already sent before v3) cannot be claimed back into the queue", async () => {
+    await seedLegacy({ tempId: "legacy-sent", auditUser: undefined });
+    const [row] = await offlineDb.syncQueue.toArray();
+    await offlineDb.syncQueue.update(row.id!, { status: "synced", server_id: "srv-old" });
+    await offlineDb.sessions.put({ id: "current", user_id: A, access_token: "", refresh_token: "", expires_at: 0, cached_at: "2026-10-02T00:00:00.000Z" });
+    await fake.runUpgrade(3);
+    signInAs(A);
+    expect(await retryFailedItem("legacy-sent")).toBe(false);
+    expect((await offlineDb.syncQueue.toArray())[0].status).toBe("synced");
+    clearSent();
+    await processSyncQueue();
+    expect(sentMentioning("LEGACY").length).toBe(0);
   });
 
   it("does not attribute a row whose recorded users disagree", async () => {

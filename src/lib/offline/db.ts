@@ -181,8 +181,10 @@ const isUserId = (v: unknown): v is string => typeof v === "string" && v.trim() 
  *   entity_id = metadata.temp_id = the item's temp_id.
  * - files: the owner of the queued write whose payload.photo_path names the file's storage_path.
  * A row with no recorded user, or with two different ones, keeps no owner (held; see owner.ts).
- * The device ledger is seeded with the user of the session cached before the upgrade, read here before any
- * new code can overwrite it.
+ * The device ledger is seeded with every user this device has evidence of before the upgrade: each user id
+ * on an audit row (the old code never removed one: none was ever marked sent) and the user of the session
+ * cached before the upgrade, read here before any new code can overwrite it. The more users it holds, the
+ * fewer can claim a held row (owner.ts mayClaimUnattributed), so seeding errs towards more.
  */
 export async function attributeLegacyItems(tx: Pick<Transaction, "table">): Promise<void> {
   const auditLog = tx.table<OfflineAuditEntry, number>("auditLog");
@@ -197,8 +199,16 @@ export async function attributeLegacyItems(tx: Pick<Transaction, "table">): Prom
     map.set(key, seen === undefined || seen === uid ? uid : AMBIGUOUS);
   };
 
+  const seen = new Map<string, { first: string; last: string }>();
+  const sawUser = (uid: string, at: string | undefined) => {
+    const when = at || new Date().toISOString();
+    const s = seen.get(uid);
+    seen.set(uid, s ? { first: when < s.first ? when : s.first, last: when > s.last ? when : s.last } : { first: when, last: when });
+  };
+
   const ownerByTempId = new Map<string, string>();
   for (const a of await auditLog.toArray()) {
+    if (isUserId(a.user_id)) sawUser(a.user_id, a.timestamp);
     if (a.owner_user_id || !isUserId(a.user_id)) continue;
     await auditLog.update(a.id!, a.synced ? { owner_user_id: a.user_id } : { owner_user_id: a.user_id, queued_for: a.user_id });
     const tempId = a.metadata?.temp_id;
@@ -226,9 +236,9 @@ export async function attributeLegacyItems(tx: Pick<Transaction, "table">): Prom
   }
 
   const cached = await sessions.get("current");
-  if (cached && isUserId(cached.user_id)) {
-    const at = cached.cached_at || new Date().toISOString();
-    await deviceUsers.put({ user_id: cached.user_id, first_seen_at: at, last_seen_at: at });
+  if (cached && isUserId(cached.user_id)) sawUser(cached.user_id, cached.cached_at);
+  for (const [user_id, s] of seen) {
+    await deviceUsers.put({ user_id, first_seen_at: s.first, last_seen_at: s.last });
   }
 }
 

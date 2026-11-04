@@ -3,7 +3,11 @@ import { supabase } from "@/integrations/supabase/client";
 import { dbUntyped } from "@/integrations/supabase/db";
 import type { Json } from "@/integrations/supabase/types";
 import { refreshOnlineSession } from "./auth-cache";
-import { getSessionUserId, recordDeviceUser, startOwnerTracking } from "./owner";
+import { asSession, getSessionIdentity, recordDeviceUser, startOwnerTracking } from "./owner";
+
+/** The token to send the next replayed request with, or null when the stored session is no longer this user's. */
+type OwnToken = () => Promise<string | null>;
+const AUTH = "Authorization";
 
 let isSyncing = false;
 let syncInterval: ReturnType<typeof setInterval> | null = null;
@@ -68,7 +72,8 @@ const ownOpenRows = (uid: string) =>
  * Only the rows of the user whose session the requests carry are replayed (task #12 G4): syncQueue writes,
  * offline audit rows and cached files whose owner_user_id is that user. Everyone else's rows on this device are
  * left exactly as they are, still queued for their owner. The session's user is re-checked before every send,
- * and the run stops if it changed (another tab signed in as someone else).
+ * and the run stops if it changed (another tab signed in as someone else); each send carries the token of the
+ * session just checked, so it cannot go out as a user who signed in after the check.
  */
 export async function processSyncQueue(): Promise<{ synced: number; failed: number }> {
   if (isSyncing || !navigator.onLine) return { synced: 0, failed: 0 };
@@ -81,10 +86,13 @@ export async function processSyncQueue(): Promise<{ synced: number; failed: numb
     // Force token refresh before syncing
     await refreshOnlineSession();
 
-    const uid = await getSessionUserId();
+    const uid = (await getSessionIdentity())?.uid;
     if (!uid) return { synced: 0, failed: 0 };
     await recordDeviceUser(uid).catch(() => { /* the ledger is best-effort */ });
-    const stillSameUser = async () => (await getSessionUserId()) === uid;
+    const ownToken: OwnToken = async () => {
+      const now = await getSessionIdentity();
+      return now?.uid === uid ? now.token : null;
+    };
 
     const mine = (await ownOpenRows(uid)).filter(isOpen);
 
@@ -122,13 +130,14 @@ export async function processSyncQueue(): Promise<{ synced: number; failed: numb
         }
       }
 
-      if (item.id === undefined || !(await stillSameUser())) break;
+      const token = await ownToken();
+      if (item.id === undefined || !token) break;
       const key = item.id;
 
       await offlineDb.syncQueue.update(key, { status: "syncing" });
 
       try {
-        const serverId = await syncItem(item);
+        const serverId = await syncItem(item, token);
         await offlineDb.syncQueue.update(key, {
           status: "synced",
           server_id: serverId,
@@ -150,7 +159,7 @@ export async function processSyncQueue(): Promise<{ synced: number; failed: numb
         } else if (isConflict) {
           // Non-critical conflict — last-write-wins auto-merge
           try {
-            const merged = await autoMerge(item);
+            const merged = await autoMerge(item, token);
             if (merged) {
               await offlineDb.syncQueue.update(key, {
                 status: "synced",
@@ -179,10 +188,10 @@ export async function processSyncQueue(): Promise<{ synced: number; failed: numb
     }
 
     // Sync offline audit logs — fail-safe: never drop
-    await syncAuditLogs(uid, stillSameUser);
+    await syncAuditLogs(uid, ownToken);
 
     // Sync offline files
-    await syncPendingFiles(uid, stillSameUser);
+    await syncPendingFiles(uid, ownToken);
 
     lastSyncAt = new Date().toISOString();
   } finally {
@@ -195,7 +204,7 @@ export async function processSyncQueue(): Promise<{ synced: number; failed: numb
 /**
  * Auto-merge for non-critical fields (last-write-wins).
  */
-async function autoMerge(item: SyncQueueItem): Promise<boolean> {
+async function autoMerge(item: SyncQueueItem, token: string): Promise<boolean> {
   if (item.action !== "update" || !item.payload.id) return false;
 
   const payload = { ...item.payload };
@@ -208,12 +217,13 @@ async function autoMerge(item: SyncQueueItem): Promise<boolean> {
   const { error } = await dbUntyped
     .from(item.table)
     .update(payload)
+    .setHeader(AUTH, asSession(token)[AUTH])
     .eq("id", id);
   return !error;
 }
 
-/** Send one queued write. A refused request throws (it used to be marked synced and lost). */
-async function syncItem(item: SyncQueueItem): Promise<string | undefined> {
+/** Send one queued write, as the session `token` belongs to. A refused request throws (it used to be marked synced and lost). */
+async function syncItem(item: SyncQueueItem, token: string): Promise<string | undefined> {
   const payload = { ...item.payload };
 
   // Replace temp references with server IDs (only from the same owner's synced row)
@@ -235,6 +245,7 @@ async function syncItem(item: SyncQueueItem): Promise<string | undefined> {
     const { data, error } = await dbUntyped
       .from(item.table)
       .insert(payload)
+      .setHeader(AUTH, asSession(token)[AUTH])
       .select()
       .single();
     if (error) throw error;
@@ -245,6 +256,7 @@ async function syncItem(item: SyncQueueItem): Promise<string | undefined> {
     const { error } = await dbUntyped
       .from(item.table)
       .update(payload)
+      .setHeader(AUTH, asSession(token)[AUTH])
       .eq("id", id);
     if (error) throw error;
     return id;
@@ -260,7 +272,7 @@ const byAttemptsThen = <T>(attempts: (x: T) => number, at: (x: T) => string) => 
  * refused, rows are sent one by one so one refused row cannot hold the rest back; a refused row stays queued
  * and moves behind the others.
  */
-async function syncAuditLogs(uid: string, stillSameUser: () => Promise<boolean>) {
+async function syncAuditLogs(uid: string, ownToken: OwnToken) {
   const unsynced = (await offlineDb.auditLog.where("queued_for").equals(uid).toArray())
     .sort(byAttemptsThen<OfflineAuditEntry>(l => l.sync_attempts ?? 0, l => l.timestamp));
   const unsyncedLogs = unsynced.slice(0, CHUNK_SIZE);
@@ -283,14 +295,16 @@ async function syncAuditLogs(uid: string, stillSameUser: () => Promise<boolean>)
     if (ids.length) await offlineDb.auditLog.where("id").anyOf(ids).modify({ synced: true, queued_for: undefined });
   };
 
-  if (!(await stillSameUser())) return;
+  const token = await ownToken();
+  if (!token) return;
   if (sendable.length > 0) {
-    const { error } = await supabase.from("audit_logs").insert(sendable.map(toRow));
+    const { error } = await supabase.from("audit_logs").insert(sendable.map(toRow)).setHeader(AUTH, asSession(token)[AUTH]);
     if (error) {
       console.warn("[SyncEngine] Audit log sync failed, retrying row by row:", error.message);
       for (const log of sendable) {
-        if (!(await stillSameUser())) return;
-        const { error: rowError } = await supabase.from("audit_logs").insert(toRow(log));
+        const rowToken = await ownToken();
+        if (!rowToken) return;
+        const { error: rowError } = await supabase.from("audit_logs").insert(toRow(log)).setHeader(AUTH, asSession(rowToken)[AUTH]);
         if (rowError) {
           await offlineDb.auditLog.update(log.id!, { sync_attempts: (log.sync_attempts ?? 0) + 1, last_error: rowError.message });
         } else {
@@ -306,18 +320,20 @@ async function syncAuditLogs(uid: string, stillSameUser: () => Promise<boolean>)
 }
 
 /** Upload this user's cached files (never another user's: the upload would be made as this user). */
-async function syncPendingFiles(uid: string, stillSameUser: () => Promise<boolean>) {
+async function syncPendingFiles(uid: string, ownToken: OwnToken) {
   const files = (await offlineDb.files.where("queued_for").equals(uid).toArray())
     .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0))
     .slice(0, 10);
   for (const file of files) {
     if (!file.storage_path) continue;
-    if (!(await stillSameUser())) return;
+    const token = await ownToken();
+    if (!token) return;
     try {
       await offlineDb.files.where("id").equals(file.id!).modify({ upload_progress: 10 });
 
       const { error } = await supabase.storage.from("files").upload(file.storage_path, file.blob, {
         contentType: file.mime_type,
+        headers: asSession(token),
       });
       if (error && !error.message.includes("already exists")) throw error;
 

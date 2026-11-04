@@ -2,6 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { callerIsAuditor, AUDITOR_READ_ONLY_ERROR } from "../_shared/auditor-guard.ts";
+import { basiqConsentRefusal } from "./identity.ts";
 const BASIQ_API_URL = "https://au-api.basiq.io";
 
 const corsHeaders = {
@@ -136,15 +137,16 @@ serveWithSentry("basiq-connect", async (req) => {
 
     // profiles.basiq_user_id is server-only (task #12 round 3: no client may write it; only this function sets it,
     // with the service role). As a second line, never mint a consent token for a Basiq user that is also recorded
-    // on a login of another tenant (a value left from before the column was locked).
+    // on a login of another tenant (a value left from before the column was locked). See ./identity.ts.
     if (basiqUserId) {
       const { data: holders, error: holdersErr } = await adminClient
         .from("profiles")
         .select("tenant_id")
         .eq("basiq_user_id", basiqUserId)
         .limit(50);
-      if (holdersErr || (holders ?? []).some((h: { tenant_id: string | null }) => h.tenant_id !== tenantId)) {
-        console.warn("basiq-connect: Basiq user recorded for another tenant", { userId: user.id, tenantId });
+      const refusal = holdersErr ? "basiq_identity_unavailable" : basiqConsentRefusal(tenantId, holders);
+      if (refusal) {
+        console.warn("basiq-connect: consent token refused", { userId: user.id, tenantId, reason: refusal });
         return new Response(JSON.stringify({ error: "basiq_identity_conflict" }), {
           status: holdersErr ? 500 : 409,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
