@@ -6,6 +6,7 @@
     "inline). Inputs write digits in other scripts (fullwidth, Arabic-Indic, Extended Arabic-Indic, Devanagari,",
     "one case for every decimal digit set) and fullwidth e-mail addresses; both engines first normalise",
     "(NFKC, then every decimal digit as ASCII), so `expected` shows ASCII digits where the input had none.",
+    "The kept/precomposed-* cases have letters NFKC keeps composed and NFKD would take apart (é, Hangul, ễ).",
     "No input starts or ends with whitespace (_help_redact trims, redactPii does not)."
   ],
   "sql_form": [
@@ -379,6 +380,21 @@
       "id": "kept/arabic-indic-price",
       "input": "rate is $٦٧.٥٦ an hour",
       "expected": "rate is $67.56 an hour"
+    },
+    {
+      "id": "kept/precomposed-latin",
+      "input": "Café ０４１２ ３４５ ６７８",
+      "expected": "Café [number]"
+    },
+    {
+      "id": "kept/precomposed-hangul",
+      "input": "전화 ０１０-１２３４-５６７８",
+      "expected": "전화 [number]"
+    },
+    {
+      "id": "kept/precomposed-vietnamese",
+      "input": "Nguyễn gọi ０９１２ ３４５ ６７８",
+      "expected": "Nguyễn gọi [number]"
     },
     {
       "id": "digit-set/U+0660",

@@ -73,7 +73,9 @@
 --    than 1,500 characters, so one long written answer can't push the questions out. The ProtectorCare route
 --    uses the same limit. Whatever an applicant typed for their firm's name reaches a person only on one line,
 --    cut to 120 characters and quoted (the request's applicant line, its requester_org and the operators'
---    notification, which says "(applicant)"), and the request is marked requester_applicant for the inbox.
+--    notification, which says "(applicant)"), and the request is marked requester_applicant for the inbox; all
+--    three name the one firm row the hand-over read. Names and question titles put on one line lose control
+--    and bidirectional-override characters, so none can reorder or restyle what an operator sees.
 --
 -- 6. The misses summary the PRTCAS view reads (W3, AI-8). help_guide_misses_summary errored ("cannot
 --    accumulate empty arrays") whenever a miss with no guide ids was in the window — the usual case — so
@@ -728,16 +730,24 @@ $$;
 revoke all on function public._help_handover_body(uuid, text, int, text) from public, anon, authenticated;
 
 -- Text someone typed, put on one line for another person to read: every run of whitespace and line breaks
--- (NEL, U+2028 and U+2029 too) folded to one space, trimmed, and only then cut to _max characters, so leading
--- whitespace can't cost a character. NULL when nothing is left. The one treatment of a firm or organisation
--- name, a requester's name and a question title wherever a hand-over puts them on one line.
+-- (NEL, U+2028 and U+2029 too) folded to one space; then what is left of the control characters removed \u2014 C0
+-- and C1 controls and DEL (an ESC sequence, say, which a terminal or log viewer acts on) and the bidirectional
+-- controls U+061C, U+200E, U+200F, U+202A-U+202E and U+2066-U+2069 (a right-to-left override can make the
+-- rest of a line read backwards, or text after a closing quote look as if it were inside it) \u2014 and the spaces
+-- that leaves side by side folded again; trimmed, and only then cut to _max characters, so leading whitespace
+-- can't cost a character. Zero-width joiners and non-joiners and variation selectors are kept: emoji and some
+-- scripts need them. NULL when nothing is left. The one treatment of a firm or organisation name, a
+-- requester's name and a question title wherever a hand-over puts them on one line.
 create or replace function public._help_one_line(_text text, _max int)
 returns text
 language sql
 immutable
 set search_path to 'public', 'pg_catalog'
 as $$
-  select nullif(left(btrim(regexp_replace(coalesce(_text, ''), '[\s\u0085\u2028\u2029]+', ' ', 'g')), _max), '');
+  select nullif(left(btrim(regexp_replace(regexp_replace(
+           regexp_replace(coalesce(_text, ''), '[\s\u0085\u2028\u2029]+', ' ', 'g'),
+           '[\u0001-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+', '', 'g'),
+           ' {2,}', ' ', 'g')), _max), '');
 $$;
 revoke all on function public._help_one_line(text, int) from public, anon, authenticated;
 
@@ -776,9 +786,21 @@ as $$
 $$;
 revoke all on function public._help_applicant_firm(uuid, text) from public, anon, authenticated;
 
--- The line a request from an applicant carries under the legend: the persona, labelled as an applicant, the
--- status of their firm (_help_applicant_firm), and then — last, so nothing in it can pass for the status — the
--- firm's name, quoted (_help_quoted). The legend says the name is their own words.
+-- The line a request from an applicant carries under the legend, from one _help_applicant_firm row: the persona,
+-- labelled as an applicant, the status of their firm, and then — last, so nothing in it can pass for the status
+-- — the firm's name, quoted (_help_quoted). The legend says the name is their own words.
+create or replace function public._help_applicant_line(_persona text, _status text, _name text)
+returns text
+language sql
+immutable
+set search_path to 'public', 'pg_catalog'
+as $$
+  select 'Persona: ' || replace(_persona, '_', ' ') || ' (applicant) — their firm is not active (status: ' || _status
+         || '); firm name: ' || public._help_quoted(_name);
+$$;
+revoke all on function public._help_applicant_line(text, text, text) from public, anon, authenticated;
+
+-- The applicant line of a login asking as _persona (NULL when it has no such firm).
 create or replace function public._help_applicant_note(_uid uuid, _persona text)
 returns text
 language sql
@@ -786,8 +808,7 @@ stable
 security definer
 set search_path to 'public', 'pg_catalog'
 as $$
-  select 'Persona: ' || replace(_persona, '_', ' ') || ' (applicant) — their firm is not active (status: ' || f.status
-         || '); firm name: ' || public._help_quoted(f.name)
+  select public._help_applicant_line(_persona, f.status, f.name)
     from public._help_applicant_firm(_uid, _persona) f;
 $$;
 revoke all on function public._help_applicant_note(uuid, text) from public, anon, authenticated;
@@ -858,7 +879,10 @@ grant execute on function public.help_handover_route() to authenticated;
 -- persona is the login's, and an applicant — a member of a firm still being onboarded — is labelled as one,
 -- with the firm and its status), how the body is built (_help_handover_body, 5,000 characters), and the
 -- ProtectorCare limit of 10 a day is counted under a per-login lock, so parallel hand-overs from different
--- conversations can't both see 9 and both go through.
+-- conversations can't both see 9 and both go through. An applicant's firm is read once, before anything else
+-- uses it: each later statement sees what others have committed by then, so a second read could find the firm
+-- approved, turned down or left in between and name nothing (or another firm) where the first named it. The
+-- operators' notification has no part that can be NULL.
 create or replace function public.help_handover(_conversation_id uuid, _message text default null)
 returns jsonb
 language plpgsql
@@ -871,6 +895,8 @@ declare
   v_conv public.help_conversations;
   v_msg text := nullif(left(public._help_redact(_message), 1000), '');
   v_persona text;
+  v_firm_status text;
+  v_firm_name text;
   v_note text;
   v_applicant boolean;
   v_subject text;
@@ -886,9 +912,16 @@ begin
   select * into v_conv from public.help_conversations where id = _conversation_id for update;
   if v_conv.id is null or v_conv.user_id <> v_uid then raise exception 'not_found' using errcode = '42704'; end if;
   v_persona := public._help_persona_for(v_uid, v_conv.persona);
-  v_applicant := not (v_persona = any(public._help_personas(v_uid)));
+  -- An applicant's firm, read once (one statement): the applicant line, requester_org, requester_applicant and
+  -- the operators' notification are all built from this row. No such row any more (the firm stopped being
+  -- onboarded since the persona was worked out): not sent as an applicant.
+  v_applicant := false;
+  if not (v_persona = any(public._help_personas(v_uid))) then
+    select f.status, f.name into v_firm_status, v_firm_name from public._help_applicant_firm(v_uid, v_persona) f;
+    v_applicant := found;
+  end if;
   if v_applicant then
-    v_note := public._help_applicant_note(v_uid, v_persona);
+    v_note := public._help_applicant_line(v_persona, v_firm_status, v_firm_name);
   end if;
   if v_conv.helpdesk_ticket_id is not null or v_conv.support_ticket_id is not null then
     raise exception 'already_with_a_person' using errcode = '22023', hint = 'Reply on the request you already sent.';
@@ -922,8 +955,8 @@ begin
     v_tenant := public.get_user_tenant_id(v_uid);
     select p.full_name into v_name from public.profiles p where p.id = v_uid;
     if v_applicant then
-      -- the firm the applicant line names, quoted: the name is their own words
-      select public._help_quoted(f.name) into v_org from public._help_applicant_firm(v_uid, v_persona) f;
+      -- the firm the applicant line names (the row read above), quoted: the name is their own words
+      v_org := public._help_quoted(v_firm_name);
     else
       -- their organisation, or else their oldest active firm (never one still being onboarded), on one line
       v_org := public._help_one_line(coalesce(
@@ -938,9 +971,10 @@ begin
     values (v_uid, v_name, v_org, v_applicant, v_tenant, v_persona, v_conv.id, v_subject, v_body)
     returning * into v_t;
     -- one line: "<name> (<organisation>): <question>", or for an applicant "<name> (applicant) · "<firm>": <question>"
+    -- (every part coalesced, so the message is never NULL)
     perform public._support_notify_operators(v_t, 'New support question ' || public._support_ref(v_t.ticket_no),
       coalesce(public._help_one_line(v_name, 120), 'Someone')
-      || case when v_applicant then ' (applicant) · ' || v_org else coalesce(' (' || v_org || ')', '') end
+      || case when v_applicant then ' (applicant) · ' || coalesce(v_org, '""') else coalesce(' (' || v_org || ')', '') end
       || ': ' || coalesce(public._help_one_line(v_conv.title, 120), ''), 'info');
     update public.help_conversations
        set support_ticket_id = v_t.id, handed_over_at = now(), updated_at = now()
