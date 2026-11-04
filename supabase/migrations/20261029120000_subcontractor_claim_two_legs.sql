@@ -62,17 +62,29 @@
 --     link backs (F-A: tenant staff could add such a row and hide a visit from every reset). Clients can no longer
 --     create a per-shift invoice (source_type client_shift / shift) at all; server code and service_role still can.
 --   * What a shift's sign-offs cover is recorded when each leg is given (shift_authorized_amounts): the amount the
---     shift would bill then, and for a visit not yet completed its check-out within the 30 minutes over the roster that
---     attendance accepts without a manager. On any shift that holds a leg and is not on a live invoice - with or
---     without a subcontractor claim, space or in-house - an attendance change, an overrun approval or a price-guide
---     change that makes it bill more than that, or by another unit, clears both legs (shift_authorization_reset,
---     changed attendance / overrun / price_guide). A decrease does not. The worker's own check-in and check-out never
---     clear a native pre-authorisation (F-B: the window before the claim exists).
+--     shift would bill then. On any shift that holds a leg and is not on a live invoice - with or without a
+--     subcontractor claim, space or in-house - an attendance change, an overrun approval or a price-guide change that
+--     makes it bill more than that, or by another unit, clears both legs (shift_authorization_reset, changed
+--     attendance / overrun / price_guide). A decrease does not (F-B: the window before the claim exists).
 --   * bill_selected_shifts bills each visit on its own: one whose billing raises is rolled back alone, reported
 --     (billing_failed, with the error) and alerted, and the others bill.
 --   * review_subcontractor_claim takes the support item the caller was shown (_seen_item): on a mirror claim whose
 --     item changed, a first sign-off on the item shown resets the claim and records the caller's leg in one call, and
 --     the claims list says when the item changed (item_changed).
+--
+-- Review round 4 (verifier F1..F5; decisions D7..D9):
+--   * No check-out allowance (D7, F1): the cover is exactly what the shift would bill when its second leg is recorded
+--     (total, unit). Any change that makes it bill more, or by another unit - whoever makes it, the worker's own
+--     check-out included - clears both legs. A sign-off survives only what can't raise the amount: a check-in, a
+--     check-out at or before the rostered end (or one the roster guard holds at the roster), a shorter visit. So a late
+--     check-out inside the roster guard's 30-minute tolerance clears the sign-offs, and the visit waits for two fresh
+--     ones at the amount it really bills.
+--   * A reset is not an unauthorised delivery (D8, F5): a subcontractor's shift (no staged claim) whose authorisation
+--     was cleared by _reset_shift_legs is awaiting re-authorisation: billing reports it not billed
+--     (awaiting_reauthorisation) and records no subcontractor liability, unauthorized_subcontractor alert or contractor
+--     fault, and the hourly sweeper doesn't rescan it. The marker is a server-only table
+--     (shift_awaiting_reauthorisation), not the reset's audit row: any login with a tenant can insert audit_logs rows.
+--     A subcontractor delivery that was never authorised keeps today's behaviour.
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- 1. The mirror model's two legs live on the claim (a space claim copies its shift's legs when billing authorises
@@ -606,7 +618,10 @@ comment on function public.get_shifts_awaiting_authorization() is
 --    quantity, unit and total come from _shift_billable_amount, the same rule as before moved into one helper that the
 --    claims list uses too (MP-1, C2); (e) round 2: a remittance failure on a staged visit rolls the billing back
 --    (R1-C3), and the claim takes the delivery's payable row (_claim_payable_remittance), which is the reconcile's
---    rebill when a visit that left its invoice is billed again (R1-3). Everything else is unchanged.
+--    rebill when a visit that left its invoice is billed again (R1-3); (f) round 4 (D8): a subcontractor's shift whose
+--    authorisation was cleared by _reset_shift_legs (shift_awaiting_reauthorisation, still pending) is awaiting
+--    re-authorisation, not an unauthorised delivery: {billed:false, reason:'awaiting_reauthorisation'}, with no
+--    liability, contractor fault, liability audit row or unauthorized_subcontractor alert. Everything else is unchanged.
 -- ---------------------------------------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.bill_completed_shift(_shift_id uuid, _actor uuid DEFAULT NULL::uuid)
  RETURNS jsonb
@@ -732,6 +747,14 @@ begin
                          s.delivered_provider_id);
 
   if v_provider is not null and coalesce(s.authorization_status, 'pending') <> 'authorized' then
+    -- Round 4 (D8): its two sign-offs were cleared because what it bills changed (_reset_shift_legs), and nobody has
+    -- authorised or rejected it since: it waits for two fresh sign-offs (Shift authorisation), which bill it. That is
+    -- not an unauthorised delivery. (Server-only marker; a never-authorised delivery falls through to the liability.)
+    if coalesce(s.authorization_status, 'pending') = 'pending'
+       and exists (select 1 from public.shift_awaiting_reauthorisation m where m.shift_id = _shift_id) then
+      return jsonb_build_object('billed', false, 'reason', 'awaiting_reauthorisation');
+    end if;
+
     update public.client_shifts
     set subcontractor_liability = true, updated_at = now()
     where id = _shift_id and coalesce(subcontractor_liability, false) = false;
@@ -994,7 +1017,8 @@ end; $function$;
 -- 6. The hourly sweeper skips what bill_completed_shift now refuses without recording a liability (otherwise those
 --    shifts would be rescanned every run, oldest first, and crowd billable shifts out of its batch). Round 2: when it
 --    fails to bill a staged visit (a remittance failure now rolls that billing back, R1-C3) it raises the billing_failed
---    alert, as authorize_shift does; other failures stay a warning as before.
+--    alert, as authorize_shift does; other failures stay a warning as before. Round 4 (D8): a subcontractor's shift
+--    awaiting re-authorisation (bill_completed_shift's awaiting_reauthorisation) is skipped too.
 -- ---------------------------------------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.bill_unbilled_completed_shifts(_limit integer DEFAULT 50)
  RETURNS jsonb
@@ -1035,6 +1059,13 @@ begin
                        and not exists (select 1 from public.invoices ui
                                         where ui.source_type = 'subcontractor_claim' and ui.source_id = sc.id
                                           and ui.deleted_at is null))))
+      -- round 4 (D8): nor a subcontractor's shift awaiting re-authorisation (its sign-offs were cleared by a reset);
+      -- the two fresh sign-offs bill it (authorize_shift). An in-house shift with that marker bills as before.
+      and not exists (
+        select 1 from public.shift_awaiting_reauthorisation m
+        where m.shift_id = cs.id and coalesce(cs.authorization_status, 'pending') = 'pending'
+          and coalesce(public._shift_live_provider(cs.employee_id, cs.delivered_by_entity_id, cs.subcontractor_entity_id),
+                       cs.delivered_provider_id) is not null)
     order by cs.completed_at nulls last
     limit greatest(_limit, 1)
   loop
@@ -1149,7 +1180,7 @@ end;
 $function$;
 
 comment on function public.bill_selected_shifts(uuid[]) is
-  'Staff (is_tenant_staff) bill the selected completed shifts of their tenant through bill_completed_shift. Refuses the whole batch when a shift is not the tenant''s or has no price (UNPRICED_SHIFTS). Each visit is billed on its own: one whose billing raises is rolled back alone and reported as {shift_id, billed:false, reason:billing_failed, error} with a billing_failed alert, and the others bill. Returns {billed, not_billed, results:[{shift_id, ...bill_completed_shift result, blocker?, care_plan_id?}]}.';
+  'Staff (is_tenant_staff) bill the selected completed shifts of their tenant through bill_completed_shift. Refuses the whole batch when a shift is not the tenant''s or has no price (UNPRICED_SHIFTS). Each visit is billed on its own: one whose billing raises is rolled back alone and reported as {shift_id, billed:false, reason:billing_failed, error} with a billing_failed alert, and the others bill. A subcontractor''s shift whose sign-offs were cleared by a reset is {shift_id, billed:false, reason:awaiting_reauthorisation} (bill_completed_shift). Returns {billed, not_billed, results:[{shift_id, ...bill_completed_shift result, blocker?, care_plan_id?}]}.';
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- 7. _reconcile_shift_charges never reverses or supersedes a remittance raised by PRTCAS's review of a mirror claim.
@@ -2007,7 +2038,36 @@ comment on function public.tg_stage_subcontractor_claim() is
 --     authorization_scope clears them for a price, time, item or provider change, audited the same way
 --     (shift_authorization_reset, changed [<what>]). Only a shift that holds a leg (or is authorised) is touched. True
 --     when it cleared something.
+--     Round 4 (D8): a shift that was authorised when its legs were cleared here is then awaiting re-authorisation
+--     (shift_awaiting_reauthorisation, below), so billing waits for two fresh sign-offs instead of recording an
+--     unauthorised delivery against the subcontractor. A shift that held only one leg was never authorised: its
+--     delivery stays what it was (an unauthorised delivery if it is billed so), as it would have been without the reset.
 -- ---------------------------------------------------------------------------------------------------------------
+
+-- Round 4 (D8): which shifts are awaiting re-authorisation. One row per shift whose authorisation _reset_shift_legs
+-- cleared, from that reset until the shift is authorised again or rejected (tg_client_shift_leg_amount removes it).
+-- Server-only on purpose: it decides whether billing records a subcontractor liability and a contractor fault, so no
+-- client may write it. The reset's audit row can't be the marker: any login with a tenant can insert audit_logs rows
+-- for its tenant ("System can insert audit logs"), and a forged one would let a never-authorised delivery escape the
+-- liability.
+create table if not exists public.shift_awaiting_reauthorisation (
+  shift_id uuid primary key references public.client_shifts(id) on delete cascade,
+  reset_at timestamptz not null default now(),
+  changed text not null,
+  reset_by uuid
+);
+
+alter table public.shift_awaiting_reauthorisation enable row level security;
+revoke all on table public.shift_awaiting_reauthorisation from public, anon, authenticated;
+-- an auditor login writes nothing, as on every table (the CI gate _tables_missing_auditor_block)
+drop trigger if exists trg_auditor_read_only on public.shift_awaiting_reauthorisation;
+create trigger trg_auditor_read_only
+  before insert or update or delete or truncate on public.shift_awaiting_reauthorisation
+  for each statement execute function public.tg_block_auditor_writes();
+
+comment on table public.shift_awaiting_reauthorisation is
+  'Shifts whose authorisation was cleared by _reset_shift_legs (what they bill changed after both sign-offs) and that nobody has authorised or rejected since: billing reports a subcontractor''s such shift as awaiting_reauthorisation instead of an unauthorised delivery (no liability, fault or alert). Written by _reset_shift_legs, removed when the shift is authorised or rejected (tg_client_shift_leg_amount). Server-only (RLS on, no policies, no client grants).';
+
 CREATE OR REPLACE FUNCTION public._reset_shift_legs(_shift_id uuid, _changed text)
  RETURNS boolean
  LANGUAGE plpgsql
@@ -2037,23 +2097,28 @@ begin
                              'coordinator_authorized_by', cs.coordinator_authorized_by,
                              'provider_authorized_by', cs.provider_authorized_by),
           jsonb_build_object('changed', to_jsonb(array[_changed]::text[])));
+  -- D8: an authorised shift is now awaiting re-authorisation (after the update above, whose trigger keeps it)
+  if cs.authorization_status = 'authorized' then
+    insert into public.shift_awaiting_reauthorisation (shift_id, reset_at, changed, reset_by)
+    values (_shift_id, now(), _changed, auth.uid())
+    on conflict (shift_id) do update
+       set reset_at = excluded.reset_at, changed = excluded.changed, reset_by = excluded.reset_by;
+  end if;
   return true;
 end $function$;
 
 comment on function public._reset_shift_legs(uuid, text) is
-  'Clear both authorisation legs of a shift that holds one (authorization_status pending), audited as shift_authorization_reset {changed:[_changed]}. Used when what a shift''s signers agreed changes (attendance, overrun, price guide, the visit leaving its invoice). Server-side only.';
+  'Clear both authorisation legs of a shift that holds one (authorization_status pending), audited as shift_authorization_reset {changed:[_changed]}; an authorised shift is then awaiting re-authorisation (shift_awaiting_reauthorisation). Used when what a shift''s signers agreed changes (attendance, overrun, price guide, the visit leaving its invoice). Server-side only.';
 
 revoke all on function public._reset_shift_legs(uuid, text) from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------------------------------------------------
--- 13'. Round 3 (D2, F-B): what a shift's sign-offs cover, recorded when each leg is given, so a change made later -
---      before the subcontractor's claim exists too, and on a shift with no claim at all - can be held against it.
---      * total / unit: what the shift would bill when the leg was given (_shift_billable_amount).
---      * checkout_total: for a visit not completed yet (a sign-off on the shift card before or during delivery), the
---        most its check-out may bill without a manager. The attendance rules accept a check-out up to 30 minutes over
---        the roster as recorded and hold anything longer at the roster until an overrun is approved
---        (tg_attendance_roster_guard), so a worker who stays a few minutes over doesn't undo the sign-offs; a sign-off
---        given on a completed visit covers exactly its amount.
+-- 13'. Round 3 (D2, F-B), round 4 (D7, F1): what a shift's sign-offs cover, recorded when each leg is given, so a
+--      change made later - before the subcontractor's claim exists too, and on a shift with no claim at all - can be
+--      held against it: total / unit, what the shift would bill when the leg was given (_shift_billable_amount). Each
+--      leg records it again, so from the second leg on it is what the shift billed when both people had signed.
+--      Round 4 (D7): there is no check-out allowance. A sign-off covers exactly that amount, before or after the visit
+--      is delivered; a late check-out that bills more clears it like any other raise.
 --      One row per shift that holds a leg (or is authorised), kept by a trigger on client_shifts whatever writes the
 --      legs (authorize_shift, a reset, the scope trigger, server code). Server-only: no client role can read or write
 --      it, so nobody can raise what a sign-off covered.
@@ -2062,7 +2127,6 @@ create table if not exists public.shift_authorized_amounts (
   shift_id uuid primary key references public.client_shifts(id) on delete cascade,
   total numeric,
   unit text,
-  checkout_total numeric,
   recorded_at timestamptz not null default now()
 );
 
@@ -2075,36 +2139,12 @@ create trigger trg_auditor_read_only
   for each statement execute function public.tg_block_auditor_writes();
 
 comment on table public.shift_authorized_amounts is
-  'What a shift''s authorisation legs cover, recorded when a leg is given: total and unit (what the shift would bill then, _shift_billable_amount) and checkout_total (a visit not yet completed: the most its check-out may bill without a manager, the roster plus the 30 minutes attendance accepts as recorded). An attendance, overrun or price-guide change that makes an uninvoiced shift bill more than that, or by another unit, clears both legs. One row while the shift holds a leg; server-only (RLS on, no policies, no client grants).';
-
--- What a sign-off given now covers (the row above).
-create or replace function public._shift_leg_amount(_shift_id uuid)
-returns table(total numeric, unit text, checkout_total numeric)
-language sql
-stable
-security definer
-set search_path to 'public', 'pg_catalog'
-as $$
-  -- (a visit billed by another unit bills one occurrence whatever its hours, and a unit change clears the legs, so
-  -- the allowance only ever matters for hourly billing)
-  select b.total, b.unit,
-         case when cs.status is distinct from 'completed'
-              then greatest(b.total, round((r.rostered_hours + 0.5) * cs.unit_price, 2))
-              else b.total end
-    from public.client_shifts cs
-    cross join lateral public._shift_billable_amount(cs.id) b
-    left join lateral public._shift_bounds(cs.id) r on true
-   where cs.id = _shift_id;
-$$;
-
-comment on function public._shift_leg_amount(uuid) is
-  'What a sign-off given now on the shift covers: {total, unit} as billing would bill it now, and checkout_total (not completed yet: the roster plus the 30 minutes attendance accepts without a manager, at the shift''s price; completed: total). Server-side only.';
-
-revoke all on function public._shift_leg_amount(uuid) from public, anon, authenticated;
+  'What a shift''s authorisation legs cover, recorded when a leg is given (again at the second leg): total and unit, what the shift would bill then (_shift_billable_amount). An attendance, overrun or price-guide change that makes an uninvoiced shift bill more than that, or by another unit, clears both legs; there is no check-out allowance. One row while the shift holds a leg; server-only (RLS on, no policies, no client grants).';
 
 -- Keeps one row per shift that holds a leg: recorded (again) whenever a leg is given or changes, removed when the
 -- shift holds none. A full AFTER UPDATE trigger, not UPDATE OF: the legs are also cleared by BEFORE triggers
--- (tg_client_shift_authorization_scope), which a column list would not see.
+-- (tg_client_shift_authorization_scope), which a column list would not see. Round 4 (D8): a shift authorised again,
+-- or rejected, is no longer awaiting re-authorisation.
 CREATE OR REPLACE FUNCTION public.tg_client_shift_leg_amount()
  RETURNS trigger
  LANGUAGE plpgsql
@@ -2113,6 +2153,10 @@ CREATE OR REPLACE FUNCTION public.tg_client_shift_leg_amount()
 AS $function$
 declare v_holds boolean; v_held boolean := false;
 begin
+  if tg_op = 'UPDATE' and new.authorization_status in ('authorized', 'rejected')
+     and new.authorization_status is distinct from old.authorization_status then
+    delete from public.shift_awaiting_reauthorisation where shift_id = new.id;
+  end if;
   v_holds := coalesce(new.authorization_status = 'authorized', false) or new.coordinator_authorized_at is not null
              or new.provider_authorized_at is not null;
   if tg_op = 'UPDATE' then
@@ -2128,25 +2172,24 @@ begin
      and new.provider_authorized_at is not distinct from old.provider_authorized_at then
     return null;
   end if;
-  insert into public.shift_authorized_amounts (shift_id, total, unit, checkout_total, recorded_at)
-  select new.id, x.total, x.unit, x.checkout_total, now() from public._shift_leg_amount(new.id) x
+  insert into public.shift_authorized_amounts (shift_id, total, unit, recorded_at)
+  select new.id, b.total, b.unit, now() from public._shift_billable_amount(new.id) b
   on conflict (shift_id) do update
-     set total = excluded.total, unit = excluded.unit, checkout_total = excluded.checkout_total,
-         recorded_at = excluded.recorded_at;
+     set total = excluded.total, unit = excluded.unit, recorded_at = excluded.recorded_at;
   return null;
 end $function$;
 
 comment on function public.tg_client_shift_leg_amount() is
-  'After a shift is inserted or updated: when a leg is given or changes, record what the legs cover (shift_authorized_amounts, from _shift_leg_amount); when the shift holds no leg, remove the row.';
+  'After a shift is inserted or updated: when a leg is given or changes, record what the legs cover (shift_authorized_amounts: what _shift_billable_amount bills then); when the shift holds no leg, remove the row. A shift authorised or rejected is no longer awaiting re-authorisation (shift_awaiting_reauthorisation).';
 
 revoke all on function public.tg_client_shift_leg_amount() from public, anon, authenticated;
 
--- Shifts that already hold a leg when this is applied: they cover what they would bill now, and for a visit not yet
--- completed its check-out within the roster's 30 minutes (as above). Re-applying keeps the rows already recorded.
-insert into public.shift_authorized_amounts (shift_id, total, unit, checkout_total)
-select cs.id, x.total, x.unit, x.checkout_total
+-- Shifts that already hold a leg when this is applied: they cover what they would bill now. Re-applying keeps the rows
+-- already recorded.
+insert into public.shift_authorized_amounts (shift_id, total, unit)
+select cs.id, b.total, b.unit
   from public.client_shifts cs
-  cross join lateral public._shift_leg_amount(cs.id) x
+  cross join lateral public._shift_billable_amount(cs.id) b
  where cs.authorization_status = 'authorized' or cs.coordinator_authorized_at is not null
     or cs.provider_authorized_at is not null
 on conflict (shift_id) do nothing;
@@ -2156,12 +2199,12 @@ create trigger client_shift_leg_amount
   after insert or update on public.client_shifts
   for each row execute function public.tg_client_shift_leg_amount();
 
--- The D2 rule, shared by the attendance and price-guide triggers: a shift that holds a leg and is not on a live
+-- The D2/D7 rule, shared by the attendance and price-guide triggers: a shift that holds a leg and is not on a live
 -- invoice (_shift_on_live_invoice) has both legs cleared (_reset_shift_legs, changed [_changed]) when it would now bill
--- more than its sign-offs covered, or by another unit. A check-out (_checkout) may bill up to checkout_total, which is
--- what the sign-offs cover from then on. A decrease clears nothing. A shift holding a leg with no recorded cover (none
--- is expected: the trigger above keeps them) is cleared, failing closed. True when it cleared the legs.
-CREATE OR REPLACE FUNCTION public._shift_legs_check_amount(_shift_id uuid, _changed text, _checkout boolean DEFAULT false)
+-- more than its sign-offs covered (shift_authorized_amounts.total), or by another unit. A decrease, or an amount equal
+-- to the cover, clears nothing and leaves the cover as it is. A shift holding a leg with no recorded cover (none is
+-- expected: the trigger above keeps them) is cleared, failing closed. True when it cleared the legs.
+CREATE OR REPLACE FUNCTION public._shift_legs_check_amount(_shift_id uuid, _changed text)
  RETURNS boolean
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -2178,40 +2221,36 @@ begin
   -- an invoiced visit's money follows its invoice and the reconcile, not its sign-offs
   if public._shift_on_live_invoice(_shift_id) then return false; end if;
 
-  select x.total, x.unit, x.checkout_total into a from public.shift_authorized_amounts x where x.shift_id = _shift_id;
+  select x.total, x.unit into a from public.shift_authorized_amounts x where x.shift_id = _shift_id;
   if not found then
     return public._reset_shift_legs(_shift_id, _changed);
   end if;
   select b.total, b.unit into n from public._shift_billable_amount(_shift_id) b;
-  if coalesce(n.total, 0) > coalesce(case when _checkout then greatest(a.total, a.checkout_total) else a.total end, 0)
-     or n.unit is distinct from a.unit then
+  if coalesce(n.total, 0) > coalesce(a.total, 0) or n.unit is distinct from a.unit then
     return public._reset_shift_legs(_shift_id, _changed);
-  end if;
-  -- a check-out within what the sign-offs allow: that is what they cover from now on
-  if coalesce(n.total, 0) > coalesce(a.total, 0) then
-    update public.shift_authorized_amounts set total = n.total where shift_id = _shift_id;
   end if;
   return false;
 end $function$;
 
-comment on function public._shift_legs_check_amount(uuid, text, boolean) is
-  'D2: clear both legs of a shift that holds one and is not on a live invoice when it would now bill more than its sign-offs covered (shift_authorized_amounts.total, or checkout_total for a check-out) or by another unit (shift_authorization_reset, changed [_changed]). A decrease clears nothing. True when it cleared them. Server-side only.';
+comment on function public._shift_legs_check_amount(uuid, text) is
+  'D2/D7: clear both legs of a shift that holds one and is not on a live invoice when it would now bill more than its sign-offs covered (shift_authorized_amounts.total) or by another unit (shift_authorization_reset, changed [_changed]). A decrease clears nothing; there is no check-out allowance. True when it cleared them. Server-side only.';
 
-revoke all on function public._shift_legs_check_amount(uuid, text, boolean) from public, anon, authenticated;
+revoke all on function public._shift_legs_check_amount(uuid, text) from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------------------------------------------------
--- 13a. MP-1 / R1-1 / round 3 D2: an attendance change that makes a shift bill more than its sign-offs covered clears
---     both legs (_shift_legs_check_amount), on any shift that holds a leg and is not on a live invoice: a staged space
---     visit (claim draft or pending_review), a space visit signed on its shift card before its claim exists, a
---     subcontractor's shift with no claim, an in-house shift. Audited shift_authorization_reset, changed ['overrun']
---     when the change approves an overrun (approve_hours_overrun, or a direct write of overrun_approved_at / _by),
---     else ['attendance'] (a row added, edited, moved or removed).
---     Not cleared: a decrease (a shorter visit, an hour taken off), a change that bills the same (check-in or
---     check-out times only, an overrun approval that changes no hours, a note), and a check-out - an open row closed
---     on the same visit with no overrun approval, which is what the worker's app and the mobile clock-out write, the
---     roster guard having held its hours at the roster plus 30 minutes - within checkout_total. So the worker's own
---     check-in and check-out never undo a native pre-authorisation, while a second check-in, a raised timesheet, an
---     inserted approved row or an approved overrun does.
+-- 13a. MP-1 / R1-1 / round 3 D2 / round 4 D7: an attendance change that makes a shift bill more than its sign-offs
+--     covered clears both legs (_shift_legs_check_amount), on any shift that holds a leg and is not on a live invoice: a
+--     staged space visit (claim draft or pending_review), a space visit signed on its shift card before its claim
+--     exists, a subcontractor's shift with no claim, an in-house shift - whoever writes it (the worker's app, the mobile
+--     clock-out, staff, server code). Audited shift_authorization_reset, changed ['overrun'] when the change approves an
+--     overrun (approve_hours_overrun, or a direct write of overrun_approved_at / _by), else ['attendance'] (a row added,
+--     edited, moved or removed).
+--     Not cleared: what can't raise the amount - a check-in (an open row has no hours yet), a check-out at or before
+--     the rostered end, one the roster guard holds at the roster (more than 30 minutes over, until an overrun is
+--     approved), a shorter visit or an hour taken off, a change that bills the same (check-in or check-out times only,
+--     an overrun approval that changes no hours, a note). A check-out up to 30 minutes late, which the roster guard
+--     accepts as recorded, bills more than both people were shown, so it clears them (round 4, D7: no allowance); so
+--     does a second check-in's check-out that takes the visit past the cover, however small each part is.
 --     What billing reads (_shift_billable_amount): worked_hours, and shift_id (moving a row moves its hours; a visit
 --     left with none bills its roster); a row added or removed counts too. Other columns are not looked at.
 -- ---------------------------------------------------------------------------------------------------------------
@@ -2222,7 +2261,7 @@ CREATE OR REPLACE FUNCTION public.tg_attendance_claim_legs_reset()
  SET search_path TO 'public', 'pg_catalog'
 AS $function$
 declare
-  v_shifts uuid[] := '{}'; v_shift uuid; v_changed text := 'attendance'; v_checkout boolean := false;
+  v_shifts uuid[] := '{}'; v_shift uuid; v_changed text := 'attendance';
 begin
   if tg_op = 'UPDATE' then
     -- billing reads only the hours (worked_hours) and which shift they are on: nothing else here changes what it bills
@@ -2234,9 +2273,6 @@ begin
        or new.overrun_approved_by is distinct from old.overrun_approved_by then
       v_changed := 'overrun';
     end if;
-    -- a check-out: an open row closed on the same visit, no overrun approved (its hours held at the roster + 30 min)
-    v_checkout := old.check_out is null and new.check_out is not null and new.overrun_approved_at is null
-                  and new.shift_id is not distinct from old.shift_id;
   elsif tg_op = 'INSERT' then
     v_shifts := array[new.shift_id];
   else
@@ -2244,13 +2280,13 @@ begin
   end if;
 
   for v_shift in select distinct x from unnest(v_shifts) x where x is not null loop
-    perform public._shift_legs_check_amount(v_shift, v_changed, v_checkout);
+    perform public._shift_legs_check_amount(v_shift, v_changed);
   end loop;
   return null;
 end $function$;
 
 comment on function public.tg_attendance_claim_legs_reset() is
-  'After an attendance change that can change what a shift bills (worked_hours, shift_id, a row added or removed): on a shift that holds a leg and is not on a live invoice, with or without a subcontractor claim, clear both legs when it would now bill more than its sign-offs covered or by another unit (_shift_legs_check_amount; shift_authorization_reset, changed [overrun] for an overrun approval, else [attendance]). A decrease, or a check-out within the roster plus 30 minutes on a visit signed before completion, clears nothing.';
+  'After an attendance change that can change what a shift bills (worked_hours, shift_id, a row added or removed): on a shift that holds a leg and is not on a live invoice, with or without a subcontractor claim, clear both legs when it would now bill more than its sign-offs covered or by another unit (_shift_legs_check_amount; shift_authorization_reset, changed [overrun] for an overrun approval, else [attendance]), whoever writes it, the worker''s own check-out included. A decrease, or a change that bills the same, clears nothing.';
 
 revoke all on function public.tg_attendance_claim_legs_reset() from public, anon, authenticated;
 
@@ -2314,7 +2350,7 @@ begin
          and not exists (select 1 from public.subcontractor_shift_claims sc
                           where sc.shift_id = cs.id and sc.status in ('draft', 'pending_review'))
     loop
-      perform public._shift_legs_check_amount(v_shift, 'price_guide', false);
+      perform public._shift_legs_check_amount(v_shift, 'price_guide');
     end loop;
   end loop;
   return null;

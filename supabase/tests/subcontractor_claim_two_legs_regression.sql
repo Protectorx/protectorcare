@@ -186,17 +186,18 @@
 --   P1  D2 (atk1 v1): a space visit pre-authorised on its shift card (no claim yet): an approved 6 h row added through
 --       RLS clears both legs (attendance, by the manager), and the completed visit isn't billed; P2 (atk1 v3) the
 --       worker's 8 h check-out (held at the roster) keeps them, the manager's overrun approval clears them (overrun)
---   P3  D2: a pre-authorisation survives a shorter visit, and a check-out up to 30 minutes over the roster (a shift
---       with no claim bills the 2.4 h; a staff edit that bills the same then keeps it); P4 a staff raise after the
---       check-out clears it; P4b so do hours written on an open row; P5 a second check-in's check-out (4 h) clears
+--   P3  D2: a pre-authorisation survives a shorter visit (and a staff edit that bills the same); (round 4, D7) a
+--       check-out 24 minutes over the roster, inside the roster guard's tolerance, clears it on a shift with no claim,
+--       which then bills nothing (D8: awaiting_reauthorisation) until two fresh sign-offs bill the 2.4 h; P4 a staff
+--       raise after the check-out clears it; P4b so do hours written on an open row; P5 a second check-in's check-out (4 h) clears
 --       it; P6 an open row moved onto the visit and closed is no check-out; P7 nor one closed with an overrun approved
 --   P8  D2: a sign-off given on a completed visit covers exactly its amount (a later 18-minute check-out clears it)
 --   P9  D2: a subcontractor's shift with no claim, and P10 an in-house shift, holding a leg: a raise clears it
 --   A1  (also) one review_subcontractor_claim (with _seen_item); shift_authorized_amounts is server-only (no client
 --       grant, RLS on) and carries the auditor write block
---   H6  shift_authorized_amounts: what a sign-off covers (roster, roster + 30 min before completion), re-recorded at a
---       later leg (a completed visit: its amount), removed with the legs, recorded for a shift inserted holding legs;
---       a shift holding a leg with no record fails closed
+--   H6  shift_authorized_amounts: what a sign-off covers (the roster before delivery: exactly what the shift bills
+--       then), re-recorded at a later leg (a completed visit: its amount), removed with the legs, recorded for a shift
+--       inserted holding legs; a shift holding a leg with no record fails closed
 --   G2  D2: a pre-authorised shift's price-guide item: a price-only change or a new effective date keeps the legs, a
 --       unit change clears them whether it bills more or less
 --   BS1 D3 (atk6): bill_selected_shifts with an in-house visit and a staged visit whose remittance fails: the in-house
@@ -210,6 +211,38 @@
 --       unsigned or unchanged mirror claim)
 --   E3  D5 (E7b): a plan under review is no active plan: the first sign-off is refused and the list says why
 --   W2  (also) D5 (S4): the sweeper doesn't scan a staged visit signed on its shift while its claim is a draft
+--
+-- Review round 4 (verifier F1..F5; decisions D7..D9). More fixture: PatR4 = a participant of T with its own plan from
+-- long before the window (the round-4 visits are hers, so nobody is double-booked), allocated to the space
+-- subcontractor; e_r4s = a space worker with his own login (wk: the WorkerPortal path, through RLS); e_r4p = a worker of
+-- subcontractor P1 (no claim) with a valid screening document and a mobile session (the real worker_mobile_check_in /
+-- worker_mobile_clock_out); her space visits are in a month no other pin uses, so their subcontractor invoice holds
+-- only them.
+--   R1  D7 through the real mobile RPCs (a shift with no claim, signed on the shift card before delivery): the check-in
+--       keeps both legs; an on-time check-out and an early one keep them and the clock-out bills $200 / $150; a
+--       check-out 20 minutes late (2.33 h on a 2 h roster) clears them (attendance) and its clock-out bills nothing
+--   R2  D7 (verifier A6) the WorkerPortal path, a 30-minute space visit shown $50: the worker's own check-out at 59
+--       minutes ($98) clears both legs (attendance); once completed and submitted it bills nothing
+--       (awaiting_claim_review) until two fresh sign-offs on the claims list, which bill $98 once; R2b a WorkerPortal
+--       check-in and early check-out keep them and the visit bills $175
+--   R3  D7 (verifier staff close) one of the signers (mgr) closes the worker's open row through RLS at 2.5 h: both legs
+--       cleared (attendance, by mgr), nothing billed until two fresh sign-offs, which bill $250 once
+--   R4  D7 (verifier F2 / CA11) cumulative: a 1.2 h check-out and a second check-in keep the legs, the second
+--       check-out (2.2 h in all) clears them; R4b the cover is the amount at the sign-off, not re-recorded by a shift
+--       edit: after a 1.5 h check-out and a notes edit, a raise back to 2 h keeps them, 2.1 h clears them
+--   R5  D8 the 20-minute-late shift of R1 (a subcontractor's, no claim): clock-out billing, bill_selected_shifts and
+--       bill_completed_shift say awaiting_reauthorisation (exactly {shift_id, billed, reason}), with no liability,
+--       unauthorized_subcontractor alert, contractor fault or liability audit row, and the marker is server-only
+--       (shift_awaiting_reauthorisation: no client grant, RLS on, auditor block); W2 (also) the sweeper doesn't scan it;
+--       R5b a raised, pre-authorised shift billed again after two fresh sign-offs bills the raised amount and is no
+--       longer awaiting; R5c never authorised: a delivery with no sign-off, and one whose only leg was cleared by a
+--       reset, are still unauthorised deliveries (liability, alert, fault, audit row), and a forged reset audit row
+--       (any login with a tenant can write one) changes nothing; R5d a rejection after a reset ends the wait (today's
+--       unauthorised delivery); R5e an in-house shift whose legs were cleared still bills (the sweeper, W2)
+--   D9  (verifier F3) BS1 (also) the billing_failed alert is high; RV3 a padded _seen_item (spaces around the item,
+--       or only spaces for "no item") is the item it names; SI2 a legacy per-shift invoice row still stops
+--       bill_completed_shift billing the visit again (existing); SI4 and it still stops the claim review rejecting a
+--       space claim (already billed on invoice ...)
 
 \set ON_ERROR_STOP on
 begin;
@@ -229,6 +262,12 @@ end $f$;
 create or replace function pg_temp.tl_leg(_shift uuid, _role text) returns jsonb language plpgsql as $f$
 begin
   return public.authorize_shift(_shift, _role, true, null);
+exception when others then return jsonb_build_object('error', sqlerrm);
+end $f$;
+-- round 4: a rejection that a later pin depends on
+create or replace function pg_temp.tl_reject(_shift uuid, _role text) returns jsonb language plpgsql as $f$
+begin
+  return public.authorize_shift(_shift, _role, false, 'tl rejected');
 exception when others then return jsonb_build_object('error', sqlerrm);
 end $f$;
 create or replace function pg_temp.tl_sign(_claim uuid, _gross numeric) returns jsonb language plpgsql as $f$
@@ -367,6 +406,11 @@ declare
   s_p1 uuid; s_p2 uuid; s_p3 uuid; s_p3b uuid; s_p4 uuid; s_p5 uuid; s_p6 uuid; s_p6b uuid; s_p7 uuid; s_p8 uuid;
   s_p4b uuid; s_p9 uuid; s_p10 uuid; s_h6 uuid; s_h6b uuid; s_bs_in uuid; s_bs_st uuid; c_bs uuid; s_s4 uuid;
   ms_i6 uuid; mc_i6 uuid; ms_i7 uuid; mc_i7 uuid; ms_rev uuid; mc_rev uuid;
+  -- round 4
+  v_patr4 uuid; v_e_r4s uuid; v_e_r4p uuid; v_wk uuid; v_tok text; v_now timestamp; d4 date;
+  s_r1_on uuid; s_r1_early uuid; s_r1_late uuid; s_r2 uuid; s_r2b uuid; s_r3 uuid; s_r4a uuid; s_r4b uuid;
+  s_r5b uuid; s_r5c1 uuid; s_r5c2 uuid; s_r5d uuid; s_r5e uuid; s_si2 uuid; s_si4 uuid;
+  c_r2 uuid; c_r2b uuid; c_r3 uuid; c_si4 uuid; ms_rv3a uuid; mc_rv3a uuid; ms_rv3b uuid; mc_rv3b uuid; v_inv8 uuid;
   fails text := '';
 begin
   -- ---- fixtures (as postgres) -----------------------------------------------------------------------------------
@@ -748,6 +792,25 @@ begin
   if exists (select 1 from public._tables_missing_auditor_block() m where m.tablename = 'shift_authorized_amounts') then
     fails := fails || coalesce('[A1 shift_authorized_amounts has no auditor write block] ', '[A1 (failed; its message had a NULL)] ');
   end if;
+  -- round 4 (D7): the check-out allowance is gone (no allowance column, no three-argument rule, no allowance helper)
+  if to_regprocedure('public._shift_legs_check_amount(uuid,text,boolean)') is not null
+     or to_regprocedure('public._shift_leg_amount(uuid)') is not null
+     or exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'shift_authorized_amounts'
+                  and column_name = 'checkout_total') then
+    fails := fails || coalesce('[A1 the round-3 check-out allowance is still there] ', '[A1 (failed; its message had a NULL)] ');
+  end if;
+  -- round 4 (D8): which shifts await re-authorisation is server-only (it decides whether billing records a liability)
+  if to_regclass('public.shift_awaiting_reauthorisation') is null
+     or has_table_privilege('authenticated', 'public.shift_awaiting_reauthorisation', 'select')
+     or has_table_privilege('authenticated', 'public.shift_awaiting_reauthorisation', 'insert')
+     or has_table_privilege('authenticated', 'public.shift_awaiting_reauthorisation', 'update')
+     or has_table_privilege('authenticated', 'public.shift_awaiting_reauthorisation', 'delete')
+     or has_table_privilege('anon', 'public.shift_awaiting_reauthorisation', 'select')
+     or has_table_privilege('anon', 'public.shift_awaiting_reauthorisation', 'insert')
+     or not coalesce((select relrowsecurity from pg_class where oid = to_regclass('public.shift_awaiting_reauthorisation')), false)
+     or exists (select 1 from public._tables_missing_auditor_block() m where m.tablename = 'shift_awaiting_reauthorisation') then
+    fails := fails || coalesce('[A1 shift_awaiting_reauthorisation is missing, client-readable or -writable, has no RLS or no auditor write block] ', '[A1 (failed; its message had a NULL)] ');
+  end if;
   if has_function_privilege('authenticated', 'public.bill_completed_shift(uuid,uuid)', 'execute') then
     fails := fails || coalesce('[A1 authenticated can execute bill_completed_shift] ', '[A1 (failed; its message had a NULL)] ');
   end if;
@@ -762,9 +825,10 @@ begin
                                'public._reset_shift_legs(uuid,text)', 'public.tg_price_guide_claim_legs_reset()',
                                'public.tg_shift_link_release_claim_reset()',
                                -- round 3
-                               'public._shift_on_live_invoice(uuid)', 'public._shift_leg_amount(uuid)',
-                               'public.tg_client_shift_leg_amount()', 'public._shift_legs_check_amount(uuid,text,boolean)',
-                               'public.tg_invoices_no_client_shift_source()'] loop
+                               'public._shift_on_live_invoice(uuid)',
+                               'public.tg_client_shift_leg_amount()', 'public.tg_invoices_no_client_shift_source()',
+                               -- round 4 (D7: one rule, no check-out allowance)
+                               'public._shift_legs_check_amount(uuid,text)'] loop
     if to_regprocedure(v_txt) is null or has_function_privilege('authenticated', v_txt, 'execute')
        or has_function_privilege('anon', v_txt, 'execute') then
       fails := fails || coalesce('[A1 ' || v_txt || ' is missing or executable by the app] ', '[A1 (failed; its message had a NULL)] ');
@@ -2931,10 +2995,9 @@ begin
   j := pg_temp.tl_leg(s_p1, 'provider');
   perform pg_temp.tl_su();
   select * into v_row2 from public.shift_authorized_amounts where shift_id = s_p1;
-  -- H6: what the two sign-offs cover is recorded: the 2 h roster, and before completion its check-out up to 30 min over
-  if j->>'status' is distinct from 'authorized' or v_row2.total is distinct from 200.00 or v_row2.unit is distinct from 'H'
-     or v_row2.checkout_total is distinct from 250.00 then
-    fails := fails || coalesce('[P1 fixture / H6 the pre-authorisation covers ' || coalesce(v_row2.total::text, '-') || ' / ' || coalesce(v_row2.checkout_total::text, '-') || ': ' || j::text || '] ', '[P1 (failed; its message had a NULL)] ');
+  -- H6: what the two sign-offs cover is recorded: exactly the 2 h roster (round 4, D7: no check-out allowance)
+  if j->>'status' is distinct from 'authorized' or v_row2.total is distinct from 200.00 or v_row2.unit is distinct from 'H' then
+    fails := fails || coalesce('[P1 fixture / H6 the pre-authorisation covers ' || coalesce(v_row2.total::text, '-') || ' ' || coalesce(v_row2.unit, '-') || ': ' || j::text || '] ', '[P1 (failed; its message had a NULL)] ');
   end if;
   v_att := pg_temp.tl_checkin(s_p1);
   if pg_temp.tl_legs(s_p1) is distinct from 'authorized|true|true' then
@@ -2991,9 +3054,11 @@ begin
     fails := fails || coalesce('[P2 an overrun approved before completion left the legs or billed: ' || pg_temp.tl_legs(s_p2) || ' / ' || j::text || '] ', '[P2 (failed; its message had a NULL)] ');
   end if;
 
-  -- ---- P3: D2 native pre-authorisation still survives the worker: a shorter visit (space), and on a shift with no
-  --      claim a check-out up to 30 minutes over the roster, which then bills as recorded; a staff edit that bills the
-  --      same afterwards keeps it too (the in-schedule check-in / check-out is B3)
+  -- ---- P3: D2 native pre-authorisation survives a shorter visit (space) and a staff edit that bills the same; round 4
+  --      (D7) not a check-out that bills more: on a shift with no claim, a check-out 24 minutes over the roster (inside
+  --      the roster guard's 30-minute tolerance) clears both legs (attendance), and the completed shift bills nothing
+  --      (D8: awaiting_reauthorisation, no liability) until two fresh sign-offs, which bill the 2.4 h (the in-schedule
+  --      check-in / check-out is B3)
   s_p3 := pg_temp.tl_shift(v_t, v_alice, v_pa, v_e_space, v_ent, w2 - 27, '19:00', '21:00', v_item);
   s_p3b := pg_temp.tl_shift(v_t, v_alice, v_pa, v_e_sub, null, w2 - 26, '19:00', '21:00', v_item);
   perform pg_temp.tl_as(v_mgr);
@@ -3004,20 +3069,39 @@ begin
   v_att := pg_temp.tl_checkin(s_p3);
   perform pg_temp.tl_checkout(v_att, 1.5);
   v_att2 := pg_temp.tl_checkin(s_p3b);
+  v_b := pg_temp.tl_legs(s_p3b) = 'authorized|true|true';
   perform pg_temp.tl_checkout(v_att2, 2.4);
-  if pg_temp.tl_legs(s_p3) is distinct from 'authorized|true|true' or pg_temp.tl_legs(s_p3b) is distinct from 'authorized|true|true'
-     or (select total from public.shift_authorized_amounts where shift_id = s_p3b) is distinct from 240.00
+  if pg_temp.tl_legs(s_p3) is distinct from 'authorized|true|true' or not coalesce(v_b, false)
      or (select total from public.shift_authorized_amounts where shift_id = s_p3) is distinct from 200.00 then
-    fails := fails || coalesce('[P3 a shorter visit or a check-out within 30 minutes undid a pre-authorisation: ' || pg_temp.tl_legs(s_p3) || ' / ' || pg_temp.tl_legs(s_p3b) || '] ', '[P3 (failed; its message had a NULL)] ');
+    fails := fails || coalesce('[P3 a shorter visit, or the check-in before a late check-out, undid a pre-authorisation: ' || pg_temp.tl_legs(s_p3) || ' / ' || coalesce(v_b::text, '-') || '] ', '[P3 (failed; its message had a NULL)] ');
+  end if;
+  if pg_temp.tl_legs(s_p3b) is distinct from 'pending|false|false' or pg_temp.tl_resets(s_p3b, 'attendance') is distinct from 1
+     or exists (select 1 from public.shift_authorized_amounts where shift_id = s_p3b)
+     or (select m.changed from public.shift_awaiting_reauthorisation m where m.shift_id = s_p3b) is distinct from 'attendance' then
+    fails := fails || coalesce('[P3 a check-out 24 minutes over the roster kept the pre-authorisation of $200 (it bills $240): ' || pg_temp.tl_legs(s_p3b) || '] ', '[P3 (failed; its message had a NULL)] ');
   end if;
   perform pg_temp.tl_as(v_mgr);
-  update public.client_attendance set check_in = check_in + interval '1 minute' where id = v_att2;
+  update public.client_attendance set check_in = check_in + interval '1 minute' where id = v_att;
   perform pg_temp.tl_su();
   update public.client_shifts set status = 'completed', completed_at = now() where id = s_p3b;
   j := public.bill_completed_shift(s_p3b, null);
-  if pg_temp.tl_legs(s_p3b) is distinct from 'authorized|true|true' or not coalesce((j->>'billed')::boolean, false)
-     or (j->>'total')::numeric is distinct from 240.00 then
-    fails := fails || coalesce('[P3 the shift with no claim, checked out at 2.4 h, did not bill as recorded: ' || j::text || '] ', '[P3 (failed; its message had a NULL)] ');
+  if pg_temp.tl_legs(s_p3) is distinct from 'authorized|true|true'
+     or j is distinct from '{"billed": false, "reason": "awaiting_reauthorisation"}'::jsonb
+     or exists (select 1 from public.invoice_line_items where shift_id = s_p3b) or exists (select 1 from public.provider_remittances where shift_id = s_p3b)
+     or coalesce((select subcontractor_liability from public.client_shifts where id = s_p3b), true) then
+    fails := fails || coalesce('[P3 the shift whose sign-offs the late check-out cleared was billed or held liable: ' || coalesce(j::text, '-') || '] ', '[P3 (failed; its message had a NULL)] ');
+  end if;
+  perform pg_temp.tl_as(v_mgr);
+  j := pg_temp.tl_leg(s_p3b, 'coordinator');
+  perform pg_temp.tl_as(v_adm);
+  j := pg_temp.tl_leg(s_p3b, 'provider');
+  perform pg_temp.tl_su();
+  if j->>'status' is distinct from 'authorized' or not coalesce((j->'billing'->>'billed')::boolean, false)
+     or (j->'billing'->>'total')::numeric is distinct from 240.00
+     or (select count(*) from public.invoice_line_items li join public.invoices i on i.id = li.invoice_id
+          where li.shift_id = s_p3b and i.deleted_at is null) is distinct from 1::bigint
+     or exists (select 1 from public.shift_awaiting_reauthorisation where shift_id = s_p3b) then
+    fails := fails || coalesce('[P3 two fresh sign-offs did not bill the 2.4 h once: ' || coalesce(j::text, '-') || '] ', '[P3 (failed; its message had a NULL)] ');
   end if;
 
   -- ---- P4: after the worker's check-out, a staff raise is not a check-out: it clears both legs -----------------------
@@ -3115,9 +3199,9 @@ begin
   select * into v_row2 from public.shift_authorized_amounts where shift_id = s_p8;
   v_att := pg_temp.tl_checkin(s_p8, interval '30 minutes');
   perform pg_temp.tl_checkout(v_att, 0.3);
-  if j->>'status' is distinct from 'pending' or v_row2.total is distinct from 200.00 or v_row2.checkout_total is distinct from 200.00
+  if j->>'status' is distinct from 'pending' or v_row2.total is distinct from 200.00
      or pg_temp.tl_legs(s_p8) is distinct from 'pending|false|false' or pg_temp.tl_resets(s_p8, 'attendance') is distinct from 1 then
-    fails := fails || coalesce('[P8 a sign-off on a completed visit let a check-out raise it: ' || coalesce(v_row2.checkout_total::text, '-') || ' / ' || pg_temp.tl_legs(s_p8) || '] ', '[P8 (failed; its message had a NULL)] ');
+    fails := fails || coalesce('[P8 a sign-off on a completed visit let a check-out raise it: ' || coalesce(v_row2.total::text, '-') || ' / ' || pg_temp.tl_legs(s_p8) || '] ', '[P8 (failed; its message had a NULL)] ');
   end if;
 
   -- ---- P9 / P10: D2 a subcontractor's shift with no claim, and an in-house shift, holding a leg: a raise clears it ---
@@ -3138,9 +3222,9 @@ begin
     fails := fails || coalesce('[P9/P10 a raise on a shift with no claim or an in-house shift kept its leg: ' || pg_temp.tl_legs(s_p9) || ' / ' || pg_temp.tl_legs(s_p10) || '] ', '[P9 (failed; its message had a NULL)] ');
   end if;
 
-  -- ---- H6: shift_authorized_amounts follows the legs: a later leg records what it covers (a completed visit's
-  --      check-out allowance is its amount), a shift inserted holding legs gets a row, and a shift holding a leg with no
-  --      row fails closed (any attendance change clears it)
+  -- ---- H6: shift_authorized_amounts follows the legs: a later leg records what it covers (what the shift bills when
+  --      the second person signs), a shift inserted holding legs gets a row, and a shift holding a leg with no row fails
+  --      closed (any attendance change clears it)
   s_h6 := pg_temp.tl_shift(v_t, v_alice, v_pa, v_e_space, v_ent, w2 - 11, '19:00', '21:00', v_item);
   perform pg_temp.tl_as(v_mgr);
   j := pg_temp.tl_leg(s_h6, 'coordinator');
@@ -3152,8 +3236,8 @@ begin
   j := pg_temp.tl_leg(s_h6, 'provider');
   perform pg_temp.tl_su();
   select * into v_row2 from public.shift_authorized_amounts where shift_id = s_h6;
-  if j->>'status' is distinct from 'authorized' or v_row2.total is distinct from 150.00 or v_row2.checkout_total is distinct from 150.00 then
-    fails := fails || coalesce('[H6 the later sign-off on the completed 1.5 h visit covers ' || coalesce(v_row2.total::text, '-') || ' / ' || coalesce(v_row2.checkout_total::text, '-') || '] ', '[H6 (failed; its message had a NULL)] ');
+  if j->>'status' is distinct from 'authorized' or v_row2.total is distinct from 150.00 or v_row2.unit is distinct from 'H' then
+    fails := fails || coalesce('[H6 the later sign-off on the completed 1.5 h visit covers ' || coalesce(v_row2.total::text, '-') || ' ' || coalesce(v_row2.unit, '-') || '] ', '[H6 (failed; its message had a NULL)] ');
   end if;
   update public.client_attendance set worked_hours = 1.8 where id = v_att;
   if pg_temp.tl_legs(s_h6) is distinct from 'pending|false|false' or exists (select 1 from public.shift_authorized_amounts where shift_id = s_h6) then
@@ -3261,7 +3345,7 @@ begin
      or exists (select 1 from public.budget_ledger where shift_id = s_bs_st and entry_type = 'debit')
      or (select status from public.subcontractor_shift_claims where id = c_bs) is distinct from 'pending_review'
      or (select count(*) from public.shift_alerts where shift_id = s_bs_st and alert_type = 'billing_failed' and status = 'open'
-           and description like '%injected billing fault%') is distinct from 1::bigint then
+           and severity = 'high' and description like '%injected billing fault%') is distinct from 1::bigint then
     fails := fails || coalesce('[BS1 the failing visit kept part of its billing, or no billing_failed alert was raised: '
                                || (public.shift_invoice_id(s_bs_st) is not null)::text || '/'
                                || (select count(*) from public.provider_remittances where shift_id = s_bs_st)::text || '/'
@@ -3417,6 +3501,427 @@ begin
     fails := fails || coalesce('[S4 fixture: a draft claim''s visit signed on its shift: ' || j::text || '] ', '[S4 (failed; its message had a NULL)] ');
   end if;
 
+  -- =================================================================================================================
+  -- Review round 4 (verifier F1..F5; decisions D7..D9). PatR4 has her own plan (from long before the window), so the
+  -- round-4 visits double-book nobody; her space visits are on d4 (w2 - 75 on), a month no other pin uses, so their
+  -- subcontractor invoice holds only them. e_r4s = a space worker with his own login (wk, the WorkerPortal path);
+  -- e_r4p = a worker of subcontractor P1 (no claim) with a valid screening document and a mobile session.
+  -- =================================================================================================================
+  d4 := date_trunc('month', w2 - 75)::date + 1;   -- d4 .. d4 + 12 lie in one month, which no other pin uses
+  insert into public.clients (tenant_id, name, segment, status, plan_management_type, latitude, longitude, geofence_radius_meters)
+  values (v_t, 'TL Pat Round4', 'ndis', 'active', 'ndia_managed', -33.790, 150.990, 150) returning id into v_patr4;
+  insert into public.care_plans (tenant_id, client_id, plan_type, segment, status, plan_start_date, plan_end_date, total_budget)
+  values (v_t, v_patr4, 'ndis', 'ndis', 'active', w2 - 120, current_date + 300, 100000) returning id into v_plan;
+  insert into public.engagement_classifications (tenant_id, care_plan_id, client_id, version, config_key, program, management_type, status, effective_from, reason)
+  values (v_t, v_plan, v_patr4, 1, 'ndis.ndia_managed', 'ndis', 'ndia_managed', 'active', w2 - 120, 'regression fixture (round 4)');
+  insert into public.funding_buckets (tenant_id, client_id, segment, category_name, category_code, allocated_amount, is_active)
+  values (v_t, v_patr4, 'ndis', 'Core', public.ndis_item_bucket_code(v_item), 100000, true);
+  insert into ndis.provider_allocations (provider_id, participant_id, status) values (v_ent_prov, v_patr4, 'active');
+  v_wk := gen_random_uuid();
+  insert into auth.users (id, email, encrypted_password, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, aud, role)
+  values (v_wk, 'tl-' || substr(md5(random()::text), 1, 10) || '@example.test', crypt('x', gen_salt('bf')), now(),
+          '{}'::jsonb, '{}'::jsonb, 'authenticated', 'authenticated');
+  insert into public.profiles (id, tenant_id, full_name) values (v_wk, v_t, 'TL Round4 Worker Login')
+    on conflict (id) do update set tenant_id = excluded.tenant_id, full_name = excluded.full_name;
+  insert into public.user_roles (user_id, role) values (v_wk, 'employee') on conflict do nothing;
+  insert into public.employees (tenant_id, full_name, is_active, provider_id, subcontractor_entity_id, user_id)
+  values (v_t, 'TL Round4 Space Worker', true, v_ent_prov, v_ent, v_wk) returning id into v_e_r4s;
+  insert into public.employees (tenant_id, full_name, is_active, provider_id) values (v_t, 'TL Round4 P1 Worker', true, v_prov1)
+    returning id into v_e_r4p;
+  insert into public.document_compliance (tenant_id, employee_id, document_type, document_name, status, expiry_date, blocks_shifts)
+  values (v_t, v_e_r4p, 'worker_screening', 'NDIS Worker Screening', 'valid', current_date + 365, true);
+  select x.session_token into v_tok from public.worker_mobile_issue_session(v_e_r4p, '{}'::jsonb) x;
+  perform pg_temp.tl_as(v_wk);
+  v_b := public.my_employee_id() is not distinct from v_e_r4s and not public.is_tenant_staff(v_wk);
+  perform pg_temp.tl_su();
+  if v_patr4 is null or v_e_r4s is null or v_e_r4p is null or v_tok is null or not coalesce(v_b, false) then
+    fails := fails || coalesce('[R fixture: the round-4 participant, workers, worker login or mobile session] ', '[R fixture (failed; its message had a NULL)] ');
+  end if;
+
+  -- ---- R1: D7 through the real mobile RPCs. Three back-to-back 2 h rosters of e_r4p around now (the check-in window
+  --      is 2 h either side of the roster), each signed on the shift card before delivery ($200 shown)
+  v_now := date_trunc('minute', now() at time zone 'UTC');
+  s_r1_late := pg_temp.tl_shift(v_t, v_patr4, v_plan, v_e_r4p, null, (v_now - interval '230 minutes')::date,
+                                (v_now - interval '230 minutes')::time, (v_now - interval '110 minutes')::time, v_item);
+  s_r1_on := pg_temp.tl_shift(v_t, v_patr4, v_plan, v_e_r4p, null, (v_now - interval '110 minutes')::date,
+                              (v_now - interval '110 minutes')::time, (v_now + interval '10 minutes')::time, v_item);
+  s_r1_early := pg_temp.tl_shift(v_t, v_patr4, v_plan, v_e_r4p, null, (v_now + interval '10 minutes')::date,
+                                 (v_now + interval '10 minutes')::time, (v_now + interval '130 minutes')::time, v_item);
+  perform pg_temp.tl_as(v_mgr);
+  j := pg_temp.tl_leg(s_r1_late, 'coordinator'); j2 := pg_temp.tl_leg(s_r1_on, 'coordinator'); j3 := pg_temp.tl_leg(s_r1_early, 'coordinator');
+  perform pg_temp.tl_as(v_adm);
+  j := pg_temp.tl_leg(s_r1_late, 'provider'); j2 := pg_temp.tl_leg(s_r1_on, 'provider'); j3 := pg_temp.tl_leg(s_r1_early, 'provider');
+  perform pg_temp.tl_su();
+  if j->>'status' is distinct from 'authorized' or j2->>'status' is distinct from 'authorized' or j3->>'status' is distinct from 'authorized'
+     or (select count(*) from public.shift_authorized_amounts where shift_id in (s_r1_late, s_r1_on, s_r1_early) and total = 200.00 and unit = 'H') is distinct from 3::bigint then
+    fails := fails || coalesce('[R1 fixture: the pre-authorisations: ' || coalesce(j::text, '-') || ' / ' || coalesce(j2::text, '-') || ' / ' || coalesce(j3::text, '-') || '] ', '[R1 (failed; its message had a NULL)] ');
+  end if;
+  -- the worker checks in to each (worker_mobile_check_in): an open row, the visit in progress, the legs kept
+  begin
+    j := public.worker_mobile_check_in(v_tok, s_r1_late, -33.790, 150.990);
+    j2 := public.worker_mobile_check_in(v_tok, s_r1_on, -33.790, 150.990);
+    j3 := public.worker_mobile_check_in(v_tok, s_r1_early, -33.790, 150.990);
+  exception when others then
+    fails := fails || coalesce('[R1 fixture: a mobile check-in was refused: ' || sqlerrm || '] ', '[R1 (failed; its message had a NULL)] ');
+  end;
+  if j->>'ok' is distinct from 'true' or j2->>'ok' is distinct from 'true' or j3->>'ok' is distinct from 'true'
+     or (select count(*) from public.client_shifts where id in (s_r1_late, s_r1_on, s_r1_early) and status = 'in_progress'
+           and authorization_status = 'authorized' and coordinator_authorized_by = v_mgr and provider_authorized_by = v_adm) is distinct from 3::bigint
+     or exists (select 1 from public.audit_logs where entity_id in (s_r1_late, s_r1_on, s_r1_early) and action = 'shift_authorization_reset') then
+    fails := fails || coalesce('[R1 a mobile check-in undid a pre-authorisation: ' || coalesce(j::text, '-') || ' / ' || coalesce(j2::text, '-') || ' / ' || coalesce(j3::text, '-') || '] ', '[R1 (failed; its message had a NULL)] ');
+  end if;
+  -- time on site: 140 minutes (20 late), 120 (on time), 90 (early); now() is the transaction's, so the hours are exact
+  update public.client_attendance set check_in = now() - interval '140 minutes' where shift_id = s_r1_late and check_out is null;
+  update public.client_attendance set check_in = now() - interval '120 minutes' where shift_id = s_r1_on and check_out is null;
+  update public.client_attendance set check_in = now() - interval '90 minutes' where shift_id = s_r1_early and check_out is null;
+  -- on time and early: the clock-out keeps both legs and its billing call bills what the visit took, at most the $200 shown
+  begin
+    v_num := public.worker_mobile_clock_out(v_tok, s_r1_on, -33.790, 150.990, 'tl on time');
+  exception when others then
+    v_num := null; fails := fails || coalesce('[R1 fixture: the on-time mobile clock-out failed: ' || sqlerrm || '] ', '[R1 (failed; its message had a NULL)] ');
+  end;
+  if v_num is distinct from 2.00 or pg_temp.tl_legs(s_r1_on) is distinct from 'authorized|true|true'
+     or (select round(sum(li.quantity * li.unit_price), 2) from public.invoice_line_items li join public.invoices i on i.id = li.invoice_id
+          where li.shift_id = s_r1_on and i.deleted_at is null) is distinct from 200.00 then
+    fails := fails || coalesce('[R1 an on-time mobile check-out did not keep the legs and bill the $200 shown: ' || coalesce(v_num::text, '-') || ' / ' || pg_temp.tl_legs(s_r1_on) || '] ', '[R1 (failed; its message had a NULL)] ');
+  end if;
+  begin
+    v_num := public.worker_mobile_clock_out(v_tok, s_r1_early, -33.790, 150.990, 'tl early');
+  exception when others then
+    v_num := null; fails := fails || coalesce('[R1 fixture: the early mobile clock-out failed: ' || sqlerrm || '] ', '[R1 (failed; its message had a NULL)] ');
+  end;
+  if v_num is distinct from 1.50 or pg_temp.tl_legs(s_r1_early) is distinct from 'authorized|true|true'
+     or (select total from public.shift_authorized_amounts where shift_id = s_r1_early) is distinct from 200.00
+     or (select round(sum(li.quantity * li.unit_price), 2) from public.invoice_line_items li join public.invoices i on i.id = li.invoice_id
+          where li.shift_id = s_r1_early and i.deleted_at is null) is distinct from 150.00 then
+    fails := fails || coalesce('[R1 an early mobile check-out did not keep the legs and bill the $150 it took: ' || coalesce(v_num::text, '-') || ' / ' || pg_temp.tl_legs(s_r1_early) || '] ', '[R1 (failed; its message had a NULL)] ');
+  end if;
+  -- 20 minutes late (2.33 h on a 2 h roster, inside the roster guard's 30 minutes): both legs cleared, nothing billed
+  begin
+    v_num := public.worker_mobile_clock_out(v_tok, s_r1_late, -33.790, 150.990, 'tl late');
+  exception when others then
+    v_num := null; fails := fails || coalesce('[R1 fixture: the late mobile clock-out failed: ' || sqlerrm || '] ', '[R1 (failed; its message had a NULL)] ');
+  end;
+  if v_num is distinct from 2.33
+     or (select worked_hours from public.client_attendance where shift_id = s_r1_late) is distinct from 2.33
+     or pg_temp.tl_legs(s_r1_late) is distinct from 'pending|false|false'
+     or (select count(*) from public.audit_logs where entity_id = s_r1_late and action = 'shift_authorization_reset' and user_id is null
+           and new_data->'changed' = '["attendance"]'::jsonb and old_data->>'authorization_status' = 'authorized') is distinct from 1::bigint
+     or exists (select 1 from public.invoice_line_items where shift_id = s_r1_late)
+     or exists (select 1 from public.provider_remittances where shift_id = s_r1_late) then
+    fails := fails || coalesce('[R1 a mobile check-out 20 minutes late kept the $200 sign-offs or billed the $233: ' || coalesce(v_num::text, '-') || ' / ' || pg_temp.tl_legs(s_r1_late) || '] ', '[R1 (failed; its message had a NULL)] ');
+  end if;
+
+  -- ---- R5: D8 that late visit is a subcontractor's (no claim) awaiting re-authorisation, not an unauthorised delivery:
+  --      the clock-out's billing call recorded nothing against the subcontractor, and every biller says why
+  j := public.bill_completed_shift(s_r1_late, null);
+  perform pg_temp.tl_as(v_mgr);
+  j2 := public.bill_selected_shifts(array[s_r1_late]);
+  perform pg_temp.tl_su();
+  if j is distinct from '{"billed": false, "reason": "awaiting_reauthorisation"}'::jsonb
+     or j2 is distinct from jsonb_build_object('billed', 0, 'not_billed', 1, 'results',
+                                               jsonb_build_array(jsonb_build_object('shift_id', s_r1_late, 'billed', false, 'reason', 'awaiting_reauthorisation'))) then
+    fails := fails || coalesce('[R5 the billers do not say the visit awaits re-authorisation: ' || coalesce(j::text, '-') || ' / ' || coalesce(j2::text, '-') || '] ', '[R5 (failed; its message had a NULL)] ');
+  end if;
+  if coalesce((select subcontractor_liability from public.client_shifts where id = s_r1_late), true)
+     or exists (select 1 from public.shift_alerts where shift_id = s_r1_late and alert_type = 'unauthorized_subcontractor')
+     or exists (select 1 from public.contractor_compliance_faults where shift_id = s_r1_late)
+     or exists (select 1 from public.audit_logs where entity_id = s_r1_late and action = 'subcontractor_liability_unauthorized')
+     or (select m.changed || '|' || (m.reset_by is null)::text from public.shift_awaiting_reauthorisation m where m.shift_id = s_r1_late)
+          is distinct from 'attendance|true' then
+    fails := fails || coalesce('[R5 a reset was recorded as an unauthorised delivery (liability, alert, fault or audit row), or no marker] ', '[R5 (failed; its message had a NULL)] ');
+  end if;
+  -- (left awaiting: W2 below checks the sweeper doesn't scan it)
+
+  -- ---- R5b: D8 (verifier F5) a pre-authorised, completed shift of P1 whose hours mgr raises through RLS: awaiting
+  --      re-authorisation (no liability, alert or fault), then two fresh sign-offs bill the raised amount once
+  s_r5b := pg_temp.tl_shift(v_t, v_patr4, v_plan, v_e_r4p, null, d4 + 6, '19:00', '21:00', v_item);
+  s_r5c1 := pg_temp.tl_shift(v_t, v_patr4, v_plan, v_e_r4p, null, d4 + 7, '19:00', '21:00', v_item);
+  s_r5c2 := pg_temp.tl_shift(v_t, v_patr4, v_plan, v_e_r4p, null, d4 + 8, '19:00', '21:00', v_item);
+  s_r5d := pg_temp.tl_shift(v_t, v_patr4, v_plan, v_e_r4p, null, d4 + 9, '19:00', '21:00', v_item);
+  s_r5e := pg_temp.tl_shift(v_t, v_patr4, v_plan, v_e_in, null, d4 + 10, '19:00', '21:00', v_item);
+  perform pg_temp.tl_as(v_mgr);
+  j := pg_temp.tl_leg(s_r5b, 'coordinator'); j := pg_temp.tl_leg(s_r5c2, 'coordinator');
+  j := pg_temp.tl_leg(s_r5d, 'coordinator'); j := pg_temp.tl_leg(s_r5e, 'coordinator');
+  perform pg_temp.tl_as(v_adm);
+  j := pg_temp.tl_leg(s_r5b, 'provider'); j2 := pg_temp.tl_leg(s_r5d, 'provider'); j3 := pg_temp.tl_leg(s_r5e, 'provider');
+  perform pg_temp.tl_su();
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours, check_in_lat, check_in_lng)
+  select v_t, v_patr4, cs.employee_id, cs.id, (cs.shift_date + time '19:00') at time zone 'UTC', (cs.shift_date + time '21:00') at time zone 'UTC', 2,
+         -33.790, 150.990
+    from public.client_shifts cs where cs.id in (s_r5b, s_r5c1, s_r5c2, s_r5d, s_r5e);
+  update public.client_shifts set status = 'completed', completed_at = now() where id in (s_r5b, s_r5c1, s_r5c2, s_r5d, s_r5e);
+  if j->>'status' is distinct from 'authorized' or j2->>'status' is distinct from 'authorized' or j3->>'status' is distinct from 'authorized'
+     or pg_temp.tl_legs(s_r5b) is distinct from 'authorized|true|true' or pg_temp.tl_legs(s_r5c2) is distinct from 'pending|true|false'
+     or pg_temp.tl_legs(s_r5c1) is distinct from 'pending|false|false' then
+    fails := fails || coalesce('[R5 fixture: the sign-offs before the raise: ' || pg_temp.tl_legs(s_r5b) || ' / ' || pg_temp.tl_legs(s_r5c2) || ' / ' || coalesce(j::text, '-') || '] ', '[R5 (failed; its message had a NULL)] ');
+  end if;
+  perform pg_temp.tl_as(v_mgr);
+  update public.client_attendance set worked_hours = 2.4 where shift_id in (s_r5b, s_r5c2, s_r5d, s_r5e);
+  -- R5c: a forged reset audit row for the never-signed delivery (any login with a tenant can insert one through RLS)
+  insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, old_data, new_data)
+  values (v_t, v_mgr, 'shift_authorization_reset', 'client_shift', s_r5c1,
+          '{"authorization_status": "authorized"}'::jsonb, '{"changed": ["attendance"]}'::jsonb);
+  perform pg_temp.tl_su();
+  if (select count(*) from public.shift_awaiting_reauthorisation where shift_id in (s_r5b, s_r5d, s_r5e) and changed = 'attendance'
+        and reset_by = v_mgr) is distinct from 3::bigint
+     or exists (select 1 from public.shift_awaiting_reauthorisation where shift_id in (s_r5c1, s_r5c2))
+     or pg_temp.tl_resets(s_r5c2, 'attendance') is distinct from 1 or pg_temp.tl_legs(s_r5c2) is distinct from 'pending|false|false' then
+    fails := fails || coalesce('[R5 the raise: which shifts await re-authorisation (only those that were authorised)] ', '[R5 (failed; its message had a NULL)] ');
+  end if;
+  -- R5d: a rejection after the reset ends the wait (the marker goes); a leg given later and cleared again by a raise
+  -- leaves it an unauthorised delivery
+  perform pg_temp.tl_as(v_adm);
+  j := pg_temp.tl_reject(s_r5d, 'provider');
+  perform pg_temp.tl_as(v_mgr);
+  j2 := pg_temp.tl_leg(s_r5d, 'coordinator');
+  update public.client_attendance set worked_hours = 2.5 where shift_id = s_r5d;
+  perform pg_temp.tl_su();
+  if j->>'status' is distinct from 'rejected' or coalesce(j2 ? 'error', true)
+     or exists (select 1 from public.shift_awaiting_reauthorisation where shift_id = s_r5d)
+     or pg_temp.tl_legs(s_r5d) is distinct from 'pending|false|false' or pg_temp.tl_resets(s_r5d, 'attendance') is distinct from 2 then
+    fails := fails || coalesce('[R5d a rejection after the reset left the shift awaiting re-authorisation: ' || coalesce(j::text, '-') || ' / ' || pg_temp.tl_legs(s_r5d) || '] ', '[R5d (failed; its message had a NULL)] ');
+  end if;
+  perform pg_temp.tl_as(v_mgr);
+  j := public.bill_selected_shifts(array[s_r5b, s_r5c1, s_r5c2, s_r5d]);
+  perform pg_temp.tl_su();
+  select e into j2 from jsonb_array_elements(j->'results') e where e->>'shift_id' = s_r5b::text;
+  if j2 is distinct from jsonb_build_object('shift_id', s_r5b, 'billed', false, 'reason', 'awaiting_reauthorisation')
+     or coalesce((select subcontractor_liability from public.client_shifts where id = s_r5b), true)
+     or exists (select 1 from public.shift_alerts where shift_id = s_r5b and alert_type = 'unauthorized_subcontractor')
+     or exists (select 1 from public.contractor_compliance_faults where shift_id = s_r5b)
+     or exists (select 1 from public.audit_logs where entity_id = s_r5b and action = 'subcontractor_liability_unauthorized') then
+    fails := fails || coalesce('[R5b the raised pre-authorised shift was billed or held liable: ' || coalesce(j2::text, '-') || '] ', '[R5b (failed; its message had a NULL)] ');
+  end if;
+  -- R5c / R5d: never authorised (no sign-off, a forged audit row; one leg cleared by a reset; rejected): today's
+  -- unauthorised delivery - liability, the alert, a contractor fault and the liability audit row
+  if (select count(*) from jsonb_array_elements(j->'results') e
+       where e->>'shift_id' in (s_r5c1::text, s_r5c2::text, s_r5d::text) and e->>'reason' = 'unauthorized_subcontractor'
+         and e->>'billed' = 'false') is distinct from 3::bigint
+     or (select count(*) from public.client_shifts where id in (s_r5c1, s_r5c2, s_r5d) and subcontractor_liability) is distinct from 3::bigint
+     or (select count(distinct shift_id) from public.shift_alerts where shift_id in (s_r5c1, s_r5c2, s_r5d)
+           and alert_type = 'unauthorized_subcontractor' and status = 'open') is distinct from 3::bigint
+     or (select count(distinct shift_id) from public.contractor_compliance_faults where shift_id in (s_r5c1, s_r5c2, s_r5d)
+           and fault_type = 'unauthorized_delivery') is distinct from 3::bigint
+     or (select count(distinct entity_id) from public.audit_logs where entity_id in (s_r5c1, s_r5c2, s_r5d)
+           and action = 'subcontractor_liability_unauthorized') is distinct from 3::bigint then
+    fails := fails || coalesce('[R5c a never-authorised delivery is no longer an unauthorised delivery: ' || coalesce(j::text, '-') || '] ', '[R5c (failed; its message had a NULL)] ');
+  end if;
+  -- R5b: two fresh sign-offs bill the 2.4 h once; the shift no longer awaits re-authorisation
+  perform pg_temp.tl_as(v_mgr);
+  j := pg_temp.tl_leg(s_r5b, 'coordinator');
+  perform pg_temp.tl_as(v_adm);
+  j := pg_temp.tl_leg(s_r5b, 'provider');
+  perform pg_temp.tl_su();
+  if j->>'status' is distinct from 'authorized' or not coalesce((j->'billing'->>'billed')::boolean, false)
+     or (j->'billing'->>'total')::numeric is distinct from 240.00
+     or (select count(*) from public.invoice_line_items li join public.invoices i on i.id = li.invoice_id
+          where li.shift_id = s_r5b and i.deleted_at is null) is distinct from 1::bigint
+     or (select count(*) from public.provider_remittances where shift_id = s_r5b and gross_amount = 240.00) is distinct from 1::bigint
+     or exists (select 1 from public.shift_awaiting_reauthorisation where shift_id = s_r5b) then
+    fails := fails || coalesce('[R5b two fresh sign-offs did not bill the raised amount once: ' || coalesce(j::text, '-') || '] ', '[R5b (failed; its message had a NULL)] ');
+  end if;
+  -- (R5e: the in-house shift s_r5e awaits nobody's sign-off to bill: the sweeper bills it, checked after W2)
+
+  -- ---- R2 / R2b / R3 / SI4: space visits of PatR4 on d4 (one subcontractor invoice, theirs alone) -------------------
+  s_r2 := pg_temp.tl_shift(v_t, v_patr4, v_plan, v_e_r4s, v_ent, d4, '19:00', '19:30', v_item);
+  s_r2b := pg_temp.tl_shift(v_t, v_patr4, v_plan, v_e_r4s, v_ent, d4 + 1, '19:00', '21:00', v_item);
+  s_r3 := pg_temp.tl_shift(v_t, v_patr4, v_plan, v_e_r4s, v_ent, d4 + 2, '19:00', '21:00', v_item);
+  s_si4 := pg_temp.tl_shift(v_t, v_patr4, v_plan, v_e_r4s, v_ent, d4 + 3, '19:00', '21:00', v_item);
+  perform pg_temp.tl_as(v_mgr);
+  j := pg_temp.tl_leg(s_r2, 'coordinator'); j2 := pg_temp.tl_leg(s_r2b, 'coordinator'); j3 := pg_temp.tl_leg(s_r3, 'coordinator');
+  perform pg_temp.tl_as(v_adm);
+  j := pg_temp.tl_leg(s_r2, 'provider'); j2 := pg_temp.tl_leg(s_r2b, 'provider'); j3 := pg_temp.tl_leg(s_r3, 'provider');
+  perform pg_temp.tl_su();
+  if j->>'status' is distinct from 'authorized' or j2->>'status' is distinct from 'authorized' or j3->>'status' is distinct from 'authorized'
+     or (select total from public.shift_authorized_amounts where shift_id = s_r2) is distinct from 50.00 then
+    fails := fails || coalesce('[R2 fixture: the pre-authorisations ($50 shown for the 30-minute visit): ' || coalesce(j::text, '-') || '] ', '[R2 (failed; its message had a NULL)] ');
+  end if;
+  -- the worker checks in to each through the app (his own login, RLS), as WorkerPortal writes it: the legs stay
+  perform pg_temp.tl_as(v_wk);
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_in_lat, check_in_lng)
+  select v_t, v_patr4, v_e_r4s, x.s, (x.d + time '19:00') at time zone 'UTC', -33.790, 150.990
+    from (values (s_r2, d4), (s_r2b, d4 + 1), (s_r3, d4 + 2)) x(s, d);
+  perform pg_temp.tl_su();
+  if (select count(*) from public.client_shifts where id in (s_r2, s_r2b, s_r3) and authorization_status = 'authorized'
+        and coordinator_authorized_at is not null and provider_authorized_at is not null) is distinct from 3::bigint
+     or (select count(*) from public.client_attendance where shift_id in (s_r2, s_r2b, s_r3) and check_out is null) is distinct from 3::bigint then
+    fails := fails || coalesce('[R2 the worker''s own check-in (WorkerPortal) undid a pre-authorisation] ', '[R2 (failed; its message had a NULL)] ');
+  end if;
+  -- R2: his check-out of the 30-minute visit at 59 minutes ($98); R2b: of the 2 h visit at 1 h 45 ($175), as
+  -- WorkerPortal's checkOut sends it (check_out, location, worked_hours)
+  perform pg_temp.tl_as(v_wk);
+  update public.client_attendance
+     set check_out = check_in + interval '59 minutes', check_out_lat = -33.790, check_out_lng = 150.990, worked_hours = 0.98
+   where shift_id = s_r2 and check_out is null;
+  update public.client_attendance
+     set check_out = check_in + interval '105 minutes', check_out_lat = -33.790, check_out_lng = 150.990, worked_hours = 1.75
+   where shift_id = s_r2b and check_out is null;
+  -- R3: one of the two signers (mgr) closes his open row on the 2 h visit through RLS at 2.5 h ($250)
+  perform pg_temp.tl_as(v_mgr);
+  update public.client_attendance set check_out = check_in + interval '150 minutes', worked_hours = 2.5
+   where shift_id = s_r3 and check_out is null;
+  perform pg_temp.tl_su();
+  if pg_temp.tl_legs(s_r2) is distinct from 'pending|false|false'
+     or (select count(*) from public.audit_logs where entity_id = s_r2 and action = 'shift_authorization_reset' and user_id = v_wk
+           and new_data->'changed' = '["attendance"]'::jsonb) is distinct from 1::bigint then
+    fails := fails || coalesce('[R2 the worker''s own check-out of a 30-minute visit at 59 minutes kept the $50 sign-offs: ' || pg_temp.tl_legs(s_r2) || '] ', '[R2 (failed; its message had a NULL)] ');
+  end if;
+  if pg_temp.tl_legs(s_r2b) is distinct from 'authorized|true|true' or pg_temp.tl_resets(s_r2b, 'attendance') is distinct from 0 then
+    fails := fails || coalesce('[R2b the worker''s early check-out (WorkerPortal) undid a pre-authorisation: ' || pg_temp.tl_legs(s_r2b) || '] ', '[R2b (failed; its message had a NULL)] ');
+  end if;
+  if pg_temp.tl_legs(s_r3) is distinct from 'pending|false|false'
+     or (select count(*) from public.audit_logs where entity_id = s_r3 and action = 'shift_authorization_reset' and user_id = v_mgr
+           and new_data->'changed' = '["attendance"]'::jsonb and old_data->>'coordinator_authorized_by' = v_mgr::text) is distinct from 1::bigint then
+    fails := fails || coalesce('[R3 a signer closing the worker''s open row at 2.5 h kept the $200 sign-offs: ' || pg_temp.tl_legs(s_r3) || '] ', '[R3 (failed; its message had a NULL)] ');
+  end if;
+  -- SI4's visit: delivered unsigned, 2 h
+  v_att := pg_temp.tl_checkin(s_si4);
+  perform pg_temp.tl_checkout(v_att, 2);
+  -- all four completed (each claim is staged as a draft on one subcontractor invoice) and submitted by the owner
+  update public.client_shifts set status = 'completed', completed_at = now() where id in (s_r2, s_r2b, s_r3, s_si4);
+  select sc.sub_invoice_id into v_si from public.subcontractor_shift_claims sc where sc.shift_id = s_r2;
+  select id into c_r2 from public.subcontractor_shift_claims where shift_id = s_r2;
+  select id into c_r2b from public.subcontractor_shift_claims where shift_id = s_r2b;
+  select id into c_r3 from public.subcontractor_shift_claims where shift_id = s_r3;
+  select id into c_si4 from public.subcontractor_shift_claims where shift_id = s_si4;
+  if v_si is null or c_r2b is null or c_r3 is null or c_si4 is null
+     or exists (select 1 from public.subcontractor_shift_claims sc where sc.sub_invoice_id = v_si and sc.shift_id not in (s_r2, s_r2b, s_r3, s_si4))
+     or (select count(distinct sc.sub_invoice_id) from public.subcontractor_shift_claims sc where sc.shift_id in (s_r2, s_r2b, s_r3, s_si4)) is distinct from 1::bigint then
+    fails := fails || coalesce('[R2 fixture: the round-4 space claims are not alone on one subcontractor invoice] ', '[R2 fixture (failed; its message had a NULL)] ');
+  else
+    perform pg_temp.tl_as(v_own);
+    perform public.submit_subcontractor_invoice(v_si);
+    perform pg_temp.tl_su();
+  end if;
+  -- billing them from Invoicing: R2b bills the $175 it took; R2 and R3 wait for two fresh sign-offs
+  perform pg_temp.tl_as(v_mgr);
+  j := public.bill_selected_shifts(array[s_r2, s_r2b, s_r3]);
+  select q.shift_amount::text || '|' || q.coordinator_done || '|' || q.prtcas_done into v_txt
+    from public.get_subcontractor_review_claims() q where q.id = c_r2;
+  select q.shift_amount::text || '|' || q.coordinator_done || '|' || q.prtcas_done into v_txt2
+    from public.get_subcontractor_review_claims() q where q.id = c_r3;
+  perform pg_temp.tl_su();
+  if (select count(*) from jsonb_array_elements(j->'results') e
+       where e->>'shift_id' in (s_r2::text, s_r3::text) and e->>'reason' = 'awaiting_claim_review' and e->>'billed' = 'false') is distinct from 2::bigint
+     or exists (select 1 from public.invoice_line_items where shift_id in (s_r2, s_r3))
+     or exists (select 1 from public.provider_remittances where shift_id in (s_r2, s_r3))
+     or (select count(*) from public.client_shifts where id in (s_r2, s_r3) and coalesce(subcontractor_liability, false)) is distinct from 0::bigint
+     or v_txt is distinct from '98.00|false|false' or v_txt2 is distinct from '250.00|false|false' then
+    fails := fails || coalesce('[R2/R3 a visit whose sign-offs were cleared was billed, or the list does not show the new amount: ' || coalesce(j::text, '-') || ' / ' || coalesce(v_txt, '-') || ' / ' || coalesce(v_txt2, '-') || '] ', '[R2 (failed; its message had a NULL)] ');
+  end if;
+  if (select status from public.subcontractor_shift_claims where id = c_r2b) is distinct from 'authorized'
+     or (select round(sum(li.quantity * li.unit_price), 2) from public.invoice_line_items li join public.invoices i on i.id = li.invoice_id
+          where li.shift_id = s_r2b and i.deleted_at is null) is distinct from 175.00 then
+    fails := fails || coalesce('[R2b the pre-authorised visit checked out early did not bill the $175 it took: ' || coalesce(j::text, '-') || '] ', '[R2b (failed; its message had a NULL)] ');
+  end if;
+  -- two fresh sign-offs on the claims list (mgr, then the PRTCAS operator) bill $98 and $250, once each
+  perform pg_temp.tl_as(v_mgr);
+  j := pg_temp.tl_sign(c_r2, null); j2 := pg_temp.tl_sign(c_r3, null);
+  perform pg_temp.tl_as(v_adm);
+  j := pg_temp.tl_sign(c_r2, null); j2 := pg_temp.tl_sign(c_r3, null);
+  perform pg_temp.tl_su();
+  if j->>'status' is distinct from 'authorized' or j2->>'status' is distinct from 'authorized'
+     or (select round(sum(li.quantity * li.unit_price), 2) || '|' || count(*) from public.invoice_line_items li join public.invoices i on i.id = li.invoice_id
+          where li.shift_id = s_r2 and i.deleted_at is null) is distinct from '98.00|1'
+     or (select round(sum(li.quantity * li.unit_price), 2) || '|' || count(*) from public.invoice_line_items li join public.invoices i on i.id = li.invoice_id
+          where li.shift_id = s_r3 and i.deleted_at is null) is distinct from '250.00|1'
+     or (select string_agg(pr.gross_amount::text, ',' order by pr.gross_amount) from public.provider_remittances pr
+          where pr.shift_id in (s_r2, s_r3) and pr.status <> 'superseded') is distinct from '98.00,250.00' then
+    fails := fails || coalesce('[R2/R3 two fresh sign-offs did not bill the $98 and the $250 once: ' || coalesce(j::text, '-') || ' / ' || coalesce(j2::text, '-') || '] ', '[R2 (failed; its message had a NULL)] ');
+  end if;
+
+  -- ---- SI4: D9 a legacy per-shift invoice row (written by server code) still stops the claim review rejecting a space
+  --      claim: the visit is already billed on that invoice
+  insert into public.invoices (tenant_id, invoice_number, status, subtotal, tax_amount, total, source_type, source_id)
+  values (v_t, 'TL-LEG4-' || left(s_si4::text, 8), 'draft', 0, 0, 0, 'client_shift', s_si4) returning id into v_inv8;
+  perform pg_temp.tl_as(v_adm);
+  v_txt := pg_temp.tl_try(format('select public.review_subcontractor_claim(%L, ''reject'', null, null, null, ''tl round 4'')', c_si4));
+  perform pg_temp.tl_su();
+  if v_txt is distinct from '23514 The visit is already billed on invoice TL-LEG4-' || left(s_si4::text, 8) || ': correct it through the invoice, not the claim.'
+     or (select status from public.subcontractor_shift_claims where id = c_si4) is distinct from 'pending_review'
+     or (select coalesce(authorization_status, 'pending') from public.client_shifts where id = s_si4) is distinct from 'pending' then
+    fails := fails || coalesce('[SI4 a space claim whose visit has a per-shift invoice row was rejected: ' || coalesce(v_txt, '-') || '] ', '[SI4 (failed; its message had a NULL)] ');
+  end if;
+
+  -- ---- SI2: D9 the same row still stops bill_completed_shift billing an (in-house) visit again ----------------------
+  s_si2 := pg_temp.tl_visit(v_t, v_patr4, v_plan, v_e_in, null, d4 + 4, '19:00', '21:00', v_item, null);
+  insert into public.invoices (tenant_id, invoice_number, status, subtotal, tax_amount, total, source_type, source_id)
+  values (v_t, 'TL-LEG4-' || left(s_si2::text, 8), 'draft', 0, 0, 0, 'client_shift', s_si2) returning id into v_inv8;
+  j := public.bill_completed_shift(s_si2, null);
+  if not coalesce((j->>'billed')::boolean, false) or not coalesce((j->>'existing')::boolean, false)
+     or j->>'invoice_id' is distinct from v_inv8::text
+     or exists (select 1 from public.invoice_line_items where shift_id = s_si2) then
+    fails := fails || coalesce('[SI2 a visit with a per-shift invoice row was billed again: ' || coalesce(j::text, '-') || '] ', '[SI2 (failed; its message had a NULL)] ');
+  end if;
+
+  -- ---- R4: D7 (verifier F2 / CA11) cumulative: P1 shifts of PatR4 signed before delivery ($200) ---------------------
+  s_r4a := pg_temp.tl_shift(v_t, v_patr4, v_plan, v_e_r4p, null, d4 + 11, '19:00', '21:00', v_item);
+  s_r4b := pg_temp.tl_shift(v_t, v_patr4, v_plan, v_e_r4p, null, d4 + 12, '19:00', '21:00', v_item);
+  perform pg_temp.tl_as(v_mgr);
+  j := pg_temp.tl_leg(s_r4a, 'coordinator'); j2 := pg_temp.tl_leg(s_r4b, 'coordinator');
+  perform pg_temp.tl_as(v_adm);
+  j := pg_temp.tl_leg(s_r4a, 'provider'); j2 := pg_temp.tl_leg(s_r4b, 'provider');
+  perform pg_temp.tl_su();
+  -- a 1.2 h check-out keeps them, so does a second check-in; its 1.0 h check-out (2.2 h in all, $220) clears them
+  v_att := pg_temp.tl_checkin(s_r4a);
+  perform pg_temp.tl_checkout(v_att, 1.2);
+  v_att2 := pg_temp.tl_checkin(s_r4a, interval '80 minutes');
+  v_txt := pg_temp.tl_legs(s_r4a);
+  perform pg_temp.tl_checkout(v_att2, 1.0);
+  if j->>'status' is distinct from 'authorized' or v_txt is distinct from 'authorized|true|true'
+     or pg_temp.tl_legs(s_r4a) is distinct from 'pending|false|false' or pg_temp.tl_resets(s_r4a, 'attendance') is distinct from 1 then
+    fails := fails || coalesce('[R4 two check-outs within the $200 each but $220 together kept the sign-offs: ' || coalesce(v_txt, '-') || ' / ' || pg_temp.tl_legs(s_r4a) || '] ', '[R4 (failed; its message had a NULL)] ');
+  end if;
+  -- R4b: what they cover is fixed when they are given: a 1.5 h check-out and a shift edit leave it at $200, so a raise
+  -- back to 2 h keeps them and 2.1 h clears them
+  v_att := pg_temp.tl_checkin(s_r4b);
+  perform pg_temp.tl_checkout(v_att, 1.5);
+  update public.client_shifts set notes = 'tl round 4 note' where id = s_r4b;
+  perform pg_temp.tl_as(v_mgr);
+  update public.client_attendance set worked_hours = 2.0 where id = v_att;
+  perform pg_temp.tl_su();
+  v_txt := pg_temp.tl_legs(s_r4b) || '|' || coalesce((select total::text from public.shift_authorized_amounts where shift_id = s_r4b), '-');
+  perform pg_temp.tl_as(v_mgr);
+  update public.client_attendance set worked_hours = 2.1 where id = v_att;
+  perform pg_temp.tl_su();
+  if j2->>'status' is distinct from 'authorized' or v_txt is distinct from 'authorized|true|true|200.00'
+     or pg_temp.tl_legs(s_r4b) is distinct from 'pending|false|false' or pg_temp.tl_resets(s_r4b, 'attendance') is distinct from 1 then
+    fails := fails || coalesce('[R4b the cover moved after the sign-offs: ' || coalesce(v_txt, '-') || ' / ' || pg_temp.tl_legs(s_r4b) || '] ', '[R4b (failed; its message had a NULL)] ');
+  end if;
+
+  -- ---- RV3: D9 a padded _seen_item is the item it names (btrim): spaces around the new item, or only spaces for "no
+  --      item", record the leg in one call. Two mirror claims, alone on a new subcontractor invoice (E3 submitted the last)
+  ms_rv3a := pg_temp.tl_visit(v_t1, v_m_pat, null, v_emp_b, null, w2 + 9, '13:00', '15:00', v_item, null);
+  ms_rv3b := pg_temp.tl_visit(v_t1, v_m_patself, null, v_emp_b, null, w2 + 9, '15:30', '17:30', v_item, 'Garden maintenance');
+  select id, sub_invoice_id into mc_rv3a, v_si from public.subcontractor_shift_claims where shift_id = ms_rv3a;
+  select id into mc_rv3b from public.subcontractor_shift_claims where shift_id = ms_rv3b;
+  if mc_rv3b is null or v_si is null
+     or exists (select 1 from public.subcontractor_shift_claims sc where sc.sub_invoice_id = v_si and sc.id not in (mc_rv3a, mc_rv3b))
+     or (select sub_invoice_id from public.subcontractor_shift_claims where id = mc_rv3b) is distinct from v_si then
+    fails := fails || coalesce('[RV3 fixture: the two mirror claims are not alone on one subcontractor invoice] ', '[RV3 fixture (failed; its message had a NULL)] ');
+  else
+    perform pg_temp.tl_as(v_t1adm);
+    perform public.submit_subcontractor_invoice(v_si);
+    perform pg_temp.tl_su();
+  end if;
+  perform pg_temp.tl_as(v_mgr);
+  j := pg_temp.tl_sign(mc_rv3a, 200); j2 := pg_temp.tl_sign(mc_rv3b, 200);
+  perform pg_temp.tl_su();
+  update public.client_shifts set ndis_support_item_number = v_item2 where id = ms_rv3a;
+  update public.client_shifts set ndis_support_item_number = null where id = ms_rv3b;
+  perform pg_temp.tl_as(v_adm);
+  j := pg_temp.tl_sign_seen(mc_rv3a, 200, '  ' || v_item2 || ' ');
+  j2 := pg_temp.tl_sign_seen(mc_rv3b, 200, '   ');
+  perform pg_temp.tl_su();
+  if j->>'status' is distinct from 'leg_recorded' or (j->>'item_reset')::boolean is distinct from true
+     or j->>'approved_item' is distinct from v_item2 or j->>'leg' is distinct from 'prtcas'
+     or j2->>'status' is distinct from 'leg_recorded' or (j2->>'item_reset')::boolean is distinct from true
+     or j2->>'approved_item' is not null or j2->>'leg' is distinct from 'prtcas'
+     or (select approved_item from public.subcontractor_shift_claims where id = mc_rv3a) is distinct from v_item2 then
+    fails := fails || coalesce('[RV3 a padded _seen_item was not taken as the item it names: ' || coalesce(j::text, '-') || ' / ' || coalesce(j2::text, '-') || '] ', '[RV3 (failed; its message had a NULL)] ');
+  end if;
+
   -- ---- W2: the sweeper does not scan staged-not-ready or mirror visits ---------------------------------------------------
   -- After one run everything billable is billed, so a second run scans only what it skips. Taking our not-ready staged
   -- visits and mirror visits out of its reach must not change that count: it never scanned them.
@@ -3426,10 +3931,18 @@ begin
    where id in (sp4, sp6, sp7, sp8, sp11, ms2, ms3, ms4, ms5, ms6, ms7, ms8, ms9, ms11, ms12, ms13, ms15, ms20,
                 sp_d, sp_pg, sp_pg2, sp_mv, ms23, ms24, ms25, ms26,
                 -- round 3 (S4): a draft claim's visit signed on its shift
-                s_s4) and status = 'completed';
+                s_s4,
+                -- round 4 (D8, R5): a subcontractor's shift awaiting re-authorisation
+                s_r1_late) and status = 'completed';
   j2 := public.bill_unbilled_completed_shifts(100000);
   if (j->>'scanned')::int is distinct from (j2->>'scanned')::int then
     fails := fails || coalesce('[W2 the sweeper scans staged-not-ready or mirror visits (' || (j->>'scanned') || ' vs ' || (j2->>'scanned') || ')] ', '[W2 (failed; its message had a NULL)] ');
+  end if;
+  -- R5e: an in-house shift whose legs a reset cleared needs nobody's sign-off to bill: the sweeper billed it (2.4 h)
+  if (select round(sum(li.quantity * li.unit_price), 2) from public.invoice_line_items li join public.invoices i on i.id = li.invoice_id
+       where li.shift_id = s_r5e and i.deleted_at is null) is distinct from 240.00
+     or pg_temp.tl_legs(s_r5e) is distinct from 'pending|false|false' then
+    fails := fails || coalesce('[R5e the sweeper did not bill an in-house shift whose legs a reset cleared: ' || pg_temp.tl_legs(s_r5e) || '] ', '[R5e (failed; its message had a NULL)] ');
   end if;
 
   if fails is distinct from '' then raise exception 'subcontractor claim two legs regression: %', coalesce(fails, 'a failure message was NULL'); end if;

@@ -116,23 +116,34 @@ owner chose "Any PRTCAS operator" (before this, platform_admin only).
   sign-off, and a changed support item clears both; the next sign-off, given by someone shown the new item who states
   the amount, starts over on it in the same step. A claim whose engagement can't be billed (no or two active plans
   covering the date, unconfirmed classification, no claim route, no item on the NDIA route) can't be signed at all.
-- **A sign-off covers the amount it was given for, never more (2026-10-29, review round 3).** When a leg is given,
-  the amount the shift would bill then is recorded with it. On any shift that holds a leg and is not on an invoice -
-  a staged space visit, a space visit signed on its shift card before delivery (before its claim exists), a
-  subcontractor's shift with no claim, an in-house shift - a change that would make it bill **more** than that, or by
-  another unit, clears both sign-offs: an attendance row added, raised, moved onto it or removed (the roster then
-  applies), an overrun approved, or a price-guide unit change of its item. Two fresh sign-offs on the new amount are
-  needed. "On an invoice" means a live invoice line for the visit; a per-shift invoice row naming it does not count,
-  and the app can no longer create one (visits are invoiced weekly).
-  - **A decrease does not clear them.** A shorter visit, an hour taken off, or a change that bills the same (check-in
-    or check-out times, a note) bills less than or exactly what both people were shown, so the sign-offs stand and
-    the visit bills the lower amount.
-  - **The worker's own check-in and check-out don't undo a sign-off given before delivery.** A sign-off on the shift
-    card before the visit is completed covers its rostered time plus the 30 minutes over the roster that attendance
-    accepts without a manager's approval (anything longer is held at the roster until an overrun is approved). A
-    check-out within that bills as recorded, and that amount is then what the sign-offs cover. A second check-in on
-    the same visit, staff raising the hours, or an approved overrun beyond it clears them. A sign-off given on a
-    completed visit covers exactly its amount.
+- **A sign-off covers the amount it was given for, never more (2026-10-29, review round 3; no check-out allowance,
+  2026-11-04, round 4).** When a leg is given, the amount the shift would bill then (and its unit) is recorded with
+  it; once both people have signed, that is the amount the second one was shown. On any shift that holds a leg and is
+  not on an invoice - a staged space visit, a space visit signed on its shift card before delivery (before its claim
+  exists), a subcontractor's shift with no claim, an in-house shift - **any** change that would make it bill **more**
+  than that, or by another unit, clears both sign-offs, whoever makes it (the worker's own check-out included): an
+  attendance row added, raised, closed with more hours, moved onto it or removed (the roster then applies), an overrun
+  approved, or a price-guide unit change of its item. Two fresh sign-offs on the new amount are needed. "On an
+  invoice" means a live invoice line for the visit; a per-shift invoice row naming it does not count, and the app can
+  no longer create one (visits are invoiced weekly).
+  - **What a sign-off survives: only what can't raise the amount.** A check-in (an open row has no hours yet), a
+    check-out at or before the rostered end (hours at or under the roster), one the roster guard holds at the roster
+    (more than 30 minutes over, until a manager approves the overrun), a shorter visit, an hour taken off, or a change
+    that bills the same (check-in or check-out times, a note). These bill less than or exactly what both people were
+    shown, so the sign-offs stand and the visit bills the lower amount.
+  - **A late check-out clears them.** A check-out up to 30 minutes over the roster is accepted as recorded by the
+    attendance rules, so it bills more than the rostered amount both people signed: the sign-offs are cleared and the
+    visit waits for two fresh sign-offs at the amount it really bills. Approving an overrun clears them the same way.
+  - **A second check-in on the same visit does not clear them by itself** (it adds no hours); its check-out does when
+    the visit as a whole then bills more than was signed, however small each part is.
+  - **A visit whose sign-offs were cleared is awaiting re-authorisation, not an unauthorised delivery.** Billing a
+    subcontractor's such shift (one with no claim; a staged space visit waits for its claim review as before) reports
+    it as not billed, *awaiting re-authorisation*, and records no subcontractor liability, "subcontractor not
+    authorized" alert or contractor fault; two fresh sign-offs (Shift authorisation) bill it. This applies to a shift
+    that had both sign-offs when they were cleared, until it is authorised again or rejected; a delivery that was
+    never authorised (no sign-off, or one leg only) is still an unauthorised delivery. Which shifts are waiting is kept
+    server-side only (an audit-log row is not the marker: any login can write one). An in-house shift's billing never
+    needed the sign-offs, so it still bills.
 - An **auditor** login (the auditor role or an auditor assignment) never gives either sign-off. An audit-log row is
   not an auditor marker (any login can write one); the durable marker comes with the two-person identity work.
 - Known limit: a sign-off is recorded for the value current when it is given; a change made between opening the list
