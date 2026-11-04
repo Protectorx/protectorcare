@@ -8,9 +8,13 @@
 //   - space:  the visit is a PRTCAS shift. The two sign-offs live on the shift and the amount is the shift's price.
 //   - mirror: the visit was delivered from the subcontractor's own workspace. The claim carries the two sign-offs
 //             and the approved amount; both sign-offs must agree on the same amount and the same support item. When
-//             the visit's item changes after a sign-off, the server clears both and records nothing (item_changed).
-import { BILL_REFUSAL_REASONS, refusalText } from "@/lib/billing-week";
+//             the visit's item changes after a sign-off, the list says so (item_changed) and shows the new item; a
+//             sign-off that sends the item it was shown (_seen_item) and the amount starts over on the new item in
+//             one call (item_reset). Anyone shown another item gets item_changed and nothing is recorded.
+import { BILL_REFUSAL_REASONS, refusalText, visitDateText } from "@/lib/billing-week";
 import { rpcMessage } from "@/lib/admin-design";
+
+export { visitDateText };
 
 export type DeliveryModel = "space" | "mirror";
 export type ClaimLeg = "coordinator" | "prtcas";
@@ -36,8 +40,12 @@ export type ReviewClaim = {
   next_leg_for_me: ClaimLeg | null;
   /** Mirror only: the NDIS support item the sign-offs agreed (once a leg counts), else the item the first sign-off
    *  would record (also the new item after an item change). Only a price-guide item current at the visit date
-   *  counts; null = no item. */
+   *  counts; null = no item. It is what the row displays, and is sent back as _seen_item. */
   approved_item: string | null;
+  /** Mirror only: a sign-off was given, then the visit's support item changed. The row already shows the new item,
+   *  no sign-off counting, and approved_gross is the earlier amount; signing (with the amount) clears the earlier
+   *  sign-off and records this one on the new item. Optional: a server from before round 3 doesn't send it. */
+  item_changed?: boolean | null;
   /** Why the caller can't sign now (the review's own refusal), or the code auditor_login_cannot_sign. Mirror claims
    *  can also carry the engagement refusals of the money gate (no plan, two plans, not claimable, no claim route,
    *  an NDIA claim with no item); engagementProblemText puts those into plain words. */
@@ -58,7 +66,8 @@ export type ReviewResult = {
   /** Mirror only: the support item now agreed (null = none). */
   approved_item?: string | null;
   amount_reset: boolean | null;
-  /** Mirror only: true only with status item_changed (both sign-offs cleared, nothing recorded). */
+  /** Mirror only: the visit's support item had changed, so the earlier sign-off was cleared. With item_changed
+   *  nothing was recorded; with leg_recorded the caller (shown the new item) signed it in the same call. */
   item_reset?: boolean | null;
   remittance_id: string | null;
   invoice_id: string | null;
@@ -124,12 +133,43 @@ export type ClaimAmount = { value: number | null; note: string };
 const anyLeg = (c: Pick<ReviewClaim, "coordinator_done" | "prtcas_done">) => !!(c.coordinator_done || c.prtcas_done);
 
 /**
- * Mirror: an amount was agreed, but no sign-off counts any more. The server clears both sign-offs (and keeps the
- * amount as a suggestion) only when the visit's support item changed after a sign-off, so the next sign-off is a
- * first one again: it states the amount, and two people must sign the new item.
+ * Mirror: an amount was agreed, but no sign-off counts any more. That happens only when the visit's support item
+ * changed after a sign-off: the list shows such a claim with no sign-off counting (item_changed, until the next
+ * review call), and the server clears both sign-offs (keeping the amount as a suggestion) at that call. Either way
+ * the next sign-off is a first one again: it states the amount, and two people must sign the new item.
  */
 export function signOffsCleared(c: ReviewClaim): boolean {
   return modelOf(c) === "mirror" && !anyLeg(c) && asAmount(c.approved_gross) !== null;
+}
+
+/**
+ * Mirror: a sign-off was given, then the visit's support item changed (the list's item_changed). The row shows the
+ * new item; this caller's sign-off, with the amount, starts over on it in one call.
+ */
+export function itemChanged(c: ReviewClaim): boolean {
+  return modelOf(c) === "mirror" && c.item_changed === true;
+}
+
+/** _seen_item: the support item the row displayed, '' when it showed none (space claims ignore it). */
+export function seenItem(c: Pick<ReviewClaim, "approved_item">): string {
+  return c.approved_item?.trim() ?? "";
+}
+
+/**
+ * The dialog's notice when the visit's support item changed after a sign-off (null when it didn't). signing: the
+ * caller can sign it now (the dialog isn't only for rejecting it).
+ */
+export function itemChangeNotice(c: ReviewClaim, signing: boolean): string | null {
+  const item = c.approved_item?.trim() || null;
+  const now = item ? `it is now ${item}` : "it now has no NDIS support item";
+  if (itemChanged(c)) {
+    if (!signing) return `The visit's support item changed after the earlier sign-off (${now}), so that sign-off no longer counts.`;
+    return `The visit's support item changed after the earlier sign-off (${now}). Your sign-off starts over on the new item: the earlier sign-off is cleared, yours is recorded at the amount below, and another person must then sign ${item ? `for item ${item}` : "it too"}.`;
+  }
+  if (signOffsCleared(c)) {
+    return `The visit's support item changed after the earlier sign-off, so it no longer counts. Two people must sign again${item ? ` for item ${item}` : ""}.`;
+  }
+  return null;
 }
 
 /** The amount a row shows: the shift's price (space), else the approved amount, else the suggestion (mirror). */
@@ -155,6 +195,7 @@ export function claimAmount(c: ReviewClaim): ClaimAmount {
 export function claimItem(c: ReviewClaim): string | null {
   if (modelOf(c) !== "mirror") return null;
   const item = c.approved_item?.trim();
+  if (itemChanged(c)) return `Item changed — now ${item || "no NDIS support item"}`;
   if (!item) return "No NDIS support item";
   return `${anyLeg(c) ? "Agreed item" : "Item"} ${item}`;
 }
@@ -179,14 +220,6 @@ const AUDITOR_TEXT = "Auditor logins can't sign off deliveries.";
 
 /** Ends a server text with a full stop (the leg refusals have none; the visit re-check's text already does). */
 const asSentence = (s: string) => (/[.!?]$/.test(s) ? s : `${s}.`);
-
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-/** 2026-10-16 → 16 Oct 2026 (any other text is returned as it is). */
-export function visitDateText(iso: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
-  const month = m ? Number(m[2]) : 0;
-  return m && month >= 1 && month <= 12 ? `${Number(m[3])} ${MONTHS[month - 1]} ${m[1]}` : iso;
-}
 
 /** What blocks the claim in the participant's plan, with what to do about it (the server's texts carry codes). */
 const ENGAGEMENT_PROBLEMS: Array<[RegExp, (date: string, reason: string) => string]> = [
@@ -323,14 +356,18 @@ export function feePreview(gross: number, feeFraction: number): { gross: number;
   return { gross: g, fee: feeCents / 100, remit: (cents - feeCents) / 100 };
 }
 
-/** Arguments for review_subcontractor_claim. Space never sends an amount; mirror must when authorising. */
+/**
+ * Arguments for review_subcontractor_claim. Space never sends an amount; mirror must when authorising. Every call
+ * sends _seen_item, the support item the row displayed, so a sign-off after an item change records on the item the
+ * caller saw, or not at all.
+ */
 export function reviewArgs(
   c: ReviewClaim,
   decision: "authorize" | "reject",
   o: { gross: number | null; feePct: number | null; feeTier: string | null; note: string },
 ): Record<string, unknown> {
   const note = o.note.trim() || null;
-  const base = { _claim_id: c.id, _decision: decision, _note: note };
+  const base = { _claim_id: c.id, _decision: decision, _note: note, _seen_item: seenItem(c) };
   if (decision === "reject" || modelOf(c) !== "mirror") {
     return { ...base, _gross: null, _fee_pct: null, _fee_tier: null };
   }
@@ -377,6 +414,17 @@ function resetWarning(leg: ClaimLeg, res: ReviewResult): ToastSpec {
   };
 }
 
+/** leg_recorded with item_reset: the caller was shown the new item, and signed it in the same call. */
+function itemResetRecorded(leg: ClaimLeg, res: ReviewResult): ToastSpec {
+  const item = res.approved_item?.trim() || null;
+  const amount = asAmount(res.approved_gross);
+  return {
+    tone: "success",
+    message: `${LEG_LABEL[leg]} sign-off recorded ${item ? `for item ${item}` : "with no NDIS support item"}${amount !== null ? ` at ${aud(amount)}` : ""} — ${SIGNER[otherLeg(leg)]} must sign next.`,
+    description: "The support item had changed, so the earlier sign-off was cleared and the claim started over on the new item.",
+  };
+}
+
 /** item_changed: nothing was recorded; both people sign again for the new item. */
 function itemChangedWarning(res: ReviewResult): ToastSpec {
   const item = res.approved_item?.trim() || null;
@@ -409,6 +457,7 @@ export function reviewToast(res: ReviewResult | null | undefined): ToastSpec {
   if (res.status === "leg_recorded") {
     const leg = res.leg === "coordinator" || res.leg === "prtcas" ? res.leg : null;
     if (res.amount_reset && leg) return resetWarning(leg, res);
+    if (res.item_reset && leg) return itemResetRecorded(leg, res);
     if (res.coordinator_done && res.prtcas_done) {
       return {
         tone: "warning",

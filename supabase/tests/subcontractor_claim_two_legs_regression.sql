@@ -192,6 +192,8 @@
 --       it; P6 an open row moved onto the visit and closed is no check-out; P7 nor one closed with an overrun approved
 --   P8  D2: a sign-off given on a completed visit covers exactly its amount (a later 18-minute check-out clears it)
 --   P9  D2: a subcontractor's shift with no claim, and P10 an in-house shift, holding a leg: a raise clears it
+--   A1  (also) one review_subcontractor_claim (with _seen_item); shift_authorized_amounts is server-only (no client
+--       grant, RLS on) and carries the auditor write block
 --   H6  shift_authorized_amounts: what a sign-off covers (roster, roster + 30 min before completion), re-recorded at a
 --       later leg (a completed visit: its amount), removed with the legs, recorded for a shift inserted holding legs;
 --       a shift holding a leg with no record fails closed
@@ -740,6 +742,11 @@ begin
      or has_table_privilege('anon', 'public.shift_authorized_amounts', 'update')
      or not coalesce((select relrowsecurity from pg_class where oid = 'public.shift_authorized_amounts'::regclass), false) then
     fails := fails || coalesce('[A1 shift_authorized_amounts is readable or writable by the app, or has no RLS] ', '[A1 (failed; its message had a NULL)] ');
+  end if;
+  -- and an auditor login writes nothing to it, as on every table: checked here with the CI gate's helper, because the
+  -- gate suites call _attach_auditor_write_block() first, which would re-attach a block this migration left out
+  if exists (select 1 from public._tables_missing_auditor_block() m where m.tablename = 'shift_authorized_amounts') then
+    fails := fails || coalesce('[A1 shift_authorized_amounts has no auditor write block] ', '[A1 (failed; its message had a NULL)] ');
   end if;
   if has_function_privilege('authenticated', 'public.bill_completed_shift(uuid,uuid)', 'execute') then
     fails := fails || coalesce('[A1 authenticated can execute bill_completed_shift] ', '[A1 (failed; its message had a NULL)] ');

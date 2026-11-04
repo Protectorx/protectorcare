@@ -24,9 +24,9 @@ import { Link } from "react-router-dom";
 import { Tier2StepUp, useTier2Policy } from "@/components/admin/Tier2StepUp";
 import { rpcMessage } from "@/lib/admin-design";
 import {
-  amountChangeWarning, amountClearsOtherSignOff, aud as AUD, claimAction, claimAmount, claimItem, feePreview, initialGross, LEG_NAME,
-  legChips, MODEL_HINT, MODEL_LABEL, modelOf, parseGross, reviewArgs, reviewErrorText, reviewMode, reviewToast,
-  shiftAuthToast, SIGN_LABEL, signingLeg, signOffsCleared, type ReviewClaim, type ReviewResult, type ShiftAuthResult,
+  amountChangeWarning, amountClearsOtherSignOff, aud as AUD, claimAction, claimAmount, claimItem, feePreview, initialGross,
+  itemChanged, itemChangeNotice, LEG_NAME, legChips, MODEL_HINT, MODEL_LABEL, modelOf, parseGross, reviewArgs, reviewErrorText,
+  reviewMode, reviewToast, shiftAuthToast, SIGN_LABEL, signingLeg, type ReviewClaim, type ReviewResult, type ShiftAuthResult,
   type ToastSpec,
 } from "@/lib/subcontractor-claims";
 
@@ -226,8 +226,10 @@ export default function SubcontractorClaims() {
   const givenLeg = reviewing?.coordinator_done ? "coordinator" : reviewing?.prtcas_done ? "prtcas" : null;
   // Mirror: the support item the sign-offs agree on (the server checks it against the price guide at the visit date).
   const reviewingItem = reviewingModel === "mirror" ? reviewing?.approved_item?.trim() || null : undefined;
-  // Mirror: the visit's item changed after a sign-off, so it no longer counts and this is a first sign-off again.
-  const reviewingCleared = reviewing ? signOffsCleared(reviewing) : false;
+  // Mirror: the visit's item changed after a sign-off, so it no longer counts and this is a first sign-off again —
+  // on the new item, in this one call when the list said so (item_changed).
+  const reviewingNotice = reviewing ? itemChangeNotice(reviewing, !!signing) : null;
+  const reviewingItemChanged = reviewing ? itemChanged(reviewing) : false;
 
   return (
     <div className="space-y-4">
@@ -363,7 +365,7 @@ export default function SubcontractorClaims() {
                 <span className="text-muted-foreground">Staged service</span><span className="font-medium">{reviewing.service_type || "—"}</span>
                 {reviewingItem !== undefined && (<>
                   <span className="text-muted-foreground">NDIS support item</span>
-                  <span className="font-medium">{reviewingItem ?? "None"}{reviewingItem && givenLeg ? ` (agreed at the ${LEG_NAME[givenLeg]} sign-off)` : ""}</span>
+                  <span className="font-medium">{reviewingItem ?? "None"}{reviewingItemChanged ? " (changed since the earlier sign-off)" : reviewingItem && givenLeg ? ` (agreed at the ${LEG_NAME[givenLeg]} sign-off)` : ""}</span>
                 </>)}
                 <span className="text-muted-foreground">Sign-offs</span>
                 <span className="flex flex-wrap gap-1">{legChips(reviewing).map((l) => <Tag key={l.leg} tone={l.done ? "neutral" : "outline"}>{l.label}</Tag>)}</span>
@@ -372,14 +374,14 @@ export default function SubcontractorClaims() {
               {reviewingItem === null && (
                 <p className="text-[11px] text-muted-foreground">The visit has no NDIS support item that is current in the price guide on its date. An NDIA-managed claim can't be billed without one.</p>
               )}
-              {reviewingCleared && (
+              {reviewingNotice && (
                 <div className="flex gap-2 rounded-md border border-warning bg-warning/10 p-2 text-xs text-warning-emphasis">
                   <AlertTriangle className="h-4 w-4 shrink-0" />
-                  <span>The visit's support item changed after the earlier sign-off, so it no longer counts. Two people must sign again{reviewingItem ? ` for item ${reviewingItem}` : ""}.</span>
+                  <span>{reviewingNotice}</span>
                 </div>
               )}
               {reviewingItem && givenLeg && signing && (
-                <p className="text-[11px] text-muted-foreground">If the visit's support item changes before you sign, both sign-offs are cleared and nothing is recorded.</p>
+                <p className="text-[11px] text-muted-foreground">If the visit's support item changes before you sign, the earlier sign-off is cleared and yours isn't recorded.</p>
               )}
 
               {signing && mode?.kind !== "space" && mode ? (

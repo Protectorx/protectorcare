@@ -24217,6 +24217,7 @@ export type Database = {
           hours: number
           id: string
           is_complex: boolean
+          item_changed: boolean
           next_leg_for_me: string
           participant_id: string
           participant_name: string
@@ -24929,6 +24930,7 @@ export type Database = {
           _fee_tier?: string
           _gross?: number
           _note?: string
+          _seen_item?: string
         }
         Returns: Json
       }

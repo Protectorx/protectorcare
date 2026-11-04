@@ -24,6 +24,20 @@ export function billingWeekEnd(weekStart: string): string {
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** 2026-10-16 → 16 Oct 2026 (any other text is returned as it is). */
+export function visitDateText(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  const month = m ? Number(m[2]) : 0;
+  return m && month >= 1 && month <= 12 ? `${Number(m[3])} ${MONTHS[month - 1]} ${m[1]}` : iso;
+}
+
+/** "Sam on 16 Oct 2026": a visit named by its participant and date. */
+export function visitLabel(participant: string | null | undefined, date: string | null | undefined): string {
+  const who = participant?.trim() || "Participant";
+  return date?.trim() ? `${who} on ${visitDateText(date)}` : who;
+}
+
 /** "15–21 Sep" or "29 Sep – 5 Oct". */
 export function billingWeekLabel(weekStart: string): string {
   const end = billingWeekEnd(weekStart);
@@ -143,7 +157,29 @@ export type BillResult = {
   blocker?: string;
   /** The care plan the blocker is about (open it to fix the blocker). */
   care_plan_id?: string;
+  /** Set with reason billing_failed: the database error that stopped this visit's billing. */
+  error?: string | null;
 };
+
+/**
+ * bill_selected_shifts' reason for a visit whose billing raised an error: only that visit's billing was rolled back
+ * (nothing was charged for it), a billing_failed shift alert was raised, and the other selected visits still billed.
+ */
+export const BILLING_FAILED = "billing_failed";
+
+export function isBillingFailure(r: Pick<BillResult, "reason">): boolean {
+  return r.reason === BILLING_FAILED;
+}
+
+/** A visit that was really billed: billed true, and not a billing failure (whatever else the body says). */
+function isBilled(r: Pick<BillResult, "billed" | "reason">): boolean {
+  return r.billed === true && !isBillingFailure(r);
+}
+
+/** What a billing failure says for one visit ("Sam on 16 Oct 2026"). */
+export function billingFailedText(label: string): string {
+  return `Couldn't invoice ${label} — billing failed; nothing was charged for this visit. The team has been alerted.`;
+}
 
 /** Short wording for a refusal reason when the server sent no blocker sentence. */
 export const BILL_REFUSAL_REASONS: Record<string, string> = {
@@ -157,6 +193,10 @@ export const BILL_REFUSAL_REASONS: Record<string, string> = {
   no_classification: "the care plan has no billing classification",
   classification_pending: "the care plan's NDIS plan management type isn't set",
   classification_superseded: "the plan classification for that date was replaced",
+  awaiting_claim_review: "its subcontractor claim still needs both sign-offs (Subcontractor claims)",
+  claim_not_submitted: "the subcontractor hasn't submitted this visit on an invoice yet",
+  claim_rejected: "its subcontractor claim was rejected",
+  billed_through_prtcas_claim: "it is billed through its subcontractor claim (Subcontractor claims)",
   classification_not_claimable: "the care plan's classification isn't claimable",
   config_missing: "the plan's billing route is not configured",
   no_engagement_for_service_date: "no care plan covers the shift date",
@@ -177,16 +217,29 @@ export type RefusalGroup = {
   blocker: boolean;
   shifts: Array<{ shift_id: string; label: string }>;
   care_plan_id?: string;
+  /** true for a billing failure (one visit per group): its billing raised an error and was rolled back. */
+  failed?: boolean;
+  /** A billing failure's database error, as the alert records it. */
+  detail?: string;
 };
 
 /**
  * Refused shifts grouped by what blocks them. A blocker sentence already names the participant and the
- * plan, so shifts sharing one are listed once with their dates; a bare reason is listed per shift.
+ * plan, so shifts sharing one are listed once with their dates; a bare reason is listed per shift, and so is
+ * a billing failure (in its own words). `labelOf` names a visit: "Sam on 16 Oct 2026".
  */
 export function groupRefusals(refused: BillResult[], labelOf: (shiftId: string) => string): RefusalGroup[] {
   const groups = new Map<string, RefusalGroup>();
   for (const r of refused) {
     const label = labelOf(r.shift_id);
+    if (isBillingFailure(r)) {
+      const detail = r.error?.trim();
+      groups.set(`f:${r.shift_id}`, {
+        text: billingFailedText(label), blocker: false, failed: true, shifts: [{ shift_id: r.shift_id, label }],
+        ...(detail ? { detail } : {}),
+      });
+      continue;
+    }
     const blocker = r.blocker?.trim();
     const key = blocker ? `b:${blocker}` : `s:${r.shift_id}`;
     const text = blocker ? blocker : `${label}: ${refusalText(r)}`;
@@ -224,20 +277,43 @@ export function issueReasonText(reason: string | undefined, error?: string | nul
   return ISSUE_REASONS[reason ?? ""] ?? (reason ? reason.replace(/_/g, " ") : "refused");
 }
 
-/** Group bill results by the weekly invoice they landed on (one entry per invoice). */
+/**
+ * Group bill results by the weekly invoice they landed on (one entry per invoice). Only a visit that was really
+ * billed counts as added; a billing failure is refused (and also listed in `failed`), never added.
+ */
 export function summariseBillResults(results: BillResult[]) {
   const byInvoice = new Map<string, { invoiceId: string; weekStart: string | null; weekClosed: boolean; shifts: number; isNew: boolean }>();
   for (const r of results) {
-    if (!r.billed || r.existing || !r.invoice_id) continue;
+    if (!isBilled(r) || r.existing || !r.invoice_id) continue;
     const cur = byInvoice.get(r.invoice_id) ?? { invoiceId: r.invoice_id, weekStart: r.week_start ?? null, weekClosed: !!r.week_closed, shifts: 0, isNew: false };
     cur.shifts += 1;
     cur.isNew = cur.isNew || !!r.new_invoice;
     byInvoice.set(r.invoice_id, cur);
   }
   return {
-    added: results.filter((r) => r.billed && !r.existing),
-    already: results.filter((r) => r.billed && r.existing),
-    refused: results.filter((r) => !r.billed),
+    added: results.filter((r) => isBilled(r) && !r.existing),
+    already: results.filter((r) => isBilled(r) && !!r.existing),
+    refused: results.filter((r) => !isBilled(r)),
+    failed: results.filter(isBillingFailure),
     invoices: [...byInvoice.values()],
   };
+}
+
+const BILL_BATCH_ERRORS: Record<string, string> = {
+  unauthenticated: "Your session has ended — sign in again. Nothing was invoiced.",
+  "Only managers and admins can invoice shifts": "Only managers and admins can invoice shifts. Nothing was invoiced.",
+  "Select at least one shift": "Select at least one shift.",
+  "Some selected shifts were not found in your organisation":
+    "Some selected shifts no longer exist in your organisation, so nothing was invoiced. Reload the list and try again.",
+};
+
+/** bill_selected_shifts' batch-level refusals (the whole batch, nothing invoiced) in plain words; anything else as sent. */
+export function billBatchErrorText(msg: string | null | undefined): string {
+  const m = (msg ?? "").trim();
+  const unpriced = /^UNPRICED_SHIFTS:\s*(.+)$/s.exec(m);
+  if (unpriced) {
+    const t = unpriced[1].trim();
+    return `${t.charAt(0).toUpperCase()}${t.slice(1)}${/[.!?]$/.test(t) ? "" : "."} Set the support item / price on each shift, then invoice again.`;
+  }
+  return BILL_BATCH_ERRORS[m] ?? (m || "Invoicing failed.");
 }

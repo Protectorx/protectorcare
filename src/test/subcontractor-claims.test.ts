@@ -8,9 +8,9 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   amountChangeWarning, amountClearsOtherSignOff, asAmount, billingReasonText, claimAction, claimAmount, claimItem,
-  engagementProblemText, feePreview, initialGross, isDraftInvoiceNumber, legChips, modelOf, parseGross, reviewArgs,
-  reviewErrorText, reviewMode, reviewToast, round2, shiftAuthToast, signingLeg, signOffsCleared, visitDateText,
-  type ReviewClaim, type ReviewResult,
+  engagementProblemText, feePreview, initialGross, isDraftInvoiceNumber, itemChanged, itemChangeNotice, legChips, modelOf,
+  parseGross, reviewArgs, reviewErrorText, reviewMode, reviewToast, round2, seenItem, shiftAuthToast, signingLeg,
+  signOffsCleared, visitDateText, type ReviewClaim, type ReviewResult,
 } from "@/lib/subcontractor-claims";
 import { rpcMessage } from "@/lib/admin-design";
 
@@ -77,16 +77,39 @@ const NOT_CLAIMABLE = "The participant's engagement is not claimable on 2026-10-
 const NO_ROUTE = "The participant's engagement has no claim route on 2026-10-16: the claim can't be billed.";
 const NDIA_NO_ITEM = "An NDIA-managed claim needs an NDIS support item on the visit: the claim can't be billed.";
 // mc10: the coordinator signed at $200 on item A, then the subcontractor changed its visit to item B. The list row
-// (identical before and after the reset call), and the review's answer to the next sign-off.
+// after a review call answered item_changed (the server cleared the sign-off; item_changed is false again), and
+// the review's answer to that call.
 const LIST_AFTER_ITEM_CHANGE: Partial<ReviewClaim> = {
   delivery_model: "mirror", est_amount: 200.0, shift_amount: null, approved_gross: 200.0, approved_item: ITEM_B,
   coordinator_done: false, prtcas_done: false, signed_by_me: null, next_leg_for_me: "prtcas", blocked_reason: null,
+  item_changed: false,
 };
 const ITEM_CHANGED: ReviewResult = {
   leg: null, model: "mirror", status: "item_changed", billing: null, invoice_id: null, item_reset: true, prtcas_done: false,
   amount_reset: false, approved_item: ITEM_B, invoice_number: null, remittance_id: null, approved_gross: 200.0,
   billing_reason: null, coordinator_done: false,
 };
+
+// Round 3 (FIXES3 D4), copied from the real server: rolled-back probe on the local DB with migration 20261029120000
+// as re-applied by the DB fixer (scratchpad rsc/fix3-ui/probe/d4_probe.out; ids and times dropped).
+// A2: the list row for adm (a PRTCAS operator) after the item moved A → B — before any review call.
+const LIST_ITEM_CHANGED: Partial<ReviewClaim> = {
+  delivery_model: "mirror", est_amount: 200.0, shift_amount: null, approved_gross: 200.0, approved_item: ITEM_B,
+  coordinator_done: false, prtcas_done: false, signed_by_me: null, next_leg_for_me: "prtcas", blocked_reason: null,
+  item_changed: true, status: "pending_review",
+};
+// A3: adm sends _seen_item = ITEM_B and $220: the earlier sign-off is cleared and adm's leg is recorded on item B.
+const ONE_CALL: ReviewResult = {
+  leg: "prtcas", model: "mirror", status: "leg_recorded", billing: null, invoice_id: null, item_reset: true,
+  prtcas_done: true, amount_reset: false, approved_item: ITEM_B, remittance_id: null, approved_gross: 220.0,
+  billing_reason: null, invoice_number: null, coordinator_done: false,
+};
+// N1 / N2: the visit's item was removed after the coordinator's sign-off; the UI sends '' (no item).
+const LIST_ITEM_REMOVED: Partial<ReviewClaim> = { ...LIST_ITEM_CHANGED, approved_item: null };
+const ONE_CALL_NO_ITEM: ReviewResult = { ...ONE_CALL, approved_item: null, approved_gross: 200.0 };
+// S3: the item moved again (B → C) between the list and the click: nothing recorded.
+const ITEM_C = "01_012_0107_1_1";
+const MOVED_AGAIN: ReviewResult = { ...ITEM_CHANGED, approved_item: ITEM_C };
 
 describe("amount shown per model", () => {
   it("space: the shift's price, read-only", () => {
@@ -213,6 +236,63 @@ describe("support item (mirror)", () => {
     // space: the item is the shift's own; nothing extra to show
     expect(claimItem(claim({ delivery_model: "space", approved_item: ITEM }))).toBeNull();
   });
+  it("says the item changed before the click, and names the new item (D4)", () => {
+    expect(claimItem(claim(LIST_ITEM_CHANGED))).toBe(`Item changed — now ${ITEM_B}`);
+    expect(claimItem(claim(LIST_ITEM_REMOVED))).toBe("Item changed — now no NDIS support item");
+    expect(claimItem(claim({ ...LIST_ITEM_CHANGED, approved_item: " " }))).toBe("Item changed — now no NDIS support item");
+    // after the reset call (item_changed false again) it is an ordinary first sign-off on the item shown
+    expect(claimItem(claim(LIST_AFTER_ITEM_CHANGE))).toBe(`Item ${ITEM_B}`);
+  });
+  it("item_changed counts only on a mirror claim, and only when the server says true", () => {
+    expect(itemChanged(claim(LIST_ITEM_CHANGED))).toBe(true);
+    expect(itemChanged(claim({ ...LIST_ITEM_CHANGED, item_changed: false }))).toBe(false);
+    expect(itemChanged(claim({ ...LIST_ITEM_CHANGED, item_changed: null }))).toBe(false);
+    expect(itemChanged(claim({ ...LIST_ITEM_CHANGED, item_changed: undefined }))).toBe(false);
+    expect(itemChanged(claim({ ...LIST_ITEM_CHANGED, delivery_model: "space" }))).toBe(false);
+    expect(itemChanged(claim({ ...LIST_ITEM_CHANGED, delivery_model: null }))).toBe(false);
+  });
+  it("the item the row displayed is what is sent back as _seen_item, '' for none", () => {
+    expect(seenItem(claim(LIST_ITEM_CHANGED))).toBe(ITEM_B);
+    expect(seenItem(claim({ approved_item: ` ${ITEM} ` }))).toBe(ITEM);
+    expect(seenItem(claim({ approved_item: null }))).toBe("");
+    expect(seenItem(claim({ approved_item: "  " }))).toBe("");
+  });
+});
+
+describe("item change notice in the dialog (D4)", () => {
+  it("an item_changed row: this sign-off starts over on the new item, at the amount entered", () => {
+    expect(itemChangeNotice(claim(LIST_ITEM_CHANGED), true)).toBe(
+      `The visit's support item changed after the earlier sign-off (it is now ${ITEM_B}). Your sign-off starts over on the new item: the earlier sign-off is cleared, yours is recorded at the amount below, and another person must then sign for item ${ITEM_B}.`);
+    expect(itemChangeNotice(claim(LIST_ITEM_REMOVED), true)).toBe(
+      "The visit's support item changed after the earlier sign-off (it now has no NDIS support item). Your sign-off starts over on the new item: the earlier sign-off is cleared, yours is recorded at the amount below, and another person must then sign it too.");
+  });
+  it("a dialog that can only reject doesn't promise a sign-off", () => {
+    expect(itemChangeNotice(claim(LIST_ITEM_CHANGED), false)).toBe(
+      `The visit's support item changed after the earlier sign-off (it is now ${ITEM_B}), so that sign-off no longer counts.`);
+    expect(itemChangeNotice(claim(LIST_ITEM_REMOVED), false)).toBe(
+      "The visit's support item changed after the earlier sign-off (it now has no NDIS support item), so that sign-off no longer counts.");
+  });
+  it("after the reset call it says two people must sign again; an ordinary claim has no notice", () => {
+    const cleared = `The visit's support item changed after the earlier sign-off, so it no longer counts. Two people must sign again for item ${ITEM_B}.`;
+    expect(itemChangeNotice(claim(LIST_AFTER_ITEM_CHANGE), true)).toBe(cleared);
+    expect(itemChangeNotice(claim(LIST_AFTER_ITEM_CHANGE), false)).toBe(cleared);
+    expect(itemChangeNotice(claim({ ...LIST_AFTER_ITEM_CHANGE, approved_item: null }), true))
+      .toBe("The visit's support item changed after the earlier sign-off, so it no longer counts. Two people must sign again.");
+    expect(itemChangeNotice(claim(), true)).toBeNull();
+    expect(itemChangeNotice(claim({ approved_gross: 200, coordinator_done: true, approved_item: ITEM }), true)).toBeNull();
+    expect(itemChangeNotice(claim({ delivery_model: "space", item_changed: true, approved_gross: 200 }), true)).toBeNull();
+  });
+  it("an item_changed row is a first sign-off: the amount box is required and prefilled with the earlier amount", () => {
+    const c = claim(LIST_ITEM_CHANGED);
+    expect(reviewMode(c)).toEqual({ kind: "mirror_first", earlier: 200 });
+    expect(initialGross(c)).toBe("200.00");
+    expect(amountClearsOtherSignOff(c, "250")).toBe(false);
+    expect(claimAction(c)).toEqual({ kind: "sign", leg: "prtcas", label: "Sign as PRTCAS" });
+    expect(claimAmount(c)).toEqual({ value: 200, note: "Approved before the item changed — sign again" });
+    expect(legChips(c).map((l) => l.label)).toEqual(["Coordinator pending", "PRTCAS pending"]);
+    // no amount: the one-call path can't be taken, so nothing is sent
+    expect(() => reviewArgs(c, "authorize", { gross: null, feePct: 18, feeTier: "direct", note: "" })).toThrow(/above \$0\.00/);
+  });
 });
 
 describe("review dialog", () => {
@@ -295,13 +375,21 @@ describe("review_subcontractor_claim arguments", () => {
   const o = { gross: 300, feePct: 18, feeTier: "direct", note: "  ok  " };
   it("space never sends an amount — it comes from the shift's price", () => {
     expect(reviewArgs(claim({ delivery_model: "space" }), "authorize", o))
-      .toEqual({ _claim_id: "c1", _decision: "authorize", _note: "ok", _gross: null, _fee_pct: null, _fee_tier: null });
+      .toEqual({ _claim_id: "c1", _decision: "authorize", _note: "ok", _gross: null, _fee_pct: null, _fee_tier: null, _seen_item: "" });
   });
   it("mirror sends the rounded amount and the fee; rejecting sends none", () => {
     expect(reviewArgs(claim(), "authorize", { ...o, gross: 300.004 }))
-      .toEqual({ _claim_id: "c1", _decision: "authorize", _note: "ok", _gross: 300, _fee_pct: 18, _fee_tier: "direct" });
+      .toEqual({ _claim_id: "c1", _decision: "authorize", _note: "ok", _gross: 300, _fee_pct: 18, _fee_tier: "direct", _seen_item: "" });
     expect(reviewArgs(claim(), "reject", { ...o, note: "" }))
-      .toEqual({ _claim_id: "c1", _decision: "reject", _note: null, _gross: null, _fee_pct: null, _fee_tier: null });
+      .toEqual({ _claim_id: "c1", _decision: "reject", _note: null, _gross: null, _fee_pct: null, _fee_tier: null, _seen_item: "" });
+  });
+  it("always sends the support item the row displayed as _seen_item ('' for none) — D4", () => {
+    expect(reviewArgs(claim(LIST_ITEM_CHANGED), "authorize", { ...o, gross: 220 }))
+      .toEqual({ _claim_id: "c1", _decision: "authorize", _note: "ok", _gross: 220, _fee_pct: 18, _fee_tier: "direct", _seen_item: ITEM_B });
+    expect(reviewArgs(claim(LIST_ITEM_REMOVED), "authorize", { ...o, gross: 200 })._seen_item).toBe("");
+    expect(reviewArgs(claim({ approved_item: ITEM, coordinator_done: true, approved_gross: 200 }), "authorize", o)._seen_item).toBe(ITEM);
+    expect(reviewArgs(claim(LIST_ITEM_CHANGED), "reject", o)._seen_item).toBe(ITEM_B);
+    expect(reviewArgs(claim({ delivery_model: "space", approved_item: null }), "reject", o)._seen_item).toBe("");
   });
   it("refuses to send a mirror sign-off without an amount", () => {
     expect(() => reviewArgs(claim(), "authorize", { ...o, gross: null })).toThrow(/above \$0\.00/);
@@ -332,11 +420,29 @@ describe("review toasts", () => {
     // never a success, whatever else the body says
     expect(reviewToast({ ...ITEM_CHANGED, coordinator_done: true, leg: "coordinator" }).tone).toBe("warning");
   });
-  it("item_reset rides only on item_changed: a recorded leg is reported as recorded", () => {
-    // The server no longer records a leg when the item changed; amount_reset still does (and stays a warning).
-    expect(reviewToast(result({ item_reset: true, approved_item: ITEM_B }))).toEqual({ tone: "success", message: "Coordinator sign-off recorded — PRTCAS must sign next." });
+  it("one call after an item change (leg_recorded, item_reset): recorded on the new item, the earlier sign-off cleared (D4)", () => {
+    const desc = "The support item had changed, so the earlier sign-off was cleared and the claim started over on the new item.";
+    expect(reviewToast(ONE_CALL)).toEqual({
+      tone: "success", message: `PRTCAS sign-off recorded for item ${ITEM_B} at $220.00 — a coordinator must sign next.`, description: desc,
+    });
+    expect(reviewToast(ONE_CALL_NO_ITEM)).toEqual({
+      tone: "success", message: "PRTCAS sign-off recorded with no NDIS support item at $200.00 — a coordinator must sign next.", description: desc,
+    });
+    expect(reviewToast({ ...ONE_CALL, leg: "coordinator", coordinator_done: true, prtcas_done: false, approved_gross: null }).message)
+      .toBe(`Coordinator sign-off recorded for item ${ITEM_B} — PRTCAS must sign next.`);
+    // without a leg the server's answer isn't a recorded sign-off
+    expect(reviewToast({ ...ONE_CALL, leg: null }).tone).toBe("warning");
+    // amount_reset still names the cleared sign-off (and stays a warning)
     expect(reviewToast(result({ amount_reset: true, approved_gross: 250 })).message)
       .toBe("Coordinator sign-off recorded at $250.00. The amount changed, so the earlier sign-off was cleared — PRTCAS must sign at the new amount.");
+    expect(reviewToast(result({ item_reset: false, approved_item: ITEM_B }))).toEqual({ tone: "success", message: "Coordinator sign-off recorded — PRTCAS must sign next." });
+  });
+  it("the item moved again between the list and the click: the honest warning, nothing recorded", () => {
+    expect(reviewToast(MOVED_AGAIN)).toEqual({
+      tone: "warning",
+      message: `The visit's support item changed after the earlier sign-off (it is now ${ITEM_C}), so the earlier sign-off was cleared. Your sign-off was not recorded.`,
+      description: "Both people must sign again for the new item. Check the item and the amount, then sign.",
+    });
   });
   it("billing retried (both sign-offs were already in) is a warning with the reason, never a success", () => {
     expect(reviewToast(result({ status: "billing_retried", model: "space", leg: null, coordinator_done: true, prtcas_done: true,
@@ -550,7 +656,7 @@ describe("SubcontractorClaims page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Sign as PRTCAS" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(`${ITEM} (agreed at the coordinator sign-off)`)).toBeInTheDocument();
-    expect(within(dialog).getByText("If the visit's support item changes before you sign, both sign-offs are cleared and nothing is recorded.")).toBeInTheDocument();
+    expect(within(dialog).getByText("If the visit's support item changes before you sign, the earlier sign-off is cleared and yours isn't recorded.")).toBeInTheDocument();
     const listCalls = dbRpcMock.mock.calls.filter(([fn]) => fn === "get_subcontractor_review_claims").length;
     fireEvent.click(within(dialog).getByRole("button", { name: "Sign as PRTCAS" }));
     await waitFor(() => expect(toastMock.warning).toHaveBeenCalledWith(
@@ -586,7 +692,103 @@ describe("SubcontractorClaims page", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Sign as PRTCAS" }));
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("PRTCAS sign-off recorded — a coordinator must sign next.", undefined));
     const call = dbRpcMock.mock.calls.find(([fn]) => fn === "review_subcontractor_claim")!;
-    expect(call[1]).toMatchObject({ _decision: "authorize", _gross: 250, _fee_pct: 18 });
+    expect(call[1]).toMatchObject({ _decision: "authorize", _gross: 250, _fee_pct: 18, _seen_item: ITEM_B });
+  });
+
+  it("an item_changed row says so before the click; one sign-off on the new item records it in one call (D4)", async () => {
+    operator = true;
+    rpc.get_subcontractor_review_claims = { data: [claim({ participant_name: "Mo", ...LIST_ITEM_CHANGED })], error: null };
+    rpc.review_subcontractor_claim = { data: ONE_CALL, error: null };
+    renderPage();
+    const row = (await screen.findByText(/Mo ·/)).closest("tr")!;
+    expect(within(row).getByText(`Item changed — now ${ITEM_B}`)).toBeInTheDocument();
+    expect(within(row).getByText("Approved before the item changed — sign again")).toBeInTheDocument();
+    expect(within(row).getByText("Coordinator pending")).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button", { name: "Sign as PRTCAS" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(`${ITEM_B} (changed since the earlier sign-off)`)).toBeInTheDocument();
+    expect(within(dialog).getByText(`The visit's support item changed after the earlier sign-off (it is now ${ITEM_B}). Your sign-off starts over on the new item: the earlier sign-off is cleared, yours is recorded at the amount below, and another person must then sign for item ${ITEM_B}.`)).toBeInTheDocument();
+    // not the round-2 "two people must sign again" wording for a claim already reset
+    expect(within(dialog).queryByText(/Two people must sign again/)).not.toBeInTheDocument();
+    expect(within(dialog).getByText(/Approved at the earlier sign-off, before the item changed: \$200\.00\./)).toBeInTheDocument();
+    // the amount box is required: empty, the sign button is off
+    const input = within(dialog).getByLabelText(/NDIS claimable amount/) as HTMLInputElement;
+    expect(input.value).toBe("200.00");
+    const sign = within(dialog).getByRole("button", { name: "Sign as PRTCAS" });
+    fireEvent.change(input, { target: { value: "" } });
+    expect(sign).toBeDisabled();
+    fireEvent.change(input, { target: { value: "220" } });
+    expect(sign).toBeEnabled();
+    expect(within(dialog).queryByText(/Changing the amount clears the other sign-off/)).not.toBeInTheDocument();
+    const listCalls = dbRpcMock.mock.calls.filter(([fn]) => fn === "get_subcontractor_review_claims").length;
+    fireEvent.click(sign);
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith(
+      `PRTCAS sign-off recorded for item ${ITEM_B} at $220.00 — a coordinator must sign next.`,
+      { description: "The support item had changed, so the earlier sign-off was cleared and the claim started over on the new item." }));
+    const calls = dbRpcMock.mock.calls.filter(([fn]) => fn === "review_subcontractor_claim");
+    expect(calls).toHaveLength(1);
+    expect(calls[0][1]).toEqual({ _claim_id: "c1", _decision: "authorize", _gross: 220, _fee_pct: 18, _fee_tier: "direct", _note: null, _seen_item: ITEM_B });
+    expect(toastMock.warning).not.toHaveBeenCalled();
+    await waitFor(() => expect(dbRpcMock.mock.calls.filter(([fn]) => fn === "get_subcontractor_review_claims").length).toBeGreaterThan(listCalls));
+  });
+
+  it("the item moved again between the list and the click: a warning that nothing was recorded, then the list is re-read", async () => {
+    operator = true;
+    rpc.get_subcontractor_review_claims = { data: [claim({ participant_name: "Mo", ...LIST_ITEM_CHANGED })], error: null };
+    rpc.review_subcontractor_claim = { data: MOVED_AGAIN, error: null };
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Sign as PRTCAS" }));
+    const dialog = await screen.findByRole("dialog");
+    const listCalls = dbRpcMock.mock.calls.filter(([fn]) => fn === "get_subcontractor_review_claims").length;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Sign as PRTCAS" }));
+    await waitFor(() => expect(toastMock.warning).toHaveBeenCalledWith(
+      `The visit's support item changed after the earlier sign-off (it is now ${ITEM_C}), so the earlier sign-off was cleared. Your sign-off was not recorded.`,
+      { description: "Both people must sign again for the new item. Check the item and the amount, then sign." }));
+    expect(toastMock.success).not.toHaveBeenCalled();
+    expect(dbRpcMock.mock.calls.find(([fn]) => fn === "review_subcontractor_claim")![1]).toMatchObject({ _seen_item: ITEM_B, _gross: 200 });
+    await waitFor(() => expect(dbRpcMock.mock.calls.filter(([fn]) => fn === "get_subcontractor_review_claims").length).toBeGreaterThan(listCalls));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("a visit whose item was removed after a sign-off: the row says so and the sign-off sends '' as the item shown", async () => {
+    rpc.get_subcontractor_review_claims = { data: [claim({ participant_name: "Mo", ...LIST_ITEM_REMOVED, next_leg_for_me: "coordinator" })], error: null };
+    rpc.review_subcontractor_claim = { data: { ...ONE_CALL_NO_ITEM, leg: "coordinator", coordinator_done: true, prtcas_done: false }, error: null };
+    renderPage();
+    const row = (await screen.findByText(/Mo ·/)).closest("tr")!;
+    expect(within(row).getByText("Item changed — now no NDIS support item")).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button", { name: "Sign as coordinator" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("None (changed since the earlier sign-off)")).toBeInTheDocument();
+    expect(within(dialog).getByText(/it now has no NDIS support item\)\. Your sign-off starts over on the new item/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Sign as coordinator" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith(
+      "Coordinator sign-off recorded with no NDIS support item at $200.00 — PRTCAS must sign next.",
+      { description: "The support item had changed, so the earlier sign-off was cleared and the claim started over on the new item." }));
+    expect(dbRpcMock.mock.calls.find(([fn]) => fn === "review_subcontractor_claim")![1]).toMatchObject({ _seen_item: "", _gross: 200 });
+  });
+
+  it("an item_changed claim the caller can only reject doesn't promise a sign-off", async () => {
+    rpc.get_subcontractor_review_claims = { data: [claim({ participant_name: "Mo", ...LIST_ITEM_REMOVED, next_leg_for_me: null, blocked_reason: NDIA_NO_ITEM })], error: null };
+    renderPage();
+    const row = (await screen.findByText(/Mo ·/)).closest("tr")!;
+    expect(within(row).queryByRole("button", { name: /Sign as/ })).not.toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button", { name: "Reject…" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("The visit's support item changed after the earlier sign-off (it now has no NDIS support item), so that sign-off no longer counts.")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Your sign-off starts over/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(/NDIS claimable amount/)).not.toBeInTheDocument();
+  });
+
+  it("every sign-off sends the item the row displayed (an ordinary first and second sign-off)", async () => {
+    rpc.get_subcontractor_review_claims = { data: [
+      claim({ id: "a", participant_name: "Ana", approved_item: ITEM, next_leg_for_me: "coordinator" }),
+    ], error: null };
+    rpc.review_subcontractor_claim = { data: result({ approved_item: ITEM }), error: null };
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Sign as coordinator" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Sign as coordinator" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalled());
+    expect(dbRpcMock.mock.calls.find(([fn]) => fn === "review_subcontractor_claim")![1]).toMatchObject({ _claim_id: "a", _seen_item: ITEM });
   });
 
   it("an engagement-blocked mirror claim says why in plain words, offers no sign-off, and can be rejected", async () => {

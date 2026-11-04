@@ -21,8 +21,9 @@ vi.mock("@/integrations/supabase/db", () => {
 });
 
 import {
-  billingWeekEnd, billingWeekLabel, billingWeekStart, fetchShiftInvoiceMap, invoiceDisplayNumber, isOpenWeeklyDraft,
-  groupRefusals, issueReasonText, payerLabel, refusalText, summariseBillResults,
+  billBatchErrorText, billingFailedText, billingWeekEnd, billingWeekLabel, billingWeekStart, fetchShiftInvoiceMap,
+  invoiceDisplayNumber, isBillingFailure, isOpenWeeklyDraft, groupRefusals, issueReasonText, payerLabel, refusalText,
+  summariseBillResults, visitDateText, visitLabel, type BillResult,
 } from "@/lib/billing-week";
 
 describe("billing week (Monday–Sunday)", () => {
@@ -143,5 +144,114 @@ describe("refused shifts", () => {
     expect(g[0]).toMatchObject({ text: "Fix Sam's plan.", blocker: true, care_plan_id: "p1" });
     expect(g[0].shifts.map((s) => s.label)).toEqual(["Sam 2026-10-01", "Sam 2026-10-02"]);
     expect(g[1]).toMatchObject({ text: "Pat 2026-10-03: no hours", blocker: false });
+  });
+});
+
+// FIXES3 D3/D6: bill_selected_shifts bills each visit on its own. A visit whose billing raised comes back as
+// {shift_id, billed:false, reason:'billing_failed', error}: rolled back alone, alerted, the others still billed.
+// B1 is the real body from the rolled-back probe on the local DB (scratchpad rsc/fix3-ui/probe/d6_probe.out):
+// an in-house visit (billed), a staged visit whose remittance insert failed, and a staged visit awaiting sign-offs.
+const B1_RESULTS = [
+  { unit: "H", hours: 2.00, total: 200.00, billed: true, fee_pct: null, quantity: 2.00, shift_id: "05d11200-907c-4cca-a9f7-3547d03d89c9",
+    config_key: "ndis.ndia_managed", invoice_id: "9d895358-b381-4f7d-a8b2-0547b8b73d55", week_start: "2026-10-19", claim_route: "ndia_proda",
+    new_invoice: true, week_closed: true, line_item_id: "aa5fe98c-38f8-4985-905f-0e2a4eafdfe2", budget_debited: true, claim_on_issue: true,
+    invoice_number: "DRAFT-9d895358-b381-4f7d-a8b2-0547b8b73d55", invoice_status: "draft", ndis_claim_created: false,
+    remittance_created: false, classification_version: "1" },
+  { error: "The subcontractor's remittance could not be recorded, so the visit was not billed: injected remittance fault",
+    billed: false, reason: "billing_failed", shift_id: "a9a94656-0e1f-4bed-afdb-c0a597ce7171" },
+  { billed: false, reason: "awaiting_claim_review", shift_id: "f7478bb6-4c54-475f-8107-b223cd9dcbf4" },
+] as unknown as BillResult[];
+const LABELS: Record<string, string> = {
+  "05d11200-907c-4cca-a9f7-3547d03d89c9": visitLabel("RV Alice", "2026-10-20"),
+  "a9a94656-0e1f-4bed-afdb-c0a597ce7171": visitLabel("RV Alice", "2026-10-19"),
+  "f7478bb6-4c54-475f-8107-b223cd9dcbf4": visitLabel("RV Alice", "2026-10-22"),
+};
+const FAILED_TEXT = "Couldn't invoice RV Alice on 19 Oct 2026 — billing failed; nothing was charged for this visit. The team has been alerted.";
+
+describe("a visit whose billing failed (D6)", () => {
+  it("names a visit by its participant and date", () => {
+    expect(visitLabel("RV Alice", "2026-10-19")).toBe("RV Alice on 19 Oct 2026");
+    expect(visitLabel("  ", "2026-10-19")).toBe("Participant on 19 Oct 2026");
+    expect(visitLabel(null, null)).toBe("Participant");
+    expect(visitDateText("2026-01-05")).toBe("5 Jan 2026");
+    expect(visitDateText("2026-13-05")).toBe("2026-13-05");
+    expect(visitDateText("not a date")).toBe("not a date");
+  });
+
+  it("says, in plain words, that nothing was charged and the team was alerted", () => {
+    expect(billingFailedText("RV Alice on 19 Oct 2026")).toBe(FAILED_TEXT);
+    expect(isBillingFailure({ reason: "billing_failed" })).toBe(true);
+    expect(isBillingFailure({ reason: "awaiting_claim_review" })).toBe(false);
+    expect(isBillingFailure({})).toBe(false);
+  });
+
+  it("the real batch body: the failed visit is not invoiced and never counted as added", () => {
+    const s = summariseBillResults(B1_RESULTS);
+    expect(s.added.map((r) => r.shift_id)).toEqual(["05d11200-907c-4cca-a9f7-3547d03d89c9"]);
+    expect(s.already).toEqual([]);
+    expect(s.refused.map((r) => r.reason)).toEqual(["billing_failed", "awaiting_claim_review"]);
+    expect(s.failed.map((r) => r.shift_id)).toEqual(["a9a94656-0e1f-4bed-afdb-c0a597ce7171"]);
+    expect(s.invoices).toEqual([{ invoiceId: "9d895358-b381-4f7d-a8b2-0547b8b73d55", weekStart: "2026-10-19", weekClosed: true, shifts: 1, isNew: true }]);
+  });
+
+  it("a body that says billed but billing_failed is still a failure, never added or put on an invoice", () => {
+    const odd = [{ shift_id: "x", billed: true, reason: "billing_failed", invoice_id: "i9", error: "boom" },
+                 { shift_id: "y", billed: true, existing: true, reason: "billing_failed", invoice_id: "i9" }] as BillResult[];
+    const s = summariseBillResults(odd);
+    expect(s.added).toEqual([]);
+    expect(s.already).toEqual([]);
+    expect(s.refused.map((r) => r.shift_id)).toEqual(["x", "y"]);
+    expect(s.failed.map((r) => r.shift_id)).toEqual(["x", "y"]);
+    expect(s.invoices).toEqual([]);
+    // and anything short of billed: true is not billed
+    expect(summariseBillResults([{ shift_id: "z", billed: "true" as unknown as boolean, invoice_id: "i1" }]).added).toEqual([]);
+  });
+
+  it("each failure is listed on its own with its own words and the error, next to the other refusals", () => {
+    const g = groupRefusals(summariseBillResults(B1_RESULTS).refused, (id) => LABELS[id]);
+    expect(g).toEqual([
+      { text: FAILED_TEXT, blocker: false, failed: true,
+        shifts: [{ shift_id: "a9a94656-0e1f-4bed-afdb-c0a597ce7171", label: "RV Alice on 19 Oct 2026" }],
+        detail: "The subcontractor's remittance could not be recorded, so the visit was not billed: injected remittance fault" },
+      { text: "RV Alice on 22 Oct 2026: its subcontractor claim still needs both sign-offs (Subcontractor claims)", blocker: false,
+        shifts: [{ shift_id: "f7478bb6-4c54-475f-8107-b223cd9dcbf4", label: "RV Alice on 22 Oct 2026" }], care_plan_id: undefined },
+    ]);
+    // two failures are two lines, even for the same participant and day; a missing error adds no detail
+    const two = groupRefusals([
+      { shift_id: "a", billed: false, reason: "billing_failed", error: "  " },
+      { shift_id: "b", billed: false, reason: "billing_failed" },
+    ], () => "Sam on 1 Oct 2026");
+    expect(two).toHaveLength(2);
+    expect(two.map((x) => x.shifts[0].shift_id)).toEqual(["a", "b"]);
+    expect(two.every((x) => x.failed && x.detail === undefined && !("detail" in x))).toBe(true);
+    // a failure never borrows a blocker sentence
+    expect(groupRefusals([{ shift_id: "c", billed: false, reason: "billing_failed", blocker: "Fix Sam's plan." }], () => "Sam on 1 Oct 2026")[0])
+      .toMatchObject({ text: billingFailedText("Sam on 1 Oct 2026"), blocker: false, failed: true });
+  });
+
+  it("names the subcontractor-claim refusals in plain words", () => {
+    expect(refusalText({ reason: "awaiting_claim_review" })).toBe("its subcontractor claim still needs both sign-offs (Subcontractor claims)");
+    expect(refusalText({ reason: "claim_not_submitted" })).toBe("the subcontractor hasn't submitted this visit on an invoice yet");
+    expect(refusalText({ reason: "claim_rejected" })).toBe("its subcontractor claim was rejected");
+    expect(refusalText({ reason: "billed_through_prtcas_claim" })).toBe("it is billed through its subcontractor claim (Subcontractor claims)");
+  });
+});
+
+// The batch-level refusals stay batch-level (nothing invoiced). Texts from the same probe (B3, B3b, B3c).
+describe("bill_selected_shifts batch refusals", () => {
+  it("are put into plain words", () => {
+    expect(billBatchErrorText("UNPRICED_SHIFTS: these shifts have no price set, so nothing was invoiced: RV Alice on 2026-10-21"))
+      .toBe("These shifts have no price set, so nothing was invoiced: RV Alice on 2026-10-21. Set the support item / price on each shift, then invoice again.");
+    expect(billBatchErrorText("Some selected shifts were not found in your organisation"))
+      .toBe("Some selected shifts no longer exist in your organisation, so nothing was invoiced. Reload the list and try again.");
+    expect(billBatchErrorText("Select at least one shift")).toBe("Select at least one shift.");
+    expect(billBatchErrorText("unauthenticated")).toBe("Your session has ended — sign in again. Nothing was invoiced.");
+    expect(billBatchErrorText("Only managers and admins can invoice shifts")).toBe("Only managers and admins can invoice shifts. Nothing was invoiced.");
+  });
+  it("pass anything else through, and never return an empty message", () => {
+    expect(billBatchErrorText("Failed to fetch")).toBe("Failed to fetch");
+    expect(billBatchErrorText("")).toBe("Invoicing failed.");
+    expect(billBatchErrorText(null)).toBe("Invoicing failed.");
+    expect(billBatchErrorText("UNPRICED_SHIFTS: done.")).toBe("Done. Set the support item / price on each shift, then invoice again.");
   });
 });
