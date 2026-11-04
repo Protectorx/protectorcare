@@ -117,23 +117,24 @@ owner chose "Any PRTCAS operator" (before this, platform_admin only).
   the amount, starts over on it in the same step. A claim whose engagement can't be billed (no or two active plans
   covering the date, unconfirmed classification, no claim route, no item on the NDIA route) can't be signed at all.
 - **A sign-off covers the amount it was given for, never more (2026-10-29, review round 3; no check-out allowance,
-  2026-11-04, round 4).** When a leg is given, the amount the shift would bill then (and its unit) is recorded with
-  it; once both people have signed, that is the amount the second one was shown. On any shift that holds a leg and is
-  not on an invoice - a staged space visit, a space visit signed on its shift card before delivery (before its claim
-  exists), a subcontractor's shift with no claim, an in-house shift - **any** change that would make it bill **more**
-  than that, or by another unit, clears both sign-offs, whoever makes it (the worker's own check-out included): an
-  attendance row added, raised, closed with more hours, moved onto it or removed (the roster then applies), an overrun
-  approved, or a price-guide unit change of its item. Two fresh sign-offs on the new amount are needed. "On an
-  invoice" means a live invoice line for the visit; a per-shift invoice row naming it does not count, and the app can
-  no longer create one (visits are invoiced weekly).
+  2026-11-04, round 4).** When a leg is given, the amount the shift would bill then (and its unit and support item)
+  is recorded with it; once both people have signed, that is the amount the second one was shown. On any shift that
+  holds a leg and is not on an invoice - a staged space visit, a space visit signed on its shift card before delivery
+  (before its claim exists), a subcontractor's shift with no claim, an in-house shift - **any** change that would make
+  it bill **more** than that, or by another unit or on another support item, clears both sign-offs, whoever makes it
+  (the worker's own check-out included): an attendance row added, raised, closed with more hours, moved onto it or
+  removed (the roster then applies), an overrun approved, or a price-guide unit change of its item. Two fresh
+  sign-offs on the new amount are needed. "On an invoice" means a live invoice line for the visit; a per-shift
+  invoice row naming it does not count, and the app can no longer create one (visits are invoiced weekly).
   - **Billing checks it again, whoever bills (2026-11-04, round 5).** At the money point - the hourly sweeper,
     Invoicing's "bill selected", the worker's clock-out, the second sign-off, the claims list - a shift that holds a
-    sign-off is billed only up to what it covered: one that would bill more, or by another unit, has both sign-offs
-    cleared there and nothing billed (an authorised subcontractor's visit then waits for two fresh sign-offs, as
-    below). A visit on an invoice keeps its sign-offs while it stays there (its money follows the invoice), but when
-    it is taken off (line removed, invoice deleted) the same check runs, for every visit that holds a sign-off, with
-    or without a claim: hours raised, or an overrun approved, while it was invoiced clear them, so it is not billed
-    again on the old sign-offs. A visit that billed at or under what was signed keeps them and bills again.
+    sign-off is billed only up to what it covered: one that would bill more, by another unit or on another support
+    item, has both sign-offs cleared there and nothing billed (an authorised subcontractor's visit then waits for two
+    fresh sign-offs, as below). A visit on an invoice keeps its sign-offs while it stays there (its money follows the
+    invoice), but when it is taken off (line removed, invoice deleted) the same check runs, for every visit that holds
+    a sign-off, with or without a claim: hours raised, an overrun approved, or the support item changed while it was
+    invoiced clear them, so it is not billed again on the old sign-offs. A visit that billed at or under what was
+    signed keeps them and bills again.
   - **What a sign-off survives: only what can't raise the amount.** A check-in (an open row has no hours yet), a
     check-out at or before the rostered end (hours at or under the roster), one the roster guard holds at the roster
     (more than 30 minutes over, until a manager approves the overrun), a shorter visit, an hour taken off, or a change
@@ -171,9 +172,22 @@ owner chose "Any PRTCAS operator" (before this, platform_admin only).
   is recorded (*amount changed*) and the list is read again. So what a sign-off covers is the amount its signer saw.
   Server code (service_role, server jobs) is not asked for it; the claims list's review of a space claim sends the
   amount its row shows (the visit's amount when the review runs).
-- Known limit: on the claims list, a space claim's sign-off is recorded for the amount current when it is given; a
-  change made between opening the list and clicking is not detected before the first sign-off (changes after it
-  clear it). The Shift authorisations list and a mirror claim's support item no longer have this gap.
+  - **The support item too (2026-11-04, round 6).** Each row also shows the NDIS support item the visit bills on (its
+    number, as billing writes it on the invoice line, and its name), and the app sends back the item it showed
+    (`_seen_item`; an empty text for a visit with no item). Without it the sign-off is refused (*item required*); if
+    the visit now bills on another item (compared trimmed) nothing is recorded (*item changed*) and the list is read
+    again, even when the amount is the same. What the sign-off covers is exactly the amount and item its signer sent,
+    and billing on another item later clears the sign-offs wherever the amount is checked (a visit leaving its
+    invoice, the money point), as another unit does.
+  - **No gap between the check and the sign-off.** The visit is locked while a sign-off is checked and recorded, so
+    an attendance change made at that moment waits for it and then clears the sign-off (it bills more than was
+    signed), and one made just before is refused as *amount changed*. A second sign-off on a visit that would now
+    bill more than the first one covered, or by another unit or item, clears the first one (the visit changed
+    without a reset seeing it) and counts as a first sign-off: both people see what is billed.
+- Known limit: on the claims list, a space claim's sign-off is recorded for the amount and item current when it is
+  given (the list shows no item for a space claim); a change made between opening the list and clicking is not
+  detected before the first sign-off (changes after it clear it). The Shift authorisations list (amount and support
+  item) and a mirror claim's support item no longer have this gap.
 - Enforced in `20261029120000_subcontractor_claim_two_legs.sql`; pinned by
   `supabase/tests/subcontractor_claim_two_legs_regression.sql`.
 
