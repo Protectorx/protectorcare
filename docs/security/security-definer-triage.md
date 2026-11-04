@@ -343,3 +343,165 @@ below.
 - **Same-tenant breadth:** the `files` policies do not check roles within a tenant. Partner and auditor logins whose
   profile is in the tenant read the whole `{tenant}/…` namespace, and partners can write it. Not a cross-tenant
   write; noted for a later review.
+
+---
+
+## Round 3 (task #12): external ids, the approval engine, compliance purchases, audit rows
+
+`20261029152000_external_ids_and_audit_ties.sql`, pinned by `supabase/tests/external_ids_audit_ties_regression.sql`
+(registered after `storage_audit_ties_regression.sql`). It closes the round-2 abuse test's F1 and F2, fixer B's ST-1
+and the `audit_logs` item (E5) the two sections above leave open; those "left open" notes are superseded by this
+section. It redefines the reference map and the gate of `20261029150000` (re-apply the three migrations in order).
+
+### External ids are server-only (F1)
+
+`basiq_connections` took any `basiq_user_id` / `connection_id` from a client (its FOR ALL policy tied only
+`tenant_id`), and any login could set its own `profiles.basiq_user_id`. `basiq-sync` then read tenant B's Basiq user's
+transactions with the platform's `SERVER_ACCESS` token into tenant A's bank account, and `basiq-connect` minted a
+consent token for B's Basiq user. The attacker needed B's ids from elsewhere: RLS never showed them.
+
+- **`basiq_connections`:** clients can no longer insert a connection or change its Basiq ids. The only client update
+  left is `disconnectBasiq`'s (`src/lib/basiq-sync.ts`: `status` + `updated_at`, column grant), and a RESTRICTIVE
+  policy (`basiq_connections_client_disconnect_only`) only lets it set `status = 'disconnected'`. No server code creates
+  a connection yet; building that flow is not part of this task (see "Left open").
+- **`profiles`:** the client UPDATE is now a grant of exactly the columns `src/` updates, and nothing else: `full_name`
+  and `updated_at` (`src/pages/Settings.tsx` `handleSaveProfile`) and `avatar_url` (`handleAvatarUpload`). These are the
+  only client writes to `profiles` in `src/`. The generic writers (`DataMigration`, `DataRecycle`, `data-transfer`)
+  have fixed table lists without `profiles`, and every edge writer (`atomic-onboard`, `basiq-connect`,
+  `invite-entity-member`, `create-auditor`, `portal-invite`) uses the service role. The self-insert keeps every column
+  except `basiq_user_id`, so `handle_new_user` (definer) and the orphaned-login recreate still work. `basiq_user_id` is
+  written only by `basiq-connect` (service role). The suite proves each update as each persona: signup, family, client
+  portal, partner, entity owner, worker, manager, company_admin, PRTCAS operator and tenant B's logins each save both;
+  the auditor's write is still refused by its own read-only trigger. Behaviour change: a client can no longer write
+  `profiles.id`, `tenant_id` or `created_at`, even to the same value (the policy already kept them unchanged).
+- **The edge functions:** `basiq-sync` no longer trusts a client-writable column for a Basiq identity. It reads a
+  connection only after checking that the connection's Basiq user is the one the server recorded
+  (`profiles.basiq_user_id`, now server-only) for a login of the connection's tenant, and of no other tenant. That
+  check runs before any Basiq call (`supabase/functions/basiq-sync/identity.ts`), and both ids are URL-encoded into the
+  request. `basiq-connect` refuses to mint a consent token for a Basiq user that is also recorded on a login of another
+  tenant, which would be a value left over from before the column was locked (production holds none).
+- **The sweep:** every column that `supabase/functions` reads and then sends to an external API, or uses to route
+  inbound provider data, is in the reference map. A provider-side id or credential that server code uses with the
+  platform's credentials (or with one only the server holds), or routes inbound data by, has the new kind `external`
+  and must not be client-writable. The gate's rule **G6** fails when anon or authenticated holds INSERT or UPDATE on
+  such a column. The one exception is a column whose map row names a guard trigger that is attached as an enabled
+  BEFORE INSERT AND UPDATE row trigger on every column. Columns the tenant enters by design are `exempt`, with the
+  reason: they are bound to a credential the client can neither read nor write, or they only reach the tenant's own
+  data.
+
+| Provider | Column | Server reader | Client writes before | Round 3 |
+|---|---|---|---|---|
+| Basiq | `basiq_connections.basiq_user_id`, `.connection_id` | basiq-sync (platform `SERVER_ACCESS`) | any tenant member | `external`; insert and id updates revoked; edge check |
+| Basiq | `profiles.basiq_user_id` | basiq-connect (mints `CLIENT_ACCESS`), basiq-sync (identity check) | any login | `external`; column grant |
+| Basiq | `childcare_parent_dd_authorisations.basiq_user_id`, `.basiq_account_id` | none: stored by record-dd-authorisation from the request | childcare managers | `exempt` (stored only; a debit flow must record them server-side first) |
+| Basiq | `bank_transactions.external_id` | basiq-sync dedupe key | staff | `exempt` (own bank account only; `bank_account_id` is tied) |
+| Stripe | `subscriptions.stripe_customer_id`, `.stripe_subscription_id` | billing/portal, billing/invoices, billing/change-plan, billing/resync, billing-seats; payments-webhook routes by it | refused by `subscriptions_guard_billing` (platform admins by design) | `external`, guarded by that trigger (see Deviations) |
+| Stripe | `subscription_plans.stripe_price_monthly_id`, `.stripe_price_annual_id` | stripe-checkout, billing/change-plan | none (no client policy) | `external`; grant revoked |
+| Xero / MYOB / QuickBooks | `accounting_connections.access_token`, `.refresh_token`, `.external_org_id` | accounting/sync, _shared/accounting/* | none (no client policy) | `external`; grant revoked |
+| Xero / MYOB / QuickBooks | `accounting_oauth_states.state`, `.code_verifier` | accounting-callback routes the code by `state` | none (no client policy) | `external`; grant revoked |
+| Xero / MYOB / QuickBooks | `invoices.external_id`, `.external_provider` | accounting/sync pulls statuses with the tenant's own token | staff | `exempt` (the tenant's own books) |
+| PRODA | `proda_token_cache.access_token` | submit-proda-claims | none (no client policy) | `external`; grant revoked |
+| PRODA | `tenant_proda_credentials.org_id`, `.device_name` | proda-activate-device / refresh / submit | company admin (ProdaSetupPanel) | `exempt` (bound to the server-held device key; `private_key_secret_id` is pinned) |
+| CCSS | `tenant_ccss_credentials.client_id`, `.software_id` | ccss-set-key, submit-ccs-claims | staff (ChildcareBilling) | `exempt` (round 2; bound to the server-held key) |
+| SES | `email_send_log.provider_message_id` | ses-sns-events, then `record_email_feedback`, routes bounces to the tenant | none (service-role policy only) | `external`; grant revoked |
+| SES | `tenant_email_domains.domain`, `.mail_from_domain`, `.configuration_set` | tenant-email-domain, process-email-queue (platform AWS account) | none (SELECT only) | `external` |
+| Inbound mail | `pm_intake_mailboxes.local_part`, `platform_inbound_email.domain` | pm-invoice-email-inbound (`pm_email_intake_mailbox`) | none (SELECT only; definer RPCs) | `external` |
+| Twilio | `sms_logs.provider_sid` | twilio-sms-webhook routes delivery receipts | none | `external` |
+| Webhooks | `webhook_endpoints.url` | deliver-webhooks (SSRF-guarded) | company admin | `exempt` (the tenant's own events) |
+
+Not in the map: sender numbers and AWS / Basiq / Stripe / Twilio keys live in the platform environment, not in the
+database; phone numbers and email addresses are data, not identities; `sso_configs` is a UI hint (sign-in goes through
+Supabase Auth); `tenant_ai_connections` and workflow webhook URLs send only the tenant's own data to the tenant's own
+endpoint, and no client policy writes `tenant_ai_connections`.
+
+### start_approval_workflow (F2)
+
+The RLS ties never run inside a SECURITY DEFINER function, because its owner bypasses RLS. `start_approval_workflow`
+wrote any caller-supplied `entity_id` into `approval_instances`. Clients cannot insert there directly, so this function
+is the only way in. It now looks the entity up by the type's parent in the reference map (the `approval_instances`
+rows the tie reads) and raises 42501, writing no instance, when the type is unmapped, the id is NULL or unknown, or the
+entity belongs to another tenant than the caller's. The map gains the types the app really starts: `expense`
+(`Expenses`, `WorkerExpensesTab`), `leave` (`TimeOff`), `restrictive_practice` (`RestrictivePracticeTab`) and
+`service_change_request` (`request_service_change`, which catches the error and keeps the request). `care_plan`,
+`incident` and `invoice` were already mapped. Behaviour change: the builder's `general` type is unmapped, and nothing
+starts it today, so it is refused.
+
+### compliance_doc_purchases (ST-1)
+
+No code writes this table. `src/` has no writer, and paid downloads run on `compliance_doc_entitlements`, which
+payments-webhook writes with the service role after stripe-checkout. The client INSERT policy, its round-2 tie and the
+client INSERT / UPDATE grants are gone. A company admin can no longer record a `completed` purchase for nothing, nor
+download the paid document without one. A purchase the service role records still opens the download for its tenant.
+
+### audit_logs (E5)
+
+Every client writer sets `user_id` to the signed-in user: `logAudit` / `logAuditAction` (which, since round 3's
+frontend fix, always record the session's user), RosteringTab's override row, and the offline replay, which now sends
+only the signed-in user's own queued rows (round 3, G4 part 1). The RESTRICTIVE insert policy
+`audit_logs_client_own_row` requires `user_id = auth.uid()` (a NULL `user_id` is refused). It also refuses every name in
+`public.audit_server_only_actions()`: 238 action names that only SECURITY DEFINER functions and edge functions (service
+role) write. The list was derived from their `INSERT INTO audit_logs` literals, CASE branches and prefixed values (for
+example `'timesheet_' || v_new`), plus task #5's `user_role_granted` / `user_role_revoked`. Every name a client call site
+in `src/` writes was then removed, so `created`, `updated`, `deleted`, `data_import` and `childcare_rostering_override`
+stay client-writable. The gate's new rule **G7** reads the constant: when a client can insert into `audit_logs`, a
+RESTRICTIVE policy must refuse those names in every branch. The suite checks that each literal action a definer
+function inserts in the common shape (`insert into audit_logs (tenant_id, user_id, action, …) values (…, …, '<name>'`,
+119 names today) is in the constant or is a shared name. A new definer writer of that shape with a new name fails CI
+until the name is added; a writer in another shape (a CASE, a prefix, another column order) must be added by hand. The policy is ANDed with every permissive insert branch and with the auditor's own rule. Definer functions
+and the service role are not affected. A replay batch that carries another user's row is refused whole; that is the
+contract the offline engine's per-owner queue relies on.
+
+### The gate and the pins
+
+`client_write_tie_gaps()` keeps G1–G5 and adds G6 (external ids) and G7 (server-only audit actions). It drops round 2's
+excuse for `audit_logs` / `storage.objects`, so a regression there is listed with no owner. The suite pins:
+
+- **E1–E4:** each persona against each external id, INSERT and UPDATE. The Basiq plant, re-point, re-enable and
+  bank-account link are refused; `disconnectBasiq` still works for tenant A's members. The Stripe ids are refused (for
+  tenant members, by the billing guard itself) while the customer contract still saves. Settings' profile saves work
+  as every persona.
+- **E5:** G6 and G7 positive controls. A granted column is listed, and so is a column granted to anon only. A guard is
+  listed when it fires on some columns only, fires after, fires per statement, fires on UPDATE only, is disabled or
+  names another function; a missing column or table is listed too. A revoked column and a column behind a proper guard
+  are not. A policy that ORs the action refusal away or inverts it is listed. Today's catalog lists nothing new.
+- **A:** forging another login's row and a NULL `user_id` are refused for every persona. All 238 server-only names are
+  refused. `logAuditAction`, the shared names, RosteringTab's row and a three-row offline replay still insert, and the
+  service role and a definer writer are unaffected.
+- **S:** tenant B's client, invoice, shift, care plan, incident, expense, leave request, restrictive practice and change
+  request are refused for manager A; B's client is refused for every persona outside B. Each type still starts on A's
+  own rows, and `request_service_change` still routes into the engine.
+- **P:** the purchase forgery and the download without a purchase are refused for every persona, and the
+  service-recorded purchase still opens the download.
+- **C:** catalog checks.
+
+Mutation check: 63 single-change mutants of the migration's grants, policies, constant, `start_approval_workflow`,
+map rows and gate rules each make the suite fail. Six mutants of the `basiq-sync` identity check make its check script
+fail; that script lives in the task's scratch folder, because vitest only collects `src/**`. No mutant survives. Run
+against the round-2 state (every round-3 grant, policy and function reverted in the suite's transaction), the suite
+fails on the E1, E2, E4, E5, A, S, P and C pins. E3 holds there too, because the billing guard predates round 3.
+
+**Re-apply:** the migration is idempotent; a second apply and an in-order re-apply of all three #12 migrations leave the
+catalog fingerprint (policies, table and column ACLs, functions, triggers) unchanged.
+
+### Deviations and follow-ups
+
+- **`subscriptions`' Stripe ids keep their client grant.** Their protection is the existing `subscriptions_guard_billing`
+  trigger, which refuses any client write of a row carrying billing state, except a platform admin's by design. G6
+  therefore accepts a map row that names a guard trigger it can verify (`update_mode 'guard:<function>'`). Revoking the
+  grant would change the refusal that `billing_row_guard_regression` B1 pins (`billing_row_forbidden`; task #6's suite)
+  and would break platform admins' manual billing correction.
+- **`cross_tenant_write_ties_regression.sql` needs a one-line change.** Its G manifest still lists the
+  `compliance_doc_purchases` INSERT tie, which ST-1 removes along with the client insert. The proposed patch (one line
+  replaced by a comment, so no line numbers move) is `scratchpad/t12/fix3-db/proposed/cross_tenant_write_ties_regression.patch`.
+  Without it that suite fails on C1 and G for this table only. With it the suite passes, and so does the CI replica.
+
+### Left open
+
+- **The Basiq connection-creation flow** (no server code creates `basiq_connections`; the coordinator's task #20). When
+  it is built, it must create the row server-side for the Basiq user `basiq-connect` recorded, so that `basiq-sync`'s
+  identity check passes.
+- **The definer-RPC tenancy sweep** (task #18): every SECURITY DEFINER RPC that writes a caller-supplied reference must
+  check it itself, as `start_approval_workflow` now does.
+- **`files` same-tenant role breadth** (task #19).
+- **New columns of `profiles` and `basiq_connections` are not client-writable** until they are granted, because these
+  two tables now use column grants.

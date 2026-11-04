@@ -2,6 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { callerIsAuditor, AUDITOR_READ_ONLY_ERROR } from "../_shared/auditor-guard.ts";
+import { basiqIdentityRefusal, basiqTransactionsUrl } from "./identity.ts";
 
 // CORS — inlined. The previous `@supabase/supabase-js@2.98.0/cors` subpath
 // does not exist as a real export; resolving it at cold start would crash
@@ -135,6 +136,23 @@ serveWithSentry("basiq-sync", async (req) => {
       });
     }
 
+    // Never trust a client-writable column for a Basiq identity (task #12 round 3): the connection's Basiq user
+    // must be the one the server recorded (profiles.basiq_user_id, written only by basiq-connect with the service
+    // role) for a login of this connection's tenant, and of no other tenant. Checked before any Basiq call.
+    const { data: owners, error: ownersErr } = await adminClient
+      .from("profiles")
+      .select("tenant_id")
+      .eq("basiq_user_id", conn.basiq_user_id ?? "")
+      .limit(50);
+    const refusal = ownersErr ? "basiq_identity_unavailable" : basiqIdentityRefusal(conn, owners);
+    if (refusal) {
+      console.warn("basiq-sync: connection refused", { connectionId, tenantId, reason: refusal });
+      return new Response(JSON.stringify({ error: "basiq_identity_not_verified", reason: refusal }), {
+        status: ownersErr ? 500 : 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     // Get Basiq auth token
     const tokenRes = await fetch(`${BASIQ_API_URL}/token`, {
       method: "POST",
@@ -154,7 +172,7 @@ serveWithSentry("basiq-sync", async (req) => {
 
     // Fetch transactions from Basiq
     const txRes = await fetch(
-      `${BASIQ_API_URL}/users/${conn.basiq_user_id}/transactions?filter=connection.id.eq('${conn.connection_id}')&limit=500`,
+      basiqTransactionsUrl(BASIQ_API_URL, conn.basiq_user_id, conn.connection_id),
       {
         headers: {
           Authorization: `Bearer ${basiqToken}`,
@@ -225,7 +243,8 @@ serveWithSentry("basiq-sync", async (req) => {
     await adminClient
       .from("basiq_connections")
       .update({ last_synced_at: new Date().toISOString(), sync_error: null, updated_at: new Date().toISOString() })
-      .eq("id", connectionId);
+      .eq("id", connectionId)
+      .eq("tenant_id", tenantId);
 
     // Log sync
     await adminClient.from("bank_sync_logs").insert({

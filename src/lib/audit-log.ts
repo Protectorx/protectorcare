@@ -1,6 +1,12 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { Json } from "@/integrations/supabase/types";
 
+/**
+ * Write a client audit row. Its user_id is always the user of the session the insert is sent with: the database
+ * refuses a client audit row whose user_id is not auth.uid() (task #12 G4), and the actor of a client write is
+ * by definition the signed-in user. `userId` is kept for the call sites; if it names someone else the row still
+ * records the signed-in user (and says so in the console), and with no session nothing is written.
+ */
 export async function logAudit(
   tenantId: string,
   userId: string,
@@ -11,15 +17,25 @@ export async function logAudit(
   newData?: Record<string, unknown>
 ) {
   try {
-    await supabase.from("audit_logs").insert({
+    const { data: auth, error: authError } = await supabase.auth.getSession();
+    const actor = auth.session?.user?.id;
+    if (authError || !actor) {
+      console.warn("Audit log skipped: no signed-in session", { action, entityType });
+      return;
+    }
+    if (userId && userId !== actor) {
+      console.warn("Audit log: the caller named another user; recording the signed-in user", { action, entityType });
+    }
+    const { error } = await supabase.from("audit_logs").insert({
       tenant_id: tenantId,
-      user_id: userId,
+      user_id: actor,
       action,
       entity_type: entityType,
       entity_id: entityId || null,
       old_data: (oldData as Json) || null,
       new_data: (newData as Json) || null,
     });
+    if (error) console.error("Audit log failed:", error.message);
   } catch (err) {
     console.error("Audit log failed:", err);
   }

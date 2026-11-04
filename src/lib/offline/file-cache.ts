@@ -1,4 +1,5 @@
 import { offlineDb, type CachedFile } from "./db";
+import { getSignedInUserId, resolveQueueOwner } from "./owner";
 
 const STORAGE_QUOTA_THRESHOLD = 0.8; // 80%
 
@@ -12,10 +13,10 @@ async function ensureStorageQuota(neededBytes: number): Promise<boolean> {
     if (quota === 0) return true;
     const usageRatio = (usage + neededBytes) / quota;
     if (usageRatio > STORAGE_QUOTA_THRESHOLD) {
-      // Evict oldest uploaded (non-critical) files
-      const uploaded = await offlineDb.files
-        .where("uploaded").equals(1)
-        .sortBy("created_at");
+      // Evict oldest uploaded (non-critical) files: already sent, whoever's they are. `uploaded` is a boolean,
+      // which IndexedDB does not index, so where("uploaded").equals(1) never found one; filter instead.
+      const uploaded = (await offlineDb.files.filter((f) => f.uploaded === true).toArray())
+        .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0));
       for (const file of uploaded) {
         await offlineDb.files.delete(file.id!);
         const newEstimate = await navigator.storage.estimate();
@@ -31,13 +32,14 @@ async function ensureStorageQuota(neededBytes: number): Promise<boolean> {
 }
 
 /**
- * Save a file locally for later upload.
+ * Save a file locally for later upload, as the signed-in user's (only their session uploads it; owner.ts).
  */
 export async function cacheFileLocally(params: {
   tempId: string;
   file: File;
   storagePath: string;
 }): Promise<string> {
+  const owner = await resolveQueueOwner();
   const blob = new Blob([await params.file.arrayBuffer()], { type: params.file.type });
 
   await ensureStorageQuota(params.file.size);
@@ -58,6 +60,8 @@ export async function cacheFileLocally(params: {
     uploaded: false,
     created_at: new Date().toISOString(),
     upload_progress: 0,
+    owner_user_id: owner,
+    queued_for: owner,
   };
 
   await offlineDb.files.add(entry);
@@ -78,6 +82,9 @@ export async function verifyFileIntegrity(tempId: string): Promise<boolean> {
   return currentHash === file.hash;
 }
 
+/** The signed-in user's files still waiting to upload. */
 export async function getPendingFileCount(): Promise<number> {
-  return offlineDb.files.where("uploaded").equals(0).count();
+  const uid = await getSignedInUserId();
+  if (!uid) return 0;
+  return offlineDb.files.where("queued_for").equals(uid).count();
 }

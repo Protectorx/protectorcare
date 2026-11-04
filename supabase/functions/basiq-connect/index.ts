@@ -134,6 +134,24 @@ serveWithSentry("basiq-connect", async (req) => {
 
     let basiqUserId = profile?.basiq_user_id;
 
+    // profiles.basiq_user_id is server-only (task #12 round 3: no client may write it; only this function sets it,
+    // with the service role). As a second line, never mint a consent token for a Basiq user that is also recorded
+    // on a login of another tenant (a value left from before the column was locked).
+    if (basiqUserId) {
+      const { data: holders, error: holdersErr } = await adminClient
+        .from("profiles")
+        .select("tenant_id")
+        .eq("basiq_user_id", basiqUserId)
+        .limit(50);
+      if (holdersErr || (holders ?? []).some((h: { tenant_id: string | null }) => h.tenant_id !== tenantId)) {
+        console.warn("basiq-connect: Basiq user recorded for another tenant", { userId: user.id, tenantId });
+        return new Response(JSON.stringify({ error: "basiq_identity_conflict" }), {
+          status: holdersErr ? 500 : 409,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+    }
+
     if (!basiqUserId) {
       const createUserRes = await fetch(`${BASIQ_API_URL}/users`, {
         method: "POST",
@@ -171,7 +189,7 @@ serveWithSentry("basiq-connect", async (req) => {
         "Content-Type": "application/x-www-form-urlencoded",
         "basiq-version": "3.0",
       },
-      body: `scope=CLIENT_ACCESS&userId=${basiqUserId}`,
+      body: `scope=CLIENT_ACCESS&userId=${encodeURIComponent(String(basiqUserId))}`,
     });
 
     if (!clientTokenRes.ok) {
