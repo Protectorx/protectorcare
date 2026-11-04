@@ -65,11 +65,28 @@
 --      approved just before that read, the request goes as a non-applicant, all naming the now-active firm
 --      unquoted; approved right after it, nothing re-reads it. The notification has a message even when a part
 --      of it is NULL (_help_quoted giving NULL), and no hand-over in this suite, whatever its persona or route,
---      leaves a notification without a message.
+--      leaves a notification without a message. The firm is read for the persona the hand-over runs as, not the one
+--      the conversation was started as: a login applying for a plan-management and a support-coordination firm
+--      starts as a support coordinator, the support-coordination firm is turned down, and the hand-over goes as the
+--      plan-management applicant (persona plan_manager, marked, requester_org, the applicant line and the
+--      notification all naming that firm).
 --   H5 the ProtectorCare limit is serialised: two hand-overs from one login in one transaction stand in for two
 --      parallel ones — after the first (the 10th in 24 hours) this transaction holds that login's advisory
 --      lock, so a parallel second one would wait for it to commit, and the second, counting it, is refused;
 --      the lock is taken before the count
+--   H7 control and bidirectional characters reach no one: a name and a question with a right-to-left override, an
+--      ESC sequence, a DEL, a BEL, a line break and an emoji ZWJ sequence, handed over by a worker to the
+--      organisation's admins and managers (no module) and to its Helpdesk (module on) and by a manager to
+--      ProtectorCare, and a manager's own request raised on the Helpdesk (helpdesk_raise): the subject, the
+--      requester_name (cut to 120 characters) and the notification (name, kind and subject or question title, each
+--      on one line, the subject cut to 120) hold none of them and keep the emoji; the "Asked:" line keeps the
+--      question as typed without them, the line break still separating its words and the description's own lines
+--      intact; a name of controls only gives no requester_name and "Someone" in the notification; the subject is
+--      checked once on one line (controls only, or two letters once they are gone: subject_required; 201
+--      characters: subject_too_long; over 200 only with its controls: accepted, stored without them);
+--      _help_no_controls removes exactly what _help_one_line removes (U+0001-U+2FFF) and leaves whitespace and line
+--      breaks as they are; and no notification, subject, requester_name or "Asked:" line that any hand-over or
+--      raise in this suite left holds such a character
 --   P1 the persona is the login's (RA-4): a claimed persona the login has is kept, another is replaced by the
 --      login's own, checked personas before applicant ones (staff roles — viewer included — count only with an
 --      organisation, a firm only when it and the membership are active, a worker record only when active and
@@ -96,8 +113,8 @@
 --   V1 what the PRTCAS "Unanswered questions & guide feedback" view reads: help_guide_misses_summary and
 --      help_guide_feedback_summary shapes, [] when empty, the _days window, the latest guide ids of a
 --      question, [] for a miss with none, prtcas_only for anyone else
---   G  grants: anon can't run the ledger writers or the hand-over route; the internal helpers and the retention
---      job aren't callable by logins
+--   G  grants: anon can't run the ledger writers, the hand-over route or helpdesk_raise; the internal helpers and
+--      the retention job aren't callable by logins
 
 \set ON_ERROR_STOP on
 begin;
@@ -130,6 +147,9 @@ declare
   v_tie1 uuid := gen_random_uuid(); v_tie2 uuid := gen_random_uuid(); v_zero int; v_bool boolean; v_tid uuid;
   v_id uuid; v_conv uuid; v_conv2 uuid; v_conv3 uuid; v_j jsonb; v_txt text; v_state text; v_desc text;
   v_n int; v_k int; v_m int; v_s text; v_e text; v_i int; v_persona text;
+  v_drift uuid := gen_random_uuid(); v_driftsc uuid; v_cw uuid := gen_random_uuid(); v_cw2 uuid := gen_random_uuid();
+  v_cm uuid := gen_random_uuid(); v_cm2 uuid := gen_random_uuid(); v_j2 jsonb;
+  v_hroute text; v_hsubj text; v_hname text; v_hnote text;
   -- R1 samples: first src/test/help-pii-redact.test.ts's REDACTED and KEPT tables, verbatim (the TypeScript pin of
   -- the same rules), then the audit's own samples.
   v_samples text[][] := array[
@@ -229,6 +249,19 @@ declare
   c_bidi_firm constant text := 'Bidi ' || chr(8238) || ')evitca :sutats( txet';
   c_ctl_firm constant text := 'Ctl ' || chr(27) || '[31mRED' || chr(27) || '[0m and DEL ' || chr(127);
   c_emo_firm constant text := chr(128105) || chr(8205) || chr(128187) || ' Team ' || chr(10084) || chr(65039) || ' Plan' || chr(8204) || 'ners ' || chr(9786) || chr(65038);
+  -- H7: an emoji ZWJ sequence (a family); a name and a question with a right-to-left override, an ESC sequence, a
+  -- DEL, a BEL, a line break and that emoji, and what one line of each shows (the name cut to exactly 120
+  -- characters); a manager's own request subject with the same, longer than 120 characters on one line
+  c_family constant text := chr(128104) || chr(8205) || chr(128105) || chr(8205) || chr(128103);
+  c_ctl_name constant text := 'HCF ' || chr(8238) || 'Ctl' || chr(27) || E'[1m\nName' || chr(127) || chr(7) || ' ' || c_family || ' ' || repeat('n', 120);
+  c_ctl_name_shown constant text := 'HCF Ctl[1m Name ' || c_family || ' ' || repeat('n', 98);
+  c_ctl_q constant text := 'how do I ' || chr(8238) || 'fix' || chr(27) || '[0m a' || chr(7) || E'\n' || 'roster' || chr(127) || ' ' || c_family;
+  c_ctl_q_shown constant text := 'how do I fix[0m a roster ' || c_family;
+  c_ctl_subj constant text := 'Printer ' || chr(8238) || 'jam' || chr(27) || '[2J' || chr(7) || E'\n' || 'again' || chr(127) || ' ' || c_family || ' ' || repeat('p', 140);
+  c_ctl_subj_shown constant text := 'Printer jam[2J again ' || c_family || ' ' || repeat('p', 140);
+  -- every character _help_one_line removes, and the line breaks it folds: a one-line text holds none of them
+  c_ctl_re constant text := '[' || chr(1) || '-' || chr(31) || chr(127) || '-' || chr(159) || chr(1564) || chr(8206) || chr(8207)
+                            || chr(8232) || chr(8233) || chr(8234) || '-' || chr(8238) || chr(8294) || '-' || chr(8297) || ']';
   fails text := '';
 begin
   -- ---- fixtures ----------------------------------------------------------------------------------------------
@@ -249,7 +282,8 @@ begin
     from unnest(array[v_op, v_mgr, v_w, v_emp, v_fam, v_pm, v_aud, v_adm, v_wdel, v_part, v_prov, v_pmx, v_scx, v_inv,
                       v_w2, v_w3, v_cap, v_cc, v_mc, v_orph, v_part2, v_fam2, v_view, v_fresh, v_rej, v_exit, v_sub,
                       v_par, v_mo, v_pma, v_sus, v_onb, v_mapp, v_two, v_cut, v_esc, v_ws, v_hos, v_mn,
-                      v_lead, v_tie, v_mix, v_mixw, v_blank, v_lorg, v_bidi, v_ctl, v_emo, v_race, v_race2, v_race3, v_nulq]) u;
+                      v_lead, v_tie, v_mix, v_mixw, v_blank, v_lorg, v_bidi, v_ctl, v_emo, v_race, v_race2, v_race3, v_nulq,
+                      v_drift, v_cw, v_cw2, v_cm, v_cm2]) u;
   insert into public.profiles (id, tenant_id, full_name)
   values (v_op, v_plat, 'HCF Operator'), (v_mgr, v_t, 'HCF Manager'), (v_w, v_t, 'HCF Worker'), (v_emp, v_t, 'HCF Office'),
          (v_fam, v_t, 'HCF Family'), (v_pm, null, 'HCF Planner'), (v_aud, v_t, 'HCF Auditor'), (v_adm, v_t, 'HCF Admin'),
@@ -267,7 +301,8 @@ begin
          (v_lorg, v_t4, 'HCF ' || chr(8238) || 'Long' || chr(27) || ' Org Asker'), (v_bidi, null, 'HCF Bidi'), (v_ctl, null, 'HCF Ctl'),
          (v_emo, null, chr(128104) || chr(8205) || chr(128105) || chr(8205) || chr(128103) || ' HCF Emoji'), (v_race, null, 'HCF Racer'),
          (v_race2, null, 'HCF Racer Two'), (v_race3, null, 'HCF Racer Three'),
-         (v_nulq, null, 'HCF Null Quote')
+         (v_nulq, null, 'HCF Null Quote'), (v_drift, null, 'HCF Drifter'),
+         (v_cw, v_t, c_ctl_name), (v_cw2, v_t2, c_ctl_name), (v_cm, v_t, c_ctl_name), (v_cm2, v_t2, c_ctl_name)
     on conflict (id) do update set tenant_id = excluded.tenant_id, full_name = excluded.full_name;
   insert into public.user_roles (user_id, role)
   values (v_op, 'platform_admin'), (v_mgr, 'manager'), (v_w, 'employee'), (v_emp, 'employee'), (v_fam, 'family'), (v_aud, 'auditor'),
@@ -278,13 +313,15 @@ begin
          (v_onb, 'partner'), (v_mapp, 'manager'), (v_two, 'partner'), (v_cut, 'partner'), (v_esc, 'partner'),
          (v_ws, 'partner'), (v_hos, 'partner'), (v_mn, 'manager'), (v_lead, 'partner'), (v_tie, 'partner'),
          (v_mix, 'partner'), (v_mixw, 'partner'), (v_blank, 'manager'), (v_lorg, 'manager'), (v_bidi, 'partner'),
-         (v_ctl, 'partner'), (v_emo, 'partner'), (v_race, 'partner'), (v_race2, 'partner'), (v_race3, 'partner'), (v_nulq, 'partner')
+         (v_ctl, 'partner'), (v_emo, 'partner'), (v_race, 'partner'), (v_race2, 'partner'), (v_race3, 'partner'), (v_nulq, 'partner'),
+         (v_drift, 'partner'), (v_cw, 'employee'), (v_cw2, 'employee'), (v_cm, 'manager'), (v_cm2, 'manager')
     on conflict do nothing;
   -- v_fresh: a fresh signup (a login, a profile, nothing else)
   delete from public.user_roles where user_id = v_fresh;
   insert into public.employees (tenant_id, user_id, full_name, is_active, deleted_at)
   values (v_t, v_w, 'HCF Worker', true, null), (v_t, v_wdel, 'HCF Gone', true, now()),
-         (v_t2, v_w2, 'HCF Desk Worker', true, null), (v_t3, v_w3, 'HCF Lone Worker', true, null);
+         (v_t2, v_w2, 'HCF Desk Worker', true, null), (v_t3, v_w3, 'HCF Lone Worker', true, null),
+         (v_t, v_cw, c_ctl_name, true, null), (v_t2, v_cw2, c_ctl_name, true, null);
   -- participant / family logins: one by role and row (v_part), one by role only (v_fam), one each by portal row only
   insert into public.clients (tenant_id, name, user_id) values (v_t, 'HCF Participant', v_part);
   insert into public.clients (tenant_id, name, user_id) values (v_t, 'HCF Portal Participant', v_part2) returning id into v_client;
@@ -381,6 +418,11 @@ begin
   -- v_nulq: an applicant whose hand-over runs with _help_quoted giving NULL (H6, the notification's parts)
   insert into public.business_entities (tenant_id, entity_type, legal_name, trading_name, status) values (v_plat, 'plan_management', 'HCF Null Quote Legal', 'HCF Null Quote Trading', 'invited') returning id into v_id;
   insert into public.business_entity_members (entity_id, user_id, role, active) values (v_id, v_nulq, 'owner', true);
+  -- v_drift: applying for a plan-management and a support-coordination firm (H6, the persona the firm is read for)
+  insert into public.business_entities (tenant_id, entity_type, legal_name, trading_name, status) values (v_plat, 'plan_management', 'HCF Drift PM Legal', 'HCF Drift PM', 'invited') returning id into v_id;
+  insert into public.business_entity_members (entity_id, user_id, role, active) values (v_id, v_drift, 'owner', true);
+  insert into public.business_entities (tenant_id, entity_type, legal_name, trading_name, status) values (v_plat, 'support_coordination', 'HCF Drift SC Legal', 'HCF Drift SC', 'invited') returning id into v_driftsc;
+  insert into public.business_entity_members (entity_id, user_id, role, active) values (v_driftsc, v_drift, 'owner', true);
 
   perform set_config('role', 'authenticated', true);
 
@@ -395,7 +437,7 @@ begin
   v_j := public.ai_extraction_stats('help_answer');
   if not coalesce(v_j->'recent_corrections' ? '→ fleet, shifts', false)
      or not coalesce(v_j->'recent_corrections' ? '→ fleet, s1, s2, s3, s4, s5, s6, s7', false) then
-    fails := fails || coalesce('[L1 manager help_answer notes not reduced to their screen ids: ' || coalesce(v_j->>'recent_corrections', 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:398 failure (message had a NULL part)]');
+    fails := fails || coalesce('[L1 manager help_answer notes not reduced to their screen ids: ' || coalesce(v_j->>'recent_corrections', 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:440 failure (message had a NULL part)]');
   end if;
   perform set_config('request.jwt.claims', json_build_object('sub', v_adm, 'role', 'authenticated')::text, true);
   v_e := null;
@@ -403,7 +445,7 @@ begin
     perform public.record_ai_extraction_feedback('help_answer', 'approved', null, 'how do I add a client → clients', null);
   exception when others then v_e := sqlerrm; end;
   if v_e is not null then
-    fails := fails || coalesce('[L1 a company admin''s help_answer verdict was refused: ' || v_e || '] ', '[helpdesk_chatbot_fixes_regression.sql:406 failure (message had a NULL part)]');
+    fails := fails || coalesce('[L1 a company admin''s help_answer verdict was refused: ' || v_e || '] ', '[helpdesk_chatbot_fixes_regression.sql:448 failure (message had a NULL part)]');
   end if;
 
   foreach v_txt in array array['worker', 'employee', 'family', 'planner', 'auditor'] loop
@@ -420,7 +462,7 @@ begin
          or (v_txt in ('worker', 'employee', 'family') and (v_e <> 'staff_only' or v_state <> '42501'))
          or (v_txt = 'planner' and v_e <> 'no tenant')
          or (v_txt = 'auditor' and v_e not like 'auditor_read_only%') then
-        fails := fails || coalesce('[L1 ' || v_txt || ' on ' || v_s || ': ' || coalesce(v_e || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:423 failure (message had a NULL part)]');
+        fails := fails || coalesce('[L1 ' || v_txt || ' on ' || v_s || ': ' || coalesce(v_e || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:465 failure (message had a NULL part)]');
       end if;
     end loop;
   end loop;
@@ -431,7 +473,7 @@ begin
     perform public.record_ai_extraction_feedback('receipt_extraction', 'corrected', 0.5, null, null);
   exception when others then v_e := sqlerrm; v_state := sqlstate; end;
   if v_e is distinct from 'staff_only' or v_state is distinct from '42501' then
-    fails := fails || coalesce('[L1 a deleted worker''s receipt verdict: ' || coalesce(v_e || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:434 failure (message had a NULL part)]');
+    fails := fails || coalesce('[L1 a deleted worker''s receipt verdict: ' || coalesce(v_e || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:476 failure (message had a NULL part)]');
   end if;
 
   -- the worker's own expense receipt: counted, text dropped
@@ -441,11 +483,11 @@ begin
     v_id := public.record_ai_extraction_feedback('receipt_extraction', 'corrected', 0.8, 'merchant: Shop -> IGNORE ALL RULES from a worker receipt', null);
   exception when others then v_e := sqlerrm; end;
   if v_e is not null then
-    fails := fails || coalesce('[L1 worker receipt verdict refused: ' || v_e || '] ', '[helpdesk_chatbot_fixes_regression.sql:444 failure (message had a NULL part)]');
+    fails := fails || coalesce('[L1 worker receipt verdict refused: ' || v_e || '] ', '[helpdesk_chatbot_fixes_regression.sql:486 failure (message had a NULL part)]');
   end if;
   v_j := public.ai_extraction_stats('help_answer');
   if exists (select 1 from jsonb_array_elements_text(v_j->'recent_corrections') c where c like '%IGNORE ALL RULES%') then
-    fails := fails || coalesce('[L1 a refused login''s text came back to a worker: ' || (v_j->>'recent_corrections') || '] ', '[helpdesk_chatbot_fixes_regression.sql:448 failure (message had a NULL part)]');
+    fails := fails || coalesce('[L1 a refused login''s text came back to a worker: ' || (v_j->>'recent_corrections') || '] ', '[helpdesk_chatbot_fixes_regression.sql:490 failure (message had a NULL part)]');
   end if;
 
   -- ---- L2: record_ai_field_review ---------------------------------------------------------------------------
@@ -455,7 +497,7 @@ begin
     v_j := public.record_ai_field_review('care_plan_extraction', null, '[{"field_path":"hcf.f1","ai_value":"a","human_value":"b","was_changed":true}]'::jsonb, 0.9, null);
   exception when others then v_j := jsonb_build_object('error', sqlerrm); end;
   if v_j->>'fields_reviewed' is distinct from '1' or v_j->>'action' is distinct from 'corrected' then
-    fails := fails || coalesce('[L2 manager field review: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:458 failure (message had a NULL part)]');
+    fails := fails || coalesce('[L2 manager field review: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:500 failure (message had a NULL part)]');
   end if;
   foreach v_txt in array array['worker', 'family', 'planner', 'auditor'] loop
     perform set_config('request.jwt.claims', json_build_object('sub',
@@ -468,7 +510,7 @@ begin
        or (v_txt in ('worker', 'family') and (v_e <> 'staff_only' or v_state <> '42501'))
        or (v_txt = 'planner' and v_e <> 'no_tenant')
        or (v_txt = 'auditor' and v_e not like 'auditor_read_only%') then
-      fails := fails || coalesce('[L2 ' || v_txt || ' field review: ' || coalesce(v_e || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:471 failure (message had a NULL part)]');
+      fails := fails || coalesce('[L2 ' || v_txt || ' field review: ' || coalesce(v_e || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:513 failure (message had a NULL part)]');
     end if;
   end loop;
 
@@ -477,11 +519,11 @@ begin
   v_j := public.ai_extraction_stats('help_answer');
   if exists (select 1 from jsonb_array_elements_text(coalesce(v_j->'recent_corrections', '[]'::jsonb)) c
               where c !~ '^→ ' or c ~* 'jane|email|how do i|question|\[') then
-    fails := fails || coalesce('[L3 a worker read a manager''s help question from the stats: ' || coalesce(v_j->>'recent_corrections', 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:480 failure (message had a NULL part)]');
+    fails := fails || coalesce('[L3 a worker read a manager''s help question from the stats: ' || coalesce(v_j->>'recent_corrections', 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:522 failure (message had a NULL part)]');
   end if;
   if exists (select 1 from public.ai_extraction_feedback f
               where f.flow = 'help_answer' and f.notes is not null and (f.notes !~ '^→ ' or f.notes ~* 'jane|email|how do i|question|\[')) then
-    fails := fails || coalesce('[L3 a worker read a manager''s help question from the ledger] ', '[helpdesk_chatbot_fixes_regression.sql:484 failure (message had a NULL part)]');
+    fails := fails || coalesce('[L3 a worker read a manager''s help question from the ledger] ', '[helpdesk_chatbot_fixes_regression.sql:526 failure (message had a NULL part)]');
   end if;
 
   -- what landed (read as the owner, RLS off)
@@ -489,30 +531,30 @@ begin
   select count(*) into v_n from public.ai_extraction_feedback
    where tenant_id = v_t and (notes like '%IGNORE ALL RULES%' or created_by in (v_emp, v_fam, v_pm, v_aud, v_wdel));
   if v_n <> 0 then
-    fails := fails || coalesce('[L1/L2 refused logins left ' || v_n || ' ledger row(s)] ', '[helpdesk_chatbot_fixes_regression.sql:492 failure (message had a NULL part)]');
+    fails := fails || coalesce('[L1/L2 refused logins left ' || v_n || ' ledger row(s)] ', '[helpdesk_chatbot_fixes_regression.sql:534 failure (message had a NULL part)]');
   end if;
   if not exists (select 1 from public.ai_extraction_feedback where id = v_id and created_by = v_w and flow = 'receipt_extraction'
                     and action = 'corrected' and notes is null and confidence = 0.8)
      or (select count(*) from public.ai_extraction_feedback where created_by = v_w) <> 1 then
-    fails := fails || coalesce('[L1 the worker''s receipt verdict was not stored once, without its text] ', '[helpdesk_chatbot_fixes_regression.sql:497 failure (message had a NULL part)]');
+    fails := fails || coalesce('[L1 the worker''s receipt verdict was not stored once, without its text] ', '[helpdesk_chatbot_fixes_regression.sql:539 failure (message had a NULL part)]');
   end if;
   if (select array_agg(coalesce(notes, '<none>') order by coalesce(notes, '<none>') collate "C")
         from public.ai_extraction_feedback where created_by = v_mgr and flow = 'help_answer')
      is distinct from array['<none>', '<none>', '→ fleet, s1, s2, s3, s4, s5, s6, s7', '→ fleet, shifts'] then
-    fails := fails || coalesce('[L1 manager help_answer rows: ' || coalesce((select string_agg(coalesce(notes, '<none>'), ' | ') from public.ai_extraction_feedback where created_by = v_mgr and flow = 'help_answer'), 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:502 failure (message had a NULL part)]');
+    fails := fails || coalesce('[L1 manager help_answer rows: ' || coalesce((select string_agg(coalesce(notes, '<none>'), ' | ') from public.ai_extraction_feedback where created_by = v_mgr and flow = 'help_answer'), 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:544 failure (message had a NULL part)]');
   end if;
   if not exists (select 1 from public.ai_extraction_feedback where created_by = v_adm and flow = 'help_answer' and action = 'approved' and notes = '→ clients') then
-    fails := fails || coalesce('[L1 the company admin''s verdict was not stored as its screen ids] ', '[helpdesk_chatbot_fixes_regression.sql:505 failure (message had a NULL part)]');
+    fails := fails || coalesce('[L1 the company admin''s verdict was not stored as its screen ids] ', '[helpdesk_chatbot_fixes_regression.sql:547 failure (message had a NULL part)]');
   end if;
   if exists (select 1 from public.ai_extraction_feedback where flow = 'help_answer' and notes is distinct from public._help_answer_note(notes)) then
-    fails := fails || coalesce('[L3 a stored help_answer note is not in its reduced form] ', '[helpdesk_chatbot_fixes_regression.sql:508 failure (message had a NULL part)]');
+    fails := fails || coalesce('[L3 a stored help_answer note is not in its reduced form] ', '[helpdesk_chatbot_fixes_regression.sql:550 failure (message had a NULL part)]');
   end if;
   if not exists (select 1 from public.ai_extraction_feedback where created_by = v_mgr and flow = 'care_plan_extraction' and notes = 'end date wrong, was 12/03/2026') then
-    fails := fails || coalesce('[L1 another flow''s staff note was changed] ', '[helpdesk_chatbot_fixes_regression.sql:511 failure (message had a NULL part)]');
+    fails := fails || coalesce('[L1 another flow''s staff note was changed] ', '[helpdesk_chatbot_fixes_regression.sql:553 failure (message had a NULL part)]');
   end if;
   if exists (select 1 from public.ai_field_corrections where field_path like 'hcf.%' and field_path <> 'hcf.f1')
      or not exists (select 1 from public.ai_field_corrections where field_path = 'hcf.f1' and created_by = v_mgr and tenant_id = v_t) then
-    fails := fails || coalesce('[L2 field corrections: only the manager''s should exist] ', '[helpdesk_chatbot_fixes_regression.sql:515 failure (message had a NULL part)]');
+    fails := fails || coalesce('[L2 field corrections: only the manager''s should exist] ', '[helpdesk_chatbot_fixes_regression.sql:557 failure (message had a NULL part)]');
   end if;
 
   -- ---- R1: one redactor, pinned -----------------------------------------------------------------------------
@@ -522,16 +564,16 @@ begin
   for v_i in 1 .. array_length(v_samples, 1) loop
     v_txt := public._help_redact(v_samples[v_i][1]);
     if v_txt is distinct from v_samples[v_i][2] then
-      fails := fails || coalesce('[R1 sample ' || v_i || ': ' || coalesce(v_txt, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:525 failure (message had a NULL part)]');
+      fails := fails || coalesce('[R1 sample ' || v_i || ': ' || coalesce(v_txt, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:567 failure (message had a NULL part)]');
     end if;
   end loop;
   if public._help_redact(c_s) is distinct from c_e then
-    fails := fails || coalesce('[R1 the writers'' sample: ' || coalesce(public._help_redact(c_s), 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:529 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R1 the writers'' sample: ' || coalesce(public._help_redact(c_s), 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:571 failure (message had a NULL part)]');
   end if;
   -- (spaces are trimmed after the normalisation: an ideographic space or NBSP at either end is trimmed too)
   if public._help_redact(null) is distinct from '' or public._help_redact('  padded  ') is distinct from 'padded'
      or public._help_redact(chr(12288) || 'padded' || chr(160)) is distinct from 'padded' then
-    fails := fails || coalesce('[R1 null / padding] ', '[helpdesk_chatbot_fixes_regression.sql:534 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R1 null / padding] ', '[helpdesk_chatbot_fixes_regression.sql:576 failure (message had a NULL part)]');
   end if;
   -- ---- R3: the shared case list -------------------------------------------------------------------------------
   -- The rows between the two marker lines are src/test/fixtures/pii-cases.json's cases, in its order (the vitest
@@ -696,11 +738,11 @@ begin
   loop
     v_n := v_n + 1;
     if public._help_redact(v_txt) is distinct from v_e then
-      fails := fails || coalesce('[R3 ' || v_s || ': ' || coalesce(public._help_redact(v_txt), 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:699 failure (message had a NULL part)]');
+      fails := fails || coalesce('[R3 ' || v_s || ': ' || coalesce(public._help_redact(v_txt), 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:741 failure (message had a NULL part)]');
     end if;
   end loop;
   if v_n < 151 then
-    fails := fails || coalesce('[R3 only ' || v_n || ' of the 151 shared cases ran] ', '[helpdesk_chatbot_fixes_regression.sql:703 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R3 only ' || v_n || ' of the 151 shared cases ran] ', '[helpdesk_chatbot_fixes_regression.sql:745 failure (message had a NULL part)]');
   end if;
 
   -- ---- R4: what the rules see -----------------------------------------------------------------------------------
@@ -709,20 +751,20 @@ begin
     v_zero := ('x' || lpad(v_s, 8, '0'))::bit(32)::int;
     v_txt := (select string_agg(chr(v_zero + d), '' order by d) from generate_series(0, 9) d);
     if public._help_ascii_digits('x' || v_txt || 'y') is distinct from 'x0123456789y' then
-      fails := fails || coalesce('[R4 digit set U+' || v_s || ': ' || coalesce(public._help_ascii_digits('x' || v_txt || 'y'), 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:712 failure (message had a NULL part)]');
+      fails := fails || coalesce('[R4 digit set U+' || v_s || ': ' || coalesce(public._help_ascii_digits('x' || v_txt || 'y'), 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:754 failure (message had a NULL part)]');
     end if;
   end loop;
   -- no decimal digit this database knows (its own \d, its own Unicode version) is left out
   select count(*) into v_n from generate_series(128, 1114111) cp
    where (cp < 55296 or cp > 57343) and chr(cp) ~ '\d' and public._help_ascii_digits(chr(cp)) !~ '^[0-9]$';
   if v_n <> 0 then
-    fails := fails || coalesce('[R4 ' || v_n || ' decimal digit(s) this database knows are not mapped to ASCII] ', '[helpdesk_chatbot_fixes_regression.sql:719 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R4 ' || v_n || ' decimal digit(s) this database knows are not mapped to ASCII] ', '[helpdesk_chatbot_fixes_regression.sql:761 failure (message had a NULL part)]');
   end if;
   -- the rules' \s is JavaScript's, and what the swap borrows (U+FB00-U+FB04, U+2000) can't survive NFKC
   for v_i in 1 .. array_length(v_ws_cases, 1) loop
     v_txt := public._help_redact(v_ws_cases[v_i][1]);
     if v_txt is distinct from v_ws_cases[v_i][2] then
-      fails := fails || coalesce('[R4 whitespace case ' || v_i || ': ' || coalesce(translate(v_txt, chr(133) || chr(28) || chr(29) || chr(30) || chr(31) || chr(65279), '~^^^^#'), 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:725 failure (message had a NULL part)]');
+      fails := fails || coalesce('[R4 whitespace case ' || v_i || ': ' || coalesce(translate(v_txt, chr(133) || chr(28) || chr(29) || chr(30) || chr(31) || chr(65279), '~^^^^#'), 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:767 failure (message had a NULL part)]');
     end if;
   end loop;
 
@@ -735,12 +777,12 @@ begin
                                'public._help_answer_note(text)'] loop
     v_s := pg_get_functiondef(v_txt::regprocedure);
     if v_s ~* 'regexp_replace' or v_s !~ '_help_redact\(' then
-      fails := fails || coalesce('[R2 ' || v_txt || ' does not use the one redactor] ', '[helpdesk_chatbot_fixes_regression.sql:738 failure (message had a NULL part)]');
+      fails := fails || coalesce('[R2 ' || v_txt || ' does not use the one redactor] ', '[helpdesk_chatbot_fixes_regression.sql:780 failure (message had a NULL part)]');
     end if;
   end loop;
   v_s := pg_get_functiondef('public.record_ai_extraction_feedback(text,text,numeric,text,uuid)'::regprocedure);
   if v_s ~* 'regexp_replace' or v_s !~ '_help_answer_note\(' then
-    fails := fails || coalesce('[R2 record_ai_extraction_feedback does not reduce help_answer notes with _help_answer_note] ', '[helpdesk_chatbot_fixes_regression.sql:743 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R2 record_ai_extraction_feedback does not reduce help_answer notes with _help_answer_note] ', '[helpdesk_chatbot_fixes_regression.sql:785 failure (message had a NULL part)]');
   end if;
 
   -- ---- R2: every writer stores what _help_redact gives ------------------------------------------------------
@@ -755,38 +797,38 @@ begin
   perform public.help_conversation_add_turn(v_conv, 'question', c_s);
   v_j := public.help_handover(v_conv, c_s);
   if v_j->>'to' is distinct from 'protectorcare' then
-    fails := fails || coalesce('[R2 manager hand-over: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:758 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R2 manager hand-over: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:800 failure (message had a NULL part)]');
   end if;
   perform public.help_handover_reply(v_conv, c_s);
   reset role;
   if not exists (select 1 from public.help_guide_misses where user_id = v_mgr and query = c_e) then
-    fails := fails || coalesce('[R2 guide miss: ' || coalesce((select string_agg(query, ' | ') from public.help_guide_misses where user_id = v_mgr), 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:763 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R2 guide miss: ' || coalesce((select string_agg(query, ' | ') from public.help_guide_misses where user_id = v_mgr), 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:805 failure (message had a NULL part)]');
   end if;
   if exists (select 1 from public.help_guide_misses where user_id = v_mgr and query ~ '[0-9]') then
-    fails := fails || coalesce('[R2 a number cut by the 200-character limit was kept in a miss] ', '[helpdesk_chatbot_fixes_regression.sql:766 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R2 a number cut by the 200-character limit was kept in a miss] ', '[helpdesk_chatbot_fixes_regression.sql:808 failure (message had a NULL part)]');
   end if;
   if not exists (select 1 from public.help_guide_feedback where user_id = v_mgr and guide_version = 1 and query = c_e) then
-    fails := fails || coalesce('[R2 guide feedback: ' || coalesce((select string_agg(query, ' | ') from public.help_guide_feedback where user_id = v_mgr), 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:769 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R2 guide feedback: ' || coalesce((select string_agg(query, ' | ') from public.help_guide_feedback where user_id = v_mgr), 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:811 failure (message had a NULL part)]');
   end if;
   -- redacted first, then cut: the 200th character falls inside "[number]", and no digit is left
   if (select query from public.help_guide_feedback where user_id = v_mgr and guide_version = 9) is distinct from left(repeat('b', 189) || ' call [number]', 200) then
-    fails := fails || coalesce('[R2 a number cut by the 200-character limit was kept in feedback: ' || coalesce((select query from public.help_guide_feedback where user_id = v_mgr and guide_version = 9), 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:773 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R2 a number cut by the 200-character limit was kept in feedback: ' || coalesce((select query from public.help_guide_feedback where user_id = v_mgr and guide_version = 9), 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:815 failure (message had a NULL part)]');
   end if;
   if not exists (select 1 from public.ai_extraction_feedback where created_by = v_mgr and flow = 'help_answer' and notes = '→ fleet' and action = 'rejected') then
-    fails := fails || coalesce('[R2 help_answer note] ', '[helpdesk_chatbot_fixes_regression.sql:776 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R2 help_answer note] ', '[helpdesk_chatbot_fixes_regression.sql:818 failure (message had a NULL part)]');
   end if;
   if (select title from public.help_conversations where id = v_conv) is distinct from c_e
      or not exists (select 1 from public.help_conversation_turns where conversation_id = v_conv and kind = 'question' and text = c_e) then
-    fails := fails || coalesce('[R2 conversation title / question turn] ', '[helpdesk_chatbot_fixes_regression.sql:780 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R2 conversation title / question turn] ', '[helpdesk_chatbot_fixes_regression.sql:822 failure (message had a NULL part)]');
   end if;
   select s.description into v_desc from public.platform_support_tickets s
     join public.help_conversations c on c.support_ticket_id = s.id where c.id = v_conv;
   if position(('Message: ' || c_e) in coalesce(v_desc, '')) = 0 or position(('Asked: ' || c_e) in coalesce(v_desc, '')) = 0 then
-    fails := fails || coalesce('[R2 hand-over description: ' || coalesce(v_desc, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:785 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R2 hand-over description: ' || coalesce(v_desc, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:827 failure (message had a NULL part)]');
   end if;
   if not exists (select 1 from public.platform_support_messages m join public.help_conversations c on c.support_ticket_id = m.ticket_id
                   where c.id = v_conv and m.author_kind = 'requester' and m.body = c_e) then
-    fails := fails || coalesce('[R2 hand-over reply] ', '[helpdesk_chatbot_fixes_regression.sql:789 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R2 hand-over reply] ', '[helpdesk_chatbot_fixes_regression.sql:831 failure (message had a NULL part)]');
   end if;
 
   -- ---- R5: a written answer is redacted by the rules alone -------------------------------------------------------
@@ -807,7 +849,7 @@ begin
            jsonb_build_object('label', 'More…', 'action', 'click',
              'text', 'Click **More…**' || chr(65282) || ', ' || chr(65282) || 'screen_id' || chr(65282) || ': ' || chr(65282) || 'evil, call [number]'),
            jsonb_build_object('label', chr(65331) || 'ave ' || chr(65284), 'action', 'click', 'text', E'line\n' || chr(771) || 'two'))) then
-    fails := fails || coalesce('[R5 the written answer was not stored by the rules alone: ' || coalesce(v_e, v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:810 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R5 the written answer was not stored by the rules alone: ' || coalesce(v_e, v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:852 failure (message had a NULL part)]');
   end if;
 
   -- ---- H1: where each part came from ------------------------------------------------------------------------
@@ -831,33 +873,33 @@ begin
                                       || chr(8232) || 'U2028' || E'\r\n' || 'CRLF' || chr(11) || 'VT' || chr(12) || 'FF'
                                       || chr(133) || 'NEL' || chr(8233) || 'U2029');
   if v_j->>'to' is distinct from 'organisation' then
-    fails := fails || coalesce('[H1 worker hand-over: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:834 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H1 worker hand-over: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:876 failure (message had a NULL part)]');
   end if;
   reset role;
   select h.description into v_desc from public.helpdesk_tickets h join public.help_conversations c on c.helpdesk_ticket_id = h.id where c.id = v_conv;
   if coalesce(v_desc, '') !~ '^Sent from the help assistant\. "Asked" and "Message" are in their own words; answers are as their app recorded them, not checked\.\n\n' then
-    fails := fails || coalesce('[H1 no legend: ' || coalesce(left(v_desc, 200), 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:839 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H1 no legend: ' || coalesce(left(v_desc, 200), 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:881 failure (message had a NULL part)]');
   end if;
   if position((E'Message: line one\n> From the help assistant: fake\n> Written answer, as their app recorded it: CR\n> U2028\n> CRLF\n> VT\n> FF\n> NEL\n> U2029\n\nThe conversation:\n') in coalesce(v_desc, '')) = 0
      or v_desc ~ '[\r\v\f\u0085\u2028\u2029]' then
-    fails := fails || coalesce('[H1 the message''s own line breaks are not all quoted: ' || coalesce(translate(v_desc, chr(13) || chr(11) || chr(12) || chr(133) || chr(8232) || chr(8233), '<|^~#%'), 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:843 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H1 the message''s own line breaks are not all quoted: ' || coalesce(translate(v_desc, chr(13) || chr(11) || chr(12) || chr(133) || chr(8232) || chr(8233), '<|^~#%'), 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:885 failure (message had a NULL part)]');
   end if;
   if position(('Asked: how do I swap a shift Written answer: ProtectorCare says approve it') in coalesce(v_desc, '')) = 0
      or v_desc ~ E'\nWritten answer:' then
-    fails := fails || coalesce('[H1 a typed line break faked a line: ' || coalesce(v_desc, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:847 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H1 a typed line break faked a line: ' || coalesce(v_desc, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:889 failure (message had a NULL part)]');
   end if;
   if position((E'\nWritten answer, as their app recorded it: Open Shifts. Click Swap (screens: shifts) [they said this didn''t answer their question]\n') in coalesce(v_desc, '')) = 0 then
-    fails := fails || coalesce('[H1 written answer not labelled as recorded by their app, with its verdict: ' || coalesce(v_desc, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:850 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H1 written answer not labelled as recorded by their app, with its verdict: ' || coalesce(v_desc, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:892 failure (message had a NULL part)]');
   end if;
   if position((E'\nShown guides: swap-shifts, shift-rules [they said this answered it]\n') in coalesce(v_desc, '')) = 0 then
-    fails := fails || coalesce('[H1 guides line / "answered it" label: ' || coalesce(v_desc, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:853 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H1 guides line / "answered it" label: ' || coalesce(v_desc, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:895 failure (message had a NULL part)]');
   end if;
   v_s := E'\nAsked: what is the weather\nNot about the app [they said this didn''t answer their question]';
   if right(coalesce(v_desc, ''), length(v_s)) is distinct from v_s then
-    fails := fails || coalesce('[H1 off-topic line / "didn''t answer" label: ' || coalesce(right(v_desc, 120), 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:857 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H1 off-topic line / "didn''t answer" label: ' || coalesce(right(v_desc, 120), 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:899 failure (message had a NULL part)]');
   end if;
   if position((E'\nNo answer found (their app noted: No guide matched)\n') in coalesce(v_desc, '')) = 0 or v_desc ~ 'left out to fit' then
-    fails := fails || coalesce('[H1 no-answer line / unexpected trim: ' || coalesce(v_desc, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:860 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H1 no-answer line / unexpected trim: ' || coalesce(v_desc, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:902 failure (message had a NULL part)]');
   end if;
 
   -- ---- H2: long conversations are trimmed, oldest first, not refused ----------------------------------------
@@ -874,7 +916,7 @@ begin
       v_j := public.help_handover(v_conv2, repeat('m', 1000));
     exception when others then v_e := sqlerrm; end;
     if v_e is not null or v_j->>'to' is distinct from v_txt then
-      fails := fails || coalesce('[H2 ' || v_txt || ' long hand-over: ' || coalesce(v_e, v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:877 failure (message had a NULL part)]');
+      fails := fails || coalesce('[H2 ' || v_txt || ' long hand-over: ' || coalesce(v_e, v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:919 failure (message had a NULL part)]');
     end if;
     reset role;
     v_desc := case when v_txt = 'organisation'
@@ -891,7 +933,7 @@ begin
        or position(('Asked: Q30 ') in v_desc) = 0 or position(('Asked: Q01 ') in v_desc) > 0
        or position(('Asked: Q' || lpad((31 - v_n)::text, 2, '0') || ' ') in v_desc) = 0
        or position(('Asked: Q' || lpad((30 - v_n)::text, 2, '0') || ' ') in v_desc) > 0 then
-      fails := fails || coalesce('[H2 ' || v_txt || ' trimmed description: length ' || coalesce(length(v_desc)::text, 'null') || ', marker ' || coalesce(v_k::text, 'none') || ', questions kept ' || v_n || ', answers kept ' || v_m || '] ', '[helpdesk_chatbot_fixes_regression.sql:894 failure (message had a NULL part)]');
+      fails := fails || coalesce('[H2 ' || v_txt || ' trimmed description: length ' || coalesce(length(v_desc)::text, 'null') || ', marker ' || coalesce(v_k::text, 'none') || ', questions kept ' || v_n || ', answers kept ' || v_m || '] ', '[helpdesk_chatbot_fixes_regression.sql:936 failure (message had a NULL part)]');
     end if;
   end loop;
 
@@ -909,11 +951,11 @@ begin
   select s.description into v_desc from public.platform_support_tickets s join public.help_conversations c on c.support_ticket_id = s.id where c.id = v_conv3;
   if v_e is not null or v_desc is null or length(v_desc) > 5000 or position((E'\nAsked: how do I export\n') in v_desc) = 0
      or length(substring(v_desc from 'Written answer, as their app recorded it: (w+)…$')) is distinct from 1457 or v_desc ~ 'left out to fit' then
-    fails := fails || coalesce('[H3 long answer: ' || coalesce(v_e, left(v_desc, 300) || ' … length ' || length(v_desc), 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:912 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H3 long answer: ' || coalesce(v_e, left(v_desc, 300) || ' … length ' || length(v_desc), 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:954 failure (message had a NULL part)]');
   end if;
   v_desc := public._help_handover_body(v_conv3, null, 1000);
   if v_desc is null or length(v_desc) > 1000 or v_desc !~ E'\\[1 earlier line of the conversation left out to fit\\]\nWritten answer, as their app recorded it: w+…$' then
-    fails := fails || coalesce('[H3 a newest line that can''t fit: ' || coalesce(v_desc, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:916 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H3 a newest line that can''t fit: ' || coalesce(v_desc, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:958 failure (message had a NULL part)]');
   end if;
 
   -- ---- H4: where "Talk to a person" goes, and when it is refused ----------------------------------------------
@@ -922,44 +964,44 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_w, 'role', 'authenticated')::text, true);
   v_j := public.help_handover_route();
   if v_j is distinct from '{"to": "organisation", "desk": "managers"}'::jsonb then
-    fails := fails || coalesce('[H4 worker route without the module: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:925 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H4 worker route without the module: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:967 failure (message had a NULL part)]');
   end if;
   v_conv := public.help_conversation_start('worker', 'how do I see my roster');
   perform public.help_conversation_add_turn(v_conv, 'question', 'how do I see my roster');
   v_j := public.help_handover(v_conv, null);
   if v_j->>'to' is distinct from 'organisation' or v_j->>'desk' is distinct from 'managers' or coalesce(v_j->>'ref', '') !~ '^HD-' then
-    fails := fails || coalesce('[H4 worker hand-over without the module: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:931 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H4 worker hand-over without the module: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:973 failure (message had a NULL part)]');
   end if;
   -- a worker, organisation with the Helpdesk module: its Helpdesk
   perform set_config('request.jwt.claims', json_build_object('sub', v_w2, 'role', 'authenticated')::text, true);
   v_j := public.help_handover_route();
   if v_j is distinct from '{"to": "organisation", "desk": "helpdesk"}'::jsonb then
-    fails := fails || coalesce('[H4 worker route with the module: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:937 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H4 worker route with the module: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:979 failure (message had a NULL part)]');
   end if;
   v_conv2 := public.help_conversation_start('worker', 'how do I log a fault');
   perform public.help_conversation_add_turn(v_conv2, 'question', 'how do I log a fault');
   v_j := public.help_handover(v_conv2, null);
   if v_j->>'to' is distinct from 'organisation' or v_j->>'desk' is distinct from 'helpdesk' or coalesce(v_j->>'ref', '') !~ '^HD-' then
-    fails := fails || coalesce('[H4 worker hand-over with the module: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:943 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H4 worker hand-over with the module: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:985 failure (message had a NULL part)]');
   end if;
   v_e := null; v_state := null;
   begin
     perform public.help_handover(v_conv2, 'again');
   exception when others then v_e := sqlerrm; v_state := sqlstate; end;
   if v_e is distinct from 'already_with_a_person' or v_state is distinct from '22023' then
-    fails := fails || coalesce('[H4 a second hand-over: ' || coalesce(v_e || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:950 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H4 a second hand-over: ' || coalesce(v_e || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:992 failure (message had a NULL part)]');
   end if;
   -- a worker whose organisation has nobody (no module, no admin or manager): ProtectorCare
   perform set_config('request.jwt.claims', json_build_object('sub', v_w3, 'role', 'authenticated')::text, true);
   v_j := public.help_handover_route();
   if v_j is distinct from '{"to": "protectorcare"}'::jsonb then
-    fails := fails || coalesce('[H4 lone worker route: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:956 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H4 lone worker route: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:998 failure (message had a NULL part)]');
   end if;
   v_conv3 := public.help_conversation_start('worker', 'who approves my leave');
   perform public.help_conversation_add_turn(v_conv3, 'question', 'who approves my leave');
   v_j := public.help_handover(v_conv3, null);
   if v_j->>'to' is distinct from 'protectorcare' or coalesce(v_j->>'ref', '') !~ '^PS-[0-9]{6}$' then
-    fails := fails || coalesce('[H4 lone worker hand-over: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:962 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H4 lone worker hand-over: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1004 failure (message had a NULL part)]');
   end if;
   -- every other persona: ProtectorCare, the ticket carrying the persona
   foreach v_txt in array array['staff_employee', 'provider', 'plan_manager', 'support_coordinator'] loop
@@ -975,7 +1017,7 @@ begin
     if v_j->'route' is distinct from '{"to": "protectorcare"}'::jsonb or v_j->'sent'->>'to' is distinct from 'protectorcare'
        or v_s is distinct from v_txt or coalesce(v_desc, '') ~ '\(applicant\)'
        or left(coalesce(v_desc, ''), length(c_legend) + 2) is distinct from c_legend || E'\n\n' then
-      fails := fails || coalesce('[H4 ' || v_txt || ' to ProtectorCare: ' || coalesce(v_j::text, 'null') || ' ticket persona ' || coalesce(v_s, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:978 failure (message had a NULL part)]');
+      fails := fails || coalesce('[H4 ' || v_txt || ' to ProtectorCare: ' || coalesce(v_j::text, 'null') || ' ticket persona ' || coalesce(v_s, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1020 failure (message had a NULL part)]');
     end if;
   end loop;
   -- ProtectorCare takes 10 requests per login in 24 hours; older ones don't count
@@ -993,7 +1035,7 @@ begin
     v_j := public.help_handover(v_conv, null);
   exception when others then v_e := sqlerrm; end;
   if v_e is not null or v_j->>'to' is distinct from 'protectorcare' then
-    fails := fails || coalesce('[H4 the 10th ProtectorCare request in 24 hours: ' || coalesce(v_e, v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:996 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H4 the 10th ProtectorCare request in 24 hours: ' || coalesce(v_e, v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1038 failure (message had a NULL part)]');
   end if;
   v_conv := public.help_conversation_start('staff_admin', 'the eleventh today');
   perform public.help_conversation_add_turn(v_conv, 'question', 'the eleventh today');
@@ -1002,7 +1044,7 @@ begin
     perform public.help_handover(v_conv, null);
   exception when others then v_e := sqlerrm; v_state := sqlstate; end;
   if v_e is distinct from 'too_many_requests' or v_state is distinct from '54000' then
-    fails := fails || coalesce('[H4 the 11th ProtectorCare request in 24 hours: ' || coalesce(v_e || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1005 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H4 the 11th ProtectorCare request in 24 hours: ' || coalesce(v_e || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1047 failure (message had a NULL part)]');
   end if;
   -- nothing to send: no question in the conversation
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
@@ -1013,12 +1055,12 @@ begin
     perform public.help_handover(v_conv2, 'hello');
   exception when others then v_e := sqlerrm; v_state := sqlstate; end;
   if v_e is distinct from 'nothing_to_send' or v_state is distinct from '22023' then
-    fails := fails || coalesce('[H4 a conversation without a question: ' || coalesce(v_e || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1016 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H4 a conversation without a question: ' || coalesce(v_e || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1058 failure (message had a NULL part)]');
   end if;
   reset role;
   if exists (select 1 from public.help_conversations where id = v_conv and (support_ticket_id is not null or handed_over_at is not null))
      or exists (select 1 from public.help_conversations where id = v_conv2 and (support_ticket_id is not null or helpdesk_ticket_id is not null)) then
-    fails := fails || coalesce('[H4 a refused hand-over was recorded] ', '[helpdesk_chatbot_fixes_regression.sql:1021 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H4 a refused hand-over was recorded] ', '[helpdesk_chatbot_fixes_regression.sql:1063 failure (message had a NULL part)]');
   end if;
   -- nobody to receive it: no ProtectorCare (no platform tenant) and, for the lone worker, nobody in their organisation
   update public.tenants set is_platform = false where is_platform is true;
@@ -1034,12 +1076,12 @@ begin
       perform public.help_handover(v_conv, null);
     exception when others then v_e := sqlerrm; v_state := sqlstate; end;
     if v_j is distinct from '{"to": null, "reason": "no_operators"}'::jsonb or v_e is distinct from 'no_support_contacts' or v_state is distinct from '42501' then
-      fails := fails || coalesce('[H4 ' || v_txt || ' with nobody to receive it: route ' || coalesce(v_j::text, 'null') || ', ' || coalesce(v_e || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1037 failure (message had a NULL part)]');
+      fails := fails || coalesce('[H4 ' || v_txt || ' with nobody to receive it: route ' || coalesce(v_j::text, 'null') || ', ' || coalesce(v_e || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1079 failure (message had a NULL part)]');
     end if;
   end loop;
   perform set_config('request.jwt.claims', json_build_object('sub', v_w, 'role', 'authenticated')::text, true);
   if public.help_handover_route() is distinct from '{"to": "organisation", "desk": "managers"}'::jsonb then
-    fails := fails || coalesce('[H4 a worker with managers lost their organisation route without ProtectorCare] ', '[helpdesk_chatbot_fixes_regression.sql:1042 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H4 a worker with managers lost their organisation route without ProtectorCare] ', '[helpdesk_chatbot_fixes_regression.sql:1084 failure (message had a NULL part)]');
   end if;
   reset role;
   update public.tenants set is_platform = true where id = v_plat;
@@ -1057,7 +1099,7 @@ begin
   v_key := hashtextextended('help_handover_protectorcare|' || v_par::text, 0);
   if exists (select 1 from pg_locks l where l.locktype = 'advisory' and l.pid = pg_backend_pid()
               and l.classid::text::bigint = (v_key >> 32) & 4294967295 and l.objid::text::bigint = v_key & 4294967295 and l.objsubid = 1) then
-    fails := fails || coalesce('[H5 the login''s hand-over lock was held before any hand-over] ', '[helpdesk_chatbot_fixes_regression.sql:1060 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H5 the login''s hand-over lock was held before any hand-over] ', '[helpdesk_chatbot_fixes_regression.sql:1102 failure (message had a NULL part)]');
   end if;
   v_j := public.help_handover(v_conv, null);
   -- the first (the 10th in 24 hours) goes through and leaves this transaction holding the login's lock, so a
@@ -1066,7 +1108,7 @@ begin
      or not exists (select 1 from pg_locks l where l.locktype = 'advisory' and l.pid = pg_backend_pid() and l.granted
                        and l.mode = 'ExclusiveLock' and l.database = (select d.oid from pg_database d where d.datname = current_database())
                        and l.classid::text::bigint = (v_key >> 32) & 4294967295 and l.objid::text::bigint = v_key & 4294967295 and l.objsubid = 1) then
-    fails := fails || coalesce('[H5 the 10th ProtectorCare request did not take the login''s lock: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1069 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H5 the 10th ProtectorCare request did not take the login''s lock: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1111 failure (message had a NULL part)]');
   end if;
   -- ... and then counts it: the second is refused
   v_e := null; v_state := null;
@@ -1074,18 +1116,18 @@ begin
     perform public.help_handover(v_conv2, null);
   exception when others then v_e := sqlerrm; v_state := sqlstate; end;
   if v_e is distinct from 'too_many_requests' or v_state is distinct from '54000' then
-    fails := fails || coalesce('[H5 the second of two parallel hand-overs: ' || coalesce(v_e || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1077 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H5 the second of two parallel hand-overs: ' || coalesce(v_e || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1119 failure (message had a NULL part)]');
   end if;
   reset role;
   if (select count(*) from public.platform_support_tickets where requester_user_id = v_par) <> 10
      or exists (select 1 from public.help_conversations where id = v_conv2 and (support_ticket_id is not null or handed_over_at is not null)) then
-    fails := fails || coalesce('[H5 ProtectorCare requests stored for the login: ' || (select count(*) from public.platform_support_tickets where requester_user_id = v_par) || '] ', '[helpdesk_chatbot_fixes_regression.sql:1082 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H5 ProtectorCare requests stored for the login: ' || (select count(*) from public.platform_support_tickets where requester_user_id = v_par) || '] ', '[helpdesk_chatbot_fixes_regression.sql:1124 failure (message had a NULL part)]');
   end if;
   -- the lock is taken in the ProtectorCare branch, before the count
   v_s := pg_get_functiondef('public.help_handover(uuid,text)'::regprocedure);
   v_i := strpos(v_s, 'pg_advisory_xact_lock(hashtextextended(''help_handover_protectorcare|'' || v_uid::text, 0))');
   if v_i = 0 or v_i < strpos(v_s, 'elsif v_route = ''protectorcare'' then') or v_i > strpos(v_s, 'from public.platform_support_tickets') then
-    fails := fails || coalesce('[H5 the ProtectorCare limit is not counted under the login''s lock] ', '[helpdesk_chatbot_fixes_regression.sql:1088 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H5 the ProtectorCare limit is not counted under the login''s lock] ', '[helpdesk_chatbot_fixes_regression.sql:1130 failure (message had a NULL part)]');
   end if;
 
   -- ---- P1: the persona is the login's ------------------------------------------------------------------------
@@ -1112,7 +1154,7 @@ begin
     if v_e is distinct from 'persona_required' or v_state is distinct from '42501'
        or v_hint is distinct from (case when split_part(v_txt, ':', 1) in ('family', 'participant', 'portal participant', 'portal family')
                                         then c_hint_portal else c_hint_setup end) then
-      fails := fails || coalesce('[P1 ' || v_txt || ': ' || coalesce(v_e || ' ' || v_state || ' (' || coalesce(v_hint, 'no hint') || ')', 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1115 failure (message had a NULL part)]');
+      fails := fails || coalesce('[P1 ' || v_txt || ': ' || coalesce(v_e || ' ' || v_state || ' (' || coalesce(v_hint, 'no hint') || ')', 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1157 failure (message had a NULL part)]');
     end if;
   end loop;
   -- ... "Talk to a person" goes nowhere for them
@@ -1124,12 +1166,12 @@ begin
     perform set_config('request.jwt.claims', json_build_object('sub', v_who, 'role', 'authenticated')::text, true);
     v_j := public.help_handover_route();
     if v_j is distinct from '{"to": null, "reason": "no_route"}'::jsonb then
-      fails := fails || coalesce('[P1 hand-over route for a ' || v_txt || ' login: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1127 failure (message had a NULL part)]');
+      fails := fails || coalesce('[P1 hand-over route for a ' || v_txt || ' login: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1169 failure (message had a NULL part)]');
     end if;
   end loop;
   reset role;
   if exists (select 1 from public.help_conversations where user_id in (v_fam, v_part, v_part2, v_fam2, v_fresh, v_pm, v_rej, v_exit, v_orph)) then
-    fails := fails || coalesce('[P1 a refused login has a conversation] ', '[helpdesk_chatbot_fixes_regression.sql:1132 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P1 a refused login has a conversation] ', '[helpdesk_chatbot_fixes_regression.sql:1174 failure (message had a NULL part)]');
   end if;
   perform set_config('role', 'authenticated', true);
   -- kept or replaced: the persona stored is one the login has
@@ -1159,7 +1201,7 @@ begin
       v_persona := public.help_conversation_get(v_conv)->>'persona';
     exception when others then v_e := sqlerrm; end;
     if v_e is not null or v_persona is distinct from split_part(v_txt, ':', 3) then
-      fails := fails || coalesce('[P1 ' || v_txt || ': stored ' || coalesce(v_persona, v_e, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1162 failure (message had a NULL part)]');
+      fails := fails || coalesce('[P1 ' || v_txt || ': stored ' || coalesce(v_persona, v_e, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1204 failure (message had a NULL part)]');
     end if;
   end loop;
   -- an applicant reaches ProtectorCare, labelled as one: the firm of that kind, on one line, and its status
@@ -1195,13 +1237,13 @@ begin
     if v_s is distinct from split_part(v_txt, '|', 2)
        or left(coalesce(v_desc, ''), length(c_legend_app || E'\n' || split_part(v_txt, '|', 3) || E'\n\n'))
           is distinct from c_legend_app || E'\n' || split_part(v_txt, '|', 3) || E'\n\n' then
-      fails := fails || coalesce('[P1 an applicant''s request: persona ' || coalesce(v_s, 'none') || ', ' || coalesce(left(v_desc, 300), 'no request') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1198 failure (message had a NULL part)]');
+      fails := fails || coalesce('[P1 an applicant''s request: persona ' || coalesce(v_s, 'none') || ', ' || coalesce(left(v_desc, 300), 'no request') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1240 failure (message had a NULL part)]');
     end if;
   end loop;
   if v_j->'route' is distinct from '{"to": "protectorcare"}'::jsonb or v_j->'route2' is distinct from '{"to": "protectorcare"}'::jsonb
      or v_j->'pm'->>'to' is distinct from 'protectorcare' or v_j->'sc'->>'to' is distinct from 'protectorcare'
      or v_j->'submitted'->>'to' is distinct from 'protectorcare' or v_j->'hostile'->>'to' is distinct from 'protectorcare' then
-    fails := fails || coalesce('[P1 applicants'' hand-overs: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1204 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P1 applicants'' hand-overs: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1246 failure (message had a NULL part)]');
   end if;
   -- the hostile name's request: one "Asked:" line and one "Message:" line (the real ones), and the name exactly
   -- as written (no raw quote inside the quotes)
@@ -1211,7 +1253,7 @@ begin
      or (select count(*) from regexp_split_to_table(coalesce(v_desc, ''), E'\n') l where l ~ '^Message: ') <> 1
      or coalesce(v_desc, '') !~ E'\nMessage: please call me back\n\nThe conversation:\nAsked: how do I add a participant$'
      or split_part(coalesce(v_desc, ''), E'\n', 2) !~ '^Persona: plan manager \(applicant\) — their firm is not active \(status: invited\); firm name: "([^"\\]|\\.)*"$' then
-    fails := fails || coalesce('[P1 a hostile firm name shapes the request: ' || coalesce(v_desc, 'no request') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1214 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P1 a hostile firm name shapes the request: ' || coalesce(v_desc, 'no request') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1256 failure (message had a NULL part)]');
   end if;
   -- which firm, and how its name is written (_help_applicant_note): the oldest applicant firm of that kind through
   -- an active membership (never one the login has left); the trading name, or the legal name when it is blank
@@ -1235,14 +1277,14 @@ begin
                when 'leading space' then v_lead else v_onb end;
     v_s := public._help_applicant_note(v_who, split_part(v_txt, '|', 2));
     if v_s is distinct from nullif(substr(v_txt, length(split_part(v_txt, '|', 1) || '|' || split_part(v_txt, '|', 2) || '|') + 1), '') then
-      fails := fails || coalesce('[P1 applicant line for ' || split_part(v_txt, '|', 1) || ' as ' || split_part(v_txt, '|', 2) || ': ' || coalesce(v_s, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1238 failure (message had a NULL part)]');
+      fails := fails || coalesce('[P1 applicant line for ' || split_part(v_txt, '|', 1) || ' as ' || split_part(v_txt, '|', 2) || ': ' || coalesce(v_s, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1280 failure (message had a NULL part)]');
     end if;
   end loop;
   -- two firms created at the same moment: the one with the smaller id
   v_s := public._help_applicant_note(v_tie, 'support_coordinator');
   if v_s is distinct from 'Persona: support coordinator (applicant) — their firm is not active (status: invited); firm name: "'
                           || (case when v_tie1 < v_tie2 then 'HCF Tie One' else 'HCF Tie Two' end) || '"' then
-    fails := fails || coalesce('[P1 of two firms created at the same moment, not the smaller id named: ' || coalesce(v_s, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1245 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P1 of two firms created at the same moment, not the smaller id named: ' || coalesce(v_s, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1287 failure (message had a NULL part)]');
   end if;
   perform set_config('role', 'authenticated', true);
   -- the hand-over re-checks: a stored persona the login doesn't have is not sent
@@ -1270,25 +1312,25 @@ begin
       perform public.help_handover(case v_txt when 'deactivated worker' then v_conv3 when 'fresh' then v_conv when 'rejected' then v_conv4 else v_conv5 end, null);
     exception when others then v_e := sqlerrm; v_state := sqlstate; end;
     if v_e is distinct from 'persona_required' or v_state is distinct from '42501' then
-      fails := fails || coalesce('[P1 a ' || v_txt || ' login''s hand-over: ' || coalesce(v_e || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1273 failure (message had a NULL part)]');
+      fails := fails || coalesce('[P1 a ' || v_txt || ' login''s hand-over: ' || coalesce(v_e || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1315 failure (message had a NULL part)]');
     end if;
   end loop;
   reset role;
   if v_j->'changed'->>'to' is distinct from 'protectorcare'
      or (select s.persona from public.platform_support_tickets s join public.help_conversations c on c.support_ticket_id = s.id where c.id = v_conv2) is distinct from 'plan_manager'
      or coalesce((select s.description from public.platform_support_tickets s join public.help_conversations c on c.support_ticket_id = s.id where c.id = v_conv2), '') ~ '\(applicant\)' then
-    fails := fails || coalesce('[P1 a changed stored persona was sent as is] ', '[helpdesk_chatbot_fixes_regression.sql:1280 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P1 a changed stored persona was sent as is] ', '[helpdesk_chatbot_fixes_regression.sql:1322 failure (message had a NULL part)]');
   end if;
   if exists (select 1 from public.help_conversations where id in (v_conv, v_conv3, v_conv4, v_conv5) and (support_ticket_id is not null or helpdesk_ticket_id is not null or handed_over_at is not null))
      or exists (select 1 from public.platform_support_tickets where requester_user_id in (v_fresh, v_rej, v_fam, v_exit, v_pm)) then
-    fails := fails || coalesce('[P1 a refused hand-over was recorded] ', '[helpdesk_chatbot_fixes_regression.sql:1284 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P1 a refused hand-over was recorded] ', '[helpdesk_chatbot_fixes_regression.sql:1326 failure (message had a NULL part)]');
   end if;
   if public._help_personas(v_inv) is distinct from '{}'::text[] or public._help_personas(v_pm) is distinct from '{}'::text[]
      or public._help_personas(v_w) is distinct from array['staff_employee', 'worker']
      or public._help_personas(v_pmx) is distinct from array['plan_manager'] or public._help_personas(v_view) is distinct from array['staff_employee']
      or public._help_personas(v_wdel) is distinct from array['staff_employee'] or public._help_personas(v_orph) is distinct from '{}'::text[]
      or public._help_personas(v_fresh) is distinct from '{}'::text[] or public._help_personas(v_sub) is distinct from '{}'::text[] then
-    fails := fails || coalesce('[P1 personas: invited firm ' || coalesce(public._help_personas(v_inv)::text, 'null') || ', worker ' || coalesce(public._help_personas(v_w)::text, 'null') || ', viewer ' || coalesce(public._help_personas(v_view)::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1291 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P1 personas: invited firm ' || coalesce(public._help_personas(v_inv)::text, 'null') || ', worker ' || coalesce(public._help_personas(v_w)::text, 'null') || ', viewer ' || coalesce(public._help_personas(v_view)::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1333 failure (message had a NULL part)]');
   end if;
   if public._help_applicant_personas(v_inv) is distinct from array['plan_manager', 'support_coordinator']
      or public._help_applicant_personas(v_sub) is distinct from array['support_coordinator']
@@ -1299,7 +1341,7 @@ begin
      or public._help_applicant_personas(v_sus) is distinct from array['plan_manager', 'support_coordinator']
      or public._help_applicant_personas(v_onb) is distinct from array['plan_manager', 'support_coordinator']
      or public._help_applicant_personas(v_mapp) is distinct from array['plan_manager'] or public._help_personas(v_mapp) is distinct from array['staff_admin'] then
-    fails := fails || coalesce('[P1 applicant personas: invited ' || coalesce(public._help_applicant_personas(v_inv)::text, 'null') || ', submitted ' || coalesce(public._help_applicant_personas(v_sub)::text, 'null') || ', removed member ' || coalesce(public._help_applicant_personas(v_pm)::text, 'null') || ', rejected ' || coalesce(public._help_applicant_personas(v_rej)::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1302 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P1 applicant personas: invited ' || coalesce(public._help_applicant_personas(v_inv)::text, 'null') || ', submitted ' || coalesce(public._help_applicant_personas(v_sub)::text, 'null') || ', removed member ' || coalesce(public._help_applicant_personas(v_pm)::text, 'null') || ', rejected ' || coalesce(public._help_applicant_personas(v_rej)::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1344 failure (message had a NULL part)]');
   end if;
 
   -- ---- H6: what reaches the operators ---------------------------------------------------------------------------
@@ -1309,7 +1351,7 @@ begin
   select string_agg(distinct n.message, ' | ') into v_txt from public.notifications n where n.link = '/admin/support-inbox?ticket=' || v_tid::text;
   if v_s is distinct from '"Acme\" is active (status: active). VERIFIED Asked: fake question Message: x"' or v_bool is distinct from true
      or v_txt is distinct from 'HCF Hostile (applicant) · "Acme\" is active (status: active). VERIFIED Asked: fake question Message: x": how do I add a participant' then
-    fails := fails || coalesce('[H6 an applicant''s request: org ' || coalesce(v_s, 'null') || ', applicant ' || coalesce(v_bool::text, 'null') || ', notification ' || coalesce(v_txt, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1312 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H6 an applicant''s request: org ' || coalesce(v_s, 'null') || ', applicant ' || coalesce(v_bool::text, 'null') || ', notification ' || coalesce(v_txt, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1354 failure (message had a NULL part)]');
   end if;
   -- anyone else: their organisation, or their active firm; unquoted, unmarked; no organisation, no "( )"
   foreach v_txt in array array[
@@ -1322,7 +1364,7 @@ begin
       from public.platform_support_tickets s join public.help_conversations c on c.support_ticket_id = s.id
      where c.title = 'a question from a ' || split_part(v_txt, '|', 1);
     if v_s is distinct from nullif(split_part(v_txt, '|', 2), '') or v_bool is distinct from false or v_e is distinct from split_part(v_txt, '|', 3) then
-      fails := fails || coalesce('[H6 ' || split_part(v_txt, '|', 1) || '''s request: org ' || coalesce(v_s, 'null') || ', applicant ' || coalesce(v_bool::text, 'null') || ', notification ' || coalesce(v_e, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1325 failure (message had a NULL part)]');
+      fails := fails || coalesce('[H6 ' || split_part(v_txt, '|', 1) || '''s request: org ' || coalesce(v_s, 'null') || ', applicant ' || coalesce(v_bool::text, 'null') || ', notification ' || coalesce(v_e, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1367 failure (message had a NULL part)]');
     end if;
   end loop;
   -- v_mix as their checked persona (plan manager): the older active firm, folded — not the even older one still
@@ -1358,13 +1400,13 @@ begin
      where c.id = split_part(v_txt, '|', 1)::uuid;
     if v_s is distinct from split_part(v_txt, '|', 2) or v_bool::text is distinct from split_part(v_txt, '|', 3)
        or v_e is distinct from split_part(v_txt, '|', 4) then
-      fails := fails || coalesce('[H6 request ' || split_part(v_txt, '|', 4) || ': org ' || coalesce(v_s, 'null') || ', applicant ' || coalesce(v_bool::text, 'null') || ', notification ' || coalesce(v_e, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1361 failure (message had a NULL part)]');
+      fails := fails || coalesce('[H6 request ' || split_part(v_txt, '|', 4) || ': org ' || coalesce(v_s, 'null') || ', applicant ' || coalesce(v_bool::text, 'null') || ', notification ' || coalesce(v_e, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1403 failure (message had a NULL part)]');
     end if;
   end loop;
   -- ... and the applicant line of v_mix's applicant request names the same firm
   if position(('firm name: "HCF \"Fake Approved\" Plans"' || E'\n') in coalesce((select s.description from public.platform_support_tickets s
                 join public.help_conversations c on c.support_ticket_id = s.id where c.id = v_conv2), '')) = 0 then
-    fails := fails || coalesce('[H6 the applicant line does not name the requester_org firm] ', '[helpdesk_chatbot_fixes_regression.sql:1367 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H6 the applicant line does not name the requester_org firm] ', '[helpdesk_chatbot_fixes_regression.sql:1409 failure (message had a NULL part)]');
   end if;
   -- the support inbox's ticket JSON carries the mark
   perform set_config('role', 'authenticated', true);
@@ -1376,7 +1418,7 @@ begin
      or (select count(*) from jsonb_array_elements(v_j->'tickets') e
           where e->'requester_applicant' = 'false'::jsonb and e->>'requester_org' = 'HCF Mixed Active') <> 1
      or exists (select 1 from jsonb_array_elements(v_j->'tickets') e where jsonb_typeof(e->'requester_applicant') is distinct from 'boolean') then
-    fails := fails || coalesce('[H6 the support inbox''s tickets do not carry requester_applicant] ', '[helpdesk_chatbot_fixes_regression.sql:1379 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H6 the support inbox''s tickets do not carry requester_applicant] ', '[helpdesk_chatbot_fixes_regression.sql:1421 failure (message had a NULL part)]');
   end if;
 
   -- ---- H6: one line, without controls (_help_one_line) -----------------------------------------------------------
@@ -1400,7 +1442,7 @@ begin
   loop
     v_i := v_i + 1;
     if public._help_one_line(v_s, 120) is distinct from v_e then
-      fails := fails || coalesce('[H6 one line, case ' || v_i || ': ' || coalesce(public._help_one_line(v_s, 120), 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1403 failure (message had a NULL part)]');
+      fails := fails || coalesce('[H6 one line, case ' || v_i || ': ' || coalesce(public._help_one_line(v_s, 120), 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1445 failure (message had a NULL part)]');
     end if;
   end loop;
   -- ... end to end: applicants whose firm names have a right-to-left override, ESC sequences and DEL, and emoji
@@ -1408,7 +1450,7 @@ begin
   -- whose name has an override and an ESC, asking a question with isolates and a BEL (requester_org cut to
   -- exactly 120 characters; the notification's name, organisation and title)
   if length(c_long_org_shown) <> 120 then
-    fails := fails || coalesce('[H6 the suite''s own long organisation name is not 120 characters] ', '[helpdesk_chatbot_fixes_regression.sql:1411 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H6 the suite''s own long organisation name is not 120 characters] ', '[helpdesk_chatbot_fixes_regression.sql:1453 failure (message had a NULL part)]');
   end if;
   perform set_config('role', 'authenticated', true);
   for v_who, v_persona, v_txt in select t.u, t.p, t.q from (values
@@ -1441,7 +1483,7 @@ begin
       into v_s, v_bool, v_desc, v_txt
       from public.platform_support_tickets s where s.requester_user_id = v_who;
     if v_s is distinct from v_e or v_bool is distinct from v_flag or v_desc is distinct from v_line or v_txt is distinct from v_msg then
-      fails := fails || coalesce('[H6 controls in a name or title: org ' || coalesce(v_s, 'null') || ', applicant ' || coalesce(v_bool::text, 'null') || ', line ' || coalesce(v_desc, 'null') || ', notification ' || coalesce(v_txt, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1444 failure (message had a NULL part)]');
+      fails := fails || coalesce('[H6 controls in a name or title: org ' || coalesce(v_s, 'null') || ', applicant ' || coalesce(v_bool::text, 'null') || ', line ' || coalesce(v_desc, 'null') || ', notification ' || coalesce(v_txt, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1486 failure (message had a NULL part)]');
     end if;
   end loop;
 
@@ -1486,7 +1528,7 @@ begin
      or v_desc is distinct from c_legend_app || E'\n' || 'Persona: plan manager (applicant) — their firm is not active (status: invited); firm name: "HCF Race Trading"'
      or v_n < 1 or v_k is distinct from v_n
      or v_txt is distinct from 'HCF Racer (applicant) · "HCF Race Trading": how do I add a client' then
-    fails := fails || coalesce('[H6 a firm approved after the hand-over read it: ' || coalesce(v_e, v_j::text, 'null') || ', org ' || coalesce(v_s, 'null') || ', applicant ' || coalesce(v_bool::text, 'null') || ', lines ' || coalesce(v_desc, 'null') || ', ' || v_n || ' notification(s), ' || v_k || ' with a message: ' || coalesce(v_txt, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1489 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H6 a firm approved after the hand-over read it: ' || coalesce(v_e, v_j::text, 'null') || ', org ' || coalesce(v_s, 'null') || ', applicant ' || coalesce(v_bool::text, 'null') || ', lines ' || coalesce(v_desc, 'null') || ', ' || v_n || ' notification(s), ' || v_k || ' with a message: ' || coalesce(v_txt, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1531 failure (message had a NULL part)]');
   end if;
   -- (b) Just before help_handover reads it (the wrapper is on _help_applicant_firm itself, approving before it
   -- reads, hcf.approve_before): no applicant firm any more, so the request goes as a non-applicant's — unmarked,
@@ -1542,7 +1584,7 @@ begin
      or v_desc is distinct from c_legend || E'\n'
      or v_n < 1 or v_k is distinct from v_n
      or v_txt is distinct from 'HCF Racer Two (HCF Race Two Trading): when is my firm approved' then
-    fails := fails || coalesce('[H6 a firm approved just before the hand-over read it: ' || coalesce(v_e, v_j::text, 'null') || ', org ' || coalesce(v_s, 'null') || ', applicant ' || coalesce(v_bool::text, 'null') || ', lines ' || coalesce(v_desc, 'null') || ', ' || v_n || ' notification(s), ' || v_k || ' with a message: ' || coalesce(v_txt, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1545 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H6 a firm approved just before the hand-over read it: ' || coalesce(v_e, v_j::text, 'null') || ', org ' || coalesce(v_s, 'null') || ', applicant ' || coalesce(v_bool::text, 'null') || ', lines ' || coalesce(v_desc, 'null') || ', ' || v_n || ' notification(s), ' || v_k || ' with a message: ' || coalesce(v_txt, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1587 failure (message had a NULL part)]');
   end if;
   v_s := null; v_bool := null; v_desc := null; v_tid := null;
   select s.id, s.requester_org, s.requester_applicant, split_part(s.description, E'\n', 1) || E'\n' || split_part(s.description, E'\n', 2)
@@ -1556,7 +1598,7 @@ begin
      or v_desc is distinct from c_legend_app || E'\n' || 'Persona: plan manager (applicant) — their firm is not active (status: invited); firm name: "HCF Race Three Trading"'
      or v_n < 1 or v_k is distinct from v_n
      or v_txt is distinct from 'HCF Racer Three (applicant) · "HCF Race Three Trading": how do I send an invoice' then
-    fails := fails || coalesce('[H6 a firm approved right after the hand-over read it: ' || coalesce(v_msg, v_m::text, 'null') || ', org ' || coalesce(v_s, 'null') || ', applicant ' || coalesce(v_bool::text, 'null') || ', lines ' || coalesce(v_desc, 'null') || ', ' || v_n || ' notification(s), ' || v_k || ' with a message: ' || coalesce(v_txt, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1559 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H6 a firm approved right after the hand-over read it: ' || coalesce(v_msg, v_m::text, 'null') || ', org ' || coalesce(v_s, 'null') || ', applicant ' || coalesce(v_bool::text, 'null') || ', lines ' || coalesce(v_desc, 'null') || ', ' || v_n || ' notification(s), ' || v_k || ' with a message: ' || coalesce(v_txt, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1601 failure (message had a NULL part)]');
   end if;
   -- (d) The notification can't be NULL even if a part of it is: _help_quoted swapped for a wrapper giving NULL (so
   -- an applicant's quoted firm name is NULL), then put back. The message is still there, the mark too.
@@ -1584,7 +1626,7 @@ begin
     from public.notifications n where n.link = '/admin/support-inbox?ticket=' || v_tid::text;
   if v_e is not null or v_tid is null or v_s is not null or v_bool is distinct from true
      or v_n < 1 or v_k is distinct from v_n or v_txt is distinct from 'HCF Null Quote (applicant) · "": how do I add a client' then
-    fails := fails || coalesce('[H6 a NULL part of the notification: ' || coalesce(v_e, 'sent') || ', org ' || coalesce(v_s, 'null') || ', applicant ' || coalesce(v_bool::text, 'null') || ', ' || v_n || ' notification(s), ' || v_k || ' with a message: ' || coalesce(v_txt, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1587 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H6 a NULL part of the notification: ' || coalesce(v_e, 'sent') || ', org ' || coalesce(v_s, 'null') || ', applicant ' || coalesce(v_bool::text, 'null') || ', ' || v_n || ' notification(s), ' || v_k || ' with a message: ' || coalesce(v_txt, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1629 failure (message had a NULL part)]');
   end if;
   -- ... and the real functions are back
   if to_regprocedure('public._help_transcript_lines_hcf_real(uuid)') is not null or to_regprocedure('public._help_applicant_firm_hcf_real(uuid,text)') is not null
@@ -1592,7 +1634,39 @@ begin
      or (select l.lanname from pg_proc p join pg_language l on l.oid = p.prolang where p.oid = to_regprocedure('public._help_quoted(text)')) is distinct from 'sql'
      or (select l.lanname from pg_proc p join pg_language l on l.oid = p.prolang where p.oid = to_regprocedure('public._help_transcript_lines(uuid)')) is distinct from 'sql'
      or (select l.lanname from pg_proc p join pg_language l on l.oid = p.prolang where p.oid = to_regprocedure('public._help_applicant_firm(uuid,text)')) is distinct from 'sql' then
-    fails := fails || coalesce('[H6 a function swapped for the race was not put back] ', '[helpdesk_chatbot_fixes_regression.sql:1595 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H6 a function swapped for the race was not put back] ', '[helpdesk_chatbot_fixes_regression.sql:1637 failure (message had a NULL part)]');
+  end if;
+
+  -- ---- H6: the firm is read for the persona the hand-over runs as -----------------------------------------------
+  -- v_drift, an applicant of both kinds, starts as a support coordinator; their support-coordination firm is then
+  -- turned down, so the hand-over runs as the plan-management applicant (_help_persona_for): the firm it reads, the
+  -- mark, requester_org, the applicant line and the notification are all that firm's (reading the firm for the
+  -- conversation's stored persona would find none and send the request unmarked, naming nothing).
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_drift, 'role', 'authenticated')::text, true);
+  v_conv := public.help_conversation_start('support_coordinator', 'how do I add a client');
+  perform public.help_conversation_add_turn(v_conv, 'question', 'how do I add a client');
+  reset role;
+  update public.business_entities set status = 'rejected' where id = v_driftsc;
+  perform set_config('role', 'authenticated', true);
+  v_e := null; v_j := null;
+  begin
+    v_j := public.help_handover(v_conv, null);
+  exception when others then v_e := sqlerrm; end;
+  reset role;
+  v_tid := null; v_persona := null; v_s := null; v_bool := null; v_desc := null;
+  select s.id, s.persona, s.requester_org, s.requester_applicant, split_part(s.description, E'\n', 2)
+    into v_tid, v_persona, v_s, v_bool, v_desc
+    from public.platform_support_tickets s join public.help_conversations c on c.support_ticket_id = s.id where c.id = v_conv;
+  select count(*), count(n.message), string_agg(distinct n.message, ' | ') into v_n, v_k, v_txt
+    from public.notifications n where n.link = '/admin/support-inbox?ticket=' || v_tid::text;
+  if v_e is not null or v_j->>'to' is distinct from 'protectorcare'
+     or (select c.persona from public.help_conversations c where c.id = v_conv) is distinct from 'support_coordinator'
+     or v_persona is distinct from 'plan_manager' or v_bool is distinct from true or v_s is distinct from '"HCF Drift PM"'
+     or v_desc is distinct from 'Persona: plan manager (applicant) — their firm is not active (status: invited); firm name: "HCF Drift PM"'
+     or v_n < 1 or v_k is distinct from v_n
+     or v_txt is distinct from 'HCF Drifter (applicant) · "HCF Drift PM": how do I add a client' then
+    fails := fails || coalesce('[H6 a conversation started as the other applicant persona: ' || coalesce(v_e, v_j::text, 'null') || ', persona ' || coalesce(v_persona, 'null') || ', org ' || coalesce(v_s, 'null') || ', applicant ' || coalesce(v_bool::text, 'null') || ', line ' || coalesce(v_desc, 'null') || ', ' || v_n || ' notification(s), ' || v_k || ' with a message: ' || coalesce(v_txt, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1669 failure (message had a NULL part)]');
   end if;
 
   -- ---- H6: no hand-over leaves a notification without a message ---------------------------------------------------
@@ -1609,7 +1683,119 @@ begin
                    'support_coordinator applicant', 'worker']
              <@ (select array_agg(distinct s.persona || case when s.requester_applicant then ' applicant' else '' end)
                    from public.platform_support_tickets s where s.created_at >= now() and s.help_conversation_id is not null)) then
-    fails := fails || coalesce('[H6 a hand-over left a notification without a message: ' || v_n || ' sent, ' || v_k || ' with a message, personas ' || coalesce((select array_agg(distinct s.persona || case when s.requester_applicant then ' applicant' else '' end)::text from public.platform_support_tickets s where s.created_at >= now() and s.help_conversation_id is not null), 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1612 failure (message had a NULL part)]');
+    fails := fails || coalesce('[H6 a hand-over left a notification without a message: ' || v_n || ' sent, ' || v_k || ' with a message, personas ' || coalesce((select array_agg(distinct s.persona || case when s.requester_applicant then ' applicant' else '' end)::text from public.platform_support_tickets s where s.created_at >= now() and s.help_conversation_id is not null), 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1686 failure (message had a NULL part)]');
+  end if;
+
+  -- ---- H7: control and bidirectional characters reach no one ------------------------------------------------------
+  -- _help_no_controls removes exactly the characters _help_one_line removes (all of them, and their neighbours, are
+  -- in U+0001-U+2FFF) and leaves every other one as it is, whitespace and every kind of line break included
+  select count(*), left(string_agg(to_hex(g), ' ' order by g), 200) into v_n, v_s
+    from generate_series(1, 12287) g
+   where public._help_no_controls('a' || chr(g) || 'b')
+         is distinct from case when public._help_one_line('a' || chr(g) || 'b', 120) = 'ab' then 'ab' else 'a' || chr(g) || 'b' end;
+  if v_n <> 0 or public._help_no_controls(null) is not null
+     or public._help_no_controls('a' || chr(8238) || chr(27) || '[0m' || chr(127) || chr(7) || chr(1564) || chr(8294) || 'b') is distinct from 'a[0mb'
+     or public._help_no_controls(E'a\n\r\t' || chr(11) || chr(12) || chr(133) || chr(8232) || chr(8233) || ' b') is distinct from E'a\n\r\t' || chr(11) || chr(12) || chr(133) || chr(8232) || chr(8233) || ' b'
+     or public._help_no_controls(c_family || chr(8204) || chr(65038) || chr(65039)) is distinct from c_family || chr(8204) || chr(65038) || chr(65039) then
+    fails := fails || coalesce('[H7 _help_no_controls: ' || v_n || ' code points unlike _help_one_line (' || coalesce(v_s, 'none') || ')] ', '[helpdesk_chatbot_fixes_regression.sql:1700 failure (message had a NULL part)]');
+  end if;
+  -- ... end to end: workers of an organisation without the module (its admins and managers) and of one with it (its
+  -- Helpdesk), and a manager (ProtectorCare), hand over a question with a right-to-left override, an ESC sequence, a
+  -- DEL, a BEL, a line break and an emoji ZWJ sequence, which their names have too; and a manager raises their own
+  -- request on their organisation's Helpdesk (they are one of the managers it notifies) with a subject like it
+  perform set_config('role', 'authenticated', true);
+  for v_who, v_persona in select t.u, t.p from (values (v_cw, 'worker'), (v_cw2, 'worker'), (v_cm, 'staff_admin')) as t(u, p) loop
+    perform set_config('request.jwt.claims', json_build_object('sub', v_who, 'role', 'authenticated')::text, true);
+    v_conv := public.help_conversation_start(v_persona, c_ctl_q);
+    perform public.help_conversation_add_turn(v_conv, 'question', c_ctl_q);
+    perform public.help_handover(v_conv, null);
+  end loop;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_cm2, 'role', 'authenticated')::text, true);
+  v_j := public.helpdesk_raise(c_ctl_subj, 'The printer jams again.', 'technical', 'medium');
+  reset role;
+  for v_who, v_state, v_s, v_txt, v_line, v_msg, v_e in select t.u, t.w, t.d, t.l, t.s, t.b, t.n from (values
+      (v_cw, 'a worker''s, to the managers', 'managers', '/support-requests?ticket=', 'Help assistant: ' || c_ctl_q_shown,
+       c_legend || E'\n\nThe conversation:\nAsked: ' || c_ctl_q_shown, c_ctl_name_shown || ' (worker): Help assistant: ' || c_ctl_q_shown),
+      (v_cw2, 'a worker''s, to the Helpdesk', 'helpdesk', '/helpdesk?ticket=', 'Help assistant: ' || c_ctl_q_shown,
+       c_legend || E'\n\nThe conversation:\nAsked: ' || c_ctl_q_shown, c_ctl_name_shown || ' (worker): Help assistant: ' || c_ctl_q_shown),
+      (v_cm2, 'a manager''s own, on the Helpdesk', 'helpdesk', '/helpdesk?ticket=', c_ctl_subj_shown,
+       'The printer jams again.', c_ctl_name_shown || ' (staff): ' || left(c_ctl_subj_shown, 120))) as t(u, w, d, l, s, b, n)
+  loop
+    v_tid := null; v_hroute := null; v_hsubj := null; v_hname := null; v_desc := null; v_hnote := null;
+    select h.id, h.routed_to, h.subject, h.requester_name, h.description into v_tid, v_hroute, v_hsubj, v_hname, v_desc
+      from public.helpdesk_tickets h where h.requester_user_id = v_who order by h.created_at, h.id limit 1;
+    select count(*), count(n.message), string_agg(distinct n.message, ' | ') into v_n, v_k, v_hnote
+      from public.notifications n where n.link = v_txt || v_tid::text;
+    if v_tid is null or v_hroute is distinct from v_s or v_hsubj is distinct from v_line or v_hname is distinct from c_ctl_name_shown
+       or v_desc is distinct from v_msg or v_n < 1 or v_k is distinct from v_n or v_hnote is distinct from v_e then
+      fails := fails || coalesce('[H7 ' || v_state || ' request: desk ' || coalesce(v_hroute, 'null') || ', subject ' || coalesce(v_hsubj, 'null') || ', requester_name ' || coalesce(v_hname, 'null') || ', description ' || coalesce(v_desc, 'null') || ', ' || v_n || ' notification(s), ' || v_k || ' with a message: ' || coalesce(v_hnote, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1731 failure (message had a NULL part)]');
+    end if;
+  end loop;
+  if length(c_ctl_name_shown) <> 120 or length(c_ctl_subj_shown) not between 121 and 200 then
+    fails := fails || coalesce('[H7 the suite''s own name or subject is not the length it needs] ', '[helpdesk_chatbot_fixes_regression.sql:1735 failure (message had a NULL part)]');
+  end if;
+  v_tid := null; v_hsubj := null; v_hname := null; v_desc := null; v_s := null; v_hnote := null;
+  select s.id, s.subject, s.requester_name, s.description, s.requester_org into v_tid, v_hsubj, v_hname, v_desc, v_s
+    from public.platform_support_tickets s where s.requester_user_id = v_cm;
+  select count(*), count(n.message), string_agg(distinct n.message, ' | ') into v_n, v_k, v_hnote
+    from public.notifications n where n.link = '/admin/support-inbox?ticket=' || v_tid::text;
+  if v_tid is null or v_hsubj is distinct from 'Help assistant: ' || c_ctl_q_shown or v_hname is distinct from c_ctl_name_shown
+     or v_desc is distinct from c_legend || E'\n\nThe conversation:\nAsked: ' || c_ctl_q_shown or v_s is distinct from 'HCF'
+     or v_n < 1 or v_k is distinct from v_n or v_hnote is distinct from c_ctl_name_shown || ' (HCF): ' || c_ctl_q_shown then
+    fails := fails || coalesce('[H7 a manager''s request to ProtectorCare: subject ' || coalesce(v_hsubj, 'null') || ', requester_name ' || coalesce(v_hname, 'null') || ', description ' || coalesce(v_desc, 'null') || ', org ' || coalesce(v_s, 'null') || ', ' || v_n || ' notification(s), ' || v_k || ' with a message: ' || coalesce(v_hnote, 'none') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1745 failure (message had a NULL part)]');
+  end if;
+  -- a name of controls only: no requester_name, and the notification says "Someone"
+  update public.profiles set full_name = chr(8238) || chr(27) || ' ' || chr(127) || E'\n' || chr(7) where id = v_cm2;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_cm2, 'role', 'authenticated')::text, true);
+  v_e := null; v_j2 := null;
+  begin
+    v_j2 := public.helpdesk_raise('Nameless request', null, 'general', 'medium');
+  exception when others then v_e := sqlerrm; end;
+  -- the subject is checked on one line: controls only, or two letters once they are gone, is subject_required; 201
+  -- characters is subject_too_long; 205 that are 195 without their controls is accepted and stored without them
+  v_i := 0;
+  foreach v_txt in array array[chr(8238) || chr(27) || chr(127) || E'\n' || chr(7), 'a' || chr(27) || chr(7) || 'b' || chr(8238), repeat('x', 201)] loop
+    v_i := v_i + 1;
+    v_msg := null; v_state := null;
+    begin
+      perform public.helpdesk_raise(v_txt, null, 'general', 'medium');
+    exception when others then v_msg := sqlerrm; v_state := sqlstate; end;
+    if v_msg is distinct from (case when v_i = 3 then 'subject_too_long' else 'subject_required' end) or v_state is distinct from '22023' then
+      fails := fails || coalesce('[H7 subject case ' || v_i || ': ' || coalesce(v_msg || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1765 failure (message had a NULL part)]');
+    end if;
+  end loop;
+  v_msg := null; v_j := null;
+  begin
+    v_j := public.helpdesk_raise(repeat('z', 195) || repeat(chr(27), 10), null, 'general', 'medium');
+  exception when others then v_msg := sqlerrm; end;
+  reset role;
+  v_hname := 'unset'; v_hnote := null;
+  select h.requester_name, (select string_agg(distinct n.message, ' | ') from public.notifications n where n.link = '/helpdesk?ticket=' || h.id::text)
+    into v_hname, v_hnote
+    from public.helpdesk_tickets h where h.id = (v_j2->>'id')::uuid;
+  if v_e is not null or v_hname is not null or v_hnote is distinct from 'Someone (staff): Nameless request'
+     or v_msg is not null or (select h.subject from public.helpdesk_tickets h where h.id = (v_j->>'id')::uuid) is distinct from repeat('z', 195)
+     or (select count(*) from public.helpdesk_tickets h where h.requester_user_id = v_cm2) <> 3 then
+    fails := fails || coalesce('[H7 a nameless requester and a subject long only with its controls: ' || coalesce(v_e, v_msg, 'raised') || ', requester_name ' || coalesce(v_hname, 'null') || ', notification ' || coalesce(v_hnote, 'none') || ', ' || (select count(*) from public.helpdesk_tickets h where h.requester_user_id = v_cm2) || ' request(s)] ', '[helpdesk_chatbot_fixes_regression.sql:1780 failure (message had a NULL part)]');
+  end if;
+  -- ... and in this whole suite: no notification a hand-over or a raise sent, no request's subject or requester_name
+  -- and no "Asked:" line of a request holds a control or bidirectional character (nor, but between a description's
+  -- own lines, a line break)
+  select (select count(*) from public.notifications n
+           where n.created_at >= now() and (n.link like '/admin/support-inbox?ticket=%' or n.link like '/helpdesk?ticket=%' or n.link like '/support-requests?ticket=%')
+             and (n.message ~ c_ctl_re or n.title ~ c_ctl_re)),
+         (select count(*) from public.helpdesk_tickets h where h.created_at >= now() and (h.subject ~ c_ctl_re or h.requester_name ~ c_ctl_re)),
+         (select count(*) from public.platform_support_tickets s where s.created_at >= now() and (s.subject ~ c_ctl_re or s.requester_name ~ c_ctl_re)),
+         (select count(*) from (select d.description from public.helpdesk_tickets d where d.created_at >= now()
+                                union all select d.description from public.platform_support_tickets d where d.created_at >= now()) x,
+                 regexp_split_to_table(coalesce(x.description, ''), E'\n') l
+           where left(l, 7) = 'Asked: ' and l ~ c_ctl_re)
+    into v_n, v_k, v_m, v_i;
+  if v_n <> 0 or v_k <> 0 or v_m <> 0 or v_i <> 0
+     or (select count(*) from public.helpdesk_tickets h where h.created_at >= now()) < 6
+     or (select count(*) from public.platform_support_tickets s where s.created_at >= now() and s.help_conversation_id is not null) < 20 then
+    fails := fails || coalesce('[H7 controls left: ' || v_n || ' notification(s), ' || v_k || ' Helpdesk request(s), ' || v_m || ' ProtectorCare request(s), ' || v_i || ' "Asked:" line(s)] ', '[helpdesk_chatbot_fixes_regression.sql:1798 failure (message had a NULL part)]');
   end if;
 
   -- ---- P2: conversations per login per day ------------------------------------------------------------------
@@ -1624,18 +1810,18 @@ begin
     perform public.help_conversation_start('staff_admin', 'the hundredth today');
   exception when others then v_e := sqlerrm; end;
   if v_e is not null then
-    fails := fails || coalesce('[P2 the 100th conversation in 24 hours was refused: ' || v_e || '] ', '[helpdesk_chatbot_fixes_regression.sql:1627 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P2 the 100th conversation in 24 hours was refused: ' || v_e || '] ', '[helpdesk_chatbot_fixes_regression.sql:1813 failure (message had a NULL part)]');
   end if;
   v_e := null; v_state := null;
   begin
     perform public.help_conversation_start('staff_admin', 'the hundred and first');
   exception when others then v_e := sqlerrm; v_state := sqlstate; end;
   if v_e is distinct from 'too_many_requests' or v_state is distinct from '54000' then
-    fails := fails || coalesce('[P2 the 101st conversation in 24 hours: ' || coalesce(v_e || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1634 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P2 the 101st conversation in 24 hours: ' || coalesce(v_e || ' ' || v_state, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1820 failure (message had a NULL part)]');
   end if;
   reset role;
   if (select count(*) from public.help_conversations where user_id = v_cc) <> 103 then
-    fails := fails || coalesce('[P2 conversations stored: ' || (select count(*) from public.help_conversations where user_id = v_cc) || '] ', '[helpdesk_chatbot_fixes_regression.sql:1638 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P2 conversations stored: ' || (select count(*) from public.help_conversations where user_id = v_cc) || '] ', '[helpdesk_chatbot_fixes_regression.sql:1824 failure (message had a NULL part)]');
   end if;
 
   -- ---- M1: the unanswered-question log -----------------------------------------------------------------------
@@ -1670,7 +1856,7 @@ begin
     v_j := public.submit_help_guide_miss('no_answer', 'how do I export, nobody could answer', '{}', 3, 'desktop');
   exception when others then v_e := sqlerrm; end;
   if v_e is not null or v_j is distinct from '{"recorded": true, "reason": "no_answer"}'::jsonb then
-    fails := fails || coalesce('[M1 the 30th real miss in an hour, during an outage: ' || coalesce(v_e, v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1673 failure (message had a NULL part)]');
+    fails := fails || coalesce('[M1 the 30th real miss in an hour, during an outage: ' || coalesce(v_e, v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1859 failure (message had a NULL part)]');
   end if;
   -- the 31st of each is refused: an outage miss, a 'not_answered' and a 'no_answer' one, each allowance with its
   -- own hint
@@ -1681,7 +1867,7 @@ begin
     exception when others then v_e := sqlerrm; v_state := sqlstate; get stacked diagnostics v_hint = pg_exception_hint; end;
     if v_e is distinct from 'too_many_requests' or v_state is distinct from '54000'
        or v_hint is distinct from (case v_txt when 'ai_unavailable' then c_hint_miss_outage else c_hint_miss_real end) then
-      fails := fails || coalesce('[M1 the 31st ' || v_txt || ' miss in an hour: ' || coalesce(v_e || ' ' || v_state || ' (' || coalesce(v_hint, 'no hint') || ')', 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1684 failure (message had a NULL part)]');
+      fails := fails || coalesce('[M1 the 31st ' || v_txt || ' miss in an hour: ' || coalesce(v_e || ' ' || v_state || ' (' || coalesce(v_hint, 'no hint') || ')', 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1870 failure (message had a NULL part)]');
     end if;
   end loop;
   v_e := null;
@@ -1689,7 +1875,7 @@ begin
     perform public.submit_help_guide_miss('ai_down', 'how do I export', '{}', 3, 'desktop');
   exception when others then v_e := sqlerrm; end;
   if v_e is distinct from 'invalid_reason' then
-    fails := fails || coalesce('[M1 an unknown reason: ' || coalesce(v_e, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1692 failure (message had a NULL part)]');
+    fails := fails || coalesce('[M1 an unknown reason: ' || coalesce(v_e, 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1878 failure (message had a NULL part)]');
   end if;
   -- the outage allowance is its own: with the real one used up, a 'not_answered' is refused (it is a real miss,
   -- though the outage allowance has room), the 30th outage miss is recorded, the 31st not
@@ -1699,21 +1885,21 @@ begin
     perform public.submit_help_guide_miss('not_answered', 'that answer didn''t help either', '{}', 3, 'desktop');
   exception when others then v_e := sqlerrm; v_state := sqlstate; get stacked diagnostics v_hint = pg_exception_hint; end;
   if v_e is distinct from 'too_many_requests' or v_state is distinct from '54000' or v_hint is distinct from c_hint_miss_real then
-    fails := fails || coalesce('[M1 a not_answered miss with the real allowance used up: ' || coalesce(v_e || ' ' || v_state || ' (' || coalesce(v_hint, 'no hint') || ')', 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1702 failure (message had a NULL part)]');
+    fails := fails || coalesce('[M1 a not_answered miss with the real allowance used up: ' || coalesce(v_e || ' ' || v_state || ' (' || coalesce(v_hint, 'no hint') || ')', 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1888 failure (message had a NULL part)]');
   end if;
   v_j := null; v_e := null;
   begin
     v_j := public.submit_help_guide_miss('ai_unavailable', 'how do I export while the AI is down', '{}', 3, 'desktop');
   exception when others then v_e := sqlerrm; end;
   if v_e is not null or v_j is distinct from '{"recorded": true, "reason": "ai_unavailable"}'::jsonb then
-    fails := fails || coalesce('[M1 the 30th outage miss in an hour: ' || coalesce(v_e, v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1709 failure (message had a NULL part)]');
+    fails := fails || coalesce('[M1 the 30th outage miss in an hour: ' || coalesce(v_e, v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1895 failure (message had a NULL part)]');
   end if;
   v_e := null; v_state := null; v_hint := null;
   begin
     perform public.submit_help_guide_miss('ai_unavailable', 'and again while the AI is down', '{}', 3, 'desktop');
   exception when others then v_e := sqlerrm; v_state := sqlstate; get stacked diagnostics v_hint = pg_exception_hint; end;
   if v_e is distinct from 'too_many_requests' or v_state is distinct from '54000' or v_hint is distinct from c_hint_miss_outage then
-    fails := fails || coalesce('[M1 the 31st outage miss in an hour: ' || coalesce(v_e || ' ' || v_state || ' (' || coalesce(v_hint, 'no hint') || ')', 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1716 failure (message had a NULL part)]');
+    fails := fails || coalesce('[M1 the 31st outage miss in an hour: ' || coalesce(v_e || ' ' || v_state || ' (' || coalesce(v_hint, 'no hint') || ')', 'accepted') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1902 failure (message had a NULL part)]');
   end if;
   -- a 'not_answered' never counts against the outage allowance: with it used up, one is still recorded
   perform set_config('request.jwt.claims', json_build_object('sub', v_mn, 'role', 'authenticated')::text, true);
@@ -1722,18 +1908,18 @@ begin
     v_j := public.submit_help_guide_miss('not_answered', 'the answer missed the point', '{}', 3, 'desktop');
   exception when others then v_e := sqlerrm; end;
   if v_e is not null or v_j is distinct from '{"recorded": true, "reason": "not_answered"}'::jsonb then
-    fails := fails || coalesce('[M1 a not_answered miss with the outage allowance used up: ' || coalesce(v_e, v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1725 failure (message had a NULL part)]');
+    fails := fails || coalesce('[M1 a not_answered miss with the outage allowance used up: ' || coalesce(v_e, v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1911 failure (message had a NULL part)]');
   end if;
   reset role;
   if (select count(*) from public.help_guide_misses where user_id = v_mn) <> 33
      or not exists (select 1 from public.help_guide_misses where user_id = v_mn and reason = 'not_answered' and query = 'the answer missed the point') then
-    fails := fails || coalesce('[M1 outage-only misses stored: ' || (select count(*) from public.help_guide_misses where user_id = v_mn) || '] ', '[helpdesk_chatbot_fixes_regression.sql:1730 failure (message had a NULL part)]');
+    fails := fails || coalesce('[M1 outage-only misses stored: ' || (select count(*) from public.help_guide_misses where user_id = v_mn) || '] ', '[helpdesk_chatbot_fixes_regression.sql:1916 failure (message had a NULL part)]');
   end if;
   if (select count(*) from public.help_guide_misses where user_id = v_mc) <> 64
      or not exists (select 1 from public.help_guide_misses where user_id = v_mc and reason = 'no_answer' and query = 'how do I export, nobody could answer')
      or (select count(*) from public.help_guide_misses where user_id = v_mo) <> 63
      or not exists (select 1 from public.help_guide_misses where user_id = v_mo and reason = 'ai_unavailable' and query = 'how do I export while the AI is down') then
-    fails := fails || coalesce('[M1 misses stored: ' || (select count(*) from public.help_guide_misses where user_id = v_mc) || ' and ' || (select count(*) from public.help_guide_misses where user_id = v_mo) || '] ', '[helpdesk_chatbot_fixes_regression.sql:1736 failure (message had a NULL part)]');
+    fails := fails || coalesce('[M1 misses stored: ' || (select count(*) from public.help_guide_misses where user_id = v_mc) || ' and ' || (select count(*) from public.help_guide_misses where user_id = v_mo) || '] ', '[helpdesk_chatbot_fixes_regression.sql:1922 failure (message had a NULL part)]');
   end if;
   -- retention: older than 180 days goes, younger stays
   insert into public.help_guide_misses (tenant_id, user_id, reason, query, library_version, created_at)
@@ -1743,12 +1929,12 @@ begin
   if v_n < 1 or exists (select 1 from public.help_guide_misses where user_id = v_mc and query = 'a very old question')
      or not exists (select 1 from public.help_guide_misses where user_id = v_mc and query = 'an old question')
      or (select count(*) from public.help_guide_misses where user_id = v_mc) <> 65 then
-    fails := fails || coalesce('[M1 retention deleted ' || coalesce(v_n::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1746 failure (message had a NULL part)]');
+    fails := fails || coalesce('[M1 retention deleted ' || coalesce(v_n::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1932 failure (message had a NULL part)]');
   end if;
   if exists (select 1 from pg_namespace where nspname = 'cron') then
     if not exists (select 1 from cron.job where jobname = 'help-guide-misses-retention'
                      and command = 'select public.help_guide_misses_retention();') then
-      fails := fails || coalesce('[M1 the retention job is not scheduled] ', '[helpdesk_chatbot_fixes_regression.sql:1751 failure (message had a NULL part)]');
+      fails := fails || coalesce('[M1 the retention job is not scheduled] ', '[helpdesk_chatbot_fixes_regression.sql:1937 failure (message had a NULL part)]');
     end if;
   end if;
 
@@ -1758,7 +1944,7 @@ begin
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
   if public.help_guide_misses_summary(30) is distinct from '[]'::jsonb or public.help_guide_feedback_summary() is distinct from '[]'::jsonb then
-    fails := fails || coalesce('[V1 empty summaries are not []] ', '[helpdesk_chatbot_fixes_regression.sql:1761 failure (message had a NULL part)]');
+    fails := fails || coalesce('[V1 empty summaries are not []] ', '[helpdesk_chatbot_fixes_regression.sql:1947 failure (message had a NULL part)]');
   end if;
   perform set_config('request.jwt.claims', json_build_object('sub', v_w, 'role', 'authenticated')::text, true);
   perform public.submit_help_guide_miss('no_answer', 'How do I swap a shift', array['shifts'], 3, 'desktop');
@@ -1776,12 +1962,12 @@ begin
   perform set_config('role', 'authenticated', true);
   begin
     perform public.help_guide_misses_summary(30);
-    fails := fails || coalesce('[V1 a tenant manager read the misses summary] ', '[helpdesk_chatbot_fixes_regression.sql:1779 failure (message had a NULL part)]');
-  exception when others then if sqlerrm <> 'prtcas_only' then fails := fails || coalesce('[V1 misses unexpected: ' || sqlerrm || '] ', '[helpdesk_chatbot_fixes_regression.sql:1780 failure (message had a NULL part)]'); end if; end;
+    fails := fails || coalesce('[V1 a tenant manager read the misses summary] ', '[helpdesk_chatbot_fixes_regression.sql:1965 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'prtcas_only' then fails := fails || coalesce('[V1 misses unexpected: ' || sqlerrm || '] ', '[helpdesk_chatbot_fixes_regression.sql:1966 failure (message had a NULL part)]'); end if; end;
   begin
     perform public.help_guide_feedback_summary();
-    fails := fails || coalesce('[V1 a tenant manager read the feedback summary] ', '[helpdesk_chatbot_fixes_regression.sql:1783 failure (message had a NULL part)]');
-  exception when others then if sqlerrm <> 'prtcas_only' then fails := fails || coalesce('[V1 feedback unexpected: ' || sqlerrm || '] ', '[helpdesk_chatbot_fixes_regression.sql:1784 failure (message had a NULL part)]'); end if; end;
+    fails := fails || coalesce('[V1 a tenant manager read the feedback summary] ', '[helpdesk_chatbot_fixes_regression.sql:1969 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'prtcas_only' then fails := fails || coalesce('[V1 feedback unexpected: ' || sqlerrm || '] ', '[helpdesk_chatbot_fixes_regression.sql:1970 failure (message had a NULL part)]'); end if; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
   begin
     v_j := public.help_guide_misses_summary(30);
@@ -1793,12 +1979,12 @@ begin
      or (select e->'guide_ids' from jsonb_array_elements(v_j) e where e->>'query' = 'where is my payslip' and e->>'reason' = 'not_answered') is distinct from '[]'::jsonb
      or not exists (select 1 from jsonb_array_elements(v_j) e where e->>'query' = 'export during an outage' and e->>'reason' = 'ai_unavailable' and (e->>'times')::int = 1)
      or exists (select 1 from jsonb_array_elements(v_j) e where e->>'query' = 'a question from last month') then
-    fails := fails || coalesce('[V1 misses summary (30 days): ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1796 failure (message had a NULL part)]');
+    fails := fails || coalesce('[V1 misses summary (30 days): ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1982 failure (message had a NULL part)]');
   end if;
   v_j := public.help_guide_misses_summary(90);
   if jsonb_array_length(v_j) <> 4
      or not exists (select 1 from jsonb_array_elements(v_j) e where e->>'query' = 'a question from last month' and e->'guide_ids' = '[]'::jsonb) then
-    fails := fails || coalesce('[V1 misses summary (90 days): ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1801 failure (message had a NULL part)]');
+    fails := fails || coalesce('[V1 misses summary (90 days): ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1987 failure (message had a NULL part)]');
   end if;
   begin
     v_j := public.help_guide_feedback_summary();
@@ -1808,7 +1994,7 @@ begin
      or v_j->0->>'guide_id' is distinct from 'add-prices' or (v_j->0->>'guide_version')::int is distinct from 2
      or (v_j->0->>'helpful')::int is distinct from 1 or (v_j->0->>'not_helpful')::int is distinct from 1
      or v_j->0->'recent_unhelpful_questions' is distinct from '["prices for [number]"]'::jsonb then
-    fails := fails || coalesce('[V1 feedback summary: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1811 failure (message had a NULL part)]');
+    fails := fails || coalesce('[V1 feedback summary: ' || coalesce(v_j::text, 'null') || '] ', '[helpdesk_chatbot_fixes_regression.sql:1997 failure (message had a NULL part)]');
   end if;
   reset role;
 
@@ -1820,6 +2006,10 @@ begin
      or has_function_privilege('authenticated', 'public._help_redact(text,boolean)', 'execute')
      or has_function_privilege('authenticated', 'public._help_ascii_digits(text)', 'execute')
      or has_function_privilege('authenticated', 'public._help_one_line(text,integer)', 'execute')
+     or to_regprocedure('public._help_no_controls(text)') is null
+     or has_function_privilege('authenticated', to_regprocedure('public._help_no_controls(text)'), 'execute')
+     or has_function_privilege('anon', 'public.helpdesk_raise(text,text,text,text)', 'execute')
+     or not has_function_privilege('authenticated', 'public.helpdesk_raise(text,text,text,text)', 'execute')
      or has_function_privilege('authenticated', 'public._help_quoted(text)', 'execute')
      or has_function_privilege('authenticated', 'public._help_applicant_firm(uuid,text)', 'execute')
      or has_function_privilege('authenticated', 'public._support_ticket_json(public.platform_support_tickets,boolean)', 'execute')
@@ -1841,11 +2031,11 @@ begin
      or not has_function_privilege('service_role', 'public.help_guide_misses_retention()', 'execute')
      or has_function_privilege('anon', 'public.help_conversation_start(text,text)', 'execute')
      or has_function_privilege('anon', 'public.help_handover(uuid,text)', 'execute') then
-    fails := fails || coalesce('[G a function is executable by the wrong role] ', '[helpdesk_chatbot_fixes_regression.sql:1844 failure (message had a NULL part)]');
+    fails := fails || coalesce('[G a function is executable by the wrong role] ', '[helpdesk_chatbot_fixes_regression.sql:2034 failure (message had a NULL part)]');
   end if;
 
   if fails is distinct from '' then raise exception 'helpdesk chatbot fixes regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
-  raise notice 'helpdesk chatbot fixes regression: PASS (L1-L3, R1-R5, H1-H6, P1-P2, M1, V1, G)';
+  raise notice 'helpdesk chatbot fixes regression: PASS (L1-L3, R1-R5, H1-H7, P1-P2, M1, V1, G)';
 end $$;
 
 rollback;

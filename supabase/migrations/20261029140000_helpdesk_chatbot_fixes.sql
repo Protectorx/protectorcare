@@ -75,7 +75,10 @@
 --    cut to 120 characters and quoted (the request's applicant line, its requester_org and the operators'
 --    notification, which says "(applicant)"), and the request is marked requester_applicant for the inbox; all
 --    three name the one firm row the hand-over read. Names and question titles put on one line lose control
---    and bidirectional-override characters, so none can reorder or restyle what an operator sees.
+--    and bidirectional-override characters, so none can reorder or restyle what an operator sees: on both routes
+--    the request's subject, its requester name and the notification (helpdesk_raise, the organisation desk's
+--    own, now folds its ticket's subject and requester name and its managers' notification the same way). The
+--    questions in the request ("Asked:") stay as typed but lose the same characters.
 --
 -- 6. The misses summary the PRTCAS view reads (W3, AI-8). help_guide_misses_summary errored ("cannot
 --    accumulate empty arrays") whenever a miss with no guide ids was in the window — the usual case — so
@@ -622,8 +625,24 @@ grant execute on function public.help_conversation_start(text, text) to authenti
 -- =============================================================================================
 -- 5. hand-over: what is sent, labelled and trimmed
 -- =============================================================================================
+-- Text someone typed, kept as they typed it except for the characters _help_one_line (below) removes: C0 and C1
+-- controls and DEL, and the bidirectional controls U+061C, U+200E, U+200F, U+202A-U+202E and U+2066-U+2069.
+-- Whitespace, line breaks of every kind included, is what _help_one_line folds to a space instead of removing,
+-- so it is left as it is. NULL stays NULL.
+create or replace function public._help_no_controls(_text text)
+returns text
+language sql
+immutable
+set search_path to 'public', 'pg_catalog'
+as $$
+  select regexp_replace(_text, '(?![\s\u0085\u2028\u2029])[\u0001-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]', '', 'g');
+$$;
+revoke all on function public._help_no_controls(text) from public, anon, authenticated;
+
 -- One line per stored turn, oldest first, as a person will read it. Every turn was stored by the person's
--- own browser (help_conversation_add_turn), so written answers are labelled as their app recorded them.
+-- own browser (help_conversation_add_turn), so written answers are labelled as their app recorded them. A
+-- question ("Asked:") is in their own words without the characters _help_no_controls removes; a line break in
+-- it still separates the words around it (every turn's whitespace is folded onto its one line).
 create or replace function public._help_transcript_lines(_conversation_id uuid)
 returns text[]
 language sql
@@ -633,7 +652,7 @@ set search_path to 'public', 'pg_catalog'
 as $$
   select coalesce(array_agg(
            btrim(regexp_replace(replace(case t.kind
-             when 'question' then 'Asked: ' || coalesce(t.text, '')
+             when 'question' then 'Asked: ' || coalesce(public._help_no_controls(t.text), '')
              when 'guides' then 'Shown guides: ' || array_to_string(t.guide_ids, ', ')
              when 'written' then 'Written answer, as their app recorded it: '
                || coalesce(nullif(btrim(concat_ws(' ', t.answer->>'intro',
@@ -730,10 +749,10 @@ $$;
 revoke all on function public._help_handover_body(uuid, text, int, text) from public, anon, authenticated;
 
 -- Text someone typed, put on one line for another person to read: every run of whitespace and line breaks
--- (NEL, U+2028 and U+2029 too) folded to one space; then what is left of the control characters removed \u2014 C0
+-- (NEL, U+2028 and U+2029 too) folded to one space; then what is left of the control characters removed — C0
 -- and C1 controls and DEL (an ESC sequence, say, which a terminal or log viewer acts on) and the bidirectional
 -- controls U+061C, U+200E, U+200F, U+202A-U+202E and U+2066-U+2069 (a right-to-left override can make the
--- rest of a line read backwards, or text after a closing quote look as if it were inside it) \u2014 and the spaces
+-- rest of a line read backwards, or text after a closing quote look as if it were inside it) — and the spaces
 -- that leaves side by side folded again; trimmed, and only then cut to _max characters, so leading whitespace
 -- can't cost a character. Zero-width joiners and non-joiners and variation selectors are kept: emoji and some
 -- scripts need them. NULL when nothing is left. The one treatment of a firm or organisation name, a
@@ -875,6 +894,59 @@ $$;
 revoke all on function public.help_handover_route() from public, anon;
 grant execute on function public.help_handover_route() to authenticated;
 
+-- The organisation desk's raise (the worker's Support tab, the participant and family apps, and help_handover's
+-- organisation route). Unchanged from 20261001010000 except: the subject is put on one line (_help_one_line:
+-- whitespace folded, control and bidirectional characters removed) before it is checked and stored, the
+-- requester's name is stored on one line (at most 120 characters), and the managers' notification is one line
+-- whose name, kind and subject each go through _help_one_line (120 characters) and can't be NULL.
+create or replace function public.helpdesk_raise(_subject text, _description text default null,
+                                                 _category text default 'general', _priority text default 'medium')
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_catalog
+as $$
+declare r record; t public.helpdesk_tickets; v_recent int; v_prio text := coalesce(_priority, 'medium');
+        v_enabled boolean; v_route text; v_link text; v_notified int;
+        -- one line (cut at 201, so the check below still refuses a subject longer than 200 characters)
+        v_subject text := public._help_one_line(_subject, 201);
+begin
+  select * into r from public._helpdesk_requester();
+  if r.kind is null then raise exception 'not_authorised' using errcode = '42501'; end if;
+  v_enabled := public._helpdesk_enabled(r.tenant);
+  -- Without the Helpdesk module a WORKER's request goes to the admins and managers as a notification;
+  -- anyone else still needs the module (there is no desk for participant / family requests otherwise).
+  if not v_enabled and r.kind <> 'worker' then raise exception 'helpdesk_not_enabled' using errcode = '42501'; end if;
+  v_route := case when v_enabled then 'helpdesk' else 'managers' end;
+  if v_route = 'managers' and public._support_contacts(r.tenant) = 0 then
+    raise exception 'no_support_contacts' using errcode = '42501',
+      hint = 'Your organisation has no admin or manager to receive support requests. Contact them directly.';
+  end if;
+  if r.kind in ('participant','family') then v_prio := 'medium'; end if;
+  perform public._helpdesk_check_text(v_subject, _description, coalesce(_category, 'general'), v_prio);
+  select count(*) into v_recent from public.helpdesk_tickets
+   where requester_user_id = auth.uid() and created_at > now() - interval '24 hours';
+  if v_recent >= 20 then raise exception 'too_many_requests' using errcode = '54000', hint = 'You have raised 20 requests today. Add to an open one instead.'; end if;
+
+  insert into public.helpdesk_tickets (tenant_id, subject, description, category, priority, requester_kind, requester_user_id,
+                                       requester_name, employee_id, client_id, family_user_id, channel, created_by, routed_to)
+  values (r.tenant, v_subject, nullif(btrim(coalesce(_description, '')), ''), coalesce(_category, 'general'), v_prio, r.kind, auth.uid(),
+          public._help_one_line(r.who, 120), r.employee, r.client, r.family, case when r.kind in ('participant','family') then 'app' else 'portal' end, auth.uid(), v_route)
+  returning * into t;
+
+  v_link := case when v_route = 'helpdesk' then '/helpdesk?ticket=' else '/support-requests?ticket=' end || t.id::text;
+  v_notified := public._notify_tenant_managers(r.tenant,
+    case when v_route = 'helpdesk' then 'New helpdesk request ' else 'Worker support request ' end || public._helpdesk_ref(t.ticket_no),
+    coalesce(public._help_one_line(r.who, 120), 'Someone') || ' (' || coalesce(public._help_one_line(r.kind, 120), 'requester') || '): '
+    || coalesce(public._help_one_line(t.subject, 120), ''),
+    case when t.priority in ('high','urgent') then 'warning' else 'info' end, v_link);
+  return jsonb_build_object('id', t.id, 'ref', public._helpdesk_ref(t.ticket_no), 'routed_to', v_route, 'notified', v_notified);
+end;
+$$;
+revoke all on function public.helpdesk_raise(text, text, text, text) from public, anon;
+grant execute on function public.helpdesk_raise(text, text, text, text) to authenticated;
+
 -- Unchanged from 20261028190000 except: who is asking is worked out here (_help_persona_for; the request's
 -- persona is the login's, and an applicant — a member of a firm still being onboarded — is labelled as one,
 -- with the firm and its status), how the body is built (_help_handover_body, 5,000 characters), and the
@@ -882,7 +954,8 @@ grant execute on function public.help_handover_route() to authenticated;
 -- conversations can't both see 9 and both go through. An applicant's firm is read once, before anything else
 -- uses it: each later statement sees what others have committed by then, so a second read could find the firm
 -- approved, turned down or left in between and name nothing (or another firm) where the first named it. The
--- operators' notification has no part that can be NULL.
+-- operators' notification has no part that can be NULL. The request's subject and requester name are put on one
+-- line (_help_one_line), like the notification's parts.
 create or replace function public.help_handover(_conversation_id uuid, _message text default null)
 returns jsonb
 language plpgsql
@@ -930,7 +1003,7 @@ begin
     raise exception 'nothing_to_send' using errcode = '22023';
   end if;
 
-  v_subject := left('Help assistant: ' || v_conv.title, 200);
+  v_subject := public._help_one_line('Help assistant: ' || v_conv.title, 200);
   -- Fits the organisation desk's 5,000-character description limit (_helpdesk_check_text) and the support
   -- inbox's 6,000: the oldest turns give way, never the request.
   v_body := public._help_handover_body(v_conv.id, v_msg, 5000, v_note);
@@ -953,7 +1026,7 @@ begin
       raise exception 'too_many_requests' using errcode = '54000', hint = 'You have sent 10 questions to ProtectorCare today. Reply on an open one instead.';
     end if;
     v_tenant := public.get_user_tenant_id(v_uid);
-    select p.full_name into v_name from public.profiles p where p.id = v_uid;
+    select public._help_one_line(p.full_name, 120) into v_name from public.profiles p where p.id = v_uid;
     if v_applicant then
       -- the firm the applicant line names (the row read above), quoted: the name is their own words
       v_org := public._help_quoted(v_firm_name);
