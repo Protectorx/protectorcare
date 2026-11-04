@@ -185,3 +185,79 @@ plan, entity, person, …) to a tenant the caller acts for. Public forms only wh
 - **Left open (separate items):** an authenticated user can still insert same-tenant `audit_logs` rows (forgery
   within their own tenant, not cross-tenant; a fix needs a decision on offline-queue replay attribution). Person
   references are not re-checked on UPDATE.
+
+---
+
+## Storage buckets (task #12 round 2)
+
+`20261029151000_storage_and_audit_ties.sql`, pinned by `supabase/tests/storage_audit_ties_regression.sql`. The rule is the
+same as for tables. A client write to `storage.objects` (INSERT, UPDATE, DELETE) must be tied to the caller's own
+tenant, employee row, login or business entity. A client read must not reach another tenant's namespace. Every bucket
+was reviewed against the paths its writers in `src/` and `supabase/functions/` build. Two buckets were fixed:
+
+- **`files` (V4 / RT-2):** `file_belongs_to_my_tenant()` gates read, insert and delete. It accepted a path whose
+  *second* folder was the caller's tenant, whatever came first. So tenant A could plant `<B>/<A>/x.pdf` in B's
+  namespace (B's staff saw it as their own), read and delete such objects, and B could do the mirror image. The only
+  writers that put the tenant second are `client-docs/{tenant}/…` and `compliance/{tenant}/…`; the repo has never used
+  another category prefix.
+- **`qualification-documents` (V5, rest of BYP-9):** the staff upload branch tied only the first folder, so manager A
+  could upload `A/<employee of B>/…`. The worker read branch matched the second folder alone, so B's worker then
+  read it.
+
+| Bucket | Client writers (`src/`) → path | Service-role writers → path | Client write policy ties | Client reads | Round 2 |
+|---|---|---|---|---|---|
+| `files` | DocumentsTab, ServiceAgreementsRegister, CoordCase → `client-docs/{tenant}/{client}/…`; ShiftCompletionWizard and its offline replay → `compliance/{tenant}/{shift}/…`; InvoiceSettingsDialog, WhiteLabel → `{tenant}/branding/…`; WorkerExpensesTab, Expenses → `{tenant}/receipts/…`; WorkerDocumentsTab → `{tenant}/employee-docs/{employee}/…`; EsignPrepare → `{tenant}/usign/{envelope}/source.pdf`; FileUpload → `{tenant}/{entityType}/{entityId}/…`; Documents → `{tenant}/documents/{folder}/…`; CarePlanUpload → `{tenant}/care-plans/…`; HcpPriceUploader → `{tenant}/hcp-prices/…` | usign seal → `{tenant}/usign/{envelope}/sealed.pdf`, `certificate.pdf`; participant-reports → `{tenant}/participant-reports/{client}/…`; start-agreement-esign → `agreements/{entity}-{ts}.pdf` | insert, delete: new `files_write_allowed(name)`. First folder = caller's tenant, or `client-docs`/`compliance` then the caller's tenant. `{tenant}/employee-docs/{employee}/…`: tenant staff, or the worker whose folder it is. No update policy. | `files_read_own_tenant`: what the caller may write, plus `agreements/{entity}` objects for an entity of the caller's tenant | **Fixed (V4)** |
+| `qualification-documents` | QualificationDialog (EmployeeProfile, manager roles) → `{tenant}/{employee}/{qualification}/{ts}-{file}`, and its remove | worker-mobile-qualification-upload → same shape | `qualification_docs_write`: first folder = caller's tenant, and the second must be an employee of that tenant (any employee for company_admin / manager, else only the caller's own row). `qualification_docs_delete`: first folder = caller's tenant, staff only. | staff of the first folder's tenant; the worker whose employee row is the second folder, and only when that row belongs to the first folder's tenant; an auditor with an active assignment to that tenant | **Fixed (V5)** |
+| `avatars` | Settings → `{uid}/avatar.{ext}` (upsert) | none | insert / update / delete: first folder = `auth.uid()` | public (profile pictures, by design) | reviewed, unchanged |
+| `compliance-docs` | none (staff uploads go through bulk-upload-compliance) | bulk-upload-compliance (path must start with the caller's tenant) | insert / delete: `platform_admin` only | a `completed` purchase row of the caller's tenant for that document | reviewed, unchanged; **ST-1 open** (below) |
+| `compliance-logos` | none (the browser uploads to a signed URL the function mints) | compliance-business-profile → `{email}/logo-{ts}.{ext}` | none for clients (`service_role` policy only) | none | reviewed, unchanged |
+| `intake-uploads` | none | submit-form → `ndis-intake/…` or `claims/{submission}/{uuid}.{ext}` | none | platform-tenant staff, and only once the scan is clean | reviewed, unchanged |
+| `pm-invoices` | PmInvoiceIntakePanel → `{entity}/{intake}/{file}` (upsert) | pm-invoice-email-inbound → same shape | insert: owner/admin member of the entity in the first folder | owner/admin members of that entity (not infected; email intakes only once clean) | reviewed, unchanged |
+| `pm-onboarding` | use-pm-workspace → `{entity}/{request}/{file}` | none | `pm_onboarding_upload_allowed`: owner/admin of the active plan-management entity in the first folder, second folder a uuid | the entity's members; staff of the tenant a request was sent to (`submit_pm_onboarding` checks the path prefix) | reviewed, unchanged |
+| `sub-onboarding` | use-subcontractor-workspace → `{entity}/{request}/{file}` | none | first folder = `_my_subcontractor_entity()` | the entity; staff of the request's tenant (`submit_sub_client_onboarding` checks the prefix) | reviewed, unchanged |
+| `subcontractor-docs` | OnboardingForm → `{entity}/{doc_type}-{ts}.{ext}` (upsert) | none | all commands: active member of the entity in the first folder | members; staff of the entity's tenant | reviewed, unchanged |
+| `worker-documents` | none | worker-mobile-document-upload → `{tenant}/{employee}/…` | none for clients | first folder = caller's tenant, and staff or the caller's own employee row second | reviewed, unchanged |
+
+The other `storage` tables (`buckets`, multipart uploads, …) have RLS on and no client policy. The suite's catalog
+pins (C1–C3) fail when a client policy or a bucket is added that is not in this table, so new buckets must be reviewed
+here first. `storage.objects.owner` is stamped by the Storage API from the caller's JWT, and the `storage` schema is
+not exposed through PostgREST, so a client cannot set it.
+
+**Behaviour changes** (no current writer or reader in `src/` or `supabase/functions/` depends on the old behaviour):
+
+- `files`: a tenant id in the second folder counts only after `client-docs/` or `compliance/`, for reads too.
+- `files`: clients can no longer create or delete `agreements/…` objects; staff of the entity's tenant still read
+  them. Only the service role writes them.
+- `qualification-documents`: a staff upload needs the second folder to be a real employee of the tenant (before, any
+  uuid passed).
+
+**Pins:** the suite checks every persona (anon, a tenant-less signup, family, client portal, partner, the
+subcontractor / plan-management / provider entity owners, workers A and A2, manager A, company_admin A, the PRTCAS
+operator, an active and a revoked auditor, manager B, worker B) against every write shape and every planted read
+shape. It also replays each upload above as its real persona with triggers on, plus the removes and upserts. 60
+single-clause mutants of the new helpers and policies and of the reviewed bucket policies all make it fail. The
+read-only production preflight is `pending/preflight_storage_audit.sql` in the task's scratch folder. It lists bucket
+and policy drift, objects in a shape no writer produces, objects already planted through V4 / V5, and the audit facts
+below.
+
+**Left open:**
+
+- **ST-1 (compliance-docs paid download):** `compliance_doc_purchases` has a client INSERT policy that ties only
+  `tenant_id`, so `payment_status` and `amount_paid` are client-chosen. A company_admin of a registered provider can
+  insert `payment_status = 'completed', amount_paid = 0` and then download that paid document straight from the
+  bucket ("Purchasers can download compliance docs"). Same-tenant, not cross-tenant, so it is not fixed here. No
+  `src/` code inserts purchases; `stripe-checkout` and the payment webhook use the service role. The obvious fix is
+  to drop the client INSERT policy.
+- **`audit_logs` (E5):** not changed. Its online client writers (`logAudit` / `logAuditAction` in
+  `src/lib/audit-log.ts`, RosteringTab's override row) set `user_id` to the signed-in user. The offline sync engine
+  does not: `syncAuditLogs()` in `src/lib/offline/sync-engine.ts` inserts every unsynced row of the device-wide
+  IndexedDB queue `offlineDb.auditLog` (filled by `logOfflineAction`, via `enqueueWrite` in
+  `src/lib/offline/sync-queue.ts`) under whichever login is signed in. It copies `user_id` from the queued row
+  (`log.user_id || null`), and sign-out clears neither that queue nor the write queue. On a shared device, one login's
+  rows are replayed under another's session. A `user_id = auth.uid()` check would refuse that 50-row chunk, and since
+  the engine never drops audit rows it would retry forever. So the policy was left for a decision.
+  `syncPendingFiles()` replays queued `compliance/{tenant}/…` uploads the same way: a same-tenant replay still passes
+  and another tenant's queued file is refused, as before.
+- **Same-tenant breadth:** the `files` policies do not check roles within a tenant. Partner and auditor logins whose
+  profile is in the tenant read the whole `{tenant}/…` namespace, and partners can write it. Not a cross-tenant
+  write; noted for a later review.
