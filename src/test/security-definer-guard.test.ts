@@ -165,6 +165,8 @@ d("SECURITY DEFINER anon-exposure gate", () => {
       // Dropped by 20260929070000_resend_sms_trial (asserted by release_review_regression V9). Kept here only
       // because this job runs against the persistent ci-test project, which lags the migration chain.
       "demo_requests:Anyone can submit demo request",
+      // Dropped by 20261029150000_cross_tenant_write_ties (asserted by cross_tenant_write_ties_regression N3); kept
+      // here for the same lagging-project reason. Its only writer is the service-role family-verify function.
       "family_verification_attempts:Public can insert verification attempts (rate-limited via trigg",
     ]);
     const { data, error } = await (admin as any).rpc("_permissive_true_write_policies");

@@ -107,7 +107,7 @@ Return `trigger`/`event_trigger`; never RPC-callable. The 10 currently anon-exec
 3. ✅ SELF-FIRE decision (Ozzie: retire `claim_auditor_access`) — `20260718140000_retire_claim_auditor_self_fire.sql` + `AuthContext` change. `claim_client/family` kept (bounded).
 4. ✅ Grant-sweep — `20260718150000_definer_grant_sweep.sql` (EDGE-WRAP 6 · REVOKE-ANON 15 · TRIGGER-LOCK 10). RLS-helper check done: `has_role`/`get_user_tenant_id`/`is_childcare_manager` kept anon (used in `{public}` policies).
 5. ✅ CI gate — `src/test/security-definer-guard.test.ts` + helper `20260718170000_ci_definer_guard_helper.sql`.
-6. ⬜ **HIGH 4** — `demo_requests`/`family_verification_attempts` `WITH CHECK(true)` INSERT: intentional public forms, rate-limited by triggers → **risk-accept in the AQA log** (no code change; scoping would break the public forms).
+6. ✅ **HIGH 4** — `demo_requests`/`family_verification_attempts` `WITH CHECK(true)` INSERT. The "intentional public form" premise did not hold for either: `demo_requests` left the anon surface in `20260929070000` (Turnstile-verified submit-demo-request function), and nothing in the app inserts `family_verification_attempts` as a client — the only writer is the service-role client in `supabase/functions/family-verify` (`index.ts:328`, `:482`). The public insert let anon future-date `attempted_at` and lock any IP out of family verification (BYP-4, task #12). `20261029150000_cross_tenant_write_ties.sql` dropped the policy and revoked INSERT from anon and authenticated; family-verify is unaffected. Pinned by `cross_tenant_write_ties_regression` N3 and `restrictive_auditor_policies_regression` R6.
 7. ⬜ **HIGH 5** — `usign_signing_authority`, `worker_mobile_pin_ip_attempts` zero-policy: deny-all by design (service-role only via edge fns), they do NOT silently fail today → **confirm-intended, document**. Optional: add explicit `TO service_role` comment policies for clarity.
 8. ⬜ **MED 6** — move `pgcrypto` out of `public`: **deferred** — needs a search_path dependency audit first (breaks unqualified `crypt()`/`pgp_sym_*` in definer fns like the `*_get_decrypted_private_key` set). Do as its own change.
 9. ⬜ **MED 7** — enable leaked-password protection: Supabase Auth dashboard toggle (not a migration).
@@ -153,3 +153,35 @@ could queue a PM review / read gate booleans). Add the same tenant guard when
 those surfaces are next touched. `recompute_entity_onboarding` revocation
 assumes no invoker-context SQL path calls it — if an entity-portal flow breaks
 with permission denied, re-grant with an affiliation guard instead.
+
+---
+
+## Task #12 (Oct–Nov 2026) — client writes tied to the caller's tenant
+
+`20261029150000_cross_tenant_write_ties.sql`. Rule: every write a client role (anon, authenticated) can make
+through RLS ties the row's `tenant_id` **and every reference it carries** (client, employee, shift, invoice, care
+plan, entity, person, …) to a tenant the caller acts for. Public forms only where a real anonymous writer exists
+(none does today: `family_verification_attempts` is service-role only, see HIGH 4 above).
+
+- **Named holes closed:** `profile_change_requests` and `worker_referrals` inserts tied only the actor (BYP-3/7);
+  the `family_verification_attempts` public insert (BYP-4); entity-member branches that never tied `tenant_id` on
+  `pm_payment_batches` / `pm_invoice_intake` / `pm_payment_batch_items` (now read-only to clients — every writer is
+  a definer RPC or the service-role inbound-email function) and `business_entity_documents` (BYP-5); the
+  `qualification-documents` employee upload branch with no tenant prefix tie (BYP-9); tenants self-insert on any
+  plan; a notifications update with no WITH CHECK; a profiles self-insert that could join another tenant after the
+  user's own tenant was deleted.
+- **Reference ties:** one RESTRICTIVE `same_tenant_refs_insert` / `same_tenant_refs_update` policy per table (~175
+  tables) calling the definer helpers `ref_in_tenant(parent, id, tenant)` / `ref_in_tenant_of(...)`: a reference to
+  a row of another tenant is refused; NULL, shared (tenant-less) rows and tenant-less portal logins pass. On
+  `payments`, `invoice_line_items`, `budget_ledger`, `client_attendance` and `client_shifts` the untied references had
+  let definer triggers rewrite another tenant's invoice status, invoice totals, funding-bucket balances and shift
+  delivery. Person references (FKs to `auth.users` / `profiles`) are tied on INSERT only — a person's tenant can
+  change after the row is written.
+- **Gate (BYP-6):** `public.client_write_tie_gaps()` replaces the text-matching R3 gate. It splits each client write
+  policy into its OR-branches and reads each branch's dependencies from pg_depend (rules G1 row tie, G2 tenant_id
+  tie, G3 reference ties). The migration fails if it finds anything outside the tables other in-flight tasks own
+  (`ndis_claims` — task #10; `subcontractor_shift_claims` — #4; `user_roles`/`auditor_*` — #5; helpdesk — #7), and
+  `restrictive_auditor_policies_regression` R3 runs it with positive controls for every bad shape.
+- **Left open (separate items):** an authenticated user can still insert same-tenant `audit_logs` rows (forgery
+  within their own tenant, not cross-tenant; a fix needs a decision on offline-queue replay attribution). Person
+  references are not re-checked on UPDATE.

@@ -8,11 +8,16 @@
 --       command, role (authenticated) and expression (NOT current_user_is_auditor())
 --   R2  no auditor-block policy in public is PERMISSIVE: none named [<prefix>_]auditor_no_insert/update/delete,
 --       and none whose only expression is NOT current_user_is_auditor()
---   R3  catalog gate: no PERMISSIVE write policy for a client role (public/anon/authenticated) in public has a
---       trivially broad expression (empty, true, NOT current_user_is_auditor(), auth.uid() IS NOT NULL,
---       auth.role() = ..., one of those ORed with anything, or anything else that does not tie the row to the
---       caller), except the documented family_verification_attempts public insert. Positive control: the gate
---       lists planted broad policies and leaves a tenant-scoped one alone
+--   R3  catalog gate: public.client_write_tie_gaps() (20261029150000, built on pg_depend: every client write
+--       policy is split into its OR-branches and each branch's dependencies are read from pg_depend). R3a today's
+--       catalog has no finding outside the tables other in-flight tasks own; R3b those exceptions are only those
+--       tables; R3c positive controls: planted policies of every bad shape (a caller-only has_role gate on a global
+--       table, true, auth.uid() IS NOT NULL, NOT current_user_is_auditor(), a tenant-less-caller insert, a trivial
+--       atom ORed in, an insert tied only to requested_by, an entity branch that never ties tenant_id, an item tied
+--       only to a visible parent, an update with no WITH CHECK, own tenant_id plus another tenant's parent, an
+--       untied person, a restrictive "tie" that does not read the parent, a line's second reference) are listed
+--       under the expected rule, and the tied shapes (tenant-scoped with restrictive same_tenant_refs ties, the
+--       fixed BYP-3 shape, operator-only, false, service_role-only, a tied line) are not; R3d clients cannot call it
 --   R4  the CI helper _tables_missing_auditor_block() lists a table whose auditor_no_* policy is PERMISSIVE even
 --       though the trigger protects it, and a PERMISSIVE NOT current_user_is_auditor() policy under another
 --       name; it stops listing the table once the policies are RESTRICTIVE; it reports nothing outside the four
@@ -26,8 +31,8 @@
 --       an auditor of tenant A and a PRTCAS operator (platform_admin): INSERT, blind UPDATE, UPDATE of one row,
 --       blind DELETE and DELETE of one row on the five tables, on subcontractor_requirements and on the three
 --       other tables the sweep listed (family_verification_attempts, compliance_business_profiles,
---       compliance_doc_entitlements) are all refused, except the public insert on family_verification_attempts
---       (everyone but the auditor). engagement_classifications is probed in every tenant: tenant A's own plan,
+--       compliance_doc_entitlements) are all refused (the public insert on family_verification_attempts was
+--       dropped by 20261029150000). engagement_classifications is probed in every tenant: tenant A's own plan,
 --       tenant B's, the fresh organisation's own plan, a tenant-A row bound to tenant B's care plan, and
 --       re-pointing one of A's rows at B's plan. Each probe is undone after it runs.
 --   R7  the kept writers still work: record_ai_field_review as manager A (and it still refuses a tenant-less
@@ -85,63 +90,6 @@ language sql stable as $f$
     (select string_agg(t::text, ',' order by t::text) from public.family_verification_attempts t),
     (select string_agg(t::text, ',' order by t::text) from public.compliance_business_profiles t),
     (select string_agg(t::text, ',' order by t::text) from public.compliance_doc_entitlements t)));
-$f$;
-
--- R3 gate: PERMISSIVE write policies for a client role whose expression does not tie the row to the caller.
--- An expression ties the row when, once the trivial atoms are removed, it still calls auth.uid()/auth.jwt(), a
--- public function that (directly or through another function) reads them, or reads another RLS table (whose
--- own policies then apply to the caller). A trivial atom ORed with anything is broad as well (the gate does not
--- parse the boolean structure, so it flags the OR wherever it sits). `false` denies and is not broad.
-create function pg_temp.hf_broad_write_policies()
-returns table(tablename text, policyname text, cmd text, kind text, expr text)
-language sql stable as $f$
-  with recursive idf(proname) as (
-    select p.proname::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-     where n.nspname = 'public' and p.prosrc ~* 'auth\.(uid|jwt)\(\)|request\.jwt'
-    union
-    select p.proname::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace, idf
-     where n.nspname = 'public' and p.prosrc ~* ('\m' || idf.proname || '\s*\(')
-  ),
-  pol as (
-    select p.tablename::text t, p.policyname::text pn, p.cmd::text c, x.kind,
-           regexp_replace(x.e, '\s+', ' ', 'g') e
-      from pg_policies p
-      cross join lateral (values
-        ('using', case when p.cmd in ('UPDATE', 'DELETE', 'ALL') then coalesce(p.qual, '') end),
-        ('check', case when p.cmd = 'INSERT' then coalesce(p.with_check, '')
-                       when p.cmd in ('UPDATE', 'ALL') then coalesce(p.with_check, p.qual, '') end)
-      ) x(kind, e)
-     where p.schemaname = 'public' and p.permissive = 'PERMISSIVE'
-       and p.cmd in ('INSERT', 'UPDATE', 'DELETE', 'ALL')
-       and x.e is not null
-       and p.roles && array['public', 'anon', 'authenticated']::name[]
-  ),
-  stripped as (
-    select pol.*,
-      regexp_replace(regexp_replace(regexp_replace(e,
-        'NOT (public\.)?current_user_is_auditor\(\)', '', 'gi'),
-        '(\( ?SELECT auth\.uid\(\) AS uid\)|auth\.uid\(\)) IS NOT NULL', '', 'gi'),
-        'auth\.role\(\) = ''[a-z_]+''::text', '', 'gi') r
-    from pol
-  )
-  select s.t, s.pn, s.c, s.kind, s.e
-    from stripped s
-   where s.e !~* '^\(?\s*false\s*\)?$'
-     and (
-       -- a trivial atom on either side of an OR (an atom starts the expression or follows "(" or "OR ", so
-       -- "x IS NOT TRUE) OR" is not one)
-       s.e ~* ('\mOR \(*(NOT (public\.)?current_user_is_auditor\(\)|true\M|auth\.uid\(\) IS NOT NULL|'
-               || 'SELECT auth\.uid\(\) AS uid\) IS NOT NULL|auth\.role\(\) = ''[a-z_]+''::text)')
-       or s.e ~* ('(^|\()(NOT (public\.)?current_user_is_auditor\(\)|true|auth\.uid\(\) IS NOT NULL|'
-                  || 'SELECT auth\.uid\(\) AS uid\) IS NOT NULL|auth\.role\(\) = ''[a-z_]+''::text)\)* OR\M')
-       -- or nothing left that ties the row to the caller
-       or (s.r !~* 'auth\.(uid|jwt)\(\)'
-           and not exists (select 1 from idf where s.r ~* ('\m' || idf.proname || '\s*\('))
-           and not exists (
-             select 1 from regexp_matches(s.r, '(?:FROM|JOIN)\s+(?:public\.)?([a-z_][a-z0-9_]*)', 'gi') m(x)
-               join pg_class c on c.relname = m.x[1] and c.relnamespace = 'public'::regnamespace and c.relrowsecurity))
-     )
-   order by 1, 2, 4;
 $f$;
 
 do $$
@@ -238,7 +186,7 @@ begin
   values ('provider', 'hf_fixture_' || v_tag, 'HF fixture', true, false, 999) returning id into screq_x;
 
   if rr_x is null or not exists (select 1 from public.classification_configs where key = 'ndis.plan_managed') then
-    fails := fails || coalesce('[fixture: no seeded regulator_rules row or ndis.plan_managed config] ', '[restrictive_auditor_policies_regression.sql:241 failure (message had a NULL part)]');
+    fails := fails || coalesce('[fixture: no seeded regulator_rules row or ndis.plan_managed config] ', '[restrictive_auditor_policies_regression.sql:189 failure (message had a NULL part)]');
   end if;
 
   -- ---- R1: the 15 policies are RESTRICTIVE with the original command, role and expression --------------------
@@ -255,7 +203,7 @@ begin
          -- (public. is accepted: pg_policies deparses relative to the session's search_path)
          and case when r.c = 'INSERT' then p.qual is null and p.with_check ~ '^\(NOT (public\.)?current_user_is_auditor\(\)\)$'
                   else p.with_check is null and p.qual ~ '^\(NOT (public\.)?current_user_is_auditor\(\)\)$' end) then
-      fails := fails || coalesce(format('[R1 %s.%s is not RESTRICTIVE %s to authenticated with NOT current_user_is_auditor()] ', r.t, r.pn, r.c), '[restrictive_auditor_policies_regression.sql:258 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[R1 %s.%s is not RESTRICTIVE %s to authenticated with NOT current_user_is_auditor()] ', r.t, r.pn, r.c), '[restrictive_auditor_policies_regression.sql:206 failure (message had a NULL part)]');
     end if;
   end loop;
 
@@ -269,72 +217,191 @@ begin
               and (p.qual is null or regexp_replace(p.qual, '\s+', ' ', 'g') ~* '^\(?NOT (public\.)?current_user_is_auditor\(\)\)?$')
               and (p.with_check is null or regexp_replace(p.with_check, '\s+', ' ', 'g') ~* '^\(?NOT (public\.)?current_user_is_auditor\(\)\)?$')));
   if v_txt is not null then
-    fails := fails || coalesce('[R2 PERMISSIVE auditor-block policies: ' || v_txt || '] ', '[restrictive_auditor_policies_regression.sql:272 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R2 PERMISSIVE auditor-block policies: ' || v_txt || '] ', '[restrictive_auditor_policies_regression.sql:220 failure (message had a NULL part)]');
   end if;
 
-  -- ---- R3: catalog gate for trivially broad PERMISSIVE write policies ----------------------------------------
-  -- Allowed: family_verification_attempts' public insert, risk-accepted in docs/security/security-definer-triage.md
-  -- (HIGH 4) and pinned by plan_entitlement_regression P6. Anything else needs a scoped predicate.
-  select string_agg(g.tablename || '.' || g.policyname || ' ' || g.cmd || '/' || g.kind || ' ' || g.expr, '; ') into v_txt
-    from pg_temp.hf_broad_write_policies() g
-   where (g.tablename, g.policyname) not in
-         (('family_verification_attempts', 'Public can insert verification attempts (rate-limited via trigg'));
-  if v_txt is not null then
-    fails := fails || coalesce('[R3 broad PERMISSIVE write policies: ' || v_txt || '] ', '[restrictive_auditor_policies_regression.sql:283 failure (message had a NULL part)]');
-  end if;
-  -- positive control
-  create table public.hf_gate_probe (id int primary key, tenant_id uuid);
-  alter table public.hf_gate_probe enable row level security;
-  create policy hf_probe_uid on public.hf_gate_probe for update to authenticated using (auth.uid() is not null);
-  create policy hf_probe_auditor on public.hf_gate_probe for delete to authenticated using (not public.current_user_is_auditor());
-  create policy hf_probe_true on public.hf_gate_probe for insert to anon with check (true);
-  create policy hf_probe_tenant on public.hf_gate_probe for all to authenticated
-    using (tenant_id = public.get_user_tenant_id(auth.uid())) with check (tenant_id = public.get_user_tenant_id(auth.uid()));
-  create policy hf_probe_service on public.hf_gate_probe for all to service_role using (true) with check (true);
-  create policy hf_probe_or on public.hf_gate_probe for delete to authenticated
+  -- ---- R3: the write-tie gate (public.client_write_tie_gaps(), built on pg_depend by 20261029150000) ------------
+  -- Positive controls: one probe table per bad shape, each of which the gate must list under the expected rule, and
+  -- tables of the tied shapes it must leave alone. All planted in this transaction (rolled back).
+  create table public.hf_tie_parent (id uuid primary key, tenant_id uuid);
+  create table public.hf_tie_parent2 (id uuid primary key, tenant_id uuid);
+  create table public.hf_tie_global (id int primary key, label text);
+  -- the probe tables share one shape: their own tenant_id plus a tenant reference, a person and an entity
+  create table public.hf_tie_s3 (id uuid primary key, tenant_id uuid, parent_id uuid references public.hf_tie_parent (id),
+    requested_by uuid references auth.users (id), entity_id uuid references public.business_entities (id));
+  create table public.hf_tie_byp3 (like public.hf_tie_s3 including all);
+  create table public.hf_tie_byp5 (like public.hf_tie_s3 including all);
+  create table public.hf_tie_batch (like public.hf_tie_s3 including all);
+  create table public.hf_tie_notif (like public.hf_tie_s3 including all);
+  create table public.hf_tie_person (like public.hf_tie_s3 including all);
+  create table public.hf_tie_weak (like public.hf_tie_s3 including all);
+  create table public.hf_tie_ok (like public.hf_tie_s3 including all);
+  create table public.hf_tie_ok2 (like public.hf_tie_s3 including all);
+  create table public.hf_tie_ok3 (like public.hf_tie_s3 including all);
+  -- (LIKE does not copy foreign keys)
+  alter table public.hf_tie_byp3 add foreign key (parent_id) references public.hf_tie_parent (id),
+    add foreign key (requested_by) references auth.users (id), add foreign key (entity_id) references public.business_entities (id);
+  alter table public.hf_tie_byp5 add foreign key (parent_id) references public.hf_tie_parent (id),
+    add foreign key (requested_by) references auth.users (id), add foreign key (entity_id) references public.business_entities (id);
+  alter table public.hf_tie_batch add foreign key (parent_id) references public.hf_tie_parent (id);
+  alter table public.hf_tie_notif add foreign key (parent_id) references public.hf_tie_parent (id);
+  alter table public.hf_tie_person add foreign key (requested_by) references auth.users (id);
+  alter table public.hf_tie_weak add foreign key (parent_id) references public.hf_tie_parent (id);
+  alter table public.hf_tie_ok add foreign key (parent_id) references public.hf_tie_parent (id),
+    add foreign key (requested_by) references auth.users (id), add foreign key (entity_id) references public.business_entities (id);
+  alter table public.hf_tie_ok2 add foreign key (parent_id) references public.hf_tie_parent (id),
+    add foreign key (requested_by) references auth.users (id);
+  -- a line with no tenant_id of its own: tied through its order (parent), plus a second reference (other_id)
+  create table public.hf_tie_line (id uuid primary key, parent_id uuid references public.hf_tie_parent (id),
+    other_id uuid references public.hf_tie_parent2 (id));
+  create table public.hf_tie_line_ok (like public.hf_tie_line including all);
+  alter table public.hf_tie_line_ok add foreign key (parent_id) references public.hf_tie_parent (id),
+    add foreign key (other_id) references public.hf_tie_parent2 (id);
+
+  -- bad shapes
+  create policy hf_screq on public.hf_tie_global for all to authenticated   -- BYP-2: caller gate only, no row tie
+    using (public.has_role(auth.uid(), 'company_admin'::public.app_role))
+    with check (public.has_role(auth.uid(), 'company_admin'::public.app_role));
+  create policy hf_true on public.hf_tie_global for insert to anon with check (true);
+  create policy hf_uid on public.hf_tie_global for update to authenticated using (auth.uid() is not null);
+  create policy hf_auditor on public.hf_tie_global for delete to authenticated using (not public.current_user_is_auditor());
+  create policy hf_tenantless on public.hf_tie_global for insert to authenticated   -- tenants self-insert
+    with check (public.get_user_tenant_id(auth.uid()) is null);
+  create policy hf_or on public.hf_tie_ok3 for delete to authenticated   -- a trivial atom ORed in
     using (tenant_id = public.get_user_tenant_id(auth.uid()) or not public.current_user_is_auditor());
-  select string_agg(distinct g.policyname, ',' order by g.policyname) into v_txt
-    from pg_temp.hf_broad_write_policies() g where g.tablename = 'hf_gate_probe';
-  if v_txt is distinct from 'hf_probe_auditor,hf_probe_or,hf_probe_true,hf_probe_uid' then
-    fails := fails || coalesce('[R3 positive control: the gate listed ' || coalesce(v_txt, 'nothing') || ' on the probe table] ', '[restrictive_auditor_policies_regression.sql:299 failure (message had a NULL part)]');
+  create policy hf_byp3 on public.hf_tie_byp3 for insert to authenticated with check (requested_by = auth.uid());
+  create policy hf_byp5 on public.hf_tie_byp5 for all to authenticated   -- entity branch never ties tenant_id
+    using (exists (select 1 from public.business_entity_members m where m.entity_id = hf_tie_byp5.entity_id and m.user_id = auth.uid())
+           or tenant_id = public.get_user_tenant_id(auth.uid()))
+    with check (exists (select 1 from public.business_entity_members m where m.entity_id = hf_tie_byp5.entity_id and m.user_id = auth.uid())
+           or tenant_id = public.get_user_tenant_id(auth.uid()));
+  create policy hf_batch on public.hf_tie_batch for all to authenticated   -- only "the parent is visible"
+    using (exists (select 1 from public.hf_tie_parent b where b.id = hf_tie_batch.parent_id));
+  create policy hf_notif on public.hf_tie_notif for update to authenticated using (requested_by = auth.uid());
+  create policy hf_s3 on public.hf_tie_s3 for all to authenticated   -- own tenant_id, another tenant's parent
+    using (tenant_id = public.get_user_tenant_id(auth.uid())) with check (tenant_id = public.get_user_tenant_id(auth.uid()));
+  create policy hf_person on public.hf_tie_person for insert to authenticated
+    with check (tenant_id = public.get_user_tenant_id(auth.uid()));
+  create policy hf_weak on public.hf_tie_weak for all to authenticated
+    using (tenant_id = public.get_user_tenant_id(auth.uid())) with check (tenant_id = public.get_user_tenant_id(auth.uid()));
+  create policy hf_weak_tie on public.hf_tie_weak as restrictive for insert to authenticated   -- reads the column only
+    with check (parent_id is not null);
+  create policy hf_line on public.hf_tie_line for all to authenticated
+    using (exists (select 1 from public.hf_tie_parent p where p.id = hf_tie_line.parent_id and p.tenant_id = public.get_user_tenant_id(auth.uid())));
+
+  -- tied shapes (the gate must leave these alone)
+  create policy hf_ok on public.hf_tie_ok for all to authenticated
+    using (tenant_id = public.get_user_tenant_id(auth.uid()) and public.has_role(auth.uid(), 'manager'::public.app_role))
+    with check (tenant_id = public.get_user_tenant_id(auth.uid()) and public.has_role(auth.uid(), 'manager'::public.app_role));
+  create policy hf_ok_entity on public.hf_tie_ok for all to authenticated   -- entity branch, tied by the restrictive policies
+    using (exists (select 1 from public.business_entity_members m where m.entity_id = hf_tie_ok.entity_id and m.user_id = auth.uid()));
+  create policy same_tenant_refs_insert on public.hf_tie_ok as restrictive for insert to anon, authenticated
+    with check (public.ref_in_tenant('public.hf_tie_parent'::regclass, parent_id, tenant_id)
+            and public.ref_in_tenant('public.business_entities'::regclass, entity_id, tenant_id)
+            and (requested_by = auth.uid() or public.ref_in_tenant('public.profiles'::regclass, requested_by, tenant_id)));
+  create policy same_tenant_refs_update on public.hf_tie_ok as restrictive for update to anon, authenticated
+    with check (public.ref_in_tenant('public.hf_tie_parent'::regclass, parent_id, tenant_id)
+            and public.ref_in_tenant('public.business_entities'::regclass, entity_id, tenant_id));
+  create policy hf_ok2 on public.hf_tie_ok2 for insert to authenticated   -- the fixed BYP-3 shape, parent read inline
+    with check (tenant_id = public.get_user_tenant_id(auth.uid()) and requested_by = auth.uid()
+                and parent_id in (select p.id from public.hf_tie_parent p where p.tenant_id = public.get_user_tenant_id(auth.uid())));
+  create policy hf_ok3 on public.hf_tie_ok3 for all to authenticated
+    using (public.is_prtcas_operator(auth.uid())) with check (public.is_prtcas_operator(auth.uid()));
+  create policy hf_false on public.hf_tie_ok3 for insert to authenticated with check (false);
+  create policy hf_service on public.hf_tie_ok3 for all to service_role using (true) with check (true);
+  create policy hf_line_ok on public.hf_tie_line_ok for all to authenticated
+    using (exists (select 1 from public.hf_tie_parent p where p.id = hf_tie_line_ok.parent_id and p.tenant_id = public.get_user_tenant_id(auth.uid())));
+  create policy same_tenant_refs_insert on public.hf_tie_line_ok as restrictive for insert to anon, authenticated
+    with check (public.ref_in_tenant_of('public.hf_tie_parent2'::regclass, other_id, 'public.hf_tie_parent'::regclass, parent_id));
+  create policy same_tenant_refs_update on public.hf_tie_line_ok as restrictive for update to anon, authenticated
+    with check (public.ref_in_tenant_of('public.hf_tie_parent2'::regclass, other_id, 'public.hf_tie_parent'::regclass, parent_id));
+
+  create temp table hf_gate on commit drop as select * from public.client_write_tie_gaps();
+
+  -- R3a today's catalog is clean: nothing outside the probe tables is listed without an owner's reason
+  select string_agg(g.tablename || '.' || coalesce(g.policyname, '*') || ' ' || g.cmd || '/' || g.kind || ' ' || g.rule || ': ' || g.detail, '; '
+                    order by g.tablename, g.policyname, g.rule, g.detail) into v_txt
+    from hf_gate g
+   where g.tablename !~ '^hf_tie_' and g.allowed_reason is null;
+  if v_txt is not null then
+    fails := fails || coalesce('[R3a client writes the gate finds untied: ' || v_txt || '] ', '[restrictive_auditor_policies_regression.sql:327 failure (message had a NULL part)]');
   end if;
-  drop table public.hf_gate_probe;
+  -- R3b the exceptions are only the tables other in-flight tasks own
+  select string_agg(distinct g.tablename, ',' order by g.tablename) into v_txt
+    from hf_gate g where g.allowed_reason is not null;
+  if v_txt is not null and v_txt !~ '^(ndis_claims|subcontractor_shift_claims|shift_authorized_amounts|user_roles|user_role_history|auditor_[a-z_]+|audit_section_reviews|help_guide_misses|platform_support_tickets)(,(ndis_claims|subcontractor_shift_claims|shift_authorized_amounts|user_roles|user_role_history|auditor_[a-z_]+|audit_section_reviews|help_guide_misses|platform_support_tickets))*$' then
+    fails := fails || coalesce('[R3b the gate excuses tables no other task owns: ' || v_txt || '] ', '[restrictive_auditor_policies_regression.sql:333 failure (message had a NULL part)]');
+  end if;
+  -- R3c every bad shape is listed under its rule, and no tied shape is
+  select string_agg(distinct g.tablename || ':' || coalesce(g.policyname, '*') || ':' || g.cmd || ':' || g.kind || ':'
+                    || split_part(g.rule, ' ', 1) || case when g.rule like 'G3%' then ':' || split_part(g.detail, ' ', 1) else '' end,
+                    ',' order by g.tablename || ':' || coalesce(g.policyname, '*') || ':' || g.cmd || ':' || g.kind || ':'
+                    || split_part(g.rule, ' ', 1) || case when g.rule like 'G3%' then ':' || split_part(g.detail, ' ', 1) else '' end) into v_txt
+    from hf_gate g where g.tablename ~ '^hf_tie_';
+  if v_txt is distinct from
+       'hf_tie_batch:hf_batch:ALL:check:G2,'
+    || 'hf_tie_byp3:*:INSERT:check:G3:entity_id,hf_tie_byp3:*:INSERT:check:G3:parent_id,'
+    || 'hf_tie_byp3:hf_byp3:INSERT:check:G2,'
+    || 'hf_tie_byp5:*:INSERT:check:G3:entity_id,hf_tie_byp5:*:INSERT:check:G3:parent_id,hf_tie_byp5:*:INSERT:check:G3:requested_by,'
+    || 'hf_tie_byp5:*:UPDATE:check:G3:entity_id,hf_tie_byp5:*:UPDATE:check:G3:parent_id,'
+    || 'hf_tie_byp5:hf_byp5:ALL:check:G2,'
+    || 'hf_tie_global:hf_auditor:DELETE:using:G1,hf_tie_global:hf_screq:ALL:check:G1,hf_tie_global:hf_screq:ALL:using:G1,'
+    || 'hf_tie_global:hf_tenantless:INSERT:check:G1,hf_tie_global:hf_true:INSERT:check:G1,'
+    || 'hf_tie_global:hf_uid:UPDATE:check:G1,hf_tie_global:hf_uid:UPDATE:using:G1,'
+    || 'hf_tie_line:*:INSERT:check:G3:other_id,hf_tie_line:*:UPDATE:check:G3:other_id,'
+    || 'hf_tie_notif:*:UPDATE:check:G3:parent_id,hf_tie_notif:hf_notif:UPDATE:check:G2,'
+    || 'hf_tie_ok3:hf_or:DELETE:using:G1,'
+    || 'hf_tie_person:*:INSERT:check:G3:requested_by,'
+    || 'hf_tie_s3:*:INSERT:check:G3:entity_id,hf_tie_s3:*:INSERT:check:G3:parent_id,hf_tie_s3:*:INSERT:check:G3:requested_by,'
+    || 'hf_tie_s3:*:UPDATE:check:G3:entity_id,hf_tie_s3:*:UPDATE:check:G3:parent_id,'
+    || 'hf_tie_weak:*:INSERT:check:G3:parent_id,hf_tie_weak:*:UPDATE:check:G3:parent_id' then
+    fails := fails || coalesce('[R3c positive controls: the gate listed ' || coalesce(v_txt, 'nothing') || '] ', '[restrictive_auditor_policies_regression.sql:358 failure (message had a NULL part)]');
+  end if;
+  drop table public.hf_tie_s3, public.hf_tie_byp3, public.hf_tie_byp5, public.hf_tie_batch, public.hf_tie_notif,
+    public.hf_tie_person, public.hf_tie_weak, public.hf_tie_ok, public.hf_tie_ok2, public.hf_tie_ok3, public.hf_tie_line,
+    public.hf_tie_line_ok, public.hf_tie_global, public.hf_tie_parent, public.hf_tie_parent2;
+  -- R3d clients cannot call the gate or its parts
+  if has_function_privilege('authenticated', 'public.client_write_tie_gaps()', 'execute')
+     or has_function_privilege('anon', 'public.client_write_tie_gaps()', 'execute')
+     or has_function_privilege('authenticated', 'public._tie_gate_deps(regclass, text)', 'execute') then
+    fails := fails || coalesce('[R3d the gate is callable by a client role] ', '[restrictive_auditor_policies_regression.sql:367 failure (message had a NULL part)]');
+  end if;
 
   -- ---- R4: the CI helper flags PERMISSIVE auditor-block policies ---------------------------------------------
   create table public.hf_gate_probe2 (id int primary key);
   alter table public.hf_gate_probe2 enable row level security;
   perform public._attach_auditor_write_block();
   if not exists (select 1 from pg_trigger where tgrelid = 'public.hf_gate_probe2'::regclass and tgname = 'trg_auditor_read_only') then
-    fails := fails || coalesce('[R4 fixture: _attach_auditor_write_block() did not attach the trigger] ', '[restrictive_auditor_policies_regression.sql:308 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R4 fixture: _attach_auditor_write_block() did not attach the trigger] ', '[restrictive_auditor_policies_regression.sql:375 failure (message had a NULL part)]');
   end if;
   if exists (select 1 from public._tables_missing_auditor_block() m where m.tablename = 'hf_gate_probe2') then
-    fails := fails || coalesce('[R4a a trigger-protected table with no policies was reported] ', '[restrictive_auditor_policies_regression.sql:311 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R4a a trigger-protected table with no policies was reported] ', '[restrictive_auditor_policies_regression.sql:378 failure (message had a NULL part)]');
   end if;
   create policy auditor_no_update on public.hf_gate_probe2 for update to authenticated using (not public.current_user_is_auditor());
   if not exists (select 1 from public._tables_missing_auditor_block() m where m.tablename = 'hf_gate_probe2') then
-    fails := fails || coalesce('[R4b a PERMISSIVE auditor_no_update was not reported (the trigger hid it)] ', '[restrictive_auditor_policies_regression.sql:315 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R4b a PERMISSIVE auditor_no_update was not reported (the trigger hid it)] ', '[restrictive_auditor_policies_regression.sql:382 failure (message had a NULL part)]');
   end if;
   drop policy auditor_no_update on public.hf_gate_probe2;
   create policy auditor_no_insert on public.hf_gate_probe2 as restrictive for insert to authenticated with check (not public.current_user_is_auditor());
   create policy auditor_no_update on public.hf_gate_probe2 as restrictive for update to authenticated using (not public.current_user_is_auditor());
   create policy auditor_no_delete on public.hf_gate_probe2 as restrictive for delete to authenticated using (not public.current_user_is_auditor());
   if exists (select 1 from public._tables_missing_auditor_block() m where m.tablename = 'hf_gate_probe2') then
-    fails := fails || coalesce('[R4c the table was still reported with RESTRICTIVE policies] ', '[restrictive_auditor_policies_regression.sql:322 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R4c the table was still reported with RESTRICTIVE policies] ', '[restrictive_auditor_policies_regression.sql:389 failure (message had a NULL part)]');
   end if;
   create policy hf_block_writes on public.hf_gate_probe2 for delete to authenticated using (not public.current_user_is_auditor());
   if not exists (select 1 from public._tables_missing_auditor_block() m where m.tablename = 'hf_gate_probe2') then
-    fails := fails || coalesce('[R4d a PERMISSIVE NOT current_user_is_auditor() policy under another name was not reported] ', '[restrictive_auditor_policies_regression.sql:326 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R4d a PERMISSIVE NOT current_user_is_auditor() policy under another name was not reported] ', '[restrictive_auditor_policies_regression.sql:393 failure (message had a NULL part)]');
   end if;
   drop table public.hf_gate_probe2;
   select string_agg(m.tablename, ', ' order by m.tablename) into v_txt
     from public._tables_missing_auditor_block() m
    where m.tablename <> all(array['audit_logs', 'audit_results', 'audit_section_reviews', 'auditor_assignments']);
   if v_txt is not null then
-    fails := fails || coalesce('[R4e the helper reports ' || v_txt || '] ', '[restrictive_auditor_policies_regression.sql:333 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R4e the helper reports ' || v_txt || '] ', '[restrictive_auditor_policies_regression.sql:400 failure (message had a NULL part)]');
   end if;
   if has_function_privilege('authenticated', 'public._tables_missing_auditor_block()', 'execute')
      or has_function_privilege('anon', 'public._tables_missing_auditor_block()', 'execute') then
-    fails := fails || coalesce('[R4f the helper is callable by a client role] ', '[restrictive_auditor_policies_regression.sql:337 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R4f the helper is callable by a client role] ', '[restrictive_auditor_policies_regression.sql:404 failure (message had a NULL part)]');
   end if;
 
   -- ---- R5: client write surface ------------------------------------------------------------------------------
@@ -346,14 +413,14 @@ begin
        and p.cmd in ('INSERT', 'UPDATE', 'DELETE', 'ALL')
        and p.roles && array['public', 'anon', 'authenticated']::name[];
     if v_txt is not null then
-      fails := fails || coalesce(format('[R5 %s has client write policies: %s] ', r.t, v_txt), '[restrictive_auditor_policies_regression.sql:349 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[R5 %s has client write policies: %s] ', r.t, v_txt), '[restrictive_auditor_policies_regression.sql:416 failure (message had a NULL part)]');
     end if;
     select string_agg(g.grantee || ':' || g.privilege_type, ', ' order by g.grantee, g.privilege_type) into v_txt
       from information_schema.role_table_grants g
      where g.table_schema = 'public' and g.table_name = r.t
        and g.grantee in ('PUBLIC', 'anon', 'authenticated') and g.privilege_type in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE');
     if v_txt is not null then
-      fails := fails || coalesce(format('[R5 %s grants client writes: %s] ', r.t, v_txt), '[restrictive_auditor_policies_regression.sql:356 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[R5 %s grants client writes: %s] ', r.t, v_txt), '[restrictive_auditor_policies_regression.sql:423 failure (message had a NULL part)]');
     end if;
   end loop;
   -- The read paths stay: ec_tenant_read (own tenant's rows) and screq_read (the requirement list).
@@ -364,14 +431,14 @@ begin
      and ((p.tablename = 'engagement_classifications' and p.policyname = 'ec_tenant_read')
        or (p.tablename = 'subcontractor_requirements' and p.policyname = 'screq_read'));
   if v_txt is distinct from 'engagement_classifications.ec_tenant_read, subcontractor_requirements.screq_read' then
-    fails := fails || coalesce('[R5 read policies: ' || coalesce(v_txt, 'none') || '] ', '[restrictive_auditor_policies_regression.sql:367 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R5 read policies: ' || coalesce(v_txt, 'none') || '] ', '[restrictive_auditor_policies_regression.sql:434 failure (message had a NULL part)]');
   end if;
 
   -- ---- R6: persona matrix ------------------------------------------------------------------------------------
   v_uids := array[null, v_signup, v_fam, v_wrk, v_mgr, v_cad, v_aud, v_op];
   select count(*) into v_ec_a from public.engagement_classifications where tenant_id = v_ta;
   if v_ec_a is distinct from 2 then
-    fails := fails || coalesce(format('[R6 fixture: tenant A has %s classifications, expected 2] ', v_ec_a), '[restrictive_auditor_policies_regression.sql:374 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[R6 fixture: tenant A has %s classifications, expected 2] ', v_ec_a), '[restrictive_auditor_policies_regression.sql:441 failure (message had a NULL part)]');
   end if;
   v_digest := pg_temp.hf_digest();
   for r in
@@ -438,20 +505,18 @@ begin
       v_p := v_personas[i];
       v_role := case when v_p = 'anon' then 'anon' else 'authenticated' end;
       v_got := pg_temp.hf_try(v_role, v_uids[i], r.sql);
-      v_expect := case
-        -- kept: the documented public insert on family_verification_attempts (the auditor is still blocked)
-        when r.tbl = 'family_verification_attempts' and r.op = 'insert_own' and v_p <> 'auditor' then 'rows:1'
-        else 'refused' end;
+      -- (20261029150000 dropped the public insert on family_verification_attempts: every persona is refused)
+      v_expect := 'refused';
       v_ok := case when v_expect = 'refused' then coalesce(v_got in ('err:42501', 'rows:0'), false)
                    else v_got is not distinct from v_expect end;
       if not v_ok then
-        fails := fails || coalesce(format('[R6 %s %s %s: got %s, expected %s] ', v_p, r.tbl, r.op, v_got, v_expect), '[restrictive_auditor_policies_regression.sql:448 failure (message had a NULL part)]');
+        fails := fails || coalesce(format('[R6 %s %s %s: got %s, expected %s] ', v_p, r.tbl, r.op, v_got, v_expect), '[restrictive_auditor_policies_regression.sql:513 failure (message had a NULL part)]');
       end if;
     end loop;
   end loop;
   -- every probe was undone
   if v_digest is null or pg_temp.hf_digest() is distinct from v_digest then
-    fails := fails || coalesce('[R6 a probe left a change behind] ', '[restrictive_auditor_policies_regression.sql:454 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R6 a probe left a change behind] ', '[restrictive_auditor_policies_regression.sql:519 failure (message had a NULL part)]');
   end if;
 
   -- ---- R7: the kept writers still work -----------------------------------------------------------------------
@@ -468,7 +533,7 @@ begin
   if (j->>'fields_reviewed') is distinct from '1'
      or not exists (select 1 from public.ai_field_corrections
                      where tenant_id = v_ta and field_path = 'hf.l1' and created_by = v_mgr and was_changed) then
-    fails := fails || coalesce('[R7a record_ai_field_review as manager A: ' || coalesce(j::text, 'null') || '] ', '[restrictive_auditor_policies_regression.sql:471 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R7a record_ai_field_review as manager A: ' || coalesce(j::text, 'null') || '] ', '[restrictive_auditor_policies_regression.sql:536 failure (message had a NULL part)]');
   end if;
   perform set_config('request.jwt.claims', json_build_object('sub', v_signup, 'role', 'authenticated')::text, true);
   perform set_config('role', 'authenticated', true);
@@ -480,7 +545,7 @@ begin
   end;
   perform set_config('role', 'postgres', true); reset role;
   if v_txt is distinct from 'no_tenant' or exists (select 1 from public.ai_field_corrections where field_path = 'hf.l1b') then
-    fails := fails || coalesce('[R7b record_ai_field_review accepted a tenant-less login: ' || coalesce(v_txt, 'no error') || '] ', '[restrictive_auditor_policies_regression.sql:483 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R7b record_ai_field_review accepted a tenant-less login: ' || coalesce(v_txt, 'no error') || '] ', '[restrictive_auditor_policies_regression.sql:548 failure (message had a NULL part)]');
   end if;
 
   -- set_engagement_classification (SECURITY DEFINER): tenant staff only.
@@ -495,7 +560,7 @@ begin
   perform set_config('role', 'postgres', true); reset role;
   if v_id is null or not exists (select 1 from public.engagement_classifications
                                   where id = v_id and tenant_id = v_ta and care_plan_id = p_a2 and created_by = v_mgr and effective_to is null) then
-    fails := fails || coalesce('[R7c set_engagement_classification as manager A: ' || coalesce(v_txt, 'no row') || '] ', '[restrictive_auditor_policies_regression.sql:498 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R7c set_engagement_classification as manager A: ' || coalesce(v_txt, 'no row') || '] ', '[restrictive_auditor_policies_regression.sql:563 failure (message had a NULL part)]');
   end if;
   perform set_config('request.jwt.claims', json_build_object('sub', v_wrk, 'role', 'authenticated')::text, true);
   perform set_config('role', 'authenticated', true);
@@ -507,7 +572,7 @@ begin
   end;
   perform set_config('role', 'postgres', true); reset role;
   if v_txt is distinct from 'not_authorised' or exists (select 1 from public.engagement_classifications where reason = 'hf.l2b') then
-    fails := fails || coalesce('[R7d set_engagement_classification accepted a worker: ' || coalesce(v_txt, 'no error') || '] ', '[restrictive_auditor_policies_regression.sql:510 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R7d set_engagement_classification accepted a worker: ' || coalesce(v_txt, 'no error') || '] ', '[restrictive_auditor_policies_regression.sql:575 failure (message had a NULL part)]');
   end if;
   -- ... and still refuses staff of another tenant: manager A on tenant B's plan.
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
@@ -521,7 +586,7 @@ begin
   perform set_config('role', 'postgres', true); reset role;
   if v_txt is distinct from 'not_authorised' or exists (select 1 from public.engagement_classifications where reason = 'hf.l2d')
      or not exists (select 1 from public.engagement_classifications where id = ec_b and effective_to is null and status = 'active') then
-    fails := fails || coalesce('[R7d2 set_engagement_classification let manager A classify tenant B''s plan: ' || coalesce(v_txt, 'no error') || '] ', '[restrictive_auditor_policies_regression.sql:524 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R7d2 set_engagement_classification let manager A classify tenant B''s plan: ' || coalesce(v_txt, 'no error') || '] ', '[restrictive_auditor_policies_regression.sql:589 failure (message had a NULL part)]');
   end if;
   -- The company_admin of a self-serve organisation classifies their own organisation's plan through the RPC.
   perform set_config('request.jwt.claims', json_build_object('sub', v_cad, 'role', 'authenticated')::text, true);
@@ -536,7 +601,7 @@ begin
   if v_id is null or not exists (select 1 from public.engagement_classifications
                                   where id = v_id and tenant_id = v_tc and care_plan_id = p_c and client_id = c_c
                                     and created_by = v_cad and effective_to is null) then
-    fails := fails || coalesce('[R7c2 set_engagement_classification as the self-serve company_admin: ' || coalesce(v_txt, 'no row') || '] ', '[restrictive_auditor_policies_regression.sql:539 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R7c2 set_engagement_classification as the self-serve company_admin: ' || coalesce(v_txt, 'no row') || '] ', '[restrictive_auditor_policies_regression.sql:604 failure (message had a NULL part)]');
   end if;
 
   -- Approving a pending care plan records its classification (_sync_engagement_classification, SECURITY DEFINER).
@@ -551,7 +616,7 @@ begin
   perform set_config('role', 'postgres', true); reset role;
   if not exists (select 1 from public.engagement_classifications
                   where care_plan_id = p_a3 and tenant_id = v_ta and config_key = 'ndis.plan_managed' and effective_to is null) then
-    fails := fails || coalesce('[R7e approving a plan recorded no classification: ' || coalesce(v_txt, j::text, 'null') || '] ', '[restrictive_auditor_policies_regression.sql:554 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R7e approving a plan recorded no classification: ' || coalesce(v_txt, j::text, 'null') || '] ', '[restrictive_auditor_policies_regression.sql:619 failure (message had a NULL part)]');
   end if;
 
   -- Deleting a care plan removes its classification (ON DELETE CASCADE; RLS does not apply to it).
@@ -567,7 +632,7 @@ begin
   perform set_config('role', 'postgres', true); reset role;
   if v_n is distinct from 1 or exists (select 1 from public.engagement_classifications where id = ec_a4) then
     fails := fails || coalesce(format('[R7f deleting plan A4 as manager A: rows %s, error %s, classification left %s] ',
-                                      v_n, v_txt, exists (select 1 from public.engagement_classifications where id = ec_a4)), '[restrictive_auditor_policies_regression.sql:569 failure (message had a NULL part)]');
+                                      v_n, v_txt, exists (select 1 from public.engagement_classifications where id = ec_a4)), '[restrictive_auditor_policies_regression.sql:635 failure (message had a NULL part)]');
   end if;
 
   -- A live care plan saved by a manager (CarePlanUpload / CarePlansTab) is classified by the care-plan trigger,
@@ -588,7 +653,7 @@ begin
   if p_a5 is null or not exists (select 1 from public.engagement_classifications
                                   where care_plan_id = p_a5 and tenant_id = v_ta and client_id = c_a5
                                     and config_key = 'ndis.plan_managed' and effective_to is null and created_by = v_mgr) then
-    fails := fails || coalesce('[R7h a live plan saved by manager A was not classified: ' || coalesce(v_txt, 'no row') || '] ', '[restrictive_auditor_policies_regression.sql:591 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R7h a live plan saved by manager A was not classified: ' || coalesce(v_txt, 'no row') || '] ', '[restrictive_auditor_policies_regression.sql:656 failure (message had a NULL part)]');
   end if;
 
   -- The read paths: ec_tenant_read returns the caller's own tenant's rows and no other tenant's; screq_read
@@ -597,14 +662,14 @@ begin
   v_got := pg_temp.hf_try('authenticated', v_mgr, format('select 1 from public.engagement_classifications where tenant_id = %L', v_ta));
   v_txt := pg_temp.hf_try('authenticated', v_mgr, format('select 1 from public.engagement_classifications where tenant_id <> %L', v_ta));
   if v_n = 0 or v_got is distinct from 'rows:' || v_n or v_txt is distinct from 'rows:0' then
-    fails := fails || coalesce(format('[R7i manager A reads classifications: own %s of %s, other tenants %s] ', v_got, v_n, v_txt), '[restrictive_auditor_policies_regression.sql:600 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[R7i manager A reads classifications: own %s of %s, other tenants %s] ', v_got, v_n, v_txt), '[restrictive_auditor_policies_regression.sql:665 failure (message had a NULL part)]');
   end if;
   select count(*) into v_n from public.subcontractor_requirements;
   for i in 1 .. array_length(v_personas, 1) loop
     continue when v_personas[i] not in ('company_admin_new', 'prtcas_operator', 'manager_a');
     v_got := pg_temp.hf_try('authenticated', v_uids[i], 'select 1 from public.subcontractor_requirements');
     if v_n = 0 or v_got is distinct from 'rows:' || v_n then
-      fails := fails || coalesce(format('[R7i %s reads subcontractor_requirements: %s of %s] ', v_personas[i], v_got, v_n), '[restrictive_auditor_policies_regression.sql:607 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[R7i %s reads subcontractor_requirements: %s of %s] ', v_personas[i], v_got, v_n), '[restrictive_auditor_policies_regression.sql:672 failure (message had a NULL part)]');
     end if;
   end loop;
 
@@ -642,7 +707,7 @@ begin
   loop
     v_got := pg_temp.hf_try('service_role', null, r.sql);
     if v_got is distinct from 'rows:1' then
-      fails := fails || coalesce(format('[R7g service role %s: got %s] ', r.what, v_got), '[restrictive_auditor_policies_regression.sql:645 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[R7g service role %s: got %s] ', r.what, v_got), '[restrictive_auditor_policies_regression.sql:710 failure (message had a NULL part)]');
     end if;
   end loop;
 
