@@ -384,7 +384,8 @@ const CLAIM_BILLING_REASONS: Record<string, string> = {
   billed_through_prtcas_claim: "this visit is billed through its subcontractor claim",
 };
 
-/** Why a shift wasn't billed, in words. */
+/** Why a shift wasn't billed, in words. Reasons that aren't about a claim (awaiting_reauthorisation among them) use
+ *  From Shifts' words (BILL_REFUSAL_REASONS), so both screens say the same thing. */
 export function billingReasonText(reason: string | null | undefined): string {
   if (!reason) return "no reason was given";
   return CLAIM_BILLING_REASONS[reason] ?? refusalText({ reason });

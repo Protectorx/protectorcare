@@ -152,6 +152,7 @@ export type BillResult = {
   week_start?: string;
   week_closed?: boolean;
   total?: number;
+  /** Why it wasn't billed, e.g. billing_failed, awaiting_claim_review, awaiting_reauthorisation (BILL_REFUSAL_REASONS). */
   reason?: string;
   /** Plain-language "what to fix", set by bill_selected_shifts for engagement / classification refusals. */
   blocker?: string;
@@ -194,6 +195,10 @@ export const BILL_REFUSAL_REASONS: Record<string, string> = {
   classification_pending: "the care plan's NDIS plan management type isn't set",
   classification_superseded: "the plan classification for that date was replaced",
   awaiting_claim_review: "its subcontractor claim still needs both sign-offs (Subcontractor claims)",
+  // A subcontractor's visit whose two sign-offs were cleared after both were given, because what it bills changed
+  // (more hours, an approved overrun, another price-guide unit): nothing was billed and no liability was recorded.
+  // It waits for two fresh sign-offs, which bill it. A refusal waiting on people, not a billing failure.
+  awaiting_reauthorisation: "the sign-offs were cleared because the hours or price changed — both people need to sign again (Shift authorisation)",
   claim_not_submitted: "the subcontractor hasn't submitted this visit on an invoice yet",
   claim_rejected: "its subcontractor claim was rejected",
   billed_through_prtcas_claim: "it is billed through its subcontractor claim (Subcontractor claims)",

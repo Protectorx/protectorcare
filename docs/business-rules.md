@@ -143,7 +143,10 @@ owner chose "Any PRTCAS operator" (before this, platform_admin only).
     that had both sign-offs when they were cleared, until it is authorised again or rejected; a delivery that was
     never authorised (no sign-off, or one leg only) is still an unauthorised delivery. Which shifts are waiting is kept
     server-side only (an audit-log row is not the marker: any login can write one). An in-house shift's billing never
-    needed the sign-offs, so it still bills.
+    needed the sign-offs, so it still bills. This covers sign-offs cleared by the rules in this section (an attendance,
+    overrun or price-guide change, or the visit leaving its invoice). Sign-offs cleared by an edit of the shift itself
+    (its price, times, support item or provider) are handled as before: a subcontractor's shift billed without fresh
+    sign-offs is recorded as an unauthorised delivery.
 - An **auditor** login (the auditor role or an auditor assignment) never gives either sign-off. An audit-log row is
   not an auditor marker (any login can write one); the durable marker comes with the two-person identity work.
 - Known limit: a sign-off is recorded for the value current when it is given; a change made between opening the list

@@ -527,6 +527,9 @@ describe("billing reasons and errors", () => {
     expect(billingReasonText("zero_total")).toBe("zero total");
     expect(billingReasonText(null)).toBe("no reason was given");
   });
+  it("a visit awaiting re-authorisation has the same words as From Shifts (D10)", () => {
+    expect(billingReasonText("awaiting_reauthorisation")).toBe(REAUTH);
+  });
   it("passes the server's message through, in words where the code is known", () => {
     expect(reviewErrorText("the same person cannot provide both authorization legs")).toBe("the same person cannot provide both authorization legs");
     expect(reviewErrorText("not_authorised")).toBe("You don't have permission to do that.");
@@ -577,6 +580,22 @@ describe("shift authorisation toasts", () => {
       .toEqual({ tone: "success", message: "Shift authorised and added to the week's draft invoice." });
     expect(shiftAuthToast({ status: "authorized", billing: { billed: true, invoice_number: "NDIS-0003", total: "150.00" } }, "provider"))
       .toEqual({ tone: "success", message: "Shift authorised and billed at $150.00 (NDIS-0003)." });
+  });
+});
+
+// FIXES4 D10: two fresh sign-offs on a visit awaiting re-authorisation, from the Shift authorisations card. Real bodies
+// from the rolled-back probe (scratchpad rsc/fix4-ui/probe/d10_probe.out): r was pre-authorised at $200, the worker checked
+// out 20 min late, so both sign-offs were cleared; From Shifts said so; the card then lists it with no sign-off.
+const REAUTH = "the sign-offs were cleared because the hours or price changed — both people need to sign again (Shift authorisation)";
+const R_SHIFT = "35155553-cecc-49d9-914b-d2f21e519c59";
+const AUTH_QUEUE_D10 = [{"status": "completed", "end_time": "11:00:00", "shift_id": "c3cc5ec2-adea-4a5e-8199-bb85fb85ce97", "shift_date": "2026-10-21", "start_time": "09:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI4 Sub Worker", "provider_done": false, "provider_name": "UI4 Subcontractor", "coordinator_done": false, "authorization_status": "pending", "subcontractor_liability": false}, {"status": "completed", "end_time": "11:00:00", "shift_id": "540271ea-c4fc-4fb7-85ab-8d323008caee", "shift_date": "2026-10-23", "start_time": "09:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI4 Sub Worker", "provider_done": false, "provider_name": "UI4 Subcontractor", "coordinator_done": false, "authorization_status": "pending", "subcontractor_liability": false}, {"status": "completed", "end_time": "09:41:34.230014", "shift_id": "35155553-cecc-49d9-914b-d2f21e519c59", "shift_date": "2026-11-04", "start_time": "07:41:34.230014", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI4 Sub Worker", "provider_done": false, "provider_name": "UI4 Subcontractor", "coordinator_done": false, "authorization_status": "pending", "subcontractor_liability": false}];
+const FRESH_1 = {"status": "pending", "billing": null, "provider_done": false, "coordinator_done": true};
+const FRESH_2 = {"status": "authorized", "billing": {"unit": "H", "hours": 2.33, "total": 233.00, "billed": true, "fee_pct": 18.00, "quantity": 2.33, "config_key": "ndis.ndia_managed", "invoice_id": "8c48c1f7-a2da-4fe4-9189-2e7aa04cd2cf", "week_start": "2026-11-02", "claim_route": "ndia_proda", "new_invoice": true, "week_closed": false, "line_item_id": "77c0a2e0-6c3c-4354-8cb4-e3bc349e851f", "budget_debited": true, "claim_on_issue": true, "invoice_number": "DRAFT-8c48c1f7-a2da-4fe4-9189-2e7aa04cd2cf", "invoice_status": "draft", "ndis_claim_created": false, "remittance_created": true, "classification_version": "1"}, "provider_done": true, "coordinator_done": true};
+
+describe("re-authorisation after the sign-offs were cleared (D10)", () => {
+  it("the first fresh sign-off says who signs next; the second bills the real amount", () => {
+    expect(shiftAuthToast(FRESH_1, "coordinator")).toEqual({ tone: "success", message: "Coordinator sign-off recorded — PRTCAS must sign next." });
+    expect(shiftAuthToast(FRESH_2, "provider")).toEqual({ tone: "success", message: "Shift authorised — $233.00 added to the week's draft invoice." });
   });
 });
 
@@ -953,6 +972,24 @@ describe("SubcontractorClaims page", () => {
     rpc.authorize_shift = { data: { status: "authorized", coordinator_done: true, provider_done: true, billing: { billed: true, invoice_number: DRAFT, total: 150 } }, error: null };
     fireEvent.click(screen.getByRole("button", { name: "Authorise (PRTCAS)" }));
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Shift authorised — $150.00 added to the week's draft invoice.", undefined));
+  });
+
+  it("shift card (D10): the cleared visit is listed with no sign-off, and two fresh sign-offs bill it", async () => {
+    operator = true;
+    rpc.get_shifts_awaiting_authorization = { data: AUTH_QUEUE_D10, error: null };
+    rpc.authorize_shift = { data: FRESH_1, error: null };
+    renderPage();
+    const row = async () => (await screen.findByText(/^2026-11-04 · completed/)).closest("div.flex") as HTMLElement;
+    expect(within(await row()).queryByText(/SC ✓|PRTCAS ✓/)).toBeNull();
+    expect(within(await row()).queryByText("Liability")).toBeNull();
+    fireEvent.click(within(await row()).getByRole("button", { name: "Authorise (SC)" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Coordinator sign-off recorded — PRTCAS must sign next.", undefined));
+    expect(dbRpcMock.mock.calls.find(([fn]) => fn === "authorize_shift")![1]).toEqual({ _shift_id: R_SHIFT, _role: "coordinator", _approve: true, _note: null });
+    rpc.authorize_shift = { data: FRESH_2, error: null };
+    fireEvent.click(within(await row()).getByRole("button", { name: "Authorise (PRTCAS)" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Shift authorised — $233.00 added to the week's draft invoice.", undefined));
+    expect(dbRpcMock.mock.calls.filter(([fn]) => fn === "authorize_shift")[1][1]).toEqual({ _shift_id: R_SHIFT, _role: "provider", _approve: true, _note: null });
+    expect(toastMock.warning).not.toHaveBeenCalled();
   });
 
   it("shift card: an auditor login's refusal is shown in plain words", async () => {

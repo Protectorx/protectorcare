@@ -237,6 +237,68 @@ describe("a visit whose billing failed (D6)", () => {
   });
 });
 
+// FIXES4 D8/D10: a subcontractor's visit whose two sign-offs were cleared after both were given, because what it bills
+// changed, is awaiting re-authorisation: {shift_id, billed:false, reason:'awaiting_reauthorisation'}. Nothing was billed
+// and no liability was recorded; two fresh sign-offs bill it. The bodies are the real ones from the rolled-back probe on
+// the local DB (scratchpad rsc/fix4-ui/probe/d10_probe.out). r: pre-authorised, the worker checked out 20 min late on
+// the app. r2: pre-authorised, a manager then raised the hours. s2: a staged space visit with no sign-off. n: an
+// in-house visit. u: a subcontractor delivery nobody signed.
+const D10 = {
+  r: "35155553-cecc-49d9-914b-d2f21e519c59", r2: "540271ea-c4fc-4fb7-85ab-8d323008caee", s2: "75e72f89-1c58-4481-9e50-82970148789d",
+  n: "c2113f70-2aa1-4987-a7c7-fc57d81e3024", u: "c3cc5ec2-adea-4a5e-8199-bb85fb85ce97",
+};
+const D10_BATCH = {"billed": 1, "results": [{"billed": false, "reason": "awaiting_reauthorisation", "shift_id": "35155553-cecc-49d9-914b-d2f21e519c59"}, {"billed": false, "reason": "awaiting_reauthorisation", "shift_id": "540271ea-c4fc-4fb7-85ab-8d323008caee"}, {"billed": false, "reason": "awaiting_claim_review", "shift_id": "75e72f89-1c58-4481-9e50-82970148789d"}, {"unit": "H", "hours": 2.00, "total": 200.00, "billed": true, "fee_pct": null, "quantity": 2.00, "shift_id": "c2113f70-2aa1-4987-a7c7-fc57d81e3024", "config_key": "ndis.ndia_managed", "invoice_id": "8ffa1b1a-2e20-4cc4-9344-4e5ed12ea55d", "week_start": "2026-10-19", "claim_route": "ndia_proda", "new_invoice": true, "week_closed": true, "line_item_id": "085271f2-209a-49cf-a6a1-406d97a9b81b", "budget_debited": true, "claim_on_issue": true, "invoice_number": "DRAFT-8ffa1b1a-2e20-4cc4-9344-4e5ed12ea55d", "invoice_status": "draft", "ndis_claim_created": false, "remittance_created": false, "classification_version": "1"}, {"billed": false, "reason": "unauthorized_subcontractor", "shift_id": "c3cc5ec2-adea-4a5e-8199-bb85fb85ce97"}], "not_billed": 4};
+const D10_ONLY_R = {"billed": 0, "results": [{"billed": false, "reason": "awaiting_reauthorisation", "shift_id": "35155553-cecc-49d9-914b-d2f21e519c59"}], "not_billed": 1};
+// From Shifts again, after the two fresh sign-offs on r billed it at $233
+const D10_AGAIN = {"billed": 0, "results": [{"billed": true, "existing": true, "shift_id": "35155553-cecc-49d9-914b-d2f21e519c59", "invoice_id": "8c48c1f7-a2da-4fe4-9189-2e7aa04cd2cf", "invoice_number": "DRAFT-8c48c1f7-a2da-4fe4-9189-2e7aa04cd2cf"}], "not_billed": 1};
+const D10_DATES: Record<string, string> = { r: "2026-11-04", r2: "2026-10-23", s2: "2026-10-22", n: "2026-10-20", u: "2026-10-21" };
+const d10Label = (id: string) => {
+  const k = Object.entries(D10).find(([, v]) => v === id)?.[0];
+  return k ? visitLabel("RV Alice", D10_DATES[k]) : "a selected shift";
+};
+const REAUTH = "the sign-offs were cleared because the hours or price changed — both people need to sign again (Shift authorisation)";
+const results = (b: { results: unknown[] }) => b.results as unknown as BillResult[];
+
+describe("a visit whose sign-offs were cleared: awaiting re-authorisation (D10)", () => {
+  it("says in plain words that the sign-offs were cleared and both people sign again; it is not a billing failure", () => {
+    expect(refusalText({ reason: "awaiting_reauthorisation" })).toBe(REAUTH);
+    expect(isBillingFailure({ reason: "awaiting_reauthorisation" })).toBe(false);
+  });
+
+  it("the real batch: only the in-house visit is added; the cleared visits are refused, never failed or invoiced", () => {
+    const s = summariseBillResults(results(D10_BATCH));
+    expect(s.added.map((r) => r.shift_id)).toEqual([D10.n]);
+    expect(s.already).toEqual([]);
+    expect(s.refused.map((r) => [r.shift_id, r.reason])).toEqual([
+      [D10.r, "awaiting_reauthorisation"], [D10.r2, "awaiting_reauthorisation"], [D10.s2, "awaiting_claim_review"], [D10.u, "unauthorized_subcontractor"],
+    ]);
+    expect(s.failed).toEqual([]);
+    expect(s.invoices).toEqual([{ invoiceId: "8ffa1b1a-2e20-4cc4-9344-4e5ed12ea55d", weekStart: "2026-10-19", weekClosed: true, shifts: 1, isNew: true }]);
+  });
+
+  it("each cleared visit is its own line: '<participant> on <date>: the sign-offs were cleared …', next to the other refusals", () => {
+    const line = (id: string, text: string) => ({ text, blocker: false, shifts: [{ shift_id: id, label: d10Label(id) }], care_plan_id: undefined });
+    expect(groupRefusals(summariseBillResults(results(D10_BATCH)).refused, d10Label)).toEqual([
+      line(D10.r, `RV Alice on 4 Nov 2026: ${REAUTH}`),
+      line(D10.r2, `RV Alice on 23 Oct 2026: ${REAUTH}`),
+      line(D10.s2, "RV Alice on 22 Oct 2026: its subcontractor claim still needs both sign-offs (Subcontractor claims)"),
+      line(D10.u, "RV Alice on 21 Oct 2026: subcontractor delivery not authorised"),
+    ]);
+  });
+
+  it("only the cleared visit: one line, nothing added", () => {
+    const s = summariseBillResults(results(D10_ONLY_R));
+    expect([s.added, s.already, s.failed, s.invoices]).toEqual([[], [], [], []]);
+    expect(groupRefusals(s.refused, d10Label).map((g) => g.text)).toEqual([`RV Alice on 4 Nov 2026: ${REAUTH}`]);
+  });
+
+  it("after two fresh sign-offs the visit is billed: From Shifts finds it already invoiced", () => {
+    const s = summariseBillResults(results(D10_AGAIN));
+    expect(s.already.map((r) => r.shift_id)).toEqual([D10.r]);
+    expect([s.added, s.refused, s.failed]).toEqual([[], [], []]);
+  });
+});
+
 // The batch-level refusals stay batch-level (nothing invoiced). Texts from the same probe (B3, B3b, B3c).
 describe("bill_selected_shifts batch refusals", () => {
   it("are put into plain words", () => {

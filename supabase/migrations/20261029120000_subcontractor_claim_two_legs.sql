@@ -2130,6 +2130,13 @@ create table if not exists public.shift_authorized_amounts (
   recorded_at timestamptz not null default now()
 );
 
+-- Round 4 (D7): the round-3 check-out allowance is removed. Nothing outside a database that applied an earlier draft
+-- of this migration ever had these, so on any other database each line is a no-op; on such a draft database they go
+-- (their round-3 callers, tg_client_shift_leg_amount and tg_attendance_claim_legs_reset, are replaced below).
+alter table public.shift_authorized_amounts drop column if exists checkout_total;
+drop function if exists public._shift_leg_amount(uuid);
+drop function if exists public._shift_legs_check_amount(uuid, text, boolean);
+
 alter table public.shift_authorized_amounts enable row level security;
 revoke all on table public.shift_authorized_amounts from public, anon, authenticated;
 -- an auditor login writes nothing, as on every table (the CI gate _tables_missing_auditor_block)
