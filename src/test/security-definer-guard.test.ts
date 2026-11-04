@@ -63,6 +63,18 @@ const ANON_ALLOWLIST = new Set<string>([
   "upload_read_allowed",
 ]);
 
+// The write-tie helpers of 20261029150000 (task #12). They run inside RESTRICTIVE policies that apply TO
+// authenticated only, so anon never needs them; the migration revokes them from anon and PUBLIC. They must never
+// join ANON_ALLOWLIST: as an anon RPC they would tell anyone whether a row belongs to a tenant (each also refuses
+// a relation outside the migration's reference map, so authenticated cannot use them on any other table).
+const NEVER_ANON = ["ref_in_tenant", "ref_in_tenant_of", "person_in_tenant_scope"];
+
+describe("write-tie helpers (static)", () => {
+  it("are not in ANON_ALLOWLIST", () => {
+    expect(NEVER_ANON.filter((name) => ANON_ALLOWLIST.has(name))).toEqual([]);
+  });
+});
+
 d("SECURITY DEFINER anon-exposure gate", () => {
   let admin: ReturnType<typeof createClient>;
 
@@ -94,6 +106,13 @@ d("SECURITY DEFINER anon-exposure gate", () => {
         "\n  ",
       )}\nRevoke anon EXECUTE, or add to ANON_ALLOWLIST + the triage doc with justification.`,
     ).toEqual([]);
+  });
+
+  it("the write-tie helpers are not anon-executable", async () => {
+    const { data, error } = await (admin as any).rpc("_anon_definer_functions");
+    if (error) throw new Error("CI gate helper _anon_definer_functions() missing: " + error.message);
+    const exposed = (data as { proname: string }[]).map((r) => r.proname).filter((name) => NEVER_ANON.includes(name));
+    expect(exposed, "20261029150000 revokes these from anon and PUBLIC").toEqual([]);
   });
 
   it("every public base table has RLS enabled", async () => {

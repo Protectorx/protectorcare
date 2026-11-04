@@ -16,7 +16,8 @@
 -- reference map: participant_engagements.participant_id let a definer trigger copy another tenant's participant
 -- into a third tenant; usign_envelopes.business_entity_id let one forge another tenant's verified agreement), the
 -- logins (a notification or a message addressed to, or sent as, a login of another tenant; a client record handed
--- to another tenant's login on UPDATE), and a gate that judges every uuid column.
+-- to another tenant's login on UPDATE), a line table whose anchor nothing tied (thread_participants: any login
+-- joined any tenant's thread), and a gate that judges every uuid column and every line table's anchor.
 --
 -- Sections: 1 helpers (person_in_tenant_scope first: 20261029151000 calls it); 2 the named findings and the definer
 -- defences; 3 the reference map; 4 restrictive same-tenant reference ties (generated from the gate's list and the
@@ -26,7 +27,7 @@
 --
 -- Not changed here (reported, owned elsewhere): ndis_claims policies (task #10), subcontractor_shift_claims (task #4),
 -- user_roles and auditor_* (task #5), help_guide_misses and platform_support_tickets (task #7); the gate lists them
--- with their owner. storage.objects and audit_logs are tied by 20261029151000 (this task's storage / audit part).
+-- with their owner. storage.objects and audit_logs belong to 20261029151000 (this task's storage / audit part).
 -- Re-applying this migration is a no-op: functions are replaced, policies and triggers dropped and re-created,
 -- revokes and grants repeat.
 
@@ -438,6 +439,21 @@ BEGIN
   PERFORM public.recompute_entity_onboarding(NEW.business_entity_id);
   RETURN NEW;
 END; $function$;
+
+-- NEW thread_participants (a line table: its tenant is its thread's): "Users see own thread participations" (FOR
+-- ALL, user_id = auth.uid()) let any login add itself to any thread - another tenant's included - and re-point its
+-- own participation to another thread; the participant readers (get_my_subcontractor_thread_messages,
+-- _mportal_sub_threads, worker_mobile_get_messages) then show that thread. The client writers (use-secure-messaging:
+-- the creator adds the participants of a thread of its own tenant, and a participant marks its thread read) need
+-- neither. A new participation must name a thread of the caller's own tenant, and a client may update only
+-- last_read_at (the definer RPCs, which add portal and subcontractor participants, are not affected).
+drop policy if exists thread_participants_thread_of_my_tenant on public.thread_participants;
+create policy thread_participants_thread_of_my_tenant on public.thread_participants
+  as restrictive for insert to authenticated
+  with check (exists (select 1 from public.message_threads t
+                       where t.id = thread_participants.thread_id and t.tenant_id = public.get_user_tenant_id(auth.uid())));
+revoke update on public.thread_participants from anon, authenticated;
+grant update (last_read_at) on public.thread_participants to authenticated;
 
 -- ---- 3. the reference map ----------------------------------------------------------------------------------------
 -- Every uuid column of a client-writable table that names a row and carries no foreign key, and every login column
@@ -3818,8 +3834,9 @@ create trigger trg_person_refs_guard before update of created_by on public.workf
 --       negated comparison (<>, IS DISTINCT FROM, IS NOT NULL); or it reads, with an identity source, a reference
 --       that a RESTRICTIVE policy ties to tenant_id. Catches requested_by = auth.uid() alone, an entity-member branch
 --       that never constrains tenant_id, tenant_id IS NOT NULL, tenant_id tied to a parent's tenant, an inequality.
---   G3  every reference is tied: tenant references (single-column FKs to a table with tenant_id, and the declared
---       references of public._tie_reference_map(), per type for a polymorphic pair) for INSERT and UPDATE; logins
+--   G3  every reference is tied: tenant references (single-column FKs to a table with tenant_id - on a line table
+--       with no tenant_id of its own, its anchor too - and the declared references of public._tie_reference_map(),
+--       per type for a polymorphic pair) for INSERT and UPDATE; logins
 --       (FKs to auth.users / profiles and declared login columns) for INSERT - by person_in_tenant_scope, or by the
 --       caller for an actor column - and for UPDATE by the guard trigger (tg_person_refs_guard) when the map says so;
 --       pinned links and tenant ids likewise. Tied means a RESTRICTIVE policy for the command has, in every branch,
@@ -4179,7 +4196,8 @@ begin
   analyze _tie_fk;
 
   -- an atom ties reference f when it reads the column and:
-  --   tenant      its parent (and, in a RESTRICTIVE policy on a table with tenant_id, tenant_id)
+  --   tenant      its parent (and, in a RESTRICTIVE policy: on a table with tenant_id, tenant_id; on a line table,
+  --               an identity source - the anchor - or ref_in_tenant_of naming it as the referenced id)
   --   person      person_in_tenant_scope (restrictive: with the row's tenant) or auth.uid() directly
   --   actor       auth.uid() directly
   --   pinned      nothing else: `col IS NULL` (a RESTRICTIVE insert check)
@@ -4192,7 +4210,15 @@ begin
              select 1 from unnest(br.atoms) x(atom) join _tie_atom t on t.relid = br.relid and t.atom = x.atom
               where f.col = any(t.cols)
                 and case f.kind
-                      when 'tenant' then f.parent = any(t.rels) and (not f.has_tenant or 'tenant_id' = any(t.cols))
+                      when 'tenant' then f.parent = any(t.rels)
+                                         and case when f.has_tenant then 'tenant_id' = any(t.cols)
+                                                  -- a line table (no tenant_id): its anchor is tied to the caller (an
+                                                  -- identity source in the atom other than person_in_tenant_scope,
+                                                  -- which reads the anchor only to find a login's tenant), any other
+                                                  -- reference to the anchor (ref_in_tenant_of naming it as the id)
+                                                  else exists (select 1 from unnest(t.fns) x(fn) where x.fn = any(v_ident) and x.fn <> v_person)
+                                                       or t.atom ~* ('ref_in_tenant_of\(''[^'']*''::regclass, ' || f.col || ', ')
+                                             end
                       when 'person' then (v_person = any(t.fns) and (not f.has_tenant or 'tenant_id' = any(t.cols)
                                                                      or f.relid = 'public.tenants'::regclass))
                                          or v_uid = any(t.fns)
@@ -4260,7 +4286,6 @@ begin
               join _tie_fk f on f.relid = br.relid
              where br.permissive and br.kind = 'check' and not br.oper and not br.is_false
                and (br.cmd = cm.c or br.cmd = '*')
-               and (f.has_tenant or f.n_fk >= 2 or f.kind <> 'tenant')
                and not exists (
                  select 1 from unnest(br.atoms) x(atom) join _tie_atom t on t.relid = br.relid and t.atom = x.atom
                   where f.col = any(t.cols)
@@ -4307,10 +4332,11 @@ begin
              then 'task #5 owns user_roles and the auditor_* surface'
            when g.relid::regclass::text in ('help_guide_misses', 'platform_support_tickets')
              then 'task #7 owns the helpdesk tables'
-           -- audit_logs and storage.objects are tied by 20261029151000 (task #12 E3/E5), applied after this
-           -- migration; a reference it ties is no longer listed at all
+           -- audit_logs and storage.objects belong to 20261029151000 (task #12 E3/E5), applied after this
+           -- migration; a reference it ties is no longer listed at all. audit_logs.user_id is left open there for
+           -- the coordinator: the offline sync engine replays queued rows under whichever login is signed in
            when g.relid in ('public.audit_logs'::regclass, 'storage.objects'::regclass) and g.rule like 'G3%'
-             then 'task #12 E3/E5 (20261029151000) owns audit_logs and storage.objects'
+             then 'task #12 E3/E5 (20261029151000) owns audit_logs and storage.objects (audit_logs.user_id: left for the coordinator, offline replay attribution)'
          end
     from g
    order by 1, 2, 3, 4, 5, 6;

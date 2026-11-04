@@ -158,33 +158,110 @@ with permission denied, re-grant with an affiliation guard instead.
 
 ## Task #12 (Oct–Nov 2026) — client writes tied to the caller's tenant
 
-`20261029150000_cross_tenant_write_ties.sql`. Rule: every write a client role (anon, authenticated) can make
-through RLS ties the row's `tenant_id` **and every reference it carries** (client, employee, shift, invoice, care
-plan, entity, person, …) to a tenant the caller acts for. Public forms only where a real anonymous writer exists
-(none does today: `family_verification_attempts` is service-role only, see HIGH 4 above).
+`20261029150000_cross_tenant_write_ties.sql` (tables) and `20261029151000_storage_and_audit_ties.sql` (storage and
+`audit_logs`, next section). **The rule:** every write a client role (anon, authenticated) can make through RLS
+(INSERT, and UPDATE on both the row it touches and the row it produces) ties the row's `tenant_id` and every value
+in it that names something tenant-bound: a row of a tenant-scoped table (client, employee, shift, invoice, care
+plan, entity, …), with or without a foreign key, and a login. Platform-wide tables are written only by platform
+operators or not by clients at all. Public forms only where a real anonymous writer exists; none does today
+(`family_verification_attempts` is service-role only, see HIGH 4 above), and the gate's rule G5 keeps anon off every
+write. This is what the migration enforces and the gate checks. It is **not** a claim that every client write is
+tied: the exemptions and the open items are listed below.
 
-- **Named holes closed:** `profile_change_requests` and `worker_referrals` inserts tied only the actor (BYP-3/7);
-  the `family_verification_attempts` public insert (BYP-4); entity-member branches that never tied `tenant_id` on
-  `pm_payment_batches` / `pm_invoice_intake` / `pm_payment_batch_items` (now read-only to clients — every writer is
-  a definer RPC or the service-role inbound-email function) and `business_entity_documents` (BYP-5); the
-  `qualification-documents` employee upload branch with no tenant prefix tie (BYP-9); tenants self-insert on any
-  plan; a notifications update with no WITH CHECK; a profiles self-insert that could join another tenant after the
-  user's own tenant was deleted.
-- **Reference ties:** one RESTRICTIVE `same_tenant_refs_insert` / `same_tenant_refs_update` policy per table (~175
-  tables) calling the definer helpers `ref_in_tenant(parent, id, tenant)` / `ref_in_tenant_of(...)`: a reference to
-  a row of another tenant is refused; NULL, shared (tenant-less) rows and tenant-less portal logins pass. On
-  `payments`, `invoice_line_items`, `budget_ledger`, `client_attendance` and `client_shifts` the untied references had
-  let definer triggers rewrite another tenant's invoice status, invoice totals, funding-bucket balances and shift
-  delivery. Person references (FKs to `auth.users` / `profiles`) are tied on INSERT only — a person's tenant can
-  change after the row is written.
-- **Gate (BYP-6):** `public.client_write_tie_gaps()` replaces the text-matching R3 gate. It splits each client write
-  policy into its OR-branches and reads each branch's dependencies from pg_depend (rules G1 row tie, G2 tenant_id
-  tie, G3 reference ties). The migration fails if it finds anything outside the tables other in-flight tasks own
-  (`ndis_claims` — task #10; `subcontractor_shift_claims` — #4; `user_roles`/`auditor_*` — #5; helpdesk — #7), and
-  `restrictive_auditor_policies_regression` R3 runs it with positive controls for every bad shape.
-- **Left open (separate items):** an authenticated user can still insert same-tenant `audit_logs` rows (forgery
-  within their own tenant, not cross-tenant; a fix needs a decision on offline-queue replay attribution). Person
-  references are not re-checked on UPDATE.
+- **Named holes closed (round 1):** `profile_change_requests` and `worker_referrals` inserts tied only the actor
+  (BYP-3/7); the `family_verification_attempts` public insert (BYP-4); entity-member branches that never tied
+  `tenant_id` on `pm_payment_batches` / `pm_invoice_intake` / `pm_payment_batch_items` (now read-only to clients:
+  every writer is a definer RPC or the service-role inbound-email function) and `business_entity_documents`
+  (BYP-5); the `qualification-documents` employee upload branch (BYP-9; the bucket is now `20261029151000`'s);
+  tenants self-insert on any plan; a notifications update with no WITH CHECK; a profiles self-insert that could
+  join another tenant after the user's own tenant was deleted.
+- **References with a foreign key:** a single-column FK (other than `tenant_id`) to a table that has `tenant_id`
+  may not name a row of another tenant than the written row's (`ref_in_tenant`; a line table with no `tenant_id` is
+  tied through its anchor row, `ref_in_tenant_of`). One RESTRICTIVE `same_tenant_refs_insert` /
+  `same_tenant_refs_update` policy per table and command (430 policies on 254 tables). On `payments`,
+  `invoice_line_items`, `budget_ledger`, `client_attendance` and `client_shifts` the untied references had let
+  definer triggers rewrite another tenant's invoice status, invoice totals, funding-bucket balances and shift
+  delivery.
+- **The reference map (round 2, V1-V3):** `public._tie_reference_map()` declares every uuid column of a
+  client-writable table that has no FK, and every login column (FK or not), with its kind: `tenant` (a row of a
+  tenant-scoped parent; a polymorphic `entity_type` / `entity_id` pair has one line per mapped type), `person` or
+  `actor` (a login), `pinned` (set by definer code only: `clients.source_participant_id`,
+  `business_entities.own_tenant_id`, the vault secret ids, …), `tenant_col` (a tenant id, e.g.
+  `business_entities.referred_by_tenant_id`, which `person_in_tenant_scope` trusts as a link), or why it is not
+  tied: `exempt` (15 columns, each with its proof in the map: external ids such as the Basiq and CCSS ids, the
+  platform provider directory `ndis.providers`, free display handles, `storage.objects.owner`) and `not_ref` (7:
+  trace correlation ids, a generated batch key). 450 rows over 234 tables, built from the triage's
+  `implicit_consumers.jsonl`, the round-1 fixer's list and a sweep of every remaining uuid column. The generator is
+  a script in the task's scratch folder; the migration itself is plain SQL. The map closed two high findings:
+  `participant_engagements.participant_id` (V1: a tenant-A manager engaged tenant B's client through an entity whose
+  own workspace is tenant O, and the definer mirror copied B's client, health data included, into O) and
+  `usign_envelopes.business_entity_id` (V2: a forged completed envelope overwrote B's agreement as verified). As
+  defence in depth, `tg_sync_mirror_engagement` / `ensure_mirror_client` now refuse a participant that is not a
+  client of the engagement's tenant, and `tg_link_esigned_agreement` refuses an entity of another tenant, even for
+  a row written past RLS.
+- **Logins (round 2, V6/RT-1, V7, RT-3):** a login column may name the caller, a login whose profile is in the
+  row's tenant, or a tenant-less login linked to that tenant (a family-portal or client-portal link, an employee
+  row, a membership of a business entity registered or referred by that tenant). It may never name a login of
+  another tenant (`person_in_tenant_scope(uid, tenant)`). On INSERT this is a RESTRICTIVE policy. On UPDATE it is
+  the guard trigger `trg_person_refs_guard` (168 tables, 223 columns), which checks only a value that changed, so a
+  historical row whose login has since moved tenant can still be edited. **Actor columns** (90: `sender_id`,
+  `requested_by`, `submitted_by`, `uploaded_by`, `author_id`, and `created_by` where every client writer in the
+  writer map sets it to the signed-in user) must equal `auth.uid()` on client INSERT; among them
+  `secure_messages.sender_id` (V7) and `profile_change_requests.requested_by`. 25 actor-named columns stay `person`,
+  because a client writer omits them, sets another value or writes an unresolved CSV-import payload; each map row
+  names the call site (e.g. `tasks.created_by`: `lib/task-orchestrator.ts:24` omits it). The offline queue's replays
+  (`client_notes`, `client_attendance`, `shift_compliance_*`, `sleepover_periods`) carry only `person` columns, so
+  a same-tenant replay under another login still passes. `notifications` keeps its client INSERT (it has real
+  `src/` writers) with `user_id` tied as a login, and its UPDATE keeps `user_id = auth.uid()` on the new row, so a
+  notification cannot be handed over by a filtered or a blind UPDATE.
+- **Line tables (round 2):** a table with no `tenant_id` of its own takes its tenant from an anchor row (an order
+  line from its order, a thread participant from its thread); the anchor must be tied to the caller and every other
+  reference to the anchor (`ref_in_tenant_of`). `thread_participants` broke this: "Users see own thread
+  participations" (FOR ALL, `user_id = auth.uid()`) let any login add itself to any thread, another tenant's
+  included, or re-point its own participation there, and the participant readers
+  (`get_my_subcontractor_thread_messages`, `_mportal_sub_threads`, `worker_mobile_get_messages`) then show that
+  thread. A new participation must now name a thread of the caller's own tenant (RESTRICTIVE
+  `thread_participants_thread_of_my_tenant`), and clients may update only `last_read_at` (column grant). The client
+  writers are unaffected: in `use-secure-messaging` the creator adds the participants of its own thread and a
+  participant marks its thread read; the definer RPCs add portal and subcontractor participants.
+- **References re-checked on UPDATE by the trigger instead of a static policy:** a static tie on the new row would
+  refuse edits of legitimate legacy rows for every login, pinned link and tenant id column above, and for the four
+  business-entity references `client_notes.delivered_by_entity_id`, `client_shifts.delivered_by_entity_id`,
+  `invoices.pm_entity_id` and `usign_envelopes.business_entity_id`. A business entity is registered under the tenant
+  that referred it (PRTCAS for a subcontractor), so older rows legitimately name an entity of another tenant. Every
+  other tenant reference is re-checked on the new row by the RESTRICTIVE update policy.
+- **Helper surface (E4, V8):** `ref_in_tenant`, `ref_in_tenant_of` and `person_in_tenant_scope` are SECURITY
+  DEFINER and executable by `authenticated` and `service_role` only (revoked from PUBLIC and anon). Each raises for
+  a relation that is not a parent in the reference map (`_tie_parent_ok`), so none is a tenant-of-any-row oracle.
+  The tie policies are `TO authenticated`. None of the helpers is in `ANON_ALLOWLIST`, and
+  `src/test/security-definer-guard.test.ts` asserts that they never join it and are not anon-executable.
+- **Gate (BYP-6):** `public.client_write_tie_gaps()` splits each client write policy into its OR-branches and reads
+  each branch's dependencies from pg_depend. Rules: G1 row tie, G2 `tenant_id` tie, G3 every reference tied (FK and
+  declared, per kind, and a line table's anchor; logins on UPDATE by an enabled guard trigger), G4 every uuid column of a client-writable table
+  is an FK or in the map, G5 no anon write. The migration fails if the gate finds anything outside the tables other
+  in-flight tasks own (`ndis_claims`: task #10; `subcontractor_shift_claims`: #4; `user_roles`, `auditor_*`,
+  `audit_section_reviews`: #5; helpdesk: #7; `audit_logs`: E5, open below). `restrictive_auditor_policies_regression`
+  R3 runs it with positive controls for every bad shape, including the round-1 verifier's X1-X8 and G04 / G09
+  shapes, each kind of the map and the `thread_participants` line-table shape.
+- **Pins:** `cross_tenant_write_ties_regression` checks every tie per persona (G: 1017 ties, about 22,000 probes),
+  every guarded column per persona with triggers on (T: 223 columns; the cross-tenant value is refused and a
+  historical row stays editable), the named findings end to end with the definer triggers on (N1-N20: V1, V2, V6,
+  V7, RT-3, `thread_participants` and the round-1 mutation survivors), and the catalog (C1-C7: the policies and
+  triggers against the manifest, the helpers' grants and rule). A replay of the writer map (430 `src/` writers on
+  the 176 tied tables, as their personas with triggers on) found no client writer the ties or the guard refuse.
+  Mutation-checked: re-creating a fixed policy or trigger in its old form, or weakening a helper or the gate, makes
+  a suite fail.
+- **Production preflight:** `pending/preflight_existing_cross_tenant_refs.sql` in the task's scratch folder
+  (READ-ONLY) lists existing rows that already break the new ties: references (FK and declared) to another
+  tenant's row, logins of another tenant, pinned links and tenant ids. Storage paths are covered by
+  `pending/preflight_storage_audit.sql`.
+- **Left open (separate items):** `audit_logs`: an authenticated user can still insert same-tenant rows (`user_id`
+  untied), because the offline sync engine replays queued rows under whichever login is signed in; the fix needs
+  the coordinator's decision (details in the next section). The tables other tasks own (above) keep their findings
+  until those tasks land. The gate reads which columns, functions and relations an atom uses, not how it compares
+  them; the executed pins prove the comparisons. Same-tenant breadth (which roles inside a tenant may write a row)
+  is outside this rule: for example any member of a tenant can still add itself to a thread of its own tenant
+  (the FOR ALL `thread_participants` policy) and then read it through `worker_mobile_get_messages`.
 
 ---
 
@@ -234,9 +311,14 @@ not exposed through PostgREST, so a client cannot set it.
 **Pins:** the suite checks every persona (anon, a tenant-less signup, family, client portal, partner, the
 subcontractor / plan-management / provider entity owners, workers A and A2, manager A, company_admin A, the PRTCAS
 operator, an active and a revoked auditor, manager B, worker B) against every write shape and every planted read
-shape. It also replays each upload above as its real persona with triggers on, plus the removes and upserts. 60
-single-clause mutants of the new helpers and policies and of the reviewed bucket policies all make it fail. The
-read-only production preflight is `pending/preflight_storage_audit.sql` in the task's scratch folder. It lists bucket
+shape. It also replays each upload above as its real persona with triggers on, plus the removes and upserts. Then
+it runs the `qualification-documents` probes again with every row of `employees`, `auditor_assignments` and
+`user_roles` readable. The policies' subqueries run under the caller's own RLS, which already hides another
+tenant's employees, a colleague's row and a revoked assignment. Without this second pass, seven clauses of the
+qualification policies were pinned only by those tables' RLS, so a wider `employees` read policy would have opened
+the bucket unnoticed. The same pass checks a login employed by two providers: it sees its own qualification files
+in the other tenant but cannot delete them. 62 single-clause mutants of the new helpers and policies and of the
+reviewed bucket policies all make the suite fail. The read-only production preflight is `pending/preflight_storage_audit.sql` in the task's scratch folder. It lists bucket
 and policy drift, objects in a shape no writer produces, objects already planted through V4 / V5, and the audit facts
 below.
 

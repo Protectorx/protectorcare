@@ -215,7 +215,8 @@ begin
 
   -- the write-tie gate of 20261029150000 (when present) reports nothing new on storage.objects
   if to_regprocedure('public.client_write_tie_gaps()') is not null then
-    if exists (select 1 from public.client_write_tie_gaps() g where g.tablename = 'objects' and g.allowed_reason is null) then
+    if exists (select 1 from public.client_write_tie_gaps() g
+                where to_regclass(g.tablename) = 'storage.objects'::regclass and g.allowed_reason is null) then
       raise exception '20261029151000 self-check: client_write_tie_gaps() flags a storage.objects policy';
     end if;
   end if;

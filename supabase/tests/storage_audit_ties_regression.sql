@@ -6,8 +6,8 @@
 -- tenant A (tenant-less, as portal-invite leaves them); a partner of tenant A; the owner of subcontractor entity A, of
 -- plan-management entity P and of provider entity V (all three tenant-less logins); worker A and worker A2 (employee
 -- rows in A); manager A; company_admin A; a PRTCAS operator (company_admin of the platform tenant); an auditor
--- assigned to tenant A; a tenant-less auditor whose assignment to A was revoked; manager B and worker B. Every write runs as the persona with triggers on, the way the Storage
--- API inserts the object.
+-- assigned to tenant A; a tenant-less auditor whose assignment to A was revoked; manager B and worker B. Every write
+-- runs as the persona with triggers on, the way the Storage API inserts the object.
 --
 -- Pins:
 --   W  write matrix: every persona x every path shape below, in every bucket. A shape passes only for the personas
@@ -24,6 +24,12 @@
 --   R  read matrix: objects planted in each shape; every persona sees exactly the ones listed with it
 --   D  deletes and updates: another tenant's objects (and agreements/) cannot be deleted or moved; the src/ removes
 --      (FileUpload, WorkerDocumentsTab, QualificationDialog) and the upserts (OnboardingForm, Settings avatar) work
+--   X  the qualification-documents write and read probes again, with every row of employees, auditor_assignments and
+--      user_roles readable: the policies' subqueries run under the caller's RLS, which today already hides another tenant's
+--      employees, a colleague's row from a worker and a revoked assignment from its auditor, so without this pass
+--      those clauses of the policies are not pinned by themselves (a wider employees read policy would open the bucket);
+--      in this pass a login employed by two providers also sees, but cannot delete, its own qualification files in the
+--      other tenant
 --   C  catalog: the client write and read policies on storage.objects and the buckets are exactly the reviewed ones
 --      (a new policy or bucket fails here until it is reviewed and listed in docs/security/security-definer-triage.md),
 --      the files helpers are SECURITY DEFINER with a fixed search_path and not callable by anon, and no other storage
@@ -446,6 +452,93 @@ begin
       format($q$update storage.objects set metadata = '{}' where bucket_id = 'avatars' and name = %L$q$, v_obj)), 'refused');
 end $$;
 
+-- ---- X: the qualification-documents policies hold on their own --------------------------------------------------
+-- Same personas, shapes and expectations as W (Q rows) and R (qualification rows), with every row of employees,
+-- auditor_assignments and user_roles visible to the caller: a permissive read-all policy on each, and every
+-- restrictive read policy's USING relaxed to true (ALTER TABLE ... DISABLE ROW LEVEL SECURITY is refused while the
+-- fixtures' deferred constraint triggers are pending). Both are undone right after the probes.
+create temp table st_x_saved (tbl regclass, pol name, qual text) on commit drop;
+do $$
+declare
+  t regclass;
+  r record;
+begin
+  foreach t in array array['public.employees'::regclass, 'public.auditor_assignments'::regclass, 'public.user_roles'::regclass] loop
+    execute format('create policy st_x_read_all on %s as permissive for select to authenticated using (true)', t);
+    for r in select pl.polname, pg_get_expr(pl.polqual, pl.polrelid) as qual from pg_policy pl
+              where pl.polrelid = t and not pl.polpermissive and pl.polcmd in ('r', '*') and pl.polqual is not null loop
+      insert into st_x_saved values (t, r.polname, r.qual);
+      execute format('alter policy %I on %s using (true)', r.polname, t);
+    end loop;
+  end loop;
+end $$;
+
+do $$
+declare
+  w record;
+  r record;
+  p record;
+begin
+  for w in select * from st_w where bucket = 'qualification-documents' order by id loop
+    for p in select * from st_persona order by k loop
+      continue when p.k = any (coalesce(w.free, '{}'));
+      perform pg_temp.st_check(format('X %s as %s', w.id, p.k),
+        pg_temp.st_try(p.role, p.uid,
+          format('insert into storage.objects (bucket_id, name, owner, owner_id) values (%L, %L, %L, %L)',
+                 w.bucket, pg_temp.st_path(w.tpl, p.uid), p.uid, p.uid)),
+        case when p.k = any (coalesce(w.pass, '{}')) then 'rows:1' else 'refused' end);
+    end loop;
+  end loop;
+  for r in select * from st_r where bucket = 'qualification-documents' order by id loop
+    for p in select * from st_persona order by k loop
+      continue when p.k = any (coalesce(r.free, '{}'));
+      perform pg_temp.st_check(format('X %s seen by %s', r.id, p.k), pg_temp.st_see(p.role, p.uid, r.bucket, r.name),
+        case when p.k = any (coalesce(r.see, '{}')) then 'rows:1' else 'rows:0' end);
+    end loop;
+  end loop;
+end $$;
+
+-- A login employed by two providers: worker in tenant A (an employee row there) and manager of tenant B (its
+-- profile's tenant). With its A employee row readable it sees its own qualification files in A's namespace (the
+-- worker branch), but only tenant A's staff may delete A's compliance evidence: the delete policy itself ties the
+-- first folder to the caller's tenant (under today's employees RLS the row is hidden, so the read already fails).
+do $$
+declare
+  v_mgr_b uuid := (select uid from st_persona where k = 'manager_b');
+  v_emp uuid;
+  v_obj text;
+begin
+  insert into public.employees (tenant_id, user_id, full_name, is_active)
+  values ((select v from st_ctx where k = 'ta'), v_mgr_b, 'ST Manager B, also a worker of A', true) returning id into v_emp;
+  v_obj := (select v from st_ctx where k = 'ta') || '/' || v_emp || '/' || gen_random_uuid() || '/st-d.pdf';
+  insert into storage.objects (bucket_id, name) values ('qualification-documents', v_obj);
+  perform pg_temp.st_check('X D18 dual-employer manager_b sees its own A qualification file',
+    pg_temp.st_see('authenticated', v_mgr_b, 'qualification-documents', v_obj), 'rows:1');
+  perform pg_temp.st_check('X D19 dual-employer manager_b deletes its own A qualification file',
+    pg_temp.st_try('authenticated', v_mgr_b,
+      format($q$delete from storage.objects where bucket_id = 'qualification-documents' and name = %L$q$, v_obj)), 'refused');
+  perform pg_temp.st_check('X D20 manager_a deletes the same file (tenant A staff)',
+    pg_temp.st_try('authenticated', (select uid from st_persona where k = 'manager_a'),
+      format($q$delete from storage.objects where bucket_id = 'qualification-documents' and name = %L$q$, v_obj)), 'rows:1');
+  -- leave the extra employee row out of the later sections
+  perform set_config('storage.allow_delete_query', 'true', true);
+  delete from storage.objects where bucket_id = 'qualification-documents' and name = v_obj;
+  perform set_config('storage.allow_delete_query', 'false', true);
+  delete from public.employees where id = v_emp;
+end $$;
+
+do $$
+declare
+  r record;
+begin
+  for r in select * from st_x_saved loop
+    execute format('alter policy %I on %s using (%s)', r.pol, r.tbl, r.qual);
+  end loop;
+  drop policy st_x_read_all on public.employees;
+  drop policy st_x_read_all on public.auditor_assignments;
+  drop policy st_x_read_all on public.user_roles;
+end $$;
+
 -- ---- C: catalog --------------------------------------------------------------------------------------------------
 do $$
 declare
@@ -543,15 +636,15 @@ declare
 begin
   select count(*) into v_n from st_res;
   for r in select msg from st_fail order by msg loop
-    fails := fails || coalesce(r.msg || ' ', '[storage_audit_ties_regression.sql:546 failure (message had a NULL part)]');
+    fails := fails || coalesce(r.msg || ' ', '[storage_audit_ties_regression.sql:639 failure (message had a NULL part)]');
   end loop;
-  if v_n is null or v_n < 1151 then
-    fails := fails || coalesce(format('[only %s storage probes ran] ', v_n), '[storage_audit_ties_regression.sql:549 failure (message had a NULL part)]');
+  if v_n is null or v_n < 1341 then
+    fails := fails || coalesce(format('[only %s storage probes ran] ', v_n), '[storage_audit_ties_regression.sql:642 failure (message had a NULL part)]');
   end if;
   if fails is distinct from '' then
     raise exception 'storage audit ties regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
-  raise notice 'storage audit ties regression PASS (% probes: W % shapes, L % uploads, R % objects, D, C1-C5)', v_n,
+  raise notice 'storage audit ties regression PASS (% probes: W % shapes, L % uploads, R % objects, D, X, C1-C5)', v_n,
     (select count(*) from st_w), (select count(*) from st_l), (select count(*) from st_r);
 end $$;
 
