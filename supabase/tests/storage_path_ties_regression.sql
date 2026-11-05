@@ -1,5 +1,6 @@
 -- 20261029153000_storage_path_ties: a storage path that server code opens holds only a path in its own row's namespace;
 -- 20261029154000_encoded_path_ties: judged as the storage service resolves it (percent-escapes decoded).
+-- 20261029155000_path_cut_and_actor_ties: and the key it opens is judged too (the URL parser's '?' / '#' cut).
 -- Runs in CI against a database built from migrations; everything is rolled back.
 --
 -- Personas (fixtures below): anon; a tenant-less self-signup; a family-portal and a client-portal login of tenant A
@@ -36,6 +37,10 @@
 --      verifier's encoded variants (%2e%2e, .%2e, %2e., %2E%2E, %2e%2E, %252e%252e, %25252e%25252E, mixed) for every
 --      persona; E8 the writers' file names (spaces, brackets, unicode, a % sign, an escaped space, a #) still save; E9 the
 --      server-only path columns (usign's sealed copy and certificate, the claim file, the logo, upload scans) too
+--   F  the key the storage service opens (round 6, FIXES6 K1 / J1-CUT): the URL parser ends a path at its first '?' or
+--      '#' (with neither, it trims trailing spaces) and drops the dot segments; F2-F7 every guarded column and RPC
+--      refuses a path cut back out of its folder ('..?', '..#', '%2e%2e?', '.#', '%2E%2E#', '%252e%252e?', '.. ', '#x')
+--      for every persona; F8 a '?' / '#' that stays inside a file name and DocumentsTab's sanitised names still save
 --   G  the gate's G8 (planted, rolled back): a storage path a client may write with no guard is listed, as is a guard
 --      with another rule, another column, an UPDATE OF list, disabled, another function, UPDATE only, INSERT only,
 --      AFTER, per statement, an unknown rule, a missing column or table; a revoked column and a proper guard are not;
@@ -729,6 +734,23 @@ begin
       ('files/encoded/overlong-dot', 'files', '{A}/%c0%ae%c0%ae/{B}/x.pdf', false),
       ('files/encoded/tenant-folder-escaped', 'files', 'client-docs/%311111111-1111-4111-8111-111111111111/{C}/x.pdf', false),
       ('files/encoded/category-escaped', 'files', 'client%2Ddocs/{A}/{C}/x.pdf', false),
+      ('files/cut/dotdot-query', 'files', 'compliance/{A}/..?/x.pdf', false),
+      ('files/cut/dotdot-fragment', 'files', 'client-docs/{A}/{C}/..#/x.pdf', false),
+      ('files/cut/encoded-dotdot-query', 'files', '{A}/x/%2e%2e?x', false),
+      ('files/cut/encoded-upper-fragment', 'files', '{A}/x/%2E%2E#frag', false),
+      ('files/cut/dot-fragment', 'files', '{A}/x/.#frag', false),
+      ('files/cut/encoded-dot-query', 'files', '{A}/x/%2e?', false),
+      ('files/cut/double-encoded-dotdot-query', 'files', '{A}/x/%252e%252e?y', false),
+      ('files/cut/empty-segment', 'files', 'client-docs/{A}/?/x.pdf', false),
+      ('files/cut/folder-only', 'files', '{A}/?x.pdf', false),
+      ('files/cut/trailing-space-dotdot', 'files', '{A}/x/.. ', false),
+      ('files/cut/trailing-space-dot', 'files', '{A}/x/. ', false),
+      ('files/cut/two-cuts', 'files', 'client-docs/{A}/{C}/..?/x?.pdf', false),
+      ('files/cut/fragment-then-query', 'files', '{A}/x/..#?y', false),
+      ('files/literal/dotdot-after-query', 'files', 'client-docs/{A}/{C}/x.pdf?/../../../{B}/y.pdf', false),
+      ('files/cut/name-with-query', 'files', 'client-docs/{A}/{C}/1712-what?.pdf', true),
+      ('files/cut/download-query', 'files', 'client-docs/{A}/{C}/1712-x.pdf?download=1', true),
+      ('files/cut/trailing-space-name', 'files', 'client-docs/{A}/{C}/1712-x.pdf ', true),
       ('usign/writer/source', 'usign', '{A}/usign/{ENV}/source.pdf', true),
       ('usign/writer/escaped-space', 'usign', '{A}/usign/{ENV}/My%20source.pdf', true),
       ('usign/literal/traversal', 'usign', '{A}/usign/{ENV}/../../../{B}/x.pdf', false),
@@ -736,24 +758,35 @@ begin
       ('usign/encoded/other-envelope', 'usign', '{A}/usign/{ENV}/%2e%2e/{ENV2}/source.pdf', false),
       ('usign/encoded/double', 'usign', '{A}/usign/{ENV}/%252e%252e/%252e%252e/%252e%252e/{B}/x.pdf', false),
       ('usign/encoded/envelope-escaped', 'usign', '{A}/usign/%333333333-3333-4333-8333-333333333333/source.pdf', false),
+      ('usign/cut/encoded-dotdot-query', 'usign', '{A}/usign/{ENV}/%2e%2e?/x%2e%2epdf', false),
+      ('usign/cut/envelope-folder', 'usign', '{A}/usign/{ENV}/#x.pdf', false),
+      ('usign/cut/cache-buster', 'usign', '{A}/usign/{ENV}/source.pdf?v=2', true),
       ('qualification/writer/dialog', 'qualification', '{A}/{EMP}/{Q}/1712-First_aid.pdf', true),
       ('qualification/encoded/verifier', 'qualification', '{A}/{EMP}/%2e%2e/%2e%2e/{B}/{EMP_B}/cert.pdf', false),
       ('qualification/encoded/other-employee', 'qualification', '{A}/{EMP}/.%2e/{EMP2}/x.pdf', false),
       ('qualification/encoded/upper', 'qualification', '{A}/{EMP}/%2E%2E/{EMP2}/x.pdf', false),
+      ('qualification/cut/dotdot-fragment', 'qualification', '{A}/{EMP}/{Q}/..#/cert.pdf', false),
       ('tenant/writer/worker-upload', 'tenant', '{A}/{EMP}/worker-uploads/1712-Police_check.pdf', true),
       ('tenant/encoded/verifier', 'tenant', '{A}/.%2e/{B}/{EMP_B}/doc.pdf', false),
       ('tenant/encoded/double', 'tenant', '{A}/%252E%252E/{B}/doc.pdf', false),
+      ('tenant/cut/dotdot-query', 'tenant', '{A}/{EMP}/..?/doc.pdf', false),
       ('pm_entity/writer/panel', 'pm_entity', '{ENT}/{I}/Invoice_12.pdf', true),
       ('pm_entity/writer/email', 'pm_entity', '{ENT}/{I}/attachment-1.pdf', true),
       ('pm_entity/encoded/verifier', 'pm_entity', '{ENT}/%2E%2E/{ENT2}/inv.pdf', false),
       ('pm_entity/encoded/leave-bucket', 'pm_entity', '{ENT}/%2e%2e/%2e%2e/files/{B}/x.pdf', false),
+      ('pm_entity/cut/dotdot-query', 'pm_entity', '{ENT}/{I}/..?/日本.pdf', false),
       ('platform/writer/template', 'platform', 'templates/ndis/policy.pdf', true),
       ('platform/writer/escaped-space', 'platform', 'templates/Policy%20v2.pdf', true),
       ('platform/writer/percent-sign', 'platform', 'templates/50% off.pdf', true),
       ('platform/literal/tenant-folder', 'platform', '{B}/x.pdf', false),
       ('platform/encoded/verifier', 'platform', 'templates/%2e%2e/{B}/{EMP_B}/doc.pdf', false),
       ('platform/encoded/uuid-folder', 'platform', '%322222222-2222-4222-8222-222222222222/x.pdf', false),
-      ('platform/encoded/uuid-folder-double', 'platform', '%25322222222-2222-4222-8222-222222222222/x.pdf', false)
+      ('platform/encoded/uuid-folder-double', 'platform', '%25322222222-2222-4222-8222-222222222222/x.pdf', false),
+      ('platform/cut/dotdot-query', 'platform', 'templates/..?/{B}/x.pdf', false),
+      ('platform/cut/encoded-dotdot-fragment', 'platform', 'templates/x/%2e%2e#/{B}/x.pdf', false),
+      ('platform/cut/empty-key-query', 'platform', '?/{B}/x.pdf', false),
+      ('platform/cut/empty-key-fragment', 'platform', '#templates/x.pdf', false),
+      ('platform/cut/name-with-query', 'platform', 'templates/Policy?.pdf', true)
       -- storage-paths: end
     ) c(id, rule, path, ok) loop
     v_path := r.path;
@@ -856,7 +889,7 @@ begin
   perform pg_temp.sp_check('E7 platform_admin: a tenant folder with its first character escaped',
     pg_temp.sp_try('authenticated', pg_temp.sp_uid('platform_admin'), format('update public.compliance_documents set file_path = %L where id = %L',
       '%' || to_hex(ascii(substr(v_tb::text, 1, 1))) || substr(v_tb::text, 2) || '/' || v_eb || '/doc.pdf', v_doc)), 'err:42501:path');
-  -- E8 the writers' file names still save: DocumentsTab keeps the user's name unchanged
+  -- E8 the writers' file names still save (rows DocumentsTab wrote before round 6 kept the user's name unchanged)
   for v_sql in select unnest(array['1712-My file (1).pdf', '1712-résumé – 日本.pdf', '1712-50% off.pdf', '1712-My%20Report.pdf', '1712-Invoice #12.pdf']) loop
     perform pg_temp.sp_check(format('E8 DocumentsTab uploads %s for A''s client as manager_a', v_sql),
       pg_temp.sp_try('authenticated', v_mgr, format('insert into public.client_documents (tenant_id, client_id, file_name, file_path, status, uploaded_by) values (%L, %L, %L, %L, %L, %L)',
@@ -893,6 +926,99 @@ begin
   perform pg_temp.sp_check('E8 the platform admin saves a template named with a % sign',
     pg_temp.sp_try('authenticated', pg_temp.sp_uid('platform_admin'), format('update public.compliance_documents set file_path = %L where id = %L',
       'templates/50% off v2.pdf', v_doc)), 'rows:1');
+end $$;
+
+-- ---- F: the key the storage service opens (round 6, FIXES6 K1 / J1-CUT) -----------------------------------------
+-- The URL parser ends a path at its first literal '?' or '#' (with neither, it trims the path's trailing spaces) and
+-- then drops the dot segments, so '<the row's folder>/..?/x.pdf' opened the folder's parent. Every guarded column and
+-- RPC refuses such a cut for every persona, exactly where E2-E7 refuse an encoded climb; F8: a '?' / '#' that stays
+-- inside a file name, and DocumentsTab's sanitised names, still save.
+create temp table sp_cut (v text primary key) on commit drop;
+insert into sp_cut values ('..?/x.pdf'), ('..#/x.pdf'), ('%2e%2e?x'), ('.#frag'), ('%2E%2E#frag'), ('%252e%252e?y'),
+  ('.. '), ('#x.pdf');
+do $$
+declare
+  p record;
+  e record;
+  v_ta uuid := pg_temp.sp_id('ta');
+  v_ca uuid := pg_temp.sp_id('client_a');
+  v_ea uuid := pg_temp.sp_id('employee_a');
+  v_env uuid := pg_temp.sp_id('env_a');
+  v_q uuid := pg_temp.sp_id('qual_a');
+  v_e1 uuid := pg_temp.sp_id('entity_1');
+  v_i1 uuid := pg_temp.sp_id('intake_1');
+  v_doc uuid := pg_temp.sp_id('template');
+  v_mgr uuid := pg_temp.sp_uid('manager_a');
+  v_t uuid;
+  v_staff boolean;
+  v_sql text;
+begin
+  for p in select * from sp_persona order by k loop
+    v_t := coalesce(p.tenant, v_ta);
+    v_staff := p.k in ('manager_a', 'company_admin_a');
+    for e in select v from sp_cut order by v loop
+      -- F2 usign_envelopes.source_document_path: the envelope's folder, cut back to {tenant}/usign/
+      perform pg_temp.sp_check(format('F2 insert an envelope whose source is cut (%s) back out of its folder as %s', e.v, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('insert into public.usign_envelopes (tenant_id, created_by, title, status, doc_type, source_document_path) values (%L, %L, %L, %L, %L, %L)',
+          v_t, p.uid, 'SP probe', 'draft', 'generic', v_t || '/usign/' || v_env || '/' || e.v)),
+        case when p.k = 'anon' then 'denied' when p.k = 'auditor' then 'err:42501:auditor' else 'err:42501:path' end);
+      perform pg_temp.sp_check(format('F2 re-point A''s source to a cut (%s) as %s', e.v, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('update public.usign_envelopes set source_document_path = %L where id = %L',
+          v_ta || '/usign/' || v_env || '/' || e.v, v_env)),
+        case when p.k = 'anon' then 'denied' when p.k = 'auditor' then 'err:42501:auditor' when v_staff then 'err:42501:path' else 'rows:0' end);
+      -- F3 client_documents.file_path: the client's folder, cut back to client-docs/{tenant}/
+      perform pg_temp.sp_check(format('F3 record a client document cut (%s) back out of its folder as %s', e.v, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('insert into public.client_documents (tenant_id, client_id, file_name, file_path, status, uploaded_by) values (%L, %L, %L, %L, %L, %L)',
+          v_t, v_ca, 'x.pdf', 'client-docs/' || v_t || '/' || e.v, 'uploaded', p.uid)),
+        case when p.k = 'anon' then 'denied' when p.k = 'auditor' then 'err:42501:auditor' else 'err:42501:path' end);
+      perform pg_temp.sp_check(format('F3 re-point A''s document to a cut (%s) as %s', e.v, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('update public.client_documents set file_path = %L where id = %L',
+          'compliance/' || v_ta || '/' || e.v, pg_temp.sp_id('doc_a'))),
+        case when p.k = 'anon' then 'denied' when p.k = 'auditor' then 'err:42501:auditor'
+             when p.k in ('partner', 'worker_a', 'manager_a', 'company_admin_a') then 'err:42501:path' else 'rows:0' end);
+      -- F4 employee_qualifications.document_url: the employee's folder, cut back to {tenant}/
+      perform pg_temp.sp_check(format('F4 set_qualification_document_url cut (%s) back out of the employee''s folder as %s', e.v, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('select public.set_qualification_document_url(%L, %L)', v_q,
+          v_ta || '/' || v_ea || '/' || e.v)),
+        case when p.k = 'anon' then 'denied' when p.k in ('manager_a', 'company_admin_a', 'worker_a') then 'err:42501:path' else 'err:P0001' end);
+      perform pg_temp.sp_check(format('F4 point A''s qualification at a cut (%s) directly as %s', e.v, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('update public.employee_qualifications set document_url = %L where id = %L',
+          v_ta || '/' || v_ea || '/' || v_q || '/' || e.v, v_q)),
+        case when p.k = 'anon' then 'denied' when p.k = 'auditor' then 'err:42501:auditor'
+             when p.k in ('partner', 'worker_a', 'manager_a', 'company_admin_a') then 'err:42501:path' else 'rows:0' end);
+      -- F5 document_compliance.file_path: the tenant's folder, cut back to the bucket's root
+      perform pg_temp.sp_check(format('F5 file a worker document cut (%s) back out of the tenant''s folder as %s', e.v, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('insert into public.document_compliance (tenant_id, employee_id, document_type, document_name, file_path, file_bucket) values (%L, %L, %L, %L, %L, %L)',
+          v_t, v_ea, 'other', 'x', v_t || '/' || e.v, 'worker-documents')),
+        case when p.k = 'anon' then 'denied' when p.k = 'auditor' then 'err:42501:auditor' else 'err:42501:path' end);
+      -- F6 pm_invoice_intake.file_path: the plan manager's folder, cut back to the bucket's root
+      perform pg_temp.sp_check(format('F6 create_pm_invoice_intake cut (%s) back out of E1''s folder as %s', e.v, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('select public.create_pm_invoice_intake(%L, %L, %L)', v_e1, 'upload',
+          v_e1 || '/' || e.v), true),
+        case when p.k = 'anon' then 'denied' when p.k = 'entity' then 'err:42501:path' else 'err:42501' end);
+      perform pg_temp.sp_check(format('F6 attach_pm_intake_file cut (%s) back out of the intake''s folder as %s', e.v, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('select public.attach_pm_intake_file(%L, %L)', v_i1,
+          v_e1 || '/' || v_i1 || '/' || e.v)),
+        case when p.k = 'anon' then 'denied' when p.k = 'entity' then 'err:42501:path' else 'err:42501' end);
+      -- F7 compliance_documents.file_path: a template folder cut back to the bucket's root
+      perform pg_temp.sp_check(format('F7 point a paid template at a cut (%s) as %s', e.v, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('update public.compliance_documents set file_path = %L where id = %L',
+          'templates/' || e.v, v_doc)),
+        case when p.k = 'anon' then 'denied' when p.k = 'auditor' then 'err:42501:auditor' when p.k = 'platform_admin' then 'err:42501:path' else 'rows:0' end);
+    end loop;
+  end loop;
+  -- F8 a '?' / '#' that stays inside a file name, and DocumentsTab's sanitised names (round 6), still save
+  for v_sql in select unnest(array['1712-Invoice__12_.pdf', '1712-r_sum__.pdf', '1712-what_.pdf', '1712-Invoice #12.pdf', '1712-what?.pdf']) loop
+    perform pg_temp.sp_check(format('F8 DocumentsTab records %s for A''s client as manager_a', v_sql),
+      pg_temp.sp_try('authenticated', v_mgr, format('insert into public.client_documents (tenant_id, client_id, file_name, file_path, status, uploaded_by) values (%L, %L, %L, %L, %L, %L)',
+        v_ta, v_ca, v_sql, 'client-docs/' || v_ta || '/' || v_ca || '/' || v_sql, 'uploaded', v_mgr)), 'rows:1');
+  end loop;
+  perform pg_temp.sp_check('F8 EsignPrepare''s source with a query string that stays in the envelope''s folder, as manager_a',
+    pg_temp.sp_try('authenticated', v_mgr, format('update public.usign_envelopes set source_document_path = %L where id = %L',
+      v_ta || '/usign/' || v_env || '/source.pdf?v=2', v_env)), 'rows:1');
+  perform pg_temp.sp_check('F8 the platform admin saves a template named with a ?',
+    pg_temp.sp_try('authenticated', pg_temp.sp_uid('platform_admin'), format('update public.compliance_documents set file_path = %L where id = %L',
+      'templates/Policy?.pdf', v_doc)), 'rows:1');
 end $$;
 
 -- ---- G: the gate's G8, planted shapes (rolled back with the suite) -------------------------------------------------
@@ -1078,7 +1204,7 @@ begin
   if fails is distinct from '' then
     raise exception 'storage path ties regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
-  raise notice 'storage path ties regression PASS (% probes: U, D, Q, C, I, P, S, Z, R, E, G, K)', v_n;
+  raise notice 'storage path ties regression PASS (% probes: U, D, Q, C, I, P, S, Z, R, E, F, G, K)', v_n;
 end $$;
 
 rollback;

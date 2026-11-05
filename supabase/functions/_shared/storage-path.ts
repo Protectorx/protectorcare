@@ -15,6 +15,12 @@
 // Each segment is now percent-decoded until no "%XX" escape is left; a path is refused when an escape decodes to a
 // control character or a byte above 0x7E, or a decoded segment is "." / ".." or holds "/" or "\". The bucket rule must
 // hold for both the written and the decoded segments. A "%" that starts no escape ("50% off.pdf") stays as it is.
+//
+// And the key the storage service opens is judged too (round 6, J1-CUT): the URL parser ends the path at the first
+// literal "?" (the query) or "#" (the fragment), and, with neither, trims the path's trailing spaces (the end of the
+// URL); then it drops the dot segments of what is left. So "compliance/{A}/..?/x.pdf" opened "compliance/". When that
+// key differs from the path, it must pass the same tests (segments as written and decoded, the bucket rule); an empty
+// key is refused. migration 20261029155000 does the same in storage_path_ok.
 // src/test/fixtures/storage-paths.json is the case list this file and public.storage_path_ok are both pinned to.
 //
 // Pure functions (no Deno or network globals) so vitest imports them: src/test/storage-path-ties.test.ts and
@@ -61,15 +67,37 @@ export function objectPathViews(path: unknown): { written: string[]; resolved: s
   return { written, resolved };
 }
 
-/** The path's segments as the storage service resolves them; null unless it is a plain object key (objectPathViews). */
-export function objectPathSegments(path: unknown): string[] | null {
-  return objectPathViews(path)?.resolved ?? null;
+/** The text of the key the storage service opens for a path: the URL parser ends the path at the first literal "?"
+ *  (the query) or "#" (the fragment); with neither, the path is the end of the URL, whose trailing spaces it trims.
+ *  The dot segments the parser then drops are judged by objectPathViews on this text. Same cut as storage_path_ok. */
+export function openedKeyText(path: string): string {
+  const cut = path.search(/[?#]/);
+  return cut >= 0 ? path.slice(0, cut) : path.replace(/ +$/, "");
 }
 
-/** `rule` holds for the path's segments as written and as resolved (an id the rule anchors on is never an escape). */
-function holds(path: unknown, rule: (s: string[]) => boolean): boolean {
+/** The views of the path and, when it differs, of the key the storage service opens for it (openedKeyText); null
+ *  unless both are plain object keys (objectPathViews; an empty key, the bucket's root, is not). */
+function pathAndKeyViews(path: unknown): { written: string[]; resolved: string[] }[] | null {
   const v = objectPathViews(path);
-  return !!v && rule(v.written) && rule(v.resolved);
+  if (!v) return null;
+  const opened = openedKeyText(path as string);
+  if (opened === path) return [v];
+  const k = objectPathViews(opened);
+  return k ? [v, k] : null;
+}
+
+/** The segments of the key the storage service opens for the path (cut at "?" / "#", decoded); null unless the path
+ *  and that key are plain object keys (objectPathViews, openedKeyText). */
+export function objectPathSegments(path: unknown): string[] | null {
+  const views = pathAndKeyViews(path);
+  return views ? views[views.length - 1].resolved : null;
+}
+
+/** `rule` holds for the path's segments as written and as resolved, and for those of the key the storage service opens
+ *  (an id the rule anchors on is never an escape, and a "?" / "#" cannot cut the path back to a parent folder). */
+function holds(path: unknown, rule: (s: string[]) => boolean): boolean {
+  const views = pathAndKeyViews(path);
+  return !!views && views.every((v) => rule(v.written) && rule(v.resolved));
 }
 
 const nonEmpty = (v: unknown): v is string => typeof v === "string" && v !== "";

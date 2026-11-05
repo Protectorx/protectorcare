@@ -7,6 +7,10 @@
 // left and apply the bucket rule to the segments as written and as decoded. ONE case list pins both: this file reads
 // src/test/fixtures/storage-paths.json, supabase/tests/storage_path_ties_regression.sql has the same rows inline, and the
 // last test below fails if the two lists differ.
+//
+// Round 6 (FIXES6 K1, J1-CUT): the URL parser also ends the path at its first literal "?" or "#" (with neither, it trims
+// the path's trailing spaces) and then drops the dot segments, so "compliance/{A}/..?/x.pdf" opened "compliance/". Both
+// judges now also judge the key the storage service opens (openedKeyText); the "/cut/" cases pin it.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -18,6 +22,7 @@ import {
   filesPathInTenant,
   objectPathSegments,
   objectPathViews,
+  openedKeyText,
   participantReportPathOk,
   pmIntakePathOk,
   qualificationPathOk,
@@ -98,6 +103,20 @@ describe("the shared cases (src/test/fixtures/storage-paths.json), which the SQL
     }
   });
 
+  it("cover the URL parser's cut on every rule (round 6, J1-CUT): the verifier's '..?', '..#' and '%2e%2e?x'", () => {
+    for (const rule of ["files", "usign", "qualification", "tenant", "pm_entity", "platform"]) {
+      expect(CASES.some((c) => c.rule === rule && !c.ok && c.id.includes("/cut/")), `${rule}: a cut variant`).toBe(true);
+    }
+    const cut = CASES.filter((c) => c.id.includes("/cut/")).map((c) => c.path).join("\n");
+    for (const variant of ["..?", "..#", "%2e%2e?x", ".#", "%2E%2E#", "%252e%252e?", ".. "]) {
+      expect(cut, variant).toContain(variant);
+    }
+    // a "?" or "#" that leaves the key inside the row's folder still passes
+    for (const id of ["files/writer/hash", "files/cut/name-with-query", "files/cut/download-query", "usign/cut/cache-buster"]) {
+      expect(CASES.find((c) => c.id === id)?.ok, id).toBe(true);
+    }
+  });
+
   it.each(CASES.map((c) => [c.id, c.rule, c.path, c.ok] as const))("%s", (_id, rule, path, ok) => {
     for (const got of judge(rule, fill(path))) expect(got).toBe(ok);
   });
@@ -109,6 +128,21 @@ describe("the shared cases (src/test/fixtures/storage-paths.json), which the SQL
       expect(r.bucket, c.id).toBe(BUCKET[c.rule]);
       for (const got of judge(c.rule, r.key)) expect(got, `${c.id} resolves to ${r.key}`).toBe(true);
     }
+  });
+
+  it("every refused cut case opens a key outside the row's namespace, or nothing (why the opened key is judged)", () => {
+    const refused = CASES.filter((c) => c.id.includes("/cut/") && !c.ok);
+    expect(refused.length).toBeGreaterThanOrEqual(15);
+    for (const c of refused) {
+      const r = resolveLikeStorage(BUCKET[c.rule], fill(c.path));
+      if (r === null || r.bucket !== BUCKET[c.rule]) continue;
+      for (const got of judge(c.rule, r.key)) expect(got, `${c.id} opens ${r.key}`).toBe(false);
+    }
+    // the verifier's live cases (storage-api v1.84.19): each opened the parent folder
+    expect(resolveLikeStorage("files", `compliance/${A}/..?/x.pdf`)?.key).toBe("compliance/");
+    expect(resolveLikeStorage("files", `${A}/usign/${ENV}/%2e%2e?/x%2e%2epdf`)?.key).toBe(`${A}/usign/`);
+    expect(resolveLikeStorage("pm-invoices", `${ENT}/i/..?/日本.pdf`)?.key).toBe(`${ENT}/`);
+    expect(resolveLikeStorage("files", `${A}/x/.. `)?.key).toBe(`${A}/`);
   });
 
   it("the verifier's variants did leave the namespace (why the decoded form is judged)", () => {
@@ -157,6 +191,26 @@ describe("objectPathViews: the path as written and as resolved", () => {
   });
 });
 
+describe("openedKeyText: the key the storage service opens", () => {
+  it("ends the path at the first '?' or '#', and otherwise trims trailing spaces only", () => {
+    expect(openedKeyText("a/b/..?/x.pdf")).toBe("a/b/..");
+    expect(openedKeyText("a/b/x#f?q")).toBe("a/b/x");
+    expect(openedKeyText("a/b/x?q#f")).toBe("a/b/x");
+    expect(openedKeyText("a/b/.. ")).toBe("a/b/..");
+    expect(openedKeyText("a/b/.. ?q")).toBe("a/b/.. ");
+    expect(openedKeyText(" a/b")).toBe(" a/b");
+    expect(openedKeyText("a/b/x.pdf")).toBe("a/b/x.pdf");
+    expect(openedKeyText("?x")).toBe("");
+  });
+  it("objectPathSegments gives the opened key's segments, or null when that key is no plain key", () => {
+    expect(objectPathSegments("a/My%20file.pdf?v=2")).toEqual(["a", "My file.pdf"]);
+    expect(objectPathSegments("a/b/Invoice #12.pdf")).toEqual(["a", "b", "Invoice "]);
+    for (const bad of ["a/b/..?/x.pdf", "a/b/%2e%2e#x", "a/b/.#f", "a/?x", "?x", "a/b/.. ", "a/b/%252e%252e?y"]) {
+      expect(objectPathSegments(bad), bad).toBeNull();
+    }
+  });
+});
+
 describe("the encoded variants on every edge helper", () => {
   const SUB = IDS.S;
   const climb = (n: number) => Array.from({ length: n }, () => "%2e%2e").join("/");
@@ -191,6 +245,31 @@ describe("the encoded variants on every edge helper", () => {
     expect(compliancePlatformPathOk(`%3${B.slice(0, 1)}${B.slice(1)}/doc.pdf`)).toBe(false);
     expect(storedDocumentPathOk("client_document", `client-docs/${A}/${IDS.C}/${climb(3)}/${B}/x.pdf`, A)).toBe(false);
     expect(storedDocumentPathOk("document_compliance", `${A}/.%2E/${B}/x.pdf`, A)).toBe(false);
+  });
+  it("the cut variants (round 6): a '?' / '#' that cuts the path back to a parent folder, on every helper", () => {
+    const env = { id: ENV, tenant_id: A, business_entity_id: ENT };
+    const SUB = IDS.S;
+    for (const v of ["..?/x.pdf", "..#/x.pdf", "%2e%2e?x", ".#frag", "%2E%2E#frag", "%252e%252e?y", ".. ", "#x.pdf"]) {
+      expect(usignPathInEnvelope(`${A}/usign/${ENV}/${v}`, env), v).toBe(false);
+      expect(usignSourcePathOk(`${A}/usign/${ENV}/${v}`, env), v).toBe(false);
+      expect(usignSourcePathOk(`agreements/${ENT}-1/${v}`, env), v).toBe(false);
+      expect(claimFilePathOk(`claims/${SUB}/${v}`, SUB), v).toBe(false);
+      expect(participantReportPathOk(`${A}/participant-reports/${IDS.C}/${v}`, A, IDS.C), v).toBe(false);
+      expect(complianceLogoPathOk(`${complianceLogoFolder("jo@acme.com")}/${v}`, "jo@acme.com"), v).toBe(false);
+      expect(qualificationPathOk(`${A}/${EMP}/${v}`, A, EMP), v).toBe(false);
+      expect(tenantFolderPathOk(`${A}/${v}`, A), v).toBe(false);
+      expect(pmIntakePathOk(`${ENT}/${v}`, "pm-invoices", ENT), v).toBe(false);
+      expect(compliancePlatformPathOk(`templates/${v}`), v).toBe(false);
+      expect(filesPathInTenant(`client-docs/${A}/${v}`, A), v).toBe(false);
+      expect(storedDocumentPathOk("client_document", `compliance/${A}/${v}`, A), v).toBe(false);
+      expect(storedDocumentPathOk("document_compliance", `${A}/${v}`, A), v).toBe(false);
+    }
+    // the cut that stays inside the file name keeps working
+    expect(usignPathInEnvelope(`${A}/usign/${ENV}/source.pdf?v=2`, env)).toBe(true);
+    expect(claimFilePathOk(`claims/${SUB}/${IDS.Q}.pdf#page=2`, SUB)).toBe(true);
+    expect(complianceLogoPathOk(`${complianceLogoFolder("jo@acme.com")}/logo-1.png?x=1`, "jo@acme.com")).toBe(true);
+    // a logo name the cut shortens below "logo-" is refused
+    expect(complianceLogoPathOk(`${complianceLogoFolder("jo@acme.com")}/log#o-1.png`, "jo@acme.com")).toBe(false);
   });
 });
 

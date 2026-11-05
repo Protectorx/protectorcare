@@ -1,13 +1,15 @@
 {
   "about": [
     "One list of stored storage paths that BOTH path judges must decide exactly as `ok` says: the database's",
-    "public.storage_path_ok(rule, path, row) (migration 20261029154000; supabase/tests/storage_path_ties_regression.sql",
+    "public.storage_path_ok(rule, path, row) (migrations 20261029154000 and 20261029155000; supabase/tests/storage_path_ties_regression.sql",
     "has the same rows inline) and the edge helper supabase/functions/_shared/storage-path.ts",
     "(src/test/storage-path-encoding.test.ts reads this file). A path is judged as written and as the storage service",
     "resolves it: each segment percent-decoded until no %XX escape is left; refused when an escape decodes to a control",
     "character or a byte above 0x7E, or a decoded segment is '.' / '..' or holds '/' or '\\\\'; the bucket rule must hold for",
     "the written and the decoded segments. The row is the same for every case: tenant_id {A}, id {ENV},",
-    "employee_id {EMP}, entity_id {ENT}. {X} placeholders are replaced by the uuids in `ids` (both engines)."
+    "employee_id {EMP}, entity_id {ENT}. {X} placeholders are replaced by the uuids in `ids` (both engines).",
+    "Since round 6 (J1-CUT) the key the storage service opens is judged too: the path up to its first literal '?' or",
+    "'#' (with neither: without its trailing spaces), by the same rules; an empty key is refused."
   ],
   "sql_form": [
     "In the SQL suite each case is one row  ('<id>', '<rule>', '<path>', true|false)  using plain SQL string literals",
@@ -260,6 +262,108 @@
       "ok": false
     },
     {
+      "id": "files/cut/dotdot-query",
+      "rule": "files",
+      "path": "compliance/{A}/..?/x.pdf",
+      "ok": false
+    },
+    {
+      "id": "files/cut/dotdot-fragment",
+      "rule": "files",
+      "path": "client-docs/{A}/{C}/..#/x.pdf",
+      "ok": false
+    },
+    {
+      "id": "files/cut/encoded-dotdot-query",
+      "rule": "files",
+      "path": "{A}/x/%2e%2e?x",
+      "ok": false
+    },
+    {
+      "id": "files/cut/encoded-upper-fragment",
+      "rule": "files",
+      "path": "{A}/x/%2E%2E#frag",
+      "ok": false
+    },
+    {
+      "id": "files/cut/dot-fragment",
+      "rule": "files",
+      "path": "{A}/x/.#frag",
+      "ok": false
+    },
+    {
+      "id": "files/cut/encoded-dot-query",
+      "rule": "files",
+      "path": "{A}/x/%2e?",
+      "ok": false
+    },
+    {
+      "id": "files/cut/double-encoded-dotdot-query",
+      "rule": "files",
+      "path": "{A}/x/%252e%252e?y",
+      "ok": false
+    },
+    {
+      "id": "files/cut/empty-segment",
+      "rule": "files",
+      "path": "client-docs/{A}/?/x.pdf",
+      "ok": false
+    },
+    {
+      "id": "files/cut/folder-only",
+      "rule": "files",
+      "path": "{A}/?x.pdf",
+      "ok": false
+    },
+    {
+      "id": "files/cut/trailing-space-dotdot",
+      "rule": "files",
+      "path": "{A}/x/.. ",
+      "ok": false
+    },
+    {
+      "id": "files/cut/trailing-space-dot",
+      "rule": "files",
+      "path": "{A}/x/. ",
+      "ok": false
+    },
+    {
+      "id": "files/cut/two-cuts",
+      "rule": "files",
+      "path": "client-docs/{A}/{C}/..?/x?.pdf",
+      "ok": false
+    },
+    {
+      "id": "files/cut/fragment-then-query",
+      "rule": "files",
+      "path": "{A}/x/..#?y",
+      "ok": false
+    },
+    {
+      "id": "files/literal/dotdot-after-query",
+      "rule": "files",
+      "path": "client-docs/{A}/{C}/x.pdf?/../../../{B}/y.pdf",
+      "ok": false
+    },
+    {
+      "id": "files/cut/name-with-query",
+      "rule": "files",
+      "path": "client-docs/{A}/{C}/1712-what?.pdf",
+      "ok": true
+    },
+    {
+      "id": "files/cut/download-query",
+      "rule": "files",
+      "path": "client-docs/{A}/{C}/1712-x.pdf?download=1",
+      "ok": true
+    },
+    {
+      "id": "files/cut/trailing-space-name",
+      "rule": "files",
+      "path": "client-docs/{A}/{C}/1712-x.pdf ",
+      "ok": true
+    },
+    {
       "id": "usign/writer/source",
       "rule": "usign",
       "path": "{A}/usign/{ENV}/source.pdf",
@@ -302,6 +406,24 @@
       "ok": false
     },
     {
+      "id": "usign/cut/encoded-dotdot-query",
+      "rule": "usign",
+      "path": "{A}/usign/{ENV}/%2e%2e?/x%2e%2epdf",
+      "ok": false
+    },
+    {
+      "id": "usign/cut/envelope-folder",
+      "rule": "usign",
+      "path": "{A}/usign/{ENV}/#x.pdf",
+      "ok": false
+    },
+    {
+      "id": "usign/cut/cache-buster",
+      "rule": "usign",
+      "path": "{A}/usign/{ENV}/source.pdf?v=2",
+      "ok": true
+    },
+    {
       "id": "qualification/writer/dialog",
       "rule": "qualification",
       "path": "{A}/{EMP}/{Q}/1712-First_aid.pdf",
@@ -326,6 +448,12 @@
       "ok": false
     },
     {
+      "id": "qualification/cut/dotdot-fragment",
+      "rule": "qualification",
+      "path": "{A}/{EMP}/{Q}/..#/cert.pdf",
+      "ok": false
+    },
+    {
       "id": "tenant/writer/worker-upload",
       "rule": "tenant",
       "path": "{A}/{EMP}/worker-uploads/1712-Police_check.pdf",
@@ -341,6 +469,12 @@
       "id": "tenant/encoded/double",
       "rule": "tenant",
       "path": "{A}/%252E%252E/{B}/doc.pdf",
+      "ok": false
+    },
+    {
+      "id": "tenant/cut/dotdot-query",
+      "rule": "tenant",
+      "path": "{A}/{EMP}/..?/doc.pdf",
       "ok": false
     },
     {
@@ -365,6 +499,12 @@
       "id": "pm_entity/encoded/leave-bucket",
       "rule": "pm_entity",
       "path": "{ENT}/%2e%2e/%2e%2e/files/{B}/x.pdf",
+      "ok": false
+    },
+    {
+      "id": "pm_entity/cut/dotdot-query",
+      "rule": "pm_entity",
+      "path": "{ENT}/{I}/..?/日本.pdf",
       "ok": false
     },
     {
@@ -408,6 +548,36 @@
       "rule": "platform",
       "path": "%25322222222-2222-4222-8222-222222222222/x.pdf",
       "ok": false
+    },
+    {
+      "id": "platform/cut/dotdot-query",
+      "rule": "platform",
+      "path": "templates/..?/{B}/x.pdf",
+      "ok": false
+    },
+    {
+      "id": "platform/cut/encoded-dotdot-fragment",
+      "rule": "platform",
+      "path": "templates/x/%2e%2e#/{B}/x.pdf",
+      "ok": false
+    },
+    {
+      "id": "platform/cut/empty-key-query",
+      "rule": "platform",
+      "path": "?/{B}/x.pdf",
+      "ok": false
+    },
+    {
+      "id": "platform/cut/empty-key-fragment",
+      "rule": "platform",
+      "path": "#templates/x.pdf",
+      "ok": false
+    },
+    {
+      "id": "platform/cut/name-with-query",
+      "rule": "platform",
+      "path": "templates/Policy?.pdf",
+      "ok": true
     }
   ]
 }

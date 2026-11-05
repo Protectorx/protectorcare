@@ -49,7 +49,11 @@ export default function DocumentsTab() {
   const upload = useMutation({
     mutationFn: async (file: File) => {
       if (!clientId) throw new Error("Select a client first");
-      const path = `client-docs/${tenantId}/${clientId}/${Date.now()}-${file.name}`;
+      // The storage key carries the file name made safe, as the other client-docs writers make it
+      // (ServiceAgreementsRegister, CoordCase): the raw name went into the request URL as it was, and a "#" or "?" in
+      // it ended the URL's path there, so the object landed under a shorter key than the row recorded ("..?" even cut
+      // it back to the client's parent folder). The row keeps the name as the user chose it, for display.
+      const path = `client-docs/${tenantId}/${clientId}/${Date.now()}-${file.name.replace(/[^\w.-]+/g, "_")}`;
       const { error: uploadErr } = await supabase.storage.from("files").upload(path, file);
       // A failed upload used to fall through and record a document row that pointed at nothing.
       if (uploadErr) throw uploadErr;
