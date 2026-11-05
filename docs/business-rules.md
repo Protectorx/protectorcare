@@ -112,13 +112,16 @@ owner chose "Any PRTCAS operator" (before this, platform_admin only).
 - The two people sign **what is billed**: the claims list shows a space visit's amount exactly as billing computes
   it, and a price-guide change of its item on a staged visit (draft or submitted) clears both sign-offs (as a price
   or time change does). A visit taken off its invoice (line removed, invoice deleted) is billed again only after two
-  fresh sign-offs: its claim goes back to pending review. On a mirror visit a different amount clears the other
+  fresh sign-offs: its claim goes back to pending review (and restoring the deleted invoice doesn't bill it again
+  either: see *Restoring a deleted invoice* below). On a mirror visit a different amount clears the other
   sign-off, and a changed support item clears both; the next sign-off, given by someone shown the new item who states
   the amount, starts over on it in the same step. A claim whose engagement can't be billed (no or two active plans
   covering the date, unconfirmed classification, no claim route, no item on the NDIA route) can't be signed at all.
 - **A sign-off covers the amount it was given for, never more (2026-10-29, review round 3; no check-out allowance,
-  2026-11-04, round 4).** When a leg is given, the amount the shift would bill then (and its unit and support item)
-  is recorded with it; once both people have signed, that is the amount the second one was shown. On any shift that
+  2026-11-04, round 4; one cover per signer, 2026-11-05, round 7).** Each sign-off records what **its own** signer was
+  shown - the amount, its unit and the support item - and the other sign-off never overwrites it. Two sign-offs stand
+  together only on the same amount, unit and item (see *A second sign-off* below), so once both people have signed,
+  each was shown exactly what the visit bills. On any shift that
   holds a leg and is not on an invoice - a staged space visit, a space visit signed on its shift card before delivery
   (before its claim exists), a subcontractor's shift with no claim, an in-house shift - **any** change that would make
   it bill **more** than that, or by another unit or on another support item, clears both sign-offs, whoever makes it
@@ -128,8 +131,9 @@ owner chose "Any PRTCAS operator" (before this, platform_admin only).
   invoice row naming it does not count, and the app can no longer create one (visits are invoiced weekly).
   - **Billing checks it again, whoever bills (2026-11-04, round 5).** At the money point - the hourly sweeper,
     Invoicing's "bill selected", the worker's clock-out, the second sign-off, the claims list - a shift that holds a
-    sign-off is billed only up to what it covered: one that would bill more, by another unit or on another support
-    item, has both sign-offs cleared there and nothing billed (an authorised subcontractor's visit then waits for two
+    sign-off is billed only up to what **every** sign-off it holds covered, on that sign-off's unit and item: one that
+    would bill more than any of them, by another unit or on another support item, has both sign-offs cleared there
+    and nothing billed (an authorised subcontractor's visit then waits for two
     fresh sign-offs, as below). A visit on an invoice keeps its sign-offs while it stays there (its money follows the
     invoice), but when it is taken off (line removed, invoice deleted) the same check runs, for every visit that holds
     a sign-off, with or without a claim: hours raised, an overrun approved, or the support item changed while it was
@@ -175,15 +179,38 @@ owner chose "Any PRTCAS operator" (before this, platform_admin only).
   - **The support item too (2026-11-04, round 6).** Each row also shows the NDIS support item the visit bills on (its
     number, as billing writes it on the invoice line, and its name), and the app sends back the item it showed
     (`_seen_item`; an empty text for a visit with no item). Without it the sign-off is refused (*item required*); if
-    the visit now bills on another item (compared trimmed) nothing is recorded (*item changed*) and the list is read
-    again, even when the amount is the same. What the sign-off covers is exactly the amount and item its signer sent,
+    the visit now bills on another item nothing is recorded (*item changed*) and the list is read again, even when the
+    amount is the same. What the sign-off covers is exactly the amount and item its signer sent,
     and billing on another item later clears the sign-offs wherever the amount is checked (a visit leaving its
     invoice, the money point), as another unit does.
+  - **One rule for what an item number is (2026-11-05, round 7).** Wherever an item is shown, signed, compared, recorded
+    or written on the invoice line, leading and trailing blanks are ignored - spaces, tabs, line breaks, non-breaking
+    spaces, a byte-order mark and the other characters a browser's trim removes - and an item of only blanks is "no
+    item". The app and the database apply exactly the same rule (one shared list of cases pins both), so an item
+    pasted with a stray tab or non-breaking space is shown, signed and billed as the item it names. Inside the number
+    nothing changes, and letter case counts: `ab` and `AB` are different items. The item's name is trimmed the same way
+    (a blank name is shown as none).
   - **No gap between the check and the sign-off.** The visit is locked while a sign-off is checked and recorded, so
     an attendance change made at that moment waits for it and then clears the sign-off (it bills more than was
-    signed), and one made just before is refused as *amount changed*. A second sign-off on a visit that would now
-    bill more than the first one covered, or by another unit or item, clears the first one (the visit changed
-    without a reset seeing it) and counts as a first sign-off: both people see what is billed.
+    signed), and one made just before is refused as *amount changed*.
+  - **A second sign-off (2026-11-05, round 7).** When the other person has already signed, what they were shown is
+    compared with what this person was shown. If it differs at all - a higher **or lower** amount, another unit or
+    another support item - the first sign-off is cleared and this one counts as a first sign-off; the other person
+    signs again on what the visit bills now. This holds whether or not the visit is on an invoice (an in-house visit
+    is billed without sign-offs, so it can be on one already). Two sign-offs therefore always cover the same thing.
+- **Restoring a deleted invoice (Data Recycle) never bills an unsigned visit (2026-11-05, round 7).** Before a deleted
+  invoice is restored, every visit it would put back on the invoice is checked against the rule billing uses, at that
+  line's amount, unit and support item:
+  - a subcontractor's visit (or one with a subcontractor claim, or one delivered by a subcontractor and later moved to
+    an in-house worker) needs both current sign-offs, covering that line, and a claim that was submitted and not
+    rejected;
+  - a visit to a legacy subcontractor's copy of a participant (mirror) is never billed on a weekly invoice;
+  - an in-house visit is billed without sign-offs; a sign-off it holds that doesn't cover the line is cleared, as
+    billing clears it.
+  If any visit fails, the restore is refused and **nothing changes**: "Re-sign these visits first, then bill them
+  again: <participant> on <date> <times>; …". Once both people have signed such a visit again, that bills it on a new
+  invoice line by itself, and the old invoice can then not be restored at all (its week has a new draft, or the visit
+  is billed on another invoice). An invoice whose visits are all still covered restores as before.
 - Known limit: on the claims list, a space claim's sign-off is recorded for the amount and item current when it is
   given (the list shows no item for a space claim); a change made between opening the list and clicking is not
   detected before the first sign-off (changes after it clear it). The Shift authorisations list (amount and support

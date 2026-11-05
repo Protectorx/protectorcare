@@ -352,3 +352,46 @@ export function billBatchErrorText(msg: string | null | undefined): string {
   }
   return BILL_BATCH_ERRORS[m] ?? (m || "Invoicing failed.");
 }
+
+// ── Restoring a deleted invoice (Data Recycle; FIXES7 D22) ───────────────────────────────────────────────────────────
+//
+// Soft-deleting an invoice frees its visits for billing again; restoring it links them back. The server refuses the
+// restore, and changes nothing, when a visit on it wouldn't be billed right now at that line's amount and support item
+// (its two sign-offs were cleared, or don't cover the line), when a visit has been billed on another invoice since, and
+// when the participant's week already has an open draft. Data Recycle shows these as errors in the words below — never
+// as "restored".
+
+/** A refused restore, in words: what happened (message) and why, and what to do (description). */
+export type RestoreRefusal = { message: string; description: string };
+
+/** The server's 23514 "Re-sign these visits first, then bill them again: <visit>; <visit>." (the visits it names). */
+const RESIGN_FIRST = /^Re-sign these visits first, then bill them again: ([\s\S]+?)\.?$/;
+/** The server's 23505 when a visit on the invoice is live on another invoice. */
+const BILLED_ELSEWHERE = "This invoice can't be restored: one of its shifts has been billed on another invoice since it was deleted";
+/** The unique index that allows one open weekly draft per participant, week and payer (its 23505 names it). */
+const OPEN_WEEK_DRAFT_INDEX = "invoices_open_week_draft_uq";
+
+/** A refused restore of a deleted invoice in plain words; null when the error is not one of these refusals. */
+export function invoiceRestoreRefusal(err: { message?: string | null } | null | undefined): RestoreRefusal | null {
+  const m = (err?.message ?? "").trim();
+  const resign = RESIGN_FIRST.exec(m);
+  if (resign) {
+    return {
+      message: "Invoice not restored: these visits must be signed again first.",
+      description: `${resign[1]}. Their sign-offs were cleared, or don't cover the amount and support item on this invoice, so restoring it would bill them without both sign-offs. Nothing was changed. Once two people sign each visit again (Subcontractor Claims), it is billed on a new invoice line.`,
+    };
+  }
+  if (m.startsWith(BILLED_ELSEWHERE)) {
+    return {
+      message: "Invoice not restored: one of its visits has been billed since.",
+      description: "A visit on this invoice was billed on another invoice after this one was deleted, so restoring it would bill that visit twice. Nothing was changed.",
+    };
+  }
+  if (m.includes(OPEN_WEEK_DRAFT_INDEX)) {
+    return {
+      message: "Invoice not restored: the participant already has a draft invoice for that week.",
+      description: "A participant has one draft invoice per week, and a new one was started for that week after this one was deleted. Nothing was changed.",
+    };
+  }
+  return null;
+}

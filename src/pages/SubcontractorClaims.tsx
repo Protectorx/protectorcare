@@ -27,7 +27,7 @@ import {
   amountChangeWarning, amountClearsOtherSignOff, aud as AUD, authorizeShiftArgs, authShiftAmount, authShiftItem, claimAction, claimAmount,
   claimItem, feePreview, initialGross, itemChanged, itemChangeNotice, LEG_NAME, legChips, MODEL_HINT, MODEL_LABEL, modelOf,
   parseGross, reviewArgs, reviewErrorText, reviewMode, reviewToast, rosterText, shiftAuthErrorToast, shiftAuthToast, SIGN_LABEL,
-  signingLeg, visitDateText, type AuthShift, type ReviewClaim, type ReviewResult, type ShiftAuthResult,
+  signingLeg, supportItemCode, visitDateText, type AuthShift, type ReviewClaim, type ReviewResult, type ShiftAuthResult,
   type ToastSpec,
 } from "@/lib/subcontractor-claims";
 
@@ -233,7 +233,7 @@ export default function SubcontractorClaims() {
   // The sign-off already given on a mirror claim at its second leg (whose amount the dialog shows).
   const givenLeg = reviewing?.coordinator_done ? "coordinator" : reviewing?.prtcas_done ? "prtcas" : null;
   // Mirror: the support item the sign-offs agree on (the server checks it against the price guide at the visit date).
-  const reviewingItem = reviewingModel === "mirror" ? reviewing?.approved_item?.trim() || null : undefined;
+  const reviewingItem = reviewingModel === "mirror" ? supportItemCode(reviewing?.approved_item) : undefined;
   // Mirror: the visit's item changed after a sign-off, so it no longer counts and this is a first sign-off again —
   // on the new item, in this one call when the list said so (item_changed).
   const reviewingNotice = reviewing ? itemChangeNotice(reviewing, !!signing) : null;

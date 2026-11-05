@@ -16,6 +16,32 @@ import { rpcMessage } from "@/lib/admin-design";
 
 export { visitDateText };
 
+// ── Support item codes (FIXES7 D23): one whitespace rule on both sides ─────────────────────────────────────────────
+//
+// The server reads every support item code through public._support_item_code (the list's support_item_number, the
+// sign-off's _seen_item, the cover each sign-off records, billing's line): leading and trailing whitespace stripped,
+// nothing left = no item. The card uses the same rule for what it shows and sends, so a code padded with a tab, CR,
+// LF or a no-break space (pasted from the price guide) reads as the item it names on both sides. The set is written
+// out — exactly the characters String.prototype.trim strips, and those the SQL rule lists — so it can't drift with an
+// engine's Unicode tables; inner characters and letter case are kept (case counts). The cases both sides are checked
+// against: src/test/fixtures/support-item-codes.json, also inlined in supabase/tests/subcontractor_claim_two_legs_regression.sql.
+const ITEM_CODE_SPACE = new Set<number>([
+  0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0xa0, 0x1680,
+  0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a,
+  0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff,
+]);
+
+/** A support item code as the server reads it (_support_item_code): whitespace stripped from both ends; null for no
+ *  item (null, not text, or nothing left). Also how an item's name is tidied (the server trims names by the same rule). */
+export function supportItemCode(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  let start = 0;
+  let end = raw.length;
+  while (start < end && ITEM_CODE_SPACE.has(raw.charCodeAt(start))) start++;
+  while (end > start && ITEM_CODE_SPACE.has(raw.charCodeAt(end - 1))) end--;
+  return start < end ? raw.slice(start, end) : null;
+}
+
 export type DeliveryModel = "space" | "mirror";
 export type ClaimLeg = "coordinator" | "prtcas";
 
@@ -153,7 +179,7 @@ export function itemChanged(c: ReviewClaim): boolean {
 
 /** _seen_item: the support item the row displayed, '' when it showed none (space claims ignore it). */
 export function seenItem(c: Pick<ReviewClaim, "approved_item">): string {
-  return c.approved_item?.trim() ?? "";
+  return supportItemCode(c.approved_item) ?? "";
 }
 
 /**
@@ -161,7 +187,7 @@ export function seenItem(c: Pick<ReviewClaim, "approved_item">): string {
  * caller can sign it now (the dialog isn't only for rejecting it).
  */
 export function itemChangeNotice(c: ReviewClaim, signing: boolean): string | null {
-  const item = c.approved_item?.trim() || null;
+  const item = supportItemCode(c.approved_item);
   const now = item ? `it is now ${item}` : "it now has no NDIS support item";
   if (itemChanged(c)) {
     if (!signing) return `The visit's support item changed after the earlier sign-off (${now}), so that sign-off no longer counts.`;
@@ -195,7 +221,7 @@ export function claimAmount(c: ReviewClaim): ClaimAmount {
 /** The support item a mirror row shows (null for space, whose item is the shift's own). */
 export function claimItem(c: ReviewClaim): string | null {
   if (modelOf(c) !== "mirror") return null;
-  const item = c.approved_item?.trim();
+  const item = supportItemCode(c.approved_item);
   if (itemChanged(c)) return `Item changed — now ${item || "no NDIS support item"}`;
   if (!item) return "No NDIS support item";
   return `${anyLeg(c) ? "Agreed item" : "Item"} ${item}`;
@@ -418,7 +444,7 @@ function resetWarning(leg: ClaimLeg, res: ReviewResult): ToastSpec {
 
 /** leg_recorded with item_reset: the caller was shown the new item, and signed it in the same call. */
 function itemResetRecorded(leg: ClaimLeg, res: ReviewResult): ToastSpec {
-  const item = res.approved_item?.trim() || null;
+  const item = supportItemCode(res.approved_item);
   const amount = asAmount(res.approved_gross);
   return {
     tone: "success",
@@ -429,7 +455,7 @@ function itemResetRecorded(leg: ClaimLeg, res: ReviewResult): ToastSpec {
 
 /** item_changed: nothing was recorded; both people sign again for the new item. */
 function itemChangedWarning(res: ReviewResult): ToastSpec {
-  const item = res.approved_item?.trim() || null;
+  const item = supportItemCode(res.approved_item);
   return {
     tone: "warning",
     message: `The visit's support item changed after the earlier sign-off (${item ? `it is now ${item}` : "it now has no NDIS support item"}), so the earlier sign-off was cleared. Your sign-off was not recorded.`,
@@ -608,8 +634,9 @@ export type AuthShift = {
   unit: string | null;
   /** What billing would bill now, to the cent; null when the shift has no price yet. */
   total: number | string | null;
-  /** The NDIS support item the shift bills on (the shift's item number, trimmed by the server); null when it has none.
-   *  What the row displays, and what is sent back as _seen_item ('' for none). */
+  /** The NDIS support item the shift bills on (the shift's item number, read by the server's _support_item_code); null
+   *  when it has none. What the row displays (by the same rule, supportItemCode), and what is sent back as _seen_item
+   *  ('' for none). */
   support_item_number: string | null;
   /** The item's name: the price guide's (PAPL) at the visit date, else the organisation's price list; null when
    *  neither has one (a number that isn't in the price guide). */
@@ -684,9 +711,10 @@ export function authShiftItem(s: Pick<AuthShift, "support_item_number" | "suppor
   if (raw !== null && typeof raw !== "string") {
     return { kind: "missing", text: "The support item didn't load — reload the page before signing." };
   }
-  const number = typeof raw === "string" ? raw.trim() : ""; // raw is a string or null here
-  if (!number) return { kind: "none", number: "", text: "No NDIS support item" };
-  const name = typeof s.support_item_name === "string" ? s.support_item_name.trim() || null : null;
+  // raw is a string or null here; read by the server's rule (FIXES7 D23), so the item shown and sent is the one it bills on
+  const number = supportItemCode(raw as string | null);
+  if (number === null) return { kind: "none", number: "", text: "No NDIS support item" };
+  const name = supportItemCode(s.support_item_name);
   return { kind: "item", number, name, text: `Support item ${number} · ${name ?? "no name found in the price guide"}` };
 }
 

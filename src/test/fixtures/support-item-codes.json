@@ -1,0 +1,140 @@
+{
+  "_about": "Support item codes and how they are normalised: leading and trailing whitespace stripped exactly as String.prototype.trim strips it (TAB, LF, VT, FF, CR, SPACE, U+00A0, U+1680, U+2000-U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF), an empty result is no item (null). Shared by the SQL rule public._support_item_code (supabase/migrations/20261029120000_subcontractor_claim_two_legs.sql; this list is inlined in supabase/tests/subcontractor_claim_two_legs_regression.sql) and the Shift authorisations card (src/lib/subcontractor-claims.ts). Both copies must be the same JSON.",
+  "cases": [
+    {
+      "name": "plain",
+      "input": "01_011_0107_1_1",
+      "normalised": "01_011_0107_1_1"
+    },
+    {
+      "name": "spaces around",
+      "input": "  01_011_0107_1_1  ",
+      "normalised": "01_011_0107_1_1"
+    },
+    {
+      "name": "tab after (verifier F1)",
+      "input": "01_011_0107_1_1\t",
+      "normalised": "01_011_0107_1_1"
+    },
+    {
+      "name": "tab before",
+      "input": "\t01_011_0107_1_1",
+      "normalised": "01_011_0107_1_1"
+    },
+    {
+      "name": "CR LF after",
+      "input": "01_011_0107_1_1\r\n",
+      "normalised": "01_011_0107_1_1"
+    },
+    {
+      "name": "LF before",
+      "input": "\n01_011_0107_1_1",
+      "normalised": "01_011_0107_1_1"
+    },
+    {
+      "name": "VT and FF",
+      "input": "\u000b\f01_011_0107_1_1\u000b",
+      "normalised": "01_011_0107_1_1"
+    },
+    {
+      "name": "NBSP around",
+      "input": "\u00a001_011_0107_1_1\u00a0",
+      "normalised": "01_011_0107_1_1"
+    },
+    {
+      "name": "BOM before",
+      "input": "\ufeff01_011_0107_1_1",
+      "normalised": "01_011_0107_1_1"
+    },
+    {
+      "name": "mixed",
+      "input": " \t\u00a0\ufeff01_011_0107_1_1\r\n\u00a0 ",
+      "normalised": "01_011_0107_1_1"
+    },
+    {
+      "name": "ideographic space",
+      "input": "\u300001_011_0107_1_1\u3000",
+      "normalised": "01_011_0107_1_1"
+    },
+    {
+      "name": "em space and thin space",
+      "input": "\u200301_011_0107_1_1\u2009",
+      "normalised": "01_011_0107_1_1"
+    },
+    {
+      "name": "ogham space mark",
+      "input": "\u168001_011_0107_1_1",
+      "normalised": "01_011_0107_1_1"
+    },
+    {
+      "name": "line and paragraph separators",
+      "input": "01_011_0107_1_1\u2028\u2029",
+      "normalised": "01_011_0107_1_1"
+    },
+    {
+      "name": "narrow NBSP and medium math space",
+      "input": "\u202f01_011_0107_1_1\u205f",
+      "normalised": "01_011_0107_1_1"
+    },
+    {
+      "name": "en quad and hair space",
+      "input": "\u200001_011_0107_1_1\u200a",
+      "normalised": "01_011_0107_1_1"
+    },
+    {
+      "name": "inner spaces kept",
+      "input": " TL R6 free text ",
+      "normalised": "TL R6 free text"
+    },
+    {
+      "name": "inner tab kept",
+      "input": "01_011\t0107",
+      "normalised": "01_011\t0107"
+    },
+    {
+      "name": "inner NBSP kept",
+      "input": "a\u00a0b",
+      "normalised": "a\u00a0b"
+    },
+    {
+      "name": "case kept",
+      "input": " Ab_c ",
+      "normalised": "Ab_c"
+    },
+    {
+      "name": "empty is no item",
+      "input": "",
+      "normalised": null
+    },
+    {
+      "name": "spaces only is no item",
+      "input": "   ",
+      "normalised": null
+    },
+    {
+      "name": "whitespace only is no item",
+      "input": "\t\r\n\u00a0\ufeff\u3000",
+      "normalised": null
+    },
+    {
+      "name": "null is no item",
+      "input": null,
+      "normalised": null
+    },
+    {
+      "name": "NEL is not whitespace",
+      "input": "\u0085x\u0085",
+      "normalised": "\u0085x\u0085"
+    },
+    {
+      "name": "zero-width space is not whitespace",
+      "input": "\u200bx\u200b",
+      "normalised": "\u200bx\u200b"
+    },
+    {
+      "name": "Mongolian vowel separator is not whitespace",
+      "input": "\u180ex",
+      "normalised": "\u180ex"
+    }
+  ]
+}
