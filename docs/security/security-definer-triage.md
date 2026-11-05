@@ -706,8 +706,11 @@ segments. So `compliance/{A}/..?/x.pdf` passed every rule and opened `compliance
 opened `{A}/usign/` (the round-5 verifier confirmed both on storage-api v1.84.19). Not cross-tenant (tenant B cannot
 create those folder keys), but outside the row's folder. `storage_path_ok` and the edge helper (`openedKeyText`) now also
 judge that key: the same segment tests as written and decoded, the same bucket rule, an empty key refused. A `?` / `#`
-that stays inside a file name (`.../1712-Invoice #12.pdf` opens `.../1712-Invoice `) still passes. Every row DocumentsTab
-ever wrote still passes too: its `{timestamp}-` prefix means a cut there never leaves an empty or dot segment. DocumentsTab,
+that stays inside a file name (`.../1712-Invoice #12.pdf` opens `.../1712-Invoice `) still passes. Rows DocumentsTab wrote
+before this round pass the cut rule: its `{timestamp}-` prefix means a cut there never leaves an empty or dot segment. That
+is all the prefix guarantees (corrected in round 7, R6-DOCCLAIM): a raw file name holding an escaped `/` or dot segment,
+such as `%2e%2e%2f..pdf`, gave a key the round-5 decode rule already refuses, so such a row fails `storage_path_ok` (and
+storage stored that upload as `...-../..pdf`); the sanitiser below removes the case for new uploads. DocumentsTab,
 the one writer that put the raw file name into the key, now sanitises it like ServiceAgreementsRegister and CoordCase
 (`[^\w.-]+` -> `_`; the row keeps the name as chosen), so the uploaded key and the recorded key are the same.
 Pins: the shared list grows to 91 cases (28 new: the verifier's `..?`, `..#`, `%2e%2e?x`, `%2E%2E#frag`, `.#`,
