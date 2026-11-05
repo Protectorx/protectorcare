@@ -128,8 +128,17 @@ export async function getQueueSummary() {
 
 export async function getQueueItems(): Promise<SyncQueueItem[]> {
   const uid = await getSignedInUserId();
-  if (!uid) return [];
-  return [...(await ownItems(uid, OPEN_STATUSES)), ...(await heldItems(uid))].sort(byCreatedAt);
+  return uid ? queueItemsOf(uid) : [];
+}
+
+/**
+ * `uid`'s open items (optionally only those writing to `table`), plus the held owner-less items when `uid` is
+ * the one user who may claim them: what getQueueItems shows that user. own-data.ts ownQueuedWrites reads the
+ * queue through this for a screen's user.
+ */
+export async function queueItemsOf(uid: string, table?: string): Promise<SyncQueueItem[]> {
+  const items = [...(await ownItems(uid, OPEN_STATUSES)), ...(await heldItems(uid))];
+  return (table === undefined ? items : items.filter((i) => i.table === table)).sort(byCreatedAt);
 }
 
 /**

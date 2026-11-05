@@ -238,9 +238,9 @@ tied: the exemptions and the open items are listed below.
 - **Gate (BYP-6):** `public.client_write_tie_gaps()` splits each client write policy into its OR-branches and reads
   each branch's dependencies from pg_depend. Rules: G1 row tie, G2 `tenant_id` tie, G3 every reference tied (FK and
   declared, per kind, and a line table's anchor; logins on UPDATE by an enabled guard trigger), G4 every uuid column of a client-writable table
-  is an FK or in the map, G5 no anon write. The migration fails if the gate finds anything outside the tables other
+  is an FK or in the map, G5 no anon write (round 3 adds G6 and G7, round 4 G8; see those sections). The migration fails if the gate finds anything outside the tables other
   in-flight tasks own (`ndis_claims`: task #10; `subcontractor_shift_claims`: #4; `user_roles`, `auditor_*`,
-  `audit_section_reviews`: #5; helpdesk: #7; `audit_logs`: E5, open below). `restrictive_auditor_policies_regression`
+  `audit_section_reviews`: #5; helpdesk: #7). `restrictive_auditor_policies_regression`
   R3 runs it with positive controls for every bad shape, including the round-1 verifier's X1-X8 and G04 / G09
   shapes, each kind of the map and the `thread_participants` line-table shape.
 - **Pins:** `cross_tenant_write_ties_regression` checks every tie per persona (G: 1017 ties, about 22,000 probes),
@@ -255,9 +255,7 @@ tied: the exemptions and the open items are listed below.
   (READ-ONLY) lists existing rows that already break the new ties: references (FK and declared) to another
   tenant's row, logins of another tenant, pinned links and tenant ids. Storage paths are covered by
   `pending/preflight_storage_audit.sql`.
-- **Left open (separate items):** `audit_logs`: an authenticated user can still insert same-tenant rows (`user_id`
-  untied), because the offline sync engine replays queued rows under whichever login is signed in; the fix needs
-  the coordinator's decision (details in the next section). The tables other tasks own (above) keep their findings
+- **Left open (separate items):** the tables other tasks own (above) keep their findings
   until those tasks land. The gate reads which columns, functions and relations an atom uses, not how it compares
   them; the executed pins prove the comparisons. Same-tenant breadth (which roles inside a tenant may write a row)
   is outside this rule: for example any member of a tenant can still add itself to a thread of its own tenant
@@ -286,7 +284,7 @@ was reviewed against the paths its writers in `src/` and `supabase/functions/` b
 | `files` | DocumentsTab, ServiceAgreementsRegister, CoordCase → `client-docs/{tenant}/{client}/…`; ShiftCompletionWizard and its offline replay → `compliance/{tenant}/{shift}/…`; InvoiceSettingsDialog, WhiteLabel → `{tenant}/branding/…`; WorkerExpensesTab, Expenses → `{tenant}/receipts/…`; WorkerDocumentsTab → `{tenant}/employee-docs/{employee}/…`; EsignPrepare → `{tenant}/usign/{envelope}/source.pdf`; FileUpload → `{tenant}/{entityType}/{entityId}/…`; Documents → `{tenant}/documents/{folder}/…`; CarePlanUpload → `{tenant}/care-plans/…`; HcpPriceUploader → `{tenant}/hcp-prices/…` | usign seal → `{tenant}/usign/{envelope}/sealed.pdf`, `certificate.pdf`; participant-reports → `{tenant}/participant-reports/{client}/…`; start-agreement-esign → `agreements/{entity}-{ts}.pdf` | insert, delete: new `files_write_allowed(name)`. First folder = caller's tenant, or `client-docs`/`compliance` then the caller's tenant. `{tenant}/employee-docs/{employee}/…`: tenant staff, or the worker whose folder it is. No update policy. | `files_read_own_tenant`: what the caller may write, plus `agreements/{entity}` objects for an entity of the caller's tenant | **Fixed (V4)** |
 | `qualification-documents` | QualificationDialog (EmployeeProfile, manager roles) → `{tenant}/{employee}/{qualification}/{ts}-{file}`, and its remove | worker-mobile-qualification-upload → same shape | `qualification_docs_write`: first folder = caller's tenant, and the second must be an employee of that tenant (any employee for company_admin / manager, else only the caller's own row). `qualification_docs_delete`: first folder = caller's tenant, staff only. | staff of the first folder's tenant; the worker whose employee row is the second folder, and only when that row belongs to the first folder's tenant; an auditor with an active assignment to that tenant | **Fixed (V5)** |
 | `avatars` | Settings → `{uid}/avatar.{ext}` (upsert) | none | insert / update / delete: first folder = `auth.uid()` | public (profile pictures, by design) | reviewed, unchanged |
-| `compliance-docs` | none (staff uploads go through bulk-upload-compliance) | bulk-upload-compliance (path must start with the caller's tenant) | insert / delete: `platform_admin` only | a `completed` purchase row of the caller's tenant for that document | reviewed, unchanged; **ST-1 open** (below) |
+| `compliance-docs` | none (staff uploads go through bulk-upload-compliance) | bulk-upload-compliance (path must start with the caller's tenant) | insert / delete: `platform_admin` only | a `completed` purchase row of the caller's tenant for that document | reviewed, unchanged (ST-1 closed in round 3) |
 | `compliance-logos` | none (the browser uploads to a signed URL the function mints) | compliance-business-profile → `{email}/logo-{ts}.{ext}` | none for clients (`service_role` policy only) | none | reviewed, unchanged |
 | `intake-uploads` | none | submit-form → `ndis-intake/…` or `claims/{submission}/{uuid}.{ext}` | none | platform-tenant staff, and only once the scan is clean | reviewed, unchanged |
 | `pm-invoices` | PmInvoiceIntakePanel → `{entity}/{intake}/{file}` (upsert) | pm-invoice-email-inbound → same shape | insert: owner/admin member of the entity in the first folder | owner/admin members of that entity (not infected; email intakes only once clean) | reviewed, unchanged |
@@ -324,22 +322,9 @@ below.
 
 **Left open:**
 
-- **ST-1 (compliance-docs paid download):** `compliance_doc_purchases` has a client INSERT policy that ties only
-  `tenant_id`, so `payment_status` and `amount_paid` are client-chosen. A company_admin of a registered provider can
-  insert `payment_status = 'completed', amount_paid = 0` and then download that paid document straight from the
-  bucket ("Purchasers can download compliance docs"). Same-tenant, not cross-tenant, so it is not fixed here. No
-  `src/` code inserts purchases; `stripe-checkout` and the payment webhook use the service role. The obvious fix is
-  to drop the client INSERT policy.
-- **`audit_logs` (E5):** not changed. Its online client writers (`logAudit` / `logAuditAction` in
-  `src/lib/audit-log.ts`, RosteringTab's override row) set `user_id` to the signed-in user. The offline sync engine
-  does not: `syncAuditLogs()` in `src/lib/offline/sync-engine.ts` inserts every unsynced row of the device-wide
-  IndexedDB queue `offlineDb.auditLog` (filled by `logOfflineAction`, via `enqueueWrite` in
-  `src/lib/offline/sync-queue.ts`) under whichever login is signed in. It copies `user_id` from the queued row
-  (`log.user_id || null`), and sign-out clears neither that queue nor the write queue. On a shared device, one login's
-  rows are replayed under another's session. A `user_id = auth.uid()` check would refuse that 50-row chunk, and since
-  the engine never drops audit rows it would retry forever. So the policy was left for a decision.
-  `syncPendingFiles()` replays queued `compliance/{tenant}/…` uploads the same way: a same-tenant replay still passes
-  and another tenant's queued file is refused, as before.
+- **ST-1 (compliance-docs paid download)** and **`audit_logs` (E5)** were left open here in round 2 and are closed
+  in round 3 (next section: the client purchase insert is gone; a client audit row must be the signed-in user's own,
+  now that the offline queues are per user).
 - **Same-tenant breadth:** the `files` policies do not check roles within a tenant. Partner and auditor logins whose
   profile is in the tenant read the whole `{tenant}/…` namespace, and partners can write it. Not a cross-tenant
   write; noted for a later review.
@@ -479,10 +464,15 @@ excuse for `audit_logs` / `storage.objects`, so a regression there is listed wit
 
 Mutation check: 63 single-change mutants of the migration's grants, policies, constant, `start_approval_workflow`,
 map rows and gate rules each make the suite fail. Ten mutants of the two edge identity checks (six of
-`basiq-sync/identity.ts`, four of `basiq-connect/identity.ts`) make their check scripts fail; those scripts live in the
-task's scratch folder, because vitest only collects `src/**` and CI has no Deno step (task #13). No mutant survives. Run
+`basiq-sync/identity.ts`, four of `basiq-connect/identity.ts`) make their checks fail. Those checks were scratch scripts
+in round 3; since round 4 they are `src/test/basiq-identity.test.ts`, which CI runs with vitest. No mutant survives. Run
 against the round-2 state (every round-3 grant, policy and function reverted in the suite's transaction), the suite
 fails on the E1, E2, E4, E5, A, S, P and C pins. E3 holds there too, because the billing guard predates round 3.
+
+Round 3's verifier found one survivor (MUT-C08): adding an offline action name such as `insert_client_notes` to the
+constant failed no suite, because the A6 replay used a table that does not exist. Round 4 fixes A6 to the offline queue's
+real names (`insert_client_notes`, `update_client_shifts`), lists them in A9, and adds A11: the suite fails when any
+`insert_` / `update_` name is in `audit_server_only_actions()`.
 
 **Re-apply:** the migration is idempotent; a second apply and an in-order re-apply of all three #12 migrations leave the
 catalog fingerprint (policies, table and column ACLs, functions, triggers) unchanged.
@@ -493,12 +483,10 @@ catalog fingerprint (policies, table and column ACLs, functions, triggers) uncha
   trigger, which refuses any client write of a row carrying billing state, except a platform admin's by design. G6
   therefore accepts a map row that names a guard trigger it can verify (`update_mode 'guard:<function>'`). Revoking the
   grant would change the refusal that `billing_row_guard_regression` B1 pins (`billing_row_forbidden`; task #6's suite)
-  and would break platform admins' manual billing correction.
-- **`cross_tenant_write_ties_regression.sql` needs a one-line change.** Its G manifest still lists the
-  `compliance_doc_purchases` INSERT tie, which ST-1 removes along with the client insert. The proposed patch (one line
-  replaced by a comment, so no line numbers move) is
-  `scratchpad/t12/fix3-db/proposed/cross_tenant_write_ties_regression.patch`. Without it that suite fails on C1 and G
-  for this table only. With it the suite passes, and so does the CI replica.
+  and would break platform admins' manual billing correction. Accepted by the coordinator in round 4 (FIXES4, DEV-G6).
+- **`cross_tenant_write_ties_regression.sql` needed a one-line change** (its G manifest listed the
+  `compliance_doc_purchases` INSERT tie, which ST-1 removes). The coordinator applied it with the round-3 work
+  (commit 030ece1).
 
 ### Left open
 
@@ -510,3 +498,122 @@ catalog fingerprint (policies, table and column ACLs, functions, triggers) uncha
 - **`files` same-tenant role breadth** (task #19).
 - **New columns of `profiles` and `basiq_connections` are not client-writable** until they are granted, because these
   two tables now use column grants.
+
+---
+
+## Round 4 (task #12): storage paths that server code opens
+
+`20261029153000_storage_path_ties.sql`, pinned by `supabase/tests/storage_path_ties_regression.sql` (registered after
+`external_ids_audit_ties_regression.sql`). It redefines the reference map and the gate of `20261029152000` (re-apply
+the four #12 migrations in order).
+
+Edge functions read an object path from a row and open it with the service role, which bypasses the storage
+policies. Round 3's verifier (NEW-1) showed that a client could write such a path: manager A inserted an envelope of
+tenant A whose `source_document_path` was a file of tenant B, then set `sealed_document_path` to the same file
+(`usign_env_update` ties only `tenant_id`). `usign/seal` then downloaded B's file into A's sealed copy, and
+`usign/verify` returned a signed URL for it. The verifier also saw `check-claim` open any tenant's submission
+(OBS-CHECKCLAIM). The sweep below found the same class in more places. The worst were two SECURITY DEFINER RPCs that
+store any path a client sends: `set_qualification_document_url` (manager A could point a qualification of A at B's
+certificate, which `qualification-signed-url` then signed, and `worker-mobile-qualification-upload` deleted when the
+worker replaced the file) and `create_pm_invoice_intake` (an admin of plan manager E1 could name E2's invoice, which
+`extract-provider-invoice` then read out to E1).
+
+### The sweep
+
+Every `download`, `createSignedUrl` and `remove` in `supabase/functions` whose path comes from a row or a stored JSON
+payload. (No function uses `copy` or `move`. The uploads write paths the function builds itself.)
+
+| Function | Opens | Column (bucket) | Writers | Client writes before | Round 4 |
+|---|---|---|---|---|---|
+| usign/seal | download | `usign_envelopes.source_document_path` (files) | EsignPrepare: `{tenant}/usign/{envelope}/source.pdf`; start-agreement-esign (service role): `agreements/{entity}-{ts}.pdf` | any path (usign_env_update) | rule `usign`; seal checks the envelope's folder (or its own entity's agreement) |
+| usign/verify | download, sign | `usign_envelopes.sealed_document_path`, `.certificate_path` (files) | usign/seal only | any path | rule `server` (with `document_hash`, `seal_signature`, `seal_key_fingerprint`, `sealed_at`); verify checks the envelope's folder |
+| usign-public/session | sign | `usign_envelopes.source_document_path` | as above | any path | unchanged: it already checked `{tenant}/usign/{envelope}/` |
+| check-claim | download | `form_submissions.payload->>'claim_file'` (intake-uploads) | submit-form (service role): `claims/{submission}/{uuid}.{ext}`; it drops a client-sent `claim_file` | none (no client policy) | grants revoked; the caller's own tenant only (404 otherwise); the claim's own `claims/{submission}/` file only |
+| compliance-doc-download | sign, download | `compliance_documents.file_path` (compliance-docs) | platform admins (policy) | platform admins | rule `platform`: never inside a tenant's `{tenant}/` folder of the bucket (bulk-upload-compliance keeps tenants' files there) |
+| compliance-doc-download, compliance-business-profile | download, sign | `compliance_business_profiles.logo_path` (compliance-logos) | compliance-business-profile `attach-logo` (service role), from the request body | none (no client policy); `attach-logo` stored any path | grants revoked; `attach-logo` and both readers require the caller's own `{email}/logo-…` |
+| participant-reports (sign) | sign | `client_documents.file_path` (files) | DocumentsTab: `client-docs/{tenant}/{client}/…` (or `''` for a request); record_service_agreement_signed / mportal_coord_file_document (definer, checked); participant-reports: `{tenant}/participant-reports/{client}/…` | any path (tenant policy) | rule `files`; participant-reports signs only `{tenant}/participant-reports/{participant}/…` |
+| print-document | sign | `client_documents.file_path`; `document_compliance.file_path` (compliance-docs / worker-documents) | as above; worker_mobile_add_document (definer, checked), bulk-upload-compliance's `{tenant}/…` | any path (tenant policies) | rules `files` / `tenant`; the edge check accepted the tenant id as any later folder (`{other}/{tenant}/x.pdf` passed) and now uses the bucket's namespace |
+| mportal-document-url | sign | `client_documents.file_path` (via mportal_document_access) | as above | any path | rule `files`; the RPC already required `client-docs/{tenant}/{client}/` (`_client_document_shareable`) |
+| qualification-signed-url, worker-mobile-qualification-signed-url | sign | `employee_qualifications.document_url` (qualification-documents) | set_qualification_document_url (definer, QualificationDialog), worker_mobile_set_qualification_document_url (service role): `{tenant}/{employee}/{qualification}/…` | any path (the definer RPC and the tenant policy) | rule `qualification`: `{row tenant}/{row employee}/…`; both signers check it |
+| worker-mobile-qualification-upload | remove | `employee_qualifications.document_url` | as above | any path | the old file is removed only from the worker's own folder |
+| extract-provider-invoice | download | `pm_invoice_intake.file_path` (`file_bucket`, pm-invoices) | create_pm_invoice_intake (definer, stored any path) / attach_pm_intake_file (definer, checked), pm-invoice-email-inbound (service role): `{entity}/…` | none directly; any path through create_pm_invoice_intake | rule `pm_entity`: `{row entity}/…`; the function also refuses another bucket |
+| scan-upload (internal), tg_remove_infected_public_object | download, delete | `upload_scans.path` (`bucket`) | submit-form (service role), tg_storage_object_quarantine (the stored object's own name), the two pm intake RPCs (the path checked above) | none (no client policy) | grants revoked |
+
+### The database rule
+
+Each column is in the reference map with the new kind `storage_path`: `parent` is the bucket, `type_col` the column
+naming the bucket where it varies, `type_value` the key of a stored JSON payload, and `update_mode` the rule. A
+client write of such a path must stay inside the row's own namespace:
+
+- `public.storage_path_ok(rule, path, row)`: NULL or `''` names no object. Otherwise the path must be a plain object
+  key (no empty, `.` or `..` segment, no backslash, no C0 / C1 control character) and, by rule: `files` - `{tenant}/…`,
+  `client-docs/{tenant}/…` or `compliance/{tenant}/…` (the files bucket's write rule); `usign` - `{tenant}/usign/{id}/…`;
+  `qualification` - `{tenant}/{employee}/…`; `tenant` - `{tenant}/…`; `pm_entity` - `{entity}/…`; `platform` - the first
+  folder of a nested path is not a uuid. Rule `server`: a client may not set the column or change it.
+- `trg_storage_path_guard` (`tg_storage_path_guard('column:rule', …)`), a BEFORE INSERT OR UPDATE row trigger on
+  `usign_envelopes`, `client_documents`, `employee_qualifications`, `document_compliance`, `pm_invoice_intake` and
+  `compliance_documents`. On INSERT it checks every non-NULL path. On UPDATE it checks a path when the path or the row's
+  namespace (`tenant_id`, `id`, `employee_id`, `entity_id`) changed, so a legacy row whose path predates the rule stays
+  editable, while a path cannot be moved into another namespace and a row cannot be moved away from its path. It judges
+  a client request: a client role, or a SECURITY DEFINER function a client called. Inside such a function
+  `current_user` is the function's owner, but the request's JWT role (`auth.role()`) is still the client's. This is
+  what covers `set_qualification_document_url` and `create_pm_invoice_intake` without changing them. The service role
+  (edge functions), migrations and cron jobs (no JWT) are not judged.
+- The server-written tables (`form_submissions`, `compliance_business_profiles`, `upload_scans`) lose the client
+  INSERT / UPDATE grants. No client policy admitted a write there, and no `src/` code writes them.
+- **Gate rule G8:** a `storage_path` column with no rule has no client INSERT or UPDATE grant. Any other has an
+  enabled BEFORE INSERT AND UPDATE row trigger on every column running `tg_storage_path_guard` with `<column>:<rule>`
+  among its arguments. A map row naming a missing table or column, or an unknown rule, is listed too.
+
+The edge functions apply the same rules before they open a path read from a row
+(`supabase/functions/_shared/storage-path.ts`: pure functions, tested by `src/test/storage-path-ties.test.ts`, which also
+checks that each call site checks before it opens). So a row written before the guard, or past it, is refused too.
+
+**Behaviour changes:** a client can no longer store a path outside its row's namespace in the six tables, set or change
+usign's seal columns, or move such a row away from its path. `set_qualification_document_url` and
+`create_pm_invoice_intake` refuse such a path with 42501. `check-claim` answers 404 for another tenant's submission,
+platform admins' included (FIXES4). The edge functions refuse a legacy path outside the row's namespace instead of
+opening it (`bad_document_path`, or for the readers that degrade gracefully, a manual-review note).
+`compliance-business-profile` `attach-logo` refuses a path outside the caller's folder.
+
+**Pins** (`storage_path_ties_regression`, 846 probes): the verifier's NEW-1 rows 408 / 409 are refused. Every persona is
+refused on every guarded column, INSERT and UPDATE: B's file, the V4 shape, another envelope's or employee's folder,
+traversal, the seal columns set or cleared. The real writers still work: EsignPrepare's draft and source,
+DocumentsTab's upload and request rows, QualificationDialog's RPC with its own path and its removal, a worker document,
+PmInvoiceIntakePanel's create + attach, a platform admin's template, and the service-role writers (usign/seal,
+start-agreement-esign, participant-reports, pm-invoice-email-inbound, submit-form, compliance-business-profile). Legacy
+rows stay editable. The definer channel is judged (Z), a JWT without a role still is, and a session without a JWT is
+not. `storage_path_ok` is pinned rule by rule (R). G8 has positive controls for every bad shape (G), and the catalog is
+checked (K). The round-1 and round-2 legit-writer replays still pass. One placeholder path in the round-2 replay
+(`{tenant}/usign/x/source.pdf`) is now refused; with EsignPrepare's real path it passes.
+
+**Mutation check:** 63 single-change database mutants and 46 edge mutants. The database mutants cover the guard
+(client detection, the server rule, each namespace anchor, the errcode), each rule of `storage_path_ok`, each trigger
+(dropped, an argument dropped, AFTER, UPDATE-only, per statement, disabled, the wrong rule), the revoked grants, the
+map rows, every condition of G8, and MUT-C08 with a sibling. The edge mutants cover each helper condition, each of the
+15 call-site checks, and the basiq checks. All are killed but one: E06, which drops the non-empty test of the tenant id
+in `filesPathInTenant`. It is equivalent, because `objectPathSegments` refuses empty segments, so no segment can equal
+`''`. The first run also left D61 (the G8 control with another trigger function had no arguments, so the argument
+test hid the function test), E08 (no test path had the envelope id third under another category) and E19 (the test's
+tenant id had no hex letters to upper-case) alive. Their pins were strengthened and all three are killed. The
+verifier's round-3 probe script (`vp_r3.sql`) now refuses row 408. Row 409 updates the envelope 408 creates, so there
+it no longer runs; U1 pins it against an existing envelope.
+
+**Re-apply:** a second apply, and an in-order re-apply of all four #12 migrations, leave the catalog fingerprint
+unchanged.
+
+**Production preflight (READ-ONLY):** `scratchpad/t12/fix4-db/preflight_storage_paths.sql` counts, per column, the
+existing rows whose path is outside its row's namespace under these rules (counts only). The migration changes no
+row, but the edge functions will refuse to open such a path.
+
+### Left open
+
+- **The definer-RPC sweep (task #18)** should still give `set_qualification_document_url` and
+  `create_pm_invoice_intake` their own path checks, as `attach_pm_intake_file` has. The trigger refuses their bad paths
+  today.
+- **The compliance logo folder** is derived from the email by replacing every character outside `[a-z0-9._-]` with
+  `_`, so two addresses can share a folder (`a+b@x` and `a_b@x`). The path scheme predates this task and is unchanged.
+- **The self-serve subcontractor agreement** (by code reading; no functions runtime here): `usign-public/session`
+  accepts only `{tenant}/usign/{envelope}/` sources, so it refuses `start-agreement-esign`'s
+  `agreements/{entity}-{ts}.pdf` (`bad_document_path`). This is a functional bug from before this task, left unchanged. `usign/seal` accepts that agreement shape for the envelope's own entity, so sealing works
+  once session does.

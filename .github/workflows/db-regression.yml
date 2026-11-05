@@ -175,6 +175,7 @@ jobs:
             cross_tenant_write_ties_regression.sql \
             storage_audit_ties_regression.sql \
             external_ids_audit_ties_regression.sql \
+            storage_path_ties_regression.sql \
             production_only_schema_backport_regression.sql \
             help_guide_misses_regression.sql \
             help_conversations_regression.sql \

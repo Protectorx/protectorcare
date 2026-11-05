@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -13,14 +13,21 @@ import { Plus, CheckCircle2, RotateCcw, AlertTriangle } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
 import { formatDateTime, humanise } from "@/lib/display-format";
 import { enqueueWrite, retryFailedItem } from "@/lib/offline/sync-queue";
-import { offlineDb } from "@/lib/offline/db";
+import { ownQueuedWrites, readOwnCache } from "@/lib/offline/own-data";
 import { processSyncQueue } from "@/lib/offline/sync-engine";
 import { SyncStatusBadge } from "@/components/OfflineIndicator";
 import { ConflictResolver } from "@/components/ConflictResolver";
 import type { SyncQueueItem } from "@/lib/offline/db";
+import type { Tables } from "@/integrations/supabase/types";
+
+type ClientOption = { id: string; name: string };
+type NoteRow = Tables<"client_notes">;
+/** A note as the list shows it: a server row, or one of this user's queued (not yet sent) notes. */
+type ListedNote = Partial<NoteRow> & { _queued?: boolean; _queueItem?: SyncQueueItem };
 
 export default function NotesTab() {
   const { tenantId, user } = useAuth();
+  const uid = user?.id ?? null;
   const qc = useQueryClient();
   const [clientId, setClientId] = useState("");
   const [content, setContent] = useState("");
@@ -31,15 +38,17 @@ export default function NotesTab() {
 
   // Load queued note items. Exposed as a callback so a just-written note can be shown immediately
   // instead of waiting for the 5s poll (QA 2026-09-24: the list didn't move after "Add").
+  // Only this user's own (task #12 H2): on a shared device the queue also holds other logins' unsent notes,
+  // which are never shown here. Reloaded when the user changes; a load that finishes after a switch is dropped.
+  const uidRef = useRef(uid);
+  uidRef.current = uid;
   const loadQueue = useCallback(async () => {
-    const items = await offlineDb.syncQueue
-      .where("table").equals("client_notes")
-      .and(item => item.status !== "synced")
-      .toArray();
-    setQueuedItems(items);
-  }, []);
+    const items = await ownQueuedWrites(uid, "client_notes");
+    if (uidRef.current === uid) setQueuedItems(items);
+  }, [uid]);
 
   useEffect(() => {
+    setQueuedItems([]);
     loadQueue();
     const interval = setInterval(loadQueue, 5000);
     return () => clearInterval(interval);
@@ -50,9 +59,9 @@ export default function NotesTab() {
   };
 
   const { data: clients = [] } = useQuery({
-    queryKey: ["clients", tenantId],
-    queryFn: async () => {
-      if (!navigator.onLine) return offlineDb.clients.toArray();
+    queryKey: ["clients", tenantId, uid],
+    queryFn: async (): Promise<ClientOption[]> => {
+      if (!navigator.onLine) return readOwnCache("clients", uid);
       const { data, error } = await supabase.from("clients").select("id, name").order("name");
       if (error) throw error;
       return data;
@@ -73,19 +82,19 @@ export default function NotesTab() {
   });
 
   // Merge queued notes (not yet synced) with server notes
-  const queuedNotes = queuedItems
+  const queuedNotes: ListedNote[] = queuedItems
     .filter(q => q.action === "insert" && q.payload?.client_id === clientId)
     .map(q => ({
-      ...q.payload,
+      ...(q.payload as Partial<NoteRow>),
       _queued: true,
       _queueItem: q,
       created_at: q.created_at,
     }));
 
-  const allNotes = [
-    ...queuedNotes.filter((qn: any) => !notes.some((n: any) => n.id === qn.id)),
+  const allNotes: ListedNote[] = [
+    ...queuedNotes.filter((qn) => !notes.some((n) => n.id === qn.id)),
     ...notes,
-  ].sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
   const create = useMutation({
     mutationFn: async () => {
@@ -132,9 +141,9 @@ export default function NotesTab() {
     processSyncQueue();
   };
 
-  const clientName = (id: string) => clients.find((c: any) => c.id === id)?.name || "Unknown";
+  const clientName = (id: string) => clients.find((c) => c.id === id)?.name || "Unknown";
 
-  const getNoteStatusColor = (n: any) => {
+  const getNoteStatusColor = (n: ListedNote) => {
     if (n._queued) {
       const status = n._queueItem?.status;
       if (status === "conflict") return "border-destructive/40";
@@ -152,7 +161,7 @@ export default function NotesTab() {
           <Select value={clientId} onValueChange={setClientId}>
             <SelectTrigger><SelectValue placeholder="Select client" /></SelectTrigger>
             <SelectContent>
-              {clients.map((c: any) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+              {clients.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
             </SelectContent>
           </Select>
           <Select value={noteType} onValueChange={setNoteType}>
@@ -179,7 +188,7 @@ export default function NotesTab() {
       <div className="space-y-2">
         {allNotes.length === 0 ? (
           <p className="text-center py-8 text-muted-foreground">No notes yet</p>
-        ) : allNotes.map((n: any) => {
+        ) : allNotes.map((n) => {
           const qItem = n._queueItem || getQueueStatus(n.id);
           return (
             <Card key={n.id} className={getNoteStatusColor(n)}>

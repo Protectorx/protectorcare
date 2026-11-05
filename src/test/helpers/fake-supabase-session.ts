@@ -9,6 +9,9 @@
  *
  * audit_logs inserts are checked the way the database checks a client audit row after task #12 G4
  * (user_id = auth.uid()): a row naming anyone else is refused with 42501, so a test can see a writer comply.
+ *
+ * Reads (task #12 H2): `serveRows(table, as => rows)` sets what a select on that table returns to each identity
+ * (as RLS would), after its eq / in filters; every select is logged too (kind "select").
  */
 
 type Row = Record<string, unknown>;
@@ -17,7 +20,7 @@ type Then = (ok: (v: unknown) => unknown, bad?: (e: unknown) => unknown) => Prom
 
 export interface SentRequest {
   as: string | null;
-  kind: "insert" | "update" | "upload";
+  kind: "insert" | "update" | "upload" | "select";
   table: string;
   rows: Row[];
   match?: Row;
@@ -38,6 +41,8 @@ const state = {
   seq: 0,
   /** Per user, the generation of their current access token (an older one has expired). */
   tokenGen: new Map<string, number>(),
+  served: new Map<string, (as: string | null) => Row[]>(),
+  signOutError: null as { message: string } | null,
 };
 
 const tokenOf = (uid: string) => `token-${uid}#${state.tokenGen.get(uid) ?? 1}`;
@@ -122,6 +127,43 @@ function updateBuilder(table: string, values: Row) {
   return builder;
 }
 
+function selectBuilder(table: string) {
+  let auth: string | undefined;
+  const filters: Array<(r: Row) => boolean> = [];
+  let max = Infinity;
+  const run = () => {
+    const as = identity(auth);
+    const error = expired(auth);
+    const rows = (state.served.get(table)?.(as) ?? []).filter((r) => filters.every((f) => f(r))).slice(0, max).map((r) => ({ ...r }));
+    record({ as, kind: "select", table, rows, pinned: auth !== undefined });
+    return error ? { data: null, error } : { data: rows, error: null };
+  };
+  const then: Then = (ok, bad) => Promise.resolve(run()).then(ok, bad);
+  const builder = {
+    setHeader: (name: string, value: string) => {
+      if (name.toLowerCase() === "authorization") auth = value;
+      return builder;
+    },
+    select: () => builder,
+    eq: (col: string, val: unknown) => { filters.push((r) => r[col] === val); return builder; },
+    in: (col: string, vals: unknown[]) => { filters.push((r) => vals.includes(r[col])); return builder; },
+    gte: () => builder,
+    lte: () => builder,
+    order: () => builder,
+    limit: (n: number) => { max = Math.min(max, n); return builder; },
+    single: () => {
+      const res = run();
+      return Promise.resolve(res.error ? res : { data: res.data![0] ?? null, error: res.data![0] ? null : { code: "PGRST116", message: "no rows" } });
+    },
+    maybeSingle: () => {
+      const res = run();
+      return Promise.resolve(res.error ? res : { data: res.data![0] ?? null, error: null });
+    },
+    then,
+  };
+  return builder;
+}
+
 export const fakeSupabase = {
   auth: {
     getSession: async () => {
@@ -130,6 +172,14 @@ export const fakeSupabase = {
       return result;
     },
     refreshSession: async () => ({ data: { session: session() }, error: state.uid ? null : { message: "no session" } }),
+    /** As auth-js: drops the stored session, then tells listeners (awaiting them), unless `signOutFails`. */
+    signOut: async () => {
+      if (state.signOutError) return { error: state.signOutError };
+      state.uid = null;
+      await Promise.all(state.listeners.map(async (l) => l("SIGNED_OUT", null)));
+      return { error: null };
+    },
+    mfa: { getAuthenticatorAssuranceLevel: async () => ({ data: { currentLevel: "aal1", nextLevel: "aal1" }, error: null }) },
     onAuthStateChange: (cb: AuthCallback) => {
       state.listeners.push(cb);
       return { data: { subscription: { unsubscribe: () => { state.listeners = state.listeners.filter((l) => l !== cb); } } } };
@@ -138,7 +188,9 @@ export const fakeSupabase = {
   from: (table: string) => ({
     insert: (rows: Row | Row[]) => insertBuilder(table, rows),
     update: (values: Row) => updateBuilder(table, values),
+    select: () => selectBuilder(table),
   }),
+  rpc: async () => ({ data: null, error: null }),
   storage: {
     from: (bucket: string) => ({
       upload: async (path: string, _blob: unknown, opts?: { headers?: Record<string, string> }) => {
@@ -156,6 +208,24 @@ export function signInAs(uid: string | null) {
   state.uid = uid;
   const s = session();
   for (const l of state.listeners) l(uid ? "SIGNED_IN" : "SIGNED_OUT", s);
+}
+
+/** Emit any auth event (e.g. INITIAL_SESSION with no session) after setting the stored session to `uid`. */
+export function emitAuthEvent(event: string, uid: string | null) {
+  state.uid = uid;
+  const s = session();
+  for (const l of state.listeners) l(event, s);
+}
+
+/** What a select on `table` returns to each identity (null: no session). */
+export function serveRows(table: string, rowsFor: ((as: string | null) => Row[]) | null) {
+  if (rowsFor) state.served.set(table, rowsFor);
+  else state.served.delete(table);
+}
+
+/** Make supabase.auth.signOut() fail as auth-js does offline (the session stays, no event), or succeed again. */
+export function signOutFails(error: { message: string } | null) {
+  state.signOutError = error;
 }
 
 /** Change the stored session without emitting an event (another tab switched users mid-sync). */
@@ -199,4 +269,6 @@ export function resetFakeSupabase() {
   state.getSessionCalls = 0;
   state.seq = 0;
   state.tokenGen.clear();
+  state.served.clear();
+  state.signOutError = null;
 }

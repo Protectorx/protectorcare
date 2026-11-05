@@ -8,6 +8,7 @@
 // URL for a report the caller uploaded).
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { participantReportPathOk } from "../_shared/storage-path.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -68,6 +69,8 @@ Deno.serve(async (req) => {
       const { data: doc } = await admin.from("client_documents")
         .select("file_path, uploaded_by, client_id").eq("id", docId).maybeSingle();
       if (!doc || doc.client_id !== participantId || doc.uploaded_by !== uploadedBy) return json(403, { error: "Not found" });
+      // only where the upload action below stores a report (task #12 round 4: the path comes from the row)
+      if (!participantReportPathOk(doc.file_path, participant.tenant_id, participantId)) return json(403, { error: "Not found" });
       const { data: signed, error: signErr } = await admin.storage.from(BUCKET).createSignedUrl(doc.file_path as string, 300);
       if (signErr || !signed) return json(500, { error: "Could not open the report" });
       return json(200, { url: signed.signedUrl });

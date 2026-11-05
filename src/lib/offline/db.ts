@@ -172,6 +172,25 @@ export interface DeviceUser {
   last_seen_at: string;
 }
 
+/*
+ * Whose rows the read caches hold (task #12 H2). The read caches (READ_CACHE_TABLES: the offline copies of
+ * shifts, clients, checklists, employees and attendance, and the refresh stamps in cacheMeta) hold one login's
+ * rows at a time: the user named by the one cacheOwner row. Reads return nothing unless that is the signed-in
+ * user, a write by anyone else empties them first (own-data.ts), and they are emptied at sign-out and when a
+ * different user signs in (owner.ts). The queues (syncQueue, auditLog, files) are not read caches: each of
+ * their rows has its own owner_user_id and they survive sign-out, so queued work waits for its owner.
+ */
+export interface CacheOwner {
+  id: typeof CACHE_OWNER_ID;
+  user_id: string;
+  since: string;
+}
+
+export const CACHE_OWNER_ID = "current";
+
+export const READ_CACHE_TABLES = ["shifts", "clients", "checklists", "checklistItems", "employees", "attendance", "cacheMeta"] as const;
+export type ReadCacheTable = (typeof READ_CACHE_TABLES)[number];
+
 const isUserId = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
 
 /**
@@ -242,6 +261,15 @@ export async function attributeLegacyItems(tx: Pick<Transaction, "table">): Prom
   }
 }
 
+/**
+ * v4 upgrade (task #12 H2): empty the read caches. Before v4 they were filled device-wide by whoever was
+ * signed in, merged across logins (bulkPut, never cleared), and recorded no owner, so nothing on the device
+ * says whose rows they hold. They are copies of server rows: the next refresh while signed in refills them.
+ */
+export async function discardUnownedReadCaches(tx: Pick<Transaction, "table">): Promise<void> {
+  for (const name of READ_CACHE_TABLES) await tx.table(name).clear();
+}
+
 class OfflineDatabase extends Dexie {
   shifts!: Table<CachedShift, string>;
   clients!: Table<CachedClient, string>;
@@ -255,6 +283,7 @@ class OfflineDatabase extends Dexie {
   sessions!: Table<CachedSession, string>;
   cacheMeta!: Table<CacheMeta, string>;
   deviceUsers!: Table<DeviceUser, string>;
+  cacheOwner!: Table<CacheOwner, string>;
 
   constructor() {
     super("ndis-compliance-offline");
@@ -301,7 +330,49 @@ class OfflineDatabase extends Dexie {
       cacheMeta: "table_name",
       deviceUsers: "user_id",
     }).upgrade(attributeLegacyItems);
+    // v4 (task #12 H2): the read caches record whose rows they hold (cacheOwner); the unowned ones from
+    // before v4 are emptied.
+    this.version(4).stores({
+      shifts: "id, tenant_id, employee_id, client_id, status, shift_date",
+      clients: "id, tenant_id, name",
+      checklists: "id, tenant_id, is_default",
+      checklistItems: "id, checklist_id, tenant_id, sort_order",
+      employees: "id, user_id, tenant_id",
+      attendance: "id, tenant_id, client_id, employee_id",
+      syncQueue: "++id, temp_id, table, status, depends_on, created_at, owner_user_id, [owner_user_id+status]",
+      auditLog: "++id, tenant_id, user_id, synced, timestamp, owner_user_id, queued_for",
+      files: "++id, temp_id, uploaded, owner_user_id, queued_for",
+      sessions: "id",
+      cacheMeta: "table_name",
+      deviceUsers: "user_id",
+      cacheOwner: "id",
+    }).upgrade(discardUnownedReadCaches);
   }
 }
 
 export const offlineDb = new OfflineDatabase();
+
+/** The read-cache tables plus the cacheOwner row, the set every read-cache transaction locks. */
+export const readCacheScope = () => [offlineDb.cacheOwner, ...READ_CACHE_TABLES.map((name) => offlineDb.table(name))];
+
+/**
+ * Empty the read caches and forget their owner, in one transaction (sign-out). With `session`, also drop the
+ * cached auth session (the signed-out user's access token). The queues are not touched.
+ */
+export async function clearReadCaches(opts: { session?: boolean } = {}): Promise<void> {
+  const tables = [...readCacheScope(), ...(opts.session ? [offlineDb.sessions] : [])];
+  await offlineDb.transaction("rw", tables, async () => {
+    for (const t of tables) await t.clear();
+  });
+}
+
+/** Empty the read caches if they hold another user's rows (a different user signed in on this device). */
+export async function clearReadCachesUnlessOwnedBy(userId: string): Promise<void> {
+  const tables = readCacheScope();
+  await offlineDb.transaction("rw", tables, async () => {
+    const owner = await offlineDb.cacheOwner.get(CACHE_OWNER_ID);
+    if (owner && owner.user_id !== userId) {
+      for (const t of tables) await t.clear();
+    }
+  });
+}

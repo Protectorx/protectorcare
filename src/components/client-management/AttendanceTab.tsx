@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { dbUntyped } from "@/integrations/supabase/db";
@@ -12,40 +12,47 @@ import { toast } from "sonner";
 import { MapPin, LogIn, LogOut, WifiOff, RotateCcw } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
 import { enqueueWrite, retryFailedItem } from "@/lib/offline/sync-queue";
-import { offlineDb } from "@/lib/offline/db";
+import { ownQueuedWrites, readOwnCache, writeOwnCache } from "@/lib/offline/own-data";
 import { processSyncQueue } from "@/lib/offline/sync-engine";
 import { SyncStatusBadge } from "@/components/OfflineIndicator";
-import type { SyncQueueItem } from "@/lib/offline/db";
+import type { CachedAttendance, SyncQueueItem } from "@/lib/offline/db";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+
+type ClientOption = { id: string; name: string };
+type EmployeeOption = { id: string; full_name: string; user_id?: string | null };
+/** An attendance row as the table shows it: from the server, the offline cache, or this user's queue. */
+type AttendanceView = CachedAttendance & { employees?: { full_name?: string | null } | null };
 
 export default function AttendanceTab() {
   const { tenantId, user } = useAuth();
+  const uid = user?.id ?? null;
   const qc = useQueryClient();
   const [clientId, setClientId] = useState("");
   const [queuedItems, setQueuedItems] = useState<SyncQueueItem[]>([]);
 
-  // Load queued attendance items
+  // Load queued attendance items: this user's own only (task #12 H2; on a shared device the queue also holds
+  // other logins' unsent check-ins). Reloaded when the user changes; a load finishing after a switch is dropped.
+  const uidRef = useRef(uid);
+  uidRef.current = uid;
   useEffect(() => {
+    setQueuedItems([]);
     const load = async () => {
-      const items = await offlineDb.syncQueue
-        .where("table").equals("client_attendance")
-        .and(item => item.status !== "synced")
-        .toArray();
-      setQueuedItems(items);
+      const items = await ownQueuedWrites(uid, "client_attendance");
+      if (uidRef.current === uid) setQueuedItems(items);
     };
     load();
     const interval = setInterval(load, 5000);
     return () => clearInterval(interval);
-  }, []);
+  }, [uid]);
 
   const getQueueStatus = (recordId: string): SyncQueueItem | undefined => {
     return queuedItems.find(q => q.payload?.id === recordId);
   };
 
   const { data: clients = [] } = useQuery({
-    queryKey: ["clients", tenantId],
-    queryFn: async () => {
-      if (!navigator.onLine) return offlineDb.clients.toArray();
+    queryKey: ["clients", tenantId, uid],
+    queryFn: async (): Promise<ClientOption[]> => {
+      if (!navigator.onLine) return readOwnCache("clients", uid);
       const { data, error } = await supabase.from("clients").select("id, name").order("name");
       if (error) throw error;
       return data;
@@ -54,9 +61,10 @@ export default function AttendanceTab() {
   });
 
   const { data: employees = [] } = useQuery({
-    queryKey: ["employees_active", tenantId],
-    queryFn: async () => {
-      if (!navigator.onLine) return offlineDb.employees.where("is_active").equals(1).toArray();
+    queryKey: ["employees_active", tenantId, uid],
+    queryFn: async (): Promise<EmployeeOption[]> => {
+      // is_active is a boolean, which IndexedDB does not index: filter in memory.
+      if (!navigator.onLine) return (await readOwnCache("employees", uid)).filter((e) => e.is_active);
       const { data, error } = await supabase.from("employees").select("id, full_name, user_id").eq("is_active", true);
       if (error) throw error;
       return data;
@@ -65,10 +73,10 @@ export default function AttendanceTab() {
   });
 
   const { data: records = [] } = useQuery({
-    queryKey: ["client_attendance", tenantId, clientId],
-    queryFn: async () => {
+    queryKey: ["client_attendance", tenantId, clientId, uid],
+    queryFn: async (): Promise<AttendanceView[]> => {
       if (!navigator.onLine) {
-        let cached = await offlineDb.attendance.toArray();
+        let cached: AttendanceView[] = await readOwnCache("attendance", uid);
         if (clientId && clientId !== "all") cached = cached.filter(r => r.client_id === clientId);
         return cached.sort((a, b) => new Date(b.check_in).getTime() - new Date(a.check_in).getTime()).slice(0, 50);
       }
@@ -78,12 +86,25 @@ export default function AttendanceTab() {
       if (clientId && clientId !== "all") q = q.eq("client_id", clientId);
       const { data, error } = await q;
       if (error) throw error;
-      return data;
+      return data as AttendanceView[];
     },
     enabled: !!tenantId,
   });
 
-  const currentEmployee = employees.find((e: any) => e.user_id === user?.id);
+  // This user's own queued check-ins the list does not have yet (e.g. signed in again after the read caches
+  // were emptied at sign-out; the queue kept them). Other logins' queued check-ins are never listed.
+  const queuedCheckIns: AttendanceView[] = queuedItems
+    .filter(q => q.action === "insert" && (!clientId || clientId === "all" || q.payload?.client_id === clientId))
+    .map(q => {
+      const p = q.payload as Partial<CachedAttendance>;
+      return { ...p, id: p.id ?? q.temp_id, employee_name: employees.find((e) => e.id === p.employee_id)?.full_name } as AttendanceView;
+    });
+  const listed: AttendanceView[] = [
+    ...queuedCheckIns.filter((qr) => !records.some((r) => r.id === qr.id)),
+    ...records,
+  ].sort((a, b) => new Date(b.check_in).getTime() - new Date(a.check_in).getTime());
+
+  const currentEmployee = employees.find((e) => e.user_id === user?.id);
 
   const getLocation = (): Promise<{ lat: number; lng: number } | null> =>
     new Promise((resolve) => {
@@ -123,7 +144,7 @@ export default function AttendanceTab() {
       };
 
       await enqueueWrite({ table: "client_attendance", action: "insert", payload, tempId, userId: user?.id, tenantId: tenantId! });
-      await offlineDb.attendance.put({ ...payload, employee_name: currentEmployee.full_name } as any);
+      await writeOwnCache(uid, (c) => c.attendance.put({ ...payload, employee_name: currentEmployee.full_name }));
       if (navigator.onLine) setTimeout(() => processSyncQueue(), 300);
     },
     onSuccess: () => {
@@ -137,19 +158,19 @@ export default function AttendanceTab() {
   const checkOut = useMutation({
     mutationFn: async (recordId: string) => {
       const loc = await getLocation();
-      const record = records.find((r: any) => r.id === recordId);
+      const record = listed.find((r) => r.id === recordId);
       const workedHours = record
         ? Math.round((Date.now() - new Date(record.check_in).getTime()) / 3600000 * 100) / 100
         : null;
 
       const payload = { id: recordId, check_out: new Date().toISOString(), check_out_lat: loc?.lat || null, check_out_lng: loc?.lng || null, worked_hours: workedHours };
       await enqueueWrite({ table: "client_attendance", action: "update", payload, tempId: crypto.randomUUID(), userId: user?.id, tenantId: tenantId! });
-      await offlineDb.attendance.update(recordId, payload);
+      await writeOwnCache(uid, (c) => c.attendance.update(recordId, payload));
       if (navigator.onLine) setTimeout(() => processSyncQueue(), 300);
 
       // Also create/update employee attendance record so hours feed into payroll
       if (navigator.onLine && workedHours && workedHours > 0 && tenantId) {
-        const employee = employees.find((e: any) => e.id === record?.employee_id);
+        const employee = employees.find((e) => e.id === record?.employee_id);
         if (employee) {
           try {
             await insertMutation("attendances", {
@@ -171,7 +192,7 @@ export default function AttendanceTab() {
       qc.invalidateQueries({ queryKey: ["attendances"] });
       toast.success(navigator.onLine ? "Checked out" : "Check-out queued — will sync when connected");
     },
-    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
+    onError: (e: Error) => toast.error(e?.message ?? "Something went wrong"),
   });
 
   const handleRetry = async (tempId: string) => {
@@ -179,9 +200,9 @@ export default function AttendanceTab() {
     processSyncQueue();
   };
 
-  const clientName = (id: string) => clients.find((c: any) => c.id === id)?.name || "Unknown";
+  const clientName = (id: string) => clients.find((c) => c.id === id)?.name || "Unknown";
 
-  const openRecord = records.find((r: any) => r.employee_id === currentEmployee?.id && !r.check_out);
+  const openRecord = listed.find((r) => r.employee_id === currentEmployee?.id && !r.check_out);
 
   return (
     <div className="space-y-4">
@@ -190,7 +211,7 @@ export default function AttendanceTab() {
           <SelectTrigger className="w-[200px]"><SelectValue placeholder="Select client" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Clients</SelectItem>
-            {clients.map((c: any) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+            {clients.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
           </SelectContent>
         </Select>
 
@@ -236,9 +257,9 @@ export default function AttendanceTab() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {records.length === 0 ? (
+            {listed.length === 0 ? (
               <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">No attendance records</TableCell></TableRow>
-            ) : records.map((r: any) => {
+            ) : listed.map((r) => {
               const qItem = getQueueStatus(r.id);
               return (
                 <TableRow key={r.id}>

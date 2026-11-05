@@ -15,6 +15,16 @@
 type Row = Record<string, unknown>;
 type Key = string | number | Date | Key[];
 
+/**
+ * Interleaving hooks for race tests (task #12 H2): `onRead(table)` runs as a read of `table` starts (get, toArray,
+ * count, first, sortBy), `onTransaction(mode)` as a transaction's body is about to run. A test switches the
+ * signed-in user there to land between a caller's check and the read or write it guards. Reset them to null.
+ */
+export const fakeHooks = {
+  onRead: null as ((table: string) => void) | null,
+  onTransaction: null as ((mode: string) => void) | null,
+};
+
 function isValidKey(v: unknown): v is Key {
   if (typeof v === "number") return !Number.isNaN(v);
   if (typeof v === "string") return true;
@@ -78,9 +88,9 @@ class FakeCollection<T> {
   and(fn: (r: T) => boolean) { return new FakeCollection(this.table, this.source, [...this.filters, fn], this.max); }
   filter(fn: (r: T) => boolean) { return this.and(fn); }
   limit(n: number) { return new FakeCollection(this.table, this.source, this.filters, Math.min(this.max, n)); }
-  async toArray(): Promise<T[]> { return this.entries().map(({ row }) => clone(row) as T); }
-  async count(): Promise<number> { return this.entries().length; }
-  async first(): Promise<T | undefined> { const e = this.entries()[0]; return e ? (clone(e.row) as T) : undefined; }
+  async toArray(): Promise<T[]> { fakeHooks.onRead?.(this.table.name); return this.entries().map(({ row }) => clone(row) as T); }
+  async count(): Promise<number> { fakeHooks.onRead?.(this.table.name); return this.entries().length; }
+  async first(): Promise<T | undefined> { fakeHooks.onRead?.(this.table.name); const e = this.entries()[0]; return e ? (clone(e.row) as T) : undefined; }
   async sortBy(field: string): Promise<T[]> {
     const rows = await this.toArray();
     return rows.sort((a, b) => {
@@ -196,6 +206,7 @@ export class FakeTable<T = Row, TKey = Key> {
   async bulkPut(objs: T[]) { for (const o of objs) await this.put(o); }
   async bulkAdd(objs: T[]) { for (const o of objs) await this.add(o); }
   async get(key: TKey): Promise<T | undefined> {
+    fakeHooks.onRead?.(this.name);
     const row = this.raw(key as unknown as Key);
     return row ? (clone(row) as T) : undefined;
   }
@@ -207,8 +218,8 @@ export class FakeTable<T = Row, TKey = Key> {
   }
   async delete(key: TKey) { this.remove(key as unknown as Key); }
   async clear() { this.rows.clear(); }
-  async toArray(): Promise<T[]> { return this.byPrimaryKey().map(({ row }) => clone(row) as T); }
-  async count(): Promise<number> { return this.rows.size; }
+  async toArray(): Promise<T[]> { fakeHooks.onRead?.(this.name); return this.byPrimaryKey().map(({ row }) => clone(row) as T); }
+  async count(): Promise<number> { fakeHooks.onRead?.(this.name); return this.rows.size; }
   where(field: string) { this.indexEntries(field); return new FakeWhere<T>(this, field); }
   toCollection() { return new FakeCollection<T>(this, () => this.byPrimaryKey()); }
   filter(fn: (r: T) => boolean) { return this.toCollection().filter(fn); }
@@ -254,8 +265,9 @@ export default class FakeDexie {
     await fn({ table: (name: string) => this.table(name) });
   }
 
-  async transaction(_mode: string, ...args: unknown[]) {
+  async transaction(mode: string, ...args: unknown[]) {
     const fn = args[args.length - 1] as () => unknown;
+    fakeHooks.onTransaction?.(mode);
     return fn();
   }
 

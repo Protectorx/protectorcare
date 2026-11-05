@@ -28,7 +28,8 @@
 --   A   audit_logs: no persona inserts a row as another login or as nobody, or with any server-only action name
 --       (each of them, as manager A); every persona with a tenant still logs its own row as logAudit /
 --       logAuditAction do, RosteringTab's override row, the shared names and the offline replay of its own queued
---       rows still insert; a replay batch carrying another login's row is refused whole; the service role and
+--       rows (under the offline queue's real names) still insert; a replay batch carrying another login's row is
+--       refused whole; the constant holds no insert_ / update_<table> name (A11); the service role and
 --       SECURITY DEFINER code still write server-only actions; every literal action a definer function inserts is
 --       server-only or one of the shared names, and so are the names definer writers build with CASE or a prefix and
 --       the edge writers' names; no client-written name is server-only; the policy depends on auth.uid() and the
@@ -478,19 +479,20 @@ begin
     pg_temp.ex_try('authenticated', v_mgr, format(v_ins, pg_temp.ex_id('ta'), v_mgr, 'childcare_rostering_override', 'roster_template_shifts', null,
       '{"justification": "EX", "note": "Template shift override"}')), 'rows:1');
   -- the offline replay (src/lib/offline/sync-engine.ts syncAuditLogs): one multi-row insert of the signed-in user's
-  -- own queued rows, with their queued created_at
+  -- own queued rows, with their queued created_at and the names enqueueWrite gives them (`${action}_${table}`,
+  -- src/lib/offline/sync-queue.ts: NotesTab's insert_client_notes, ShiftCompletionWizard's update_client_shifts)
   perform pg_temp.ex_check('A6 offline replay of own rows as worker_a',
     pg_temp.ex_try('authenticated', v_wrk, format(
       'insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, created_at, new_data) values '
       || '(%1$L, %2$L, %3$L, %4$L, null, now() - interval ''2 hours'', %5$L), (%1$L, %2$L, %6$L, %7$L, null, now() - interval ''1 hour'', %5$L), '
       || '(%1$L, %2$L, %6$L, %7$L, %8$L, now(), %5$L)',
-      pg_temp.ex_id('ta'), v_wrk, 'insert_client_shift_notes', 'client_shift_notes', '{"offline": true, "device_info": "EX"}',
+      pg_temp.ex_id('ta'), v_wrk, 'insert_client_notes', 'client_notes', '{"offline": true, "device_info": "EX"}',
       'update_client_shifts', 'client_shifts', pg_temp.ex_id('shift_a'))), 'rows:3');
   perform pg_temp.ex_check('A6 offline replay batch carrying manager_a''s row as worker_a',
     pg_temp.ex_try('authenticated', v_wrk, format(
       'insert into public.audit_logs (tenant_id, user_id, action, entity_type, created_at, new_data) values '
       || '(%1$L, %2$L, %4$L, %5$L, now(), %6$L), (%1$L, %3$L, %4$L, %5$L, now(), %6$L)',
-      pg_temp.ex_id('ta'), v_wrk, v_mgr, 'insert_client_shift_notes', 'client_shift_notes', '{"offline": true}')), 'refused');
+      pg_temp.ex_id('ta'), v_wrk, v_mgr, 'insert_client_notes', 'client_notes', '{"offline": true}')), 'refused');
   -- the service role and SECURITY DEFINER code are not affected
   perform pg_temp.ex_check('A7 the service role logs a server-only action for another login',
     pg_temp.ex_try('service_role', null, format(v_ins, pg_temp.ex_id('ta'), v_mgr, 'payslip_generated', 'payslips', null, '{}')), 'rows:1');
@@ -568,10 +570,22 @@ begin
       'deleted', 'disable', 'eco_applied', 'enable', 'family_notified', 'funding_committed', 'funding_initialized', 'funding_spent',
       'geofence_violation', 'message_sent', 'pos_stock_deduction', 'processed', 'qualify_lead', 'reconciliation_matched',
       'registered', 'rental_dispatch', 'rental_return', 'retired', 'sent', 'shift_compliance_blocked', 'shift_funding_blocked',
-      'sms_reply', 'super_batch_submitted', 'thread_created', 'updated', 'updated_profile', 'uploaded', 'upserted']) x
+      'sms_reply', 'super_batch_submitted', 'thread_created', 'updated', 'updated_profile', 'uploaded', 'upserted',
+      -- the offline queue's names (enqueueWrite: NotesTab, AttendanceTab, WorkerPortal, ShiftCompletionWizard,
+      -- SleepoverActiveLog; use-offline-mutation builds the same shape for any table)
+      'insert_client_notes', 'update_client_notes', 'insert_client_attendance', 'update_client_attendance',
+      'insert_shift_compliance_records', 'insert_shift_compliance_responses', 'insert_shift_notes',
+      'insert_shift_service_entries', 'update_client_shifts', 'insert_sleepover_periods', 'update_sleepover_periods']) x
    where x = any (public.audit_server_only_actions());
   if v_txt is not null then
     insert into ex_fail values ('[A9 the constant holds names client writers write: ' || v_txt || ']');
+  end if;
+  -- A11 no name of the offline queue's shape (insert_<table> / update_<table>: use-offline-mutation queues any table)
+  -- is server-only, so a later migration that redefines the constant cannot block the offline replay (MUT-C08)
+  select string_agg(x, ', ' order by x) into v_txt
+    from unnest(public.audit_server_only_actions()) x where x ~ '^(insert|update)_';
+  if v_txt is not null then
+    insert into ex_fail values ('[A11 the constant holds offline action names (insert_ / update_<table>): ' || v_txt || ']');
   end if;
   -- A9 the policy: RESTRICTIVE insert for authenticated, depending on auth.uid(), audit_logs.user_id / action and the constant
   if not exists (select 1 from pg_policy p
@@ -741,10 +755,10 @@ declare
 begin
   select count(*) into v_n from ex_res;
   for r in select msg from ex_fail order by msg loop
-    fails := fails || coalesce(r.msg || ' ', '[external_ids_audit_ties_regression.sql:744 failure (message had a NULL part)]');
+    fails := fails || coalesce(r.msg || ' ', '[external_ids_audit_ties_regression.sql:758 failure (message had a NULL part)]');
   end loop;
   if v_n is null or v_n < 1143 then
-    fails := fails || coalesce(format('[only %s probes ran] ', v_n), '[external_ids_audit_ties_regression.sql:747 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[only %s probes ran] ', v_n), '[external_ids_audit_ties_regression.sql:761 failure (message had a NULL part)]');
   end if;
   if fails is distinct from '' then
     raise exception 'external ids audit ties regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');

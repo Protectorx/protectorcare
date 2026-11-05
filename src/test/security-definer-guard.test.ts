@@ -69,6 +69,18 @@ const ANON_ALLOWLIST = new Set<string>([
 // a relation outside the migration's reference map, so authenticated cannot use them on any other table).
 const NEVER_ANON = ["ref_in_tenant", "ref_in_tenant_of", "person_in_tenant_scope"];
 
+// The CI gate helpers are service-role RPCs that take no arguments and return rows. This suite builds its client without
+// the generated Database type (it runs against a separate CI project), so every call goes through this one typed
+// wrapper rather than a cast to any.
+type GateRow = Record<string, string>;
+async function gateRpc(
+  client: ReturnType<typeof createClient>,
+  fn: string,
+): Promise<{ data: GateRow[] | null; error: { message: string } | null }> {
+  const { data, error } = await client.rpc(fn);
+  return { data: (data ?? null) as GateRow[] | null, error };
+}
+
 describe("write-tie helpers (static)", () => {
   it("are not in ANON_ALLOWLIST", () => {
     expect(NEVER_ANON.filter((name) => ANON_ALLOWLIST.has(name))).toEqual([]);
@@ -85,7 +97,7 @@ d("SECURITY DEFINER anon-exposure gate", () => {
   it("no SECURITY DEFINER function is anon-executable outside the allowlist", async () => {
     // `_anon_definer_functions()` (migration 20260718170000, service-role only)
     // returns the non-trigger definer functions anon can currently execute.
-    const { data, error } = await (admin as any).rpc("_anon_definer_functions");
+    const { data, error } = await gateRpc(admin, "_anon_definer_functions");
 
     if (error) {
       // Fail loudly rather than pass silently if the helper isn't deployed.
@@ -109,14 +121,14 @@ d("SECURITY DEFINER anon-exposure gate", () => {
   });
 
   it("the write-tie helpers are not anon-executable", async () => {
-    const { data, error } = await (admin as any).rpc("_anon_definer_functions");
+    const { data, error } = await gateRpc(admin, "_anon_definer_functions");
     if (error) throw new Error("CI gate helper _anon_definer_functions() missing: " + error.message);
     const exposed = (data as { proname: string }[]).map((r) => r.proname).filter((name) => NEVER_ANON.includes(name));
     expect(exposed, "20261029150000 revokes these from anon and PUBLIC").toEqual([]);
   });
 
   it("every public base table has RLS enabled", async () => {
-    const { data, error } = await (admin as any).rpc("_rls_disabled_public_tables");
+    const { data, error } = await gateRpc(admin, "_rls_disabled_public_tables");
     if (error) {
       throw new Error(
         "CI gate helper _rls_disabled_public_tables() missing — apply migration " +
@@ -145,7 +157,7 @@ d("SECURITY DEFINER anon-exposure gate", () => {
       "auditor_assignments",
     ]);
 
-    const { data, error } = await (admin as any).rpc("_tables_missing_auditor_block");
+    const { data, error } = await gateRpc(admin, "_tables_missing_auditor_block");
     if (error) {
       throw new Error(
         "CI gate helper _tables_missing_auditor_block() missing — apply migration " +
@@ -188,7 +200,7 @@ d("SECURITY DEFINER anon-exposure gate", () => {
       // here for the same lagging-project reason. Its only writer is the service-role family-verify function.
       "family_verification_attempts:Public can insert verification attempts (rate-limited via trigg",
     ]);
-    const { data, error } = await (admin as any).rpc("_permissive_true_write_policies");
+    const { data, error } = await gateRpc(admin, "_permissive_true_write_policies");
     if (error) {
       throw new Error(
         "CI gate helper _permissive_true_write_policies() missing — apply migration " +

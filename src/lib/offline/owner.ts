@@ -1,5 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-import { offlineDb } from "./db";
+import { clearReadCaches, clearReadCachesUnlessOwnedBy, offlineDb } from "./db";
 
 /**
  * Who a queued offline change belongs to (task #12 G4).
@@ -31,18 +31,56 @@ let tracking = false;
 export function startOwnerTracking(): void {
   if (tracking) return;
   tracking = true;
-  supabase.auth.onAuthStateChange((_event, session) => setOfflineQueueUser(session?.user?.id ?? null));
+  supabase.auth.onAuthStateChange((event, session) => setOfflineQueueUser(session?.user?.id ?? null, event));
 }
 
-/** Record who is signed in now (null when signed out); called on every auth event. */
-export function setOfflineQueueUser(userId: string | null): void {
+/**
+ * Record who is signed in now (null when signed out); called on every auth event. The read caches follow
+ * (task #12 H2): a sign-out (SIGNED_OUT) empties them, and so does a sign-in by a user other than the one whose
+ * rows they hold. A session that is merely unreadable for now (INITIAL_SESSION without one, e.g. an access
+ * token that expired offline) keeps them: reads show nothing while nobody is signed in, and the same user
+ * gets them back. Best-effort and not awaited; reads are scoped to the owner either way (own-data.ts).
+ */
+export function setOfflineQueueUser(userId: string | null, event?: string): void {
+  const changed = reportedUserId !== userId;
   reportedUserId = userId;
-  if (!userId) return;
-  try {
-    recordDeviceUser(userId).catch((e) => console.warn("[offline] could not record the device user:", e));
-  } catch (e) {
-    console.warn("[offline] could not record the device user:", e);
+  if (changed) {
+    for (const listener of [...userChangeListeners]) {
+      try { listener(userId); } catch (e) { console.warn("[offline] a user-change listener failed:", e); }
+    }
   }
+  const release = userId ? () => clearReadCachesUnlessOwnedBy(userId) : event === "SIGNED_OUT" ? () => clearReadCaches({ session: true }) : null;
+  if (release) bestEffort("could not empty the read caches", release);
+  if (!userId) return;
+  bestEffort("could not record the device user", () => recordDeviceUser(userId));
+}
+
+const userChangeListeners = new Set<(userId: string | null) => void>();
+
+/**
+ * Call `listener` whenever the signed-in user changes (sign-in, sign-out, another user), right after the
+ * offline layer starts answering for the new user; returns the unsubscribe. Screens that hold queue counts or
+ * items in state use it to drop the previous user's at once (task #12 H2).
+ */
+export function onSignedInUserChange(listener: (userId: string | null) => void): () => void {
+  userChangeListeners.add(listener);
+  return () => { userChangeListeners.delete(listener); };
+}
+
+function bestEffort(what: string, run: () => Promise<unknown>): void {
+  try {
+    run().catch((e) => console.warn(`[offline] ${what}:`, e));
+  } catch (e) {
+    console.warn(`[offline] ${what}:`, e);
+  }
+}
+
+/**
+ * The user the last auth event named: undefined before the first event, null when it said nobody is signed
+ * in. Synchronous, so a check inside an IndexedDB transaction can use it (own-data.ts writeOwnCache).
+ */
+export function lastReportedUserId(): string | null | undefined {
+  return reportedUserId;
 }
 
 /** The stored session's user and access token, or null when there is none. */

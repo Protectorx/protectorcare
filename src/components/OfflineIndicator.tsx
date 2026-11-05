@@ -5,17 +5,22 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { processSyncQueue } from "@/lib/offline/sync-engine";
 import { refreshAllCaches } from "@/lib/offline/cache";
-import { getQueueItems, retryFailedItem } from "@/lib/offline/sync-queue";
-import { useState, useEffect } from "react";
+import { retryFailedItem } from "@/lib/offline/sync-queue";
+import { ownQueuedWrites } from "@/lib/offline/own-data";
+import { useState, useEffect, useCallback } from "react";
 import type { SyncQueueItem } from "@/lib/offline/db";
 import { useAuth } from "@/contexts/AuthContext";
 
 export function OfflineIndicator() {
   const { isOnline, isReconnecting, pendingCount, failedCount, conflictCount, manualCount, lastSyncAt, staleCacheWarning } = useNetworkStatus();
-  const { tenant } = useAuth();
+  const { tenant, user } = useAuth();
+  const uid = user?.id ?? null;
   const [syncing, setSyncing] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
-  const [queueItems, setQueueItems] = useState<SyncQueueItem[]>([]);
+  // The queue as loaded, and for whom: the signed-in user's own items only (task #12 H2), and never shown
+  // once another user is signed in.
+  const [loadedQueue, setLoadedQueue] = useState<{ uid: string | null; items: SyncQueueItem[] }>({ uid: null, items: [] });
+  const queueItems = loadedQueue.uid === uid ? loadedQueue.items : [];
 
   const handleManualSync = async () => {
     setSyncing(true);
@@ -29,14 +34,15 @@ export function OfflineIndicator() {
     }
   };
 
-  const loadQueueItems = async () => {
-    const items = await getQueueItems();
-    setQueueItems(items);
-  };
+  const loadQueueItems = useCallback(async () => {
+    const items = await ownQueuedWrites(uid);
+    setLoadedQueue({ uid, items });
+  }, [uid]);
 
+  // (Re)load while open, and again for the new user if the signed-in user changes meanwhile.
   useEffect(() => {
     if (showQueue) loadQueueItems();
-  }, [showQueue]);
+  }, [showQueue, loadQueueItems]);
 
   const handleRetry = async (tempId: string) => {
     await retryFailedItem(tempId);
