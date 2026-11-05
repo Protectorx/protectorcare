@@ -1007,8 +1007,9 @@ begin
         case when p.k = 'anon' then 'denied' when p.k = 'auditor' then 'err:42501:auditor' when p.k = 'platform_admin' then 'err:42501:path' else 'rows:0' end);
     end loop;
   end loop;
-  -- F8 a '?' / '#' that stays inside a file name, and DocumentsTab's sanitised names (round 6), still save
-  for v_sql in select unnest(array['1712-Invoice__12_.pdf', '1712-r_sum__.pdf', '1712-what_.pdf', '1712-Invoice #12.pdf', '1712-what?.pdf']) loop
+  -- F8 a '?' / '#' that stays inside a file name (rows written before round 6), and DocumentsTab's sanitised names (round 6:
+  -- 'Invoice #12.pdf', 'résumé – 日本.pdf', 'what?.pdf' and '..?.pdf' as the sanitiser stores them), still save
+  for v_sql in select unnest(array['1712-Invoice_12.pdf', '1712-r_sum_.pdf', '1712-what_.pdf', '1712-.._.pdf', '1712-Invoice #12.pdf', '1712-what?.pdf']) loop
     perform pg_temp.sp_check(format('F8 DocumentsTab records %s for A''s client as manager_a', v_sql),
       pg_temp.sp_try('authenticated', v_mgr, format('insert into public.client_documents (tenant_id, client_id, file_name, file_path, status, uploaded_by) values (%L, %L, %L, %L, %L, %L)',
         v_ta, v_ca, v_sql, 'client-docs/' || v_ta || '/' || v_ca || '/' || v_sql, 'uploaded', v_mgr)), 'rows:1');

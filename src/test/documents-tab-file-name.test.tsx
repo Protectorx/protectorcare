@@ -1,8 +1,9 @@
 // Task #12 round 6 (FIXES6 K1): DocumentsTab was the one client-docs writer that put the user's raw file name into the
 // storage key. storage-js puts the key into the request URL as it is, and the URL parser ends the path at a "#" or "?",
 // so "Invoice #12.pdf" was uploaded as ".../1712-Invoice " while the row recorded ".../1712-Invoice #12.pdf" (the
-// download then opened nothing, or another object), and a name like "..?.pdf" cut the key back to the client's parent
-// folder. The key now carries the name made safe, as ServiceAgreementsRegister and CoordCase make it; the row keeps the
+// download then opened nothing, or another object; the timestamp prefix kept the cut inside the client's folder, so it
+// never climbed out of it, unlike a path written straight into the row: see storage-path-encoding.test.ts). The key
+// now carries the name made safe, as ServiceAgreementsRegister and CoordCase make it; the row keeps the
 // name as chosen, for display. This renders the tab, uploads files with such names, and checks the key that is uploaded
 // and recorded: inside the client's folder, the storage judges accept it, and the URL opens exactly that key.
 import { describe, expect, it, vi, beforeEach } from "vitest";
@@ -116,6 +117,9 @@ describe("DocumentsTab stores a safe key for any file name (round 6, J1-CUT)", (
   it("the raw name would have opened another key (why it is sanitised)", () => {
     const raw = `client-docs/${TENANT}/${CLIENT}/1712-Invoice #12.pdf`;
     expect(opened(raw)).toBe(`client-docs/${TENANT}/${CLIENT}/1712-Invoice `);
+    // the timestamp prefix kept a raw "..?" inside the client's folder; the same cut written straight into a row
+    // climbs out of it, which the path judges refuse
+    expect(opened(`client-docs/${TENANT}/${CLIENT}/1712-..?.pdf`)).toBe(`client-docs/${TENANT}/${CLIENT}/1712-..`);
     expect(opened(`client-docs/${TENANT}/${CLIENT}/..?.pdf`)).toBe(`client-docs/${TENANT}/`);
     expect(filesPathInTenant(`client-docs/${TENANT}/${CLIENT}/..?.pdf`, TENANT)).toBe(false);
   });

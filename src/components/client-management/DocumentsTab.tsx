@@ -16,6 +16,10 @@ import { reportSaveError, reportSaveSuccess } from "@/lib/form-feedback";
 import { Upload, Download, FileText, Printer } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
 import { usePrintDocument } from "@/hooks/use-print-document";
+import type { Tables } from "@/integrations/supabase/types";
+
+// shared_with_client (set through staff_set_document_shared) is newer than the generated types
+type DocumentRow = Tables<"client_documents"> & { shared_with_client?: boolean | null };
 
 export default function DocumentsTab() {
   const { tenantId, user } = useAuth();
@@ -41,7 +45,7 @@ export default function DocumentsTab() {
       if (clientId) q = q.eq("client_id", clientId);
       const { data, error } = await q;
       if (error) throw error;
-      return data;
+      return data as DocumentRow[];
     },
     enabled: !!tenantId,
   });
@@ -51,8 +55,9 @@ export default function DocumentsTab() {
       if (!clientId) throw new Error("Select a client first");
       // The storage key carries the file name made safe, as the other client-docs writers make it
       // (ServiceAgreementsRegister, CoordCase): the raw name went into the request URL as it was, and a "#" or "?" in
-      // it ended the URL's path there, so the object landed under a shorter key than the row recorded ("..?" even cut
-      // it back to the client's parent folder). The row keeps the name as the user chose it, for display.
+      // it ended the URL's path there, so the object landed under a shorter key than the row recorded ("Invoice #12.pdf"
+      // was stored as ".../1712-Invoice "), and the storage API refused a "%" or a non-ASCII name outright. The row
+      // keeps the name as the user chose it, for display.
       const path = `client-docs/${tenantId}/${clientId}/${Date.now()}-${file.name.replace(/[^\w.-]+/g, "_")}`;
       const { error: uploadErr } = await supabase.storage.from("files").upload(path, file);
       // A failed upload used to fall through and record a document row that pointed at nothing.
@@ -122,7 +127,7 @@ export default function DocumentsTab() {
     e.target.value = "";
   };
 
-  const clientName = (id: string) => clients.find((c: any) => c.id === id)?.name || "Unknown";
+  const clientName = (id: string) => clients.find((c) => c.id === id)?.name || "Unknown";
 
   return (
     <div className="space-y-4">
@@ -131,7 +136,7 @@ export default function DocumentsTab() {
           <SelectTrigger className="w-[200px]"><SelectValue placeholder="Filter by client" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Clients</SelectItem>
-            {clients.map((c: any) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+            {clients.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
           </SelectContent>
         </Select>
         <Select value={docType} onValueChange={setDocType}>
@@ -176,7 +181,7 @@ export default function DocumentsTab() {
               <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">Loading…</TableCell></TableRow>
             ) : docs.length === 0 ? (
               <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">No documents yet</TableCell></TableRow>
-            ) : docs.map((d: any) => (
+            ) : docs.map((d) => (
               <TableRow key={d.id}>
                 <TableCell className="font-medium"><FileText className="h-4 w-4 inline mr-1" />{d.file_name}</TableCell>
                 <TableCell>{clientName(d.client_id)}</TableCell>

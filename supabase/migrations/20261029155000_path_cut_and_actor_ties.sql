@@ -1,5 +1,6 @@
 -- Task #12 round 6 (FIXES6 K1, K2 J2-TENANTLESS-K3): a stored storage path is judged as the key the storage service
--- actually opens, the URL parser's cut included; and the actor column of integration_status names the caller.
+-- actually opens, the URL parser's cut included; and the actor columns of the tables with no tenant name the caller
+-- (integration_status.updated_by, audit_section_reviews.created_by).
 -- Applies after 20261029150000, 20261029151000, 20261029152000, 20261029153000 and 20261029154000.
 --
 -- K1 (J1-CUT, found by round 5's verifier: scratchpad/t12/wf12e.json, result.verify): storage_path_ok judged the path
@@ -21,8 +22,9 @@
 --   - the path as written is judged as before (round 5), so both must hold.
 -- A '?' or '#' inside a segment that stays a file name ('client-docs/{A}/{C}/1712-Invoice #12.pdf' opens
 -- 'client-docs/{A}/{C}/1712-Invoice ', still the client's folder) keeps passing: legacy rows stay valid. DocumentsTab,
--- the one writer that stored the raw file name, now sanitises it like the others (round 6), so new names carry no
--- '?' or '#'.
+-- the one writer that stored the raw file name, prefixed it with '{timestamp}-', so a cut there never left an empty or
+-- dot segment (every row it wrote still passes); it now sanitises the name like the others (round 6), so new names
+-- carry no '?' or '#'. The climbs above need a path written straight into a row.
 --
 -- K2 (J2-TENANTLESS-K3): integration_status has no tenant; its only client write branch is the platform admin's
 -- (integration_status_admin_write), and the reference map declares updated_by an actor column (the login that wrote
@@ -35,6 +37,13 @@
 -- first argument; this table has none, so 'tenant_id' reads NULL, which an actor check never consults.
 -- prtcas_set_integration_status (SECURITY DEFINER, the app's writer: IntegrationStatus.tsx) runs as its owner, which
 -- RLS and the guard (a client role only) leave alone; it already sets updated_by to the caller.
+-- The same rule on the other table with no tenant whose map row declares an actor column: audit_section_reviews has no
+-- tenant_id, and its only client write branch (auditors_insert_section_reviews: the auditor of the audit result) let
+-- that auditor record a section review as any login (created_by; the round-6 matrix, probe K3 with the signup and the
+-- family login). Its one writer, AuditorShiftReview (AuditorPortal passes user.id), sets created_by to the signed-in
+-- auditor. INSERT gets the same RESTRICTIVE actor policy; there is no client UPDATE branch (no UPDATE policy), so no
+-- guard. The tables with no tenant whose login columns are person columns (notification_preferences.user_id: its
+-- policy already binds it to the caller; user_roles: task #5's) keep their own rules.
 --
 -- Re-applying this migration is a no-op (create or replace; drop ... if exists then create). Re-applying 20261029153000
 -- or 20261029154000 brings back an older storage_path_ok: re-apply the six #12 migrations in order.
@@ -152,10 +161,16 @@ drop trigger if exists trg_actor_guard on public.integration_status;
 create trigger trg_actor_guard before update of updated_by on public.integration_status
   for each row execute function public.tg_person_refs_guard('tenant_id', 'updated_by:actor');
 
+-- audit_section_reviews.created_by: the actor rule (K2 J2-TENANTLESS-K3, found by the round-6 matrix)
+drop policy if exists audit_section_reviews_actor_insert on public.audit_section_reviews;
+create policy audit_section_reviews_actor_insert on public.audit_section_reviews as restrictive for insert to authenticated
+  with check (created_by = auth.uid());
+
 -- ---- self-check -------------------------------------------------------------------------------------------------
 -- The verifier's cut variants are refused under every rule, the round-5 encoded ones still are, and the writers'
 -- shapes (a '?' / '#' that stays inside a file name, a cache-busting query) still pass; the shape and grants of
--- 20261029153000 hold; the integration_status actor tie is in place and the gate lists no gap.
+-- 20261029153000 hold; the actor ties of integration_status and audit_section_reviews are in place and the gate lists
+-- no gap.
 do $$
 declare
   A text := '11111111-1111-4111-8111-111111111111';
@@ -221,6 +236,15 @@ begin
                        and t.tgtype = 1 + 2 + 16
                        and encode(t.tgargs, 'escape') = 'tenant_id\000updated_by:actor\000') then
     raise exception '20261029155000 self-check: the integration_status actor tie is missing or has another shape';
+  end if;
+  if not exists (select 1 from pg_policy p
+                  where p.polrelid = 'public.audit_section_reviews'::regclass and p.polname = 'audit_section_reviews_actor_insert'
+                    and not p.polpermissive and p.polcmd = 'a'
+                    and p.polroles = array['authenticated'::regrole::oid]
+                    and pg_get_expr(p.polwithcheck, p.polrelid) = '(created_by = auth.uid())')
+     or exists (select 1 from pg_policy p
+                 where p.polrelid = 'public.audit_section_reviews'::regclass and p.polpermissive and p.polcmd in ('w', '*')) then
+    raise exception '20261029155000 self-check: the audit_section_reviews actor tie is missing, or a client UPDATE branch appeared';
   end if;
   if exists (select 1 from public.client_write_tie_gaps() g where g.allowed_reason is null) then
     raise exception '20261029155000 self-check: the write-tie gate lists a gap';
