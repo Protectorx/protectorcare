@@ -24,7 +24,7 @@ import { Link } from "react-router-dom";
 import { Tier2StepUp, useTier2Policy } from "@/components/admin/Tier2StepUp";
 import { rpcMessage } from "@/lib/admin-design";
 import {
-  amountChangeWarning, amountClearsOtherSignOff, aud as AUD, authorizeShiftArgs, authShiftAmount, claimAction, claimAmount,
+  amountChangeWarning, amountClearsOtherSignOff, aud as AUD, authorizeShiftArgs, authShiftAmount, authShiftItem, claimAction, claimAmount,
   claimItem, feePreview, initialGross, itemChanged, itemChangeNotice, LEG_NAME, legChips, MODEL_HINT, MODEL_LABEL, modelOf,
   parseGross, reviewArgs, reviewErrorText, reviewMode, reviewToast, rosterText, shiftAuthErrorToast, shiftAuthToast, SIGN_LABEL,
   signingLeg, visitDateText, type AuthShift, type ReviewClaim, type ReviewResult, type ShiftAuthResult,
@@ -142,7 +142,8 @@ export default function SubcontractorClaims() {
   // Shifts delivered by subcontractor WORKERS (employees.provider_id) blocked at the authorization gate.
   // A visit staged as a subcontractor claim is not listed here — it is signed from the claims list above —
   // and neither is a visit from a subcontractor's own workspace (billed only through its claim). Each row says what
-  // the shift bills now, and a sign-off or rejection sends that amount back (FIXES5 D12).
+  // the shift bills now — the support item and the amount — and a sign-off or rejection sends both back (FIXES5 D12,
+  // FIXES6 D17).
   const { data: authQueue = [], error: authError, refetch: refetchAuth, isFetching: authFetching } = useQuery({
     queryKey: ["shifts_awaiting_authorization", tenant?.id],
     meta: { errorInline: true },
@@ -152,7 +153,8 @@ export default function SubcontractorClaims() {
 
   const authorize = useMutation({
     mutationFn: async ({ shift, role, approve }: { shift: AuthShift; role: "coordinator" | "provider"; approve: boolean }) => {
-      // The amount the row displayed goes with the decision; the server refuses it if the shift now bills another.
+      // The amount and the support item the row displayed go with the decision; the server refuses it if the shift now
+      // bills another amount or on another item.
       const { data, error } = await dbRpc<ShiftAuthResult>("authorize_shift", authorizeShiftArgs(shift, role, approve));
       if (error) throw new ToastError(shiftAuthErrorToast(error));
       return data;
@@ -160,7 +162,8 @@ export default function SubcontractorClaims() {
     onSuccess: (res, v) => {
       qc.invalidateQueries({ queryKey: ["shifts_awaiting_authorization"] });
       qc.invalidateQueries({ queryKey: ["pending_remittances"] });
-      showToast(shiftAuthToast(res, v.role));
+      // The row as shown: a sign-off the row showed as given that the result no longer has was cleared (FIXES6 D18).
+      showToast(shiftAuthToast(res, v.role, v.shift));
     },
     onError: (e: Error) => {
       // The shift may have changed or been signed meanwhile — show the list as it is now.
@@ -290,15 +293,16 @@ export default function SubcontractorClaims() {
 
       <Card>
         <CardHeader className="pb-2"><CardTitle className="text-sm">Shift authorisations ({authQueue.length})</CardTitle>
-          <CardDescription>Shifts delivered by subcontractor workers that need two sign-offs: support coordinator (any manager) and PRTCAS (PRTCAS operator). Once both are recorded, a completed shift is billed automatically. Each row shows the rostered times, the hours and the amount the shift bills now: you sign for that amount, and if it changes before you click, nothing is recorded and the list is refreshed. Visits a subcontractor stages as claims are signed in the claims list above, not here.</CardDescription></CardHeader>
+          <CardDescription>Shifts delivered by subcontractor workers that need two sign-offs: support coordinator (any manager) and PRTCAS (PRTCAS operator). Once both are recorded, a completed shift is billed automatically. Each row shows the rostered times, the NDIS support item, the hours and the amount the shift bills now: you sign for that item and amount, and if either changes before you click, nothing is recorded and the list is refreshed. Visits a subcontractor stages as claims are signed in the claims list above, not here.</CardDescription></CardHeader>
         <CardContent className="p-0 divide-y">
           {authError ? <div className="p-3"><QueryError compact what="shifts awaiting authorization" error={authError} onRetry={() => void refetchAuth()} retrying={authFetching} /></div>
           : authQueue.length === 0 ? <div className="py-8 text-center text-sm text-muted-foreground">No shifts awaiting authorisation.</div>
           : authQueue.map((s) => {
             const roster = rosterText(s.start_time, s.end_time);
             const amount = authShiftAmount(s);
-            // No amount shown, nothing to sign: the server would refuse it, and the signer would be signing blind.
-            const blocked = authorize.isPending || amount.kind === "missing";
+            const item = authShiftItem(s);
+            // No amount or item shown, nothing to sign: the server would refuse it, and the signer would be signing blind.
+            const blocked = authorize.isPending || amount.kind === "missing" || item.kind === "missing";
             return (
             <div key={s.shift_id} data-testid="auth-shift" className="flex items-center justify-between gap-3 p-3">
               <div className="min-w-0">
@@ -319,6 +323,10 @@ export default function SubcontractorClaims() {
                     title="The hours come from attendance, or the rostered time when none was recorded.">
                     {" "}· {amount.basis}
                   </span>
+                </p>
+                <p data-testid="auth-shift-item" className={`text-[11px] break-words ${item.kind === "missing" ? "text-destructive" : "text-muted-foreground"}`}
+                  title="The NDIS support item the shift bills on. Your sign-off covers this item and the amount above.">
+                  {item.text}
                 </p>
               </div>
               <div className="flex gap-1 shrink-0">

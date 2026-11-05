@@ -533,8 +533,15 @@ export type ShiftAuthResult = {
   billing?: BillingResult | null;
 };
 
-/** The toast for an authorize_shift result on the Shift authorisations card. */
-export function shiftAuthToast(res: ShiftAuthResult | null | undefined, role: "coordinator" | "provider"): ToastSpec {
+/**
+ * The toast for an authorize_shift result on the Shift authorisations card. `shown` is the row as the card showed it:
+ * when it showed the other sign-off as given and the result says it isn't any more, the server cleared it at this
+ * sign-off (FIXES6 D18: it no longer covered what the shift bills now) and that person must sign again.
+ */
+export function shiftAuthToast(
+  res: ShiftAuthResult | null | undefined, role: "coordinator" | "provider",
+  shown?: Pick<AuthShift, "coordinator_done" | "provider_done"> | null,
+): ToastSpec {
   if (!res || typeof res.status !== "string") {
     return { tone: "warning", message: "The server didn't confirm the result — reload to check this shift." };
   }
@@ -557,6 +564,20 @@ export function shiftAuthToast(res: ShiftAuthResult | null | undefined, role: "c
   }
   if (res.status === "rejected") return { tone: "success", message: "Shift authorisation rejected." };
   if (res.status === "pending") {
+    const otherCleared = role === "provider"
+      ? shown?.coordinator_done === true && res.coordinator_done === false
+      : shown?.provider_done === true && res.provider_done === false;
+    if (otherCleared) {
+      return role === "provider"
+        ? {
+          tone: "warning", message: "PRTCAS sign-off recorded, but the coordinator's earlier sign-off no longer counts.",
+          description: "The shift changed after the coordinator signed, so a coordinator must sign again for what the list shows now.",
+        }
+        : {
+          tone: "warning", message: "Coordinator sign-off recorded, but PRTCAS's earlier sign-off no longer counts.",
+          description: "The shift changed after PRTCAS signed, so PRTCAS must sign again for what the list shows now.",
+        };
+    }
     return {
       tone: "success",
       message: role === "provider"
@@ -567,12 +588,13 @@ export function shiftAuthToast(res: ShiftAuthResult | null | undefined, role: "c
   return { tone: "warning", message: `The server returned "${res.status}" — reload to check this shift.` };
 }
 
-// ── The Shift authorisations card (FIXES5 D12): the signer is shown what they sign, and the server checks it ──────
+// ── The Shift authorisations card (FIXES5 D12, FIXES6 D17): the signer is shown what they sign, and the server checks it
 //
-// Each row says what the shift bills now — the hours, the unit and the total, from the helper billing uses — and every
-// sign-off or rejection sends that total back (authorize_shift's _seen_total). The server refuses it when the shift
-// now bills another amount (amount_changed: nothing is recorded, the card reads the list again) and when no amount is
-// sent at all (amount_required). So what a sign-off covers is the amount its signer saw.
+// Each row says what the shift bills now — the NDIS support item (number and name), the hours, the unit and the total,
+// from the helper billing uses — and every sign-off or rejection sends the total and the item back (authorize_shift's
+// _seen_total and _seen_item). The server refuses it when the shift now bills another amount (amount_changed) or on
+// another item (item_changed) — nothing is recorded, the card reads the list again — and when either is not sent at all
+// (amount_required, item_required). So what a sign-off covers is the amount and the item its signer saw.
 
 /** One row of get_shifts_awaiting_authorization(). */
 export type AuthShift = {
@@ -586,6 +608,12 @@ export type AuthShift = {
   unit: string | null;
   /** What billing would bill now, to the cent; null when the shift has no price yet. */
   total: number | string | null;
+  /** The NDIS support item the shift bills on (the shift's item number, trimmed by the server); null when it has none.
+   *  What the row displays, and what is sent back as _seen_item ('' for none). */
+  support_item_number: string | null;
+  /** The item's name: the price guide's (PAPL) at the visit date, else the organisation's price list; null when
+   *  neither has one (a number that isn't in the price guide). */
+  support_item_name: string | null;
 };
 
 /** The roster as "09:00–11:00" (seconds and fractions dropped); null when either time is missing. */
@@ -605,8 +633,8 @@ export function hoursText(h: unknown): string | null {
   return n === null ? null : `${round2(n)} h`;
 }
 
-/** How a non-hourly unit's price reads after the amount ("$100.00 each"). */
-const UNIT_TEXT: Record<string, string> = { E: "each", D: "per day", WK: "per week", MON: "per month", YR: "per year" };
+/** How a unit's price reads after the amount ("$100.00 each"); H is shown as "/h" next to a price. */
+const UNIT_TEXT: Record<string, string> = { H: "per hour", E: "each", D: "per day", WK: "per week", MON: "per month", YR: "per year" };
 
 export type AuthShiftAmount =
   /** The list didn't say what the shift bills (a server from before the amount was added): nothing to sign. */
@@ -618,13 +646,14 @@ export type AuthShiftAmount =
 /** What a row of the card shows as the amount (and how it is made up). */
 export function authShiftAmount(s: Pick<AuthShift, "hours" | "unit" | "total" | "unit_price">): AuthShiftAmount {
   const hours = hoursText(s.hours);
+  const unit = s.unit?.trim() || "H";
   if (s.total === null) {
-    return { kind: "unpriced", total: 0, basis: `No price set yet${hours ? ` · ${hours}` : ""}` };
+    // The unit too, so every row says how it is billed (FIXES6 D17).
+    return { kind: "unpriced", total: 0, basis: `No price set yet (${UNIT_TEXT[unit] ?? `per ${unit}`})${hours ? ` · ${hours}` : ""}` };
   }
   const total = asAmount(s.total);
   if (total === null) return { kind: "missing", basis: "The amount didn't load — reload the page before signing." };
   const price = asAmount(s.unit_price);
-  const unit = s.unit?.trim() || "H";
   let basis: string;
   if (unit === "H") {
     basis = hours && price !== null ? `${hours} × ${aud(price)}/h` : hours ?? "Hourly";
@@ -641,17 +670,47 @@ export function seenTotal(s: Pick<AuthShift, "hours" | "unit" | "total" | "unit_
   return a.kind === "missing" ? null : a.total;
 }
 
-/** Arguments for authorize_shift from the card: always the amount the row displayed (to sign or to reject). */
+export type AuthShiftItem =
+  /** The list didn't say which item the shift bills on (a server from before round 6): nothing to sign. */
+  | { kind: "missing"; text: string }
+  /** The shift has no support item: shown as such, and signed as '' (no item). */
+  | { kind: "none"; number: ""; text: string }
+  | { kind: "item"; number: string; name: string | null; text: string };
+
+/** What a row of the card shows as the support item (FIXES6 D17): its number and name, or that it has none. */
+export function authShiftItem(s: Pick<AuthShift, "support_item_number" | "support_item_name">): AuthShiftItem {
+  // A row from a server that doesn't send the item has no such key (undefined): it can't be signed blind.
+  const raw: unknown = s.support_item_number;
+  if (raw !== null && typeof raw !== "string") {
+    return { kind: "missing", text: "The support item didn't load — reload the page before signing." };
+  }
+  const number = typeof raw === "string" ? raw.trim() : ""; // raw is a string or null here
+  if (!number) return { kind: "none", number: "", text: "No NDIS support item" };
+  const name = typeof s.support_item_name === "string" ? s.support_item_name.trim() || null : null;
+  return { kind: "item", number, name, text: `Support item ${number} · ${name ?? "no name found in the price guide"}` };
+}
+
+/** _seen_item: the item number the row displayed, '' for none; null when it displayed none at all. */
+export function seenShiftItem(s: Pick<AuthShift, "support_item_number" | "support_item_name">): string | null {
+  const i = authShiftItem(s);
+  return i.kind === "missing" ? null : i.number;
+}
+
+/** Arguments for authorize_shift from the card: always the amount and the item the row displayed (to sign or to reject). */
 export function authorizeShiftArgs(
   s: AuthShift, role: "coordinator" | "provider", approve: boolean,
-): { _shift_id: string; _role: "coordinator" | "provider"; _approve: boolean; _note: null; _seen_total: number } {
+): { _shift_id: string; _role: "coordinator" | "provider"; _approve: boolean; _note: null; _seen_total: number; _seen_item: string } {
   const seen = seenTotal(s);
   if (seen === null) throw new Error("The amount for this shift didn't load — reload the page before signing.");
-  return { _shift_id: s.shift_id, _role: role, _approve: approve, _note: null, _seen_total: seen };
+  const item = seenShiftItem(s);
+  if (item === null) throw new Error("The support item for this shift didn't load — reload the page before signing.");
+  return { _shift_id: s.shift_id, _role: role, _approve: approve, _note: null, _seen_total: seen, _seen_item: item };
 }
 
 export const AMOUNT_CHANGED = "amount_changed";
 export const AMOUNT_REQUIRED = "amount_required";
+export const ITEM_CHANGED = "item_changed";
+export const ITEM_REQUIRED = "item_required";
 
 /** An RPC error as supabase-js hands it over (PostgREST's code / message / details / hint). */
 export type RpcError = { message?: string | null; details?: string | null; hint?: string | null; code?: string | null };
@@ -662,9 +721,19 @@ function amountChangedDetail(details: string | null | undefined): { now: number;
   return m ? { now: Number(m[1]), shown: Number(m[2]) } : null;
 }
 
+/** The server's words for "no item" in item_changed's detail. */
+const NO_ITEM_DETAIL = "no support item";
+
+/** The server's "now bills on <now>; the item shown was <shown>." detail of item_changed (null if it isn't). */
+function itemChangedDetail(details: string | null | undefined): { now: string; shown: string } | null {
+  const m = /now bills on (.+?); the item shown was (.+)\.$/.exec(details ?? "");
+  return m ? { now: m[1], shown: m[2] } : null;
+}
+
 /**
- * The toast for an authorize_shift refusal on the card. amount_changed and amount_required recorded nothing and are
- * nobody's fault, so they are warnings (the page reads the list again); anything else is the error it is, in words.
+ * The toast for an authorize_shift refusal on the card. amount_changed / item_changed and amount_required /
+ * item_required recorded nothing and are nobody's fault, so they are warnings (the page reads the list again); anything
+ * else is the error it is, in words.
  */
 export function shiftAuthErrorToast(err: RpcError | null | undefined): ToastSpec {
   const m = (err?.message ?? "").trim();
@@ -681,6 +750,21 @@ export function shiftAuthErrorToast(err: RpcError | null | undefined): ToastSpec
       tone: "warning",
       message: "Nothing was recorded: the amount you were shown wasn't sent with your decision.",
       description: "Reload the page, check the amount, then sign or reject again.",
+    };
+  }
+  if (m === ITEM_CHANGED) {
+    const d = itemChangedDetail(err?.details);
+    return {
+      tone: "warning",
+      message: "The support item changed since the list was loaded, so nothing was recorded.",
+      description: `${d ? `This shift now bills on ${d.now === NO_ITEM_DETAIL ? "no support item" : `item ${d.now}`}; you were shown ${d.shown === NO_ITEM_DETAIL ? "no support item" : `item ${d.shown}`}. ` : ""}The list has been refreshed — check the new support item, then sign or reject again.`,
+    };
+  }
+  if (m === ITEM_REQUIRED) {
+    return {
+      tone: "warning",
+      message: "Nothing was recorded: the support item you were shown wasn't sent with your decision.",
+      description: "Reload the page, check the support item, then sign or reject again.",
     };
   }
   return { tone: "error", message: reviewErrorText(m) };

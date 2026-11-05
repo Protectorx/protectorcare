@@ -10,8 +10,8 @@ import {
   amountChangeWarning, amountClearsOtherSignOff, asAmount, billingReasonText, claimAction, claimAmount, claimItem,
   engagementProblemText, feePreview, initialGross, isDraftInvoiceNumber, itemChanged, itemChangeNotice, legChips, modelOf,
   parseGross, reviewArgs, reviewErrorText, reviewMode, reviewToast, round2, seenItem, shiftAuthToast, signingLeg,
-  signOffsCleared, visitDateText, authorizeShiftArgs, authShiftAmount, hoursText, rosterText, seenTotal, shiftAuthErrorToast,
-  type AuthShift, type ReviewClaim, type ReviewResult,
+  signOffsCleared, visitDateText, authorizeShiftArgs, authShiftAmount, authShiftItem, hoursText, rosterText, seenShiftItem, seenTotal,
+  shiftAuthErrorToast, type AuthShift, type ReviewClaim, type ReviewResult,
 } from "@/lib/subcontractor-claims";
 import { rpcMessage } from "@/lib/admin-design";
 
@@ -586,32 +586,62 @@ describe("shift authorisation toasts", () => {
 
 // FIXES4 D10 / FIXES5 D12: the Shift authorisations card. Real bodies from the rolled-back round-5 probe on 54322
 // (scratchpad rsc/fix5-ui/probe/d12_probe.sql -> d12_probe.out; vt/fixtures.py checks these copies are JSON-equal):
-//   R5_QUEUE: the manager's list — u (never signed), r2 (completed at 2 h), r (pre-authorised at $200, the worker checked
+//   R6_QUEUE: the manager's list — u (never signed), r2 (completed at 2 h), r (pre-authorised at $200, the worker checked
 //     out 20 min late: sign-offs cleared, $233 now), q_pre (not delivered: 2 h roster), q_np (no price), q_each (an item
-//     billed per occurrence). R5_QUEUE_REREAD: r2's row after a manager raised it to 2.4 h.
-//   R5_AMOUNT_CHANGED / R5_REJECT_AMOUNT_CHANGED: a sign-off / a rejection of r2 sent with the $200 the list had shown
-//     (PostgREST's error body: code, message, details, hint). R5_AMOUNT_REQUIRED: a call with no amount.
-//   R5_PENDING_240 / R5_AUTHORIZED_240: r2 signed twice at the $240 the re-read list showed (billed $240).
-//   FRESH_1 / FRESH_2: r signed twice at the $233 the list showed (billed $233). R5_ALREADY: a click on r after that.
-const REAUTH = "the sign-offs were cleared because the hours or price changed — both people need to sign again (Subcontractor Claims → Shift authorisations)";
-const R5_QUEUE = [{"unit": "H", "hours": 2.00, "total": 200.00, "status": "completed", "end_time": "11:00:00", "shift_id": "ddbf8e3b-0bea-44b1-b017-42b137bd6565", "shift_date": "2026-10-21", "start_time": "09:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI5 Sub Worker", "provider_done": false, "provider_name": "UI5 Subcontractor", "coordinator_done": false, "authorization_status": "pending", "subcontractor_liability": false}, {"unit": "H", "hours": 2.00, "total": 200.00, "status": "completed", "end_time": "11:00:00", "shift_id": "7334626f-c134-4777-8bc7-73a29d08ce9a", "shift_date": "2026-10-23", "start_time": "09:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI5 Sub Worker", "provider_done": false, "provider_name": "UI5 Subcontractor", "coordinator_done": false, "authorization_status": "pending", "subcontractor_liability": false}, {"unit": "H", "hours": 2.33, "total": 233.00, "status": "completed", "end_time": "12:42:25.306184", "shift_id": "e6a923ad-b133-46f9-a2ad-2575e611dc45", "shift_date": "2026-11-04", "start_time": "10:42:25.306184", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI5 Sub Worker", "provider_done": false, "provider_name": "UI5 Subcontractor", "coordinator_done": false, "authorization_status": "pending", "subcontractor_liability": false}, {"unit": "H", "hours": 2.00, "total": 200.00, "status": "scheduled", "end_time": "21:00:00", "shift_id": "1e89c3bf-5b65-445a-bbc1-99fa74118eb1", "shift_date": "2026-11-11", "start_time": "19:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI5 Sub Worker", "provider_done": false, "provider_name": "UI5 Subcontractor", "coordinator_done": false, "authorization_status": "pending", "subcontractor_liability": false}, {"unit": "H", "hours": 2.00, "total": null, "status": "scheduled", "end_time": "21:00:00", "shift_id": "8ddb8df7-a63e-448d-adb6-ea9d01b7f714", "shift_date": "2026-11-12", "start_time": "19:00:00", "unit_price": null, "client_name": "RV Alice", "employee_name": "UI5 Sub Worker", "provider_done": false, "provider_name": "UI5 Subcontractor", "coordinator_done": false, "authorization_status": "pending", "subcontractor_liability": false}, {"unit": "E", "hours": 2.00, "total": 100.00, "status": "scheduled", "end_time": "21:00:00", "shift_id": "cc7ae093-6c76-40dd-bcfe-28ccbc578d20", "shift_date": "2026-11-13", "start_time": "19:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI5 Sub Worker", "provider_done": false, "provider_name": "UI5 Subcontractor", "coordinator_done": false, "authorization_status": "pending", "subcontractor_liability": false}];
-const R5_QUEUE_REREAD = [{"unit": "H", "hours": 2.40, "total": 240.00, "status": "completed", "end_time": "11:00:00", "shift_id": "7334626f-c134-4777-8bc7-73a29d08ce9a", "shift_date": "2026-10-23", "start_time": "09:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI5 Sub Worker", "provider_done": false, "provider_name": "UI5 Subcontractor", "coordinator_done": false, "authorization_status": "pending", "subcontractor_liability": false}];
-const R5_AMOUNT_CHANGED = {"code": "23514", "hint": "Reload Subcontractor Claims → Shift authorisations and sign the amount it shows now.", "details": "The shift now bills 240.00; the amount shown was 200.", "message": "amount_changed"};
-const R5_REJECT_AMOUNT_CHANGED = {"code": "23514", "hint": "Reload Subcontractor Claims → Shift authorisations and sign the amount it shows now.", "details": "The shift now bills 240.00; the amount shown was 200.", "message": "amount_changed"};
-const R5_AMOUNT_REQUIRED = {"code": "22023", "hint": "Send the amount the shift was shown at (Subcontractor Claims → Shift authorisations), 0 when it has no price.", "details": null, "message": "amount_required"};
-const R5_PENDING_240 = {"status": "pending", "billing": null, "provider_done": false, "coordinator_done": true};
-const R5_AUTHORIZED_240 = {"status": "authorized", "billing": {"unit": "H", "hours": 2.40, "total": 240.00, "billed": true, "fee_pct": 18.00, "quantity": 2.40, "config_key": "ndis.ndia_managed", "invoice_id": "c3349843-7fbf-4098-9fab-e015fa354ae1", "week_start": "2026-10-19", "claim_route": "ndia_proda", "new_invoice": true, "week_closed": true, "line_item_id": "75d6df5d-254b-4ba9-a889-1ad9acb2e6c4", "budget_debited": true, "claim_on_issue": true, "invoice_number": "DRAFT-c3349843-7fbf-4098-9fab-e015fa354ae1", "invoice_status": "draft", "ndis_claim_created": false, "remittance_created": true, "classification_version": "1"}, "provider_done": true, "coordinator_done": true};
-const R5_NP_PENDING = {"status": "pending", "billing": null, "provider_done": false, "coordinator_done": true};
-const R5_EACH_REJECTED = {"status": "rejected"};
-const R5_ALREADY = {"status": "authorized", "already": true};
+//     billed per occurrence). R6_QUEUE_REREAD: r2's row after a manager raised it to 2.4 h.
+//   R6_AMOUNT_CHANGED / R6_REJECT_AMOUNT_CHANGED: a sign-off / a rejection of r2 sent with the $200 the list had shown
+//     (PostgREST's error body: code, message, details, hint). R6_AMOUNT_REQUIRED: a call with no amount.
+//   R6_PENDING_240 / R6_AUTHORIZED_240: r2 signed twice at the $240 the re-read list showed (billed $240).
+//   FRESH_1 / FRESH_2: r signed twice at the $233 the list showed (billed $233). R6_ALREADY: a click on r after that.
+const REAUTH = "the sign-offs were cleared because the hours, price or support item changed — both people need to sign again (Subcontractor Claims → Shift authorisations)";
+// Real round-6 bodies from the rolled-back probe on 54322 (scratchpad rsc/fix6-ui/probe/d17_probe.sql; vt/fixtures6.py
+// checks these copies). The card sends what each row displayed: its total as a JSON number (0 for none) and its support
+// item ('' for none) — R6_SENT is what the probe sent that way and the server accepted. u, r2, q_cents and r were
+// delivered; the q_* rows not yet. After the list was read, r2 was raised to 2.4 h, q_race moved to a per-occurrence
+// item at the same $100, q_set given an item and q_drop's item removed; q_clr's coordinator sign-off no longer covered
+// what it bills when PRTCAS signed (a change no reset saw, simulated as the DB suite's IT6 does).
+const R6_QUEUE = [{"unit": "H", "hours": 2.00, "total": 200.00, "status": "completed", "end_time": "11:00:00", "shift_id": "5694c1bd-44df-4887-968d-22355b1a3191", "shift_date": "2026-10-21", "start_time": "09:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI6 Sub Worker", "provider_done": false, "provider_name": "UI6 Subcontractor", "coordinator_done": false, "support_item_name": "Assistance With Self-Care Activities - Standard - Weekday Daytime", "support_item_number": "01_011_0107_1_1", "authorization_status": "pending", "subcontractor_liability": false}, {"unit": "H", "hours": 2.00, "total": 200.00, "status": "completed", "end_time": "11:00:00", "shift_id": "d2a1cbb8-cb61-4970-b902-5475c7a614ab", "shift_date": "2026-10-23", "start_time": "09:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI6 Sub Worker", "provider_done": false, "provider_name": "UI6 Subcontractor", "coordinator_done": false, "support_item_name": "Assistance With Self-Care Activities - Standard - Weekday Daytime", "support_item_number": "01_011_0107_1_1", "authorization_status": "pending", "subcontractor_liability": false}, {"unit": "H", "hours": 1.50, "total": 152.55, "status": "completed", "end_time": "08:30:00", "shift_id": "bc30b48a-9f29-4bcc-b758-eaca0fb00a67", "shift_date": "2026-10-25", "start_time": "07:00:00", "unit_price": 101.70, "client_name": "RV Alice", "employee_name": "UI6 Sub Worker", "provider_done": false, "provider_name": "UI6 Subcontractor", "coordinator_done": false, "support_item_name": "Assistance With Self-Care Activities - Standard - Weekday Daytime", "support_item_number": "01_011_0107_1_1", "authorization_status": "pending", "subcontractor_liability": false}, {"unit": "H", "hours": 2.33, "total": 233.00, "status": "completed", "end_time": "01:23:33.151092", "shift_id": "1bc86a2c-3c13-48f1-8633-8cc2f5190f3a", "shift_date": "2026-11-04", "start_time": "23:23:33.151092", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI6 Sub Worker", "provider_done": false, "provider_name": "UI6 Subcontractor", "coordinator_done": false, "support_item_name": "Assistance With Self-Care Activities - Standard - Weekday Daytime", "support_item_number": "01_011_0107_1_1", "authorization_status": "pending", "subcontractor_liability": false}, {"unit": "H", "hours": 2.00, "total": 200.00, "status": "scheduled", "end_time": "21:00:00", "shift_id": "e438d754-26a1-4b35-9e6a-3ab99dba076d", "shift_date": "2026-11-12", "start_time": "19:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI6 Sub Worker", "provider_done": false, "provider_name": "UI6 Subcontractor", "coordinator_done": false, "support_item_name": "Assistance With Self-Care Activities - Standard - Weekday Daytime", "support_item_number": "01_011_0107_1_1", "authorization_status": "pending", "subcontractor_liability": false}, {"unit": "H", "hours": 2.00, "total": null, "status": "scheduled", "end_time": "21:00:00", "shift_id": "3419c796-b624-427e-8b66-7df6f26bf57f", "shift_date": "2026-11-13", "start_time": "19:00:00", "unit_price": null, "client_name": "RV Alice", "employee_name": "UI6 Sub Worker", "provider_done": false, "provider_name": "UI6 Subcontractor", "coordinator_done": false, "support_item_name": "Assistance With Self-Care Activities - Standard - Weekday Daytime", "support_item_number": "01_011_0107_1_1", "authorization_status": "pending", "subcontractor_liability": false}, {"unit": "E", "hours": 2.00, "total": 100.00, "status": "scheduled", "end_time": "21:00:00", "shift_id": "4916b695-5505-44b3-98a8-8b4c195e4d8a", "shift_date": "2026-11-14", "start_time": "19:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI6 Sub Worker", "provider_done": false, "provider_name": "UI6 Subcontractor", "coordinator_done": false, "support_item_name": "UI6 per-occurrence item", "support_item_number": "UI6_EACH_ITEM", "authorization_status": "pending", "subcontractor_liability": false}, {"unit": "H", "hours": 2.00, "total": 200.00, "status": "scheduled", "end_time": "21:00:00", "shift_id": "f14193c4-7e57-4fe4-8180-1b6d75b149f2", "shift_date": "2026-11-15", "start_time": "19:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI6 Sub Worker", "provider_done": false, "provider_name": "UI6 Subcontractor", "coordinator_done": false, "support_item_name": null, "support_item_number": null, "authorization_status": "pending", "subcontractor_liability": false}, {"unit": "H", "hours": 2.00, "total": 200.00, "status": "scheduled", "end_time": "21:00:00", "shift_id": "191e2d4c-c879-4742-908d-bdb1a986d225", "shift_date": "2026-11-16", "start_time": "19:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI6 Sub Worker", "provider_done": false, "provider_name": "UI6 Subcontractor", "coordinator_done": false, "support_item_name": null, "support_item_number": "UI6 Free Text", "authorization_status": "pending", "subcontractor_liability": false}, {"unit": "H", "hours": 1.00, "total": 100.00, "status": "scheduled", "end_time": "20:00:00", "shift_id": "f161a992-40df-4a53-8a58-ab3d3cc02958", "shift_date": "2026-11-17", "start_time": "19:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI6 Sub Worker", "provider_done": false, "provider_name": "UI6 Subcontractor", "coordinator_done": false, "support_item_name": "Assistance With Self-Care Activities - Standard - Weekday Daytime", "support_item_number": "01_011_0107_1_1", "authorization_status": "pending", "subcontractor_liability": false}, {"unit": "H", "hours": 2.00, "total": 200.00, "status": "scheduled", "end_time": "21:00:00", "shift_id": "9fd7e857-02a6-47e4-b86d-00a15fec5e7b", "shift_date": "2026-11-18", "start_time": "19:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI6 Sub Worker", "provider_done": false, "provider_name": "UI6 Subcontractor", "coordinator_done": false, "support_item_name": null, "support_item_number": null, "authorization_status": "pending", "subcontractor_liability": false}, {"unit": "H", "hours": 2.00, "total": 200.00, "status": "scheduled", "end_time": "21:00:00", "shift_id": "4a34ba22-5fdf-4d30-9d79-6f5a338b5933", "shift_date": "2026-11-19", "start_time": "19:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI6 Sub Worker", "provider_done": false, "provider_name": "UI6 Subcontractor", "coordinator_done": false, "support_item_name": "Assistance With Self-Care Activities - Standard - Weekday Daytime", "support_item_number": "01_011_0107_1_1", "authorization_status": "pending", "subcontractor_liability": false}];
+const R6_QUEUE_REREAD = [{"unit": "H", "hours": 2.40, "total": 240.00, "status": "completed", "end_time": "11:00:00", "shift_id": "d2a1cbb8-cb61-4970-b902-5475c7a614ab", "shift_date": "2026-10-23", "start_time": "09:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI6 Sub Worker", "provider_done": false, "provider_name": "UI6 Subcontractor", "coordinator_done": false, "support_item_name": "Assistance With Self-Care Activities - Standard - Weekday Daytime", "support_item_number": "01_011_0107_1_1", "authorization_status": "pending", "subcontractor_liability": false}];
+const R6_AMOUNT_CHANGED = {"code": "23514", "hint": "Reload Subcontractor Claims → Shift authorisations and sign the amount it shows now.", "details": "The shift now bills 240.00; the amount shown was 200.", "message": "amount_changed"};
+const R6_REJECT_AMOUNT_CHANGED = {"code": "23514", "hint": "Reload Subcontractor Claims → Shift authorisations and sign the amount it shows now.", "details": "The shift now bills 240.00; the amount shown was 200.", "message": "amount_changed"};
+const R6_AMOUNT_REQUIRED = {"code": "22023", "hint": "Send the amount the shift was shown at (Subcontractor Claims → Shift authorisations), 0 when it has no price.", "details": null, "message": "amount_required"};
+const R6_ITEM_REQUIRED = {"code": "22023", "hint": "Send the support item the shift was shown with (Subcontractor Claims → Shift authorisations), an empty text when it showed none.", "details": null, "message": "item_required"};
+const R6_REJECT_ITEM_REQUIRED = {"code": "22023", "hint": "Send the support item the shift was shown with (Subcontractor Claims → Shift authorisations), an empty text when it showed none.", "details": null, "message": "item_required"};
+const R6_PENDING_240 = {"status": "pending", "billing": null, "provider_done": false, "coordinator_done": true};
+const R6_AUTHORIZED_240 = {"status": "authorized", "billing": {"unit": "H", "hours": 2.40, "total": 240.00, "billed": true, "fee_pct": 18.00, "quantity": 2.40, "config_key": "ndis.ndia_managed", "invoice_id": "23b157f2-83dc-4486-bd8d-967c5ee6f3a6", "week_start": "2026-10-19", "claim_route": "ndia_proda", "new_invoice": true, "week_closed": true, "line_item_id": "be93c173-beee-4a80-a6ae-47ee4d91701a", "budget_debited": true, "claim_on_issue": true, "invoice_number": "DRAFT-23b157f2-83dc-4486-bd8d-967c5ee6f3a6", "invoice_status": "draft", "ndis_claim_created": false, "remittance_created": true, "classification_version": "1"}, "provider_done": true, "coordinator_done": true};
+const R6_NP_PENDING = {"status": "pending", "billing": null, "provider_done": false, "coordinator_done": true};
+const R6_EACH_REJECTED = {"status": "rejected"};
+const R6_NONE_PENDING = {"status": "pending", "billing": null, "provider_done": false, "coordinator_done": true};
+const R6_FREE_PENDING = {"status": "pending", "billing": null, "provider_done": false, "coordinator_done": true};
+const R6_CENTS_153 = {"code": "23514", "hint": "Reload Subcontractor Claims → Shift authorisations and sign the amount it shows now.", "details": "The shift now bills 152.55; the amount shown was 153.", "message": "amount_changed"};
+const R6_CENTS_152_5 = {"code": "23514", "hint": "Reload Subcontractor Claims → Shift authorisations and sign the amount it shows now.", "details": "The shift now bills 152.55; the amount shown was 152.5.", "message": "amount_changed"};
+const R6_CENTS_PENDING = {"status": "pending", "billing": null, "provider_done": false, "coordinator_done": true};
+const R6_CENTS_QUEUE_ADM = [{"unit": "H", "hours": 1.50, "total": 152.55, "status": "completed", "end_time": "08:30:00", "shift_id": "bc30b48a-9f29-4bcc-b758-eaca0fb00a67", "shift_date": "2026-10-25", "start_time": "07:00:00", "unit_price": 101.70, "client_name": "RV Alice", "employee_name": "UI6 Sub Worker", "provider_done": false, "provider_name": "UI6 Subcontractor", "coordinator_done": true, "support_item_name": "Assistance With Self-Care Activities - Standard - Weekday Daytime", "support_item_number": "01_011_0107_1_1", "authorization_status": "pending", "subcontractor_liability": false}];
+const R6_CENTS_AUTHORIZED = {"status": "authorized", "billing": {"unit": "H", "hours": 1.50, "total": 152.55, "billed": true, "fee_pct": 18.00, "quantity": 1.50, "config_key": "ndis.ndia_managed", "invoice_id": "23b157f2-83dc-4486-bd8d-967c5ee6f3a6", "week_start": "2026-10-19", "claim_route": "ndia_proda", "new_invoice": false, "week_closed": true, "line_item_id": "6b9d3c99-0fb8-45df-b443-5e99a90d1695", "budget_debited": true, "claim_on_issue": true, "invoice_number": "DRAFT-23b157f2-83dc-4486-bd8d-967c5ee6f3a6", "invoice_status": "draft", "ndis_claim_created": false, "remittance_created": true, "classification_version": "1"}, "provider_done": true, "coordinator_done": true};
+const R6_ITEM_CHANGED = {"code": "23514", "hint": "Reload Subcontractor Claims → Shift authorisations and sign the support item it shows now.", "details": "The shift now bills on UI6_EACH_ITEM; the item shown was 01_011_0107_1_1.", "message": "item_changed"};
+const R6_ITEM_SET = {"code": "23514", "hint": "Reload Subcontractor Claims → Shift authorisations and sign the support item it shows now.", "details": "The shift now bills on 01_011_0107_1_1; the item shown was no support item.", "message": "item_changed"};
+const R6_ITEM_DROPPED = {"code": "23514", "hint": "Reload Subcontractor Claims → Shift authorisations and sign the support item it shows now.", "details": "The shift now bills on no support item; the item shown was 01_011_0107_1_1.", "message": "item_changed"};
+const R6_ITEM_REREAD = [{"unit": "E", "hours": 1.00, "total": 100.00, "status": "scheduled", "end_time": "20:00:00", "shift_id": "f161a992-40df-4a53-8a58-ab3d3cc02958", "shift_date": "2026-11-17", "start_time": "19:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI6 Sub Worker", "provider_done": false, "provider_name": "UI6 Subcontractor", "coordinator_done": false, "support_item_name": "UI6 per-occurrence item", "support_item_number": "UI6_EACH_ITEM", "authorization_status": "pending", "subcontractor_liability": false}, {"unit": "H", "hours": 2.00, "total": 200.00, "status": "scheduled", "end_time": "21:00:00", "shift_id": "9fd7e857-02a6-47e4-b86d-00a15fec5e7b", "shift_date": "2026-11-18", "start_time": "19:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI6 Sub Worker", "provider_done": false, "provider_name": "UI6 Subcontractor", "coordinator_done": false, "support_item_name": "Assistance With Self-Care Activities - Standard - Weekday Daytime", "support_item_number": "01_011_0107_1_1", "authorization_status": "pending", "subcontractor_liability": false}, {"unit": "H", "hours": 2.00, "total": 200.00, "status": "scheduled", "end_time": "21:00:00", "shift_id": "4a34ba22-5fdf-4d30-9d79-6f5a338b5933", "shift_date": "2026-11-19", "start_time": "19:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI6 Sub Worker", "provider_done": false, "provider_name": "UI6 Subcontractor", "coordinator_done": false, "support_item_name": null, "support_item_number": null, "authorization_status": "pending", "subcontractor_liability": false}];
+const R6_RACE_PENDING = {"status": "pending", "billing": null, "provider_done": false, "coordinator_done": true};
+const R6_RACE_AUTHORIZED = {"status": "authorized", "billing": null, "provider_done": true, "coordinator_done": true};
+const R6_CLR_QUEUE_ADM = [{"unit": "H", "hours": 2.00, "total": 200.00, "status": "scheduled", "end_time": "21:00:00", "shift_id": "81a20a06-c756-47a6-9f8c-12b729c2f350", "shift_date": "2026-11-20", "start_time": "19:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI6 Sub Worker", "provider_done": false, "provider_name": "UI6 Subcontractor", "coordinator_done": true, "support_item_name": "Assistance With Self-Care Activities - Standard - Weekday Daytime", "support_item_number": "01_011_0107_1_1", "authorization_status": "pending", "subcontractor_liability": false}];
+const R6_CLR_CLEARED = {"status": "pending", "billing": null, "provider_done": true, "coordinator_done": false};
+const R6_CLR_QUEUE_MGR = [{"unit": "H", "hours": 2.00, "total": 200.00, "status": "scheduled", "end_time": "21:00:00", "shift_id": "81a20a06-c756-47a6-9f8c-12b729c2f350", "shift_date": "2026-11-20", "start_time": "19:00:00", "unit_price": 100, "client_name": "RV Alice", "employee_name": "UI6 Sub Worker", "provider_done": true, "provider_name": "UI6 Subcontractor", "coordinator_done": false, "support_item_name": "Assistance With Self-Care Activities - Standard - Weekday Daytime", "support_item_number": "01_011_0107_1_1", "authorization_status": "pending", "subcontractor_liability": false}];
+const R6_CLR_AUTHORIZED = {"status": "authorized", "billing": null, "provider_done": true, "coordinator_done": true};
+const R6_ALREADY = {"status": "authorized", "already": true};
 const FRESH_1 = {"status": "pending", "billing": null, "provider_done": false, "coordinator_done": true};
-const FRESH_2 = {"status": "authorized", "billing": {"unit": "H", "hours": 2.33, "total": 233.00, "billed": true, "fee_pct": 18.00, "quantity": 2.33, "config_key": "ndis.ndia_managed", "invoice_id": "ab3fb3a5-c1be-41b7-bd36-5b62b01cb90e", "week_start": "2026-11-02", "claim_route": "ndia_proda", "new_invoice": true, "week_closed": false, "line_item_id": "e5d944c7-11fd-46b2-8a5b-70b82a911896", "budget_debited": true, "claim_on_issue": true, "invoice_number": "DRAFT-ab3fb3a5-c1be-41b7-bd36-5b62b01cb90e", "invoice_status": "draft", "ndis_claim_created": false, "remittance_created": true, "classification_version": "1"}, "provider_done": true, "coordinator_done": true};
-const R5_IDS = {"n": "98287224-24b1-4d6b-b7f3-e1f8e687ae80", "r": "e6a923ad-b133-46f9-a2ad-2575e611dc45", "u": "ddbf8e3b-0bea-44b1-b017-42b137bd6565", "r2": "7334626f-c134-4777-8bc7-73a29d08ce9a", "r3": "f4037da4-edb6-434b-8851-6bff4862ee95", "s2": "14dc426e-26b8-4ff9-a9b2-a89980836365", "q_np": "8ddb8df7-a63e-448d-adb6-ea9d01b7f714", "q_pre": "1e89c3bf-5b65-445a-bbc1-99fa74118eb1", "q_each": "cc7ae093-6c76-40dd-bcfe-28ccbc578d20"};
-const R_SHIFT = R5_IDS.r;
-const R2_SHIFT = R5_IDS.r2;
-const rowOf = (id: string) => R5_QUEUE.find((q) => q.shift_id === id)!;
-/** A row as a server from before round 5 sent it: no hours, unit or total. */
-const ROW_NO_AMOUNT = (({ hours: _h, unit: _u, total: _t, ...rest }) => rest)(rowOf(R5_IDS.q_pre)) as unknown as AuthShift;
+const FRESH_2 = {"status": "authorized", "billing": {"unit": "H", "hours": 2.33, "total": 233.00, "billed": true, "fee_pct": 18.00, "quantity": 2.33, "config_key": "ndis.ndia_managed", "invoice_id": "c8da0bd7-c858-4ff1-9492-4be0bdc0b8f7", "week_start": "2026-11-02", "claim_route": "ndia_proda", "new_invoice": true, "week_closed": false, "line_item_id": "11e04b79-c3a5-49e0-862d-3e0c8f9e5e63", "budget_debited": true, "claim_on_issue": true, "invoice_number": "DRAFT-c8da0bd7-c858-4ff1-9492-4be0bdc0b8f7", "invoice_status": "draft", "ndis_claim_created": false, "remittance_created": true, "classification_version": "1"}, "provider_done": true, "coordinator_done": true};
+const R6_IDS = {"n": "18adf9a5-e4f1-4d17-93a5-d894729f4a76", "r": "1bc86a2c-3c13-48f1-8633-8cc2f5190f3a", "u": "5694c1bd-44df-4887-968d-22355b1a3191", "r2": "d2a1cbb8-cb61-4970-b902-5475c7a614ab", "r3": "86ce9fa3-f4d3-4c39-9398-aaedd3c6c1a8", "r4": "a43b2515-fd64-443f-98c1-4cd8a19a04a7", "s2": "290f760d-6509-466c-8d1b-0ac465d038ce", "q_np": "3419c796-b624-427e-8b66-7df6f26bf57f", "q_clr": "81a20a06-c756-47a6-9f8c-12b729c2f350", "q_pre": "e438d754-26a1-4b35-9e6a-3ab99dba076d", "q_set": "9fd7e857-02a6-47e4-b86d-00a15fec5e7b", "q_drop": "4a34ba22-5fdf-4d30-9d79-6f5a338b5933", "q_each": "4916b695-5505-44b3-98a8-8b4c195e4d8a", "q_free": "191e2d4c-c879-4742-908d-bdb1a986d225", "q_none": "f14193c4-7e57-4fe4-8180-1b6d75b149f2", "q_race": "f161a992-40df-4a53-8a58-ab3d3cc02958", "q_cents": "bc30b48a-9f29-4bcc-b758-eaca0fb00a67"};
+const R6_SENT = {"q_np": [0, "01_011_0107_1_1"], "q_none": [200, ""], "q_free": [200, "UI6 Free Text"], "q_cents": [152.55, "01_011_0107_1_1"]};
+const R_SHIFT = R6_IDS.r;
+const R2_SHIFT = R6_IDS.r2;
+const rowOf = (id: string) => R6_QUEUE.find((q) => q.shift_id === id)!;
+/** A row as a server from before round 5 sent it: no hours, unit, total or support item. */
+const ROW_NO_AMOUNT = (({ hours: _h, unit: _u, total: _t, support_item_number: _n, support_item_name: _m, ...rest }) => rest)(rowOf(R6_IDS.q_pre)) as unknown as AuthShift;
+/** A row as a round-5 server sent it: the amount, but no support item. */
+const ROW_NO_ITEM = (({ support_item_number: _n, support_item_name: _m, ...rest }) => rest)(rowOf(R6_IDS.q_pre)) as unknown as AuthShift;
+/** A row whose amount didn't load but whose support item did. */
+const ROW_ONLY_ITEM = (({ hours: _h, unit: _u, total: _t, ...rest }) => rest)(rowOf(R6_IDS.q_pre)) as unknown as AuthShift;
 
 describe("re-authorisation after the sign-offs were cleared (D10)", () => {
   it("the first fresh sign-off says who signs next; the second bills the real amount", () => {
@@ -620,9 +650,9 @@ describe("re-authorisation after the sign-offs were cleared (D10)", () => {
   });
 });
 
-describe("the Shift authorisations card shows what is signed (D12)", () => {
+describe("the Shift authorisations card shows what is signed (D12, D17)", () => {
   it("the roster as hh:mm–hh:mm, whatever precision the times carry", () => {
-    expect(rosterText(rowOf(R_SHIFT).start_time, rowOf(R_SHIFT).end_time)).toBe("10:42–12:42");
+    expect(rosterText(rowOf(R_SHIFT).start_time, rowOf(R_SHIFT).end_time)).toBe("23:23–01:23");
     expect(rosterText("09:00:00", "11:00:00")).toBe("09:00–11:00");
     expect(rosterText("9:05", "17:30")).toBe("09:05–17:30");
     expect(rosterText(null, "11:00:00")).toBeNull();
@@ -634,50 +664,124 @@ describe("the Shift authorisations card shows what is signed (D12)", () => {
     expect(hoursText("2.40")).toBe("2.4 h");
     expect(hoursText(null)).toBeNull();
   });
-  it("every real row: the amount billing would bill now, and how it is made up", () => {
+  it("every real row: the amount billing would bill now, and how it is made up (its unit included)", () => {
     expect(authShiftAmount(rowOf(R_SHIFT))).toEqual({ kind: "priced", total: 233, basis: "2.33 h × $100.00/h" });
-    expect(authShiftAmount(rowOf(R5_IDS.u))).toEqual({ kind: "priced", total: 200, basis: "2 h × $100.00/h" });
-    expect(authShiftAmount(rowOf(R5_IDS.q_pre))).toEqual({ kind: "priced", total: 200, basis: "2 h × $100.00/h" });
-    expect(authShiftAmount(rowOf(R5_IDS.q_np))).toEqual({ kind: "unpriced", total: 0, basis: "No price set yet · 2 h" });
-    expect(authShiftAmount(rowOf(R5_IDS.q_each))).toEqual({ kind: "priced", total: 100, basis: "1 × $100.00 each · 2 h" });
-    expect(authShiftAmount(R5_QUEUE_REREAD[0])).toEqual({ kind: "priced", total: 240, basis: "2.4 h × $100.00/h" });
+    expect(authShiftAmount(rowOf(R6_IDS.u))).toEqual({ kind: "priced", total: 200, basis: "2 h × $100.00/h" });
+    expect(authShiftAmount(rowOf(R6_IDS.q_pre))).toEqual({ kind: "priced", total: 200, basis: "2 h × $100.00/h" });
+    expect(authShiftAmount(rowOf(R6_IDS.q_np))).toEqual({ kind: "unpriced", total: 0, basis: "No price set yet (per hour) · 2 h" });
+    expect(authShiftAmount(rowOf(R6_IDS.q_each))).toEqual({ kind: "priced", total: 100, basis: "1 × $100.00 each · 2 h" });
+    expect(authShiftAmount(rowOf(R6_IDS.q_cents))).toEqual({ kind: "priced", total: 152.55, basis: "1.5 h × $101.70/h" });
+    expect(authShiftAmount(R6_QUEUE_REREAD[0])).toEqual({ kind: "priced", total: 240, basis: "2.4 h × $100.00/h" });
+    expect(authShiftAmount(R6_ITEM_REREAD[0])).toEqual({ kind: "priced", total: 100, basis: "1 × $100.00 each · 1 h" });
   });
   it("numeric strings, other units, and a row with no amount at all", () => {
     expect(authShiftAmount({ hours: "1.50", unit: "H", total: "112.50", unit_price: "75" })).toEqual({ kind: "priced", total: 112.5, basis: "1.5 h × $75.00/h" });
     expect(authShiftAmount({ hours: 8, unit: "D", total: 300, unit_price: 300 }).basis).toBe("1 × $300.00 per day · 8 h");
     expect(authShiftAmount({ hours: 2, unit: "XX", total: 50, unit_price: 50 }).basis).toBe("1 × $50.00 per XX · 2 h");
     expect(authShiftAmount({ hours: 2, unit: null, total: 200, unit_price: 100 }).basis).toBe("2 h × $100.00/h");
+    expect(authShiftAmount({ hours: 2, unit: "E", total: null, unit_price: null }).basis).toBe("No price set yet (each) · 2 h");
+    expect(authShiftAmount({ hours: null, unit: "WK", total: null, unit_price: null }).basis).toBe("No price set yet (per week)");
+    expect(authShiftAmount({ hours: 2, unit: "XX", total: null, unit_price: null }).basis).toBe("No price set yet (per XX) · 2 h");
     expect(authShiftAmount(ROW_NO_AMOUNT)).toEqual({ kind: "missing", basis: "The amount didn't load — reload the page before signing." });
     expect(authShiftAmount({ hours: 2, unit: "H", total: "n/a", unit_price: 100 }).kind).toBe("missing");
   });
-  it("_seen_total is the amount the row displayed: 0 for no price, none when it showed none", () => {
-    expect(R5_QUEUE.map((q) => seenTotal(q))).toEqual([200, 200, 233, 200, 0, 100]);
-    expect(seenTotal(R5_QUEUE_REREAD[0])).toBe(240);
+  it("_seen_total is the amount the row displayed, cents included: 0 for no price, none when it showed none", () => {
+    expect(R6_QUEUE.map((q) => seenTotal(q))).toEqual([200, 200, 152.55, 233, 200, 0, 100, 200, 200, 100, 200, 200]);
+    expect(seenTotal(R6_QUEUE_REREAD[0])).toBe(240);
     expect(seenTotal(ROW_NO_AMOUNT)).toBeNull();
   });
-  it("authorize_shift's arguments carry that amount, to sign and to reject", () => {
-    expect(authorizeShiftArgs(rowOf(R_SHIFT), "coordinator", true)).toEqual({ _shift_id: R_SHIFT, _role: "coordinator", _approve: true, _note: null, _seen_total: 233 });
-    expect(authorizeShiftArgs(rowOf(R5_IDS.q_each), "provider", false)).toEqual({ _shift_id: R5_IDS.q_each, _role: "provider", _approve: false, _note: null, _seen_total: 100 });
-    expect(authorizeShiftArgs(rowOf(R5_IDS.q_np), "coordinator", true)._seen_total).toBe(0);
-    expect(() => authorizeShiftArgs(ROW_NO_AMOUNT, "coordinator", true)).toThrow("The amount for this shift didn't load — reload the page before signing.");
+  it("every real row: the support item it bills on, by number and name, or that it has none (D17)", () => {
+    const papl = "01_011_0107_1_1";
+    const paplName = "Assistance With Self-Care Activities - Standard - Weekday Daytime";
+    expect(authShiftItem(rowOf(R_SHIFT))).toEqual({ kind: "item", number: papl, name: paplName, text: `Support item ${papl} · ${paplName}` });
+    expect(authShiftItem(rowOf(R6_IDS.q_each))).toEqual({ kind: "item", number: "UI6_EACH_ITEM", name: "UI6 per-occurrence item", text: "Support item UI6_EACH_ITEM · UI6 per-occurrence item" });
+    expect(authShiftItem(rowOf(R6_IDS.q_none))).toEqual({ kind: "none", number: "", text: "No NDIS support item" });
+    expect(authShiftItem(rowOf(R6_IDS.q_free))).toEqual({ kind: "item", number: "UI6 Free Text", name: null, text: "Support item UI6 Free Text · no name found in the price guide" });
+    expect(R6_ITEM_REREAD.map((q) => authShiftItem(q).text)).toEqual([
+      "Support item UI6_EACH_ITEM · UI6 per-occurrence item", `Support item ${papl} · ${paplName}`, "No NDIS support item",
+    ]);
   });
-  it("amount_changed (real body) is an honest warning naming both amounts; so is a rejection refused the same way", () => {
+  it("padded or blank text, and a row whose item didn't load", () => {
+    expect(authShiftItem({ support_item_number: "  X_1  ", support_item_name: "  " })).toEqual({ kind: "item", number: "X_1", name: null, text: "Support item X_1 · no name found in the price guide" });
+    expect(authShiftItem({ support_item_number: " X_1 ", support_item_name: " Name " }).text).toBe("Support item X_1 · Name");
+    expect(authShiftItem({ support_item_number: "   ", support_item_name: "Name" })).toEqual({ kind: "none", number: "", text: "No NDIS support item" });
+    expect(authShiftItem(ROW_NO_ITEM)).toEqual({ kind: "missing", text: "The support item didn't load — reload the page before signing." });
+    expect(authShiftItem({ support_item_number: 7 as unknown as string, support_item_name: null }).kind).toBe("missing");
+  });
+  it("_seen_item is the item number the row displayed: '' for none, none when it showed none", () => {
+    expect(R6_QUEUE.map((q) => seenShiftItem(q))).toEqual([
+      "01_011_0107_1_1", "01_011_0107_1_1", "01_011_0107_1_1", "01_011_0107_1_1", "01_011_0107_1_1", "01_011_0107_1_1",
+      "UI6_EACH_ITEM", "", "UI6 Free Text", "01_011_0107_1_1", "", "01_011_0107_1_1",
+    ]);
+    expect(seenShiftItem({ support_item_number: "  X_1 ", support_item_name: null })).toBe("X_1");
+    expect(seenShiftItem(ROW_NO_ITEM)).toBeNull();
+  });
+  it("what the card sends for a row is what the probe sent the server for it, and the server accepted", () => {
+    for (const [k, sent] of Object.entries(R6_SENT)) {
+      const row = rowOf(R6_IDS[k as keyof typeof R6_IDS]);
+      expect([seenTotal(row), seenShiftItem(row)]).toEqual(sent);
+    }
+    for (const res of [R6_NP_PENDING, R6_NONE_PENDING, R6_FREE_PENDING, R6_CENTS_PENDING]) expect(res.status).toBe("pending");
+  });
+  it("authorize_shift's arguments carry that amount and that item, to sign and to reject", () => {
+    expect(authorizeShiftArgs(rowOf(R_SHIFT), "coordinator", true))
+      .toEqual({ _shift_id: R_SHIFT, _role: "coordinator", _approve: true, _note: null, _seen_total: 233, _seen_item: "01_011_0107_1_1" });
+    expect(authorizeShiftArgs(rowOf(R6_IDS.q_each), "provider", false))
+      .toEqual({ _shift_id: R6_IDS.q_each, _role: "provider", _approve: false, _note: null, _seen_total: 100, _seen_item: "UI6_EACH_ITEM" });
+    expect(authorizeShiftArgs(rowOf(R6_IDS.q_np), "coordinator", true)._seen_total).toBe(0);
+    expect(authorizeShiftArgs(rowOf(R6_IDS.q_none), "coordinator", true)._seen_item).toBe("");
+    // exactly what the row displays: a padded number is shown and sent trimmed, an all-blank one as no item
+    expect(authorizeShiftArgs({ ...rowOf(R6_IDS.q_free), support_item_number: "  UI6 Free Text  " }, "coordinator", true)._seen_item).toBe("UI6 Free Text");
+    expect(authorizeShiftArgs({ ...rowOf(R6_IDS.q_free), support_item_number: "   " }, "coordinator", true)._seen_item).toBe("");
+    expect(authorizeShiftArgs(rowOf(R6_IDS.q_cents), "coordinator", true)._seen_total).toBe(152.55);
+    expect(() => authorizeShiftArgs(ROW_NO_AMOUNT, "coordinator", true)).toThrow("The amount for this shift didn't load — reload the page before signing.");
+    expect(() => authorizeShiftArgs(ROW_NO_ITEM, "coordinator", false)).toThrow("The support item for this shift didn't load — reload the page before signing.");
+  });
+  it("amount_changed (real bodies) is an honest warning naming both amounts; so is a rejection refused the same way", () => {
     const want = {
       tone: "warning", message: "The amount changed since the list was loaded, so nothing was recorded.",
       description: "This shift now bills $240.00; you were shown $200.00. The list has been refreshed — check the new amount, then sign or reject again.",
     };
-    expect(shiftAuthErrorToast(R5_AMOUNT_CHANGED)).toEqual(want);
-    expect(shiftAuthErrorToast(R5_REJECT_AMOUNT_CHANGED)).toEqual(want);
+    expect(shiftAuthErrorToast(R6_AMOUNT_CHANGED)).toEqual(want);
+    expect(shiftAuthErrorToast(R6_REJECT_AMOUNT_CHANGED)).toEqual(want);
     expect(shiftAuthErrorToast({ message: "amount_changed", details: null }))
       .toEqual({ ...want, description: "The list has been refreshed — check the new amount, then sign or reject again." });
   });
+  it("amount_changed with cents (real bodies, D20): the detail the UI reads names the exact amounts", () => {
+    expect(R6_CENTS_153.details).toBe("The shift now bills 152.55; the amount shown was 153.");
+    expect(shiftAuthErrorToast(R6_CENTS_153).description)
+      .toBe("This shift now bills $152.55; you were shown $153.00. The list has been refreshed — check the new amount, then sign or reject again.");
+    expect(shiftAuthErrorToast(R6_CENTS_152_5).description)
+      .toBe("This shift now bills $152.55; you were shown $152.50. The list has been refreshed — check the new amount, then sign or reject again.");
+  });
   it("amount_required (real body) is a warning that nothing was recorded", () => {
-    expect(shiftAuthErrorToast(R5_AMOUNT_REQUIRED)).toEqual({
+    expect(shiftAuthErrorToast(R6_AMOUNT_REQUIRED)).toEqual({
       tone: "warning", message: "Nothing was recorded: the amount you were shown wasn't sent with your decision.",
       description: "Reload the page, check the amount, then sign or reject again.",
     });
   });
-  it("other refusals stay errors, matched on the message (amount_changed shares its code with other refusals)", () => {
+  it("item_changed (real bodies, D17) is an honest warning naming both items, 'no support item' included", () => {
+    const tail = "The list has been refreshed — check the new support item, then sign or reject again.";
+    const msg = "The support item changed since the list was loaded, so nothing was recorded.";
+    expect(shiftAuthErrorToast(R6_ITEM_CHANGED)).toEqual({ tone: "warning", message: msg,
+      description: `This shift now bills on item UI6_EACH_ITEM; you were shown item 01_011_0107_1_1. ${tail}` });
+    expect(shiftAuthErrorToast(R6_ITEM_SET)).toEqual({ tone: "warning", message: msg,
+      description: `This shift now bills on item 01_011_0107_1_1; you were shown no support item. ${tail}` });
+    expect(shiftAuthErrorToast(R6_ITEM_DROPPED)).toEqual({ tone: "warning", message: msg,
+      description: `This shift now bills on no support item; you were shown item 01_011_0107_1_1. ${tail}` });
+    expect(shiftAuthErrorToast({ message: "item_changed", details: null })).toEqual({ tone: "warning", message: msg, description: tail });
+    expect(shiftAuthErrorToast({ message: "item_changed", details: "The shift now bills on A.1.; the item shown was B; C." }).description)
+      .toBe(`This shift now bills on item A.1.; you were shown item B; C. ${tail}`);
+  });
+  it("item_required (real bodies, sign and reject) is a warning that nothing was recorded", () => {
+    const want = {
+      tone: "warning", message: "Nothing was recorded: the support item you were shown wasn't sent with your decision.",
+      description: "Reload the page, check the support item, then sign or reject again.",
+    };
+    expect(shiftAuthErrorToast(R6_ITEM_REQUIRED)).toEqual(want);
+    expect(shiftAuthErrorToast(R6_REJECT_ITEM_REQUIRED)).toEqual(want);
+  });
+  it("other refusals stay errors, matched on the message (amount_changed and item_changed share their code with others)", () => {
     expect(shiftAuthErrorToast({ message: "auditor_login_cannot_sign", code: "42501" })).toEqual({ tone: "error", message: "Auditor logins can't sign off deliveries." });
     expect(shiftAuthErrorToast({ message: "billed_through_prtcas_claim", code: "23514", details: "The shift now bills 1.00; the amount shown was 2." }))
       .toEqual({ tone: "error", message: "This visit is billed through its subcontractor claim — sign it in the claims list." });
@@ -685,12 +789,38 @@ describe("the Shift authorisations card shows what is signed (D12)", () => {
       .toEqual({ tone: "error", message: "the same person cannot provide both authorization legs" });
     expect(shiftAuthErrorToast(null)).toEqual({ tone: "error", message: "Something went wrong." });
   });
-  it("the real success bodies at the shown amount give the existing toasts", () => {
-    expect(shiftAuthToast(R5_PENDING_240, "coordinator")).toEqual({ tone: "success", message: "Coordinator sign-off recorded — PRTCAS must sign next." });
-    expect(shiftAuthToast(R5_AUTHORIZED_240, "provider")).toEqual({ tone: "success", message: "Shift authorised — $240.00 added to the week's draft invoice." });
-    expect(shiftAuthToast(R5_NP_PENDING, "coordinator").message).toBe("Coordinator sign-off recorded — PRTCAS must sign next.");
-    expect(shiftAuthToast(R5_EACH_REJECTED, "coordinator")).toEqual({ tone: "success", message: "Shift authorisation rejected." });
-    expect(shiftAuthToast(R5_ALREADY, "coordinator")).toEqual({ tone: "info", message: "This shift was already authorised." });
+  it("the real success bodies at the shown amount and item give the existing toasts", () => {
+    expect(shiftAuthToast(R6_PENDING_240, "coordinator")).toEqual({ tone: "success", message: "Coordinator sign-off recorded — PRTCAS must sign next." });
+    expect(shiftAuthToast(R6_AUTHORIZED_240, "provider")).toEqual({ tone: "success", message: "Shift authorised — $240.00 added to the week's draft invoice." });
+    expect(shiftAuthToast(R6_CENTS_AUTHORIZED, "provider", R6_CENTS_QUEUE_ADM[0])).toEqual({ tone: "success", message: "Shift authorised — $152.55 added to the week's draft invoice." });
+    expect(shiftAuthToast(R6_NP_PENDING, "coordinator").message).toBe("Coordinator sign-off recorded — PRTCAS must sign next.");
+    expect(shiftAuthToast(R6_EACH_REJECTED, "coordinator")).toEqual({ tone: "success", message: "Shift authorisation rejected." });
+    expect(shiftAuthToast(R6_ALREADY, "coordinator")).toEqual({ tone: "info", message: "This shift was already authorised." });
+    expect(shiftAuthToast(R6_RACE_AUTHORIZED, "provider")).toEqual({ tone: "info", message: "Shift authorised. It hasn't been billed yet." });
+  });
+  it("a second sign-off that cleared the first (real body, D18): a warning that the other person must sign again", () => {
+    // PRTCAS's row showed the coordinator's sign-off; the result no longer has it
+    expect(R6_CLR_QUEUE_ADM[0].coordinator_done).toBe(true);
+    expect(shiftAuthToast(R6_CLR_CLEARED, "provider", R6_CLR_QUEUE_ADM[0])).toEqual({
+      tone: "warning", message: "PRTCAS sign-off recorded, but the coordinator's earlier sign-off no longer counts.",
+      description: "The shift changed after the coordinator signed, so a coordinator must sign again for what the list shows now.",
+    });
+    // the coordinator's fresh sign-off on the row that now shows PRTCAS's then authorises it
+    expect(shiftAuthToast(R6_CLR_AUTHORIZED, "coordinator", R6_CLR_QUEUE_MGR[0])).toEqual({ tone: "info", message: "Shift authorised. It hasn't been billed yet." });
+    // the same the other way round
+    expect(shiftAuthToast({ status: "pending", coordinator_done: true, provider_done: false }, "coordinator", { coordinator_done: false, provider_done: true })).toEqual({
+      tone: "warning", message: "Coordinator sign-off recorded, but PRTCAS's earlier sign-off no longer counts.",
+      description: "The shift changed after PRTCAS signed, so PRTCAS must sign again for what the list shows now.",
+    });
+  });
+  it("an ordinary first sign-off is not a cleared one: the row showed no other sign-off, or the server didn't say", () => {
+    const first = { tone: "success", message: "PRTCAS sign-off recorded — a coordinator must sign next." };
+    expect(shiftAuthToast(R6_CLR_CLEARED, "provider")).toEqual(first);
+    expect(shiftAuthToast(R6_CLR_CLEARED, "provider", { coordinator_done: false, provider_done: false })).toEqual(first);
+    expect(shiftAuthToast({ status: "pending", provider_done: true }, "provider", { coordinator_done: true, provider_done: false })).toEqual(first);
+    // the coordinator's own row showing PRTCAS's sign-off is not about the coordinator's leg
+    expect(shiftAuthToast(R6_PENDING_240, "coordinator", { coordinator_done: false, provider_done: false }).tone).toBe("success");
+    expect(shiftAuthToast(R6_CLR_CLEARED, "coordinator", R6_CLR_QUEUE_ADM[0]).tone).toBe("success");
   });
 });
 
@@ -1035,16 +1165,20 @@ describe("SubcontractorClaims page", () => {
     expect(toastMock.success).not.toHaveBeenCalled();
   });
 
-  // A synthetic card row (shaped like the real ones above), for the tests that aren't about the amount.
+  // A synthetic card row (shaped like the real ones above), for the tests that aren't about the amount or the item.
   const authShift: AuthShift = {
     shift_id: "s1", shift_date: "2026-10-20", start_time: "09:00:00", end_time: "11:00:00", status: "completed",
     client_name: "Dee", employee_name: "Worker", provider_name: null, authorization_status: "pending",
     subcontractor_liability: false, coordinator_done: true, provider_done: false, unit_price: 75, hours: 2, unit: "H", total: 150,
+    support_item_number: "01_011_0107_1_1", support_item_name: "Assistance With Self-Care Activities - Standard - Weekday Daytime",
   };
+  const PAPL = "Support item 01_011_0107_1_1 · Assistance With Self-Care Activities - Standard - Weekday Daytime";
   const cardRows = async () => { await screen.findByText(/Shift authorisations \(/); return screen.findAllByTestId("auth-shift"); };
   const cardRow = async (date: string) => (await cardRows()).find((r) => r.textContent!.includes(date))!;
   const authCalls = () => dbRpcMock.mock.calls.filter(([fn]) => fn === "authorize_shift").map(([, a]) => a);
   const listCalls = () => dbRpcMock.mock.calls.filter(([fn]) => fn === "get_shifts_awaiting_authorization").length;
+  const sent = (id: string, role: "coordinator" | "provider", approve: boolean, total: number, item: string) =>
+    ({ _shift_id: id, _role: role, _approve: approve, _note: null, _seen_total: total, _seen_item: item });
 
   it("shift card: the PRTCAS button follows the PRTCAS-operator check, and the copy says so", async () => {
     rpc.get_shifts_awaiting_authorization = { data: [{ ...authShift, coordinator_done: false }], error: null };
@@ -1052,7 +1186,7 @@ describe("SubcontractorClaims page", () => {
     expect(await screen.findByText(/Dee/)).toBeInTheDocument();
     expect(screen.getByText(/PRTCAS \(PRTCAS operator\)/)).toBeInTheDocument();
     expect(screen.getByText(/signed in the claims list above, not here/)).toBeInTheDocument();
-    expect(screen.getByText(/you sign for that amount, and if it changes before you click, nothing is recorded and the list is refreshed/)).toBeInTheDocument();
+    expect(screen.getByText(/the NDIS support item, the hours and the amount the shift bills now: you sign for that item and amount, and if either changes before you click, nothing is recorded and the list is refreshed/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Authorise (PRTCAS)" })).not.toBeInTheDocument();
     first.unmount();
     operator = true;
@@ -1074,112 +1208,256 @@ describe("SubcontractorClaims page", () => {
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Shift authorised — $150.00 added to the week's draft invoice.", undefined));
   });
 
-  it("shift card (D12): every real row shows its roster times, hours and amount", async () => {
-    rpc.get_shifts_awaiting_authorization = { data: R5_QUEUE, error: null };
+  it("shift card (D12, D17): every real row shows its roster times, amount, unit, hours and support item", async () => {
+    rpc.get_shifts_awaiting_authorization = { data: R6_QUEUE, error: null };
     renderPage();
     const rows = await cardRows();
+    const W = "RV Alice · UI6 Sub Worker";
+    const B = "Authorise (SC)Reject";
     expect(rows.map((r) => r.textContent)).toEqual([
-      "RV Alice · UI5 Sub Worker21 Oct 2026 · rostered 09:00–11:00 · completed$200.00 · 2 h × $100.00/hAuthorise (SC)Reject",
-      "RV Alice · UI5 Sub Worker23 Oct 2026 · rostered 09:00–11:00 · completed$200.00 · 2 h × $100.00/hAuthorise (SC)Reject",
-      "RV Alice · UI5 Sub Worker4 Nov 2026 · rostered 10:42–12:42 · completed$233.00 · 2.33 h × $100.00/hAuthorise (SC)Reject",
-      "RV Alice · UI5 Sub Worker11 Nov 2026 · rostered 19:00–21:00 · scheduled$200.00 · 2 h × $100.00/hAuthorise (SC)Reject",
-      "RV Alice · UI5 Sub Worker12 Nov 2026 · rostered 19:00–21:00 · scheduled$0.00 · No price set yet · 2 hAuthorise (SC)Reject",
-      "RV Alice · UI5 Sub Worker13 Nov 2026 · rostered 19:00–21:00 · scheduled$100.00 · 1 × $100.00 each · 2 hAuthorise (SC)Reject",
+      `${W}21 Oct 2026 · rostered 09:00–11:00 · completed$200.00 · 2 h × $100.00/h${PAPL}${B}`,
+      `${W}23 Oct 2026 · rostered 09:00–11:00 · completed$200.00 · 2 h × $100.00/h${PAPL}${B}`,
+      `${W}25 Oct 2026 · rostered 07:00–08:30 · completed$152.55 · 1.5 h × $101.70/h${PAPL}${B}`,
+      `${W}4 Nov 2026 · rostered 23:23–01:23 · completed$233.00 · 2.33 h × $100.00/h${PAPL}${B}`,
+      `${W}12 Nov 2026 · rostered 19:00–21:00 · scheduled$200.00 · 2 h × $100.00/h${PAPL}${B}`,
+      `${W}13 Nov 2026 · rostered 19:00–21:00 · scheduled$0.00 · No price set yet (per hour) · 2 h${PAPL}${B}`,
+      `${W}14 Nov 2026 · rostered 19:00–21:00 · scheduled$100.00 · 1 × $100.00 each · 2 hSupport item UI6_EACH_ITEM · UI6 per-occurrence item${B}`,
+      `${W}15 Nov 2026 · rostered 19:00–21:00 · scheduled$200.00 · 2 h × $100.00/hNo NDIS support item${B}`,
+      `${W}16 Nov 2026 · rostered 19:00–21:00 · scheduled$200.00 · 2 h × $100.00/hSupport item UI6 Free Text · no name found in the price guide${B}`,
+      `${W}17 Nov 2026 · rostered 19:00–20:00 · scheduled$100.00 · 1 h × $100.00/h${PAPL}${B}`,
+      `${W}18 Nov 2026 · rostered 19:00–21:00 · scheduled$200.00 · 2 h × $100.00/hNo NDIS support item${B}`,
+      `${W}19 Nov 2026 · rostered 19:00–21:00 · scheduled$200.00 · 2 h × $100.00/h${PAPL}${B}`,
     ]);
+    // the item is its own line on every row
+    expect(rows.map((r) => within(r).getByTestId("auth-shift-item").textContent)).toEqual(R6_QUEUE.map((q) => authShiftItem(q).text));
     // the cleared visit has no sign-off and no liability; every button can be used
-    expect(within(rows[2]).queryByText(/SC ✓|PRTCAS ✓/)).toBeNull();
-    expect(within(rows[2]).queryByText("Liability")).toBeNull();
+    expect(within(rows[3]).queryByText(/SC ✓|PRTCAS ✓/)).toBeNull();
+    expect(within(rows[3]).queryByText("Liability")).toBeNull();
     for (const r of rows) for (const b of within(r).getAllByRole("button")) expect(b).toBeEnabled();
+  });
+
+  it("shift card (D17): every sign-off sends exactly the amount and item its row shows ('' for none)", async () => {
+    rpc.get_shifts_awaiting_authorization = { data: R6_QUEUE, error: null };
+    rpc.authorize_shift = { data: R6_NONE_PENDING, error: null };
+    renderPage();
+    for (const date of ["14 Nov 2026", "15 Nov 2026", "16 Nov 2026", "13 Nov 2026"]) {
+      fireEvent.click(within(await cardRow(date)).getByRole("button", { name: "Authorise (SC)" }));
+      await waitFor(() => expect(authCalls().length).toBeGreaterThan(0));
+      await waitFor(() => expect(screen.getAllByRole("button", { name: "Authorise (SC)" })[0]).toBeEnabled());
+    }
+    expect(authCalls()).toEqual([
+      sent(R6_IDS.q_each, "coordinator", true, 100, "UI6_EACH_ITEM"),
+      sent(R6_IDS.q_none, "coordinator", true, 200, ""),
+      sent(R6_IDS.q_free, "coordinator", true, 200, "UI6 Free Text"),
+      sent(R6_IDS.q_np, "coordinator", true, 0, "01_011_0107_1_1"),
+    ]);
+    // the same pairs the probe sent and the server accepted
+    expect(authCalls().slice(1).map((a) => [a!._seen_total, a!._seen_item])).toEqual([R6_SENT.q_none, R6_SENT.q_free, R6_SENT.q_np]);
   });
 
   it("shift card (D10/D12): the cleared visit is signed twice at the $233 it shows, and bills it", async () => {
     operator = true;
-    rpc.get_shifts_awaiting_authorization = { data: R5_QUEUE, error: null };
+    rpc.get_shifts_awaiting_authorization = { data: R6_QUEUE, error: null };
     rpc.authorize_shift = { data: FRESH_1, error: null };
     renderPage();
     fireEvent.click(within(await cardRow("4 Nov 2026")).getByRole("button", { name: "Authorise (SC)" }));
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Coordinator sign-off recorded — PRTCAS must sign next.", undefined));
-    expect(authCalls()).toEqual([{ _shift_id: R_SHIFT, _role: "coordinator", _approve: true, _note: null, _seen_total: 233 }]);
+    expect(authCalls()).toEqual([sent(R_SHIFT, "coordinator", true, 233, "01_011_0107_1_1")]);
     rpc.authorize_shift = { data: FRESH_2, error: null };
     fireEvent.click(within(await cardRow("4 Nov 2026")).getByRole("button", { name: "Authorise (PRTCAS)" }));
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Shift authorised — $233.00 added to the week's draft invoice.", undefined));
-    expect(authCalls()[1]).toEqual({ _shift_id: R_SHIFT, _role: "provider", _approve: true, _note: null, _seen_total: 233 });
+    expect(authCalls()[1]).toEqual(sent(R_SHIFT, "provider", true, 233, "01_011_0107_1_1"));
     expect(toastMock.warning).not.toHaveBeenCalled();
     expect(toastMock.error).not.toHaveBeenCalled();
   });
 
+  it("shift card (D20): a visit with cents is shown, signed twice and billed at exactly $152.55", async () => {
+    rpc.get_shifts_awaiting_authorization = { data: R6_QUEUE, error: null };
+    rpc.authorize_shift = { data: R6_CENTS_PENDING, error: null };
+    const first = renderPage();
+    const row = await cardRow("25 Oct 2026");
+    expect(row.textContent).toContain("$152.55 · 1.5 h × $101.70/h");
+    fireEvent.click(within(row).getByRole("button", { name: "Authorise (SC)" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Coordinator sign-off recorded — PRTCAS must sign next.", undefined));
+    expect(authCalls()).toEqual([sent(R6_IDS.q_cents, "coordinator", true, 152.55, "01_011_0107_1_1")]);
+    first.unmount();
+    // PRTCAS's list shows the coordinator's sign-off, at the same $152.55
+    operator = true;
+    rpc.get_shifts_awaiting_authorization = { data: R6_CENTS_QUEUE_ADM, error: null };
+    rpc.authorize_shift = { data: R6_CENTS_AUTHORIZED, error: null };
+    renderPage();
+    const [adm] = await cardRows();
+    expect(adm.textContent).toContain("· SC ✓");
+    expect(adm.textContent).toContain("$152.55 · 1.5 h × $101.70/h");
+    fireEvent.click(within(adm).getByRole("button", { name: "Authorise (PRTCAS)" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Shift authorised — $152.55 added to the week's draft invoice.", undefined));
+    expect(authCalls()[1]).toEqual(sent(R6_IDS.q_cents, "provider", true, 152.55, "01_011_0107_1_1"));
+    expect(toastMock.warning).not.toHaveBeenCalled();
+  });
+
   it("shift card (D12): amount_changed is an honest warning, nothing is claimed, and the list is re-read with the new amount", async () => {
-    rpc.get_shifts_awaiting_authorization = { data: R5_QUEUE, error: null };
-    rpc.authorize_shift = { data: null, error: R5_AMOUNT_CHANGED };
+    rpc.get_shifts_awaiting_authorization = { data: R6_QUEUE, error: null };
+    rpc.authorize_shift = { data: null, error: R6_AMOUNT_CHANGED };
     renderPage();
     const shown = await cardRow("23 Oct 2026");
     expect(shown.textContent).toContain("$200.00 · 2 h × $100.00/h");
     const before = listCalls();
     // meanwhile a manager raised r2 to 2.4 h: the server now has $240, and so will the re-read list
-    rpc.get_shifts_awaiting_authorization = { data: R5_QUEUE_REREAD, error: null };
+    rpc.get_shifts_awaiting_authorization = { data: R6_QUEUE_REREAD, error: null };
     fireEvent.click(within(shown).getByRole("button", { name: "Authorise (SC)" }));
     await waitFor(() => expect(toastMock.warning).toHaveBeenCalledWith("The amount changed since the list was loaded, so nothing was recorded.",
       { description: "This shift now bills $240.00; you were shown $200.00. The list has been refreshed — check the new amount, then sign or reject again." }));
-    expect(authCalls()).toEqual([{ _shift_id: R2_SHIFT, _role: "coordinator", _approve: true, _note: null, _seen_total: 200 }]);
+    expect(authCalls()).toEqual([sent(R2_SHIFT, "coordinator", true, 200, "01_011_0107_1_1")]);
     expect(toastMock.success).not.toHaveBeenCalled();
     expect(toastMock.error).not.toHaveBeenCalled();
     await waitFor(() => expect(listCalls()).toBeGreaterThan(before));
     await waitFor(async () => expect((await cardRows()).map((r) => r.textContent)).toEqual([
-      "RV Alice · UI5 Sub Worker23 Oct 2026 · rostered 09:00–11:00 · completed$240.00 · 2.4 h × $100.00/hAuthorise (SC)Reject",
+      `RV Alice · UI6 Sub Worker23 Oct 2026 · rostered 09:00–11:00 · completed$240.00 · 2.4 h × $100.00/h${PAPL}Authorise (SC)Reject`,
     ]));
     // signing again sends the new amount the row now shows
-    rpc.authorize_shift = { data: R5_PENDING_240, error: null };
+    rpc.authorize_shift = { data: R6_PENDING_240, error: null };
     fireEvent.click(within(await cardRow("23 Oct 2026")).getByRole("button", { name: "Authorise (SC)" }));
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Coordinator sign-off recorded — PRTCAS must sign next.", undefined));
-    expect(authCalls()[1]).toEqual({ _shift_id: R2_SHIFT, _role: "coordinator", _approve: true, _note: null, _seen_total: 240 });
+    expect(authCalls()[1]).toEqual(sent(R2_SHIFT, "coordinator", true, 240, "01_011_0107_1_1"));
   });
 
-  it("shift card (D12): a rejection sends the shown amount too, and its amount_changed is the same warning", async () => {
+  it("shift card (D17): item_changed is an honest warning, nothing is claimed, and the list is re-read with the new item", async () => {
     operator = true;
-    rpc.get_shifts_awaiting_authorization = { data: R5_QUEUE, error: null };
-    rpc.authorize_shift = { data: null, error: R5_REJECT_AMOUNT_CHANGED };
+    rpc.get_shifts_awaiting_authorization = { data: R6_QUEUE, error: null };
+    rpc.authorize_shift = { data: null, error: R6_ITEM_CHANGED };
+    renderPage();
+    const shown = await cardRow("17 Nov 2026");
+    expect(shown.textContent).toContain(`$100.00 · 1 h × $100.00/h${PAPL}`);
+    const before = listCalls();
+    // meanwhile another manager moved q_race to a per-occurrence item at the same $100
+    rpc.get_shifts_awaiting_authorization = { data: R6_ITEM_REREAD, error: null };
+    fireEvent.click(within(shown).getByRole("button", { name: "Authorise (SC)" }));
+    await waitFor(() => expect(toastMock.warning).toHaveBeenCalledWith("The support item changed since the list was loaded, so nothing was recorded.",
+      { description: "This shift now bills on item UI6_EACH_ITEM; you were shown item 01_011_0107_1_1. The list has been refreshed — check the new support item, then sign or reject again." }));
+    expect(authCalls()).toEqual([sent(R6_IDS.q_race, "coordinator", true, 100, "01_011_0107_1_1")]);
+    expect(toastMock.success).not.toHaveBeenCalled();
+    expect(toastMock.error).not.toHaveBeenCalled();
+    await waitFor(() => expect(listCalls()).toBeGreaterThan(before));
+    const W = "RV Alice · UI6 Sub Worker";
+    const B = "Authorise (SC)Authorise (PRTCAS)Reject";
+    await waitFor(async () => expect((await cardRows()).map((r) => r.textContent)).toEqual([
+      `${W}17 Nov 2026 · rostered 19:00–20:00 · scheduled$100.00 · 1 × $100.00 each · 1 hSupport item UI6_EACH_ITEM · UI6 per-occurrence item${B}`,
+      `${W}18 Nov 2026 · rostered 19:00–21:00 · scheduled$200.00 · 2 h × $100.00/h${PAPL}${B}`,
+      `${W}19 Nov 2026 · rostered 19:00–21:00 · scheduled$200.00 · 2 h × $100.00/hNo NDIS support item${B}`,
+    ]));
+    // signing again sends the item the row now shows; so does a rejection of the row that lost its item
+    rpc.authorize_shift = { data: R6_RACE_PENDING, error: null };
+    fireEvent.click(within(await cardRow("17 Nov 2026")).getByRole("button", { name: "Authorise (SC)" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Coordinator sign-off recorded — PRTCAS must sign next.", undefined));
+    expect(authCalls()[1]).toEqual(sent(R6_IDS.q_race, "coordinator", true, 100, "UI6_EACH_ITEM"));
+    rpc.authorize_shift = { data: R6_EACH_REJECTED, error: null };
+    fireEvent.click(within(await cardRow("19 Nov 2026")).getByRole("button", { name: "Reject" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Shift authorisation rejected.", undefined));
+    expect(authCalls()[2]).toEqual(sent(R6_IDS.q_drop, "provider", false, 200, ""));
+  });
+
+  it("shift card (D17): an item given or removed after the list was read is the same warning, naming 'no support item'", async () => {
+    rpc.get_shifts_awaiting_authorization = { data: R6_QUEUE, error: null };
+    rpc.authorize_shift = { data: null, error: R6_ITEM_SET };
+    renderPage();
+    const row = await cardRow("18 Nov 2026");
+    expect(row.textContent).toContain("No NDIS support item");
+    fireEvent.click(within(row).getByRole("button", { name: "Authorise (SC)" }));
+    await waitFor(() => expect(toastMock.warning).toHaveBeenCalledWith("The support item changed since the list was loaded, so nothing was recorded.",
+      { description: "This shift now bills on item 01_011_0107_1_1; you were shown no support item. The list has been refreshed — check the new support item, then sign or reject again." }));
+    expect(authCalls()).toEqual([sent(R6_IDS.q_set, "coordinator", true, 200, "")]);
+    rpc.authorize_shift = { data: null, error: R6_ITEM_DROPPED };
+    fireEvent.click(within(await cardRow("19 Nov 2026")).getByRole("button", { name: "Reject" }));
+    await waitFor(() => expect(toastMock.warning).toHaveBeenCalledWith("The support item changed since the list was loaded, so nothing was recorded.",
+      { description: "This shift now bills on no support item; you were shown item 01_011_0107_1_1. The list has been refreshed — check the new support item, then sign or reject again." }));
+    expect(authCalls()[1]).toEqual(sent(R6_IDS.q_drop, "coordinator", false, 200, "01_011_0107_1_1"));
+    expect(toastMock.error).not.toHaveBeenCalled();
+    expect(toastMock.success).not.toHaveBeenCalled();
+  });
+
+  it("shift card (D12): a rejection sends the shown amount and item too, and its amount_changed is the same warning", async () => {
+    operator = true;
+    rpc.get_shifts_awaiting_authorization = { data: R6_QUEUE, error: null };
+    rpc.authorize_shift = { data: null, error: R6_REJECT_AMOUNT_CHANGED };
     renderPage();
     fireEvent.click(within(await cardRow("23 Oct 2026")).getByRole("button", { name: "Reject" }));
     await waitFor(() => expect(toastMock.warning).toHaveBeenCalledWith("The amount changed since the list was loaded, so nothing was recorded.",
       { description: "This shift now bills $240.00; you were shown $200.00. The list has been refreshed — check the new amount, then sign or reject again." }));
-    expect(authCalls()).toEqual([{ _shift_id: R2_SHIFT, _role: "provider", _approve: false, _note: null, _seen_total: 200 }]);
-    rpc.authorize_shift = { data: R5_EACH_REJECTED, error: null };
-    fireEvent.click(within(await cardRow("13 Nov 2026")).getByRole("button", { name: "Reject" }));
+    expect(authCalls()).toEqual([sent(R2_SHIFT, "provider", false, 200, "01_011_0107_1_1")]);
+    rpc.authorize_shift = { data: R6_EACH_REJECTED, error: null };
+    fireEvent.click(within(await cardRow("14 Nov 2026")).getByRole("button", { name: "Reject" }));
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Shift authorisation rejected.", undefined));
-    expect(authCalls()[1]).toEqual({ _shift_id: R5_IDS.q_each, _role: "provider", _approve: false, _note: null, _seen_total: 100 });
+    expect(authCalls()[1]).toEqual(sent(R6_IDS.q_each, "provider", false, 100, "UI6_EACH_ITEM"));
   });
 
-  it("shift card (D12): a visit with no price is shown and signed at $0.00", async () => {
-    rpc.get_shifts_awaiting_authorization = { data: R5_QUEUE, error: null };
-    rpc.authorize_shift = { data: R5_NP_PENDING, error: null };
+  it("shift card (D12): a visit with no price is shown and signed at $0.00, on its item", async () => {
+    rpc.get_shifts_awaiting_authorization = { data: R6_QUEUE, error: null };
+    rpc.authorize_shift = { data: R6_NP_PENDING, error: null };
     renderPage();
-    fireEvent.click(within(await cardRow("12 Nov 2026")).getByRole("button", { name: "Authorise (SC)" }));
+    fireEvent.click(within(await cardRow("13 Nov 2026")).getByRole("button", { name: "Authorise (SC)" }));
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Coordinator sign-off recorded — PRTCAS must sign next.", undefined));
-    expect(authCalls()).toEqual([{ _shift_id: R5_IDS.q_np, _role: "coordinator", _approve: true, _note: null, _seen_total: 0 }]);
+    expect(authCalls()).toEqual([sent(R6_IDS.q_np, "coordinator", true, 0, "01_011_0107_1_1")]);
   });
 
-  it("shift card (D12): amount_required is a warning, and the list is re-read", async () => {
-    rpc.get_shifts_awaiting_authorization = { data: R5_QUEUE, error: null };
-    rpc.authorize_shift = { data: null, error: R5_AMOUNT_REQUIRED };
+  it("shift card (D12, D17): amount_required and item_required are warnings, and the list is re-read", async () => {
+    rpc.get_shifts_awaiting_authorization = { data: R6_QUEUE, error: null };
+    rpc.authorize_shift = { data: null, error: R6_AMOUNT_REQUIRED };
     renderPage();
-    const row = await cardRow("11 Nov 2026");
-    const before = listCalls();
+    const row = await cardRow("12 Nov 2026");
+    let before = listCalls();
     fireEvent.click(within(row).getByRole("button", { name: "Authorise (SC)" }));
     await waitFor(() => expect(toastMock.warning).toHaveBeenCalledWith("Nothing was recorded: the amount you were shown wasn't sent with your decision.",
       { description: "Reload the page, check the amount, then sign or reject again." }));
-    expect(toastMock.error).not.toHaveBeenCalled();
     await waitFor(() => expect(listCalls()).toBeGreaterThan(before));
+    rpc.authorize_shift = { data: null, error: R6_ITEM_REQUIRED };
+    before = listCalls();
+    fireEvent.click(within(await cardRow("12 Nov 2026")).getByRole("button", { name: "Authorise (SC)" }));
+    await waitFor(() => expect(toastMock.warning).toHaveBeenCalledWith("Nothing was recorded: the support item you were shown wasn't sent with your decision.",
+      { description: "Reload the page, check the support item, then sign or reject again." }));
+    await waitFor(() => expect(listCalls()).toBeGreaterThan(before));
+    expect(toastMock.error).not.toHaveBeenCalled();
+    expect(toastMock.success).not.toHaveBeenCalled();
   });
 
-  it("shift card (D12): a row whose amount didn't load can't be signed or rejected", async () => {
+  it("shift card (D18): a sign-off that cleared the earlier one says the other person must sign again, and the list is re-read", async () => {
     operator = true;
-    rpc.get_shifts_awaiting_authorization = { data: [ROW_NO_AMOUNT], error: null };
+    rpc.get_shifts_awaiting_authorization = { data: R6_CLR_QUEUE_ADM, error: null };
+    rpc.authorize_shift = { data: R6_CLR_CLEARED, error: null };
     renderPage();
     const [row] = await cardRows();
-    expect(row.textContent).toContain("— · The amount didn't load — reload the page before signing.");
-    const buttons = within(row).getAllByRole("button");
-    expect(buttons.map((b) => b.textContent)).toEqual(["Authorise (SC)", "Authorise (PRTCAS)", "Reject"]);
-    for (const b of buttons) { expect(b).toBeDisabled(); fireEvent.click(b); }
+    expect(row.textContent).toContain("· SC ✓");
+    expect(within(row).queryByRole("button", { name: "Authorise (SC)" })).toBeNull();
+    const before = listCalls();
+    rpc.get_shifts_awaiting_authorization = { data: R6_CLR_QUEUE_MGR, error: null };
+    fireEvent.click(within(row).getByRole("button", { name: "Authorise (PRTCAS)" }));
+    await waitFor(() => expect(toastMock.warning).toHaveBeenCalledWith("PRTCAS sign-off recorded, but the coordinator's earlier sign-off no longer counts.",
+      { description: "The shift changed after the coordinator signed, so a coordinator must sign again for what the list shows now." }));
+    expect(toastMock.success).not.toHaveBeenCalled();
+    expect(authCalls()).toEqual([sent(R6_IDS.q_clr, "provider", true, 200, "01_011_0107_1_1")]);
+    await waitFor(() => expect(listCalls()).toBeGreaterThan(before));
+    // the re-read row: PRTCAS's sign-off given, the coordinator's to give again
+    await waitFor(async () => expect((await cardRows())[0].textContent).toContain("· PRTCAS ✓"));
+    const [now] = await cardRows();
+    expect(now.textContent).not.toContain("SC ✓");
+    expect(within(now).getByRole("button", { name: "Authorise (SC)" })).toBeEnabled();
+  });
+
+  it("shift card (D12, D17): a row whose amount or item didn't load can't be signed or rejected", async () => {
+    operator = true;
+    rpc.get_shifts_awaiting_authorization = { data: [ROW_NO_AMOUNT, { ...ROW_NO_ITEM, shift_id: "no-item", shift_date: "2026-11-21" },
+      { ...ROW_ONLY_ITEM, shift_id: "only-item", shift_date: "2026-11-22" }], error: null };
+    renderPage();
+    const [noAmount, noItem, onlyItem] = await cardRows();
+    expect(onlyItem.textContent).toContain(`— · The amount didn't load — reload the page before signing.${PAPL}`);
+    expect(noAmount.textContent).toContain("— · The amount didn't load — reload the page before signing.");
+    expect(noItem.textContent).toContain("$200.00 · 2 h × $100.00/hThe support item didn't load — reload the page before signing.");
+    expect(within(noItem).getByTestId("auth-shift-item")).toHaveClass("text-destructive");
+    expect(within(noAmount).getByTestId("auth-shift-item").textContent).toBe("The support item didn't load — reload the page before signing.");
+    for (const row of [noAmount, noItem, onlyItem]) {
+      const buttons = within(row).getAllByRole("button");
+      expect(buttons.map((b) => b.textContent)).toEqual(["Authorise (SC)", "Authorise (PRTCAS)", "Reject"]);
+      for (const b of buttons) { expect(b).toBeDisabled(); fireEvent.click(b); }
+    }
     expect(authCalls()).toEqual([]);
   });
 
@@ -1190,5 +1468,6 @@ describe("SubcontractorClaims page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Authorise (SC)" }));
     await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith("Auditor logins can't sign off deliveries."));
     expect(toastMock.warning).not.toHaveBeenCalled();
+    expect(authCalls()).toEqual([{ _shift_id: "s1", _role: "coordinator", _approve: true, _note: null, _seen_total: 150, _seen_item: "01_011_0107_1_1" }]);
   });
 });

@@ -23397,6 +23397,7 @@ export type Database = {
           _approve: boolean
           _note?: string
           _role: string
+          _seen_item?: string
           _seen_total?: number
           _shift_id: string
         }
@@ -24200,6 +24201,8 @@ export type Database = {
           start_time: string
           status: string
           subcontractor_liability: boolean
+          support_item_name: string
+          support_item_number: string
           total: number
           unit: string
           unit_price: number

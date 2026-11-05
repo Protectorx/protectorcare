@@ -256,7 +256,7 @@ const d10Label = (id: string) => {
   const k = Object.entries(D10).find(([, v]) => v === id)?.[0];
   return k ? visitLabel("RV Alice", D10_DATES[k]) : "a selected shift";
 };
-const REAUTH = "the sign-offs were cleared because the hours or price changed — both people need to sign again (Subcontractor Claims → Shift authorisations)";
+const REAUTH = "the sign-offs were cleared because the hours, price or support item changed — both people need to sign again (Subcontractor Claims → Shift authorisations)";
 const results = (b: { results: unknown[] }) => b.results as unknown as BillResult[];
 
 describe("a visit whose sign-offs were cleared: awaiting re-authorisation (D10)", () => {
@@ -306,6 +306,11 @@ describe("a visit whose sign-offs were cleared: awaiting re-authorisation (D10)"
 // W_S2 and W_Q_PRE the manager's (in-house n billed, then again; s2 a staged space visit; q_pre not delivered yet).
 const W_R3 = {"billed": false, "reason": "awaiting_reauthorisation"};
 const W_U = {"billed": false, "reason": "unauthorized_subcontractor"};
+// FIXES6 D17, round-6 probe (scratchpad rsc/fix6-ui/probe/d17_probe.sql; vt/fixtures6.py checks this copy and that the
+// round-5 copies around it are unchanged but for generated ids): r4 was signed by both at $200 on 01_011_0107_1_1,
+// delivered on time, then a manager moved it to another support item (the shift's scope trigger cleared the sign-offs,
+// marker "support item"); the worker's own bill_my_completed_shift.
+const W_R4 = {"billed": false, "reason": "awaiting_reauthorisation"};
 const W_N = {"unit": "H", "hours": 2.00, "total": 200.00, "billed": true, "fee_pct": null, "quantity": 2.00, "config_key": "ndis.ndia_managed", "invoice_id": "c3349843-7fbf-4098-9fab-e015fa354ae1", "week_start": "2026-10-19", "claim_route": "ndia_proda", "new_invoice": false, "week_closed": true, "line_item_id": "004ff257-2c03-4023-879d-19cb6b5f1205", "budget_debited": true, "claim_on_issue": true, "invoice_number": "DRAFT-c3349843-7fbf-4098-9fab-e015fa354ae1", "invoice_status": "draft", "ndis_claim_created": false, "remittance_created": false, "classification_version": "1"};
 const W_N_AGAIN = {"billed": true, "existing": true, "invoice_id": "c3349843-7fbf-4098-9fab-e015fa354ae1", "invoice_number": "DRAFT-c3349843-7fbf-4098-9fab-e015fa354ae1"};
 const W_S2 = {"billed": false, "reason": "awaiting_claim_review"};
@@ -317,8 +322,13 @@ describe("the completion wizard's billing toast (D15)", () => {
   it("a visit awaiting re-authorisation: From Shifts' words, then who reviews it", () => {
     expect(completionBillingToast(W_R3, "RV Alice")).toEqual({
       tone: "warning", message: NOT_BILLED,
-      description: `The sign-offs were cleared because the hours or price changed — both people need to sign again (Subcontractor Claims → Shift authorisations). ${OFFICE}`,
+      description: `The sign-offs were cleared because the hours, price or support item changed — both people need to sign again (Subcontractor Claims → Shift authorisations). ${OFFICE}`,
     });
+  });
+  it("a visit whose support item was edited after both sign-offs (D17): the same words, which name the item", () => {
+    const t = completionBillingToast(W_R4, "RV Alice")!;
+    expect(t).toEqual(completionBillingToast(W_R3, "RV Alice"));
+    expect(t.description).toContain("because the hours, price or support item changed");
   });
   it("every other real refusal also uses refusalText, never the raw code", () => {
     for (const [bill, words] of [
