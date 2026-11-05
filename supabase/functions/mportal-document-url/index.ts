@@ -5,6 +5,7 @@
 // their own participant — and audit-logs the open. Only then is the link signed with the service key.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { objectPathSegments } from "../_shared/storage-path.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -54,6 +55,9 @@ serveWithSentry("mportal-document-url", async (req) => {
   }
   const doc = data as { path?: string; name?: string } | null;
   if (!doc?.path) return json({ error: "document_not_found" }, 404);
+  // The RPC requires client-docs/{tenant}/{client}/ as a text prefix; the path must also be a plain key once the
+  // storage service has decoded it, or "%2e%2e" segments would take the signed link out of that folder (round 5).
+  if (!objectPathSegments(doc.path)) return json({ error: "document_not_found" }, 404);
 
   const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
   const { data: signed, error: signErr } = await admin.storage.from("files")

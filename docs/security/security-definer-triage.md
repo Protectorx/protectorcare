@@ -617,3 +617,79 @@ row, but the edge functions will refuse to open such a path.
   accepts only `{tenant}/usign/{envelope}/` sources, so it refuses `start-agreement-esign`'s
   `agreements/{entity}-{ts}.pdf` (`bad_document_path`). This is a functional bug from before this task, left unchanged. `usign/seal` accepts that agreement shape for the envelope's own entity, so sealing works
   once session does.
+
+## Round 5 (task #12): encoded paths, and the scenario matrix as a suite
+
+`20261029154000_encoded_path_ties.sql` (pinned by `supabase/tests/storage_path_ties_regression.sql`, section E) and
+`supabase/tests/cross_tenant_matrix_regression.sql` (generated; registered right after the storage path suite). Re-apply
+the five #12 migrations in order: re-applying `20261029153000` alone brings back its `storage_path_ok`.
+
+### Encoded paths (H1-ENC, FIXES5 J1)
+
+Round 4's verifier stored `{A}/usign/{env}/%2e%2e/%2e%2e/%2e%2e/{B}/client-docs/secret.pdf` as A's envelope source: both
+`storage_path_ok` and the edge helper split on `/` and refused only literal `.` / `..`. `@supabase/storage-js` puts the
+path into the request URL unencoded, the WHATWG URL parser (fetch) reads `%2e` / `%2E` as `.` and drops dot segments, and
+the storage API (storage-api v1.84.19, Fastify / find-my-way) decodes the object name once more, so the service role
+opened B's object. (Checked against that router's code from the local image: `scratchpad/t12/fix5/edge/storage_resolve.out`.)
+
+**Rule (b): judge the path as the storage service resolves it.** Each segment is percent-decoded until no `%XX` escape is
+left (`%252e` -> `%2e` -> `.`). The path is refused if an escape decodes to a control character or to a byte above 0x7E
+(part of a UTF-8 sequence, or an overlong `.` such as `%c0%ae`), or if a decoded segment is `.` / `..` or holds `/` or
+`\`. The bucket rule must hold for the segments as written **and** as decoded, so an id the rule anchors on is never an
+escape, and an escaped uuid folder (`%32...`) still counts as a tenant's folder for the platform rule. A `%` that starts no
+escape (`50% off.pdf`) stays as it is; `?` and `#` stay too (the URL parser cuts the path there, inside segments the rule
+has already judged). The edge helper (`objectPathViews`) applies the same rule; `src/test/fixtures/storage-paths.json`
+(63 cases) is run by both, and a vitest check fails unless the SQL suite has exactly the same rows inline.
+
+Why not rule (a), refusing every `%`: DocumentsTab stores the user's own file name unchanged
+(`client-docs/{tenant}/{client}/{ts}-{file.name}`), so `My%20Report.pdf` is a real upload today (the storage API stores it
+as `My Report.pdf`). Every other writer replaces `%` with `_` or builds a fixed name: ServiceAgreementsRegister and
+CoordCase (`[^\w.-]+` -> `_`), QualificationDialog and worker-mobile-qualification-upload (`[^A-Za-z0-9._-]+`),
+PmInvoiceIntakePanel and pm-invoice-email-inbound (`[^\w.-]+`), worker-mobile-document-upload (`workerDocumentPath`),
+participant-reports (`[^\w.\-() ]+`), EsignPrepare (`source.pdf`), start-agreement-esign, usign/seal, submit-form and
+compliance-business-profile (ids, timestamps, fixed names). Note that the storage API itself refuses an object key with
+`%`, `#` or any non-ASCII character (`VALID_OBJECT_KEY`), so DocumentsTab cannot upload `50% off.pdf` or `résumé.pdf`
+today, rule or no rule (left as it is; not this task).
+
+**Edge sites that judged the raw text** now use the helper: `usign-public/session` (a `startsWith` on the source),
+`mportal-document-url` (the RPC's prefix test plus `objectPathSegments` before signing) and `bulk-upload-compliance`
+(`startsWith` + `includes("..")` let `{tenant}/%2e%2e/{other}/x.pdf` upload into another tenant's folder of
+compliance-docs with the service role; it now also requires `tenantFolderPathOk`). Every other caller of the helper
+gains the rule unchanged.
+
+**Pins:** storage path suite E1 (the shared list), E2-E7 (every guarded column and RPC refuses `%2e%2e`, `.%2e`, `%2e.`,
+`%2E%2E`, `%2e%2E`, `%252e%252e`, `%25252e%25252E` and mixed forms, for every persona, with the exact refusal), E8 (spaces,
+brackets, unicode, a `%` sign, an escaped space and a `#` still save), E9 (the server-only path columns too; 2,046 probes
+in all); `src/test/storage-path-encoding.test.ts` (the list
+through every helper, the storage resolution of every accepted path, the encoded variants on every helper, the three call
+sites). Mutation: 18 SQL and 20 TS mutants of the decode / refuse logic, all killed (`scratchpad/t12/fix5/mut/j1/`).
+
+### The scenario matrix (MATRIX-NOT-RUN, FIXES5 J2)
+
+A generator (`scratchpad/t12/fix5/gen/`, rules in `RULES.md` there) reads the catalog and writes a static suite: for each
+of the 302 client-writable tables (300 covered) and 16 personas, the base write, ON CONFLICT DO UPDATE on every
+primary key / unique key against tenant B's row and on A's own row re-pointed at B, every login column set to an
+unlinked tenant-less login and to a linked one, updates and inserts naming B's rows with the logins unchanged, worker
+A's own row on the tables that let a login update its own rows (nobody hands it to another login or moves it to B),
+unmapped polymorphic types, encoded storage paths, and the tie helpers with NULL ids, missing anchors and relations
+outside the map: 4,307 probes, 68,912 runs, 47 s on the CI wrapper (the whole CI replica: 117/117, 3 min 19 s). Each outcome is exact, and the generator refuses to write
+the file unless every outcome meets its rule; the header lists coverage, what was not covered, and every accepted case.
+Mutation: 22 mutants that loosen a tie, a guard or a policy (restrictive ties dropped or checking nothing, the guard
+triggers disabled or blind to a kind, each helper returning true, a permissive policy opened, the storage guard and the
+pre-round-5 path rule, the owner-update check of notifications), each run inside the suite's transaction: all 22 make
+the suite fail (`scratchpad/t12/fix5/mut/j2/summary.txt`). 20 are caught by a probe that then writes what it must not,
+J10 by a helper answering for a relation outside the map, and J11 (the auditor read-only trigger disabled) by the
+auditor's refusal changing from the trigger's to RLS's or to nothing matched. The first run left one alive
+(notifications' owner check), which is why K9 exists. Accepted (pinned as they are, owned elsewhere): `ndis_claims` (tenant A's managers can insert / re-point claims naming
+tenant B's client, invoice, shift, booking, funding period, classification: task #10's policies, which the gate already
+lists as #10's; the pins flip when #10 lands, so regenerate then) and `auditor_assignments` (platform admins assign
+auditors to any tenant: task #5's surface). Observed, pinned: an unmapped polymorphic type naming B's client is stored on
+10 tables (the generated ties' ELSE branch); the readers checked (ActivityTimeline, ChatterBox, FileUpload,
+communication-service, run_retention_sweep) filter on type and id within the tenant, so it names nothing for them.
+
+### Report correction (REPORT-REPLAY, FIXES5 J3)
+
+Round 1's replay #4 (`verify/legit/replay.sql`) used the placeholder path `client-docs/a.pdf`, which names no tenant
+folder; since round 4 the storage path guard refuses it (42501), with and without the ties, and that is now its expected
+outcome. DocumentsTab's real shape (`client-docs/{tenant}/{client}/{ts}-{name}`) inserts. The corrected copy with
+explicit expectations is `scratchpad/t12/fix5/legit/replay_r5.sql`.

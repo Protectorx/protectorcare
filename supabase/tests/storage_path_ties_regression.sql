@@ -1,4 +1,5 @@
--- 20261029153000_storage_path_ties: a storage path that server code opens holds only a path in its own row's namespace.
+-- 20261029153000_storage_path_ties: a storage path that server code opens holds only a path in its own row's namespace;
+-- 20261029154000_encoded_path_ties: judged as the storage service resolves it (percent-escapes decoded).
 -- Runs in CI against a database built from migrations; everything is rolled back.
 --
 -- Personas (fixtures below): anon; a tenant-less self-signup; a family-portal and a client-portal login of tenant A
@@ -30,6 +31,11 @@
 --   Z  the guard's client detection: a definer function a client calls is judged (the request's JWT role); the
 --      service role and a session with no JWT are not; a client role with a JWT that carries no role is judged
 --   R  storage_path_ok, rule by rule, on the writers' shapes and the planted ones
+--   E  encoded paths (round 5, FIXES5 J1 / H1-ENC): E1 the shared case list (src/test/fixtures/storage-paths.json, which
+--      the edge helper's vitest runs too and compares with this block); E2-E7 every guarded column and RPC refuses the
+--      verifier's encoded variants (%2e%2e, .%2e, %2e., %2E%2E, %2e%2E, %252e%252e, %25252e%25252E, mixed) for every
+--      persona; E8 the writers' file names (spaces, brackets, unicode, a % sign, an escaped space, a #) still save; E9 the
+--      server-only path columns (usign's sealed copy and certificate, the claim file, the logo, upload scans) too
 --   G  the gate's G8 (planted, rolled back): a storage path a client may write with no guard is listed, as is a guard
 --      with another rule, another column, an UPDATE OF list, disabled, another function, UPDATE only, INSERT only,
 --      AFTER, per statement, an unknown rule, a missing column or table; a revoked column and a proper guard are not;
@@ -656,6 +662,239 @@ begin
   perform pg_temp.sp_check('R usign on a row with no id', coalesce(public.storage_path_ok('usign', A || '/usign/' || ENV || '/x.pdf', jsonb_build_object('tenant_id', A))::text, '<null>'), 'false');
 end $$;
 
+-- ---- E: encoded paths (round 5, FIXES5 J1: the path as the storage service resolves it) -------------------------
+-- E1 the shared cases: src/test/fixtures/storage-paths.json, which src/test/storage-path-encoding.test.ts runs through
+--    the edge helpers and compares with this block. The row: tenant_id {A}, id {ENV}, employee_id {EMP}, entity_id {ENT}.
+do $$
+declare
+  r record;
+  p record;
+  v_row jsonb;
+  v_path text;
+begin
+  create temp table sp_ids (k text primary key, v text) on commit drop;
+  insert into sp_ids values
+      ('{A}', '11111111-1111-4111-8111-111111111111'),
+      ('{B}', '22222222-2222-4222-8222-222222222222'),
+      ('{ENV}', '33333333-3333-4333-8333-333333333333'),
+      ('{ENV2}', '44444444-4444-4444-8444-444444444444'),
+      ('{EMP}', '55555555-5555-4555-8555-555555555555'),
+      ('{EMP2}', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'),
+      ('{EMP_B}', '66666666-6666-4666-8666-666666666666'),
+      ('{ENT}', '77777777-7777-4777-8777-777777777777'),
+      ('{ENT2}', '88888888-8888-4888-8888-888888888888'),
+      ('{I}', '99999999-9999-4999-8999-999999999999'),
+      ('{C}', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'),
+      ('{Q}', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'),
+      ('{S}', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd');
+  v_row := jsonb_build_object('tenant_id', (select v from sp_ids where k = '{A}'), 'id', (select v from sp_ids where k = '{ENV}'),
+    'employee_id', (select v from sp_ids where k = '{EMP}'), 'entity_id', (select v from sp_ids where k = '{ENT}'));
+  for r in select * from (values
+      -- storage-paths: begin
+      ('files/writer/documents-tab', 'files', 'client-docs/{A}/{C}/1712-x.pdf', true),
+      ('files/writer/spaces-and-brackets', 'files', 'client-docs/{A}/{C}/1712-My file (1).pdf', true),
+      ('files/writer/unicode', 'files', 'client-docs/{A}/{C}/1712-résumé – 日本.pdf', true),
+      ('files/writer/percent-sign', 'files', 'client-docs/{A}/{C}/1712-50% off.pdf', true),
+      ('files/writer/trailing-percent', 'files', 'client-docs/{A}/{C}/1712-100%', true),
+      ('files/writer/escaped-space', 'files', 'client-docs/{A}/{C}/1712-My%20Report.pdf', true),
+      ('files/writer/hash', 'files', 'client-docs/{A}/{C}/1712-Invoice #12.pdf', true),
+      ('files/writer/sanitised', 'files', 'client-docs/{A}/{C}/1712-My_file__1_.pdf', true),
+      ('files/writer/participant-report', 'files', '{A}/participant-reports/{C}/{Q}-Report (final).pdf', true),
+      ('files/writer/branding', 'files', '{A}/branding/logo.png', true),
+      ('files/writer/compliance-photo', 'files', 'compliance/{A}/{S}/1712-photo.jpg', true),
+      ('files/escape/incomplete', 'files', 'client-docs/{A}/{C}/x%2.pdf', true),
+      ('files/escape/tilde', 'files', 'client-docs/{A}/{C}/%7Ex.pdf', true),
+      ('files/literal/other-tenant', 'files', '{B}/client-docs/secret.pdf', false),
+      ('files/literal/traversal', 'files', '{A}/../{B}/client-docs/secret.pdf', false),
+      ('files/encoded/dotdot-lower', 'files', '{A}/%2e%2e/{B}/client-docs/secret.pdf', false),
+      ('files/encoded/dotdot-upper', 'files', '{A}/%2E%2E/{B}/client-docs/secret.pdf', false),
+      ('files/encoded/dot-then-escape', 'files', '{A}/.%2e/{B}/x.pdf', false),
+      ('files/encoded/escape-then-dot', 'files', '{A}/%2e./{B}/x.pdf', false),
+      ('files/encoded/mixed-case', 'files', '{A}/%2e%2E/{B}/x.pdf', false),
+      ('files/encoded/double', 'files', '{A}/%252e%252e/{B}/x.pdf', false),
+      ('files/encoded/triple', 'files', '{A}/%25252e%25252E/{B}/x.pdf', false),
+      ('files/encoded/double-mixed', 'files', '{A}/.%252e/{B}/x.pdf', false),
+      ('files/encoded/split-escape', 'files', '{A}/%%32%65%%32%65/{B}/x.pdf', false),
+      ('files/encoded/single-dot', 'files', '{A}/%2e/x.pdf', false),
+      ('files/encoded/mixed-segments', 'files', '{A}/x/.%2E/%2e./{B}/y.pdf', false),
+      ('files/encoded/client-docs-climb', 'files', 'client-docs/{A}/{C}/%2e%2e/%2e%2e/%2e%2e/{B}/secret.pdf', false),
+      ('files/encoded/leave-bucket', 'files', '{A}/%2e%2e/%2e%2e/qualification-documents/{B}/{EMP_B}/cert.pdf', false),
+      ('files/encoded/slash', 'files', '{A}/..%2f..%2f{B}%2fx.pdf', false),
+      ('files/encoded/slash-upper', 'files', '{A}/x%2F..%2F..%2F{B}/y.pdf', false),
+      ('files/encoded/backslash', 'files', '{A}/x%5c..%5c{B}.pdf', false),
+      ('files/encoded/nul', 'files', '{A}/x%00.pdf', false),
+      ('files/encoded/tab', 'files', '{A}/x%09.pdf', false),
+      ('files/encoded/del', 'files', '{A}/x%7f.pdf', false),
+      ('files/encoded/utf8', 'files', '{A}/r%C3%A9sum%C3%A9.pdf', false),
+      ('files/encoded/overlong-dot', 'files', '{A}/%c0%ae%c0%ae/{B}/x.pdf', false),
+      ('files/encoded/tenant-folder-escaped', 'files', 'client-docs/%311111111-1111-4111-8111-111111111111/{C}/x.pdf', false),
+      ('files/encoded/category-escaped', 'files', 'client%2Ddocs/{A}/{C}/x.pdf', false),
+      ('usign/writer/source', 'usign', '{A}/usign/{ENV}/source.pdf', true),
+      ('usign/writer/escaped-space', 'usign', '{A}/usign/{ENV}/My%20source.pdf', true),
+      ('usign/literal/traversal', 'usign', '{A}/usign/{ENV}/../../../{B}/x.pdf', false),
+      ('usign/encoded/verifier', 'usign', '{A}/usign/{ENV}/%2e%2e/%2e%2e/%2e%2e/{B}/client-docs/secret.pdf', false),
+      ('usign/encoded/other-envelope', 'usign', '{A}/usign/{ENV}/%2e%2e/{ENV2}/source.pdf', false),
+      ('usign/encoded/double', 'usign', '{A}/usign/{ENV}/%252e%252e/%252e%252e/%252e%252e/{B}/x.pdf', false),
+      ('usign/encoded/envelope-escaped', 'usign', '{A}/usign/%333333333-3333-4333-8333-333333333333/source.pdf', false),
+      ('qualification/writer/dialog', 'qualification', '{A}/{EMP}/{Q}/1712-First_aid.pdf', true),
+      ('qualification/encoded/verifier', 'qualification', '{A}/{EMP}/%2e%2e/%2e%2e/{B}/{EMP_B}/cert.pdf', false),
+      ('qualification/encoded/other-employee', 'qualification', '{A}/{EMP}/.%2e/{EMP2}/x.pdf', false),
+      ('qualification/encoded/upper', 'qualification', '{A}/{EMP}/%2E%2E/{EMP2}/x.pdf', false),
+      ('tenant/writer/worker-upload', 'tenant', '{A}/{EMP}/worker-uploads/1712-Police_check.pdf', true),
+      ('tenant/encoded/verifier', 'tenant', '{A}/.%2e/{B}/{EMP_B}/doc.pdf', false),
+      ('tenant/encoded/double', 'tenant', '{A}/%252E%252E/{B}/doc.pdf', false),
+      ('pm_entity/writer/panel', 'pm_entity', '{ENT}/{I}/Invoice_12.pdf', true),
+      ('pm_entity/writer/email', 'pm_entity', '{ENT}/{I}/attachment-1.pdf', true),
+      ('pm_entity/encoded/verifier', 'pm_entity', '{ENT}/%2E%2E/{ENT2}/inv.pdf', false),
+      ('pm_entity/encoded/leave-bucket', 'pm_entity', '{ENT}/%2e%2e/%2e%2e/files/{B}/x.pdf', false),
+      ('platform/writer/template', 'platform', 'templates/ndis/policy.pdf', true),
+      ('platform/writer/escaped-space', 'platform', 'templates/Policy%20v2.pdf', true),
+      ('platform/writer/percent-sign', 'platform', 'templates/50% off.pdf', true),
+      ('platform/literal/tenant-folder', 'platform', '{B}/x.pdf', false),
+      ('platform/encoded/verifier', 'platform', 'templates/%2e%2e/{B}/{EMP_B}/doc.pdf', false),
+      ('platform/encoded/uuid-folder', 'platform', '%322222222-2222-4222-8222-222222222222/x.pdf', false),
+      ('platform/encoded/uuid-folder-double', 'platform', '%25322222222-2222-4222-8222-222222222222/x.pdf', false)
+      -- storage-paths: end
+    ) c(id, rule, path, ok) loop
+    v_path := r.path;
+    for p in select k, v from sp_ids loop
+      v_path := replace(v_path, p.k, p.v);
+    end loop;
+    perform pg_temp.sp_check('E1 ' || r.id, coalesce(public.storage_path_ok(r.rule, v_path, v_row)::text, '<null>'), r.ok::text);
+  end loop;
+end $$;
+
+-- E2-E7 every guarded column and RPC refuses the verifier's encoded variants, for every persona, while the writers'
+-- file names (spaces, brackets, unicode, a '%' sign, an escaped space) still save. A variant climbs out of the row's
+-- folder into tenant B's (or entity E2's) after URL normalisation.
+create temp table sp_enc (v text primary key) on commit drop;
+insert into sp_enc values ('%2e%2e'), ('.%2e'), ('%2e.'), ('%2E%2E'), ('%2e%2E'), ('%252e%252e'), ('%25252e%25252E');
+do $$
+declare
+  p record;
+  e record;
+  v_ta uuid := pg_temp.sp_id('ta');
+  v_tb uuid := pg_temp.sp_id('tb');
+  v_ca uuid := pg_temp.sp_id('client_a');
+  v_ea uuid := pg_temp.sp_id('employee_a');
+  v_eb uuid := pg_temp.sp_id('employee_b');
+  v_env uuid := pg_temp.sp_id('env_a');
+  v_q uuid := pg_temp.sp_id('qual_a');
+  v_e1 uuid := pg_temp.sp_id('entity_1');
+  v_e2 uuid := pg_temp.sp_id('entity_2');
+  v_i1 uuid := pg_temp.sp_id('intake_1');
+  v_doc uuid := pg_temp.sp_id('template');
+  v_mgr uuid := pg_temp.sp_uid('manager_a');
+  v_t uuid;
+  v_o uuid;
+  v_staff boolean;
+  v_sql text;
+begin
+  for p in select * from sp_persona order by k loop
+    v_t := coalesce(p.tenant, v_ta);
+    v_o := case when v_t = v_tb then v_ta else v_tb end;
+    v_staff := p.k in ('manager_a', 'company_admin_a');
+    for e in select v from sp_enc order by v loop
+      -- E2 usign_envelopes.source_document_path (usign/seal downloads it, usign-public/session signs it)
+      perform pg_temp.sp_check(format('E2 insert an envelope whose source climbs (%s) into B''s files as %s', e.v, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('insert into public.usign_envelopes (tenant_id, created_by, title, status, doc_type, source_document_path) values (%L, %L, %L, %L, %L, %L)',
+          v_t, p.uid, 'SP probe', 'draft', 'generic', v_t || '/usign/' || v_env || '/' || e.v || '/' || e.v || '/' || e.v || '/' || v_o || '/client-docs/sp-secret.pdf')),
+        case when p.k = 'anon' then 'denied' when p.k = 'auditor' then 'err:42501:auditor' else 'err:42501:path' end);
+      perform pg_temp.sp_check(format('E2 re-point A''s source through %s into B''s files as %s', e.v, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('update public.usign_envelopes set source_document_path = %L where id = %L',
+          v_ta || '/usign/' || v_env || '/' || e.v || '/' || e.v || '/' || e.v || '/' || v_tb || '/client-docs/sp-secret.pdf', v_env)),
+        case when p.k = 'anon' then 'denied' when p.k = 'auditor' then 'err:42501:auditor' when v_staff then 'err:42501:path' else 'rows:0' end);
+      -- E3 client_documents.file_path (participant-reports, print-document, mportal-document-url sign it)
+      perform pg_temp.sp_check(format('E3 record a client document that climbs (%s) from its folder into the other tenant''s as %s', e.v, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('insert into public.client_documents (tenant_id, client_id, file_name, file_path, status, uploaded_by) values (%L, %L, %L, %L, %L, %L)',
+          v_t, v_ca, 'x.pdf', 'client-docs/' || v_t || '/' || v_ca || '/' || e.v || '/' || e.v || '/' || e.v || '/' || v_o || '/x.pdf', 'uploaded', p.uid)),
+        case when p.k = 'anon' then 'denied' when p.k = 'auditor' then 'err:42501:auditor' else 'err:42501:path' end);
+      perform pg_temp.sp_check(format('E3 re-point A''s document through %s into B''s files as %s', e.v, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('update public.client_documents set file_path = %L where id = %L',
+          v_ta || '/' || e.v || '/' || v_tb || '/client-docs/sp-secret.pdf', pg_temp.sp_id('doc_a'))),
+        case when p.k = 'anon' then 'denied' when p.k = 'auditor' then 'err:42501:auditor'
+             when p.k in ('partner', 'worker_a', 'manager_a', 'company_admin_a') then 'err:42501:path' else 'rows:0' end);
+      -- E4 employee_qualifications.document_url (qualification-signed-url signs it, the worker upload removes it)
+      perform pg_temp.sp_check(format('E4 set_qualification_document_url climbing (%s) to B''s certificate as %s', e.v, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('select public.set_qualification_document_url(%L, %L)', v_q,
+          v_ta || '/' || v_ea || '/' || e.v || '/' || e.v || '/' || v_tb || '/' || v_eb || '/cert.pdf')),
+        case when p.k = 'anon' then 'denied' when p.k in ('manager_a', 'company_admin_a', 'worker_a') then 'err:42501:path' else 'err:P0001' end);
+      perform pg_temp.sp_check(format('E4 point A''s qualification through %s at B''s certificate directly as %s', e.v, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('update public.employee_qualifications set document_url = %L where id = %L',
+          v_ta || '/' || v_ea || '/' || e.v || '/' || e.v || '/' || v_tb || '/' || v_eb || '/cert.pdf', v_q)),
+        case when p.k = 'anon' then 'denied' when p.k = 'auditor' then 'err:42501:auditor'
+             when p.k in ('partner', 'worker_a', 'manager_a', 'company_admin_a') then 'err:42501:path' else 'rows:0' end);
+      -- E5 document_compliance.file_path (print-document signs it)
+      perform pg_temp.sp_check(format('E5 file a worker document that climbs (%s) into the other tenant''s folder as %s', e.v, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('insert into public.document_compliance (tenant_id, employee_id, document_type, document_name, file_path, file_bucket) values (%L, %L, %L, %L, %L, %L)',
+          v_t, v_ea, 'other', 'x', v_t || '/' || e.v || '/' || v_o || '/' || v_eb || '/doc.pdf', 'worker-documents')),
+        case when p.k = 'anon' then 'denied' when p.k = 'auditor' then 'err:42501:auditor' else 'err:42501:path' end);
+      -- E6 pm_invoice_intake.file_path (extract-provider-invoice downloads it)
+      perform pg_temp.sp_check(format('E6 create_pm_invoice_intake climbing (%s) to E2''s invoice as %s', e.v, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('select public.create_pm_invoice_intake(%L, %L, %L)', v_e1, 'upload',
+          v_e1 || '/' || e.v || '/' || v_e2 || '/invoice.pdf'), true),
+        case when p.k = 'anon' then 'denied' when p.k = 'entity' then 'err:42501:path' else 'err:42501' end);
+      perform pg_temp.sp_check(format('E6 attach_pm_intake_file climbing (%s) to E2''s invoice as %s', e.v, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('select public.attach_pm_intake_file(%L, %L)', v_i1,
+          v_e1 || '/' || v_i1 || '/' || e.v || '/' || e.v || '/' || v_e2 || '/invoice.pdf')),
+        -- the RPC's own prefix test passes the escapes; the guard refuses them for E1's owner
+        case when p.k = 'anon' then 'denied' when p.k = 'entity' then 'err:42501:path' else 'err:42501' end);
+      -- E7 compliance_documents.file_path (compliance-doc-download signs it)
+      perform pg_temp.sp_check(format('E7 point a paid template through %s into tenant B''s folder as %s', e.v, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('update public.compliance_documents set file_path = %L where id = %L',
+          'templates/' || e.v || '/' || v_tb || '/' || v_eb || '/doc.pdf', v_doc)),
+        case when p.k = 'anon' then 'denied' when p.k = 'auditor' then 'err:42501:auditor' when p.k = 'platform_admin' then 'err:42501:path' else 'rows:0' end);
+    end loop;
+  end loop;
+  -- the mixed forms, as the managers and the platform admin
+  perform pg_temp.sp_check('E2 manager_a: a source mixing escapes and literal dots',
+    pg_temp.sp_try('authenticated', v_mgr, format('update public.usign_envelopes set source_document_path = %L where id = %L',
+      v_ta || '/usign/' || v_env || '/%2e%2e/.%2E/%252e%252e/' || v_tb || '/client-docs/sp-secret.pdf', v_env)), 'err:42501:path');
+  perform pg_temp.sp_check('E3 manager_a: an escaped slash',
+    pg_temp.sp_try('authenticated', v_mgr, format('update public.client_documents set file_path = %L where id = %L',
+      v_ta || '/..%2f..%2f' || v_tb || '%2fclient-docs%2fsp-secret.pdf', pg_temp.sp_id('doc_a'))), 'err:42501:path');
+  perform pg_temp.sp_check('E7 platform_admin: a tenant folder with its first character escaped',
+    pg_temp.sp_try('authenticated', pg_temp.sp_uid('platform_admin'), format('update public.compliance_documents set file_path = %L where id = %L',
+      '%' || to_hex(ascii(substr(v_tb::text, 1, 1))) || substr(v_tb::text, 2) || '/' || v_eb || '/doc.pdf', v_doc)), 'err:42501:path');
+  -- E8 the writers' file names still save: DocumentsTab keeps the user's name unchanged
+  for v_sql in select unnest(array['1712-My file (1).pdf', '1712-résumé – 日本.pdf', '1712-50% off.pdf', '1712-My%20Report.pdf', '1712-Invoice #12.pdf']) loop
+    perform pg_temp.sp_check(format('E8 DocumentsTab uploads %s for A''s client as manager_a', v_sql),
+      pg_temp.sp_try('authenticated', v_mgr, format('insert into public.client_documents (tenant_id, client_id, file_name, file_path, status, uploaded_by) values (%L, %L, %L, %L, %L, %L)',
+        v_ta, v_ca, v_sql, 'client-docs/' || v_ta || '/' || v_ca || '/' || v_sql, 'uploaded', v_mgr)), 'rows:1');
+  end loop;
+  perform pg_temp.sp_check('E8 QualificationDialog''s sanitised name with an escaped space, as manager_a',
+    pg_temp.sp_try('authenticated', v_mgr, format('select public.set_qualification_document_url(%L, %L)', v_q,
+      v_ta || '/' || v_ea || '/' || v_q || '/1712-First%20aid.pdf')), 'rows:1');
+  perform pg_temp.sp_check('E8 EsignPrepare''s source, as manager_a',
+    pg_temp.sp_try('authenticated', v_mgr, format('update public.usign_envelopes set source_document_path = %L where id = %L',
+      v_ta || '/usign/' || v_env || '/source.pdf', v_env)), 'rows:1');
+  perform pg_temp.sp_check('E8 PmInvoiceIntakePanel attaches its upload as E1''s owner',
+    pg_temp.sp_try('authenticated', pg_temp.sp_uid('entity'), format('select public.attach_pm_intake_file(%L, %L)', v_i1, v_e1 || '/' || v_i1 || '/Invoice_12.pdf')), 'rows:1');
+  -- E9 the server-only path columns refuse an encoded climb as well, for every persona: usign's sealed copy and
+  -- certificate (rule server), and the server-written tables (no client INSERT / UPDATE privilege)
+  for p in select * from sp_persona order by k loop
+    v_staff := p.k in ('manager_a', 'company_admin_a');
+    for v_sql in select unnest(array['sealed_document_path', 'certificate_path']) loop
+      perform pg_temp.sp_check(format('E9 set %s of A''s envelope to an encoded climb into B''s files as %s', v_sql, p.k),
+        pg_temp.sp_try(p.role, p.uid, format('update public.usign_envelopes set %I = %L where id = %L', v_sql,
+          v_ta || '/usign/' || v_env || '/%2e%2e/%2e%2e/%2e%2e/' || v_tb || '/client-docs/sp-secret.pdf', v_env)),
+        case when p.k = 'anon' then 'denied' when p.k = 'auditor' then 'err:42501:auditor' when v_staff then 'err:42501:server' else 'rows:0' end);
+    end loop;
+    perform pg_temp.sp_check('E9 plant an encoded claim file in a submission''s payload as ' || p.k,
+      pg_temp.sp_try(p.role, p.uid, format('update public.form_submissions set payload = payload || %L where tenant_id = %L',
+        jsonb_build_object('claim_file', 'claims/' || gen_random_uuid() || '/%2e%2e/%2e%2e/' || v_tb || '/x.pdf'), v_ta)), 'denied');
+    perform pg_temp.sp_check('E9 point a buyer''s logo through %2e%2e at another folder as ' || p.k,
+      pg_temp.sp_try(p.role, p.uid, format('update public.compliance_business_profiles set logo_path = %L where email = %L',
+        'sp-buyer_example.test/%2e%2e/other/logo-1.png', 'sp-buyer@example.test')), 'denied');
+    perform pg_temp.sp_check('E9 record an upload scan with an encoded climb as ' || p.k,
+      pg_temp.sp_try(p.role, p.uid, format('insert into public.upload_scans (bucket, path, scan_status) values (%L, %L, %L)',
+        'intake-uploads', 'claims/x/%252e%252e/y.pdf', 'infected')), 'denied');
+  end loop;
+  perform pg_temp.sp_check('E8 the platform admin saves a template named with a % sign',
+    pg_temp.sp_try('authenticated', pg_temp.sp_uid('platform_admin'), format('update public.compliance_documents set file_path = %L where id = %L',
+      'templates/50% off v2.pdf', v_doc)), 'rows:1');
+end $$;
+
 -- ---- G: the gate's G8, planted shapes (rolled back with the suite) -------------------------------------------------
 create table public.sp_g8_open (id uuid primary key, p text);
 create table public.sp_g8_closed (id uuid primary key, p text);
@@ -831,15 +1070,15 @@ declare
 begin
   select count(*) into v_n from sp_res;
   for r in select msg from sp_fail order by msg loop
-    fails := fails || coalesce(r.msg || ' ', '[storage_path_ties_regression.sql:834 failure (message had a NULL part)]');
+    fails := fails || coalesce(r.msg || ' ', '[storage_path_ties_regression.sql:1073 failure (message had a NULL part)]');
   end loop;
-  if v_n is null or v_n < 846 then
-    fails := fails || coalesce(format('[only %s probes ran] ', v_n), '[storage_path_ties_regression.sql:837 failure (message had a NULL part)]');
+  if v_n is null or v_n < 2046 then
+    fails := fails || coalesce(format('[only %s probes ran] ', v_n), '[storage_path_ties_regression.sql:1076 failure (message had a NULL part)]');
   end if;
   if fails is distinct from '' then
     raise exception 'storage path ties regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
-  raise notice 'storage path ties regression PASS (% probes: U, D, Q, C, I, P, S, Z, R, G, K)', v_n;
+  raise notice 'storage path ties regression PASS (% probes: U, D, Q, C, I, P, S, Z, R, E, G, K)', v_n;
 end $$;
 
 rollback;

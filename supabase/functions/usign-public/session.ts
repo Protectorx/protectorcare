@@ -3,6 +3,7 @@
 // URL) + this signer's fields + consent requirement.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { resolveRecipient, checkAccessCode } from "../_shared/usign-auth.ts";
+import { usignPathInEnvelope } from "../_shared/storage-path.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*", // link-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -54,9 +55,9 @@ export async function handler(req: Request): Promise<Response> {
     });
   }
 
-  // Short-TTL signed URL for the source PDF (tenant-path verified).
-  const prefix = `${envelope.tenant_id}/usign/${envelope.id}/`;
-  if (!String(envelope.source_document_path).startsWith(prefix)) return json({ error: "bad_document_path" }, 500);
+  // Short-TTL signed URL for the source PDF: only one in the envelope's own folder, judged as the storage service
+  // resolves it (a startsWith() on the raw text let "{tenant}/usign/{id}/%2e%2e/..." through; task #12 round 5).
+  if (!usignPathInEnvelope(envelope.source_document_path, envelope)) return json({ error: "bad_document_path" }, 500);
   const { data: signed } = await admin.storage.from("files").createSignedUrl(envelope.source_document_path, 600);
 
   const { data: fields } = await admin.from("usign_fields").select("*").eq("recipient_id", recipient.id);
