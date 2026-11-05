@@ -78,12 +78,16 @@ begin
   -- a plain remittance (no shift) and two billed subcontractor shifts
   insert into public.provider_remittances (tenant_id, provider_id, client_id, gross_amount, platform_fee_pct, platform_fee_amount, remittance_amount, status)
   values (v_t, v_prov, v_a, 100, 18, 18, 82, 'pending') returning id into r_single;
+  -- (both legs recorded, by two different people: since 20261029120000 round 8 (D25) an authorised status alone,
+  -- with no leg timestamps, is not a sign-off and bills nothing for a subcontractor's shift)
   insert into public.client_shifts (tenant_id, client_id, care_plan_id, employee_id, shift_date, start_time, end_time, status,
-                                    unit_price, segment, ndis_support_item_number, authorization_status)
-  values (v_t, v_a, v_pa, v_e_sub, w2, '09:00', '11:00', 'completed', 100, 'ndis', v_item, 'authorized') returning id into s1;
+                                    unit_price, segment, ndis_support_item_number, authorization_status,
+                                    coordinator_authorized_by, coordinator_authorized_at, provider_authorized_by, provider_authorized_at)
+  values (v_t, v_a, v_pa, v_e_sub, w2, '09:00', '11:00', 'completed', 100, 'ndis', v_item, 'authorized', v_m1, now(), v_ops, now()) returning id into s1;
   insert into public.client_shifts (tenant_id, client_id, care_plan_id, employee_id, shift_date, start_time, end_time, status,
-                                    unit_price, segment, ndis_support_item_number, authorization_status)
-  values (v_t, v_a, v_pa, v_e_sub, w2 + 1, '09:00', '11:00', 'completed', 100, 'ndis', v_item, 'authorized') returning id into s2;
+                                    unit_price, segment, ndis_support_item_number, authorization_status,
+                                    coordinator_authorized_by, coordinator_authorized_at, provider_authorized_by, provider_authorized_at)
+  values (v_t, v_a, v_pa, v_e_sub, w2 + 1, '09:00', '11:00', 'completed', 100, 'ndis', v_item, 'authorized', v_m1, now(), v_ops, now()) returning id into s2;
   j := public.bill_completed_shift(s1, null);
   if not coalesce((j->>'remittance_created')::boolean, false) then raise exception 'fixture: s1 has no remittance: %', j; end if;
   j := public.bill_completed_shift(s2, null);

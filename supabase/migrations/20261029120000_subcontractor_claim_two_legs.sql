@@ -148,6 +148,17 @@
 --     reads, records or compares an item uses it (_shift_billable_amount, the price-guide and PAPL lookups,
 --     authorize_shift, review_subcontractor_claim, the covers, the shift-edit and price-guide resets, the invoice line
 --     billing writes); the Shift authorisations card normalises the same way (a shared fixture list pins both).
+--
+-- Review round 8 (verifier F1, F2; decisions D25, D26):
+--   * A status without legs is not a sign-off (D25, verifier F1): a shift whose authorization_status is 'authorized'
+--     but which has no timestamp for a leg (the status written directly by server code, service_role or a legacy row:
+--     nobody's sign-off recorded for that leg) does not hold that leg as signed. _shift_legs_cover, the predicate the
+--     money point, the release of an invoice link, the attendance and price-guide resets and the restore share, finds
+--     such a visit not covered whatever cover rows it has, so its legs are cleared there and it bills nothing: a
+--     subcontractor's visit then awaits re-authorisation, a staged space visit awaits its claim review, and the
+--     restore of a deleted invoice holding it is refused, as before. An in-house visit keeps BR-1: it bills without
+--     sign-offs, its status alone cleared. Before, such a visit was billed at or under the covers the leg trigger
+--     recorded when the status was written.
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- 1. The mirror model's two legs live on the claim (a space claim copies its shift's legs when billing authorises
@@ -869,7 +880,9 @@ grant execute on function public.get_shifts_awaiting_authorization() to authenti
 --    re-authorisation, not an unauthorised delivery: {billed:false, reason:'awaiting_reauthorisation'}, with no
 --    liability, contractor fault, liability audit row or unauthorized_subcontractor alert; (g) round 5 (D11): the
 --    amount check at the money point - see the block below; round 7 (D21) it bills only at or under every held leg's
---    own cover (_shift_legs_cover); (h) round 7 (D23): the item written on the line (and used for the GST, the budget
+--    own cover (_shift_legs_cover), and round 8 (D25) only on legs actually signed: a shift authorised by its status
+--    alone, with no leg timestamps, is not covered, so its status is cleared here and, under two-person control, it
+--    bills nothing (awaiting re-authorisation, or its claim review); (h) round 7 (D23): the item written on the line (and used for the GST, the budget
 --    bucket and the fee tier) is _shift_billable_amount's item, read by the one whitespace rule - the item the signers
 --    were shown - not the shift's raw text. Everything else is unchanged.
 -- ---------------------------------------------------------------------------------------------------------------
@@ -2531,6 +2544,8 @@ revoke all on function public.tg_client_shift_authorization_scope() from public,
 --      trigger below when server code gives a leg directly - and removed when that leg goes; the other leg never
 --      overwrites it. A leg counts as held when its timestamp is set or the shift is authorised. What a visit may bill
 --      is then at or under EVERY held leg's cover, on the same unit and item (_shift_legs_cover).
+--      Round 8 (D25): a leg held by the authorised status alone (no timestamp: nobody's sign-off recorded) still gets
+--      a row here, but covers nothing (_shift_legs_cover).
 -- ---------------------------------------------------------------------------------------------------------------
 create table if not exists public.shift_authorized_amounts (
   shift_id uuid not null references public.client_shifts(id) on delete cascade,
@@ -2685,13 +2700,18 @@ create trigger client_shift_leg_amount
 -- EVERY held leg's amount, on that leg's unit and item (_shift_legs_cover, the one predicate the money point, the
 -- release of an invoice link, the attendance and price-guide resets and the restore of a deleted invoice share).
 -- A held leg with no cover row fails it (cleared, failing closed).
+-- Round 8 (D25, verifier F1): a leg the shift holds by its status alone - authorised, with no timestamp for that leg
+-- (the status written by server code, service_role or a legacy row; nobody's sign-off recorded) - fails it too, whatever
+-- cover row it has: a status is not a sign-off. Such a visit is never covered, so the money point and the release
+-- clear it and it bills nothing under two-person control (an in-house visit still bills under BR-1).
 CREATE OR REPLACE FUNCTION public._shift_legs_cover(_shift_id uuid, _total numeric, _unit text, _item text)
  RETURNS boolean
  LANGUAGE sql
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_catalog'
 AS $function$
-  select coalesce(bool_and(x.shift_id is not null
+  select coalesce(bool_and(l.at_set
+                           and x.shift_id is not null
                            and coalesce(_total, 0) <= coalesce(x.total, 0)
                            and x.unit is not distinct from _unit
                            and x.item is not distinct from public._support_item_code(_item)), true)
@@ -2704,7 +2724,7 @@ AS $function$
 $function$;
 
 comment on function public._shift_legs_cover(uuid, numeric, text, text) is
-  'Round 7 (D21): true when billing the shift at _total, on _unit and _item (read by _support_item_code), is covered by every leg it holds (a leg is held when its timestamp is set or the shift is authorised): each held leg has a cover row (shift_authorized_amounts) with total >= _total (null counts as 0), the same unit and the same item (null-safe; case-sensitive). True when it holds no leg. Used by _shift_legs_check_amount (the money point, the release of an invoice link, the attendance and price-guide resets) and by the restore of a deleted invoice (tg_invoices_release_shift_links). Server-side only.';
+  'Round 7 (D21): true when billing the shift at _total, on _unit and _item (read by _support_item_code), is covered by every leg it holds (a leg is held when its timestamp is set or the shift is authorised): each held leg was signed (its timestamp is set: round 8, D25 - a leg held by an authorised status alone, with nobody''s sign-off recorded, covers nothing) and has a cover row (shift_authorized_amounts) with total >= _total (null counts as 0), the same unit and the same item (null-safe; case-sensitive). True when it holds no leg. Used by _shift_legs_check_amount (the money point, the release of an invoice link, the attendance and price-guide resets) and by the restore of a deleted invoice (tg_invoices_release_shift_links). Server-side only.';
 
 revoke all on function public._shift_legs_cover(uuid, numeric, text, text) from public, anon, authenticated;
 
@@ -2737,7 +2757,7 @@ begin
 end $function$;
 
 comment on function public._shift_legs_check_amount(uuid, text) is
-  'D2/D7: clear both legs of a shift that holds one and is not on a live invoice when what it would bill now is not covered by every leg it holds (_shift_legs_cover, round 7 D21: each held leg''s own cover in shift_authorized_amounts - more than its total, another unit, or another support item) (shift_authorization_reset, changed [_changed]). A decrease clears nothing; there is no check-out allowance. Locks the shift row (no key update) before it reads anything, so it waits for a sign-off being recorded (round 6, D18). True when it cleared them. Server-side only.';
+  'D2/D7: clear both legs of a shift that holds one and is not on a live invoice when what it would bill now is not covered by every leg it holds (_shift_legs_cover, round 7 D21: each held leg''s own cover in shift_authorized_amounts - more than its total, another unit, or another support item; round 8 D25: or a leg held by the authorised status alone, signed by nobody) (shift_authorization_reset, changed [_changed]). A decrease clears nothing; there is no check-out allowance. Locks the shift row (no key update) before it reads anything, so it waits for a sign-off being recorded (round 6, D18). True when it cleared them. Server-side only.';
 
 revoke all on function public._shift_legs_check_amount(uuid, text) from public, anon, authenticated;
 
