@@ -64,7 +64,9 @@
 --   R1  RSC-11: record_funder_payment refuses a caller with no tenant; R2 a future date; R3 it is audited
 --
 -- Review round 1 (findings MP-1..MP-5, AUTHZ-1..AUTHZ-5, C1..C5). More fixture: emp = an in-tenant employee (no staff
--- role); aud1 / aud2 = managers that are auditor logins (the auditor role / an auditor_assignments row); aud3 = a
+-- role); aud1 / aud2 = auditor logins (the auditor role / an auditor_assignments row), each a dedicated auditor login
+-- as task #5 (20261029130000) requires: no other role, so no staff role either (aud1 stamped into T as its session
+-- leaves it, aud2 a bare login with a requested assignment); aud3 = a
 -- manager with only an auditor_session_started audit row, which is no auditor marker (round 2, U3); PatTwo = a
 -- participant with two active plans; ent2 = a second space subcontractor (its own subcontractor invoice, for the
 -- accounting push).
@@ -92,6 +94,7 @@
 --       (ambiguous_engagement) [C3]; M7b the PRTCAS operator as final signer is reviewed_by [C4]
 --   U1  AUTHZ-1: an auditor login (the auditor role or an assignment row) is refused every leg on a shift and every
 --       authorise / reject on a space and a mirror claim (auditor_login_cannot_sign, 42501); U2 it is listed no leg
+--       (a dedicated auditor login holds no staff role, so its claims list is empty)
 --   F1  C5: a billing failure inside authorize_shift is reported as billing {billed:false, reason:billing_failed} with
 --       no error text (the alert keeps it); F2 C1: the claim review reports billing_reason billing_failed
 --   T1  AUTHZ-3: a space claim whose shift already has both legs is billed by a retry: 'billing_retried' while it fails
@@ -740,7 +743,11 @@ begin
   if not public.is_prtcas_operator(v_adm) or public.is_prtcas_operator(v_mgr) then
     raise exception 'fixture: adm must be a PRTCAS operator and mgr must not';
   end if;
-  -- round 1: an in-tenant employee with no staff role, and three managers that are auditor logins
+  -- round 1: an in-tenant employee with no staff role, two auditor logins and a manager with a session audit row.
+  -- (task #5 merge) An auditor login is a dedicated account (20261029130000): it holds no other role, and an assignment
+  -- is issued only to a bare login (no role, no organisation, no membership, no worker record). aud1 holds only the
+  -- auditor role and is stamped into T, as its session leaves it; aud2 is a bare login with a requested assignment
+  -- (a requested assignment stamps nothing). Neither holds a staff role any more.
   v_emp := gen_random_uuid(); v_aud1 := gen_random_uuid(); v_aud2 := gen_random_uuid(); v_aud3 := gen_random_uuid();
   v_own2 := gen_random_uuid();
   insert into auth.users (id, email, encrypted_password, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, aud, role)
@@ -748,13 +755,19 @@ begin
          '{}'::jsonb, '{}'::jsonb, 'authenticated', 'authenticated'
     from unnest(array[v_emp, v_aud1, v_aud2, v_aud3, v_own2]) u;
   insert into public.profiles (id, tenant_id, full_name) values
-    (v_emp, v_t, 'TL Employee'), (v_aud1, v_t, 'TL Auditor (role)'), (v_aud2, v_t, 'TL Auditor (assignment)'),
+    (v_emp, v_t, 'TL Employee'), (v_aud1, v_t, 'TL Auditor (role)'), (v_aud2, null, 'TL Auditor (assignment)'),
     (v_aud3, v_t, 'TL Auditor (session)'), (v_own2, null, 'TL Space Owner Two')
     on conflict (id) do update set tenant_id = excluded.tenant_id, full_name = excluded.full_name;
   insert into public.user_roles (user_id, role) values
-    (v_emp, 'employee'), (v_aud1, 'manager'), (v_aud1, 'auditor'), (v_aud2, 'manager'), (v_aud3, 'manager'), (v_own2, 'provider')
+    (v_emp, 'employee'), (v_aud1, 'auditor'), (v_aud3, 'manager'), (v_own2, 'provider')
     on conflict do nothing;
   insert into public.auditor_assignments (auditor_user_id, tenant_id, assigned_by, status) values (v_aud2, v_t, v_op, 'requested');
+  if exists (select 1 from public.user_roles where user_id = v_aud1 and role <> 'auditor')
+     or exists (select 1 from public.auditor_assignments where auditor_user_id = v_aud1)
+     or exists (select 1 from public.user_roles where user_id = v_aud2)
+     or public.get_user_tenant_id(v_aud1) is distinct from v_t then
+    raise exception 'fixture: aud1 must hold only the auditor role (stamped into T) and aud2 only an assignment';
+  end if;
   insert into public.audit_logs (tenant_id, user_id, action, entity_type, new_data)
   values (v_t, v_aud3, 'auditor_session_started', 'auditor_assignment', '{"tier": 1, "access": "read_only"}'::jsonb);
   update public.claim_gate_config set require_funder_payment_before_remittance = false, remittance_days_after_funder_payment = 0,
@@ -2153,9 +2166,11 @@ begin
                                    || ': ' || v_txt || ' for ' || left(v_sql, 60) || '] ', '[U1 (failed; its message had a NULL)] ');
       end if;
     end loop;
-    select coalesce(q.next_leg_for_me, '-') || '|' || coalesce(q.blocked_reason, '-') into v_txt from public.get_subcontractor_review_claims() q where q.id = c17;
-    if v_txt is distinct from '-|auditor_login_cannot_sign' then
-      fails := fails || coalesce('[U2 an auditor login is listed ' || coalesce(v_txt, 'nothing') || '] ', '[U2 (failed; its message had a NULL)] ');
+    -- U2: a dedicated auditor login holds no staff role, so the claims list offers it nothing (no claim, so no leg)
+    select string_agg(coalesce(q.next_leg_for_me, '-') || '|' || coalesce(q.blocked_reason, '-'), ', ') into v_txt
+      from public.get_subcontractor_review_claims() q;
+    if v_txt is not null then
+      fails := fails || coalesce('[U2 an auditor login is listed ' || v_txt || '] ', '[U2 (failed; its message had a NULL)] ');
     end if;
   end loop;
   perform pg_temp.tl_su();

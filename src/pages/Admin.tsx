@@ -26,8 +26,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import type { Database } from "@/integrations/supabase/types";
-import { insertMutation, softDeleteMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { grantUserRole, revokeUserRole } from "@/lib/user-roles";
 import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
 
 type AppRole = Database["public"]["Enums"]["app_role"];
@@ -56,7 +56,7 @@ export default function Admin() {
   const { tenant, hasRole, user } = useAuth();
   const isPlatformAdmin = hasRole("platform_admin");
   const assignableRoles = isPlatformAdmin ? ALL_ROLES : TENANT_ASSIGNABLE_ROLES;
-  const [removingRole, setRemovingRole] = useState<{ id: string; role: string; userId: string; name: string } | null>(null);
+  const [removingRole, setRemovingRole] = useState<{ id: string; role: AppRole; userId: string; name: string } | null>(null);
   const queryClient = useQueryClient();
   const [upgradingPlan, setUpgradingPlan] = useState<PlanTier | null>(null);
   // Deep-link support: /admin?tab=billing lands on the Plan tab (e.g. the
@@ -114,29 +114,29 @@ export default function Admin() {
     enabled: !!tenant?.id,
   });
 
+  // Roles change only through the audited definer RPCs (20261029130000): signed-in users have no direct
+  // write on user_roles any more. The server keeps the old policies' authority and also refuses an
+  // auditor login (read-only for good), a staff role for a login with no organisation, and the last
+  // company admin's removal; each refusal arrives as a code that user-roles.ts puts into words. A
+  // change is reported only when the RPC confirms it (granted / revoked), or that it was already so.
   const addRoleMutation = useMutation({
-    mutationFn: async ({ userId, role }: { userId: string; role: AppRole }) => {
-      await insertMutation("user_roles", { user_id: userId, role });
+    mutationFn: ({ userId, role }: { userId: string; role: AppRole }) => grantUserRole(userId, role),
+    onSuccess: ({ already }, { role }) => {
+      queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+      if (already) toast.info(`They already have the ${role} role.`);
+      else toast.success("Role added");
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["admin-users"] }); toast.success("Role added"); },
-    onError: (e) => toast.error(e.message),
+    onError: (e: Error) => toast.error(e.message),
   });
 
   const removeRoleMutation = useMutation({
-    mutationFn: async (roleId: string) => {
-      // Row-counted: a delete refused by RLS returns no error and no row, which used to show
-      // "Role removed" for a role that was still there. The DB also refuses removing the last
-      // company_admin (trg_keep_last_company_admin).
-      const { data, error } = await supabase.from("user_roles").delete().eq("id", roleId).select("id");
-      if (error) {
-        throw new Error(/LAST_COMPANY_ADMIN/.test(error.message)
-          ? "This is the organisation's only company admin. Make someone else a company admin first."
-          : error.message);
-      }
-      if (!data || data.length === 0) throw new Error("The role was not removed (you may not have permission to remove it).");
+    mutationFn: ({ userId, role }: { userId: string; role: AppRole }) => revokeUserRole(userId, role),
+    onSuccess: ({ missing }, { role }) => {
+      queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+      if (missing) toast.info(`They no longer had the ${role} role.`);
+      else toast.success("Role removed");
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["admin-users"] }); toast.success("Role removed"); },
-    onError: (e) => toast.error(e.message),
+    onError: (e: Error) => toast.error(e.message),
   });
 
   const enabledModuleIds = new Set((enabledModules || []).filter((m) => m.is_enabled).map((m) => m.module_id));
@@ -338,7 +338,11 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
                   )}
                   {(users || []).map((u) => {
                     const existingRoles = u.roles.map((r: { role: string }) => r.role);
-                    const availableRoles = assignableRoles.filter((r) => !existingRoles.includes(r));
+                    // An auditor login can hold no other role (the server refuses it), so offer none. A
+                    // login marked as an auditor whose role row is gone still shows the picker; the
+                    // server's refusal is shown in words.
+                    const isAuditorLogin = existingRoles.includes("auditor");
+                    const availableRoles = isAuditorLogin ? [] : assignableRoles.filter((r) => !existingRoles.includes(r));
                     return (
                       <TableRow key={u.id}>
                         <TableCell className="font-medium">{u.full_name || "Unnamed"}</TableCell>
@@ -359,7 +363,7 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
                                         return;
                                       }
                                     }
-                                    setRemovingRole({ id: r.id, role: r.role, userId: u.id, name: u.full_name || "this user" });
+                                    setRemovingRole({ id: r.id, role: r.role as AppRole, userId: u.id, name: u.full_name || "this user" });
                                   }}
                                   className="ml-0.5 hover:text-destructive disabled:opacity-40"
                                 >
@@ -372,8 +376,17 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
                           </div>
                         </TableCell>
                         <TableCell>
+                          {isAuditorLogin && (
+                            <span className="text-xs text-muted-foreground">Auditor login — can't hold other roles</span>
+                          )}
                           {availableRoles.length > 0 && (
-                            <Select onValueChange={(role) => addRoleMutation.mutate({ userId: u.id, role: role as AppRole })}>
+                            // Controlled at "" so the picker goes back to its placeholder: a refused grant
+                            // must not leave the role showing as if it had been added.
+                            <Select
+                              value=""
+                              disabled={addRoleMutation.isPending}
+                              onValueChange={(role) => addRoleMutation.mutate({ userId: u.id, role: role as AppRole })}
+                            >
                               <SelectTrigger className="h-8 w-36 text-xs">
                                 <SelectValue placeholder="Add role..." />
                               </SelectTrigger>
@@ -573,7 +586,7 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
         ) : null}
         confirmLabel="Remove role"
         destructive
-        onConfirm={() => { if (removingRole) removeRoleMutation.mutate(removingRole.id); setRemovingRole(null); }}
+        onConfirm={() => { if (removingRole) removeRoleMutation.mutate({ userId: removingRole.userId, role: removingRole.role }); setRemovingRole(null); }}
       />
     </div>
   );
