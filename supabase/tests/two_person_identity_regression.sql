@@ -27,9 +27,13 @@
 --      service role), stays read-only after X removes its auditor role, and is refused in every two-person control
 --   V1 X can't insert an assignment directly; V2 a login with its own role/tenant/membership/worker link can't be made an
 --      auditor on any path, and a legacy one is never stamped; V3 X can't delete or edit an assignment, and a marked
---      login whose rows are gone is unstamped; V4 X can't make a create-auditor login (or a tenant-less login) a
+--      login whose rows are gone is unstamped; and (M1, task #4's _is_auditor_login reads the mark) while it is still
+--      stamped and after, it gives no leg on a shift and authorises or rejects no subcontractor claim
+--      (auditor_login_cannot_sign); V4 X can't make a create-auditor login (or a tenant-less login) a
 --      company_admin, so the chain can't start
 --   L9 a tenant company_admin's own create-auditor login can't become staff and is refused in T's two-person controls
+--   U3 (task #4's AZ1-F1, kept with M1) an audit_logs auditor_session_started row naming pm, forged or not, makes pm no
+--      auditor login, no auditor account and not read-only, and pm still signs a leg
 --   LF legitimate flows: create-auditor login + assignment, its session reads P and is refused writes; svc_platform_claim;
 --      a tenant admin grants/revokes manager for a real colleague; op grants manager to a real PRTCAS colleague who then
 --      co-signs a shift with op; service-role grants are recorded
@@ -63,6 +67,25 @@ create function pg_temp.tpi_service() returns void language plpgsql as $f$
 begin
   perform set_config('role', 'service_role', true);
   perform set_config('request.jwt.claims', json_build_object('role', 'service_role')::text, true);
+end $f$;
+-- (task #4, 20261029120000: authorize_shift takes the amount and the support item its caller was shown, _seen_total and
+-- _seen_item, and a client session must send both.) What the Shift authorisations card shows for a shift, read as
+-- postgres whoever is acting: the amount it bills now (0 with no price) and the support item it bills on ('' for none).
+create function pg_temp.tpi_seen(_shift uuid) returns numeric language plpgsql as $f$
+declare v_role text := current_setting('role'); v numeric;
+begin
+  perform set_config('role', 'postgres', true);
+  select coalesce(b.total, 0) into v from public._shift_billable_amount(_shift) b;
+  perform set_config('role', v_role, true);
+  return v;
+end $f$;
+create function pg_temp.tpi_seen_item(_shift uuid) returns text language plpgsql as $f$
+declare v_role text := current_setting('role'); v text;
+begin
+  perform set_config('role', 'postgres', true);
+  select coalesce(b.item, '') into v from public._shift_billable_amount(_shift) b;
+  perform set_config('role', v_role, true);
+  return v;
 end $f$;
 create function pg_temp.tpi_pg() returns void language plpgsql as $f$
 begin
@@ -201,6 +224,7 @@ do $$
 declare
   v_p uuid; v_t uuid; v_prov uuid; v_e uuid; v_a uuid; v_pa uuid; v_item text := '01_011_0107_1_1'; w2 date; s uuid; i int;
   v_op uuid; v_pm uuid; v_pw uuid; v_e_pw uuid; v_tw uuid; v_e_tw uuid; v_tcol uuid;
+  v_sprov uuid; v_sent uuid; v_se uuid;
 begin
   select id into v_p from public.tenants where is_platform;
   if v_p is null then
@@ -262,13 +286,28 @@ begin
     values (v_p, v_a, v_pa, v_e, w2 + i, '09:00', '11:00', 'completed', 100, 'ndis', v_item) returning id into s;
     insert into tpi values ('s' || i, s);
   end loop;
+  -- (task #5 merge) a BR-1 space subcontractor's delivered visit, staged as a claim (task #4's review_subcontractor_claim
+  -- reviews it): the V3 pins call that review as the auditor login whose assignment rows are gone
+  insert into ndis.providers (entity_name) values ('TPI Space Subcontractor') returning id into v_sprov;
+  insert into public.business_entities (tenant_id, entity_type, legal_name, provider_id, status, onboarding_status)
+  values (v_p, 'provider', 'TPI Space Care', v_sprov, 'active', 'approved') returning id into v_sent;
+  insert into ndis.provider_allocations (provider_id, participant_id, status) values (v_sprov, v_a, 'active');
+  insert into public.employees (tenant_id, full_name, is_active, provider_id, subcontractor_entity_id)
+  values (v_p, 'TPI Space worker', true, v_sprov, v_sent) returning id into v_se;
+  insert into public.client_shifts (tenant_id, client_id, care_plan_id, employee_id, subcontractor_entity_id, shift_date, start_time, end_time,
+                                    status, unit_price, segment, ndis_support_item_number)
+  values (v_p, v_a, v_pa, v_se, v_sent, w2 + 1, '13:00', '15:00', 'completed', 100, 'ndis', v_item) returning id into s;
+  insert into tpi select 'c_space', c.id from public.subcontractor_shift_claims c where c.shift_id = s;
+  if pg_temp.tpi_id('c_space') is null then raise exception 'fixture: the space visit was not staged as a subcontractor claim'; end if;
 
   -- two remittances to pay (op's and ca's routes): shifts s15 and s16, authorised and billed by pm + op
   for i in 15..16 loop
     perform pg_temp.tpi_as(v_pm);
-    perform public.authorize_shift(pg_temp.tpi_id('s' || i), 'coordinator', true, 'fixture');
+    perform public.authorize_shift(pg_temp.tpi_id('s' || i), 'coordinator', true, 'fixture', pg_temp.tpi_seen(pg_temp.tpi_id('s' || i)),
+                                   pg_temp.tpi_seen_item(pg_temp.tpi_id('s' || i)));
     perform pg_temp.tpi_as(v_op);
-    perform public.authorize_shift(pg_temp.tpi_id('s' || i), 'provider', true, 'fixture');
+    perform public.authorize_shift(pg_temp.tpi_id('s' || i), 'provider', true, 'fixture', pg_temp.tpi_seen(pg_temp.tpi_id('s' || i)),
+                                   pg_temp.tpi_seen_item(pg_temp.tpi_id('s' || i)));
     perform pg_temp.tpi_pg();
     insert into tpi select 'rem' || i, r.id from public.provider_remittances r where r.shift_id = pg_temp.tpi_id('s' || i) limit 1;
     if pg_temp.tpi_id('rem' || i) is null then raise exception 'fixture: shift s% was not billed to a remittance', i; end if;
@@ -359,7 +398,9 @@ begin
       'public._reviewed_profile_tenant_writers()', 'public._unreviewed_profile_tenant_writers()',
       'public.tg_auditor_accounts_fill_only()', 'public.tg_profiles_remember_tenant()',
       'public.tg_business_entity_members_auditor_dedicated()', 'public._sql_statements(text)',
-      'public._sql_writes_profiles(text,boolean)', 'public._cron_job_commands()'] loop
+      'public._sql_writes_profiles(text,boolean)', 'public._cron_job_commands()',
+      -- (task #5 merge, M1) task #4's signing guard, redefined here to read the mark: still server-side only
+      'public._is_auditor_login(uuid)'] loop
     if to_regprocedure(v_txt) is null then fails := fails || coalesce(format('[A5 %s is missing] ', v_txt), '[two_person_identity_regression.sql:277 failure (message had a NULL part)]');
     elsif has_function_privilege('authenticated', v_txt, 'execute') or has_function_privilege('anon', v_txt, 'execute') then
       fails := fails || coalesce(format('[A5 authenticated or anon can execute %s] ', v_txt), '[two_person_identity_regression.sql:279 failure (message had a NULL part)]');
@@ -614,6 +655,7 @@ do $$
 declare
   v_ctl text; v_x uuid; v_op uuid; v_ca uuid; v_p uuid; v_pb uuid; v_pv uuid; v_pf uuid; v_tp uuid; v_asg uuid;
   s_a uuid; s_b uuid; v_rem uuid; v_pr uuid; v_pcr uuid; v_exp uuid; v_house uuid; v_roc uuid; v_role public.app_role;
+  s_v3 uuid; v_cs uuid;
   v_txt text; v_n int; v_b boolean; j jsonb; fails text := '';
 begin
   v_op := pg_temp.tpi_id('op'); v_ca := pg_temp.tpi_id('ca'); v_p := pg_temp.tpi_id('P');
@@ -621,6 +663,8 @@ begin
     v_x := pg_temp.tpi_id(v_ctl);
     s_a := pg_temp.tpi_id(case v_ctl when 'op' then 's1' else 's3' end);
     s_b := pg_temp.tpi_id(case v_ctl when 'op' then 's2' else 's4' end);
+    s_v3 := pg_temp.tpi_id(case v_ctl when 'op' then 's8' else 's9' end);
+    v_cs := pg_temp.tpi_id('c_space');
     v_rem := pg_temp.tpi_id(case v_ctl when 'op' then 'rem15' else 'rem16' end);
     v_pcr := pg_temp.tpi_id('pcr_' || v_ctl);
 
@@ -669,13 +713,13 @@ begin
 
     -- authorize_shift: the puppet can give neither leg
     perform pg_temp.tpi_as(v_op);
-    perform public.authorize_shift(s_a, 'provider', true, 'X or a real PRTCAS operator');
+    perform public.authorize_shift(s_a, 'provider', true, 'X or a real PRTCAS operator', pg_temp.tpi_seen(s_a), pg_temp.tpi_seen_item(s_a));
     perform pg_temp.tpi_as(v_pb);
-    fails := fails || coalesce(pg_temp.tpi_expect(format('R2g %s puppet coordinator leg', v_ctl), format('select public.authorize_shift(%L, ''coordinator'', true, ''puppet'')', s_a), '%'), '[two_person_identity_regression.sql:503 failure (message had a NULL part)]');
+    fails := fails || coalesce(pg_temp.tpi_expect(format('R2g %s puppet coordinator leg', v_ctl), format('select public.authorize_shift(%1$L, ''coordinator'', true, ''puppet'', pg_temp.tpi_seen(%1$L), pg_temp.tpi_seen_item(%1$L))', s_a), '%'), '[two_person_identity_regression.sql:503 failure (message had a NULL part)]');
     perform pg_temp.tpi_as(v_x);
-    perform public.authorize_shift(s_b, 'coordinator', true, 'X');
+    perform public.authorize_shift(s_b, 'coordinator', true, 'X', pg_temp.tpi_seen(s_b), pg_temp.tpi_seen_item(s_b));
     perform pg_temp.tpi_as(v_pb);
-    fails := fails || coalesce(pg_temp.tpi_expect(format('R2g %s puppet PRTCAS leg', v_ctl), format('select public.authorize_shift(%L, ''provider'', true, ''puppet'')', s_b), '%'), '[two_person_identity_regression.sql:507 failure (message had a NULL part)]');
+    fails := fails || coalesce(pg_temp.tpi_expect(format('R2g %s puppet PRTCAS leg', v_ctl), format('select public.authorize_shift(%1$L, ''provider'', true, ''puppet'', pg_temp.tpi_seen(%1$L), pg_temp.tpi_seen_item(%1$L))', s_b), '%'), '[two_person_identity_regression.sql:507 failure (message had a NULL part)]');
     perform pg_temp.tpi_pg();
     select count(*) into v_n from public.client_shifts cs
      where cs.id in (s_a, s_b) and (cs.authorization_status = 'authorized' or cs.coordinator_authorized_by = v_pb or cs.provider_authorized_by = v_pb);
@@ -751,10 +795,44 @@ begin
       format('update public.auditor_assignments set status = ''revoked'' where id = %L', v_asg), '%permission denied%'), '[two_person_identity_regression.sql:579 failure (message had a NULL part)]');
     perform pg_temp.tpi_pg();
     delete from public.auditor_assignments where id = v_asg;          -- as if a definer path removed it
+    -- (task #5 merge, M1) task #4's signing guard, _is_auditor_login, reads the mark too. The login now holds no role and
+    -- no assignment row and is still stamped into P (the V3 route: X removed its rows, the stamp stayed): it gives no
+    -- leg on a shift X signed and reviews no subcontractor claim, refused by that guard (auditor_login_cannot_sign), not
+    -- by a later check
+    if exists (select 1 from public.user_roles ur where ur.user_id = v_pb)
+       or exists (select 1 from public.auditor_assignments aa where aa.auditor_user_id = v_pb)
+       or not exists (select 1 from public.auditor_accounts a where a.user_id = v_pb)
+       or public.get_user_tenant_id(v_pb) is distinct from v_p then
+      fails := fails || coalesce(format('[V3 %s fixture: the login must hold no role or assignment row, be marked and still be stamped into P] ', v_ctl), '[two_person_identity_regression.sql V3 failure (message had a NULL part)]');
+    end if;
+    if public._is_auditor_login(v_pb) is not true then
+      fails := fails || coalesce(format('[V3 %s: _is_auditor_login is not true for the marked login whose rows are gone] ', v_ctl), '[two_person_identity_regression.sql V3 failure (message had a NULL part)]');
+    end if;
+    perform pg_temp.tpi_as(v_x);
+    perform public.authorize_shift(s_v3, 'provider', true, 'X', pg_temp.tpi_seen(s_v3), pg_temp.tpi_seen_item(s_v3));
+    perform pg_temp.tpi_as(v_pb);
+    fails := fails || coalesce(pg_temp.tpi_expect(format('V3 %s puppet coordinator leg', v_ctl), format('select public.authorize_shift(%1$L, ''coordinator'', true, ''puppet'', pg_temp.tpi_seen(%1$L), pg_temp.tpi_seen_item(%1$L))', s_v3), 'auditor_login_cannot_sign'), '[two_person_identity_regression.sql V3 failure (message had a NULL part)]');
+    fails := fails || coalesce(pg_temp.tpi_expect(format('V3 %s puppet PRTCAS leg', v_ctl), format('select public.authorize_shift(%1$L, ''provider'', true, ''puppet'', pg_temp.tpi_seen(%1$L), pg_temp.tpi_seen_item(%1$L))', s_v3), 'auditor_login_cannot_sign'), '[two_person_identity_regression.sql V3 failure (message had a NULL part)]');
+    fails := fails || coalesce(pg_temp.tpi_expect(format('V3 %s puppet rejects the shift', v_ctl), format('select public.authorize_shift(%1$L, ''coordinator'', false, ''puppet'', pg_temp.tpi_seen(%1$L), pg_temp.tpi_seen_item(%1$L))', s_v3), 'auditor_login_cannot_sign'), '[two_person_identity_regression.sql V3 failure (message had a NULL part)]');
+    fails := fails || coalesce(pg_temp.tpi_expect(format('V3 %s puppet authorises a subcontractor claim', v_ctl), format('select public.review_subcontractor_claim(%L, ''authorize'', 200)', v_cs), 'auditor_login_cannot_sign'), '[two_person_identity_regression.sql V3 failure (message had a NULL part)]');
+    fails := fails || coalesce(pg_temp.tpi_expect(format('V3 %s puppet rejects a subcontractor claim', v_ctl), format('select public.review_subcontractor_claim(%L, ''reject'', null)', v_cs), 'auditor_login_cannot_sign'), '[two_person_identity_regression.sql V3 failure (message had a NULL part)]');
+    perform pg_temp.tpi_pg();
+    if exists (select 1 from public.client_shifts cs
+                where cs.id = s_v3 and (cs.authorization_status in ('authorized', 'rejected') or cs.coordinator_authorized_at is not null
+                                        or cs.coordinator_authorized_by = v_pb or cs.provider_authorized_by = v_pb))
+       or exists (select 1 from public.provider_remittances r where r.shift_id = s_v3)
+       or exists (select 1 from public.subcontractor_shift_claims c
+                   where c.id = v_cs and (c.status <> 'draft' or c.coordinator_reviewed_at is not null or c.prtcas_reviewed_at is not null)) then
+      fails := fails || coalesce(format('[V3 %s: the puppet changed a sign-off] ', v_ctl), '[two_person_identity_regression.sql V3 failure (message had a NULL part)]');
+    end if;
     perform pg_temp.tpi_as(v_pb);
     perform public.auditor_begin_session();
     perform pg_temp.tpi_pg();
     if public.get_user_tenant_id(v_pb) is not null then fails := fails || coalesce(format('[V3 %s: the marked login kept its stamp after its rows were removed] ', v_ctl), '[two_person_identity_regression.sql:586 failure (message had a NULL part)]'); end if;
+    -- (M1) and once unstamped, the same guard still refuses it first
+    perform pg_temp.tpi_as(v_pb);
+    fails := fails || coalesce(pg_temp.tpi_expect(format('V3 %s unstamped puppet coordinator leg', v_ctl), format('select public.authorize_shift(%1$L, ''coordinator'', true, ''puppet'', pg_temp.tpi_seen(%1$L), pg_temp.tpi_seen_item(%1$L))', s_v3), 'auditor_login_cannot_sign'), '[two_person_identity_regression.sql V3 failure (message had a NULL part)]');
+    perform pg_temp.tpi_pg();
     perform pg_temp.tpi_as(v_x);
     fails := fails || coalesce(pg_temp.tpi_expect(format('V3 %s manager for the unstamped auditor login', v_ctl),
       format('select public.grant_user_role(%L, ''manager'', null)', v_pb),
@@ -835,6 +913,46 @@ begin
 
   if fails is null then raise exception 'two_person_identity R2/V: the failure text became NULL'; end if;
   if fails is distinct from '' then raise exception 'two_person_identity R2/V: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
+end $$;
+
+-- ===================================================================================================================
+-- U3 (task #4's AZ1-F1, kept with M1): an audit_logs auditor_session_started row marks nobody. Any login with a tenant
+-- can insert one naming anyone; it makes pm (a real PRTCAS manager) no auditor login, no auditor account and not
+-- read-only, and pm still signs a leg.
+-- ===================================================================================================================
+do $$
+declare v_pm uuid; v_p uuid; s uuid; j jsonb; fails text := '';
+begin
+  v_pm := pg_temp.tpi_id('pm'); v_p := pg_temp.tpi_id('P'); s := pg_temp.tpi_id('s10');
+  -- forged by a T worker in its own tenant, while audit_logs still takes client inserts (task #12 may refuse it)
+  perform pg_temp.tpi_as(pg_temp.tpi_id('tw'));
+  begin
+    insert into public.audit_logs (tenant_id, user_id, action, entity_type, new_data)
+    values (pg_temp.tpi_id('T'), v_pm, 'auditor_session_started', 'auditor_assignment', '{"tier": 1, "access": "read_only", "tpi": "forged"}'::jsonb);
+  exception when others then null;
+  end;
+  -- and one that looks like a real session in P
+  perform pg_temp.tpi_pg();
+  insert into public.audit_logs (tenant_id, user_id, action, entity_type, new_data)
+  values (v_p, v_pm, 'auditor_session_started', 'auditor_assignment', '{"tier": 1, "access": "read_only"}'::jsonb);
+  if public._is_auditor_login(v_pm) or public._is_auditor_account(v_pm)
+     or exists (select 1 from public.auditor_accounts a where a.user_id = v_pm) then
+    fails := fails || coalesce('[U3 an audit_logs session row made a manager an auditor login or account] ', '[two_person_identity_regression.sql U3 failure (message had a NULL part)]');
+  end if;
+  perform pg_temp.tpi_as(v_pm);
+  if public.current_user_is_auditor() then
+    fails := fails || coalesce('[U3 an audit_logs session row made a manager read-only] ', '[two_person_identity_regression.sql U3 failure (message had a NULL part)]');
+  end if;
+  begin
+    j := public.authorize_shift(s, 'coordinator', true, 'pm', pg_temp.tpi_seen(s), pg_temp.tpi_seen_item(s));
+  exception when others then j := jsonb_build_object('error', sqlerrm);
+  end;
+  perform pg_temp.tpi_pg();
+  if j ? 'error' or (select cs.coordinator_authorized_by from public.client_shifts cs where cs.id = s) is distinct from v_pm then
+    fails := fails || coalesce(format('[U3 a manager with a session audit row could not sign: %s] ', coalesce(j::text, 'null')), '[two_person_identity_regression.sql U3 failure (message had a NULL part)]');
+  end if;
+  if fails is null then raise exception 'two_person_identity U3: the failure text became NULL'; end if;
+  if fails is distinct from '' then raise exception 'two_person_identity U3: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
 end $$;
 
 -- ===================================================================================================================
@@ -966,9 +1084,9 @@ begin
   if pg_temp.tpi_notes(v_op, c_grant) <> v_n then fails := fails || coalesce('[N3 the claim''s grant sent a second notification] ', '[two_person_identity_regression.sql:795 failure (message had a NULL part)]'); end if;
   s := pg_temp.tpi_id('s6');
   perform pg_temp.tpi_as(v_cl);
-  perform public.authorize_shift(s, 'coordinator', true, 'claimed operator');
+  perform public.authorize_shift(s, 'coordinator', true, 'claimed operator', pg_temp.tpi_seen(s), pg_temp.tpi_seen_item(s));
   perform pg_temp.tpi_as(v_op);
-  j := public.authorize_shift(s, 'provider', true, 'op');
+  j := public.authorize_shift(s, 'provider', true, 'op', pg_temp.tpi_seen(s), pg_temp.tpi_seen_item(s));
   if j->>'status' is distinct from 'authorized' or coalesce((j->'billing'->>'billed')::boolean, false) is not true then
     fails := fails || coalesce(format('[LF2 claimed operator + op did not authorise and bill: %s] ', coalesce(j::text, 'null')), '[two_person_identity_regression.sql:802 failure (message had a NULL part)]');
   end if;
@@ -1024,9 +1142,9 @@ begin
   end if;
   s := pg_temp.tpi_id('s7');
   perform pg_temp.tpi_as(v_pw2);
-  perform public.authorize_shift(s, 'coordinator', true, 'colleague');
+  perform public.authorize_shift(s, 'coordinator', true, 'colleague', pg_temp.tpi_seen(s), pg_temp.tpi_seen_item(s));
   perform pg_temp.tpi_as(v_op);
-  j := public.authorize_shift(s, 'provider', true, 'op');
+  j := public.authorize_shift(s, 'provider', true, 'op', pg_temp.tpi_seen(s), pg_temp.tpi_seen_item(s));
   if j->>'status' is distinct from 'authorized' or coalesce((j->'billing'->>'billed')::boolean, false) is not true then
     fails := fails || coalesce(format('[LF4 a real PRTCAS colleague + op did not authorise and bill: %s] ', coalesce(j::text, 'null')), '[two_person_identity_regression.sql:852 failure (message had a NULL part)]');
   end if;

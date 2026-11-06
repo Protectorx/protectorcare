@@ -24,7 +24,9 @@
 --      in create-auditor); a mark the auditor issues itself (auditor_begin_session / claim_auditor_access add its
 --      own 'auditor' row) records no issuer, never the auditor. current_user_is_auditor() is
 --      true for a marked login even after its role row is deleted, so the existing read-only enforcement (restrictive
---      RLS and trg_auditor_read_only on every table) stays with the account. auditor_begin_session clears the stamp
+--      RLS and trg_auditor_read_only on every table) stays with the account, and so does task #4's signing guard
+--      (_is_auditor_login, redefined here to read the mark too: the V3 login, whose assignment rows were deleted,
+--      signs no delivery leg in authorize_shift or review_subcontractor_claim). auditor_begin_session clears the stamp
 --      of a marked login with no live assignment even when the assignment rows are gone, and never stamps a login
 --      that holds another role. Signed-in users lose direct writes to auditor_assignments (the UI uses create-auditor
 --      and the prtcas_* RPCs).
@@ -385,6 +387,31 @@ AS $function$
     where a.user_id = auth.uid()
   );
 $function$;
+
+-- 4b. The signing guard follows the account too. Task #4 (20261029120000) added _is_auditor_login, checked first by
+--     authorize_shift and review_subcontractor_claim (and read by get_subcontractor_review_claims): a login that holds
+--     the auditor role or has any auditor_assignments row signs no delivery leg. Whoever controls an auditor login
+--     could still delete its assignment rows (V3) after its role row is gone, and the login would sign. Below is #4's
+--     definition unchanged (signature, SECURITY DEFINER, search_path, no client grant) plus one arm: a login marked in
+--     auditor_accounts is an auditor login whatever its current role or assignments. audit_logs is still not consulted
+--     (any login with a tenant can insert rows there, and only the triggers above write auditor_accounts).
+create or replace function public._is_auditor_login(_uid uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+  select _uid is not null and (
+    exists (select 1 from public.user_roles ur where ur.user_id = _uid and ur.role = 'auditor'::app_role)
+    or exists (select 1 from public.auditor_assignments aa where aa.auditor_user_id = _uid)
+    or exists (select 1 from public.auditor_accounts ac where ac.user_id = _uid));
+$$;
+
+comment on function public._is_auditor_login(uuid) is
+  'True for a login that holds the auditor role, has any auditor_assignments row, or is marked in auditor_accounts (the durable marker: a login that was ever an auditor stays one after its role and assignment rows are deleted). Such a login never signs a delivery leg (authorize_shift, review_subcontractor_claim). audit_logs is not consulted (any login with a tenant can insert rows there). Indexed lookups only (user_roles_user_id_role_key, auditor_assignments_auditor_user_id_tenant_id_status_key, auditor_accounts_pkey). Server-side only.';
+
+revoke all on function public._is_auditor_login(uuid) from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- 5. O3e: auditor_begin_session. Two changes to the live text: the no-live-assignment branch also clears the stamp of
