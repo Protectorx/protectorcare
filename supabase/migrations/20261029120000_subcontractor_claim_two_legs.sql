@@ -882,9 +882,9 @@ grant execute on function public.get_shifts_awaiting_authorization() to authenti
 --    amount check at the money point - see the block below; round 7 (D21) it bills only at or under every held leg's
 --    own cover (_shift_legs_cover), and round 8 (D25) only on legs actually signed: a shift authorised by its status
 --    alone, with no leg timestamps, is not covered, so its status is cleared here and, under two-person control, it
---    bills nothing (awaiting re-authorisation, or its claim review); (h) round 7 (D23): the item written on the line (and used for the GST, the budget
---    bucket and the fee tier) is _shift_billable_amount's item, read by the one whitespace rule - the item the signers
---    were shown - not the shift's raw text. Everything else is unchanged.
+--    bills nothing (awaiting re-authorisation, or its claim review); (h) round 7 (D23): the item written on the line
+--    (and used for the GST, the budget bucket and the fee tier) is _shift_billable_amount's item, read by the one
+--    whitespace rule - the item the signers were shown - not the shift's raw text. Everything else is unchanged.
 -- ---------------------------------------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.bill_completed_shift(_shift_id uuid, _actor uuid DEFAULT NULL::uuid)
  RETURNS jsonb

@@ -398,7 +398,7 @@
 -- their drafts).
 --   R8A D25 (verifier F1, L05) a status without legs is not a sign-off, at the money point: P1's visit delivered, then
 --       authorised by its status alone as postgres (no leg times; the leg trigger records a $200 cover per leg): billing
---       bills nothing (the status cleared, amount_at_billing; awaiting re-authorisation, no liability), nor does
+--       bills nothing (the status cleared, amount_at_billing; awaiting re-authorisation, no liability or alert), nor does
 --       Invoicing (bill selected)
 --   R8B the verifier's L05 sequence: P1's visit authorised by its status alone, then checked out 20 minutes late ($233):
 --       the status cleared once (attendance), awaiting; billed nothing
@@ -408,6 +408,12 @@
 --   R8E at the release: an invoiced P1 visit whose leg columns were emptied (status alone, a legacy row) loses the
 --       status when its line is removed (invoice_removed), awaits re-authorisation and is billed nothing
 --   R7W2 (now) at the restore: see above
+--   R8F one sign-off and a status is one sign-off: P1's visit signed by the coordinator, then authorised by its status
+--       as postgres (the PRTCAS leg held by the status alone): billing bills nothing (both legs cleared, amount_at_billing),
+--       nor does Invoicing
+--   R8H the mirror of R8F (verifier S03): P1's visit signed by the PRTCAS operator, then authorised by its status as
+--       postgres (the coordinator leg held by the status alone): billing bills nothing (both legs cleared,
+--       amount_at_billing), nor does Invoicing
 --   R8G D26 (verifier F2, A19) the second sign-off compares the other leg's item exactly, letter case included: an
 --       invoiced in-house visit with a lone coordinator leg on 'TL R8 Ab_Case', its item changed to 'TL R8 AB_CASE' while
 --       invoiced (the leg stays): the PRTCAS operator's sign-off on 'TL R8 AB_CASE' clears the coordinator's leg
@@ -588,6 +594,14 @@ create or replace function pg_temp.tl_money(_shift uuid) returns text language s
        from public.invoice_shift_links l where l.shift_id = _shift),
     (select count(*)::text from public.ndis_claims nc where nc.shift_id = _shift));
 $f$;
+-- round 8 (D25): what billing wrote for a visit, as counts 'remittances|budget debits|invoice links|NDIA claims' (the
+-- budget commitment a rostered visit carries is not billing)
+create or replace function pg_temp.tl_billed(_shift uuid) returns text language sql as $f$
+  select (select count(*) from public.provider_remittances pr where pr.shift_id = _shift)::text || '|'
+         || (select count(*) from public.budget_ledger bl where bl.shift_id = _shift and bl.entry_type = 'debit')::text || '|'
+         || (select count(*) from public.invoice_shift_links l where l.shift_id = _shift)::text || '|'
+         || (select count(*) from public.ndis_claims nc where nc.shift_id = _shift)::text;
+$f$;
 create or replace function pg_temp.tl_visit_label(_shift uuid) returns text language sql as $f$
   select format('%s on %s %s–%s', c.name, to_char(cs.shift_date, 'FMDD Mon YYYY'), left(cs.start_time::text, 5), left(cs.end_time::text, 5))
     from public.client_shifts cs join public.clients c on c.id = cs.client_id where cs.id = _shift;
@@ -693,7 +707,7 @@ declare
   v_inv17 uuid; v_inv18 uuid; v_bkt_core uuid; s_r7y uuid; s_r7z1 uuid; s_r7z2 uuid; s_r7z3 uuid; s_r7m1 uuid; s_r7w2 uuid;
   v_inv19 uuid; v_inv20 uuid; v_line7 uuid;
   -- round 8
-  s_r8a uuid; s_r8b uuid; s_r8c uuid; s_r8d uuid; s_r8e uuid; s_r8g uuid; c_r8c uuid; v_line8 uuid;
+  s_r8a uuid; s_r8b uuid; s_r8c uuid; s_r8d uuid; s_r8e uuid; s_r8f uuid; s_r8h uuid; s_r8g uuid; c_r8c uuid; v_line8 uuid;
   fails text := '';
 begin
   -- ---- fixtures (as postgres) -----------------------------------------------------------------------------------
@@ -6068,7 +6082,8 @@ $support_item_codes$::jsonb;
   -- ---- R8A: D25 (verifier F1, L05) a status without legs is not a sign-off, at the money point: P1's visit delivered
   --      (2 h, $200, pending), then authorised by its status alone as postgres (server code or a legacy row: no leg
   --      times; the leg trigger records a $200 cover per leg). Billing bills nothing: the status is cleared
-  --      (amount_at_billing) and the visit awaits re-authorisation (no liability); Invoicing (bill selected) bills nothing
+  --      (amount_at_billing) and the visit awaits re-authorisation (no liability, no unauthorised-delivery alert); Invoicing
+  --      (bill selected) bills nothing
   s_r8a := pg_temp.tl_shift(v_t, v_patr7, v_plan7, v_e_r7a, null, d7 + 37, '07:00', '09:00', v_item);
   perform pg_temp.tl_deliver(s_r8a, 2);
   update public.client_shifts set authorization_status = 'authorized' where id = s_r8a;
@@ -6083,9 +6098,10 @@ $support_item_codes$::jsonb;
      or pg_temp.tl_legs(s_r8a) is distinct from 'pending|false|false' or pg_temp.tl_resets(s_r8a, 'amount_at_billing') is distinct from 1
      or not exists (select 1 from public.shift_awaiting_reauthorisation m where m.shift_id = s_r8a)
      or (select coalesce(cs.subcontractor_liability, false) from public.client_shifts cs where cs.id = s_r8a) is distinct from false
-     or pg_temp.tl_live(s_r8a) is distinct from '0|-|-' or pg_temp.tl_money(s_r8a) is distinct from '0:#0:#0:#0' then
+     or exists (select 1 from public.shift_alerts sa where sa.shift_id = s_r8a and sa.alert_type = 'unauthorized_subcontractor')
+     or pg_temp.tl_live(s_r8a) is distinct from '0|-|-' or pg_temp.tl_billed(s_r8a) is distinct from '0|0|0|0' then
     fails := fails || coalesce('[R8A a visit authorised by its status alone was billed, or not left awaiting re-authorisation: ' || coalesce(v_cov, '-') || ' / ' || coalesce(j::text, '-')
-                               || ' / ' || coalesce(j2::text, '-') || ' / ' || pg_temp.tl_legs(s_r8a) || ' / ' || pg_temp.tl_live(s_r8a) || '] ', '[R8A (failed; its message had a NULL)] ');
+                               || ' / ' || coalesce(j2::text, '-') || ' / ' || pg_temp.tl_legs(s_r8a) || ' / ' || pg_temp.tl_live(s_r8a) || ' / ' || pg_temp.tl_billed(s_r8a) || '] ', '[R8A (failed; its message had a NULL)] ');
   end if;
   -- ---- R8B: D25 the verifier's L05 sequence: P1's visit authorised by its status alone as postgres before the visit
   --      ($200 covers); the worker checks in and out 20 minutes late (2.33 h = $233, which the roster guard accepts):
@@ -6102,9 +6118,9 @@ $support_item_codes$::jsonb;
   if j->>'reason' is distinct from 'awaiting_reauthorisation' or (j2->>'billed')::int is distinct from 0
      or pg_temp.tl_legs(s_r8b) is distinct from 'pending|false|false' or pg_temp.tl_resets(s_r8b, 'attendance') is distinct from 1
      or not exists (select 1 from public.shift_awaiting_reauthorisation m where m.shift_id = s_r8b)
-     or pg_temp.tl_live(s_r8b) is distinct from '0|-|-' or pg_temp.tl_money(s_r8b) is distinct from '0:#0:#0:#0' then
+     or pg_temp.tl_live(s_r8b) is distinct from '0|-|-' or pg_temp.tl_billed(s_r8b) is distinct from '0|0|0|0' then
     fails := fails || coalesce('[R8B a visit authorised by its status alone was billed above its covers after a late check-out: ' || coalesce(j::text, '-') || ' / ' || coalesce(j2::text, '-')
-                               || ' / ' || pg_temp.tl_legs(s_r8b) || ' / ' || pg_temp.tl_live(s_r8b) || '] ', '[R8B (failed; its message had a NULL)] ');
+                               || ' / ' || pg_temp.tl_legs(s_r8b) || ' / ' || pg_temp.tl_live(s_r8b) || ' / ' || pg_temp.tl_billed(s_r8b) || '] ', '[R8B (failed; its message had a NULL)] ');
   end if;
   -- ---- R8C: D25 a staged space visit: the space worker's visit delivered, its claim submitted (pending_review, as
   --      postgres), then its status set to 'authorized' as postgres. Billing bills nothing (awaiting_claim_review; the
@@ -6168,6 +6184,51 @@ $support_item_codes$::jsonb;
      or (j2->>'billed')::int is distinct from 0 or pg_temp.tl_live(s_r8e) is distinct from '0|-|-' then
     fails := fails || coalesce('[R8E a visit authorised by its status alone kept it through the release, or was billed again: ' || coalesce(j::text, '-') || ' / ' || coalesce(v_txt, '-')
                                || ' / ' || coalesce(j2::text, '-') || ' / ' || pg_temp.tl_legs(s_r8e) || ' / ' || pg_temp.tl_live(s_r8e) || '] ', '[R8E (failed; its message had a NULL)] ');
+  end if;
+  -- ---- R8F: D25 one sign-off and a status is still one sign-off: P1's visit delivered ($200); the coordinator signs it
+  --      on the card; then its status is set to 'authorized' as postgres (the PRTCAS leg held by the status alone; the
+  --      leg trigger records a $200 cover for it). Billing bills nothing: both legs cleared (amount_at_billing), awaiting
+  --      re-authorisation; Invoicing (bill selected) bills nothing
+  s_r8f := pg_temp.tl_shift(v_t, v_patr7, v_plan7, v_e_r7a, null, d7 + 45, '07:00', '09:00', v_item);
+  perform pg_temp.tl_deliver(s_r8f, 2);
+  perform pg_temp.tl_as(v_mgr);
+  j3 := pg_temp.tl_leg(s_r8f, 'coordinator');
+  perform pg_temp.tl_su();
+  update public.client_shifts set authorization_status = 'authorized' where id = s_r8f;
+  v_cov := pg_temp.tl_legs(s_r8f) || '|' || pg_temp.tl_covers(s_r8f);
+  j := public.bill_completed_shift(s_r8f, null);
+  perform pg_temp.tl_as(v_mgr);
+  j2 := public.bill_selected_shifts(array[s_r8f]);
+  perform pg_temp.tl_su();
+  if j3->>'status' is distinct from 'pending' or v_cov is distinct from 'authorized|true|false|' || pg_temp.tl_both('200.00', 'H', v_item)
+     or j->>'reason' is distinct from 'awaiting_reauthorisation' or (j2->>'billed')::int is distinct from 0
+     or pg_temp.tl_legs(s_r8f) is distinct from 'pending|false|false' or pg_temp.tl_resets(s_r8f, 'amount_at_billing') is distinct from 1
+     or not exists (select 1 from public.shift_awaiting_reauthorisation m where m.shift_id = s_r8f)
+     or pg_temp.tl_live(s_r8f) is distinct from '0|-|-' or pg_temp.tl_billed(s_r8f) is distinct from '0|0|0|0' then
+    fails := fails || coalesce('[R8F a visit with one sign-off and an authorised status was billed: ' || coalesce(j3::text, '-') || ' / ' || coalesce(v_cov, '-') || ' / ' || coalesce(j::text, '-')
+                               || ' / ' || coalesce(j2::text, '-') || ' / ' || pg_temp.tl_legs(s_r8f) || ' / ' || pg_temp.tl_live(s_r8f) || ' / ' || pg_temp.tl_billed(s_r8f) || '] ', '[R8F (failed; its message had a NULL)] ');
+  end if;
+  -- ---- R8H: the mirror of R8F (verifier S03): P1's visit delivered ($200); the PRTCAS operator signs it on the card; then
+  --      its status is set to 'authorized' as postgres (the coordinator leg held by the status alone). Billing bills
+  --      nothing: both legs cleared (amount_at_billing), awaiting re-authorisation; Invoicing (bill selected) bills nothing
+  s_r8h := pg_temp.tl_shift(v_t, v_patr7, v_plan7, v_e_r7a, null, d7 + 71, '07:00', '09:00', v_item);
+  perform pg_temp.tl_deliver(s_r8h, 2);
+  perform pg_temp.tl_as(v_adm);
+  j3 := pg_temp.tl_leg(s_r8h, 'provider');
+  perform pg_temp.tl_su();
+  update public.client_shifts set authorization_status = 'authorized' where id = s_r8h;
+  v_cov := pg_temp.tl_legs(s_r8h);
+  j := public.bill_completed_shift(s_r8h, null);
+  perform pg_temp.tl_as(v_mgr);
+  j2 := public.bill_selected_shifts(array[s_r8h]);
+  perform pg_temp.tl_su();
+  if j3->>'status' is distinct from 'pending' or v_cov is distinct from 'authorized|false|true'
+     or j->>'reason' is distinct from 'awaiting_reauthorisation' or (j2->>'billed')::int is distinct from 0
+     or pg_temp.tl_legs(s_r8h) is distinct from 'pending|false|false' or pg_temp.tl_resets(s_r8h, 'amount_at_billing') is distinct from 1
+     or not exists (select 1 from public.shift_awaiting_reauthorisation m where m.shift_id = s_r8h)
+     or pg_temp.tl_live(s_r8h) is distinct from '0|-|-' or pg_temp.tl_billed(s_r8h) is distinct from '0|0|0|0' then
+    fails := fails || coalesce('[R8H a visit with only the PRTCAS sign-off and an authorised status was billed: ' || coalesce(j3::text, '-') || ' / ' || coalesce(v_cov, '-') || ' / ' || coalesce(j::text, '-')
+                               || ' / ' || coalesce(j2::text, '-') || ' / ' || pg_temp.tl_legs(s_r8h) || ' / ' || pg_temp.tl_live(s_r8h) || ' / ' || pg_temp.tl_billed(s_r8h) || '] ', '[R8H (failed; its message had a NULL)] ');
   end if;
   -- ---- R8G: D26 (verifier F2, A19) the second sign-off compares the other leg's item exactly, letter case included: an
   --      in-house visit on 'TL R8 Ab_Case' billed unsigned (BR-1); the coordinator signs it on that item; its item
