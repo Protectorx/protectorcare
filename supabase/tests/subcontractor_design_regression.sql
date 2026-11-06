@@ -11,7 +11,7 @@ declare
   v_own uuid; v_mgr uuid; v_x uuid; v_emp uuid; v_mirror uuid; v_sa uuid; v_sb uuid;
   v_d date := current_date - 1; v_inv uuid; v_inv2 uuid; v_req uuid; v_client uuid; v_thread uuid;
   v_n int; v_s text; v_num numeric; v_j jsonb; v_b boolean;
-  v_wk uuid; v_emp2 uuid; v_p2 uuid; v_fam uuid; v_thread2 uuid; v_claim uuid;
+  v_wk uuid; v_emp2 uuid; v_p2 uuid; v_fam uuid; v_thread2 uuid; v_claim uuid; v_op uuid; v_plan uuid;
   fails text := '';
 begin
   -- ---- fixtures ----------------------------------------------------------------------------------
@@ -295,8 +295,23 @@ begin
   select count(*) into v_n from public.accounting_subcontractor_invoices_to_push(v_t1);
   if v_n <> 0 then fails := fails || '[A1a pushed before review ' || v_n || '] '; end if;
   select id into v_claim from public.subcontractor_shift_claims where shift_id = v_sa;
+  -- A mirror claim is signed by two different people (20261029120000): the manager gives the coordinator leg and a
+  -- PRTCAS operator (company_admin of the platform tenant) the PRTCAS leg, at the same amount. Billing it needs the
+  -- participant's claimable engagement as at the service date.
+  v_op := gen_random_uuid();
+  insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
+  values (v_op, 'sd-op-' || substr(md5(random()::text),1,10) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated');
+  insert into public.profiles (id, tenant_id, full_name) values (v_op, v_t, 'PRTCAS Operator')
+    on conflict (id) do update set tenant_id = excluded.tenant_id, full_name = excluded.full_name;
+  insert into public.user_roles (user_id, role) values (v_op, 'company_admin') on conflict do nothing;
+  insert into public.care_plans (tenant_id, client_id, plan_type, segment, status, plan_start_date, plan_end_date, total_budget)
+  values (v_t, v_p, 'aged_care', 'aged_care', 'active', v_d - 30, v_d + 300, 50000) returning id into v_plan;
+  insert into public.engagement_classifications (tenant_id, care_plan_id, client_id, version, config_key, program, status, effective_from, reason)
+  values (v_t, v_plan, v_p, 1, 'aged_care.sah', 'aged_care', 'active', v_d - 30, 'regression fixture');
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  perform public.review_subcontractor_claim(v_claim, 'authorize', 170);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
   perform public.review_subcontractor_claim(v_claim, 'authorize', 170);
   perform set_config('role', 'postgres', true); reset role;
   select a.invoice_number || '|' || a.contact_name || '|' || jsonb_array_length(a.lines) || '|' || (a.lines->0->>'quantity') || '|' || (a.lines->0->>'unit_price')
