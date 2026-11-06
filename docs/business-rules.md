@@ -99,6 +99,125 @@ registered NDIS or Agedcare provider, no acception".
   model) keep it. It stays set once, never moved or shared, and pinned to "unregistered under PRTCAS" until
   they leave through the 30-day transition.
 
+**Who signs a subcontractor delivery (owner decision, 2026-10-29).** Asked who may give the PRTCAS sign-off, the
+owner chose "Any PRTCAS operator" (before this, platform_admin only).
+
+- Every subcontractor delivery is signed by **two different people**: a coordinator leg (a manager, company_admin
+  or platform_admin of the tenant) and a PRTCAS leg (any PRTCAS operator, `is_prtcas_operator`: a platform_admin,
+  or a company_admin of the PRTCAS platform tenant). A PRTCAS manager can't give the PRTCAS leg.
+- Its money is created **once**. A space visit is signed through its shift (`authorize_shift`, also from the claims
+  list) and billed only by `bill_completed_shift`; its claim becomes authorized with that remittance. A legacy
+  own-tenant (mirror) visit is signed on its claim, both people agreeing the same amount and the same NDIS support
+  item (a PAPL item current at the visit date), and billed only by `review_subcontractor_claim`, all or nothing.
+- The two people sign **what is billed**: the claims list shows a space visit's amount exactly as billing computes
+  it, and a price-guide change of its item on a staged visit (draft or submitted) clears both sign-offs (as a price
+  or time change does). A visit taken off its invoice (line removed, invoice deleted) is billed again only after two
+  fresh sign-offs: its claim goes back to pending review (and restoring the deleted invoice doesn't bill it again
+  either: see *Restoring a deleted invoice* below). On a mirror visit a different amount clears the other
+  sign-off, and a changed support item clears both; the next sign-off, given by someone shown the new item who states
+  the amount, starts over on it in the same step. A claim whose engagement can't be billed (no or two active plans
+  covering the date, unconfirmed classification, no claim route, no item on the NDIA route) can't be signed at all.
+- **A sign-off covers the amount it was given for, never more (2026-10-29, review round 3; no check-out allowance,
+  2026-11-04, round 4; one cover per signer, 2026-11-05, round 7).** Each sign-off records what **its own** signer was
+  shown - the amount, its unit and the support item - and the other sign-off never overwrites it. Two sign-offs stand
+  together only on the same amount, unit and item (see *A second sign-off* below), so once both people have signed,
+  each was shown exactly what the visit bills. On any shift that
+  holds a leg and is not on an invoice - a staged space visit, a space visit signed on its shift card before delivery
+  (before its claim exists), a subcontractor's shift with no claim, an in-house shift - **any** change that would make
+  it bill **more** than that, or by another unit or on another support item, clears both sign-offs, whoever makes it
+  (the worker's own check-out included): an attendance row added, raised, closed with more hours, moved onto it or
+  removed (the roster then applies), an overrun approved, or a price-guide unit change of its item. Two fresh
+  sign-offs on the new amount are needed. "On an invoice" means a live invoice line for the visit; a per-shift
+  invoice row naming it does not count, and the app can no longer create one (visits are invoiced weekly).
+  - **Billing checks it again, whoever bills (2026-11-04, round 5).** At the money point - the hourly sweeper,
+    Invoicing's "bill selected", the worker's clock-out, the second sign-off, the claims list - a shift that holds a
+    sign-off is billed only up to what **every** sign-off it holds covered, on that sign-off's unit and item: one that
+    would bill more than any of them, by another unit or on another support item, has both sign-offs cleared there
+    and nothing billed (an authorised subcontractor's visit then waits for two
+    fresh sign-offs, as below). A visit on an invoice keeps its sign-offs while it stays there (its money follows the
+    invoice), but when it is taken off (line removed, invoice deleted) the same check runs, for every visit that holds
+    a sign-off, with or without a claim: hours raised, an overrun approved, or the support item changed while it was
+    invoiced clear them, so it is not billed again on the old sign-offs. A visit that billed at or under what was
+    signed keeps them and bills again.
+  - **What a sign-off survives: only what can't raise the amount.** A check-in (an open row has no hours yet), a
+    check-out at or before the rostered end (hours at or under the roster), one the roster guard holds at the roster
+    (more than 30 minutes over, until a manager approves the overrun), a shorter visit, an hour taken off, or a change
+    that bills the same (check-in or check-out times, a note). These bill less than or exactly what both people were
+    shown, so the sign-offs stand and the visit bills the lower amount.
+  - **A late check-out clears them.** A check-out up to 30 minutes over the roster is accepted as recorded by the
+    attendance rules, so it bills more than the rostered amount both people signed: the sign-offs are cleared and the
+    visit waits for two fresh sign-offs at the amount it really bills. Approving an overrun clears them the same way.
+  - **A second check-in on the same visit does not clear them by itself** (it adds no hours); its check-out does when
+    the visit as a whole then bills more than was signed, however small each part is.
+  - **A visit whose sign-offs were cleared is awaiting re-authorisation, not an unauthorised delivery.** Billing a
+    subcontractor's such shift (one with no claim; a staged space visit waits for its claim review as before) reports
+    it as not billed, *awaiting re-authorisation*, and records no subcontractor liability, "subcontractor not
+    authorized" alert or contractor fault; two fresh sign-offs (Subcontractor Claims → Shift authorisations) bill it.
+    This applies to a shift that had both sign-offs when they were cleared, until it is authorised again or rejected;
+    a delivery that was never authorised (no sign-off, or one leg only) is still an unauthorised delivery. Which
+    shifts are waiting is kept server-side only (an audit-log row is not the marker: any login can write one). An
+    in-house shift's billing never needed the sign-offs, so it still bills. This covers every clearing of an
+    authorised shift: by the rules in this section (an attendance, overrun or price-guide change, the visit leaving
+    its invoice, billing above the sign-offs) and, since round 5, by an edit of the shift itself (its price, times,
+    support item or participant).
+  - **A change of subcontractor ends the wait.** Moving the visit to another subcontractor (another subcontractor's
+    worker, delivering entity or space) clears the sign-offs as before, and that subcontractor's delivery was never
+    authorised: billed without two fresh sign-offs, it is an unauthorised delivery of the new subcontractor
+    (liability, alert, contractor fault), whether the move clears the sign-offs or comes after they were cleared.
+    A delivered visit moved to an in-house worker stays the subcontractor's (as billing already treats it), so its
+    wait stands.
+- An **auditor** login (the auditor role or an auditor assignment) never gives either sign-off. An audit-log row is
+  not an auditor marker (any login can write one); the durable marker comes with the two-person identity work.
+- **The signer is shown what they sign, and the server checks it (2026-11-04, round 5).** The Shift authorisations
+  list (Subcontractor Claims → Shift authorisations) shows each visit's rostered times, the hours it bills (worked
+  hours, else the roster) and the amount, exactly as billing works them out. The app sends back the amount it showed
+  with every sign-off and rejection (`authorize_shift`'s `_seen_total`; 0 for a visit with no price yet): without it
+  the sign-off is refused (*amount required*), and if the visit now bills a different amount, to the cent, nothing
+  is recorded (*amount changed*) and the list is read again. So what a sign-off covers is the amount its signer saw.
+  Server code (service_role, server jobs) is not asked for it; the claims list's review of a space claim sends the
+  amount its row shows (the visit's amount when the review runs).
+  - **The support item too (2026-11-04, round 6).** Each row also shows the NDIS support item the visit bills on (its
+    number, as billing writes it on the invoice line, and its name), and the app sends back the item it showed
+    (`_seen_item`; an empty text for a visit with no item). Without it the sign-off is refused (*item required*); if
+    the visit now bills on another item nothing is recorded (*item changed*) and the list is read again, even when the
+    amount is the same. What the sign-off covers is exactly the amount and item its signer sent,
+    and billing on another item later clears the sign-offs wherever the amount is checked (a visit leaving its
+    invoice, the money point), as another unit does.
+  - **One rule for what an item number is (2026-11-05, round 7).** Wherever an item is shown, signed, compared, recorded
+    or written on the invoice line, leading and trailing blanks are ignored - spaces, tabs, line breaks, non-breaking
+    spaces, a byte-order mark and the other characters a browser's trim removes - and an item of only blanks is "no
+    item". The app and the database apply exactly the same rule (one shared list of cases pins both), so an item
+    pasted with a stray tab or non-breaking space is shown, signed and billed as the item it names. Inside the number
+    nothing changes, and letter case counts: `ab` and `AB` are different items. The item's name is trimmed the same way
+    (a blank name is shown as none).
+  - **No gap between the check and the sign-off.** The visit is locked while a sign-off is checked and recorded, so
+    an attendance change made at that moment waits for it and then clears the sign-off (it bills more than was
+    signed), and one made just before is refused as *amount changed*.
+  - **A second sign-off (2026-11-05, round 7).** When the other person has already signed, what they were shown is
+    compared with what this person was shown. If it differs at all - a higher **or lower** amount, another unit or
+    another support item - the first sign-off is cleared and this one counts as a first sign-off; the other person
+    signs again on what the visit bills now. This holds whether or not the visit is on an invoice (an in-house visit
+    is billed without sign-offs, so it can be on one already). Two sign-offs therefore always cover the same thing.
+- **Restoring a deleted invoice (Data Recycle) never bills an unsigned visit (2026-11-05, round 7).** Before a deleted
+  invoice is restored, every visit it would put back on the invoice is checked against the rule billing uses, at that
+  line's amount, unit and support item:
+  - a subcontractor's visit (or one with a subcontractor claim, or one delivered by a subcontractor and later moved to
+    an in-house worker) needs both current sign-offs, covering that line, and a claim that was submitted and not
+    rejected;
+  - a visit to a legacy subcontractor's copy of a participant (mirror) is never billed on a weekly invoice;
+  - an in-house visit is billed without sign-offs; a sign-off it holds that doesn't cover the line is cleared, as
+    billing clears it.
+  If any visit fails, the restore is refused and **nothing changes**: "Re-sign these visits first, then bill them
+  again: <participant> on <date> <times>; …". Once both people have signed such a visit again, that bills it on a new
+  invoice line by itself, and the old invoice can then not be restored at all (its week has a new draft, or the visit
+  is billed on another invoice). An invoice whose visits are all still covered restores as before.
+- Known limit: on the claims list, a space claim's sign-off is recorded for the amount and item current when it is
+  given (the list shows no item for a space claim); a change made between opening the list and clicking is not
+  detected before the first sign-off (changes after it clear it). The Shift authorisations list (amount and support
+  item) and a mirror claim's support item no longer have this gap.
+- Enforced in `20261029120000_subcontractor_claim_two_legs.sql`; pinned by
+  `supabase/tests/subcontractor_claim_two_legs_regression.sql`.
+
 **Where it is enforced**
 
 | Layer | Enforcement |
