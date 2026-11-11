@@ -49,19 +49,15 @@ import { join } from "node:path";
 const TESTS_DIR = join(process.cwd(), "supabase", "tests");
 
 /**
- * PENDING: suites this gate does not check yet. When the gate was added, these four were being
- * edited on two other open branches (the subcontractor-claim review fix and the two-person identity
- * fix), so they could not be converted in the same change. A patch with their conversion waits to
- * be applied after both branches merge; once it is applied, empty this list. The "pending list" test
- * below fails as soon as a listed suite already passes, so the list cannot go stale. Do not add new
- * suites here; convert them instead.
+ * PENDING: suites this gate does not check yet. It is empty: every suite is checked. When the gate
+ * was added, four suites (shift_authorisation_guard, subcontractor_design, sub_accounting_sync and
+ * audit_money_security) were being edited on two other open branches (the subcontractor-claim review
+ * fix and the two-person identity fix), so they sat here until both had merged; they were converted
+ * when this change was brought up to date with them. The "pending list" test below fails as soon as a
+ * listed suite already passes, so the list cannot go stale. Do not add suites here; convert them
+ * instead.
  */
-const PENDING = new Set<string>([
-  "shift_authorisation_guard_regression.sql",
-  "subcontractor_design_regression.sql",
-  "sub_accounting_sync_regression.sql",
-  "audit_money_security_regression.sql",
-]);
+const PENDING = new Set<string>([]);
 
 const NULL_FINAL_MSG = "<a failure message contained NULL; see the suite>";
 const DEFAULT_ACCS = new Set(["fails", "v_fail"]);
