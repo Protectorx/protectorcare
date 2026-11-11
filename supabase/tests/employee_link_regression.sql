@@ -19,17 +19,17 @@ begin
 
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_w, 'role', 'authenticated')::text, true);
-  if public.link_employee_to_user(v_e) is not null then fails := fails || '[L1 worker could link] '; end if;
+  if public.link_employee_to_user(v_e) is not null then fails := fails || coalesce('[L1 worker could link] ', '[employee_link_regression.sql:22 failure (message had a NULL part)]'); end if;
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   v_r := public.link_employee_to_user(v_e);
-  if v_r is distinct from v_w then fails := fails || '[L2 manager link failed] '; end if;
-  if public.link_employee_to_user(v_e2) is not null then fails := fails || '[L3 login linked twice] '; end if;
+  if v_r is distinct from v_w then fails := fails || coalesce('[L2 manager link failed] ', '[employee_link_regression.sql:25 failure (message had a NULL part)]'); end if;
+  if public.link_employee_to_user(v_e2) is not null then fails := fails || coalesce('[L3 login linked twice] ', '[employee_link_regression.sql:26 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true);
   reset role;
-  if (select user_id from public.employees where id = v_e) is distinct from v_w then fails := fails || '[L4 not persisted] '; end if;
+  if (select user_id from public.employees where id = v_e) is distinct from v_w then fails := fails || coalesce('[L4 not persisted] ', '[employee_link_regression.sql:29 failure (message had a NULL part)]'); end if;
 
-  if fails <> '' then
-    raise exception 'EMPLOYEE LINK REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'EMPLOYEE LINK REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'employee link regression: all checks passed';
 end $$;

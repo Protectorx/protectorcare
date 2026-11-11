@@ -86,35 +86,35 @@ begin
   -- ---- V1 corrected before anything was paid --------------------------------------------------------
   update public.invoice_line_items set quantity = 1 where invoice_id = inv and shift_id = s1;   -- server path
   select id into r1_re from public.provider_remittances where shift_id = s1 and entry_kind = 'rebill';
-  if (select status from public.provider_remittances where id = r1_orig) <> 'superseded'
+  if (select status from public.provider_remittances where id = r1_orig) is distinct from 'superseded'
      or exists (select 1 from public.provider_remittances where shift_id = s1 and entry_kind = 'reversal' and status <> 'superseded')
-     or (select status from public.provider_remittances where id = r1_re) <> 'pending' then
-    fails := fails || '[V1a statuses after the correction: ' ||
-      (select string_agg(entry_kind || '=' || status, ',' order by created_at) from public.provider_remittances where shift_id = s1) || '] ';
+     or (select status from public.provider_remittances where id = r1_re) is distinct from 'pending' then
+    fails := fails || coalesce('[V1a statuses after the correction: ' ||
+      (select string_agg(entry_kind || '=' || status, ',' order by created_at) from public.provider_remittances where shift_id = s1) || '] ', '[release_review_regression.sql:88 failure (message had a NULL part)]');
   end if;
   select sum(gross_amount) into v from public.provider_remittances where shift_id = s1;
-  if v <> 100 then fails := fails || '[V1b ledger net ' || v || ' (want 100)] '; end if;
+  if v is distinct from 100 then fails := fails || coalesce('[V1b ledger net ' || v || ' (want 100)] ', '[release_review_regression.sql:92 failure (message had a NULL part)]'); end if;
 
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   begin
     perform public.mark_remittance_paid(r1_orig);
-    fails := fails || '[V1c the superseded original was paid] ';
+    fails := fails || coalesce('[V1c the superseded original was paid] ', '[release_review_regression.sql:98 failure (message had a NULL part)]');
   exception when others then
-    if sqlerrm not like '%superseded%' then fails := fails || '[V1c unexpected: ' || sqlerrm || '] '; end if;
+    if sqlerrm not like '%superseded%' then fails := fails || coalesce('[V1c unexpected: ' || sqlerrm || '] ', '[release_review_regression.sql:100 failure (message had a NULL part)]'); end if;
   end;
   begin
     perform public.mark_remittance_paid(r1_re);
-    fails := fails || '[V1d re-post paid before the funder paid] ';
+    fails := fails || coalesce('[V1d re-post paid before the funder paid] ', '[release_review_regression.sql:104 failure (message had a NULL part)]');
   exception when others then
-    if sqlerrm not like 'The funder has not paid%' then fails := fails || '[V1d unexpected: ' || sqlerrm || '] '; end if;
+    if sqlerrm not like 'The funder has not paid%' then fails := fails || coalesce('[V1d unexpected: ' || sqlerrm || '] ', '[release_review_regression.sql:106 failure (message had a NULL part)]'); end if;
   end;
   perform public.record_funder_payment(r1_orig, now() - interval '1 day');   -- recorded on the original row
   v_txt := public.mark_remittance_paid(r1_re);
   perform set_config('role', 'postgres', true); reset role;
-  if v_txt <> 'paid' then fails := fails || '[V1e re-post not paid: ' || v_txt || '] '; end if;
+  if v_txt is distinct from 'paid' then fails := fails || coalesce('[V1e re-post not paid: ' || v_txt || '] ', '[release_review_regression.sql:111 failure (message had a NULL part)]'); end if;
   select coalesce(sum(gross_amount), 0) into v from public.provider_remittances where shift_id = s1 and status = 'paid';
-  if v <> 100 then fails := fails || '[V1f money out ' || v || ' (want the corrected 100)] '; end if;
+  if v <> 100 then fails := fails || coalesce('[V1f money out ' || v || ' (want the corrected 100)] ', '[release_review_regression.sql:113 failure (message had a NULL part)]'); end if;
 
   -- ---- V2 original paid, then corrected ----------------------------------------------------------------
   perform set_config('role', 'authenticated', true);
@@ -125,20 +125,20 @@ begin
   update public.invoice_line_items set quantity = 1 where invoice_id = inv and shift_id = s2;
   select id into r2_re from public.provider_remittances where shift_id = s2 and entry_kind = 'rebill';
   if exists (select 1 from public.provider_remittances where shift_id = s2 and status = 'superseded') then
-    fails := fails || '[V2a rows superseded although money had been paid] ';
+    fails := fails || coalesce('[V2a rows superseded although money had been paid] ', '[release_review_regression.sql:124 failure (message had a NULL part)]');
   end if;
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   v_txt := public.mark_remittance_paid(r2_re);
   perform set_config('role', 'postgres', true); reset role;
   if exists (select 1 from public.provider_remittances where shift_id = s2 and status <> 'paid') then
-    fails := fails || '[V2b the shift was not settled as one net] ';
+    fails := fails || coalesce('[V2b the shift was not settled as one net] ', '[release_review_regression.sql:131 failure (message had a NULL part)]');
   end if;
   select sum(gross_amount), sum(remittance_amount) into v, v2 from public.provider_remittances where shift_id = s2 and status = 'paid';
-  if v <> 100 then fails := fails || '[V2c net money out ' || v || ' (want 100)] '; end if;
+  if v is distinct from 100 then fails := fails || coalesce('[V2c net money out ' || v || ' (want 100)] ', '[release_review_regression.sql:134 failure (message had a NULL part)]'); end if;
   if not exists (select 1 from public.audit_logs where tenant_id = v_t and action = 'remittance_shift_recovered'
                   and (new_data->>'shift_id')::uuid = s2 and (new_data->>'net_amount')::numeric < 0) then
-    fails := fails || '[V2d no recovery audit record] ';
+    fails := fails || coalesce('[V2d no recovery audit record] ', '[release_review_regression.sql:137 failure (message had a NULL part)]');
   end if;
 
   -- ---- V3 direct writes to weekly shift lines --------------------------------------------------------
@@ -150,18 +150,18 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   begin
     update public.invoice_line_items set quantity = 0.5 where shift_id = s3;
-    fails := fails || '[V3a a weekly shift line was re-priced directly] ';
+    fails := fails || coalesce('[V3a a weekly shift line was re-priced directly] ', '[release_review_regression.sql:149 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   begin
     delete from public.invoice_line_items where shift_id = s3;
-    fails := fails || '[V3b a weekly shift line was deleted directly] ';
+    fails := fails || coalesce('[V3b a weekly shift line was deleted directly] ', '[release_review_regression.sql:153 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
 
   -- ---- V4 removed by staff, re-billed by staff, invoice deleted ------------------------------------------
   perform public.remove_weekly_invoice_line((select id from public.invoice_line_items where shift_id = s3), 'Not delivered as rostered');
   perform set_config('role', 'postgres', true); reset role;
   perform public.bill_unbilled_completed_shifts(5000);
-  if public.shift_invoice_id(s3) is not null then fails := fails || '[V4a the sweeper re-billed a shift staff removed] '; end if;
+  if public.shift_invoice_id(s3) is not null then fails := fails || coalesce('[V4a the sweeper re-billed a shift staff removed] ', '[release_review_regression.sql:160 failure (message had a NULL part)]'); end if;
   j := public.bill_completed_shift(s3, v_mgr);
   inv3b := (j->>'invoice_id')::uuid;
   if inv3b is null then raise exception 'fixture: deliberate re-bill failed: %', j; end if;
@@ -169,7 +169,7 @@ begin
   if public.shift_invoice_id(s3) is not null then raise exception 'fixture: deleted invoice still holds s3'; end if;
   perform public.bill_unbilled_completed_shifts(5000);
   if public.shift_invoice_id(s3) is null then
-    fails := fails || '[V4b a shift released by an invoice delete stayed unbilled because it was once removed by staff] ';
+    fails := fails || coalesce('[V4b a shift released by an invoice delete stayed unbilled because it was once removed by staff] ', '[release_review_regression.sql:168 failure (message had a NULL part)]');
   end if;
 
   -- ---- V5 re-issue number taken ----------------------------------------------------------------------------
@@ -179,7 +179,7 @@ begin
   inv5 := public.shift_invoice_id(s5);
   perform public.finalize_weekly_invoices(5000);
   select invoice_number into v_base from public.invoices where id = inv5;
-  if (select status::text from public.invoices where id = inv5) <> 'approved' then raise exception 'fixture: invoice % not issued', v_base; end if;
+  if (select status::text from public.invoices where id = inv5) is distinct from 'approved' then raise exception 'fixture: invoice % not issued', v_base; end if;
   insert into public.invoices (tenant_id, invoice_number, status, subtotal, tax_amount, total, due_date)
   values (v_t, v_base || '-01', 'draft', 0, 0, 0, current_date);
   perform set_config('role', 'authenticated', true);
@@ -188,12 +188,12 @@ begin
   perform public.reopen_weekly_invoice(inv5, 'Correcting the hours');
   begin
     perform public.reissue_weekly_invoice(inv5, 'Hours confirmed');
-    fails := fails || '[V5a re-issued onto a number that is taken] ';
+    fails := fails || coalesce('[V5a re-issued onto a number that is taken] ', '[release_review_regression.sql:187 failure (message had a NULL part)]');
   exception when others then
-    if sqlerrm not like 'Can''t re-issue as %already has that number%' then fails := fails || '[V5a unexpected: ' || sqlerrm || '] '; end if;
+    if sqlerrm not like 'Can''t re-issue as %already has that number%' then fails := fails || coalesce('[V5a unexpected: ' || sqlerrm || '] ', '[release_review_regression.sql:189 failure (message had a NULL part)]'); end if;
   end;
   perform set_config('role', 'postgres', true); reset role;
-  if (select status::text from public.invoices where id = inv5) <> 'draft' then fails := fails || '[V5b failed re-issue changed the invoice] '; end if;
+  if (select status::text from public.invoices where id = inv5) is distinct from 'draft' then fails := fails || coalesce('[V5b failed re-issue changed the invoice] ', '[release_review_regression.sql:192 failure (message had a NULL part)]'); end if;
 
   -- ---- V6 worker-created shifts --------------------------------------------------------------------------
   perform set_config('role', 'authenticated', true);
@@ -201,22 +201,22 @@ begin
   begin
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, service_type)
     values (v_t, v_a, v_e_w, current_date + 1, '09:00', '10:00', 'scheduled', 'community_access');
-    fails := fails || '[V6a worker created a shift with a service type] ';
+    fails := fails || coalesce('[V6a worker created a shift with a service type] ', '[release_review_regression.sql:200 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   begin
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, care_plan_id)
     values (v_t, v_a, v_e_w, current_date + 1, '09:00', '10:00', 'scheduled', v_pa);
-    fails := fails || '[V6b worker created a shift charged to a care plan] ';
+    fails := fails || coalesce('[V6b worker created a shift charged to a care plan] ', '[release_review_regression.sql:205 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   begin
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, allowances_json)
     values (v_t, v_a, v_e_w, current_date + 1, '09:00', '10:00', 'scheduled', '{"meal": 1}'::jsonb);
-    fails := fails || '[V6c worker created a shift with allowances] ';
+    fails := fails || coalesce('[V6c worker created a shift with allowances] ', '[release_review_regression.sql:210 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   begin
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
     values (v_t, v_a, v_e_w, current_date + 1, '09:00', '10:00', 'scheduled');
-  exception when others then fails := fails || '[V6d plain worker shift refused: ' || sqlerrm || '] '; end;
+  exception when others then fails := fails || coalesce('[V6d plain worker shift refused: ' || sqlerrm || '] ', '[release_review_regression.sql:215 failure (message had a NULL part)]'); end;
   perform set_config('role', 'postgres', true); reset role;
 
   -- ---- V7 grace notices -------------------------------------------------------------------------------------
@@ -230,40 +230,40 @@ begin
   delete from public.billing_grace_notices where subscription_id = v_sub and channel <> 'in_app';
   perform public.run_billing_grace_notices();
   select count(*) into n from public.notifications where tenant_id = v_t and user_id = v_admin and link = '/settings/subscription';
-  if n <> 1 then fails := fails || '[V7a admin notified ' || n || ' times for one stage] '; end if;
+  if n <> 1 then fails := fails || coalesce('[V7a admin notified ' || n || ' times for one stage] ', '[release_review_regression.sql:229 failure (message had a NULL part)]'); end if;
   insert into public.billing_grace_notices (tenant_id, subscription_id, past_due_since, stage, channel, recipient_user_id, recipient, message, status, attempts, updated_at)
   values (v_t, v_sub, v_since - interval '1 day', 'start', 'sms', v_admin, '+61400000009', 'x', 'pending', 3, now() - interval '2 hours');
   perform public.run_billing_grace_notices();
   if not exists (select 1 from public.billing_grace_notices where subscription_id = v_sub and past_due_since = v_since - interval '1 day'
                   and channel = 'sms' and status = 'failed' and detail like 'not sent after 3 attempts%') then
-    fails := fails || '[V7b a stuck SMS stayed pending] ';
+    fails := fails || coalesce('[V7b a stuck SMS stayed pending] ', '[release_review_regression.sql:235 failure (message had a NULL part)]');
   end if;
 
   -- ---- V8 auditor gate helper -------------------------------------------------------------------------------
   create table public.rrv_gate_probe (id int primary key, tenant_id uuid);
   alter table public.rrv_gate_probe enable row level security;
   if not exists (select 1 from public._tables_missing_auditor_block() where tablename = 'rrv_gate_probe') then
-    fails := fails || '[V8a an unprotected table was not reported] ';
+    fails := fails || coalesce('[V8a an unprotected table was not reported] ', '[release_review_regression.sql:242 failure (message had a NULL part)]');
   end if;
   perform public._attach_auditor_write_block();
   if exists (select 1 from public._tables_missing_auditor_block() where tablename = 'rrv_gate_probe') then
-    fails := fails || '[V8b a table with the auditor trigger was reported] ';
+    fails := fails || coalesce('[V8b a table with the auditor trigger was reported] ', '[release_review_regression.sql:246 failure (message had a NULL part)]');
   end if;
   alter table public.rrv_gate_probe disable trigger trg_auditor_read_only;
   if not exists (select 1 from public._tables_missing_auditor_block() where tablename = 'rrv_gate_probe') then
-    fails := fails || '[V8c a disabled auditor trigger counted as protection] ';
+    fails := fails || coalesce('[V8c a disabled auditor trigger counted as protection] ', '[release_review_regression.sql:250 failure (message had a NULL part)]');
   end if;
   if has_function_privilege('authenticated', 'public._tables_missing_auditor_block()', 'execute') then
-    fails := fails || '[V8d gate helper callable by clients] ';
+    fails := fails || coalesce('[V8d gate helper callable by clients] ', '[release_review_regression.sql:253 failure (message had a NULL part)]');
   end if;
 
   -- V9: the anon demo_requests INSERT policy is gone (submit-demo-request edge function is the only path).
   if exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'demo_requests'
               and policyname = 'Anyone can submit demo request') then
-    fails := fails || '[V9 anon demo_requests insert policy still present] ';
+    fails := fails || coalesce('[V9 anon demo_requests insert policy still present] ', '[release_review_regression.sql:259 failure (message had a NULL part)]');
   end if;
 
-  if fails <> '' then raise exception 'release_review_regression FAIL: %', fails; end if;
+  if fails is distinct from '' then raise exception 'release_review_regression FAIL: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'release_review_regression PASS';
 end $$;
 

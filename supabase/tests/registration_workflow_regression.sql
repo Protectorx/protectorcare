@@ -80,7 +80,7 @@ begin
   -- Self-declaring must NOT grant direct claiming — that is the whole point of verification.
   v_ctx := public.get_claiming_context('ndis');
   if coalesce((v_ctx->>'can_claim_directly')::boolean, true) then
-    v_fail := v_fail || ' [D1 a self-declared registration was allowed to claim directly]';
+    v_fail := v_fail || coalesce(' [D1 a self-declared registration was allowed to claim directly]', '[registration_workflow_regression.sql:83 failure (message had a NULL part)]');
   end if;
   reset role; perform set_config('request.jwt.claims', null, true);
 
@@ -88,7 +88,7 @@ begin
   select count(*) into v_n from public.notifications
    where tenant_id = v_t and title like '%registration submitted for verification%';
   if v_n < 1 then
-    v_fail := v_fail || ' [D2 the declaring provider was not notified]';
+    v_fail := v_fail || coalesce(' [D2 the declaring provider was not notified]', '[registration_workflow_regression.sql:91 failure (message had a NULL part)]');
   end if;
 
   -- Scoped to THIS tenant's name, not just the title: a title-only match would pass vacuously off
@@ -100,7 +100,7 @@ begin
      and n.message like '%REGFLOW provider%'
      and n.message like '%4050001234%';
   if v_n < 1 then
-    v_fail := v_fail || ' [D3 PRTCAS was not notified that THIS declaration is awaiting review]';
+    v_fail := v_fail || coalesce(' [D3 PRTCAS was not notified that THIS declaration is awaiting review]', '[registration_workflow_regression.sql:103 failure (message had a NULL part)]');
   end if;
 
   -- ================= STEP 3: it reaches the review queue =================
@@ -108,14 +108,14 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub',v_pa,'role','authenticated')::text, true);
   select count(*) into v_n from public.list_pending_tenant_registrations() q where q.tenant_id = v_t;
   if v_n <> 1 then
-    v_fail := v_fail || format(' [D4 expected 1 pending row in the review queue, got %s]', v_n);
+    v_fail := v_fail || coalesce(format(' [D4 expected 1 pending row in the review queue, got %s]', v_n), '[registration_workflow_regression.sql:111 failure (message had a NULL part)]');
   end if;
 
   -- ================= STEP 4: approval unlocks direct claiming =================
   perform public.verify_tenant_registration(v_t, 'ndis', true);
   reset role; perform set_config('request.jwt.claims', null, true);
-  if not public.tenant_can_claim_directly(v_t, 'ndis') then
-    v_fail := v_fail || ' [D5 still cannot claim directly after platform approval]';
+  if not coalesce(public.tenant_can_claim_directly(v_t, 'ndis'), false) then
+    v_fail := v_fail || coalesce(' [D5 still cannot claim directly after platform approval]', '[registration_workflow_regression.sql:118 failure (message had a NULL part)]');
   end if;
 
   -- ================= STEP 5: the new surfaces are platform-only =================
@@ -123,17 +123,17 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub',v_uid,'role','authenticated')::text, true);
   begin
     perform public.registration_workflow_status();
-    v_fail := v_fail || ' [D6 a company_admin read the platform workflow status]';
+    v_fail := v_fail || coalesce(' [D6 a company_admin read the platform workflow status]', '[registration_workflow_regression.sql:126 failure (message had a NULL part)]');
   exception when others then null;
   end;
   begin
     perform public.set_provider_register_source('ndis','x','https://example.gov.au/a.csv','csv',true);
-    v_fail := v_fail || ' [D7 a company_admin configured a register source]';
+    v_fail := v_fail || coalesce(' [D7 a company_admin configured a register source]', '[registration_workflow_regression.sql:131 failure (message had a NULL part)]');
   exception when others then null;
   end;
   begin
     perform public.nudge_undeclared_registrations(null);
-    v_fail := v_fail || ' [D8 a company_admin sent platform nudges]';
+    v_fail := v_fail || coalesce(' [D8 a company_admin sent platform nudges]', '[registration_workflow_regression.sql:136 failure (message had a NULL part)]');
   exception when others then null;
   end;
   reset role; perform set_config('request.jwt.claims', null, true);
@@ -144,29 +144,29 @@ begin
   v_st := public.registration_workflow_status();
   if v_st->'programs' is null
      or not exists (select 1 from jsonb_array_elements(v_st->'programs') x where x->>'program'='ndis') then
-    v_fail := v_fail || ' [D9 workflow status does not report the ndis programme]';
+    v_fail := v_fail || coalesce(' [D9 workflow status does not report the ndis programme]', '[registration_workflow_regression.sql:147 failure (message had a NULL part)]');
   end if;
   if (select x->'register_rows' from jsonb_array_elements(v_st->'programs') x
        where x->>'program'='ndis') is null then
-    v_fail := v_fail || ' [D10 workflow status omits register_rows — the number that reveals dormancy]';
+    v_fail := v_fail || coalesce(' [D10 workflow status omits register_rows — the number that reveals dormancy]', '[registration_workflow_regression.sql:151 failure (message had a NULL part)]');
   end if;
 
   -- An active source with no URL is the exact state that made auto-verification impossible.
   begin
     perform public.set_provider_register_source('ndis','REGFLOW probe','','csv',true);
-    v_fail := v_fail || ' [D11 activated a register source with no url]';
+    v_fail := v_fail || coalesce(' [D11 activated a register source with no url]', '[registration_workflow_regression.sql:157 failure (message had a NULL part)]');
   exception when others then null;
   end;
   -- …but saving it inactive for later configuration must work.
   begin
     perform public.set_provider_register_source('ndis','REGFLOW probe','','csv',false);
   exception when others then
-    v_fail := v_fail || format(' [D12 could not save an inactive unconfigured source: %s]', sqlerrm);
+    v_fail := v_fail || coalesce(format(' [D12 could not save an inactive unconfigured source: %s]', sqlerrm), '[registration_workflow_regression.sql:164 failure (message had a NULL part)]');
   end;
   -- A non-http URL must be refused.
   begin
     perform public.set_provider_register_source('ndis','REGFLOW probe','ftp://x/y.csv','csv',false);
-    v_fail := v_fail || ' [D13 accepted a non-http register url]';
+    v_fail := v_fail || coalesce(' [D13 accepted a non-http register url]', '[registration_workflow_regression.sql:169 failure (message had a NULL part)]');
   exception when others then null;
   end;
   reset role; perform set_config('request.jwt.claims', null, true);
@@ -178,14 +178,14 @@ begin
   v_ctx := public.get_claiming_context('aged_care');
   reset role; perform set_config('request.jwt.claims', null, true);
   if coalesce((v_ctx->>'can_claim_directly')::boolean, true) then
-    v_fail := v_fail || ' [D14 an unregistered declaration was allowed to claim directly]';
+    v_fail := v_fail || coalesce(' [D14 an unregistered declaration was allowed to claim directly]', '[registration_workflow_regression.sql:181 failure (message had a NULL part)]');
   end if;
   if v_ctx->>'umbrella_tenant_id' is null then
-    v_fail := v_fail || ' [D15 an unregistered provider was not linked to an umbrella]';
+    v_fail := v_fail || coalesce(' [D15 an unregistered provider was not linked to an umbrella]', '[registration_workflow_regression.sql:184 failure (message had a NULL part)]');
   end if;
 
-  if v_fail <> '' then
-    raise exception 'REGISTRATION WORKFLOW REGRESSION FAILED:%', v_fail;
+  if v_fail is distinct from '' then
+    raise exception 'REGISTRATION WORKFLOW REGRESSION FAILED:%', coalesce(v_fail, '<a failure message contained NULL; see the suite>');
   end if;
 
   raise notice 'registration_workflow_regression: all checks passed';

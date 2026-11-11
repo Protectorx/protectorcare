@@ -36,60 +36,60 @@ begin
                                         array['fleet', 'Bad Id!', 'a', 'b-1', 'c-2', 'd-3', 'e-4', 'f-5'], 2, 'desktop');
   begin
     perform public.submit_help_guide_miss('something_else', 'how do I add a vehicle', '{}', 2, 'desktop');
-    fails := fails || '[M2 an unknown reason was accepted] ';
-  exception when others then if sqlerrm <> 'invalid_reason' then fails := fails || '[M2 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[M2 an unknown reason was accepted] ', '[help_guide_misses_regression.sql:39 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'invalid_reason' then fails := fails || coalesce('[M2 unexpected: ' || sqlerrm || '] ', '[help_guide_misses_regression.sql:40 failure (message had a NULL part)]'); end if; end;
   begin
     perform public.submit_help_guide_miss('no_answer', ' ', '{}', 2, 'desktop');
-    fails := fails || '[M2 an empty question was accepted] ';
-  exception when others then if sqlerrm <> 'invalid_question' then fails := fails || '[M2b unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[M2 an empty question was accepted] ', '[help_guide_misses_regression.sql:43 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'invalid_question' then fails := fails || coalesce('[M2b unexpected: ' || sqlerrm || '] ', '[help_guide_misses_regression.sql:44 failure (message had a NULL part)]'); end if; end;
 
   -- M3
   begin
     perform count(*) from public.help_guide_misses;
-    fails := fails || '[M3 a user read the table directly] ';
+    fails := fails || coalesce('[M3 a user read the table directly] ', '[help_guide_misses_regression.sql:49 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   begin
     insert into public.help_guide_misses (user_id, reason, query, library_version) values (v_u, 'no_answer', 'xx', 1);
-    fails := fails || '[M3 a user wrote the table directly] ';
+    fails := fails || coalesce('[M3 a user wrote the table directly] ', '[help_guide_misses_regression.sql:53 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   begin
     perform public.help_guide_misses_summary();
-    fails := fails || '[M4 a manager read the PRTCAS summary] ';
-  exception when others then if sqlerrm <> 'prtcas_only' then fails := fails || '[M4 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[M4 a manager read the PRTCAS summary] ', '[help_guide_misses_regression.sql:57 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'prtcas_only' then fails := fails || coalesce('[M4 unexpected: ' || sqlerrm || '] ', '[help_guide_misses_regression.sql:58 failure (message had a NULL part)]'); end if; end;
 
   perform set_config('request.jwt.claims', json_build_object('sub', v_aud, 'role', 'authenticated')::text, true);
   begin
     perform public.submit_help_guide_miss('no_answer', 'how do I add a vehicle', '{}', 2, 'desktop');
-    fails := fails || '[M3 an auditor recorded a miss] ';
-  exception when others then if sqlerrm not like 'auditor_read_only%' then fails := fails || '[M3b unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[M3 an auditor recorded a miss] ', '[help_guide_misses_regression.sql:63 failure (message had a NULL part)]');
+  exception when others then if sqlerrm not like 'auditor_read_only%' then fails := fails || coalesce('[M3b unexpected: ' || sqlerrm || '] ', '[help_guide_misses_regression.sql:64 failure (message had a NULL part)]'); end if; end;
 
   -- M4
   perform set_config('request.jwt.claims', json_build_object('sub', v_padmin, 'role', 'authenticated')::text, true);
   v_j := public.help_guide_misses_summary(30);
-  if jsonb_array_length(v_j) <> 2 then fails := fails || '[M4 summary rows: ' || jsonb_array_length(v_j) || '] '; end if;
+  if jsonb_array_length(v_j) is distinct from 2 then fails := fails || coalesce('[M4 summary rows: ' || jsonb_array_length(v_j) || '] ', '[help_guide_misses_regression.sql:69 failure (message had a NULL part)]'); end if;
 
   reset role;
 
   select count(*) into v_n from public.help_guide_misses where user_id = v_u;
-  if v_n <> 2 then fails := fails || '[M1 recorded ' || v_n || ' misses, want 2] '; end if;
+  if v_n <> 2 then fails := fails || coalesce('[M1 recorded ' || v_n || ' misses, want 2] ', '[help_guide_misses_regression.sql:74 failure (message had a NULL part)]'); end if;
   select query into v_q from public.help_guide_misses where user_id = v_u and reason = 'no_answer';
-  if v_q ~ 'jane@example\.com|0412' then fails := fails || '[M1 not redacted: ' || v_q || '] '; end if;
+  if v_q ~ 'jane@example\.com|0412' then fails := fails || coalesce('[M1 not redacted: ' || v_q || '] ', '[help_guide_misses_regression.sql:76 failure (message had a NULL part)]'); end if;
   select guide_ids into v_ids from public.help_guide_misses where user_id = v_u and reason = 'not_answered';
   if 'Bad Id!' = any(v_ids) or 'a' = any(v_ids) or cardinality(v_ids) > 5 then
-    fails := fails || '[M2 ids not cleaned: ' || array_to_string(v_ids, ',') || '] ';
+    fails := fails || coalesce('[M2 ids not cleaned: ' || array_to_string(v_ids, ',') || '] ', '[help_guide_misses_regression.sql:79 failure (message had a NULL part)]');
   end if;
 
   -- M5
   if has_function_privilege('anon', 'public.submit_help_guide_miss(text,text,text[],int,text)', 'execute')
      or has_function_privilege('anon', 'public.help_guide_misses_summary(int)', 'execute') then
-    fails := fails || '[M5 anon can execute a help miss RPC] ';
+    fails := fails || coalesce('[M5 anon can execute a help miss RPC] ', '[help_guide_misses_regression.sql:85 failure (message had a NULL part)]');
   end if;
   if not exists (select 1 from pg_trigger where tgrelid = 'public.help_guide_misses'::regclass and tgname = 'trg_auditor_read_only')
      and not exists (select 1 from pg_policies where tablename = 'help_guide_misses' and policyname like 'auditor_no_%') then
-    fails := fails || '[M5 no auditor write block on help_guide_misses] ';
+    fails := fails || coalesce('[M5 no auditor write block on help_guide_misses] ', '[help_guide_misses_regression.sql:89 failure (message had a NULL part)]');
   end if;
 
-  if fails <> '' then raise exception 'help guide misses regression FAILED: %', fails; end if;
+  if fails is distinct from '' then raise exception 'help guide misses regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'help guide misses regression: PASS (M1-M5)';
 end $$;
 

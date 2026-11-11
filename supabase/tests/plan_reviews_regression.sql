@@ -46,64 +46,64 @@ begin
 
   v_j := public.run_plan_review_triggers();
   select status, reason, evidence into v_s, v_reason, v_ev from public.plan_reviews where care_plan_id = v_pa;
-  if v_s is distinct from 'preparing' or v_reason is distinct from 'due_60' then fails := fails || '[T1 due review ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from 'preparing' or v_reason is distinct from 'due_60' then fails := fails || coalesce('[T1 due review ' || coalesce(v_s, 'null') || '] ', '[plan_reviews_regression.sql:49 failure (message had a NULL part)]'); end if;
   if (v_ev->'delivery'->>'shifts')::int is distinct from 1 or (v_ev->'delivery'->>'hours')::numeric is distinct from 2.0 or (v_ev->'delivery'->>'cancelled')::int is distinct from 1 then
-    fails := fails || '[E1 delivery ' || coalesce((v_ev->'delivery')::text, 'null') || '] ';
+    fails := fails || coalesce('[E1 delivery ' || coalesce((v_ev->'delivery')::text, 'null') || '] ', '[plan_reviews_regression.sql:51 failure (message had a NULL part)]');
   end if;
-  if (v_ev->'goals'->0->>'linked_notes')::int is distinct from 1 then fails := fails || '[E2 goals ' || coalesce((v_ev->'goals')::text, 'null') || '] '; end if;
+  if (v_ev->'goals'->0->>'linked_notes')::int is distinct from 1 then fails := fails || coalesce('[E2 goals ' || coalesce((v_ev->'goals')::text, 'null') || '] ', '[plan_reviews_regression.sql:53 failure (message had a NULL part)]'); end if;
   if (v_ev->'incidents'->>'total')::int is distinct from 1 or (v_ev->'incidents'->'by_severity'->>'low')::int is distinct from 1 then
-    fails := fails || '[E3 incidents ' || coalesce((v_ev->'incidents')::text, 'null') || '] ';
+    fails := fails || coalesce('[E3 incidents ' || coalesce((v_ev->'incidents')::text, 'null') || '] ', '[plan_reviews_regression.sql:55 failure (message had a NULL part)]');
   end if;
   select status into v_s from public.plan_reviews where care_plan_id = v_pb;
-  if v_s is distinct from 'suggested' then fails := fails || '[T2 early ' || coalesce(v_s, 'null') || '] '; end if;
-  if exists (select 1 from public.plan_reviews where care_plan_id = v_pc) then fails := fails || '[T3 calm plan flagged] '; end if;
+  if v_s is distinct from 'suggested' then fails := fails || coalesce('[T2 early ' || coalesce(v_s, 'null') || '] ', '[plan_reviews_regression.sql:58 failure (message had a NULL part)]'); end if;
+  if exists (select 1 from public.plan_reviews where care_plan_id = v_pc) then fails := fails || coalesce('[T3 calm plan flagged] ', '[plan_reviews_regression.sql:59 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.notifications where user_id = v_mgr and title in ('Plan review due', 'Early plan review suggested');
-  if v_n <> 2 then fails := fails || '[T4 notifications ' || v_n || '] '; end if;
+  if v_n <> 2 then fails := fails || coalesce('[T4 notifications ' || v_n || '] ', '[plan_reviews_regression.sql:61 failure (message had a NULL part)]'); end if;
 
   -- idempotent
   perform public.run_plan_review_triggers();
   select count(*) into v_n from public.plan_reviews where tenant_id = v_t;
-  if v_n <> 2 then fails := fails || '[T5 duplicate reviews ' || v_n || '] '; end if;
+  if v_n <> 2 then fails := fails || coalesce('[T5 duplicate reviews ' || v_n || '] ', '[plan_reviews_regression.sql:66 failure (message had a NULL part)]'); end if;
 
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   select string_agg(client_name || ':' || stage, ',' order by client_name) into v_s from public.plan_review_board();
-  if v_s is distinct from 'PR Calm:watching,PR Due:due,PR Fast:early_review' then fails := fails || '[B1 board ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from 'PR Calm:watching,PR Due:due,PR Fast:early_review' then fails := fails || coalesce('[B1 board ' || coalesce(v_s, 'null') || '] ', '[plan_reviews_regression.sql:71 failure (message had a NULL part)]'); end if;
 
   -- starting the suggested review builds its evidence; status flow; closed can't be reopened
   v_r := public.start_plan_review(v_pb);
   select status into v_s from public.plan_reviews where id = v_r;
-  if v_s is distinct from 'preparing' then fails := fails || '[S1 start ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from 'preparing' then fails := fails || coalesce('[S1 start ' || coalesce(v_s, 'null') || '] ', '[plan_reviews_regression.sql:76 failure (message had a NULL part)]'); end if;
   perform public.set_plan_review_status(v_r, 'ready');
   perform public.set_plan_review_status(v_r, 'submitted');
   perform public.set_plan_review_status(v_r, 'closed');
   begin
     perform public.set_plan_review_status(v_r, 'ready');
-    fails := fails || '[S2 closed reopened] ';
-  exception when others then if sqlerrm <> 'review_closed' then fails := fails || '[S2 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[S2 closed reopened] ', '[plan_reviews_regression.sql:82 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'review_closed' then fails := fails || coalesce('[S2 unexpected: ' || sqlerrm || '] ', '[plan_reviews_regression.sql:83 failure (message had a NULL part)]'); end if; end;
   -- a closed review isn't re-suggested straight away
   perform set_config('role', 'postgres', true); reset role;
   perform public.run_plan_review_triggers();
   select count(*) into v_n from public.plan_reviews where care_plan_id = v_pb;
-  if v_n <> 1 then fails := fails || '[S3 re-suggested ' || v_n || '] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[S3 re-suggested ' || v_n || '] ', '[plan_reviews_regression.sql:88 failure (message had a NULL part)]'); end if;
   -- closing the due review doesn't reopen it the next day
   update public.plan_reviews set status = 'closed', closed_at = now() where care_plan_id = v_pa;
   perform public.run_plan_review_triggers();
   select count(*) into v_n from public.plan_reviews where care_plan_id = v_pa;
-  if v_n <> 1 then fails := fails || '[S4 due reopened ' || v_n || '] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[S4 due reopened ' || v_n || '] ', '[plan_reviews_regression.sql:93 failure (message had a NULL part)]'); end if;
 
   -- other tenants and non-staff see nothing; the cron function isn't callable by users
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', gen_random_uuid(), 'role', 'authenticated')::text, true);
   select count(*) into v_n from public.plan_review_board();
-  if v_n <> 0 then fails := fails || '[X1 board leaked ' || v_n || '] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[X1 board leaked ' || v_n || '] ', '[plan_reviews_regression.sql:99 failure (message had a NULL part)]'); end if;
   begin
     perform public.run_plan_review_triggers();
-    fails := fails || '[X2 cron callable] ';
+    fails := fails || coalesce('[X2 cron callable] ', '[plan_reviews_regression.sql:102 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   perform set_config('role', 'postgres', true); reset role;
 
-  if fails <> '' then raise exception 'plan reviews regression failed: %', fails; end if;
+  if fails is distinct from '' then raise exception 'plan reviews regression failed: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'plan reviews regression: all checks passed';
 end $$;
 

@@ -44,47 +44,47 @@ begin
   v_id := public.grant_client_consent(
     v_client, 'share_information', array['health_information'], 'plan_manager',
     null, 'Acme Plan Management', 'invoice processing');
-  if v_id is null then fails := fails || '[C1 grant_client_consent returned null] '; end if;
+  if v_id is null then fails := fails || coalesce('[C1 grant_client_consent returned null] ', '[consent_regression.sql:47 failure (message had a NULL part)]'); end if;
 
   -- ---- C2: scope is honoured, and silence is not consent -----------------
-  if not public.has_active_consent(v_client, 'share_information', 'health_information', 'plan_manager') then
-    fails := fails || '[C2a a consented category reads as not consented] ';
+  if not coalesce(public.has_active_consent(v_client, 'share_information', 'health_information', 'plan_manager'), false) then
+    fails := fails || coalesce('[C2a a consented category reads as not consented] ', '[consent_regression.sql:51 failure (message had a NULL part)]');
   end if;
   if public.has_active_consent(v_client, 'share_information', 'financial', 'plan_manager') then
-    fails := fails || '[C2b an UNNAMED category counts as consented — silence must not be consent] ';
+    fails := fails || coalesce('[C2b an UNNAMED category counts as consented — silence must not be consent] ', '[consent_regression.sql:54 failure (message had a NULL part)]');
   end if;
   if public.has_active_consent(v_client, 'share_information', 'health_information', 'family') then
-    fails := fails || '[C2c consent leaks to a party it was not given for] ';
+    fails := fails || coalesce('[C2c consent leaks to a party it was not given for] ', '[consent_regression.sql:57 failure (message had a NULL part)]');
   end if;
 
   -- ---- C3: the record is evidence — no edits, no deletes -----------------
   update public.client_consents set purpose = 'tampered', scope = '{}' where id = v_id;
   get diagnostics n = row_count;
-  if n <> 0 then fails := fails || '[C3a a consent row was EDITABLE — it is not evidence] '; end if;
+  if n <> 0 then fails := fails || coalesce('[C3a a consent row was EDITABLE — it is not evidence] ', '[consent_regression.sql:63 failure (message had a NULL part)]'); end if;
 
   delete from public.client_consents where id = v_id;
   get diagnostics n = row_count;
-  if n <> 0 then fails := fails || '[C3b a consent row was DELETABLE — it is not evidence] '; end if;
+  if n <> 0 then fails := fails || coalesce('[C3b a consent row was DELETABLE — it is not evidence] ', '[consent_regression.sql:67 failure (message had a NULL part)]'); end if;
 
   -- ---- C4: withdrawal is recorded, reasoned, and one-way -----------------
   begin
     perform public.revoke_client_consent(v_id, '  ');
-    fails := fails || '[C4a a withdrawal with no reason was accepted] ';
+    fails := fails || coalesce('[C4a a withdrawal with no reason was accepted] ', '[consent_regression.sql:72 failure (message had a NULL part)]');
   exception when others then null;
   end;
 
   perform public.revoke_client_consent(v_id, 'Withdrawn at plan review');
   if public.has_active_consent(v_client, 'share_information', 'health_information', 'plan_manager') then
-    fails := fails || '[C4b consent still active after withdrawal] ';
+    fails := fails || coalesce('[C4b consent still active after withdrawal] ', '[consent_regression.sql:78 failure (message had a NULL part)]');
   end if;
   if not exists (select 1 from public.client_consents
                   where id = v_id and revoked_by = v_user and revocation_reason is not null) then
-    fails := fails || '[C4c withdrawal did not record who and why] ';
+    fails := fails || coalesce('[C4c withdrawal did not record who and why] ', '[consent_regression.sql:82 failure (message had a NULL part)]');
   end if;
 
   begin
     perform public.revoke_client_consent(v_id, 'again');
-    fails := fails || '[C4d re-withdrawing overwrote the original actor and timestamp] ';
+    fails := fails || coalesce('[C4d re-withdrawing overwrote the original actor and timestamp] ', '[consent_regression.sql:87 failure (message had a NULL part)]');
   exception when others then null;
   end;
 
@@ -94,12 +94,12 @@ begin
   values (v_tenant, v_client, 'share_information', array['personal_details'], 'provider',
           v_user, now(), 'referral_attestation');
   if public.has_participant_consent(v_client) then
-    fails := fails || '[C5 a REFERRER attestation satisfies the activation gate] ';
+    fails := fails || coalesce('[C5 a REFERRER attestation satisfies the activation gate] ', '[consent_regression.sql:97 failure (message had a NULL part)]');
   end if;
 
   perform public.grant_client_consent(v_client, 'service_agreement', array['personal_details'], 'provider');
-  if not public.has_participant_consent(v_client) then
-    fails := fails || '[C5b the participant''s own consent does not satisfy the gate] ';
+  if not coalesce(public.has_participant_consent(v_client), false) then
+    fails := fails || coalesce('[C5b the participant''s own consent does not satisfy the gate] ', '[consent_regression.sql:102 failure (message had a NULL part)]');
   end if;
 
   -- ---- C6: no permissive policy may ever allow editing history -----------
@@ -108,11 +108,11 @@ begin
    where schemaname = 'public' and tablename = 'client_consents'
      and permissive = 'PERMISSIVE' and cmd in ('UPDATE', 'DELETE', 'ALL');
   if n > 0 then
-    fails := fails || format('[C6 client_consents has %s permissive UPDATE/DELETE/ALL policies] ', n);
+    fails := fails || coalesce(format('[C6 client_consents has %s permissive UPDATE/DELETE/ALL policies] ', n), '[consent_regression.sql:111 failure (message had a NULL part)]');
   end if;
 
-  if fails <> '' then
-    raise exception 'CONSENT REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'CONSENT REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'consent regression: all checks passed';
 end $$;

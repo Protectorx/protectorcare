@@ -41,15 +41,15 @@ begin
   -- PL1: nothing clinical for family before the participant has chosen what to share.
   perform set_config('request.jwt.claims', json_build_object('sub', v_fam, 'role', 'authenticated')::text, true);
   v_j := public.mportal_plan();
-  if (v_j->>'shared')::boolean is distinct from false or v_j ? 'goals' then fails := fails || '[PL1 ' || v_j::text || '] '; end if;
+  if (v_j->>'shared')::boolean is distinct from false or v_j ? 'goals' then fails := fails || coalesce('[PL1 ' || v_j::text || '] ', '[participant_family_gaps_regression.sql:44 failure (message had a NULL part)]'); end if;
 
   -- PL2: the participant sees the plan, only the approved goal, and the agreement with its value.
   perform set_config('request.jwt.claims', json_build_object('sub', v_part, 'role', 'authenticated')::text, true);
   v_j := public.mportal_plan();
-  if jsonb_array_length(v_j->'goals') <> 1 or v_j->'goals'->0->>'goal' is distinct from 'Catch the bus to TAFE independently'
+  if jsonb_array_length(v_j->'goals') is distinct from 1 or v_j->'goals'->0->>'goal' is distinct from 'Catch the bus to TAFE independently'
      or (v_j->'agreement'->>'value')::numeric is distinct from 12000 or v_j->'agreement'->>'status' is distinct from 'signed'
-     or not (v_j->'agreement'->'services' ? 'Community access') or v_j->'plan'->>'end' is null then
-    fails := fails || '[PL2 ' || v_j::text || '] ';
+     or not coalesce(v_j->'agreement'->'services' ? 'Community access', false) or v_j->'plan'->>'end' is null then
+    fails := fails || coalesce('[PL2 ' || v_j::text || '] ', '[participant_family_gaps_regression.sql:52 failure (message had a NULL part)]');
   end if;
 
   -- Karen: care updates only. Tom: nothing chosen yet.
@@ -58,91 +58,91 @@ begin
   -- PL3: care-only family see the plan and goals but no money.
   perform set_config('request.jwt.claims', json_build_object('sub', v_fam, 'role', 'authenticated')::text, true);
   v_j := public.mportal_plan();
-  if (v_j->>'shared')::boolean is distinct from true or jsonb_array_length(v_j->'goals') <> 1 or (v_j->'agreement' ? 'value' and v_j->'agreement'->>'value' is not null) then
-    fails := fails || '[PL3 ' || v_j::text || '] ';
+  if (v_j->>'shared')::boolean is distinct from true or jsonb_array_length(v_j->'goals') is distinct from 1 or (v_j->'agreement' ? 'value' and v_j->'agreement'->>'value' is not null) then
+    fails := fails || coalesce('[PL3 ' || v_j::text || '] ', '[participant_family_gaps_regression.sql:62 failure (message had a NULL part)]');
   end if;
 
   -- CR1: care-only family can't ask for changes — through the RPC or straight into the table.
-  begin perform public.mportal_request_change('update_details', 'New phone 0400 000 000'); fails := fails || '[CR1 care-only change] ';
-  exception when others then if sqlerrm <> 'family_access_care_only' then fails := fails || '[CR1 ' || sqlerrm || '] '; end if; end;
+  begin perform public.mportal_request_change('update_details', 'New phone 0400 000 000'); fails := fails || coalesce('[CR1 care-only change] ', '[participant_family_gaps_regression.sql:66 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'family_access_care_only' then fails := fails || coalesce('[CR1 ' || sqlerrm || '] ', '[participant_family_gaps_regression.sql:67 failure (message had a NULL part)]'); end if; end;
   perform set_config('role', 'authenticated', true);
   begin
     insert into public.portal_requests (tenant_id, client_id, requested_by, requester_role, request_type, payload)
     values (v_t, v_c, v_fam, 'family', 'update_details', '{}'::jsonb);
-    fails := fails || '[CR1 care-only direct insert] ';
+    fails := fails || coalesce('[CR1 care-only direct insert] ', '[participant_family_gaps_regression.sql:72 failure (message had a NULL part)]');
   exception when others then null; end;
   reset role;
 
   -- CR2: the participant asks for extra hours; validation holds; the list shows it.
   perform set_config('request.jwt.claims', json_build_object('sub', v_part, 'role', 'authenticated')::text, true);
-  begin perform public.mportal_request_change('additional_hours', null, 0); fails := fails || '[CR2 zero hours] ';
-  exception when others then if sqlerrm <> 'invalid_hours' then fails := fails || '[CR2h ' || sqlerrm || '] '; end if; end;
-  begin perform public.mportal_request_change('update_details', '   '); fails := fails || '[CR2 empty details] ';
-  exception when others then if sqlerrm <> 'details_required' then fails := fails || '[CR2d ' || sqlerrm || '] '; end if; end;
-  begin perform public.mportal_request_change('service', 'x'); fails := fails || '[CR2 service kind] ';
-  exception when others then if sqlerrm <> 'invalid_kind' then fails := fails || '[CR2k ' || sqlerrm || '] '; end if; end;
+  begin perform public.mportal_request_change('additional_hours', null, 0); fails := fails || coalesce('[CR2 zero hours] ', '[participant_family_gaps_regression.sql:78 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'invalid_hours' then fails := fails || coalesce('[CR2h ' || sqlerrm || '] ', '[participant_family_gaps_regression.sql:79 failure (message had a NULL part)]'); end if; end;
+  begin perform public.mportal_request_change('update_details', '   '); fails := fails || coalesce('[CR2 empty details] ', '[participant_family_gaps_regression.sql:80 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'details_required' then fails := fails || coalesce('[CR2d ' || sqlerrm || '] ', '[participant_family_gaps_regression.sql:81 failure (message had a NULL part)]'); end if; end;
+  begin perform public.mportal_request_change('service', 'x'); fails := fails || coalesce('[CR2 service kind] ', '[participant_family_gaps_regression.sql:82 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'invalid_kind' then fails := fails || coalesce('[CR2k ' || sqlerrm || '] ', '[participant_family_gaps_regression.sql:83 failure (message had a NULL part)]'); end if; end;
   v_j := public.mportal_request_change('additional_hours', 'Weekend support', 4);
-  if v_j->>'status' is distinct from 'pending' then fails := fails || '[CR2 ' || v_j::text || '] '; end if;
+  if v_j->>'status' is distinct from 'pending' then fails := fails || coalesce('[CR2 ' || v_j::text || '] ', '[participant_family_gaps_regression.sql:85 failure (message had a NULL part)]'); end if;
   v_j := public.mportal_change_requests();
-  if jsonb_array_length(v_j) <> 1 or (v_j->0->>'hours')::numeric <> 4 or (v_j->0->>'mine')::boolean is distinct from true then fails := fails || '[CR2 list ' || v_j::text || '] '; end if;
+  if jsonb_array_length(v_j) is distinct from 1 or (v_j->0->>'hours')::numeric is distinct from 4 or (v_j->0->>'mine')::boolean is distinct from true then fails := fails || coalesce('[CR2 list ' || v_j::text || '] ', '[participant_family_gaps_regression.sql:87 failure (message had a NULL part)]'); end if;
 
   -- CR3: direct inserts can no longer file an undated free-text service request.
   perform set_config('role', 'authenticated', true);
   begin
     insert into public.portal_requests (tenant_id, client_id, requested_by, requester_role, request_type, payload)
     values (v_t, v_c, v_part, 'client', 'service', '{"service":"Physio"}'::jsonb);
-    fails := fails || '[CR3 direct service insert] ';
+    fails := fails || coalesce('[CR3 direct service insert] ', '[participant_family_gaps_regression.sql:94 failure (message had a NULL part)]');
   exception when others then null; end;
   begin
     insert into public.portal_requests (tenant_id, client_id, requested_by, requester_role, request_type, payload)
     values (v_t, v_c, v_part, 'client', 'update_details', '{"fields":{"note":"new address"}}'::jsonb);
-  exception when others then fails := fails || '[CR3 participant detail update blocked: ' || sqlerrm || '] '; end;
+  exception when others then fails := fails || coalesce('[CR3 participant detail update blocked: ' || sqlerrm || '] ', '[participant_family_gaps_regression.sql:99 failure (message had a NULL part)]'); end;
   reset role;
 
   -- IN1: an incident alerts Karen (sharing chosen), not Tom (nothing chosen yet); no clinical detail.
   insert into public.incidents (tenant_id, client_id, incident_type, severity, description, reported_at)
   values (v_t, v_c, 'other', 'low', 'CLINICAL-DETAIL-XYZ fall in the kitchen', now());
   select count(*) into v_n from public.notifications where user_id = v_fam and title like 'Incident reported%' and message not like '%CLINICAL-DETAIL-XYZ%';
-  if v_n <> 1 then fails := fails || '[IN1 karen ' || v_n || '] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[IN1 karen ' || v_n || '] ', '[participant_family_gaps_regression.sql:106 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.notifications where user_id = v_fam2 and title like 'Incident reported%';
-  if v_n <> 0 then fails := fails || '[IN1 tom alerted before consent] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[IN1 tom alerted before consent] ', '[participant_family_gaps_regression.sql:108 failure (message had a NULL part)]'); end if;
 
   -- RV1: family can't withdraw anyone's access; another tenant's manager can't either.
   perform set_config('request.jwt.claims', json_build_object('sub', v_fam2, 'role', 'authenticated')::text, true);
-  begin perform public.mportal_revoke_family_access(v_fu); fails := fails || '[RV1 family revoked] ';
-  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[RV1 ' || sqlerrm || '] '; end if; end;
+  begin perform public.mportal_revoke_family_access(v_fu); fails := fails || coalesce('[RV1 family revoked] ', '[participant_family_gaps_regression.sql:112 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || coalesce('[RV1 ' || sqlerrm || '] ', '[participant_family_gaps_regression.sql:113 failure (message had a NULL part)]'); end if; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr2, 'role', 'authenticated')::text, true);
-  begin perform public.mportal_revoke_family_access(v_fu); fails := fails || '[RV1 other tenant revoked] ';
-  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[RV1b ' || sqlerrm || '] '; end if; end;
+  begin perform public.mportal_revoke_family_access(v_fu); fails := fails || coalesce('[RV1 other tenant revoked] ', '[participant_family_gaps_regression.sql:115 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || coalesce('[RV1b ' || sqlerrm || '] ', '[participant_family_gaps_regression.sql:116 failure (message had a NULL part)]'); end if; end;
 
   -- RV2: the participant withdraws Karen's access: contact ended, consent closed with the reason, audited.
   perform set_config('request.jwt.claims', json_build_object('sub', v_part, 'role', 'authenticated')::text, true);
   v_j := public.mportal_revoke_family_access(v_fu, 'No longer my contact');
-  if (select revoked_at is null or coalesce(is_active, true) from public.family_portal_users where id = v_fu) then fails := fails || '[RV2 not revoked] '; end if;
+  if coalesce((select revoked_at is null or coalesce(is_active, true) from public.family_portal_users where id = v_fu), true) then fails := fails || coalesce('[RV2 not revoked] ', '[participant_family_gaps_regression.sql:121 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.client_consents where client_id = v_c and evidence_ref = v_fu::text and revoked_at is null;
-  if v_n <> 0 then fails := fails || '[RV2 consent still open] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[RV2 consent still open] ', '[participant_family_gaps_regression.sql:123 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.client_consents where client_id = v_c and evidence_ref = v_fu::text and revocation_reason like 'withdrawn by Sarah Mitchell: No longer my contact';
-  if v_n <> 1 then fails := fails || '[RV2 reason ' || v_n || '] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[RV2 reason ' || v_n || '] ', '[participant_family_gaps_regression.sql:125 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.audit_logs where entity_id = v_fu and action = 'family_access_revoked';
-  if v_n <> 1 then fails := fails || '[RV2 audit] '; end if;
-  if exists (select 1 from jsonb_array_elements(public.mportal_context()->'family') x where x->>'id' = v_fu::text) then fails := fails || '[RV2 still listed] '; end if;
-  begin perform public.mportal_revoke_family_access(v_fu); fails := fails || '[RV2 double revoke] ';
-  exception when others then if sqlerrm <> 'already_revoked' then fails := fails || '[RV2d ' || sqlerrm || '] '; end if; end;
+  if v_n <> 1 then fails := fails || coalesce('[RV2 audit] ', '[participant_family_gaps_regression.sql:127 failure (message had a NULL part)]'); end if;
+  if exists (select 1 from jsonb_array_elements(public.mportal_context()->'family') x where x->>'id' = v_fu::text) then fails := fails || coalesce('[RV2 still listed] ', '[participant_family_gaps_regression.sql:128 failure (message had a NULL part)]'); end if;
+  begin perform public.mportal_revoke_family_access(v_fu); fails := fails || coalesce('[RV2 double revoke] ', '[participant_family_gaps_regression.sql:129 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'already_revoked' then fails := fails || coalesce('[RV2d ' || sqlerrm || '] ', '[participant_family_gaps_regression.sql:130 failure (message had a NULL part)]'); end if; end;
 
   -- RV3: Karen's portal is closed and no further incident alert reaches her.
   perform set_config('request.jwt.claims', json_build_object('sub', v_fam, 'role', 'authenticated')::text, true);
-  if public.mportal_context()->>'role' is not null then fails := fails || '[RV3 still a portal user] '; end if;
+  if public.mportal_context()->>'role' is not null then fails := fails || coalesce('[RV3 still a portal user] ', '[participant_family_gaps_regression.sql:134 failure (message had a NULL part)]'); end if;
   insert into public.incidents (tenant_id, client_id, incident_type, severity, description, reported_at)
   values (v_t, v_c, 'other', 'low', 'second', now());
   select count(*) into v_n from public.notifications where user_id = v_fam and title like 'Incident reported%';
-  if v_n <> 1 then fails := fails || '[RV3 alerted after revoke ' || v_n || '] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[RV3 alerted after revoke ' || v_n || '] ', '[participant_family_gaps_regression.sql:138 failure (message had a NULL part)]'); end if;
 
   -- PL4: plan-managed participants never see the agreement's dollar value.
   update public.clients set plan_management_type = 'plan_managed' where id = v_c;
   perform set_config('request.jwt.claims', json_build_object('sub', v_part, 'role', 'authenticated')::text, true);
-  if public.mportal_plan()->'agreement'->>'value' is not null then fails := fails || '[PL4 plan-managed value shown] '; end if;
+  if public.mportal_plan()->'agreement'->>'value' is not null then fails := fails || coalesce('[PL4 plan-managed value shown] ', '[participant_family_gaps_regression.sql:143 failure (message had a NULL part)]'); end if;
 
-  if fails <> '' then raise exception 'PARTICIPANT FAMILY GAPS REGRESSION FAILED: %', fails; end if;
+  if fails is distinct from '' then raise exception 'PARTICIPANT FAMILY GAPS REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'participant family gaps regression: all checks passed';
 end $$;
 

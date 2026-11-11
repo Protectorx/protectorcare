@@ -45,11 +45,11 @@ begin
   insert into ndis.provider_allocations (provider_id, participant_id, status) values (v_pr, v_p, 'active');
   select id, latitude::text || ',' || longitude::text || ',' || geofence_radius_meters::text into v_mirror, v_s
     from public.clients where tenant_id = v_t1 and source_participant_id = v_p;
-  if v_s is distinct from '-33.79,150.99,150' then fails := fails || '[M1 mirror location ' || coalesce(v_s, 'missing') || '] '; end if;
+  if v_s is distinct from '-33.79,150.99,150' then fails := fails || coalesce('[M1 mirror location ' || coalesce(v_s, 'missing') || '] ', '[subcontractor_design_regression.sql:48 failure (message had a NULL part)]'); end if;
   -- M2: a location change on the participant follows to the mirror
   update public.clients set geofence_radius_meters = 200 where id = v_p;
   select geofence_radius_meters into v_n from public.clients where id = v_mirror;
-  if v_n is distinct from 200 then fails := fails || '[M2 mirror radius ' || coalesce(v_n::text, 'null') || '] '; end if;
+  if v_n is distinct from 200 then fails := fails || coalesce('[M2 mirror radius ' || coalesce(v_n::text, 'null') || '] ', '[subcontractor_design_regression.sql:52 failure (message had a NULL part)]'); end if;
 
   insert into public.employees (tenant_id, full_name, is_active, hire_date) values (v_t1, 'Sam Whitaker', true, current_date - 200) returning id into v_emp;
 
@@ -66,64 +66,64 @@ begin
   -- C1: both visits are staged as DRAFT lines on one auto-built invoice; PRTCAS's queue is empty
   select count(*), min(c.status) || '/' || max(c.status), count(distinct c.sub_invoice_id) into v_n, v_s, v_num
     from public.subcontractor_shift_claims c where c.shift_id in (v_sa, v_sb);
-  if v_n <> 2 or v_s is distinct from 'draft/draft' or v_num <> 1 then fails := fails || '[C1 staged ' || v_n || '/' || coalesce(v_s, 'null') || '/' || v_num || '] '; end if;
+  if v_n <> 2 or v_s is distinct from 'draft/draft' or v_num <> 1 then fails := fails || coalesce('[C1 staged ' || v_n || '/' || coalesce(v_s, 'null') || '/' || v_num || '] ', '[subcontractor_design_regression.sql:69 failure (message had a NULL part)]'); end if;
   select sub_invoice_id into v_inv from public.subcontractor_shift_claims where shift_id = v_sa;
   select invoice_number || '|' || status into v_s from public.subcontractor_invoices where id = v_inv;
-  if v_s is distinct from 'INV-SC-001|draft' then fails := fails || '[C1b invoice ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from 'INV-SC-001|draft' then fails := fails || coalesce('[C1b invoice ' || coalesce(v_s, 'null') || '] ', '[subcontractor_design_regression.sql:72 failure (message had a NULL part)]'); end if;
   if public._sub_visit_geofence(v_sa) is distinct from 'verified' or public._sub_visit_geofence(v_sb) is distinct from 'outside' then
-    fails := fails || '[C1c geofence ' || coalesce(public._sub_visit_geofence(v_sa), 'null') || '/' || coalesce(public._sub_visit_geofence(v_sb), 'null') || '] ';
+    fails := fails || coalesce('[C1c geofence ' || coalesce(public._sub_visit_geofence(v_sa), 'null') || '/' || coalesce(public._sub_visit_geofence(v_sb), 'null') || '] ', '[subcontractor_design_regression.sql:74 failure (message had a NULL part)]');
   end if;
 
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   select count(*) into v_n from public.get_subcontractor_review_claims();
-  if v_n <> 0 then fails := fails || '[C2 PRTCAS saw draft lines ' || v_n || '] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[C2 PRTCAS saw draft lines ' || v_n || '] ', '[subcontractor_design_regression.sql:80 failure (message had a NULL part)]'); end if;
 
   -- I1: the subcontractor sees the invoice: 1 billable line (verified), 1 held, 18% retained
   perform set_config('request.jwt.claims', json_build_object('sub', v_own, 'role', 'authenticated')::text, true);
   select i.lines || '|' || i.billable_lines || '|' || i.unverified_lines || '|' || i.value || '|' || i.retained || '|' || i.receive || '|' || i.value_is_estimate
     into v_s from public.get_my_subcontractor_invoices() i where i.id = v_inv;
-  if v_s is distinct from '2|1|1|162.00|29.16|132.84|true' then fails := fails || '[I1 ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from '2|1|1|162.00|29.16|132.84|true' then fails := fails || coalesce('[I1 ' || coalesce(v_s, 'null') || '] ', '[subcontractor_design_regression.sql:86 failure (message had a NULL part)]'); end if;
 
   -- I2: another subcontractor sees nothing and cannot submit it
   perform set_config('request.jwt.claims', json_build_object('sub', v_x, 'role', 'authenticated')::text, true);
   select count(*) into v_n from public.get_my_subcontractor_invoices();
-  if v_n <> 0 then fails := fails || '[I2a other sub sees ' || v_n || '] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[I2a other sub sees ' || v_n || '] ', '[subcontractor_design_regression.sql:91 failure (message had a NULL part)]'); end if;
   begin
     perform public.submit_subcontractor_invoice(v_inv);
-    fails := fails || '[I2b other sub submitted] ';
-  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[I2b unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[I2b other sub submitted] ', '[subcontractor_design_regression.sql:94 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || coalesce('[I2b unexpected: ' || sqlerrm || '] ', '[subcontractor_design_regression.sql:95 failure (message had a NULL part)]'); end if; end;
 
   -- I3: submit — the verified line goes to PRTCAS, the unverified visit moves to a new draft
   perform set_config('request.jwt.claims', json_build_object('sub', v_own, 'role', 'authenticated')::text, true);
   v_j := public.submit_subcontractor_invoice(v_inv);
-  if (v_j->>'lines')::int <> 1 or (v_j->>'held')::int <> 1 or (v_j->>'receive')::numeric <> 132.84 then fails := fails || '[I3 ' || v_j::text || '] '; end if;
+  if (v_j->>'lines')::int is distinct from 1 or (v_j->>'held')::int is distinct from 1 or (v_j->>'receive')::numeric is distinct from 132.84 then fails := fails || coalesce('[I3 ' || v_j::text || '] ', '[subcontractor_design_regression.sql:100 failure (message had a NULL part)]'); end if;
   begin
     perform public.submit_subcontractor_invoice(v_inv);
-    fails := fails || '[I3b submitted twice] ';
-  exception when others then if sqlerrm <> 'already_submitted' then fails := fails || '[I3b unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[I3b submitted twice] ', '[subcontractor_design_regression.sql:103 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'already_submitted' then fails := fails || coalesce('[I3b unexpected: ' || sqlerrm || '] ', '[subcontractor_design_regression.sql:104 failure (message had a NULL part)]'); end if; end;
   perform set_config('role', 'postgres', true); reset role;   -- claims are PRTCAS-side rows (RLS)
   select sub_invoice_id into v_inv2 from public.subcontractor_shift_claims where shift_id = v_sb;
   perform set_config('role', 'authenticated', true);
   select string_agg(invoice_number || ':' || status, ',' order by invoice_number) into v_s from public.subcontractor_invoices where entity_id = v_e;
-  if v_s is distinct from 'INV-SC-001:submitted,INV-SC-002:draft' or v_inv2 = v_inv then fails := fails || '[I3c invoices ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from 'INV-SC-001:submitted,INV-SC-002:draft' or coalesce(v_inv2 = v_inv, true) then fails := fails || coalesce('[I3c invoices ' || coalesce(v_s, 'null') || '] ', '[subcontractor_design_regression.sql:109 failure (message had a NULL part)]'); end if;
   begin
     perform public.submit_subcontractor_invoice(v_inv2);
-    fails := fails || '[I3d unverified invoice submitted] ';
-  exception when others then if sqlerrm <> 'no_verified_visits' then fails := fails || '[I3d unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[I3d unverified invoice submitted] ', '[subcontractor_design_regression.sql:112 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'no_verified_visits' then fails := fails || coalesce('[I3d unexpected: ' || sqlerrm || '] ', '[subcontractor_design_regression.sql:113 failure (message had a NULL part)]'); end if; end;
 
   -- V1: Shifts & schedule shows the geofence result and the invoice line
   select string_agg(v.geofence || ':' || coalesce(v.invoice_number, '-') || ':' || coalesce(v.amount::text, '-'), ',' order by v.geofence desc)
     into v_s from public.get_my_subcontractor_visits() v where v.shift_id in (v_sa, v_sb);
-  if v_s is distinct from 'verified:INV-SC-001:162.00,outside:INV-SC-002:162.00' then fails := fails || '[V1 ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from 'verified:INV-SC-001:162.00,outside:INV-SC-002:162.00' then fails := fails || coalesce('[V1 ' || coalesce(v_s, 'null') || '] ', '[subcontractor_design_regression.sql:118 failure (message had a NULL part)]'); end if;
 
   -- I4: PRTCAS now has the line to review, and was notified
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   select count(*) into v_n from public.get_subcontractor_review_claims();
-  if v_n <> 1 then fails := fails || '[I4a PRTCAS queue ' || v_n || '] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[I4a PRTCAS queue ' || v_n || '] ', '[subcontractor_design_regression.sql:123 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true); reset role;
   select count(*) into v_n from public.notifications where user_id = v_mgr and title = 'Subcontractor invoice submitted';
-  if v_n <> 1 then fails := fails || '[I4b PRTCAS not notified] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[I4b PRTCAS not notified] ', '[subcontractor_design_regression.sql:126 failure (message had a NULL part)]'); end if;
 
   -- O1: onboarding — the subcontractor sends a client; PRTCAS activates; the mirror appears
   perform set_config('role', 'authenticated', true);
@@ -131,40 +131,40 @@ begin
   v_req := public.submit_sub_client_onboarding('Robert Ellis', 'ndis', 'Lawns & access paths', 'Monthly · 1st Thu', 'NDIS core');
   begin
     perform public.submit_sub_client_onboarding('June Okafor', 'chsp', 'Garden safety tidy', null, null, null, null, null, null, 'someone-else/x/file.pdf');
-    fails := fails || '[O1a foreign file path accepted] ';
-  exception when others then if sqlerrm <> 'invalid_file_path' then fails := fails || '[O1a unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[O1a foreign file path accepted] ', '[subcontractor_design_regression.sql:134 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'invalid_file_path' then fails := fails || coalesce('[O1a unexpected: ' || sqlerrm || '] ', '[subcontractor_design_regression.sql:135 failure (message had a NULL part)]'); end if; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_x, 'role', 'authenticated')::text, true);
   begin
     perform public.withdraw_sub_client_onboarding(v_req);
-    fails := fails || '[O1b other sub withdrew] ';
-  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[O1b unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[O1b other sub withdrew] ', '[subcontractor_design_regression.sql:139 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || coalesce('[O1b unexpected: ' || sqlerrm || '] ', '[subcontractor_design_regression.sql:140 failure (message had a NULL part)]'); end if; end;
   begin
     perform public.decide_sub_client_onboarding(v_req, true);
-    fails := fails || '[O1c subcontractor activated] ';
-  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[O1c unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[O1c subcontractor activated] ', '[subcontractor_design_regression.sql:143 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || coalesce('[O1c unexpected: ' || sqlerrm || '] ', '[subcontractor_design_regression.sql:144 failure (message had a NULL part)]'); end if; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   begin
     perform public.decide_sub_client_onboarding(v_req, false, null, ' ');
-    fails := fails || '[O1d decline without reason] ';
-  exception when others then if sqlerrm <> 'reason_required' then fails := fails || '[O1d unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[O1d decline without reason] ', '[subcontractor_design_regression.sql:148 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'reason_required' then fails := fails || coalesce('[O1d unexpected: ' || sqlerrm || '] ', '[subcontractor_design_regression.sql:149 failure (message had a NULL part)]'); end if; end;
   begin
     perform public.decide_sub_client_onboarding(v_req, true, null, null, -33.8, null, null);
-    fails := fails || '[O1e half a location accepted] ';
-  exception when others then if sqlerrm <> 'invalid_location' then fails := fails || '[O1e unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[O1e half a location accepted] ', '[subcontractor_design_regression.sql:152 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'invalid_location' then fails := fails || coalesce('[O1e unexpected: ' || sqlerrm || '] ', '[subcontractor_design_regression.sql:153 failure (message had a NULL part)]'); end if; end;
   v_client := public.decide_sub_client_onboarding(v_req, true, null, null, -33.7550, 150.9870, 120);
   perform set_config('role', 'postgres', true); reset role;
   select count(*) into v_n from public.clients where tenant_id = v_t1 and source_participant_id = v_client and deleted_at is null;
-  if v_n <> 1 then fails := fails || '[O2a mirror not created] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[O2a mirror not created] ', '[subcontractor_design_regression.sql:157 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.clients where tenant_id = v_t2 and source_participant_id = v_client;
-  if v_n <> 0 then fails := fails || '[O2b other sub got the client] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[O2b other sub got the client] ', '[subcontractor_design_regression.sql:159 failure (message had a NULL part)]'); end if;
   select status into v_s from public.sub_client_onboarding_requests where id = v_req;
-  if v_s is distinct from 'activated' then fails := fails || '[O2c request ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from 'activated' then fails := fails || coalesce('[O2c request ' || coalesce(v_s, 'null') || '] ', '[subcontractor_design_regression.sql:161 failure (message had a NULL part)]'); end if;
   -- O2e: the location PRTCAS pinned on activation is on the participant and its mirror
   select string_agg(c.latitude::text || ',' || c.longitude::text || ',' || c.geofence_radius_meters::text, '|' order by c.tenant_id = v_t desc)
     into v_s from public.clients c where c.id = v_client or (c.source_participant_id = v_client and c.tenant_id = v_t1);
-  if v_s is distinct from '-33.755,150.987,120|-33.755,150.987,120' then fails := fails || '[O2e location ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from '-33.755,150.987,120|-33.755,150.987,120' then fails := fails || coalesce('[O2e location ' || coalesce(v_s, 'null') || '] ', '[subcontractor_design_regression.sql:165 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.notifications where user_id = v_own and title = 'Client activated';
-  if v_n <> 1 then fails := fails || '[O2d subcontractor not told] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[O2d subcontractor not told] ', '[subcontractor_design_regression.sql:167 failure (message had a NULL part)]'); end if;
 
   -- MS1: a message to PRTCAS operations lands in PRTCAS's tenant with its manager on the thread
   perform set_config('role', 'authenticated', true);
@@ -172,9 +172,9 @@ begin
   v_thread := public.send_subcontractor_message(null, 'When is the next remittance run?');
   perform set_config('role', 'postgres', true); reset role;
   select tenant_id = v_t into v_b from public.message_threads where id = v_thread;
-  if v_b is distinct from true then fails := fails || '[MS1a thread not in PRTCAS tenant] '; end if;
+  if v_b is distinct from true then fails := fails || coalesce('[MS1a thread not in PRTCAS tenant] ', '[subcontractor_design_regression.sql:175 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.thread_participants where thread_id = v_thread and user_id = v_mgr;
-  if v_n <> 1 then fails := fails || '[MS1b PRTCAS manager not on thread] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[MS1b PRTCAS manager not on thread] ', '[subcontractor_design_regression.sql:177 failure (message had a NULL part)]'); end if;
   insert into public.secure_messages (tenant_id, thread_id, sender_id, encrypted_content, content_type, created_at)
   values (v_t, v_thread, v_mgr, public._msg_encode('Tonight — INV-SC-001 is approved.'), 'text', now() + interval '1 second');
 
@@ -183,32 +183,32 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_own, 'role', 'authenticated')::text, true);
   select t.from_name || '|' || t.from_kind || '|' || t.last_message || '|' || t.unread || '|' || t.awaiting_reply into v_s
     from public.get_my_subcontractor_threads() t where t.id = v_thread;
-  if v_s is distinct from 'PRTCAS operations|prtcas|Tonight — INV-SC-001 is approved.|1|true' then fails := fails || '[MS2a ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from 'PRTCAS operations|prtcas|Tonight — INV-SC-001 is approved.|1|true' then fails := fails || coalesce('[MS2a ' || coalesce(v_s, 'null') || '] ', '[subcontractor_design_regression.sql:186 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.get_my_subcontractor_thread_messages(v_thread);
-  if v_n <> 2 then fails := fails || '[MS2b messages ' || v_n || '] '; end if;
+  if v_n <> 2 then fails := fails || coalesce('[MS2b messages ' || v_n || '] ', '[subcontractor_design_regression.sql:188 failure (message had a NULL part)]'); end if;
   select t.unread into v_n from public.get_my_subcontractor_threads() t where t.id = v_thread;
-  if v_n is distinct from 0 then fails := fails || '[MS2c still unread ' || coalesce(v_n::text, 'null') || '] '; end if;
+  if v_n is distinct from 0 then fails := fails || coalesce('[MS2c still unread ' || coalesce(v_n::text, 'null') || '] ', '[subcontractor_design_regression.sql:190 failure (message had a NULL part)]'); end if;
 
   -- MS3: another subcontractor cannot read or post to it
   perform set_config('request.jwt.claims', json_build_object('sub', v_x, 'role', 'authenticated')::text, true);
   begin
     perform public.send_subcontractor_message(v_thread, 'hello');
-    fails := fails || '[MS3a outsider posted] ';
-  exception when others then if sqlerrm <> 'not_a_participant' then fails := fails || '[MS3a unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[MS3a outsider posted] ', '[subcontractor_design_regression.sql:196 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_a_participant' then fails := fails || coalesce('[MS3a unexpected: ' || sqlerrm || '] ', '[subcontractor_design_regression.sql:197 failure (message had a NULL part)]'); end if; end;
   begin
     perform public.get_my_subcontractor_thread_messages(v_thread);
-    fails := fails || '[MS3b outsider read] ';
-  exception when others then if sqlerrm <> 'not_a_participant' then fails := fails || '[MS3b unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[MS3b outsider read] ', '[subcontractor_design_regression.sql:200 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_a_participant' then fails := fails || coalesce('[MS3b unexpected: ' || sqlerrm || '] ', '[subcontractor_design_regression.sql:201 failure (message had a NULL part)]'); end if; end;
   perform set_config('role', 'postgres', true); reset role;
 
   -- G1: a stored is_within_geofence flag never makes a visit billable — only the coordinates do
   update public.client_attendance set is_within_geofence = true where shift_id = v_sb;
-  if public._sub_visit_geofence(v_sb) is distinct from 'outside' then fails := fails || '[G1 flag trusted: ' || coalesce(public._sub_visit_geofence(v_sb), 'null') || '] '; end if;
+  if public._sub_visit_geofence(v_sb) is distinct from 'outside' then fails := fails || coalesce('[G1 flag trusted: ' || coalesce(public._sub_visit_geofence(v_sb), 'null') || '] ', '[subcontractor_design_regression.sql:206 failure (message had a NULL part)]'); end if;
   -- G2: check-in coordinates on a subcontracted visit cannot be rewritten
   begin
     update public.client_attendance set check_in_lat = -33.7901, check_in_lng = 150.9901 where shift_id = v_sb;
-    fails := fails || '[G2 check-in location rewritten] ';
-  exception when others then if sqlerrm <> 'checkin_location_locked' then fails := fails || '[G2 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[G2 check-in location rewritten] ', '[subcontractor_design_regression.sql:210 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'checkin_location_locked' then fails := fails || coalesce('[G2 unexpected: ' || sqlerrm || '] ', '[subcontractor_design_regression.sql:211 failure (message had a NULL part)]'); end if; end;
 
   -- S1: the service scope of a client comes from the onboarding request PRTCAS activated
   perform set_config('role', 'authenticated', true);
@@ -216,10 +216,10 @@ begin
   select sc.service || '|' || coalesce(sc.funding, '-') || '|' || coalesce(sc.schedule, '-') || '|' || sc.source into v_s
     from public.get_my_subcontractor_client_scopes() sc
     join public.clients m on m.id = sc.client_id where m.source_participant_id = v_client;
-  if v_s is distinct from 'Lawns & access paths|NDIS core|Monthly · 1st Thu|onboarding' then fails := fails || '[S1 ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from 'Lawns & access paths|NDIS core|Monthly · 1st Thu|onboarding' then fails := fails || coalesce('[S1 ' || coalesce(v_s, 'null') || '] ', '[subcontractor_design_regression.sql:219 failure (message had a NULL part)]'); end if;
   perform set_config('request.jwt.claims', json_build_object('sub', v_x, 'role', 'authenticated')::text, true);
   select count(*) into v_n from public.get_my_subcontractor_client_scopes();
-  if v_n <> 0 then fails := fails || '[S2 other sub sees scopes ' || v_n || '] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[S2 other sub sees scopes ' || v_n || '] ', '[subcontractor_design_regression.sql:222 failure (message had a NULL part)]'); end if;
 
   -- L1: PRTCAS sees a subcontracted participant with no location and can pin it; the mirror follows
   perform set_config('role', 'postgres', true); reset role;
@@ -228,21 +228,21 @@ begin
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   select string_agg(ml.client_name || ':' || ml.subcontractors, ',') into v_s from public.get_subcontracted_clients_missing_location() ml;
-  if v_s is distinct from 'June Okafor:GreenLeaf Gardens' then fails := fails || '[L1a missing ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from 'June Okafor:GreenLeaf Gardens' then fails := fails || coalesce('[L1a missing ' || coalesce(v_s, 'null') || '] ', '[subcontractor_design_regression.sql:231 failure (message had a NULL part)]'); end if;
   perform set_config('request.jwt.claims', json_build_object('sub', v_own, 'role', 'authenticated')::text, true);
   select count(*) into v_n from public.get_subcontracted_clients_missing_location();
-  if v_n <> 0 then fails := fails || '[L1b subcontractor sees PRTCAS list ' || v_n || '] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[L1b subcontractor sees PRTCAS list ' || v_n || '] ', '[subcontractor_design_regression.sql:234 failure (message had a NULL part)]'); end if;
   begin
     perform public.set_participant_service_location(v_p2, -33.79, 150.99, 100);
-    fails := fails || '[L1c subcontractor set a location] ';
-  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[L1c unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[L1c subcontractor set a location] ', '[subcontractor_design_regression.sql:237 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || coalesce('[L1c unexpected: ' || sqlerrm || '] ', '[subcontractor_design_regression.sql:238 failure (message had a NULL part)]'); end if; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   perform public.set_participant_service_location(v_p2, -33.7812, 150.9934, 80);
   select count(*) into v_n from public.get_subcontracted_clients_missing_location();
-  if v_n <> 0 then fails := fails || '[L1d still listed] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[L1d still listed] ', '[subcontractor_design_regression.sql:242 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true); reset role;
   select latitude::text || ',' || geofence_radius_meters::text into v_s from public.clients where tenant_id = v_t1 and source_participant_id = v_p2;
-  if v_s is distinct from '-33.7812,80' then fails := fails || '[L1e mirror ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from '-33.7812,80' then fails := fails || coalesce('[L1e mirror ' || coalesce(v_s, 'null') || '] ', '[subcontractor_design_regression.sql:245 failure (message had a NULL part)]'); end if;
 
   -- P1: My portals reads the participant's family portal users; the subcontractor may suspend one
   insert into public.family_portal_users (tenant_id, client_id, email, name, relationship, is_active, verified_at)
@@ -251,18 +251,18 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_own, 'role', 'authenticated')::text, true);
   select string_agg(pu.kind || ':' || pu.user_name || ':' || pu.status, ',' order by pu.kind, pu.user_name) into v_s
     from public.get_my_subcontractor_portal_users() pu where pu.client_name = 'Margaret Hale';
-  if v_s is distinct from 'client:Margaret Hale:none,family:Tom Hale:active' then fails := fails || '[P1a ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from 'client:Margaret Hale:none,family:Tom Hale:active' then fails := fails || coalesce('[P1a ' || coalesce(v_s, 'null') || '] ', '[subcontractor_design_regression.sql:254 failure (message had a NULL part)]'); end if;
   perform public.set_subcontractor_family_access(v_fam, false);
   perform set_config('request.jwt.claims', json_build_object('sub', v_x, 'role', 'authenticated')::text, true);
   begin
     perform public.set_subcontractor_family_access(v_fam, true);
-    fails := fails || '[P1b other sub changed family access] ';
-  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[P1b unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[P1b other sub changed family access] ', '[subcontractor_design_regression.sql:259 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || coalesce('[P1b unexpected: ' || sqlerrm || '] ', '[subcontractor_design_regression.sql:260 failure (message had a NULL part)]'); end if; end;
   select count(*) into v_n from public.get_my_subcontractor_portal_users();
-  if v_n <> 0 then fails := fails || '[P1c other sub sees portal users ' || v_n || '] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[P1c other sub sees portal users ' || v_n || '] ', '[subcontractor_design_regression.sql:262 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true); reset role;
   select is_active into v_b from public.family_portal_users where id = v_fam;
-  if v_b is distinct from false then fails := fails || '[P1d not suspended] '; end if;
+  if v_b is distinct from false then fails := fails || coalesce('[P1d not suspended] ', '[subcontractor_design_regression.sql:265 failure (message had a NULL part)]'); end if;
 
   -- W1: messaging a worker opens (then reuses) a one-to-one thread in the subcontractor's tenant
   v_wk := gen_random_uuid();
@@ -275,25 +275,25 @@ begin
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_own, 'role', 'authenticated')::text, true);
   v_thread2 := public.start_subcontractor_worker_thread(v_emp, 'Can you take Tuesday?');
-  if public.start_subcontractor_worker_thread(v_emp, 'Also Friday?') is distinct from v_thread2 then fails := fails || '[W1a thread not reused] '; end if;
+  if public.start_subcontractor_worker_thread(v_emp, 'Also Friday?') is distinct from v_thread2 then fails := fails || coalesce('[W1a thread not reused] ', '[subcontractor_design_regression.sql:278 failure (message had a NULL part)]'); end if;
   select t.from_name || '|' || t.from_kind into v_s from public.get_my_subcontractor_threads() t where t.id = v_thread2;
-  if v_s is distinct from 'Sam Whitaker|worker' then fails := fails || '[W1b ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from 'Sam Whitaker|worker' then fails := fails || coalesce('[W1b ' || coalesce(v_s, 'null') || '] ', '[subcontractor_design_regression.sql:280 failure (message had a NULL part)]'); end if;
   begin
     perform public.start_subcontractor_worker_thread(v_emp2, 'hello');
-    fails := fails || '[W1c messaged a worker with no login] ';
-  exception when others then if sqlerrm <> 'worker_has_no_login' then fails := fails || '[W1c unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[W1c messaged a worker with no login] ', '[subcontractor_design_regression.sql:283 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'worker_has_no_login' then fails := fails || coalesce('[W1c unexpected: ' || sqlerrm || '] ', '[subcontractor_design_regression.sql:284 failure (message had a NULL part)]'); end if; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_x, 'role', 'authenticated')::text, true);
   begin
     perform public.start_subcontractor_worker_thread(v_emp, 'hello');
-    fails := fails || '[W1d other sub messaged the worker] ';
-  exception when others then if sqlerrm <> 'worker_has_no_login' then fails := fails || '[W1d unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[W1d other sub messaged the worker] ', '[subcontractor_design_regression.sql:288 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'worker_has_no_login' then fails := fails || coalesce('[W1d unexpected: ' || sqlerrm || '] ', '[subcontractor_design_regression.sql:289 failure (message had a NULL part)]'); end if; end;
   perform set_config('role', 'postgres', true); reset role;
   select count(*) into v_n from public.message_threads mt where mt.id = v_thread2 and mt.tenant_id = v_t1;
-  if v_n <> 1 then fails := fails || '[W1e thread not in the subcontractor tenant] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[W1e thread not in the subcontractor tenant] ', '[subcontractor_design_regression.sql:292 failure (message had a NULL part)]'); end if;
 
   -- A1: an invoice to PRTCAS posts to the subcontractor's accounting only once PRTCAS priced it
   select count(*) into v_n from public.accounting_subcontractor_invoices_to_push(v_t1);
-  if v_n <> 0 then fails := fails || '[A1a pushed before review ' || v_n || '] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[A1a pushed before review ' || v_n || '] ', '[subcontractor_design_regression.sql:296 failure (message had a NULL part)]'); end if;
   select id into v_claim from public.subcontractor_shift_claims where shift_id = v_sa;
   -- A mirror claim is signed by two different people (20261029120000): the manager gives the coordinator leg and a
   -- PRTCAS operator (company_admin of the platform tenant) the PRTCAS leg, at the same amount. Billing it needs the
@@ -316,22 +316,22 @@ begin
   perform set_config('role', 'postgres', true); reset role;
   select a.invoice_number || '|' || a.contact_name || '|' || jsonb_array_length(a.lines) || '|' || (a.lines->0->>'quantity') || '|' || (a.lines->0->>'unit_price')
     into v_s from public.accounting_subcontractor_invoices_to_push(v_t1) a;
-  if v_s is distinct from 'INV-SC-001|SD PRTCAS|1|2.00|85.00' then fails := fails || '[A1b ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from 'INV-SC-001|SD PRTCAS|1|2.00|85.00' then fails := fails || coalesce('[A1b ' || coalesce(v_s, 'null') || '] ', '[subcontractor_design_regression.sql:319 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.accounting_subcontractor_invoices_to_push(v_t2);
-  if v_n <> 0 then fails := fails || '[A1c other tenant got it] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[A1c other tenant got it] ', '[subcontractor_design_regression.sql:321 failure (message had a NULL part)]'); end if;
   perform public.mark_subcontractor_invoice_synced(v_inv, 'ext-1', 'xero');
   select count(*) into v_n from public.accounting_subcontractor_invoices_to_push(v_t1);
-  if v_n <> 0 then fails := fails || '[A1d pushed twice] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[A1d pushed twice] ', '[subcontractor_design_regression.sql:324 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_own, 'role', 'authenticated')::text, true);
   begin
     perform public.accounting_subcontractor_invoices_to_push(v_t1);
-    fails := fails || '[A1e authenticated read the push queue] ';
+    fails := fails || coalesce('[A1e authenticated read the push queue] ', '[subcontractor_design_regression.sql:329 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   perform set_config('role', 'postgres', true); reset role;
 
-  if fails <> '' then
-    raise exception 'SUBCONTRACTOR DESIGN REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'SUBCONTRACTOR DESIGN REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'subcontractor design regression: all checks passed';
 end $$;

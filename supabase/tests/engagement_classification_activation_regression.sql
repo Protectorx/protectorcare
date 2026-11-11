@@ -54,7 +54,7 @@ begin
    where cp.review_status = 'active' and cp.status = 'active'
      and coalesce((public._derive_engagement_classification(cp.id)->>'classifiable')::boolean, false)
      and not exists (select 1 from public.engagement_classifications ec where ec.care_plan_id = cp.id);
-  if n <> 0 then fails := fails || '[E0 ' || n || ' live classifiable plan(s) without a classification] '; end if;
+  if n <> 0 then fails := fails || coalesce('[E0 ' || n || ' live classifiable plan(s) without a classification] ', '[engagement_classification_activation_regression.sql:57 failure (message had a NULL part)]'); end if;
 
   -- ---- fixtures -------------------------------------------------------------------------------------
   insert into public.tenants (name, slug) values ('ECA', 'eca-' || substr(md5(random()::text),1,8)) returning id into v_t;
@@ -108,15 +108,15 @@ begin
   -- ---- E1: approval records the classification and the shifts bill ---------------------------------
   j := public.approve_pending_care_plan(p1);
   if coalesce((j->'billing'->>'ready')::boolean, false) is not true or j->'billing'->>'config_key' is distinct from 'ndis.plan_managed' then
-    fails := fails || '[E1a approval billing ' || coalesce((j->'billing')::text, 'null') || '] ';
+    fails := fails || coalesce('[E1a approval billing ' || coalesce((j->'billing')::text, 'null') || '] ', '[engagement_classification_activation_regression.sql:111 failure (message had a NULL part)]');
   end if;
   select ec.* into r from public.engagement_classifications ec where ec.care_plan_id = p1 and ec.effective_to is null;
-  if r.id is null or r.status <> 'active' or r.config_key <> 'ndis.plan_managed' or r.effective_from <> v_start
-     or r.version <> 1 or r.created_by is distinct from v_mgr then
-    fails := fails || '[E1b classification ' || coalesce(row_to_json(r)::text, 'none') || '] ';
+  if r.id is null or r.status is distinct from 'active' or r.config_key is distinct from 'ndis.plan_managed' or r.effective_from is distinct from v_start
+     or r.version is distinct from 1 or r.created_by is distinct from v_mgr then
+    fails := fails || coalesce('[E1b classification ' || coalesce(row_to_json(r)::text, 'none') || '] ', '[engagement_classification_activation_regression.sql:116 failure (message had a NULL part)]');
   end if;
   j := public.bill_selected_shifts(array[s1, s2, s3]);
-  if (j->>'billed')::int is distinct from 3 then fails := fails || '[E1c billed ' || coalesce(j::text, 'null') || '] '; end if;
+  if (j->>'billed')::int is distinct from 3 then fails := fails || coalesce('[E1c billed ' || coalesce(j::text, 'null') || '] ', '[engagement_classification_activation_regression.sql:119 failure (message had a NULL part)]'); end if;
 
   -- ---- E2: no management type -> pending, honest blocker ------------------------------------------
   j := public.approve_pending_care_plan(p2);
@@ -124,34 +124,34 @@ begin
      or not coalesce((j->'billing'->'missing') ? 'management_type', false)
      or coalesce(j->'billing'->>'message', '') not ilike '%plan management type%'
      or coalesce(j->'billing'->>'message', '') not ilike '%ECA Two%' then
-    fails := fails || '[E2a approval billing ' || coalesce((j->'billing')::text, 'null') || '] ';
+    fails := fails || coalesce('[E2a approval billing ' || coalesce((j->'billing')::text, 'null') || '] ', '[engagement_classification_activation_regression.sql:127 failure (message had a NULL part)]');
   end if;
   select ec.* into r from public.engagement_classifications ec where ec.care_plan_id = p2 and ec.effective_to is null;
-  if r.id is null or r.status <> 'pending' or r.effective_from <> v_start then
-    fails := fails || '[E2b pending classification ' || coalesce(row_to_json(r)::text, 'none') || '] ';
+  if r.id is null or r.status is distinct from 'pending' or r.effective_from is distinct from v_start then
+    fails := fails || coalesce('[E2b pending classification ' || coalesce(row_to_json(r)::text, 'none') || '] ', '[engagement_classification_activation_regression.sql:131 failure (message had a NULL part)]');
   end if;
   j := public.bill_selected_shifts(array[s4, s5]);
   if (j->>'billed')::int is distinct from 0 or (j->>'not_billed')::int is distinct from 2 then
-    fails := fails || '[E2c bill ' || coalesce(j::text, 'null') || '] ';
+    fails := fails || coalesce('[E2c bill ' || coalesce(j::text, 'null') || '] ', '[engagement_classification_activation_regression.sql:135 failure (message had a NULL part)]');
   end if;
   select count(*) into n from jsonb_array_elements(j->'results') x
    where x->>'shift_id' is not null and x->>'reason' = 'classification_pending'
      and x->>'blocker' ilike '%plan management type%' and x->>'care_plan_id' = p2::text;
-  if n <> 2 then fails := fails || '[E2d blockers ' || coalesce((j->'results')::text, 'null') || '] '; end if;
+  if n <> 2 then fails := fails || coalesce('[E2d blockers ' || coalesce((j->'results')::text, 'null') || '] ', '[engagement_classification_activation_regression.sql:140 failure (message had a NULL part)]'); end if;
 
   -- ---- E3: set the management type on the plan -> completed from the same date, shifts bill --------
   update public.care_plans set management_type = 'ndia_managed' where id = p2;
   set constraints all immediate; set constraints all deferred;
   select ec.* into r from public.engagement_classifications ec where ec.care_plan_id = p2 and ec.effective_to is null;
-  if r.id is null or r.status <> 'active' or r.config_key <> 'ndis.ndia_managed' or r.effective_from <> v_start or r.version <> 2 then
-    fails := fails || '[E3a completed classification ' || coalesce(row_to_json(r)::text, 'none') || '] ';
+  if r.id is null or r.status is distinct from 'active' or r.config_key is distinct from 'ndis.ndia_managed' or r.effective_from is distinct from v_start or r.version is distinct from 2 then
+    fails := fails || coalesce('[E3a completed classification ' || coalesce(row_to_json(r)::text, 'none') || '] ', '[engagement_classification_activation_regression.sql:147 failure (message had a NULL part)]');
   end if;
   if not exists (select 1 from public.engagement_classifications where care_plan_id = p2 and version = 1
                   and status = 'superseded' and effective_to = v_start) then
-    fails := fails || '[E3b pending version not superseded] ';
+    fails := fails || coalesce('[E3b pending version not superseded] ', '[engagement_classification_activation_regression.sql:151 failure (message had a NULL part)]');
   end if;
   j := public.bill_selected_shifts(array[s4, s5]);
-  if (j->>'billed')::int is distinct from 2 then fails := fails || '[E3c billed ' || coalesce(j::text, 'null') || '] '; end if;
+  if (j->>'billed')::int is distinct from 2 then fails := fails || coalesce('[E3c billed ' || coalesce(j::text, 'null') || '] ', '[engagement_classification_activation_regression.sql:154 failure (message had a NULL part)]'); end if;
 
   -- ---- E4: manual live aged-care plan -------------------------------------------------------------
   insert into public.care_plans (tenant_id, client_id, plan_type, segment, status, plan_start_date, plan_end_date, total_budget)
@@ -159,10 +159,10 @@ begin
   set constraints all immediate; set constraints all deferred;
   if not exists (select 1 from public.engagement_classifications where care_plan_id = p3 and effective_to is null
                   and status = 'active' and config_key = 'aged_care.sah' and effective_from = v_start) then
-    fails := fails || '[E4 aged-care plan not classified] ';
+    fails := fails || coalesce('[E4 aged-care plan not classified] ', '[engagement_classification_activation_regression.sql:162 failure (message had a NULL part)]');
   end if;
   if coalesce((public.care_plan_billing_readiness(array[p3])->0->>'ready')::boolean, false) is not true then
-    fails := fails || '[E4b readiness ' || coalesce(public.care_plan_billing_readiness(array[p3])::text, 'null') || '] ';
+    fails := fails || coalesce('[E4b readiness ' || coalesce(public.care_plan_billing_readiness(array[p3])::text, 'null') || '] ', '[engagement_classification_activation_regression.sql:165 failure (message had a NULL part)]');
   end if;
 
   -- ---- E5: conflicting programme columns -----------------------------------------------------------
@@ -170,18 +170,18 @@ begin
   values (v_t, c4, 'aged_care', 'ndis', 'active', v_start, current_date + 300, 20000) returning id into p4;
   set constraints all immediate; set constraints all deferred;
   if exists (select 1 from public.engagement_classifications where care_plan_id = p4) then
-    fails := fails || '[E5a conflicting plan was classified] ';
+    fails := fails || coalesce('[E5a conflicting plan was classified] ', '[engagement_classification_activation_regression.sql:173 failure (message had a NULL part)]');
   end if;
   j := public.care_plan_billing_readiness(array[p4])->0;
   if coalesce((j->>'ready')::boolean, true) or not coalesce((j->'missing') ? 'programme', false)
      or coalesce(j->>'message', '') not ilike '%conflicting programmes%' then
-    fails := fails || '[E5b readiness ' || coalesce(j::text, 'null') || '] ';
+    fails := fails || coalesce('[E5b readiness ' || coalesce(j::text, 'null') || '] ', '[engagement_classification_activation_regression.sql:178 failure (message had a NULL part)]');
   end if;
   update public.care_plans set segment = 'aged_care' where id = p4;
   set constraints all immediate; set constraints all deferred;
   if not exists (select 1 from public.engagement_classifications where care_plan_id = p4 and effective_to is null
                   and status = 'active' and config_key = 'aged_care.sah') then
-    fails := fails || '[E5c fixed plan not classified] ';
+    fails := fails || coalesce('[E5c fixed plan not classified] ', '[engagement_classification_activation_regression.sql:184 failure (message had a NULL part)]');
   end if;
 
   -- ---- E6: private plan -----------------------------------------------------------------------------
@@ -191,7 +191,7 @@ begin
   j := public.care_plan_billing_readiness(array[p5])->0;
   if exists (select 1 from public.engagement_classifications where care_plan_id = p5)
      or coalesce((j->>'ready')::boolean, true) or coalesce(j->>'message', '') not ilike '%Only NDIS and aged-care plans%' then
-    fails := fails || '[E6 private plan ' || coalesce(j::text, 'null') || '] ';
+    fails := fails || coalesce('[E6 private plan ' || coalesce(j::text, 'null') || '] ', '[engagement_classification_activation_regression.sql:194 failure (message had a NULL part)]');
   end if;
 
   -- ---- E7: an explicit classification stands --------------------------------------------------------
@@ -206,26 +206,26 @@ begin
   select count(*) into n from public.engagement_classifications where care_plan_id = p6;
   if n <> 1 or not exists (select 1 from public.engagement_classifications where care_plan_id = p6 and effective_to is null
                             and status = 'active' and config_key = 'ndis.self_managed') then
-    fails := fails || '[E7 explicit classification overridden (' || n || ' rows)] ';
+    fails := fails || coalesce('[E7 explicit classification overridden (' || n || ' rows)] ', '[engagement_classification_activation_regression.sql:209 failure (message had a NULL part)]');
   end if;
 
   -- ---- E8: a genuine change opens version 2 from today; history stays billable ----------------------
   update public.care_plans set management_type = 'self_managed' where id = p1;
   set constraints all immediate; set constraints all deferred;
   select ec.* into r from public.engagement_classifications ec where ec.care_plan_id = p1 and ec.effective_to is null;
-  if r.id is null or r.version <> 2 or r.config_key <> 'ndis.self_managed' or r.effective_from <> current_date then
-    fails := fails || '[E8a version 2 ' || coalesce(row_to_json(r)::text, 'none') || '] ';
+  if r.id is null or r.version is distinct from 2 or r.config_key is distinct from 'ndis.self_managed' or r.effective_from is distinct from current_date then
+    fails := fails || coalesce('[E8a version 2 ' || coalesce(row_to_json(r)::text, 'none') || '] ', '[engagement_classification_activation_regression.sql:217 failure (message had a NULL part)]');
   end if;
   if not exists (select 1 from public.engagement_classifications where care_plan_id = p1 and version = 1
                   and status = 'active' and effective_to = current_date - 1) then
-    fails := fails || '[E8b version 1 not closed as active history] ';
+    fails := fails || coalesce('[E8b version 1 not closed as active history] ', '[engagement_classification_activation_regression.sql:221 failure (message had a NULL part)]');
   end if;
   j := public.resolve_engagement_config(p1, current_date - 20);
   if coalesce((j->>'claimable')::boolean, false) is not true or j->>'config_key' is distinct from 'ndis.plan_managed' then
-    fails := fails || '[E8c history ' || coalesce(j::text, 'null') || '] ';
+    fails := fails || coalesce('[E8c history ' || coalesce(j::text, 'null') || '] ', '[engagement_classification_activation_regression.sql:225 failure (message had a NULL part)]');
   end if;
   if public.resolve_engagement_config(p1, current_date)->>'config_key' is distinct from 'ndis.self_managed' then
-    fails := fails || '[E8d today not on version 2] ';
+    fails := fails || coalesce('[E8d today not on version 2] ', '[engagement_classification_activation_regression.sql:228 failure (message had a NULL part)]');
   end if;
 
   -- ---- E9: plan start moved earlier -----------------------------------------------------------------
@@ -233,7 +233,7 @@ begin
   set constraints all immediate; set constraints all deferred;
   select count(*), min(effective_from) into n, v_d from public.engagement_classifications where care_plan_id = p3;
   if n <> 1 or v_d is distinct from v_start - 60 then
-    fails := fails || '[E9 start extension rows=' || n || ' from=' || coalesce(v_d::text, 'null') || '] ';
+    fails := fails || coalesce('[E9 start extension rows=' || n || ' from=' || coalesce(v_d::text, 'null') || '] ', '[engagement_classification_activation_regression.sql:236 failure (message had a NULL part)]');
   end if;
 
   -- ---- E11: a plan awaiting approval ------------------------------------------------------------------
@@ -243,7 +243,7 @@ begin
   j := public.care_plan_billing_readiness(array[p7])->0;
   if exists (select 1 from public.engagement_classifications where care_plan_id = p7)
      or coalesce(j->>'message', '') not ilike '%waiting for approval%' then
-    fails := fails || '[E11 pending plan ' || coalesce(j::text, 'null') || '] ';
+    fails := fails || coalesce('[E11 pending plan ' || coalesce(j::text, 'null') || '] ', '[engagement_classification_activation_regression.sql:246 failure (message had a NULL part)]');
   end if;
 
   -- ---- E12: deleted in the same transaction ------------------------------------------------------------
@@ -252,15 +252,15 @@ begin
   delete from public.care_plans where id = p9;
   begin
     set constraints all immediate; set constraints all deferred;
-  exception when others then fails := fails || '[E12 deleted plan raised: ' || sqlerrm || '] '; end;
-  if exists (select 1 from public.engagement_classifications where care_plan_id = p9) then fails := fails || '[E12 deleted plan classified] '; end if;
+  exception when others then fails := fails || coalesce('[E12 deleted plan raised: ' || sqlerrm || '] ', '[engagement_classification_activation_regression.sql:255 failure (message had a NULL part)]'); end;
+  if exists (select 1 from public.engagement_classifications where care_plan_id = p9) then fails := fails || coalesce('[E12 deleted plan classified] ', '[engagement_classification_activation_regression.sql:256 failure (message had a NULL part)]'); end if;
 
   -- ---- E13: one result per shift; a shift with no plan says why --------------------------------------
   j := public.bill_selected_shifts(array[s8]);
-  if jsonb_array_length(j->'results') <> 1 or j->'results'->0->>'shift_id' is distinct from s8::text
+  if jsonb_array_length(j->'results') is distinct from 1 or j->'results'->0->>'shift_id' is distinct from s8::text
      or j->'results'->0->>'reason' is distinct from 'no_engagement_for_service_date'
      or coalesce(j->'results'->0->>'blocker', '') not ilike '%ECA Eight has no NDIS care plan covering%' then
-    fails := fails || '[E13 ' || coalesce(j::text, 'null') || '] ';
+    fails := fails || coalesce('[E13 ' || coalesce(j::text, 'null') || '] ', '[engagement_classification_activation_regression.sql:263 failure (message had a NULL part)]');
   end if;
 
   -- ---- E15: a change saved while the plan was not live applies when it is live again ---------------------
@@ -273,20 +273,20 @@ begin
   update public.care_plans set status = 'under_review', management_type = 'self_managed' where id = p10;
   set constraints all immediate; set constraints all deferred;
   if exists (select 1 from public.engagement_classifications where care_plan_id = p10 and version > 1) then
-    fails := fails || '[E15a a plan that is not live was re-classified] ';
+    fails := fails || coalesce('[E15a a plan that is not live was re-classified] ', '[engagement_classification_activation_regression.sql:276 failure (message had a NULL part)]');
   end if;
   update public.care_plans set status = 'active' where id = p10;
   set constraints all immediate; set constraints all deferred;
   select ec.* into r from public.engagement_classifications ec where ec.care_plan_id = p10 and ec.effective_to is null;
-  if r.id is null or r.config_key <> 'ndis.self_managed' or r.status <> 'active' or r.version <> 2 or r.effective_from <> current_date then
-    fails := fails || '[E15b plan made live again kept its old route: ' || coalesce(row_to_json(r)::text, 'none') || '] ';
+  if r.id is null or r.config_key is distinct from 'ndis.self_managed' or r.status is distinct from 'active' or r.version is distinct from 2 or r.effective_from is distinct from current_date then
+    fails := fails || coalesce('[E15b plan made live again kept its old route: ' || coalesce(row_to_json(r)::text, 'none') || '] ', '[engagement_classification_activation_regression.sql:282 failure (message had a NULL part)]');
   end if;
   if public.resolve_engagement_config(p10, current_date - 5)->>'config_key' is distinct from 'ndis.plan_managed'
      or coalesce((public.resolve_engagement_config(p10, current_date - 5)->>'claimable')::boolean, false) is not true then
-    fails := fails || '[E15c earlier dates lost their own classification] ';
+    fails := fails || coalesce('[E15c earlier dates lost their own classification] ', '[engagement_classification_activation_regression.sql:286 failure (message had a NULL part)]');
   end if;
   if public.care_plan_billing_readiness(array[p10])->0->>'config_key' is distinct from 'ndis.self_managed' then
-    fails := fails || '[E15d readiness still reports the old route] ';
+    fails := fails || coalesce('[E15d readiness still reports the old route] ', '[engagement_classification_activation_regression.sql:289 failure (message had a NULL part)]');
   end if;
   -- (b) out of Active, then the management type changed in a separate save, then Active again
   insert into public.care_plans (tenant_id, client_id, plan_type, segment, status, management_type, plan_start_date, plan_end_date, total_budget)
@@ -299,7 +299,7 @@ begin
   update public.care_plans set status = 'active' where id = p11;
   set constraints all immediate; set constraints all deferred;
   if (select config_key from public.engagement_classifications where care_plan_id = p11 and effective_to is null) is distinct from 'ndis.plan_managed' then
-    fails := fails || '[E15e NDIA-managed route kept after the plan became plan-managed] ';
+    fails := fails || coalesce('[E15e NDIA-managed route kept after the plan became plan-managed] ', '[engagement_classification_activation_regression.sql:302 failure (message had a NULL part)]');
   end if;
   -- (c) clearing the management type while not live never downgrades the active route
   update public.care_plans set status = 'expired', management_type = null where id = p11;
@@ -308,7 +308,7 @@ begin
   set constraints all immediate; set constraints all deferred;
   if (select status || ':' || config_key from public.engagement_classifications where care_plan_id = p11 and effective_to is null)
      is distinct from 'active:ndis.plan_managed' then
-    fails := fails || '[E15f missing data downgraded an active classification] ';
+    fails := fails || coalesce('[E15f missing data downgraded an active classification] ', '[engagement_classification_activation_regression.sql:311 failure (message had a NULL part)]');
   end if;
 
   -- ---- E16: an explicit classification still stands over a status flip (after the resync rule) ---------
@@ -317,16 +317,16 @@ begin
   update public.care_plans set status = 'active' where id = p6;
   set constraints all immediate; set constraints all deferred;
   if (select count(*) from public.engagement_classifications where care_plan_id = p6) <> 1 then
-    fails := fails || '[E16 explicit classification overridden by a status flip] ';
+    fails := fails || coalesce('[E16 explicit classification overridden by a status flip] ', '[engagement_classification_activation_regression.sql:320 failure (message had a NULL part)]');
   end if;
 
   -- ---- E10: readiness RPC scope ------------------------------------------------------------------------
   select count(*) into n from jsonb_array_elements(public.care_plan_billing_readiness(array[p1, p2, p_other])) x;
-  if n <> 2 then fails := fails || '[E10a manager saw ' || n || ' plans (expected 2, other tenant omitted)] '; end if;
+  if n <> 2 then fails := fails || coalesce('[E10a manager saw ' || n || ' plans (expected 2, other tenant omitted)] ', '[engagement_classification_activation_regression.sql:325 failure (message had a NULL part)]'); end if;
   perform set_config('request.jwt.claims', json_build_object('sub', v_emp, 'role', 'authenticated')::text, true);
-  if jsonb_array_length(public.care_plan_billing_readiness(array[p1, p2])) <> 0 then fails := fails || '[E10b worker saw readiness] '; end if;
+  if jsonb_array_length(public.care_plan_billing_readiness(array[p1, p2])) is distinct from 0 then fails := fails || coalesce('[E10b worker saw readiness] ', '[engagement_classification_activation_regression.sql:327 failure (message had a NULL part)]'); end if;
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr2, 'role', 'authenticated')::text, true);
-  if jsonb_array_length(public.care_plan_billing_readiness(array[p1, p_other])) <> 1 then fails := fails || '[E10c other tenant scope] '; end if;
+  if jsonb_array_length(public.care_plan_billing_readiness(array[p1, p_other])) is distinct from 1 then fails := fails || coalesce('[E10c other tenant scope] ', '[engagement_classification_activation_regression.sql:329 failure (message had a NULL part)]'); end if;
 
   perform set_config('role', 'postgres', true); reset role;
 
@@ -341,25 +341,25 @@ begin
                          '_sync_engagement_classification', 'tg_care_plan_engagement_classification', 'approve_pending_care_plan',
                          '_shift_billing_blocker', 'bill_selected_shifts')
   loop
-    if not r.prosecdef or r.cfg not like '%search_path%' then fails := fails || '[E14a ' || r.proname || ' definer/search_path] '; end if;
-    if r.anon_exec then fails := fails || '[E14b anon can execute ' || r.proname || '] '; end if;
+    if not r.prosecdef or r.cfg not like '%search_path%' then fails := fails || coalesce('[E14a ' || r.proname || ' definer/search_path] ', '[engagement_classification_activation_regression.sql:344 failure (message had a NULL part)]'); end if;
+    if r.anon_exec then fails := fails || coalesce('[E14b anon can execute ' || r.proname || '] ', '[engagement_classification_activation_regression.sql:345 failure (message had a NULL part)]'); end if;
     if r.proname like '\_%' escape '\' or r.proname like 'tg\_%' escape '\' then
-      if r.auth_exec then fails := fails || '[E14c authenticated can execute ' || r.proname || '] '; end if;
-    elsif not r.auth_exec then fails := fails || '[E14d authenticated cannot execute ' || r.proname || '] ';
+      if r.auth_exec then fails := fails || coalesce('[E14c authenticated can execute ' || r.proname || '] ', '[engagement_classification_activation_regression.sql:347 failure (message had a NULL part)]'); end if;
+    elsif not r.auth_exec then fails := fails || coalesce('[E14d authenticated cannot execute ' || r.proname || '] ', '[engagement_classification_activation_regression.sql:348 failure (message had a NULL part)]');
     end if;
     if r.proname in ('_sync_engagement_classification', 'tg_care_plan_engagement_classification', 'approve_pending_care_plan', 'bill_selected_shifts')
        and r.provolatile <> 'v' then
-      fails := fails || '[E14e ' || r.proname || ' not volatile] ';
+      fails := fails || coalesce('[E14e ' || r.proname || ' not volatile] ', '[engagement_classification_activation_regression.sql:352 failure (message had a NULL part)]');
     end if;
   end loop;
   if not exists (select 1 from pg_trigger where tgname = 'trg_care_plan_engagement_classification'
                   and tgrelid = 'public.care_plans'::regclass and tgdeferrable and tginitdeferred) then
-    fails := fails || '[E14f trigger missing or not deferred] ';
+    fails := fails || coalesce('[E14f trigger missing or not deferred] ', '[engagement_classification_activation_regression.sql:357 failure (message had a NULL part)]');
   end if;
   select count(*) into n from public._tables_missing_auditor_write_trigger();
-  if n <> 0 then fails := fails || '[E14g auditor write gate ' || n || '] '; end if;
+  if n <> 0 then fails := fails || coalesce('[E14g auditor write gate ' || n || '] ', '[engagement_classification_activation_regression.sql:360 failure (message had a NULL part)]'); end if;
 
-  if fails <> '' then raise exception 'engagement classification activation regression failed: %', fails; end if;
+  if fails is distinct from '' then raise exception 'engagement classification activation regression failed: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'engagement classification activation regression: all checks passed';
 end $$;
 

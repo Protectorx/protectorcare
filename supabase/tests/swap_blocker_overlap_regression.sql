@@ -87,8 +87,8 @@ begin
   loop
     v_block := public._swap_blocker(v_b, r.shift_id, r.giving_up);
     if (coalesce(v_block, '') like '%already has a shift at that time%') <> r.want_clash then
-      fails := fails || '[' || r.label || ': _swap_blocker = ' || coalesce(v_block, 'null')
-                     || ', want ' || case when r.want_clash then 'a clash' else 'no clash' end || '] ';
+      fails := fails || coalesce('[' || r.label || ': _swap_blocker = ' || coalesce(v_block, 'null')
+                     || ', want ' || case when r.want_clash then 'a clash' else 'no clash' end || '] ', '[swap_blocker_overlap_regression.sql:90 failure (message had a NULL part)]');
     end if;
     -- O7: the guard's rule says the same (it ignores the given-up shift only once it changes hands,
     -- so compare the cases without a return shift).
@@ -98,7 +98,7 @@ begin
                                                           s.ndis_support_item_number, s.service_type) c
                       where s.id = r.shift_id) into v_guard;
       if v_guard <> r.want_clash then
-        fails := fails || '[O7 ' || r.label || ': _worker_shift_clash disagrees (' || v_guard || ')] ';
+        fails := fails || coalesce('[O7 ' || r.label || ': _worker_shift_clash disagrees (' || v_guard || ')] ', '[swap_blocker_overlap_regression.sql:101 failure (message had a NULL part)]');
       end if;
     end if;
   end loop;
@@ -107,16 +107,16 @@ begin
   begin
     set constraints public.client_shift_worker_no_overlap immediate;
     update public.client_shifts set employee_id = v_b where id = a1;
-    fails := fails || '[G1 the guard allowed B onto A''s Tue 05:00 shift during B''s overnight shift] ';
+    fails := fails || coalesce('[G1 the guard allowed B onto A''s Tue 05:00 shift during B''s overnight shift] ', '[swap_blocker_overlap_regression.sql:110 failure (message had a NULL part)]');
   exception when others then
     v_txt := sqlerrm;
     if v_txt not like '%already has a shift at that time%' then
-      fails := fails || '[G1 unexpected refusal: ' || v_txt || '] ';
+      fails := fails || coalesce('[G1 unexpected refusal: ' || v_txt || '] ', '[swap_blocker_overlap_regression.sql:114 failure (message had a NULL part)]');
     end if;
   end;
   set constraints public.client_shift_worker_no_overlap deferred;
 
-  if fails <> '' then raise exception 'swap_blocker overlap regression FAILED: %', fails; end if;
+  if fails is distinct from '' then raise exception 'swap_blocker overlap regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'swap_blocker overlap regression: PASS (O1-O9, G1)';
 end $$;
 

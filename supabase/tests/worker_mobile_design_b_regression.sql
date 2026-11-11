@@ -40,7 +40,7 @@ begin
   values (v_t, v_c, v_sat + 7, '10:00', '12:00', 'scheduled', 'Social Support', '04_210_0125_6_1') returning id into v_sh;
   insert into public.shift_offers (tenant_id, shift_id, offered_to_employee_id, offered_by, status) values (v_t, v_sh, v_emp, v_mgr, 'pending');
   select count(*), max(client_name) || '|' || max(funding_tag) || '|' || max(rate) into v_n, v_s from public.worker_mobile_get_offers_detail(v_tok);
-  if v_n <> 1 or v_s is distinct from 'Emma Williams|NDIS · Core|54.00' then fails := fails || '[O1 ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_n <> 1 or v_s is distinct from 'Emma Williams|NDIS · Core|54.00' then fails := fails || coalesce('[O1 ' || coalesce(v_s, 'null') || '] ', '[worker_mobile_design_b_regression.sql:43 failure (message had a NULL part)]'); end if;
 
   -- R1: roster week includes a client cancellation that is paid
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, service_type)
@@ -49,7 +49,7 @@ begin
   insert into public.shift_cancellations (tenant_id, shift_id, cancelled_by_kind, notice_hours, worker_pay_outcome, worker_pay_window_hours, claim_outcome)
   values (v_t, v_cx, 'participant', 20, 'payable', 3, 'claimable');
   select count(*) filter (where cancelled and cancel_paid and cancelled_by = 'participant') into v_n from public.worker_mobile_get_roster_week(v_tok, v_mon);
-  if v_n is distinct from 1 then fails := fails || '[R1 cancellation ' || v_n || '] '; end if;
+  if v_n is distinct from 1 then fails := fails || coalesce('[R1 cancellation ' || v_n || '] ', '[worker_mobile_design_b_regression.sql:52 failure (message had a NULL part)]'); end if;
 
   -- T1: a check-in entry and a manual correction; approving creates the attendance payroll reads
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, service_type)
@@ -59,36 +59,36 @@ begin
   if v_mon <= current_date then
     v_id := public.worker_mobile_add_manual_timesheet(v_tok, v_mon, '12:00', '13:30', 'forgot to check out');
     v_j := public.worker_mobile_get_timesheet_week(v_tok, v_mon);
-    if jsonb_array_length(v_j->'entries') <> 2 or (v_j->>'verified')::boolean is distinct from true then fails := fails || '[T1 ' || v_j::text || '] '; end if;
+    if jsonb_array_length(v_j->'entries') is distinct from 2 or (v_j->>'verified')::boolean is distinct from true then fails := fails || coalesce('[T1 ' || v_j::text || '] ', '[worker_mobile_design_b_regression.sql:62 failure (message had a NULL part)]'); end if;
     begin
       perform public.worker_mobile_add_manual_timesheet(v_tok, v_mon, '13:00', '14:00');
-      fails := fails || '[T2 overlap accepted] ';
-    exception when others then if sqlerrm <> 'overlapping_entry' then fails := fails || '[T2 ' || sqlerrm || '] '; end if; end;
+      fails := fails || coalesce('[T2 overlap accepted] ', '[worker_mobile_design_b_regression.sql:65 failure (message had a NULL part)]');
+    exception when others then if sqlerrm <> 'overlapping_entry' then fails := fails || coalesce('[T2 ' || sqlerrm || '] ', '[worker_mobile_design_b_regression.sql:66 failure (message had a NULL part)]'); end if; end;
     perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
     v_att := public.review_manual_timesheet(v_id, true, null, 'ok');
     perform set_config('request.jwt.claims', '', true);
     select worked_hours into v_num from public.client_attendance where id = v_att and shift_id = v_sh2 and client_id = v_c;
-    if v_num is distinct from 1.5 then fails := fails || '[T3 attendance ' || coalesce(v_num::text, 'null') || '] '; end if;
-    if (select status from public.timesheet_manual_entries where id = v_id) is distinct from 'approved' then fails := fails || '[T4 status] '; end if;
+    if v_num is distinct from 1.5 then fails := fails || coalesce('[T3 attendance ' || coalesce(v_num::text, 'null') || '] ', '[worker_mobile_design_b_regression.sql:71 failure (message had a NULL part)]'); end if;
+    if (select status from public.timesheet_manual_entries where id = v_id) is distinct from 'approved' then fails := fails || coalesce('[T4 status] ', '[worker_mobile_design_b_regression.sql:72 failure (message had a NULL part)]'); end if;
   end if;
 
   -- U1: unavailability saved and listed; backwards dates refused
   perform public.worker_mobile_add_unavailability(v_tok, current_date + 3, current_date + 4, 'Uni class');
   select count(*) into v_n from public.worker_mobile_get_unavailability(v_tok) where reason = 'Uni class';
-  if v_n <> 1 then fails := fails || '[U1] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[U1] ', '[worker_mobile_design_b_regression.sql:78 failure (message had a NULL part)]'); end if;
   begin
     perform public.worker_mobile_add_unavailability(v_tok, current_date + 5, current_date + 4, null);
-    fails := fails || '[U2 backwards accepted] ';
-  exception when others then if sqlerrm <> 'invalid_dates' then fails := fails || '[U2 ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[U2 backwards accepted] ', '[worker_mobile_design_b_regression.sql:81 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'invalid_dates' then fails := fails || coalesce('[U2 ' || sqlerrm || '] ', '[worker_mobile_design_b_regression.sql:82 failure (message had a NULL part)]'); end if; end;
 
   -- E1: expense claim in the design's categories
   perform public.worker_mobile_add_expense(v_tok, 'parking', 12.5, 'Hospital visit');
   select category || '|' || amount || '|' || status into v_s from public.worker_mobile_get_expenses(v_tok);
-  if v_s is distinct from 'travel|12.50|submitted' then fails := fails || '[E1 ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from 'travel|12.50|submitted' then fails := fails || coalesce('[E1 ' || coalesce(v_s, 'null') || '] ', '[worker_mobile_design_b_regression.sql:87 failure (message had a NULL part)]'); end if;
   begin
     perform public.worker_mobile_add_expense(v_tok, 'holiday', 10, null);
-    fails := fails || '[E2 bad category accepted] ';
-  exception when others then if sqlerrm <> 'invalid_category' then fails := fails || '[E2 ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[E2 bad category accepted] ', '[worker_mobile_design_b_regression.sql:90 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'invalid_category' then fails := fails || coalesce('[E2 ' || sqlerrm || '] ', '[worker_mobile_design_b_regression.sql:91 failure (message had a NULL part)]'); end if; end;
 
   -- P1: pay slip detail, only the worker's own approved run; board shows the paid run
   insert into public.payroll_runs (tenant_id, run_number, period_start, period_end, status, approved_at)
@@ -97,15 +97,15 @@ begin
   values (v_t, v_run, v_emp, 4, 800, 120, 96, 680, '{"schadsLevel":3,"superRate":0.12}') returning id into v_entry;
   update public.payroll_runs set status = 'approved' where id = v_run;  -- runs are created draft, then approved (payroll lock)
   v_j := public.worker_mobile_get_payslip_detail(v_tok, v_entry);
-  if (v_j->>'net')::numeric is distinct from 680 then fails := fails || '[P1 ' || coalesce(v_j::text, 'null') || '] '; end if;
+  if (v_j->>'net')::numeric is distinct from 680 then fails := fails || coalesce('[P1 ' || coalesce(v_j::text, 'null') || '] ', '[worker_mobile_design_b_regression.sql:100 failure (message had a NULL part)]'); end if;
   v_j := public.worker_mobile_get_work_board(v_tok);
-  if jsonb_array_length(v_j->'paid') <> 1 or jsonb_array_length(v_j->'offered') <> 1 then fails := fails || '[P2 board ' || v_j::text || '] '; end if;
-  if public.worker_mobile_get_pay_context(v_tok)->>'employer' is distinct from 'Harbour Care' then fails := fails || '[P3 employer] '; end if;
+  if jsonb_array_length(v_j->'paid') is distinct from 1 or jsonb_array_length(v_j->'offered') is distinct from 1 then fails := fails || coalesce('[P2 board ' || v_j::text || '] ', '[worker_mobile_design_b_regression.sql:102 failure (message had a NULL part)]'); end if;
+  if public.worker_mobile_get_pay_context(v_tok)->>'employer' is distinct from 'Harbour Care' then fails := fails || coalesce('[P3 employer] ', '[worker_mobile_design_b_regression.sql:103 failure (message had a NULL part)]'); end if;
 
   -- L1: leave basis for the on-phone balance
-  if public.worker_mobile_get_leave_basis(v_tok)->>'hire_date' is distinct from (current_date - 400)::text then fails := fails || '[L1] '; end if;
+  if public.worker_mobile_get_leave_basis(v_tok)->>'hire_date' is distinct from (current_date - 400)::text then fails := fails || coalesce('[L1] ', '[worker_mobile_design_b_regression.sql:106 failure (message had a NULL part)]'); end if;
 
-  if fails <> '' then raise exception 'worker mobile design B regression failed: %', fails; end if;
+  if fails is distinct from '' then raise exception 'worker mobile design B regression failed: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'worker mobile design B regression: all checks passed';
 end $$;
 
