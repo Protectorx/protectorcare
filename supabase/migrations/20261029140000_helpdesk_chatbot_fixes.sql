@@ -221,7 +221,7 @@ grant execute on function public.record_ai_field_review(text, uuid, jsonb, numer
 -- =============================================================================================
 -- 2. one redactor for every help writer
 -- =============================================================================================
--- Every decimal digit (Unicode general category Nd) written as its ASCII digit. Unicode 16.0 has 76 sets of ten
+-- Every decimal digit (Unicode general category Nd) written as its ASCII digit. Unicode 17.0 has 77 sets of ten
 -- (each one contiguous, in order from its zero — a Unicode stability guarantee), listed below by the code point
 -- of their zero: ASCII is left out, then Arabic-Indic (0660), Extended Arabic-Indic (06F0), NKo, Devanagari
 -- (0966) and the other Indic scripts, Thai, Lao, Tibetan, Myanmar, Khmer, Mongolian, …, fullwidth (FF10), …,
@@ -242,7 +242,7 @@ begin
     into v_from, v_to
     from (select distinct m[1] as ch from regexp_matches(coalesce(_text, ''), '[^\x01-\x7F]', 'g') m) c
     join (select ('x' || lpad(h, 8, '0'))::bit(32)::int as zero
-            from unnest('{0660,06F0,07C0,0966,09E6,0A66,0AE6,0B66,0BE6,0C66,0CE6,0D66,0DE6,0E50,0ED0,0F20,1040,1090,17E0,1810,1946,19D0,1A80,1A90,1B50,1BB0,1C40,1C50,A620,A8D0,A900,A9D0,A9F0,AA50,ABF0,FF10,104A0,10D30,10D40,11066,110F0,11136,111D0,112F0,11450,114D0,11650,116C0,116D0,116DA,11730,118E0,11950,11BF0,11C50,11D50,11DA0,11F50,16130,16A60,16AC0,16B50,16D70,1CCF0,1D7CE,1D7D8,1D7E2,1D7EC,1D7F6,1E140,1E2F0,1E4F0,1E5F1,1E950,1FBF0}'::text[]) h) z
+            from unnest('{0660,06F0,07C0,0966,09E6,0A66,0AE6,0B66,0BE6,0C66,0CE6,0D66,0DE6,0E50,0ED0,0F20,1040,1090,17E0,1810,1946,19D0,1A80,1A90,1B50,1BB0,1C40,1C50,A620,A8D0,A900,A9D0,A9F0,AA50,ABF0,FF10,104A0,10D30,10D40,11066,110F0,11136,111D0,112F0,11450,114D0,11650,116C0,116D0,116DA,11730,118E0,11950,11BF0,11C50,11D50,11DA0,11DE0,11F50,16130,16A60,16AC0,16B50,16D70,1CCF0,1D7CE,1D7D8,1D7E2,1D7EC,1D7F6,1E140,1E2F0,1E4F0,1E5F1,1E950,1FBF0}'::text[]) h) z
       on ascii(c.ch) between z.zero and z.zero + 9;
   return coalesce(translate(_text, v_from, v_to), _text);
 end;

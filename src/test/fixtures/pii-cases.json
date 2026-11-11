@@ -682,6 +682,11 @@
       "expected": "ph [number]"
     },
     {
+      "id": "digit-set/U+11DE0",
+      "input": "ph 𑷠𑷤𑷡𑷢𑷣𑷤𑷥𑷦𑷧𑷨",
+      "expected": "ph [number]"
+    },
+    {
       "id": "digit-set/U+11F50",
       "input": "ph 𑽐𑽔𑽑𑽒𑽓𑽔𑽕𑽖𑽗𑽘",
       "expected": "ph [number]"
