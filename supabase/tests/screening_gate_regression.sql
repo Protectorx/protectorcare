@@ -37,7 +37,7 @@ begin
   begin
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
     values (v_tenant, v_client, v_bad_emp, current_date + 1, '09:00', '17:00', 'scheduled');
-    fails := fails || '[P1 an expired-screening worker was rostered by direct INSERT] ';
+    fails := fails || coalesce('[P1 an expired-screening worker was rostered by direct INSERT] ', '[screening_gate_regression.sql:40 failure (message had a NULL part)]');
   exception when others then null; end;
 
   -- ---- P2: a clear worker rosters normally -------------------------------
@@ -46,13 +46,13 @@ begin
     values (v_tenant, v_client, v_ok_emp, current_date + 1, '09:00', '17:00', 'scheduled')
     returning id into v_shift;
   exception when others then
-    fails := fails || '[P2 a compliant worker was refused: '||sqlerrm||'] '; end;
+    fails := fails || coalesce('[P2 a compliant worker was refused: '||sqlerrm||'] ', '[screening_gate_regression.sql:49 failure (message had a NULL part)]'); end;
 
   -- ---- P3: REASSIGNMENT to the expired worker is refused -----------------
   if v_shift is not null then
     begin
       update public.client_shifts set employee_id = v_bad_emp where id = v_shift;
-      fails := fails || '[P3 reassignment to an expired-screening worker succeeded] ';
+      fails := fails || coalesce('[P3 reassignment to an expired-screening worker succeeded] ', '[screening_gate_regression.sql:55 failure (message had a NULL part)]');
     exception when others then null; end;
   end if;
 
@@ -65,20 +65,20 @@ begin
     begin
       update public.client_shifts set notes = 'note edit while clearance lapsed' where id = v_shift;
     exception when others then
-      fails := fails || '[P4 an unrelated edit was blocked by the assignment gate: '||sqlerrm||'] '; end;
+      fails := fails || coalesce('[P4 an unrelated edit was blocked by the assignment gate: '||sqlerrm||'] ', '[screening_gate_regression.sql:68 failure (message had a NULL part)]'); end;
   end if;
 
   -- ---- P5: the shared predicate answers date-aware -----------------------
   if public.worker_compliance_gap(v_bad_emp, current_date) is null then
-    fails := fails || '[P5 worker_compliance_gap cleared an expired worker] ';
+    fails := fails || coalesce('[P5 worker_compliance_gap cleared an expired worker] ', '[screening_gate_regression.sql:73 failure (message had a NULL part)]');
   end if;
   -- The expiry was yesterday; the day BEFORE the expiry the worker was clear.
   if public.worker_compliance_gap(v_bad_emp, current_date - 2) is not null then
-    fails := fails || '[P5b worker_compliance_gap refused a date the clearance was valid] ';
+    fails := fails || coalesce('[P5b worker_compliance_gap refused a date the clearance was valid] ', '[screening_gate_regression.sql:77 failure (message had a NULL part)]');
   end if;
 
-  if fails <> '' then
-    raise exception 'SCREENING GATE REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'SCREENING GATE REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'screening gate regression: all checks passed';
 end $$;
@@ -120,7 +120,7 @@ begin
   begin
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
     values (v_t, v_c, v_emp, current_date + 1, '09:00', '17:00', 'scheduled');
-    fails := fails || '[S1 a SUSPENDED worker was rostered — mid-term states must bite immediately] ';
+    fails := fails || coalesce('[S1 a SUSPENDED worker was rostered — mid-term states must bite immediately] ', '[screening_gate_regression.sql:123 failure (message had a NULL part)]');
   exception when others then null; end;
 
   -- ---- S2: a recorded CLEARED verification (with evidence) rosters -------
@@ -132,13 +132,13 @@ begin
     values (v_t, v_c, v_emp, current_date + 1, '09:00', '17:00', 'scheduled')
     returning id into v_shift;
   exception when others then
-    fails := fails || '[S2 a cleared worker was refused: '||sqlerrm||'] '; end;
+    fails := fails || coalesce('[S2 a cleared worker was refused: '||sqlerrm||'] ', '[screening_gate_regression.sql:135 failure (message had a NULL part)]'); end;
 
   -- ---- S3: no manual override — direct state writes are refused ----------
   perform set_config('request.jwt.claims', jsonb_build_object('sub', v_staff, 'role', 'authenticated')::text, true);
   begin
     update public.screening_records set state = 'cleared' where employee_id = v_emp;
-    fails := fails || '[S3 a direct state write succeeded — the RPC must be the only path] ';
+    fails := fails || coalesce('[S3 a direct state write succeeded — the RPC must be the only path] ', '[screening_gate_regression.sql:141 failure (message had a NULL part)]');
   exception when others then null; end;
   perform set_config('request.jwt.claims', null, true);
 
@@ -146,7 +146,7 @@ begin
   perform set_config('request.jwt.claims', jsonb_build_object('sub', v_staff, 'role', 'authenticated')::text, true);
   begin
     perform public.record_screening_verification(v_emp, 'cleared');
-    fails := fails || '[S4 cleared was recorded without a check number/expiry] ';
+    fails := fails || coalesce('[S4 cleared was recorded without a check number/expiry] ', '[screening_gate_regression.sql:149 failure (message had a NULL part)]');
   exception when others then null; end;
   perform set_config('request.jwt.claims', null, true);
 
@@ -158,20 +158,20 @@ begin
   begin
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
     values (v_t, v_c, v_emp2, current_date + 1, '09:00', '17:00', 'scheduled');
-    fails := fails || '[S5 a worker with NO screening record was rostered under the presence flag] ';
+    fails := fails || coalesce('[S5 a worker with NO screening record was rostered under the presence flag] ', '[screening_gate_regression.sql:161 failure (message had a NULL part)]');
   exception when others then null; end;
 
   -- ---- S6: every transition landed in the append-only history ------------
   if (select count(*) from public.screening_record_events where employee_id = v_emp) < 2 then
-    fails := fails || '[S6 the screening history is missing transitions] ';
+    fails := fails || coalesce('[S6 the screening history is missing transitions] ', '[screening_gate_regression.sql:166 failure (message had a NULL part)]');
   end if;
   begin
     delete from public.screening_record_events where employee_id = v_emp;
-    fails := fails || '[S6b screening history was deletable] ';
+    fails := fails || coalesce('[S6b screening history was deletable] ', '[screening_gate_regression.sql:170 failure (message had a NULL part)]');
   exception when others then null; end;
 
-  if fails <> '' then
-    raise exception 'SCREENING STATE MACHINE REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'SCREENING STATE MACHINE REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'screening state machine regression: all checks passed';
 end $$;

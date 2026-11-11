@@ -69,20 +69,20 @@ begin
   -- ---- T1: zero-length shift must NOT bill (no invented 24h) ----
   r_zero := public.bill_completed_shift(v_s_zero, null);
   if coalesce(r_zero->>'billed','') <> 'false' or coalesce(r_zero->>'reason','') <> 'no_hours' then
-    v_fail := v_fail || format(' [T1 zero-length: expected billed=false/no_hours, got %s]', r_zero);
+    v_fail := v_fail || coalesce(format(' [T1 zero-length: expected billed=false/no_hours, got %s]', r_zero), '[money_functions_regression.sql:72 failure (message had a NULL part)]');
   end if;
 
   -- ---- T2: normal 8h shift bills 8h x $100 = $800 ----
   r_norm := public.bill_completed_shift(v_s_norm, null);
   if coalesce(r_norm->>'billed','') <> 'true'
-     or (r_norm->>'hours')::numeric <> 8 or (r_norm->>'total')::numeric <> 800 then
-    v_fail := v_fail || format(' [T2 normal: expected billed 8h/$800, got %s]', r_norm);
+     or (r_norm->>'hours')::numeric is distinct from 8 or (r_norm->>'total')::numeric is distinct from 800 then
+    v_fail := v_fail || coalesce(format(' [T2 normal: expected billed 8h/$800, got %s]', r_norm), '[money_functions_regression.sql:79 failure (message had a NULL part)]');
   end if;
 
   -- ---- T3: overnight 22:00->06:00 is 8h (not 0, not 24) ----
   r_night := public.bill_completed_shift(v_s_night, null);
-  if (r_night->>'hours')::numeric <> 8 or (r_night->>'total')::numeric <> 800 then
-    v_fail := v_fail || format(' [T3 overnight: expected 8h/$800, got %s]', r_night);
+  if (r_night->>'hours')::numeric is distinct from 8 or (r_night->>'total')::numeric is distinct from 800 then
+    v_fail := v_fail || coalesce(format(' [T3 overnight: expected 8h/$800, got %s]', r_night), '[money_functions_regression.sql:85 failure (message had a NULL part)]');
   end if;
 
   -- ---- T4: billing is idempotent — a second call returns the same invoice, never a duplicate ----
@@ -93,20 +93,20 @@ begin
     from public.invoice_shift_links
     where shift_id=v_s_norm and released_at is null;
   if coalesce(r_norm2->>'existing','') <> 'true' or v_inv_count <> 1 then
-    v_fail := v_fail || format(' [T4 idempotency: expected existing=true / 1 live link, got existing=%s count=%s]',
-                               r_norm2->>'existing', v_inv_count);
+    v_fail := v_fail || coalesce(format(' [T4 idempotency: expected existing=true / 1 live link, got existing=%s count=%s]',
+                               r_norm2->>'existing', v_inv_count), '[money_functions_regression.sql:96 failure (message had a NULL part)]');
   end if;
 
   -- ---- T5: funding_buckets.spent_amount is the recompute trigger's derived truth (= sum of debits) ----
   select coalesce(sum(amount),0) into v_debit
     from public.budget_ledger where funding_bucket_id=v_bucket and entry_type='debit';
   select spent_amount into v_spent from public.funding_buckets where id=v_bucket;
-  if v_spent <> v_debit then
-    v_fail := v_fail || format(' [T5 ledger source-of-truth: bucket.spent_amount=%s <> sum(debits)=%s]',
-                               v_spent, v_debit);
+  if v_spent is distinct from v_debit then
+    v_fail := v_fail || coalesce(format(' [T5 ledger source-of-truth: bucket.spent_amount=%s <> sum(debits)=%s]',
+                               v_spent, v_debit), '[money_functions_regression.sql:105 failure (message had a NULL part)]');
   end if;
   if v_debit <> 1600 then   -- the two billed shifts (norm + overnight) each debit $800
-    v_fail := v_fail || format(' [T5 expected total debits $1600 from 2 billed shifts, got %s]', v_debit);
+    v_fail := v_fail || coalesce(format(' [T5 expected total debits $1600 from 2 billed shifts, got %s]', v_debit), '[money_functions_regression.sql:109 failure (message had a NULL part)]');
   end if;
 
   -- ---- T6 (Phase 0): a PENDING classification must BLOCK billing, never route on a guess ----
@@ -128,7 +128,7 @@ begin
     returning id into v_s_pending;
   r_pending := public.bill_completed_shift(v_s_pending, null);
   if coalesce(r_pending->>'billed','') <> 'false' then
-    v_fail := v_fail || format(' [T6 pending classification WAS billed: %s]', r_pending);
+    v_fail := v_fail || coalesce(format(' [T6 pending classification WAS billed: %s]', r_pending), '[money_functions_regression.sql:131 failure (message had a NULL part)]');
   end if;
 
   -- ---- T7 (Phase 0): a client can never hold two concurrent shifts (one shift, one worker) ----
@@ -136,23 +136,23 @@ begin
     insert into public.client_shifts
         (tenant_id, client_id, care_plan_id, shift_date, start_time, end_time, status, unit_price, segment)
       values (v_tenant, v_client, v_plan, current_date-1, '12:00','15:00','scheduled',100,'ndis');
-    v_fail := v_fail || ' [T7 overlapping shift for the same client was ALLOWED]';
+    v_fail := v_fail || coalesce(' [T7 overlapping shift for the same client was ALLOWED]', '[money_functions_regression.sql:139 failure (message had a NULL part)]');
   exception when exclusion_violation then
     null;  -- expected: client_shifts_no_client_overlap rejected it
   end;
 
   -- ---- T8 (Phase 2): the umbrella platform fee is a FLAT 18% / 82% remitted ----
   -- Guards against a silent return to per-service-type tiering or a complexity uplift.
-  if public.umbrella_fee_fraction() <> 0.18 then
-    v_fail := v_fail || format(' [T8 umbrella fee should be 0.18, got %s]', public.umbrella_fee_fraction());
+  if public.umbrella_fee_fraction() is distinct from 0.18 then
+    v_fail := v_fail || coalesce(format(' [T8 umbrella fee should be 0.18, got %s]', public.umbrella_fee_fraction()), '[money_functions_regression.sql:147 failure (message had a NULL part)]');
   end if;
-  if round(1000 * public.umbrella_fee_fraction(), 2) <> 180.00
-     or round(1000 - 1000 * public.umbrella_fee_fraction(), 2) <> 820.00 then
-    v_fail := v_fail || ' [T8 $1000 gross should split 180 fee / 820 remittance]';
+  if round(1000 * public.umbrella_fee_fraction(), 2) is distinct from 180.00
+     or round(1000 - 1000 * public.umbrella_fee_fraction(), 2) is distinct from 820.00 then
+    v_fail := v_fail || coalesce(' [T8 $1000 gross should split 180 fee / 820 remittance]', '[money_functions_regression.sql:151 failure (message had a NULL part)]');
   end if;
 
-  if v_fail <> '' then
-    raise exception 'MONEY_REGRESSION_FAIL ::%', v_fail;
+  if v_fail is distinct from '' then
+    raise exception 'MONEY_REGRESSION_FAIL ::%', coalesce(v_fail, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'MONEY_REGRESSION_PASS :: 8/8 (norm=$%, overnight=$%, bucket.spent=$% == debits=$%, pending blocked, overlap blocked)',
     r_norm->>'total', r_night->>'total', v_spent, v_debit;

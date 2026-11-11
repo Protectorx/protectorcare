@@ -74,91 +74,91 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_emp, 'role', 'authenticated')::text, true);
   v_j := public.mportal_context();
   if v_j->>'role' is distinct from 'coordinator' or v_j->>'name' is distinct from 'Casey Coordinator' then
-    fails := fails || '[D1 context ' || v_j::text || '] ';
+    fails := fails || coalesce('[D1 context ' || v_j::text || '] ', '[mportal_designated_coordinator_regression.sql:77 failure (message had a NULL part)]');
   end if;
 
   -- ---- D3 caseload and case record: the assigned participant only --------------------------------
   begin
     v_j := public.mportal_coord_caseload();
-    if jsonb_array_length(v_j) <> 1 or v_j->0->>'id' <> v_c1::text then fails := fails || '[D3 caseload ' || v_j::text || '] '; end if;
+    if jsonb_array_length(v_j) is distinct from 1 or v_j->0->>'id' is distinct from v_c1::text then fails := fails || coalesce('[D3 caseload ' || v_j::text || '] ', '[mportal_designated_coordinator_regression.sql:83 failure (message had a NULL part)]'); end if;
     v_j := public.mportal_coord_case(v_c1);
-    if v_j->>'name' is distinct from 'Dana Assigned' then fails := fails || '[D3 case ' || v_j::text || '] '; end if;
+    if v_j->>'name' is distinct from 'Dana Assigned' then fails := fails || coalesce('[D3 case ' || v_j::text || '] ', '[mportal_designated_coordinator_regression.sql:85 failure (message had a NULL part)]'); end if;
     v_j := public.mportal_coord_home();
-    if (v_j->'stats'->>'participants')::int <> 1 or jsonb_array_length(v_j->'requests') <> 2 then
-      fails := fails || '[D3 home ' || (v_j->'stats')::text || ' requests=' || jsonb_array_length(v_j->'requests') || '] ';
+    if (v_j->'stats'->>'participants')::int is distinct from 1 or jsonb_array_length(v_j->'requests') is distinct from 2 then
+      fails := fails || coalesce('[D3 home ' || (v_j->'stats')::text || ' requests=' || jsonb_array_length(v_j->'requests') || '] ', '[mportal_designated_coordinator_regression.sql:88 failure (message had a NULL part)]');
     end if;
-  exception when others then fails := fails || '[D3 ' || sqlerrm || '] ';
+  exception when others then fails := fails || coalesce('[D3 ' || sqlerrm || '] ', '[mportal_designated_coordinator_regression.sql:90 failure (message had a NULL part)]');
   end;
-  begin perform public.mportal_coord_case(v_c2); fails := fails || '[D3 unassigned participant readable] ';
-  exception when others then if sqlerrm <> 'not_in_caseload' then fails := fails || '[D3b ' || sqlerrm || '] '; end if; end;
-  begin perform public.mportal_coord_case(v_c3); fails := fails || '[D3 other tenant participant readable] ';
-  exception when others then if sqlerrm <> 'not_in_caseload' then fails := fails || '[D3c ' || sqlerrm || '] '; end if; end;
-  begin perform public.mportal_coord_add_note(v_c2, 'should not land'); fails := fails || '[D3 note on unassigned participant] ';
-  exception when others then if sqlerrm <> 'not_in_caseload' then fails := fails || '[D3d ' || sqlerrm || '] '; end if; end;
+  begin perform public.mportal_coord_case(v_c2); fails := fails || coalesce('[D3 unassigned participant readable] ', '[mportal_designated_coordinator_regression.sql:92 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_in_caseload' then fails := fails || coalesce('[D3b ' || sqlerrm || '] ', '[mportal_designated_coordinator_regression.sql:93 failure (message had a NULL part)]'); end if; end;
+  begin perform public.mportal_coord_case(v_c3); fails := fails || coalesce('[D3 other tenant participant readable] ', '[mportal_designated_coordinator_regression.sql:94 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_in_caseload' then fails := fails || coalesce('[D3c ' || sqlerrm || '] ', '[mportal_designated_coordinator_regression.sql:95 failure (message had a NULL part)]'); end if; end;
+  begin perform public.mportal_coord_add_note(v_c2, 'should not land'); fails := fails || coalesce('[D3 note on unassigned participant] ', '[mportal_designated_coordinator_regression.sql:96 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_in_caseload' then fails := fails || coalesce('[D3d ' || sqlerrm || '] ', '[mportal_designated_coordinator_regression.sql:97 failure (message had a NULL part)]'); end if; end;
 
   -- ---- D4 deciding their participant's requests ---------------------------------------------------
   begin
     v_r := public.mportal_coord_decide_request(v_req1, true, null);
-    if v_r->>'stage' not in ('approved', 'matched') or v_r->>'shift_id' is null then fails := fails || '[D4 approve ' || v_r::text || '] '; end if;
+    if coalesce(v_r->>'stage' not in ('approved', 'matched'), true) or v_r->>'shift_id' is null then fails := fails || coalesce('[D4 approve ' || v_r::text || '] ', '[mportal_designated_coordinator_regression.sql:102 failure (message had a NULL part)]'); end if;
     select count(*) into v_n from public.client_shifts s where s.id = (v_r->>'shift_id')::uuid and s.client_id = v_c1 and s.created_by = v_emp::text;
-    if v_n <> 1 then fails := fails || '[D4 no visit created for the approved request] '; end if;
+    if v_n <> 1 then fails := fails || coalesce('[D4 no visit created for the approved request] ', '[mportal_designated_coordinator_regression.sql:104 failure (message had a NULL part)]'); end if;
     select status into v_s from public.portal_requests where id = v_req1;
-    if v_s <> 'approved' then fails := fails || '[D4 request status ' || v_s || '] '; end if;
-  exception when others then fails := fails || '[D4 approve failed: ' || sqlerrm || '] ';
+    if v_s is distinct from 'approved' then fails := fails || coalesce('[D4 request status ' || v_s || '] ', '[mportal_designated_coordinator_regression.sql:106 failure (message had a NULL part)]'); end if;
+  exception when others then fails := fails || coalesce('[D4 approve failed: ' || sqlerrm || '] ', '[mportal_designated_coordinator_regression.sql:107 failure (message had a NULL part)]');
   end;
-  begin perform public.mportal_coord_decide_request(v_req1b, false, ''); fails := fails || '[D4 decline without a note] ';
-  exception when others then if sqlerrm <> 'note_required' then fails := fails || '[D4b ' || sqlerrm || '] '; end if; end;
+  begin perform public.mportal_coord_decide_request(v_req1b, false, ''); fails := fails || coalesce('[D4 decline without a note] ', '[mportal_designated_coordinator_regression.sql:109 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'note_required' then fails := fails || coalesce('[D4b ' || sqlerrm || '] ', '[mportal_designated_coordinator_regression.sql:110 failure (message had a NULL part)]'); end if; end;
   begin
     v_r := public.mportal_coord_decide_request(v_req1b, false, 'Fully booked that afternoon');
-    if v_r->>'stage' is distinct from 'rejected' then fails := fails || '[D4 decline ' || v_r::text || '] '; end if;
-  exception when others then fails := fails || '[D4 decline failed: ' || sqlerrm || '] ';
+    if v_r->>'stage' is distinct from 'rejected' then fails := fails || coalesce('[D4 decline ' || v_r::text || '] ', '[mportal_designated_coordinator_regression.sql:113 failure (message had a NULL part)]'); end if;
+  exception when others then fails := fails || coalesce('[D4 decline failed: ' || sqlerrm || '] ', '[mportal_designated_coordinator_regression.sql:114 failure (message had a NULL part)]');
   end;
 
   -- ---- D5 another participant's request is refused ------------------------------------------------
-  begin perform public.mportal_coord_decide_request(v_req2, true, null); fails := fails || '[D5 decided an unassigned participant''s request] ';
-  exception when others then if sqlerrm <> 'request_not_found' then fails := fails || '[D5 ' || sqlerrm || '] '; end if; end;
+  begin perform public.mportal_coord_decide_request(v_req2, true, null); fails := fails || coalesce('[D5 decided an unassigned participant''s request] ', '[mportal_designated_coordinator_regression.sql:118 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'request_not_found' then fails := fails || coalesce('[D5 ' || sqlerrm || '] ', '[mportal_designated_coordinator_regression.sql:119 failure (message had a NULL part)]'); end if; end;
   select status into v_s from public.portal_requests where id = v_req2;
-  if v_s <> 'pending' then fails := fails || '[D5 unassigned request changed to ' || v_s || '] '; end if;
+  if v_s is distinct from 'pending' then fails := fails || coalesce('[D5 unassigned request changed to ' || v_s || '] ', '[mportal_designated_coordinator_regression.sql:121 failure (message had a NULL part)]'); end if;
 
   -- ---- D6 HR items: not for the designated coordinator --------------------------------------------
   begin
     v_j := public.mportal_coord_approvals();
-    if jsonb_array_length(v_j->'leave') <> 0 then fails := fails || '[D6 leave shown to a designated coordinator] '; end if;
+    if jsonb_array_length(v_j->'leave') <> 0 then fails := fails || coalesce('[D6 leave shown to a designated coordinator] ', '[mportal_designated_coordinator_regression.sql:126 failure (message had a NULL part)]'); end if;
     v_j := public.mportal_coord_home();
     if exists (select 1 from jsonb_array_elements(v_j->'attention') x where x->>'kind' in ('leave', 'document')) then
-      fails := fails || '[D6 HR attention items shown: ' || (v_j->'attention')::text || '] ';
+      fails := fails || coalesce('[D6 HR attention items shown: ' || (v_j->'attention')::text || '] ', '[mportal_designated_coordinator_regression.sql:129 failure (message had a NULL part)]');
     end if;
-  exception when others then fails := fails || '[D6 ' || sqlerrm || '] ';
+  exception when others then fails := fails || coalesce('[D6 ' || sqlerrm || '] ', '[mportal_designated_coordinator_regression.sql:131 failure (message had a NULL part)]');
   end;
 
   -- ---- D7 onboarding / import stays with staff ----------------------------------------------------
-  begin perform public.mportal_coord_onboard('New Person', 'NDIS'); fails := fails || '[D7 designated coordinator onboarded a participant] ';
-  exception when others then if sqlerrm <> 'onboarding_staff_only' then fails := fails || '[D7 ' || sqlerrm || '] '; end if; end;
-  begin perform public.mportal_coord_import('[{"name":"Imported Person","funding":"NDIS"}]'::jsonb); fails := fails || '[D7 designated coordinator imported participants] ';
-  exception when others then if sqlerrm <> 'onboarding_staff_only' then fails := fails || '[D7i ' || sqlerrm || '] '; end if; end;
+  begin perform public.mportal_coord_onboard('New Person', 'NDIS'); fails := fails || coalesce('[D7 designated coordinator onboarded a participant] ', '[mportal_designated_coordinator_regression.sql:135 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'onboarding_staff_only' then fails := fails || coalesce('[D7 ' || sqlerrm || '] ', '[mportal_designated_coordinator_regression.sql:136 failure (message had a NULL part)]'); end if; end;
+  begin perform public.mportal_coord_import('[{"name":"Imported Person","funding":"NDIS"}]'::jsonb); fails := fails || coalesce('[D7 designated coordinator imported participants] ', '[mportal_designated_coordinator_regression.sql:137 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'onboarding_staff_only' then fails := fails || coalesce('[D7i ' || sqlerrm || '] ', '[mportal_designated_coordinator_regression.sql:138 failure (message had a NULL part)]'); end if; end;
   select count(*) into v_n from public.clients where tenant_id = v_t and name in ('New Person', 'Imported Person');
-  if v_n <> 0 then fails := fails || '[D7 clients were created] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[D7 clients were created] ', '[mportal_designated_coordinator_regression.sql:140 failure (message had a NULL part)]'); end if;
 
   -- ---- D2 no designation → not a coordinator ------------------------------------------------------
   perform set_config('request.jwt.claims', json_build_object('sub', v_plain, 'role', 'authenticated')::text, true);
   v_j := public.mportal_context();
-  if v_j->>'role' is not null then fails := fails || '[D2 undesignated employee got role ' || (v_j->>'role') || '] '; end if;
-  begin perform public.mportal_coord_home(); fails := fails || '[D2 undesignated employee reached coordinator home] ';
-  exception when others then if sqlerrm <> 'not_a_coordinator' then fails := fails || '[D2 ' || sqlerrm || '] '; end if; end;
+  if v_j->>'role' is not null then fails := fails || coalesce('[D2 undesignated employee got role ' || (v_j->>'role') || '] ', '[mportal_designated_coordinator_regression.sql:145 failure (message had a NULL part)]'); end if;
+  begin perform public.mportal_coord_home(); fails := fails || coalesce('[D2 undesignated employee reached coordinator home] ', '[mportal_designated_coordinator_regression.sql:146 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_a_coordinator' then fails := fails || coalesce('[D2 ' || sqlerrm || '] ', '[mportal_designated_coordinator_regression.sql:147 failure (message had a NULL part)]'); end if; end;
 
   -- ---- D9 the manager coordinator: unchanged, and still sees the HR items -------------------------
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   begin
     v_j := public.mportal_context();
-    if v_j->>'role' is distinct from 'coordinator' then fails := fails || '[D9 manager context ' || v_j::text || '] '; end if;
+    if v_j->>'role' is distinct from 'coordinator' then fails := fails || coalesce('[D9 manager context ' || v_j::text || '] ', '[mportal_designated_coordinator_regression.sql:153 failure (message had a NULL part)]'); end if;
     v_j := public.mportal_coord_approvals();
-    if jsonb_array_length(v_j->'leave') <> 1 then fails := fails || '[D9 manager leave ' || (v_j->'leave')::text || '] '; end if;
+    if jsonb_array_length(v_j->'leave') is distinct from 1 then fails := fails || coalesce('[D9 manager leave ' || (v_j->'leave')::text || '] ', '[mportal_designated_coordinator_regression.sql:155 failure (message had a NULL part)]'); end if;
     v_j := public.mportal_coord_home();
     if not exists (select 1 from jsonb_array_elements(v_j->'attention') x where x->>'kind' = 'leave')
        or not exists (select 1 from jsonb_array_elements(v_j->'attention') x where x->>'kind' = 'document') then
-      fails := fails || '[D9 manager attention ' || (v_j->'attention')::text || '] ';
+      fails := fails || coalesce('[D9 manager attention ' || (v_j->'attention')::text || '] ', '[mportal_designated_coordinator_regression.sql:159 failure (message had a NULL part)]');
     end if;
-  exception when others then fails := fails || '[D9 ' || sqlerrm || '] ';
+  exception when others then fails := fails || coalesce('[D9 ' || sqlerrm || '] ', '[mportal_designated_coordinator_regression.sql:161 failure (message had a NULL part)]');
   end;
 
   -- ---- D8 revoking the designation ends portal access ---------------------------------------------
@@ -166,12 +166,12 @@ begin
   update public.coordinator_designations set revoked_at = now(), revoked_by = v_mgr where tenant_id = v_t and user_id = v_emp;
   perform set_config('request.jwt.claims', json_build_object('sub', v_emp, 'role', 'authenticated')::text, true);
   v_j := public.mportal_context();
-  if v_j->>'role' is not null then fails := fails || '[D8 revoked coordinator still has role ' || (v_j->>'role') || '] '; end if;
-  begin perform public.mportal_coord_caseload(); fails := fails || '[D8 revoked coordinator read the caseload] ';
-  exception when others then if sqlerrm <> 'not_a_coordinator' then fails := fails || '[D8 ' || sqlerrm || '] '; end if; end;
+  if v_j->>'role' is not null then fails := fails || coalesce('[D8 revoked coordinator still has role ' || (v_j->>'role') || '] ', '[mportal_designated_coordinator_regression.sql:169 failure (message had a NULL part)]'); end if;
+  begin perform public.mportal_coord_caseload(); fails := fails || coalesce('[D8 revoked coordinator read the caseload] ', '[mportal_designated_coordinator_regression.sql:170 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_a_coordinator' then fails := fails || coalesce('[D8 ' || sqlerrm || '] ', '[mportal_designated_coordinator_regression.sql:171 failure (message had a NULL part)]'); end if; end;
   perform set_config('request.jwt.claims', '', true);
 
-  if fails <> '' then raise exception 'designated coordinator portal regression FAILED: %', fails; end if;
+  if fails is distinct from '' then raise exception 'designated coordinator portal regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'designated coordinator portal regression: PASS (D1-D9)';
 end $$;
 

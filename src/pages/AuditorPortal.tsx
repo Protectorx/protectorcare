@@ -58,6 +58,12 @@ import { ModuleHeader } from "@/components/ModuleHeader";
 
 const VAGUE_REGEX = /^(ok|fine|all good|no issue|good|all fine|nothing|no issues|went well|n\/a|na|nil|none)$/i;
 
+/** auditor_begin_session's refusal for a login that holds another role (code before any ":"). */
+function isNotDedicatedAuditorLogin(err: unknown): boolean {
+  const m = (err as { message?: unknown } | null)?.message;
+  return typeof m === "string" && m.split(":")[0].trim() === "auditor_login_not_dedicated";
+}
+
 export default function AuditorPortal() {
   const { user, signOut, isLoading: authLoading } = useAuth();
   if (authLoading) {
@@ -86,8 +92,12 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
   const [workerFilter, setWorkerFilter] = useState("");
 
   // Fetch active auditor assignment. auditor_begin_session() stamps first sign-in
-  // and enforces the 48h-from-first-signin window (auto-expiring past it).
-  const { data: assignment, isLoading: assignmentLoading } = useQuery({
+  // and enforces the 48h-from-first-signin window (auto-expiring past it). A refusal is rendered by this
+  // page (never as the "No Active Audit Assignment" empty state), so it skips the app-wide toast.
+  const {
+    data: assignment, isLoading: assignmentLoading, isError: assignmentFailed, error: assignmentErr,
+    refetch: refetchAssignment, isFetching: assignmentFetching,
+  } = useQuery({
     queryKey: ["auditor-assignment", user?.id],
     queryFn: async () => {
       const { data: sess, error } = await supabase.rpc("auditor_begin_session" as any);
@@ -108,6 +118,7 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
     },
     enabled: !!user?.id,
     refetchInterval: 60_000, // re-check the window each minute
+    meta: { errorInline: true },
   });
 
   const tenantId = assignment?.tenant_id;
@@ -207,12 +218,53 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
     return { ...summary, complianceScore: auditorComplianceScore(summary) };
   }, [summary]);
 
-  const hasLoadError = shiftsError || overridesError || escalationsError || auditsError || !!summaryErr;
+  // assignmentFailed counts here for a failed background re-check while an assignment is already on screen.
+  const hasLoadError = assignmentFailed || shiftsError || overridesError || escalationsError || auditsError || !!summaryErr;
 
   if (assignmentLoading) {
     return (
       <div className="flex items-center justify-center h-[60vh]">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  // An auditor login is a dedicated, read-only account (20261029130000_two_person_identity):
+  // auditor_begin_session refuses a login that also holds another role. Say so plainly.
+  if (assignmentFailed && isNotDedicatedAuditorLogin(assignmentErr)) {
+    return (
+      <div role="alert" className="flex flex-col items-center justify-center h-[60vh] text-center p-8">
+        <AlertTriangle className="h-16 w-16 text-destructive mb-4" />
+        <h2 className="text-xl font-bold mb-2">This login can&apos;t be used for auditing</h2>
+        <p className="text-muted-foreground max-w-md mb-4">
+          This login also holds another role (staff or admin access), so it can&apos;t open the Auditor Portal.
+          Auditor logins are dedicated, read-only accounts. Sign out and sign in with your dedicated auditor
+          login, or ask Protector &amp; Care to issue one.
+        </p>
+        <Button variant="outline" onClick={() => signOut()}>
+          <LogOut className="h-4 w-4 mr-1" />Sign out
+        </Button>
+      </div>
+    );
+  }
+
+  // Any other failure to start the session (a server refusal, the network, the assignment read) is an
+  // error, never "No Active Audit Assignment". A failed background re-check with an assignment already
+  // on screen keeps the page and shows the load-error banner instead.
+  if (assignmentFailed && !assignment) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-4 h-[60vh] p-8">
+        <div className="w-full max-w-md">
+          <QueryError
+            what="your audit assignment"
+            error={assignmentErr}
+            onRetry={() => void refetchAssignment()}
+            retrying={assignmentFetching}
+          />
+        </div>
+        <Button variant="outline" onClick={() => signOut()}>
+          <LogOut className="h-4 w-4 mr-1" />Sign out
+        </Button>
       </div>
     );
   }

@@ -50,7 +50,7 @@ begin
   execute 'set local role authenticated';
   select count(*) into v_n from public.business_entities where id = v_e;
   execute 'reset role';
-  if v_n <> 0 then fails := fails || '[S0 fixture: owner can read the entity row, so the bug scenario is not reproduced] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[S0 fixture: owner can read the entity row, so the bug scenario is not reproduced] ', '[pm_onboarding_upload_regression.sql:53 failure (message had a NULL part)]'); end if;
 
   -- S1: the owner uploads the plan into {entity}/{request}/{file}
   execute 'set local role authenticated';
@@ -59,26 +59,26 @@ begin
     v_ok := true;
   exception when others then v_ok := false; v_s := sqlerrm; end;
   execute 'reset role';
-  if not v_ok then fails := fails || '[S1 owner upload refused: ' || coalesce(v_s, '?') || '] '; end if;
+  if not v_ok then fails := fails || coalesce('[S1 owner upload refused: ' || coalesce(v_s, '?') || '] ', '[pm_onboarding_upload_regression.sql:62 failure (message had a NULL part)]'); end if;
 
   -- S2: and reads it back (storage's upload reads the row it wrote)
   execute 'set local role authenticated';
   select count(*) into v_n from storage.objects where bucket_id = 'pm-onboarding' and name = v_path;
   execute 'reset role';
-  if v_n <> 1 then fails := fails || '[S2 owner cannot read own upload] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[S2 owner cannot read own upload] ', '[pm_onboarding_upload_regression.sql:68 failure (message had a NULL part)]'); end if;
 
   -- S3: the request is sent with the plan attached, and the provider's manager can open the plan
   execute 'set local role authenticated';
   begin
     v_id := public.submit_pm_onboarding(_entity_id => v_e, _participant_name => 'Erin Extracted', _plan_file_path => v_path, _request_id => v_req);
-    if v_id is distinct from v_req then fails := fails || '[S3a wrong request id] '; end if;
-  exception when others then fails := fails || '[S3a submit refused: ' || sqlerrm || '] '; end;
+    if v_id is distinct from v_req then fails := fails || coalesce('[S3a wrong request id] ', '[pm_onboarding_upload_regression.sql:74 failure (message had a NULL part)]'); end if;
+  exception when others then fails := fails || coalesce('[S3a submit refused: ' || sqlerrm || '] ', '[pm_onboarding_upload_regression.sql:75 failure (message had a NULL part)]'); end;
   execute 'reset role';
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
   select count(*) into v_n from storage.objects where bucket_id = 'pm-onboarding' and name = v_path;
   execute 'reset role';
-  if v_n <> 1 then fails := fails || '[S3b provider manager cannot open the attached plan] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[S3b provider manager cannot open the attached plan] ', '[pm_onboarding_upload_regression.sql:81 failure (message had a NULL part)]'); end if;
 
   -- S4: isolation — who must NOT be able to upload, and which keys are refused
   for v_s, v_id, v_path in
@@ -100,10 +100,10 @@ begin
       insert into storage.objects (bucket_id, name) values ('pm-onboarding', v_path);
       v_ok := true;
     exception when insufficient_privilege then v_ok := false;
-              when others then v_ok := false; fails := fails || '[S4 ' || v_s || ' unexpected: ' || sqlerrm || '] ';
+              when others then v_ok := false; fails := fails || coalesce('[S4 ' || v_s || ' unexpected: ' || sqlerrm || '] ', '[pm_onboarding_upload_regression.sql:103 failure (message had a NULL part)]');
     end;
     execute 'reset role';
-    if v_ok then fails := fails || '[S4 upload allowed: ' || v_s || '] '; end if;
+    if v_ok then fails := fails || coalesce('[S4 upload allowed: ' || v_s || '] ', '[pm_onboarding_upload_regression.sql:106 failure (message had a NULL part)]'); end if;
   end loop;
 
   -- S5: the other firm's owner can upload into THEIR firm (isolation is per firm, not a blanket block)
@@ -114,7 +114,7 @@ begin
     v_ok := true;
   exception when others then v_ok := false; v_s := sqlerrm; end;
   execute 'reset role';
-  if not v_ok then fails := fails || '[S5 other firm refused in own folder: ' || coalesce(v_s, '?') || '] '; end if;
+  if not v_ok then fails := fails || coalesce('[S5 other firm refused in own folder: ' || coalesce(v_s, '?') || '] ', '[pm_onboarding_upload_regression.sql:117 failure (message had a NULL part)]'); end if;
 
   -- S6: an auditor (read-only) cannot upload, even holding an owner membership of the firm
   v_aud := gen_random_uuid();
@@ -130,37 +130,37 @@ begin
     insert into storage.objects (bucket_id, name) values ('pm-onboarding', v_e || '/' || gen_random_uuid() || '/p.pdf');
     v_ok := true;
   exception when insufficient_privilege then v_ok := false;
-            when others then v_ok := false; fails := fails || '[S6 auditor unexpected: ' || sqlerrm || '] ';
+            when others then v_ok := false; fails := fails || coalesce('[S6 auditor unexpected: ' || sqlerrm || '] ', '[pm_onboarding_upload_regression.sql:133 failure (message had a NULL part)]');
   end;
   execute 'reset role';
-  if v_ok then fails := fails || '[S6 auditor upload allowed] '; end if;
+  if v_ok then fails := fails || coalesce('[S6 auditor upload allowed] ', '[pm_onboarding_upload_regression.sql:136 failure (message had a NULL part)]'); end if;
 
   -- S7: the helper is callable by signed-in users only, is definer with a pinned search_path, and
   --     answers for the caller only (no caller → false)
   perform set_config('request.jwt.claims', '', true);
   if to_regprocedure('public.pm_onboarding_upload_allowed(text)') is null then
-    fails := fails || '[S7 helper pm_onboarding_upload_allowed(text) missing] ';
+    fails := fails || coalesce('[S7 helper pm_onboarding_upload_allowed(text) missing] ', '[pm_onboarding_upload_regression.sql:142 failure (message had a NULL part)]');
   else
-    if has_function_privilege('anon', 'public.pm_onboarding_upload_allowed(text)', 'execute') then fails := fails || '[S7a anon can execute helper] '; end if;
-    if not has_function_privilege('authenticated', 'public.pm_onboarding_upload_allowed(text)', 'execute') then fails := fails || '[S7b authenticated cannot execute helper] '; end if;
+    if has_function_privilege('anon', 'public.pm_onboarding_upload_allowed(text)', 'execute') then fails := fails || coalesce('[S7a anon can execute helper] ', '[pm_onboarding_upload_regression.sql:144 failure (message had a NULL part)]'); end if;
+    if not has_function_privilege('authenticated', 'public.pm_onboarding_upload_allowed(text)', 'execute') then fails := fails || coalesce('[S7b authenticated cannot execute helper] ', '[pm_onboarding_upload_regression.sql:145 failure (message had a NULL part)]'); end if;
     if (select prosecdef from pg_proc where oid = 'public.pm_onboarding_upload_allowed(text)'::regprocedure) is not true
        or not exists (select 1 from pg_proc where oid = 'public.pm_onboarding_upload_allowed(text)'::regprocedure
                        and array_to_string(proconfig, ',') like '%search_path=%') then
-      fails := fails || '[S7c helper not SECURITY DEFINER with pinned search_path] ';
+      fails := fails || coalesce('[S7c helper not SECURITY DEFINER with pinned search_path] ', '[pm_onboarding_upload_regression.sql:149 failure (message had a NULL part)]');
     end if;
     execute 'select public.pm_onboarding_upload_allowed($1)' into v_ok using v_e || '/' || gen_random_uuid() || '/p.pdf';
-    if v_ok then fails := fails || '[S7d no caller but allowed] '; end if;
+    if coalesce(v_ok, true) then fails := fails || coalesce('[S7d no caller but allowed] ', '[pm_onboarding_upload_regression.sql:152 failure (message had a NULL part)]'); end if;
   end if;
 
   -- S8: the policy now calls the helper (and no longer joins business_entities under the caller's RLS)
   select pg_get_expr(p.polwithcheck, p.polrelid) into v_s from pg_policy p
    where p.polname = 'pm_onboarding_entity_write' and p.polrelid = 'storage.objects'::regclass;
   if v_s is null or v_s not like '%pm_onboarding_upload_allowed%' or v_s like '%business_entities%' then
-    fails := fails || '[S8 policy check: ' || coalesce(v_s, 'missing') || '] ';
+    fails := fails || coalesce('[S8 policy check: ' || coalesce(v_s, 'missing') || '] ', '[pm_onboarding_upload_regression.sql:159 failure (message had a NULL part)]');
   end if;
 
-  if fails <> '' then
-    raise exception 'PM ONBOARDING UPLOAD REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'PM ONBOARDING UPLOAD REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'pm onboarding upload regression: all checks passed';
 end $$;

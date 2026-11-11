@@ -43,55 +43,55 @@ begin
 
   -- C1
   v_j := public.svc_platform_claim(v_support, '51 824 753 556');
-  if v_j->>'claim' <> 'not_platform' then fails := fails || '[C1 another ABN: ' || v_j::text || '] '; end if;
+  if v_j->>'claim' is distinct from 'not_platform' then fails := fails || coalesce('[C1 another ABN: ' || v_j::text || '] ', '[platform_operator_claim_regression.sql:46 failure (message had a NULL part)]'); end if;
   v_j := public.svc_platform_claim(v_support, null);
-  if v_j->>'claim' <> 'not_platform' then fails := fails || '[C1 no ABN: ' || v_j::text || '] '; end if;
+  if v_j->>'claim' is distinct from 'not_platform' then fails := fails || coalesce('[C1 no ABN: ' || v_j::text || '] ', '[platform_operator_claim_regression.sql:48 failure (message had a NULL part)]'); end if;
 
   -- C2
   v_j := public.svc_platform_claim(v_unconf, '67679017488');
-  if v_j->>'reason' is distinct from 'email_not_confirmed' then fails := fails || '[C2 unconfirmed: ' || v_j::text || '] '; end if;
+  if v_j->>'reason' is distinct from 'email_not_confirmed' then fails := fails || coalesce('[C2 unconfirmed: ' || v_j::text || '] ', '[platform_operator_claim_regression.sql:52 failure (message had a NULL part)]'); end if;
   v_j := public.svc_platform_claim(v_outside, '67679017488');
-  if v_j->>'reason' is distinct from 'not_prtcas_email' then fails := fails || '[C2 other domain: ' || v_j::text || '] '; end if;
+  if v_j->>'reason' is distinct from 'not_prtcas_email' then fails := fails || coalesce('[C2 other domain: ' || v_j::text || '] ', '[platform_operator_claim_regression.sql:54 failure (message had a NULL part)]'); end if;
   v_j := public.svc_platform_claim(v_staff, '67679017488');
-  if v_j->>'reason' is distinct from 'invite_required' then fails := fails || '[C2 other PRTCAS address: ' || v_j::text || '] '; end if;
+  if v_j->>'reason' is distinct from 'invite_required' then fails := fails || coalesce('[C2 other PRTCAS address: ' || v_j::text || '] ', '[platform_operator_claim_regression.sql:56 failure (message had a NULL part)]'); end if;
   if exists (select 1 from public.user_roles where user_id in (v_unconf, v_outside, v_staff))
      or exists (select 1 from public.profiles where id in (v_unconf, v_outside, v_staff) and tenant_id is not null) then
-    fails := fails || '[C2 a refused claim got a role or an organisation] ';
+    fails := fails || coalesce('[C2 a refused claim got a role or an organisation] ', '[platform_operator_claim_regression.sql:59 failure (message had a NULL part)]');
   end if;
 
   -- C3 (email case and ABN spacing don't matter)
   v_j := public.svc_platform_claim(v_support, '67 679 017 488', 'PRTCAS Support');
-  if v_j->>'claim' <> 'joined' or (v_j->>'tenant_id')::uuid <> v_plat then fails := fails || '[C3 support claim: ' || v_j::text || '] '; end if;
+  if v_j->>'claim' is distinct from 'joined' or (v_j->>'tenant_id')::uuid is distinct from v_plat then fails := fails || coalesce('[C3 support claim: ' || v_j::text || '] ', '[platform_operator_claim_regression.sql:64 failure (message had a NULL part)]'); end if;
   if not exists (select 1 from public.profiles where id = v_support and tenant_id = v_plat and full_name = 'PRTCAS Support') then
-    fails := fails || '[C3 profile not in PRTCAS] ';
+    fails := fails || coalesce('[C3 profile not in PRTCAS] ', '[platform_operator_claim_regression.sql:66 failure (message had a NULL part)]');
   end if;
-  if not public.is_prtcas_operator(v_support) then fails := fails || '[C3 not a PRTCAS operator] '; end if;
-  if not exists (select 1 from public._prtcas_operator_ids() u where u = v_support) then fails := fails || '[C3 not in the operator list] '; end if;
+  if not coalesce(public.is_prtcas_operator(v_support), false) then fails := fails || coalesce('[C3 not a PRTCAS operator] ', '[platform_operator_claim_regression.sql:68 failure (message had a NULL part)]'); end if;
+  if not exists (select 1 from public._prtcas_operator_ids() u where u = v_support) then fails := fails || coalesce('[C3 not in the operator list] ', '[platform_operator_claim_regression.sql:69 failure (message had a NULL part)]'); end if;
   if not exists (select 1 from public.audit_logs where user_id = v_support and action = 'platform_operator_claimed') then
-    fails := fails || '[C3 claim not audit-logged] ';
+    fails := fails || coalesce('[C3 claim not audit-logged] ', '[platform_operator_claim_regression.sql:71 failure (message had a NULL part)]');
   end if;
 
   -- C4
   v_j := public.svc_platform_claim(v_support, '67679017488');
-  if v_j->>'reason' is distinct from 'already_member' then fails := fails || '[C4 second claim: ' || v_j::text || '] '; end if;
+  if v_j->>'reason' is distinct from 'already_member' then fails := fails || coalesce('[C4 second claim: ' || v_j::text || '] ', '[platform_operator_claim_regression.sql:76 failure (message had a NULL part)]'); end if;
   insert into public.platform_operator_emails (email) values ('poc-admin-' || v_tag || '@example.test');
   v_j := public.svc_platform_claim(v_admin, '67679017488');
-  if v_j->>'reason' is distinct from 'already_member' then fails := fails || '[C4 re-homed an existing admin: ' || v_j::text || '] '; end if;
-  if not exists (select 1 from public.profiles where id = v_admin and tenant_id = v_other) then fails := fails || '[C4 existing admin moved] '; end if;
+  if v_j->>'reason' is distinct from 'already_member' then fails := fails || coalesce('[C4 re-homed an existing admin: ' || v_j::text || '] ', '[platform_operator_claim_regression.sql:79 failure (message had a NULL part)]'); end if;
+  if not exists (select 1 from public.profiles where id = v_admin and tenant_id = v_other) then fails := fails || coalesce('[C4 existing admin moved] ', '[platform_operator_claim_regression.sql:80 failure (message had a NULL part)]'); end if;
 
   -- C5
   if has_function_privilege('anon', 'public.svc_platform_claim(uuid,text,text)', 'execute')
      or has_function_privilege('authenticated', 'public.svc_platform_claim(uuid,text,text)', 'execute')
      or not has_function_privilege('service_role', 'public.svc_platform_claim(uuid,text,text)', 'execute') then
-    fails := fails || '[C5 claim executable by the wrong role] ';
+    fails := fails || coalesce('[C5 claim executable by the wrong role] ', '[platform_operator_claim_regression.sql:86 failure (message had a NULL part)]');
   end if;
   if has_table_privilege('anon', 'public.platform_operator_emails', 'select')
      or has_table_privilege('authenticated', 'public.platform_operator_emails', 'select')
      or has_table_privilege('authenticated', 'public.platform_operator_emails', 'insert') then
-    fails := fails || '[C5 operator list readable or writable by clients] ';
+    fails := fails || coalesce('[C5 operator list readable or writable by clients] ', '[platform_operator_claim_regression.sql:91 failure (message had a NULL part)]');
   end if;
 
-  if fails <> '' then raise exception 'platform operator claim regression FAILED: %', fails; end if;
+  if fails is distinct from '' then raise exception 'platform operator claim regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'platform operator claim regression: PASS (C1-C5)';
 end $$;
 

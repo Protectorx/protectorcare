@@ -43,14 +43,14 @@ begin
 
   select string_agg(distinct code || ':' || severity, ',' order by code || ':' || severity) into v_s from public.roster_week_flags(v_wk);
   if v_s is distinct from 'broken_breaks:block,broken_span:block,min_engagement:warn,rest_break:block,unassigned:warn' then
-    fails := fails || '[F1 flags ' || coalesce(v_s, 'null') || '] ';
+    fails := fails || coalesce('[F1 flags ' || coalesce(v_s, 'null') || '] ', '[roster_flags_regression.sql:46 failure (message had a NULL part)]');
   end if;
 
   -- P1: publish is refused while blocks remain
   begin
     perform public.publish_roster_week(v_wk);
-    fails := fails || '[P1 published with blocking flags] ';
-  exception when others then if sqlerrm not like 'roster_has_blocking_flags:%' then fails := fails || '[P1 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[P1 published with blocking flags] ', '[roster_flags_regression.sql:52 failure (message had a NULL part)]');
+  exception when others then if sqlerrm not like 'roster_has_blocking_flags:%' then fails := fails || coalesce('[P1 unexpected: ' || sqlerrm || '] ', '[roster_flags_regression.sql:53 failure (message had a NULL part)]'); end if; end;
 
   -- fix the roster: move Tuesday later, drop one Wednesday engagement and the evening one
   perform set_config('role', 'postgres', true); reset role;
@@ -60,28 +60,28 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
 
   select count(*) into v_n from public.roster_week_flags(v_wk) where severity = 'block';
-  if v_n <> 0 then fails := fails || '[F2 blocks remain: ' || v_n || '] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[F2 blocks remain: ' || v_n || '] ', '[roster_flags_regression.sql:63 failure (message had a NULL part)]'); end if;
 
   -- P2: publish succeeds, records the week, notifies the worker
   v_j := public.publish_roster_week(v_wk, 'Week ready');
-  if (v_j->>'workers_notified')::int is distinct from 1 then fails := fails || '[P2 notified ' || coalesce((v_j->>'workers_notified'), 'null') || '] '; end if;
+  if (v_j->>'workers_notified')::int is distinct from 1 then fails := fails || coalesce('[P2 notified ' || coalesce((v_j->>'workers_notified'), 'null') || '] ', '[roster_flags_regression.sql:67 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true); reset role;
   select count(*) into v_n from public.roster_publications where tenant_id = v_t and week_start = v_wk;
-  if v_n <> 1 then fails := fails || '[P3 publication not recorded] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[P3 publication not recorded] ', '[roster_flags_regression.sql:70 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.notifications where user_id = v_u and title = 'Your roster is published';
-  if v_n <> 1 then fails := fails || '[P4 worker not notified] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[P4 worker not notified] ', '[roster_flags_regression.sql:72 failure (message had a NULL part)]'); end if;
 
   -- P5: a worker can't publish
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_u, 'role', 'authenticated')::text, true);
   begin
     perform public.publish_roster_week(v_wk);
-    fails := fails || '[P5 worker published] ';
-  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[P5 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[P5 worker published] ', '[roster_flags_regression.sql:79 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || coalesce('[P5 unexpected: ' || sqlerrm || '] ', '[roster_flags_regression.sql:80 failure (message had a NULL part)]'); end if; end;
   perform set_config('role', 'postgres', true); reset role;
 
-  if fails <> '' then
-    raise exception 'ROSTER FLAGS REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'ROSTER FLAGS REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'roster flags regression: all checks passed';
 end $$;

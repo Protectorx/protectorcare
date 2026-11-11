@@ -54,8 +54,8 @@ begin
   -- ---- S1: a subcontractor's direct invoice cannot be approved -----------------------------------
   begin
     update public.pm_invoice_reviews set decision = 'approved' where invoice_id = v_direct;
-    fails := fails || '[S1 direct subcontractor invoice approved] ';
-  exception when others then if sqlerrm <> 'subcontractor_must_bill_via_prtcas' then fails := fails || '[S1 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[S1 direct subcontractor invoice approved] ', '[pm_subcontractor_redirect_regression.sql:57 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'subcontractor_must_bill_via_prtcas' then fails := fails || coalesce('[S1 unexpected: ' || sqlerrm || '] ', '[pm_subcontractor_redirect_regression.sql:58 failure (message had a NULL part)]'); end if; end;
 
   -- ---- S2: it can be sent back ---------------------------------------------------------------------
   update public.pm_invoice_reviews set decision = 'rejected', reasoning = 'PRTCAS subcontractor — bill through PRTCAS' where invoice_id = v_direct;
@@ -63,17 +63,17 @@ begin
   -- ---- S3: PRTCAS's invoice for the same work, and an independent provider's, approve normally -----
   update public.pm_invoice_reviews set decision = 'approved' where invoice_id in (v_via, v_indep);
   select count(*) into v_n from public.pm_invoice_reviews where invoice_id in (v_via, v_indep) and decision = 'approved';
-  if v_n <> 2 then fails := fails || '[S3 legitimate invoices not approvable] '; end if;
+  if v_n <> 2 then fails := fails || coalesce('[S3 legitimate invoices not approvable] ', '[pm_subcontractor_redirect_regression.sql:66 failure (message had a NULL part)]'); end if;
 
   -- ---- S4: the plan manager is told who to pay, and which invoice must be redirected --------------
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
   select must_bill_via_prtcas into v_b from public.get_pm_invoice_payees(v_e) where invoice_id = v_direct;
-  if v_b is distinct from true then fails := fails || '[S4a direct subcontractor invoice not flagged] '; end if;
+  if v_b is distinct from true then fails := fails || coalesce('[S4a direct subcontractor invoice not flagged] ', '[pm_subcontractor_redirect_regression.sql:72 failure (message had a NULL part)]'); end if;
   select via_prtcas_subcontractor and not must_bill_via_prtcas into v_b from public.get_pm_invoice_payees(v_e) where invoice_id = v_via;
-  if v_b is distinct from true then fails := fails || '[S4b PRTCAS invoice not marked pay-PRTCAS] '; end if;
+  if v_b is distinct from true then fails := fails || coalesce('[S4b PRTCAS invoice not marked pay-PRTCAS] ', '[pm_subcontractor_redirect_regression.sql:74 failure (message had a NULL part)]'); end if;
   select not via_prtcas_subcontractor and not must_bill_via_prtcas into v_b from public.get_pm_invoice_payees(v_e) where invoice_id = v_indep;
-  if v_b is distinct from true then fails := fails || '[S4c independent provider not marked pay-in-full] '; end if;
+  if v_b is distinct from true then fails := fails || coalesce('[S4c independent provider not marked pay-in-full] ', '[pm_subcontractor_redirect_regression.sql:76 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true);
 
   -- ---- S5: an invoice approved before this rule still can't be claimed or paid --------------------
@@ -84,19 +84,19 @@ begin
     insert into public.pm_ndia_claims (entity_id, tenant_id, invoice_id, participant_id, claim_reference, support_item_number,
       delivered_from, delivered_to, hours, unit_price, total, created_by)
     values (v_e, v_t, v_direct, v_p, 'GL-DIRECT-1-1', '01_011_0107_1_1', '2026-08-12', '2026-08-12', 2, 60, 120, v_admin);
-    fails := fails || '[S5a NDIA claim created for a direct subcontractor invoice] ';
-  exception when others then if sqlerrm <> 'subcontractor_must_bill_via_prtcas' then fails := fails || '[S5a unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[S5a NDIA claim created for a direct subcontractor invoice] ', '[pm_subcontractor_redirect_regression.sql:87 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'subcontractor_must_bill_via_prtcas' then fails := fails || coalesce('[S5a unexpected: ' || sqlerrm || '] ', '[pm_subcontractor_redirect_regression.sql:88 failure (message had a NULL part)]'); end if; end;
 
   insert into public.pm_payment_batches (tenant_id, entity_id, batch_number) values (v_t, v_e, 'RDR-1') returning id into v_batch;
   begin
     insert into public.pm_payment_batch_items (batch_id, tenant_id, invoice_id, amount) values (v_batch, v_t, v_direct, 200);
-    fails := fails || '[S5b direct subcontractor invoice put in a payment run] ';
-  exception when others then if sqlerrm <> 'subcontractor_must_bill_via_prtcas' then fails := fails || '[S5b unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[S5b direct subcontractor invoice put in a payment run] ', '[pm_subcontractor_redirect_regression.sql:93 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'subcontractor_must_bill_via_prtcas' then fails := fails || coalesce('[S5b unexpected: ' || sqlerrm || '] ', '[pm_subcontractor_redirect_regression.sql:94 failure (message had a NULL part)]'); end if; end;
   insert into public.pm_payment_batch_items (batch_id, tenant_id, invoice_id, amount) values (v_batch, v_t, v_via, 200);   -- paying PRTCAS is fine
 
   reset role;
-  if fails <> '' then
-    raise exception 'SUBCONTRACTOR REDIRECT REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'SUBCONTRACTOR REDIRECT REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'subcontractor redirect regression: all checks passed';
 end $$;

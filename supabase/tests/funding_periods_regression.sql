@@ -41,21 +41,21 @@ begin
 
   -- ---- E1a: generation — quarterly default, cents-exact, idempotent ------
   v_gen := public.generate_funding_periods(v_plan, null);
-  if (v_gen->>'cadence') <> 'quarterly' then
-    fails := fails || format('[E1a expected quarterly cadence, got %s] ', v_gen->>'cadence');
+  if (v_gen->>'cadence') is distinct from 'quarterly' then
+    fails := fails || coalesce(format('[E1a expected quarterly cadence, got %s] ', v_gen->>'cadence'), '[funding_periods_regression.sql:45 failure (message had a NULL part)]');
   end if;
   select count(*), coalesce(sum(released_amount), 0) into v_count, v_sum
     from public.funding_periods where care_plan_id = v_plan;
   if v_count <> 4 then
-    fails := fails || format('[E1a expected 4 quarterly periods, got %s] ', v_count);
+    fails := fails || coalesce(format('[E1a expected 4 quarterly periods, got %s] ', v_count), '[funding_periods_regression.sql:50 failure (message had a NULL part)]');
   end if;
   if v_sum <> 100000.01 then
-    fails := fails || format('[E1a released amounts must reassemble the budget exactly: %s] ', v_sum);
+    fails := fails || coalesce(format('[E1a released amounts must reassemble the budget exactly: %s] ', v_sum), '[funding_periods_regression.sql:53 failure (message had a NULL part)]');
   end if;
 
   v_gen := public.generate_funding_periods(v_plan, null);
-  if (v_gen->>'created')::int <> 0 then
-    fails := fails || '[E1b double-generation must be refused] ';
+  if (v_gen->>'created')::int is distinct from 0 then
+    fails := fails || coalesce('[E1b double-generation must be refused] ', '[funding_periods_regression.sql:58 failure (message had a NULL part)]');
   end if;
 
   select * into v_p1 from public.funding_periods where care_plan_id = v_plan and sequence = 1;
@@ -63,7 +63,7 @@ begin
   select * into v_cur from public.funding_periods
    where care_plan_id = v_plan and current_date between period_start and period_end;
   if v_cur.id is null then
-    fails := fails || '[fixture: no period covers today — the relative-date setup is wrong] ';
+    fails := fails || coalesce('[fixture: no period covers today — the relative-date setup is wrong] ', '[funding_periods_regression.sql:66 failure (message had a NULL part)]');
   end if;
 
   -- ---- E1c: a claim inside one period stamps funding_period_id -----------
@@ -78,10 +78,10 @@ begin
        current_date - 5, current_date - 5, current_date - 5, 2, 'P2', 'draft')
     returning id into v_claim;
     if (select funding_period_id from public.ndis_claims where id = v_claim) is distinct from v_covering then
-      fails := fails || '[E1c a covered claim must stamp its funding period] ';
+      fails := fails || coalesce('[E1c a covered claim must stamp its funding period] ', '[funding_periods_regression.sql:81 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || format('[E1c claim insert failed unexpectedly: %s] ', sqlerrm);
+    fails := fails || coalesce(format('[E1c claim insert failed unexpectedly: %s] ', sqlerrm), '[funding_periods_regression.sql:84 failure (message had a NULL part)]');
   end;
 
   -- ---- E1d: a claim SPANNING the boundary is refused ---------------------
@@ -94,10 +94,10 @@ begin
     values
       (v_t, v_c, '01_011_0107_1_1', 5, 70.00, 350.00,
        v_cur.period_end - 2, v_cur.period_end - 2, v_cur.period_end + 3, 5, 'P2', 'draft');
-    fails := fails || '[E1d a claim spanning a funding-period boundary was accepted] ';
+    fails := fails || coalesce('[E1d a claim spanning a funding-period boundary was accepted] ', '[funding_periods_regression.sql:97 failure (message had a NULL part)]');
   exception when others then
     if sqlerrm not ilike '%boundary%' then
-      fails := fails || format('[E1d refused for the wrong reason: %s] ', sqlerrm);
+      fails := fails || coalesce(format('[E1d refused for the wrong reason: %s] ', sqlerrm), '[funding_periods_regression.sql:100 failure (message had a NULL part)]');
     end if;
   end;
 
@@ -109,24 +109,24 @@ begin
   begin
     if public.statutory_rollover_allowed(current_date) then
       v_roll := public.rollover_funding_period(v_p1.id);
-      if (v_roll->>'rolled')::numeric <> v_p1.released_amount then
-        fails := fails || format('[E1e expected %s rolled, got %s] ', v_p1.released_amount, v_roll->>'rolled');
+      if (v_roll->>'rolled')::numeric is distinct from v_p1.released_amount then
+        fails := fails || coalesce(format('[E1e expected %s rolled, got %s] ', v_p1.released_amount, v_roll->>'rolled'), '[funding_periods_regression.sql:113 failure (message had a NULL part)]');
       end if;
-      if (select carryover_in from public.funding_periods where id = v_p2.id) <> v_p1.released_amount then
-        fails := fails || '[E1e carryover_in did not receive the remainder] ';
+      if (select carryover_in from public.funding_periods where id = v_p2.id) is distinct from v_p1.released_amount then
+        fails := fails || coalesce('[E1e carryover_in did not receive the remainder] ', '[funding_periods_regression.sql:116 failure (message had a NULL part)]');
       end if;
       begin
         v_roll := public.rollover_funding_period(v_p1.id);
-        fails := fails || '[E1f a period rolled over twice] ';
+        fails := fails || coalesce('[E1f a period rolled over twice] ', '[funding_periods_regression.sql:120 failure (message had a NULL part)]');
       exception when others then null; end;
     else
       -- Post-cutoff: rollover must REFUSE with the statutory message.
       begin
         v_roll := public.rollover_funding_period(v_p1.id);
-        fails := fails || '[E1e rollover succeeded AFTER the 1 Feb 2027 statutory cutoff] ';
+        fails := fails || coalesce('[E1e rollover succeeded AFTER the 1 Feb 2027 statutory cutoff] ', '[funding_periods_regression.sql:126 failure (message had a NULL part)]');
       exception when others then
         if sqlerrm not ilike '%66 of 2026%' then
-          fails := fails || format('[E1e post-cutoff refusal has the wrong reason: %s] ', sqlerrm);
+          fails := fails || coalesce(format('[E1e post-cutoff refusal has the wrong reason: %s] ', sqlerrm), '[funding_periods_regression.sql:129 failure (message had a NULL part)]');
         end if;
       end;
     end if;
@@ -135,13 +135,13 @@ begin
   -- A period that has not ended yet refuses rollover (any era).
   begin
     perform public.rollover_funding_period(v_cur.id);
-    fails := fails || '[E1g an unfinished period rolled over] ';
+    fails := fails || coalesce('[E1g an unfinished period rolled over] ', '[funding_periods_regression.sql:138 failure (message had a NULL part)]');
   exception when others then null; end;
 
   -- ---- E1h: the statutory cutoff pins ------------------------------------
-  if not public.statutory_rollover_allowed(date '2027-01-31')
-     or public.statutory_rollover_allowed(date '2027-02-01') then
-    fails := fails || '[E1h statutory rollover cutoff is wrong] ';
+  if not coalesce(public.statutory_rollover_allowed(date '2027-01-31'), false)
+     or coalesce(public.statutory_rollover_allowed(date '2027-02-01'), true) then
+    fails := fails || coalesce('[E1h statutory rollover cutoff is wrong] ', '[funding_periods_regression.sql:144 failure (message had a NULL part)]');
   end if;
 
   -- ---- E1i: month-end starts keep whole tranches -------------------------
@@ -167,15 +167,15 @@ begin
         select period_start, lag(period_end) over (order by sequence) as prev_end
           from public.funding_periods where care_plan_id = v_me_plan) g
        where prev_end is not null and period_start <> prev_end + 1;
-      if v_me_count <> me.expected or v_me_last <> me.pe or v_me_min < 28 or v_me_gaps <> 0 then
-        fails := fails || format('[E1i %s plan from %s: %s periods (want %s), last ends %s (want %s), shortest %s days, %s gaps] ',
-          me.cadence, me.ps, v_me_count, me.expected, v_me_last, me.pe, v_me_min, v_me_gaps);
+      if v_me_count <> me.expected or v_me_last is distinct from me.pe or coalesce(v_me_min, 0) < 28 or v_me_gaps <> 0 then
+        fails := fails || coalesce(format('[E1i %s plan from %s: %s periods (want %s), last ends %s (want %s), shortest %s days, %s gaps] ',
+          me.cadence, me.ps, v_me_count, me.expected, v_me_last, me.pe, v_me_min, v_me_gaps), '[funding_periods_regression.sql:171 failure (message had a NULL part)]');
       end if;
     end loop;
   end;
 
-  if fails <> '' then
-    raise exception 'FUNDING PERIODS REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'FUNDING PERIODS REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'funding periods regression: all checks passed';
 end $$;

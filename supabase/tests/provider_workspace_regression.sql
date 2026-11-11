@@ -49,31 +49,31 @@ begin
 
   -- P: derived stages
   select p.stage into v_st from public.provider_intake_pipeline() p where p.client_id = c_ref;
-  if v_st is distinct from 'referral' then fails := fails || '[P1 referral ' || coalesce(v_st, 'null') || '] '; end if;
+  if v_st is distinct from 'referral' then fails := fails || coalesce('[P1 referral ' || coalesce(v_st, 'null') || '] ', '[provider_workspace_regression.sql:52 failure (message had a NULL part)]'); end if;
   select p.stage into v_st from public.provider_intake_pipeline() p where p.client_id = c_docs;
-  if v_st is distinct from 'docs' then fails := fails || '[P2 docs ' || coalesce(v_st, 'null') || '] '; end if;
+  if v_st is distinct from 'docs' then fails := fails || coalesce('[P2 docs ' || coalesce(v_st, 'null') || '] ', '[provider_workspace_regression.sql:54 failure (message had a NULL part)]'); end if;
   select p.stage into v_st from public.provider_intake_pipeline() p where p.client_id = c_agr;
-  if v_st is distinct from 'agreement' then fails := fails || '[P3 agreement ' || coalesce(v_st, 'null') || '] '; end if;
+  if v_st is distinct from 'agreement' then fails := fails || coalesce('[P3 agreement ' || coalesce(v_st, 'null') || '] ', '[provider_workspace_regression.sql:56 failure (message had a NULL part)]'); end if;
   select p.stage into v_st from public.provider_intake_pipeline() p where p.client_id = c_sched;
-  if v_st is distinct from 'scheduled' then fails := fails || '[P4 scheduled ' || coalesce(v_st, 'null') || '] '; end if;
+  if v_st is distinct from 'scheduled' then fails := fails || coalesce('[P4 scheduled ' || coalesce(v_st, 'null') || '] ', '[provider_workspace_regression.sql:58 failure (message had a NULL part)]'); end if;
   select p.stage into v_st from public.provider_intake_pipeline() p where p.client_id = c_act;
-  if v_st is distinct from 'active' then fails := fails || '[P5 active ' || coalesce(v_st, 'null') || '] '; end if;
+  if v_st is distinct from 'active' then fails := fails || coalesce('[P5 active ' || coalesce(v_st, 'null') || '] ', '[provider_workspace_regression.sql:60 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.provider_intake_pipeline() p where p.client_id in (c_old, c_x);
-  if v_n <> 0 then fails := fails || '[P6 old/foreign on board ' || v_n || '] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[P6 old/foreign on board ' || v_n || '] ', '[provider_workspace_regression.sql:62 failure (message had a NULL part)]'); end if;
 
   -- M: manual move overrides the derived stage; bad input and other tenants are refused
   perform public.move_intake_stage(c_ref, 'agreement');
   select p.stage || '/' || p.auto_stage, p.manual into v_st, v_b from public.provider_intake_pipeline() p where p.client_id = c_ref;
   if v_st is distinct from 'agreement/referral' or v_b is not true then
-    fails := fails || '[M1 manual ' || coalesce(v_st, 'null') || '] ';
+    fails := fails || coalesce('[M1 manual ' || coalesce(v_st, 'null') || '] ', '[provider_workspace_regression.sql:68 failure (message had a NULL part)]');
   end if;
-  begin perform public.move_intake_stage(c_ref, 'bogus'); fails := fails || '[M2 bad stage] ';
-  exception when others then if sqlerrm <> 'invalid_stage' then fails := fails || '[M2 unexpected: ' || sqlerrm || '] '; end if; end;
-  begin perform public.move_intake_stage(c_x, 'docs'); fails := fails || '[M3 cross tenant] ';
-  exception when others then if sqlerrm <> 'not_found' then fails := fails || '[M3 unexpected: ' || sqlerrm || '] '; end if; end;
+  begin perform public.move_intake_stage(c_ref, 'bogus'); fails := fails || coalesce('[M2 bad stage] ', '[provider_workspace_regression.sql:70 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'invalid_stage' then fails := fails || coalesce('[M2 unexpected: ' || sqlerrm || '] ', '[provider_workspace_regression.sql:71 failure (message had a NULL part)]'); end if; end;
+  begin perform public.move_intake_stage(c_x, 'docs'); fails := fails || coalesce('[M3 cross tenant] ', '[provider_workspace_regression.sql:72 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_found' then fails := fails || coalesce('[M3 unexpected: ' || sqlerrm || '] ', '[provider_workspace_regression.sql:73 failure (message had a NULL part)]'); end if; end;
   perform set_config('role', 'postgres', true);
   select count(*) into v_n from public.audit_logs where entity_id = c_ref and action = 'intake_stage_moved';
-  if v_n <> 1 then fails := fails || '[M4 audit ' || v_n || '] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[M4 audit ' || v_n || '] ', '[provider_workspace_regression.sql:76 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'authenticated', true);
 
   -- C: intake chain describes a staged plan
@@ -87,12 +87,12 @@ begin
          (v_t, c_docs, v_plan, null, current_date + 12, '09:00', '11:00', 'draft');
   perform set_config('role', 'authenticated', true);
   v_j := public.care_plan_intake_chain(v_plan);
-  if (v_j->>'agreement_value')::numeric is distinct from 700 then fails := fails || '[C1 value ' || coalesce(v_j::text, 'null') || '] '; end if;
-  if (v_j->'shifts'->>'draft')::int is distinct from 2 or (v_j->'shifts'->>'assigned')::int is distinct from 1 then fails := fails || '[C2 shifts ' || coalesce((v_j->'shifts')::text, 'null') || '] '; end if;
-  if (v_j->'shifts'->'workers'->>0) is distinct from 'PW Worker' then fails := fails || '[C3 workers] '; end if;
-  if jsonb_array_length(v_j->'supports') is distinct from 1 or (v_j->>'consents')::int is distinct from 1 then fails := fails || '[C4 supports/consents] '; end if;
+  if (v_j->>'agreement_value')::numeric is distinct from 700 then fails := fails || coalesce('[C1 value ' || coalesce(v_j::text, 'null') || '] ', '[provider_workspace_regression.sql:90 failure (message had a NULL part)]'); end if;
+  if (v_j->'shifts'->>'draft')::int is distinct from 2 or (v_j->'shifts'->>'assigned')::int is distinct from 1 then fails := fails || coalesce('[C2 shifts ' || coalesce((v_j->'shifts')::text, 'null') || '] ', '[provider_workspace_regression.sql:91 failure (message had a NULL part)]'); end if;
+  if (v_j->'shifts'->'workers'->>0) is distinct from 'PW Worker' then fails := fails || coalesce('[C3 workers] ', '[provider_workspace_regression.sql:92 failure (message had a NULL part)]'); end if;
+  if jsonb_array_length(v_j->'supports') is distinct from 1 or (v_j->>'consents')::int is distinct from 1 then fails := fails || coalesce('[C4 supports/consents] ', '[provider_workspace_regression.sql:93 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.provider_intake_pipeline() p where p.client_id = c_docs and p.care_plan_status = 'pending_review';
-  if v_n <> 1 then fails := fails || '[C5 pipeline plan status] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[C5 pipeline plan status] ', '[provider_workspace_regression.sql:95 failure (message had a NULL part)]'); end if;
 
   -- R: compliance register and chase / escalate (fixtures written outside a client session — the
   -- screening write guard only admits record_screening_verification from one)
@@ -106,21 +106,21 @@ begin
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   select count(*) into v_n from public.provider_compliance_register();
-  if v_n <> 3 then fails := fails || '[R1 rows ' || v_n || '] '; end if;
+  if v_n <> 3 then fails := fails || coalesce('[R1 rows ' || v_n || '] ', '[provider_workspace_regression.sql:109 failure (message had a NULL part)]'); end if;
   select r.blocks_roster, r.days_left::text into v_b, v_st from public.provider_compliance_register() r where r.item_id = v_sr;
-  if v_b is not true or v_st is distinct from '-1' then fails := fails || '[R2 screening ' || coalesce(v_st, 'null') || '] '; end if;
+  if v_b is not true or v_st is distinct from '-1' then fails := fails || coalesce('[R2 screening ' || coalesce(v_st, 'null') || '] ', '[provider_workspace_regression.sql:111 failure (message had a NULL part)]'); end if;
   v_j := public.chase_compliance_item('document', v_doc, 'chase');
-  if (v_j->>'worker_notified')::boolean is not true then fails := fails || '[R3 chase ' || coalesce(v_j::text, 'null') || '] '; end if;
+  if (v_j->>'worker_notified')::boolean is not true then fails := fails || coalesce('[R3 chase ' || coalesce(v_j::text, 'null') || '] ', '[provider_workspace_regression.sql:113 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true);
   select count(*) into v_n from public.notifications where user_id = v_emp_user and title like 'First Aid%';
-  if v_n <> 1 then fails := fails || '[R4 worker notification ' || v_n || '] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[R4 worker notification ' || v_n || '] ', '[provider_workspace_regression.sql:116 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'authenticated', true);
   select count(*) into v_n from public.provider_compliance_register() r where r.item_id = v_doc and r.reminded_at is not null;
-  if v_n <> 1 then fails := fails || '[R5 reminded_at] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[R5 reminded_at] ', '[provider_workspace_regression.sql:119 failure (message had a NULL part)]'); end if;
   v_j := public.chase_compliance_item('screening', v_sr, 'escalate');
-  if (v_j->>'admins_notified')::int is distinct from 1 then fails := fails || '[R6 escalate ' || coalesce(v_j::text, 'null') || '] '; end if;
-  begin perform public.chase_compliance_item('qualification', v_q, 'delete'); fails := fails || '[R7 bad action] ';
-  exception when others then if sqlerrm <> 'invalid_action' then fails := fails || '[R7 unexpected: ' || sqlerrm || '] '; end if; end;
+  if (v_j->>'admins_notified')::int is distinct from 1 then fails := fails || coalesce('[R6 escalate ' || coalesce(v_j::text, 'null') || '] ', '[provider_workspace_regression.sql:121 failure (message had a NULL part)]'); end if;
+  begin perform public.chase_compliance_item('qualification', v_q, 'delete'); fails := fails || coalesce('[R7 bad action] ', '[provider_workspace_regression.sql:122 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'invalid_action' then fails := fails || coalesce('[R7 unexpected: ' || sqlerrm || '] ', '[provider_workspace_regression.sql:123 failure (message had a NULL part)]'); end if; end;
 
   -- I: manager approves generated shift invoices; other invoices and tenants are untouched
   perform set_config('role', 'postgres', true);
@@ -129,12 +129,12 @@ begin
   insert into public.invoices (tenant_id, invoice_number, status, total) values (v_t, 'PW-2', 'draft', 10) returning id into v_inv2;
   perform set_config('role', 'authenticated', true);
   v_j := public.approve_shift_invoices(array[v_inv, v_inv2]);
-  if (v_j->>'approved')::int is distinct from 1 then fails := fails || '[I1 approved ' || coalesce(v_j::text, 'null') || '] '; end if;
+  if (v_j->>'approved')::int is distinct from 1 then fails := fails || coalesce('[I1 approved ' || coalesce(v_j::text, 'null') || '] ', '[provider_workspace_regression.sql:132 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true);
   select status::text into v_st from public.invoices where id = v_inv;
-  if v_st is distinct from 'approved' then fails := fails || '[I2 status ' || coalesce(v_st, 'null') || '] '; end if;
+  if v_st is distinct from 'approved' then fails := fails || coalesce('[I2 status ' || coalesce(v_st, 'null') || '] ', '[provider_workspace_regression.sql:135 failure (message had a NULL part)]'); end if;
   select status::text into v_st from public.invoices where id = v_inv2;
-  if v_st is distinct from 'draft' then fails := fails || '[I3 manual invoice changed ' || coalesce(v_st, 'null') || '] '; end if;
+  if v_st is distinct from 'draft' then fails := fails || coalesce('[I3 manual invoice changed ' || coalesce(v_st, 'null') || '] ', '[provider_workspace_regression.sql:137 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'authenticated', true);
 
   -- N: sidebar counts (plus an agreement awaiting signature and a plan ending inside 60 days)
@@ -144,11 +144,11 @@ begin
   values (v_t, c_sched, 'ndis', 'ndis', current_date - 300, current_date + 30, 3000, 'active');
   perform set_config('role', 'authenticated', true);
   v_j := public.provider_nav_counts();
-  if (v_j->>'agreements')::int is distinct from 1 then fails := fails || '[N3 agreements ' || coalesce(v_j::text, 'null') || '] '; end if;
-  if (v_j->>'reviews')::int is distinct from 1 then fails := fails || '[N4 reviews ' || coalesce(v_j::text, 'null') || '] '; end if;
-  if (v_j->>'roster') is null or (v_j->>'portals') is null then fails := fails || '[N5 keys ' || coalesce(v_j::text, 'null') || '] '; end if;
-  if (v_j->>'careplan')::int is distinct from 1 then fails := fails || '[N1 careplan ' || coalesce(v_j::text, 'null') || '] '; end if;
-  if (v_j->>'compliance')::int is distinct from 2 then fails := fails || '[N2 compliance ' || coalesce(v_j::text, 'null') || '] '; end if;
+  if (v_j->>'agreements')::int is distinct from 1 then fails := fails || coalesce('[N3 agreements ' || coalesce(v_j::text, 'null') || '] ', '[provider_workspace_regression.sql:147 failure (message had a NULL part)]'); end if;
+  if (v_j->>'reviews')::int is distinct from 1 then fails := fails || coalesce('[N4 reviews ' || coalesce(v_j::text, 'null') || '] ', '[provider_workspace_regression.sql:148 failure (message had a NULL part)]'); end if;
+  if (v_j->>'roster') is null or (v_j->>'portals') is null then fails := fails || coalesce('[N5 keys ' || coalesce(v_j::text, 'null') || '] ', '[provider_workspace_regression.sql:149 failure (message had a NULL part)]'); end if;
+  if (v_j->>'careplan')::int is distinct from 1 then fails := fails || coalesce('[N1 careplan ' || coalesce(v_j::text, 'null') || '] ', '[provider_workspace_regression.sql:150 failure (message had a NULL part)]'); end if;
+  if (v_j->>'compliance')::int is distinct from 2 then fails := fails || coalesce('[N2 compliance ' || coalesce(v_j::text, 'null') || '] ', '[provider_workspace_regression.sql:151 failure (message had a NULL part)]'); end if;
 
   -- V: a manager sees worker invite status (not the token table itself)
   perform set_config('role', 'postgres', true);
@@ -156,32 +156,32 @@ begin
   values (v_t, v_emp, 'pw-token-' || substr(md5(random()::text), 1, 12), 'pw@example.test', v_admin);
   perform set_config('role', 'authenticated', true);
   select count(*) into v_n from public.portal_worker_invites() i where i.employee_id = v_emp and i.used_at is null;
-  if v_n <> 1 then fails := fails || '[V1 manager invite status ' || v_n || '] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[V1 manager invite status ' || v_n || '] ', '[provider_workspace_regression.sql:159 failure (message had a NULL part)]'); end if;
 
   -- X: another tenant's manager sees none of it and can't act on it
   perform set_config('request.jwt.claims', json_build_object('sub', v_other, 'role', 'authenticated')::text, true);
   select count(*) into v_n from public.provider_intake_pipeline() p where p.client_id in (c_ref, c_docs, c_agr);
-  if v_n <> 0 then fails := fails || '[X1 pipeline leak] '; end if;
-  if public.care_plan_intake_chain(v_plan) is not null then fails := fails || '[X2 chain leak] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[X1 pipeline leak] ', '[provider_workspace_regression.sql:164 failure (message had a NULL part)]'); end if;
+  if public.care_plan_intake_chain(v_plan) is not null then fails := fails || coalesce('[X2 chain leak] ', '[provider_workspace_regression.sql:165 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.provider_compliance_register();
-  if v_n <> 0 then fails := fails || '[X3 register leak] '; end if;
-  begin perform public.chase_compliance_item('document', v_doc, 'chase'); fails := fails || '[X4 cross chase] ';
-  exception when others then if sqlerrm <> 'not_found' then fails := fails || '[X4 unexpected: ' || sqlerrm || '] '; end if; end;
+  if v_n <> 0 then fails := fails || coalesce('[X3 register leak] ', '[provider_workspace_regression.sql:167 failure (message had a NULL part)]'); end if;
+  begin perform public.chase_compliance_item('document', v_doc, 'chase'); fails := fails || coalesce('[X4 cross chase] ', '[provider_workspace_regression.sql:168 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_found' then fails := fails || coalesce('[X4 unexpected: ' || sqlerrm || '] ', '[provider_workspace_regression.sql:169 failure (message had a NULL part)]'); end if; end;
   select count(*) into v_n from public.portal_worker_invites();
-  if v_n <> 0 then fails := fails || '[X5 invite leak] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[X5 invite leak] ', '[provider_workspace_regression.sql:171 failure (message had a NULL part)]'); end if;
 
   -- W: a worker (employee only) can't use any of it
   perform set_config('request.jwt.claims', json_build_object('sub', v_emp_user, 'role', 'authenticated')::text, true);
   select count(*) into v_n from public.provider_intake_pipeline();
-  if v_n <> 0 then fails := fails || '[W1 worker sees pipeline] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[W1 worker sees pipeline] ', '[provider_workspace_regression.sql:176 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.portal_worker_invites();
-  if v_n <> 0 then fails := fails || '[W4 worker sees invites] '; end if;
-  begin perform public.move_intake_stage(c_ref, 'docs'); fails := fails || '[W2 worker moved] ';
-  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[W2 unexpected: ' || sqlerrm || '] '; end if; end;
-  begin perform public.approve_shift_invoices(array[v_inv]); fails := fails || '[W3 worker approved] ';
-  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[W3 unexpected: ' || sqlerrm || '] '; end if; end;
+  if v_n <> 0 then fails := fails || coalesce('[W4 worker sees invites] ', '[provider_workspace_regression.sql:178 failure (message had a NULL part)]'); end if;
+  begin perform public.move_intake_stage(c_ref, 'docs'); fails := fails || coalesce('[W2 worker moved] ', '[provider_workspace_regression.sql:179 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || coalesce('[W2 unexpected: ' || sqlerrm || '] ', '[provider_workspace_regression.sql:180 failure (message had a NULL part)]'); end if; end;
+  begin perform public.approve_shift_invoices(array[v_inv]); fails := fails || coalesce('[W3 worker approved] ', '[provider_workspace_regression.sql:181 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || coalesce('[W3 unexpected: ' || sqlerrm || '] ', '[provider_workspace_regression.sql:182 failure (message had a NULL part)]'); end if; end;
 
-  if fails <> '' then raise exception 'provider workspace regression FAILED: %', fails; end if;
+  if fails is distinct from '' then raise exception 'provider workspace regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'PASS provider workspace regression';
 end $$;
 

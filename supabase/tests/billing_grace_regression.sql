@@ -55,36 +55,36 @@ begin
 
   -- ---- G1 -----------------------------------------------------------------------------------------
   j := public.tenant_trial_status(v_t1);
-  if j->>'state' <> 'paid' or not (j->>'in_grace')::boolean or not (j->>'first_payment_failed')::boolean
-     or (j->>'grace_days_left')::int <> 10 or j->>'lock_reason' is not null or (j->>'payment_locked')::boolean then
-    fails := fails || '[G1a failed first charge not in grace: ' || j::text || '] ';
+  if j->>'state' is distinct from 'paid' or not coalesce((j->>'in_grace')::boolean, false) or not coalesce((j->>'first_payment_failed')::boolean, false)
+     or (j->>'grace_days_left')::int is distinct from 10 or j->>'lock_reason' is not null or (j->>'payment_locked')::boolean then
+    fails := fails || coalesce('[G1a failed first charge not in grace: ' || j::text || '] ', '[billing_grace_regression.sql:60 failure (message had a NULL part)]');
   end if;
   perform public.expire_past_due();
   perform public.expire_trials();
-  if (select plan::text from public.tenants where id = v_t1) <> 'business' or (select trial_expired_at from public.tenants where id = v_t1) is not null then
-    fails := fails || '[G1b in-grace tenant was downgraded or stamped expired] ';
+  if (select plan::text from public.tenants where id = v_t1) is distinct from 'business' or (select trial_expired_at from public.tenants where id = v_t1) is not null then
+    fails := fails || coalesce('[G1b in-grace tenant was downgraded or stamped expired] ', '[billing_grace_regression.sql:65 failure (message had a NULL part)]');
   end if;
 
   -- ---- G2 -----------------------------------------------------------------------------------------
   j := public.run_billing_grace_notices();
   select count(*) into n from public.notifications where tenant_id = v_t1 and user_id in (v_a1, v_a2)
      and title = 'Your first subscription payment didn''t go through' and link = '/settings/subscription';
-  if n <> 2 then fails := fails || '[G2a in-app notices to admins: ' || n || '] '; end if;
+  if n <> 2 then fails := fails || coalesce('[G2a in-app notices to admins: ' || n || '] ', '[billing_grace_regression.sql:72 failure (message had a NULL part)]'); end if;
   if exists (select 1 from public.notifications where tenant_id = v_t1 and user_id = v_emp and title like '%payment%') then
-    fails := fails || '[G2b a non-admin was notified] ';
+    fails := fails || coalesce('[G2b a non-admin was notified] ', '[billing_grace_regression.sql:74 failure (message had a NULL part)]');
   end if;
   select count(*) into n from public.billing_grace_notices where subscription_id = v_s1 and stage = 'start' and channel = 'email' and status = 'queued' and message_id is not null;
-  if n <> 2 then fails := fails || '[G2c emails queued: ' || n || '] '; end if;
+  if n <> 2 then fails := fails || coalesce('[G2c emails queued: ' || n || '] ', '[billing_grace_regression.sql:77 failure (message had a NULL part)]'); end if;
   if not exists (select 1 from public.billing_grace_notices where subscription_id = v_s1 and stage = 'start' and channel = 'sms'
                   and recipient_user_id = v_a1 and status = 'pending' and recipient = '+61400000001') then
-    fails := fails || '[G2d admin one SMS not pending] ';
+    fails := fails || coalesce('[G2d admin one SMS not pending] ', '[billing_grace_regression.sql:80 failure (message had a NULL part)]');
   end if;
   if not exists (select 1 from public.billing_grace_notices where subscription_id = v_s1 and stage = 'start' and channel = 'sms'
                   and recipient_user_id = v_a2 and status = 'no_contact') then
-    fails := fails || '[G2e admin without a mobile not recorded as no_contact] ';
+    fails := fails || coalesce('[G2e admin without a mobile not recorded as no_contact] ', '[billing_grace_regression.sql:84 failure (message had a NULL part)]');
   end if;
   if exists (select 1 from public.billing_grace_notices where subscription_id = v_s1 and status = 'sent' and channel <> 'in_app') then
-    fails := fails || '[G2f an email/SMS was reported sent before it was] ';
+    fails := fails || coalesce('[G2f an email/SMS was reported sent before it was] ', '[billing_grace_regression.sql:87 failure (message had a NULL part)]');
   end if;
 
   -- ---- G3 -----------------------------------------------------------------------------------------
@@ -94,7 +94,7 @@ begin
   perform public.run_billing_grace_notices();
   if (select count(*) from public.billing_grace_notices where subscription_id = v_s1) <> n
      or (select count(*) from public.notifications where tenant_id = v_t1) <> n2 then
-    fails := fails || '[G3 notices repeated] ';
+    fails := fails || coalesce('[G3 notices repeated] ', '[billing_grace_regression.sql:97 failure (message had a NULL part)]');
   end if;
 
   -- ---- G4 time passes: day 7, then day 9 --------------------------------------------------------------
@@ -104,15 +104,15 @@ begin
   perform public.run_billing_grace_notices();
   perform public.run_billing_grace_notices();
   select count(*) into n from public.billing_grace_notices where subscription_id = v_s1 and stage = 'reminder' and channel = 'in_app' and status = 'sent';
-  if n <> 2 then fails := fails || '[G4a day-7 reminders: ' || n || '] '; end if;
+  if n <> 2 then fails := fails || coalesce('[G4a day-7 reminders: ' || n || '] ', '[billing_grace_regression.sql:107 failure (message had a NULL part)]'); end if;
   v_since := now() - interval '9 days 2 hours';
   update public.subscriptions set past_due_since = v_since where id = v_s1;
   update public.billing_grace_notices set past_due_since = v_since where subscription_id = v_s1;
   perform public.run_billing_grace_notices();
   select count(*) into n from public.notifications where tenant_id = v_t1 and user_id = v_a1 and title = 'Last day: your account locks tomorrow';
-  if n <> 1 then fails := fails || '[G4b final notice: ' || n || '] '; end if;
+  if n <> 1 then fails := fails || coalesce('[G4b final notice: ' || n || '] ', '[billing_grace_regression.sql:113 failure (message had a NULL part)]'); end if;
   j := public.tenant_trial_status(v_t1);
-  if j->>'state' <> 'paid' or (j->>'grace_days_left')::int <> 1 then fails := fails || '[G4c day 9 still in grace, 1 day left: ' || j::text || '] '; end if;
+  if j->>'state' is distinct from 'paid' or (j->>'grace_days_left')::int is distinct from 1 then fails := fails || coalesce('[G4c day 9 still in grace, 1 day left: ' || j::text || '] ', '[billing_grace_regression.sql:115 failure (message had a NULL part)]'); end if;
 
   -- ---- G5 a missed run: renewal at day 8 with nothing sent yet -----------------------------------------
   insert into public.subscriptions (tenant_id, plan_code, status, stripe_subscription_id, stripe_customer_id, is_platform_billing,
@@ -123,10 +123,10 @@ begin
   perform public.run_billing_grace_notices();
   if exists (select 1 from public.billing_grace_notices where subscription_id = v_s2 and stage = 'start')
      or not exists (select 1 from public.billing_grace_notices where subscription_id = v_s2 and stage = 'reminder' and recipient_user_id = v_a5) then
-    fails := fails || '[G5 missed run did not send only the latest stage] ';
+    fails := fails || coalesce('[G5 missed run did not send only the latest stage] ', '[billing_grace_regression.sql:126 failure (message had a NULL part)]');
   end if;
   if not exists (select 1 from public.notifications where tenant_id = v_t2 and user_id = v_a5 and title = 'Payment still outstanding: 3 days left') then
-    fails := fails || '[G5b renewal reminder text] ';
+    fails := fails || coalesce('[G5b renewal reminder text] ', '[billing_grace_regression.sql:129 failure (message had a NULL part)]');
   end if;
 
   -- ---- G6 grace over -----------------------------------------------------------------------------------
@@ -134,22 +134,22 @@ begin
   update public.subscriptions set past_due_since = v_since where id = v_s1;
   update public.billing_grace_notices set past_due_since = v_since where subscription_id = v_s1;
   j := public.tenant_trial_status(v_t1);
-  if j->>'state' <> 'expired' or not (j->>'payment_locked')::boolean or j->>'lock_reason' <> 'payment_failed'
-     or j->>'activation' <> 'pay_invoice' or (j->>'in_grace')::boolean then
-    fails := fails || '[G6a not locked after the grace: ' || j::text || '] ';
+  if j->>'state' is distinct from 'expired' or not coalesce((j->>'payment_locked')::boolean, false) or j->>'lock_reason' is distinct from 'payment_failed'
+     or j->>'activation' is distinct from 'pay_invoice' or (j->>'in_grace')::boolean then
+    fails := fails || coalesce('[G6a not locked after the grace: ' || j::text || '] ', '[billing_grace_regression.sql:139 failure (message had a NULL part)]');
   end if;
   perform public.expire_past_due();
-  if (select plan::text from public.tenants where id = v_t1) <> 'free' then fails := fails || '[G6b plan not dropped after the grace] '; end if;
+  if (select plan::text from public.tenants where id = v_t1) is distinct from 'free' then fails := fails || coalesce('[G6b plan not dropped after the grace] ', '[billing_grace_regression.sql:142 failure (message had a NULL part)]'); end if;
   perform public.run_billing_grace_notices();
   perform public.run_billing_grace_notices();
   select count(*) into n from public.notifications where tenant_id = v_t1 and user_id = v_a1 and title = 'Your account is locked until payment is made';
-  if n <> 1 then fails := fails || '[G6c locked notice: ' || n || '] '; end if;
+  if n <> 1 then fails := fails || coalesce('[G6c locked notice: ' || n || '] ', '[billing_grace_regression.sql:146 failure (message had a NULL part)]'); end if;
 
   -- ---- G7 payment succeeds -------------------------------------------------------------------------------
   update public.subscriptions set status = 'active', past_due_since = null, first_paid_at = now() where id = v_s1;
   j := public.tenant_trial_status(v_t1);
-  if j->>'state' <> 'paid' or (j->>'payment_locked')::boolean or (j->>'in_grace')::boolean then
-    fails := fails || '[G7 payment did not unlock: ' || j::text || '] ';
+  if j->>'state' is distinct from 'paid' or (j->>'payment_locked')::boolean or (j->>'in_grace')::boolean then
+    fails := fails || coalesce('[G7 payment did not unlock: ' || j::text || '] ', '[billing_grace_regression.sql:152 failure (message had a NULL part)]');
   end if;
 
   -- ---- G8 no trial clock, lapsed failure -------------------------------------------------------------------
@@ -159,7 +159,7 @@ begin
           now() - interval '11 days', now() - interval '200 days', now() - interval '11 days')
   returning id into v_s4;
   j := public.tenant_trial_status(v_t4);
-  if j->>'state' <> 'expired' or j->>'lock_reason' <> 'payment_failed' then fails := fails || '[G8 no-clock tenant not locked: ' || j::text || '] '; end if;
+  if j->>'state' is distinct from 'expired' or j->>'lock_reason' is distinct from 'payment_failed' then fails := fails || coalesce('[G8 no-clock tenant not locked: ' || j::text || '] ', '[billing_grace_regression.sql:162 failure (message had a NULL part)]'); end if;
 
   -- ---- G9 Stripe cancelled after the failure ----------------------------------------------------------------
   insert into public.subscriptions (tenant_id, plan_code, status, stripe_subscription_id, stripe_customer_id, is_platform_billing,
@@ -168,19 +168,19 @@ begin
           null, null, now() - interval '3 days')
   returning id into v_s5;
   j := public.tenant_trial_status(v_t5);
-  if j->>'state' <> 'expired' or not (j->>'payment_locked')::boolean or j->>'activation' <> 'checkout'
-     or not (j->>'first_payment_failed')::boolean then
-    fails := fails || '[G9 cancelled-after-failure: ' || j::text || '] ';
+  if j->>'state' is distinct from 'expired' or not coalesce((j->>'payment_locked')::boolean, false) or j->>'activation' is distinct from 'checkout'
+     or not coalesce((j->>'first_payment_failed')::boolean, false) then
+    fails := fails || coalesce('[G9 cancelled-after-failure: ' || j::text || '] ', '[billing_grace_regression.sql:173 failure (message had a NULL part)]');
   end if;
 
   -- ---- G10 card-less trial ends ---------------------------------------------------------------------------------
   perform public.expire_trials();
   j := public.tenant_trial_status(v_t3);
-  if j->>'state' <> 'expired' or j->>'lock_reason' <> 'trial_ended' or (j->>'payment_locked')::boolean then
-    fails := fails || '[G10a trial end without activation: ' || j::text || '] ';
+  if j->>'state' is distinct from 'expired' or j->>'lock_reason' is distinct from 'trial_ended' or (j->>'payment_locked')::boolean then
+    fails := fails || coalesce('[G10a trial end without activation: ' || j::text || '] ', '[billing_grace_regression.sql:180 failure (message had a NULL part)]');
   end if;
-  if (select plan::text from public.tenants where id = v_t3) <> 'free' or (select trial_expired_at from public.tenants where id = v_t3) is null then
-    fails := fails || '[G10b trial expiry not applied] ';
+  if (select plan::text from public.tenants where id = v_t3) is distinct from 'free' or (select trial_expired_at from public.tenants where id = v_t3) is null then
+    fails := fails || coalesce('[G10b trial expiry not applied] ', '[billing_grace_regression.sql:183 failure (message had a NULL part)]');
   end if;
 
   -- ---- G11 SMS hand-off -------------------------------------------------------------------------------------------
@@ -189,15 +189,15 @@ begin
   for r in select * from public.billing_grace_pending_sms(500) loop
     if r.tenant_id = v_t1 then
       n2 := n2 + 1;
-      if r.recipient <> '+61400000001' or r.message not like 'BG first charge:%' or r.attempts <> 1 then
-        fails := fails || '[G11a claimed row ' || r.recipient || ' / ' || r.message || '] ';
+      if r.recipient is distinct from '+61400000001' or r.message is null or r.message not like 'BG first charge:%' or r.attempts is distinct from 1 then
+        fails := fails || coalesce('[G11a claimed row ' || r.recipient || ' / ' || r.message || '] ', '[billing_grace_regression.sql:193 failure (message had a NULL part)]');
       end if;
       perform public.record_billing_grace_sms(r.id, 'sent', 'queued');
     end if;
   end loop;
-  if n2 <> n or n < 3 then fails := fails || '[G11b claimed ' || n2 || ' of ' || n || ' pending SMS] '; end if;
+  if n2 <> n or n < 3 then fails := fails || coalesce('[G11b claimed ' || n2 || ' of ' || n || ' pending SMS] ', '[billing_grace_regression.sql:198 failure (message had a NULL part)]'); end if;
   if exists (select 1 from public.billing_grace_pending_sms(500) p where p.tenant_id = v_t1) then
-    fails := fails || '[G11c a recorded SMS was claimed again] ';
+    fails := fails || coalesce('[G11c a recorded SMS was claimed again] ', '[billing_grace_regression.sql:200 failure (message had a NULL part)]');
   end if;
   -- three failed attempts end as 'failed'
   update public.billing_grace_notices set status = 'pending', attempts = 2
@@ -205,8 +205,8 @@ begin
   for r in select * from public.billing_grace_pending_sms(500) loop
     if r.tenant_id = v_t1 then perform public.record_billing_grace_sms(r.id, 'pending', 'twilio timeout'); end if;
   end loop;
-  if (select status from public.billing_grace_notices where subscription_id = v_s1 and channel = 'sms' and stage = 'start' and recipient_user_id = v_a1) <> 'failed' then
-    fails := fails || '[G11d third failed attempt not recorded as failed] ';
+  if (select status from public.billing_grace_notices where subscription_id = v_s1 and channel = 'sms' and stage = 'start' and recipient_user_id = v_a1) is distinct from 'failed' then
+    fails := fails || coalesce('[G11d third failed attempt not recorded as failed] ', '[billing_grace_regression.sql:209 failure (message had a NULL part)]');
   end if;
 
   -- ---- G12 hardening ----------------------------------------------------------------------------------------------
@@ -214,31 +214,31 @@ begin
     'public.run_billing_grace_notices()', 'public.billing_grace_pending_sms(integer)',
     'public.record_billing_grace_sms(uuid,text,text)']) f
    where has_function_privilege('authenticated', f, 'execute') or has_function_privilege('anon', f, 'execute');
-  if v_txt is not null then fails := fails || '[G12a client-callable: ' || v_txt || '] '; end if;
+  if v_txt is not null then fails := fails || coalesce('[G12a client-callable: ' || v_txt || '] ', '[billing_grace_regression.sql:217 failure (message had a NULL part)]'); end if;
   select string_agg(p.oid::regprocedure::text, ', ') into v_txt from pg_proc p
    where p.pronamespace = 'public'::regnamespace
      and p.proname in ('run_billing_grace_notices', 'billing_grace_pending_sms', 'record_billing_grace_sms')
      and (p.provolatile <> 'v' or not p.prosecdef or not exists (select 1 from unnest(p.proconfig) c where c like 'search_path=%'));
-  if v_txt is not null then fails := fails || '[G12b not volatile/definer/search_path: ' || v_txt || '] '; end if;
+  if v_txt is not null then fails := fails || coalesce('[G12b not volatile/definer/search_path: ' || v_txt || '] ', '[billing_grace_regression.sql:222 failure (message had a NULL part)]'); end if;
   if exists (select 1 from pg_namespace where nspname = 'cron') then
     execute $q$select count(*) from cron.job where jobname = 'billing-grace-notices' and schedule = '35 * * * *'$q$ into n;
-    if n <> 1 then fails := fails || '[G12c cron job missing] '; end if;
+    if n <> 1 then fails := fails || coalesce('[G12c cron job missing] ', '[billing_grace_regression.sql:225 failure (message had a NULL part)]'); end if;
   end if;
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_emp, 'role', 'authenticated')::text, true);
   select count(*) into n from public.billing_grace_notices;
-  if n <> 0 then fails := fails || '[G12d a non-admin can read billing notices] '; end if;
+  if n <> 0 then fails := fails || coalesce('[G12d a non-admin can read billing notices] ', '[billing_grace_regression.sql:230 failure (message had a NULL part)]'); end if;
   begin
     insert into public.billing_grace_notices (tenant_id, subscription_id, past_due_since, stage, channel, status)
     values (v_t1, v_s1, now(), 'start', 'in_app', 'sent');
-    fails := fails || '[G12e a client wrote a billing notice] ';
+    fails := fails || coalesce('[G12e a client wrote a billing notice] ', '[billing_grace_regression.sql:234 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_a1, 'role', 'authenticated')::text, true);
   select count(*) into n from public.billing_grace_notices;
-  if n = 0 then fails := fails || '[G12f a company admin cannot read their notices] '; end if;
+  if n = 0 then fails := fails || coalesce('[G12f a company admin cannot read their notices] ', '[billing_grace_regression.sql:238 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true); reset role;
 
-  if fails <> '' then raise exception 'billing_grace_regression FAIL: %', fails; end if;
+  if fails is distinct from '' then raise exception 'billing_grace_regression FAIL: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'billing_grace_regression PASS';
 end $$;
 

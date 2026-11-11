@@ -5,8 +5,8 @@ import { useTenantSettings } from "@/hooks/use-tenant-settings";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { dbRpc } from "@/integrations/supabase/db";
 import {
-  billingWeekLabel, billingWeekStart, groupRefusals, issueReasonText, payerLabel, summariseBillResults,
-  type BillResult, type IssueResult, type RefusalGroup,
+  billBatchErrorText, billingWeekLabel, billingWeekStart, groupRefusals, issueReasonText, payerLabel, summariseBillResults,
+  visitLabel, type BillResult, type IssueResult, type RefusalGroup,
 } from "@/lib/billing-week";
 import { fetchUnbilledCompletedShifts } from "@/lib/unbilled-shifts";
 import { Button } from "@/components/ui/button";
@@ -26,15 +26,35 @@ function calcHours(start: string, end: string): number {
   return Math.round((diff / 60) * 100) / 100;
 }
 
+/** The columns of a completed client_shifts row (with its embeds) this tab reads. */
+type UnbilledShift = {
+  id: string;
+  client_id: string;
+  shift_date: string;
+  start_time: string;
+  end_time: string;
+  unit_price: number | string | null;
+  ndis_support_item_number: string | null;
+  clients: { name: string | null; email?: string | null } | null;
+  employees: { full_name: string | null } | null;
+};
+
 export default function ShiftInvoiceGenerator() {
   const { tenant, user } = useAuth();
   const { formatCurrency } = useTenantSettings();
   const qc = useQueryClient();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [previewOpen, setPreviewOpen] = useState(false);
-  // What the last "Add to weekly invoices" run refused and why. Kept on screen (a toast fades) until
-  // the next run or until dismissed, because each line says what to fix before invoicing again.
-  const [refusals, setRefusals] = useState<RefusalGroup[]>([]);
+  // What the last "Add to weekly invoices" run refused and why (a billing failure included), and how many of its
+  // shifts it did add. Kept on screen (a toast fades) until the next run or until dismissed, because each line says
+  // what to fix before invoicing again.
+  const [lastRun, setLastRun] = useState<{ refusals: RefusalGroup[]; added: number }>({ refusals: [], added: 0 });
+  const refusals = lastRun.refusals;
+  // Visits whose billing failed in the last run: marked in the list too, next to the ones still waiting.
+  const failedIds = useMemo(
+    () => new Set(refusals.filter((g) => g.failed).flatMap((g) => g.shifts.map((x) => x.shift_id))),
+    [refusals],
+  );
 
   // Completed shifts not yet on a live invoice (their participant's weekly invoice, or a legacy
   // per-shift invoice) — the same rule as server billing and Billing Ops' "Delivered, not yet billed".
@@ -43,12 +63,12 @@ export default function ShiftInvoiceGenerator() {
     queryKey: ["uninvoiced_shifts", tenant?.id],
     queryFn: async () => {
       const today = new Date().toISOString().split("T")[0];
-      return fetchUnbilledCompletedShifts<any>(tenant!.id, today);
+      return fetchUnbilledCompletedShifts<UnbilledShift>(tenant!.id, today);
     },
     enabled: !!tenant,
     staleTime: 15_000,
   });
-  const completedShifts: any[] = useMemo(() => unbilled?.shifts ?? [], [unbilled]);
+  const completedShifts: UnbilledShift[] = useMemo(() => unbilled?.shifts ?? [], [unbilled]);
   // False only when the scan stopped before the oldest completed shift: then "everything is
   // invoiced" would be a claim nobody checked.
   const scanComplete = unbilled?.complete ?? true;
@@ -106,12 +126,12 @@ export default function ShiftInvoiceGenerator() {
 
   // The only rate is the shift's own price (snapshotted from the price guide). A shift with no
   // price is never billed at a made-up rate; it is blocked below until someone prices it.
-  const getShiftRate = (s: any): number | null => {
+  const getShiftRate = (s: UnbilledShift): number | null => {
     const unitPrice = Number(s.unit_price);
     return unitPrice > 0 ? unitPrice : null;
   };
   const selectedUnpriced = useMemo(
-    () => completedShifts.filter((s: any) => selected.has(s.id) && getShiftRate(s) === null),
+    () => completedShifts.filter((s) => selected.has(s.id) && getShiftRate(s) === null),
     [completedShifts, selected],
   );
 
@@ -128,15 +148,15 @@ export default function ShiftInvoiceGenerator() {
     if (selected.size === completedShifts.length) {
       setSelected(new Set());
     } else {
-      setSelected(new Set(completedShifts.map((s: any) => s.id)));
+      setSelected(new Set(completedShifts.map((s) => s.id)));
     }
   };
 
   // Preview: one group per participant per billing week (the server splits further by payer when a
   // participant has more than one funding arrangement in the same week).
   const groupedByClient = useMemo(() => {
-    const groups: Record<string, { clientName: string; clientId: string; weekStart: string; shifts: any[] }> = {};
-    completedShifts.filter((s: any) => selected.has(s.id)).forEach((s: any) => {
+    const groups: Record<string, { clientName: string; clientId: string; weekStart: string; shifts: UnbilledShift[] }> = {};
+    completedShifts.filter((s) => selected.has(s.id)).forEach((s) => {
       const weekStart = billingWeekStart(s.shift_date);
       const key = `${s.client_id}|${weekStart}`;
       if (!groups[key]) {
@@ -163,14 +183,17 @@ export default function ShiftInvoiceGenerator() {
   const generateInvoices = useMutation({
     mutationFn: async () => {
       if (!tenant || !user) throw new Error("Not authenticated");
-      const ids = Object.values(groupedByClient).flatMap((g) => g.shifts.map((s: any) => s.id as string));
+      const ids = Object.values(groupedByClient).flatMap((g) => g.shifts.map((s) => s.id));
       if (ids.length === 0) throw new Error("No shifts selected");
       if (selectedUnpriced.length > 0) {
-        throw new Error(`These shifts have no price, so nothing was invoiced: ${selectedUnpriced.map((s: any) => `${s.clients?.name || "participant"} on ${s.shift_date}`).join("; ")}`);
+        throw new Error(`These shifts have no price, so nothing was invoiced: ${selectedUnpriced.map((s) => `${s.clients?.name || "participant"} on ${s.shift_date}`).join("; ")}`);
       }
       const { data, error } = await dbRpc<{ billed: number; not_billed: number; results: BillResult[] }>("bill_selected_shifts", { _shift_ids: ids });
-      if (error) throw new Error(error.message);
-      if (!data) throw new Error("Invoicing returned no result.");
+      if (error) throw new Error(billBatchErrorText(error.message));
+      // Without the per-shift results nobody knows what was invoiced: never report it as done.
+      if (!data || !Array.isArray(data.results)) {
+        throw new Error("The server didn't confirm what was invoiced — reload the list to check before invoicing again.");
+      }
       return data;
     },
     onSuccess: (data) => {
@@ -189,12 +212,12 @@ export default function ShiftInvoiceGenerator() {
         });
       }
       if (already.length > 0) toast.info(`${already.length} shift(s) were already invoiced — no duplicate created.`);
-      const byId = new Map(completedShifts.map((s: any) => [s.id, s]));
+      const byId = new Map(completedShifts.map((s) => [s.id, s]));
       const groups = groupRefusals(refused, (id) => {
-        const s: any = byId.get(id);
-        return s ? `${s.clients?.name || "Shift"} ${s.shift_date}` : "Shift";
+        const s = byId.get(id);
+        return s ? visitLabel(s.clients?.name, s.shift_date) : "a selected shift";
       });
-      setRefusals(groups);
+      setLastRun({ refusals: groups, added: added.length });
       if (refused.length > 0) {
         toast.error(`${refused.length} shift(s) were NOT invoiced`, {
           description: groups.length === 1 ? groups[0].text : "See \"Not invoiced\" above the shift list for what to fix.",
@@ -279,6 +302,28 @@ export default function ShiftInvoiceGenerator() {
     </Card>
   );
 
+  const refusalPanel = refusals.length > 0 && (
+    <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+      <div className="flex items-start justify-between gap-3">
+        <p className="font-medium flex items-center gap-1">
+          <AlertTriangle className="h-4 w-4" /> Not invoiced — {refusals.reduce((n, g) => n + g.shifts.length, 0)} shift(s)
+        </p>
+        <Button variant="ghost" size="sm" className="h-7 text-destructive" onClick={() => setLastRun({ refusals: [], added: 0 })}>Dismiss</Button>
+      </div>
+      <ul className="mt-1 space-y-1.5 list-disc pl-5">
+        {refusals.map((g, i) => (
+          <li key={`${i}:${g.text}`}>
+            {g.text}
+            {g.blocker && <span className="block text-xs opacity-80">Shifts: {g.shifts.map((x) => x.label).join("; ")}</span>}
+          </li>
+        ))}
+      </ul>
+      {lastRun.added > 0 && (
+        <p className="mt-2 text-xs text-foreground">The other {lastRun.added} shift(s) from this run were added to weekly invoices.</p>
+      )}
+    </div>
+  );
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center h-32">
@@ -303,6 +348,7 @@ export default function ShiftInvoiceGenerator() {
   if (completedShifts.length === 0) {
     return (
       <div className="space-y-4">
+        {refusalPanel}
         <Card>
           <CardContent className="py-12 text-center">
             <CheckCircle2 className="h-10 w-10 mx-auto text-muted-foreground/40 mb-3" />
@@ -324,26 +370,7 @@ export default function ShiftInvoiceGenerator() {
     );
   }
 
-  const ndisShiftCount = completedShifts.filter((s: any) => Number(s.unit_price) > 0).length;
-
-  const refusalPanel = refusals.length > 0 && (
-    <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-      <div className="flex items-start justify-between gap-3">
-        <p className="font-medium flex items-center gap-1">
-          <AlertTriangle className="h-4 w-4" /> Not invoiced — {refusals.reduce((n, g) => n + g.shifts.length, 0)} shift(s)
-        </p>
-        <Button variant="ghost" size="sm" className="h-7 text-destructive" onClick={() => setRefusals([])}>Dismiss</Button>
-      </div>
-      <ul className="mt-1 space-y-1.5 list-disc pl-5">
-        {refusals.map((g) => (
-          <li key={g.text}>
-            {g.text}
-            {g.blocker && <span className="block text-xs opacity-80">Shifts: {g.shifts.map((x) => x.label).join("; ")}</span>}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
+  const ndisShiftCount = completedShifts.filter((s) => Number(s.unit_price) > 0).length;
 
   return (
     <div className="space-y-4">
@@ -376,7 +403,7 @@ export default function ShiftInvoiceGenerator() {
           {selectedUnpriced.length > 0 && (
             <div className="mt-3 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
               <p className="font-medium flex items-center gap-1"><AlertTriangle className="h-4 w-4" /> {selectedUnpriced.length} selected shift(s) have no price and can't be invoiced:</p>
-              <p className="mt-1">{selectedUnpriced.map((s: any) => `${s.clients?.name || "participant"} on ${s.shift_date}`).join("; ")}</p>
+              <p className="mt-1">{selectedUnpriced.map((s) => `${s.clients?.name || "participant"} on ${s.shift_date}`).join("; ")}</p>
               <p className="mt-1 text-xs">Set the support item / price on each shift (NDIS price guide), or unselect them.</p>
             </div>
           )}
@@ -402,7 +429,7 @@ export default function ShiftInvoiceGenerator() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {completedShifts.map((s: any) => {
+              {completedShifts.map((s) => {
                 const hours = calcHours(s.start_time, s.end_time);
                 const rate = getShiftRate(s);
                 const amount = rate === null ? null : hours * rate;
@@ -415,7 +442,12 @@ export default function ShiftInvoiceGenerator() {
                       />
                     </TableCell>
                     <TableCell className="font-medium">{s.shift_date}</TableCell>
-                    <TableCell>{s.clients?.name || "—"}</TableCell>
+                    <TableCell>
+                      {s.clients?.name || "—"}
+                      {failedIds.has(s.id) && (
+                        <Badge variant="outline" className="ml-1 text-[10px] border-destructive/40 text-destructive">Billing failed — not invoiced</Badge>
+                      )}
+                    </TableCell>
                     <TableCell>{s.employees?.full_name || "—"}</TableCell>
                     <TableCell>
                       {s.ndis_support_item_number ? (
