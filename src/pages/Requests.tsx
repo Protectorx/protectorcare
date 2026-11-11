@@ -19,6 +19,7 @@ import { toast } from "sonner";
 import { REQUEST_TYPE_LABELS, REQUEST_STATUS_LABELS, isDocumentRequest, requestStatusLabel, statementProblem } from "@/lib/portal-requests";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { SendToJobBoardDialog, type ConvertibleRequest } from "@/components/job-board/SendToJobBoardDialog";
+import { grantUserRole, RoleChangeError, ROLE_CHANGE_ERRORS } from "@/lib/user-roles";
 
 const statusColors: Record<string, string> = {
   pending: "bg-warning/10 text-warning-emphasis",
@@ -146,13 +147,27 @@ export default function Requests({ embedded = false }: { embedded?: boolean } = 
    * Approving a worker-access request has to actually GRANT access, not just flip a status:
    *   1. employees.user_id = the requesting auth user — WorkerPortal resolves the signed-in
    *      user through that column, so the link IS the access.
-   *   2. the /worker route is role-gated, so make sure they hold employee (or admin) in user_roles.
+   *   2. the /worker route is role-gated, so make sure they hold employee (or admin) in user_roles —
+   *      through grant_user_role (audited; signed-in users can't write user_roles directly).
    *   3. close the approval_requests row.
+   * An auditor login is read-only for good and can hold no other role, so it is never linked: refused
+   * before anything changes when its role says so, and the link is undone if the server refuses the grant.
    */
   const grantAccess = useMutation({
     mutationFn: async ({ request, employeeId }: { request: WorkerAccessRequest; employeeId: string }) => {
       const targetUserId = request.requested_by ?? request.entity_id;
       if (!targetUserId) throw new Error("This request records no requesting user, so it can't be linked automatically.");
+
+      // Read the requester's roles first, so a refusal we can see coming changes nothing.
+      const { data: existingRoles, error: roleReadError } = await dbUntyped
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", targetUserId);
+      if (roleReadError) throw new Error(`Couldn't check the requester's current roles: ${roleReadError.message}`);
+      const roles = ((existingRoles ?? []) as { role: string }[]).map((r) => r.role);
+      if (roles.includes("auditor")) {
+        throw new Error(`${ROLE_CHANGE_ERRORS.auditor_login_cannot_hold_role} Nothing was changed — decline this request.`);
+      }
 
       await updateMutation(
         "employees",
@@ -161,20 +176,33 @@ export default function Requests({ embedded = false }: { embedded?: boolean } = 
         { tenantId: tenant!.id, userId: user?.id },
       );
 
-      const { data: existingRoles, error: roleReadError } = await dbUntyped
-        .from("user_roles")
-        .select("role")
-        .eq("user_id", targetUserId);
-      if (roleReadError) throw roleReadError;
-      const roles = ((existingRoles ?? []) as { role: string }[]).map((r) => r.role);
       if (!roles.some((r) => r === "employee" || r === "company_admin" || r === "platform_admin")) {
-        const { error: roleError } = await dbUntyped.from("user_roles").insert({ user_id: targetUserId, role: "employee" });
-        // Granting a role is company_admin/platform_admin-only under RLS. The employee link above
-        // already succeeded, so say exactly that and leave the request pending rather than
-        // closing it on a half-applied grant.
-        if (roleError) {
+        try {
+          await grantUserRole(targetUserId, "employee", `Worker portal access request ${request.id}`);
+        } catch (e) {
+          const said = e instanceof Error ? e.message : String(e);
+          const reason = /[.!?]$/.test(said) ? said : `${said}.`;
+          if (e instanceof RoleChangeError && e.code === "auditor_login_cannot_hold_role") {
+            // Never leave an employee record linked to an auditor login: undo the link.
+            try {
+              await updateMutation(
+                "employees",
+                employeeId,
+                { user_id: null, updated_at: new Date().toISOString() },
+                { tenantId: tenant!.id, userId: user?.id },
+              );
+            } catch (undoErr) {
+              throw new Error(
+                `${reason} The employee record is still linked to this login — undoing the link failed (${undoErr instanceof Error ? undoErr.message : String(undoErr)}). It needs to be unlinked by hand.`,
+              );
+            }
+            throw new Error(`${reason} The link to the employee record was undone — decline this request.`);
+          }
+          // Granting a role is company_admin/platform_admin-only. The employee link above already
+          // succeeded, so say exactly that and leave the request pending rather than closing it on a
+          // half-applied grant.
           throw new Error(
-            `Linked to the employee record, but the employee role could not be granted (${roleError.message}). A company admin needs to add it before this request is approved.`,
+            `Linked to the employee record, but the employee role could not be granted: ${reason} A company admin needs to add it before this request is approved.`,
           );
         }
       }

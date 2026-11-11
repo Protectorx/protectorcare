@@ -17,12 +17,12 @@ import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
 import {
   Shield, AlertTriangle, CheckCircle2, Camera, FileText, Lock, WifiOff,
-  Sparkles, Loader2, MapPin, Pen, ClipboardList, LogOut, Eye,
+  Sparkles, Loader2, MapPin, Pen, ClipboardList, LogOut, Eye, type LucideIcon,
 } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
 import { recordKmReimbursement, getKmRateForDate } from "@/lib/km-reimbursement";
 import { enqueueWrite, hasShiftPendingCompletion } from "@/lib/offline/sync-queue";
-import { billingWeekLabel } from "@/lib/billing-week";
+import { completionBillingToast, type CompletionBill } from "@/lib/billing-week";
 import { createAgedCareServiceRecord } from "@/lib/automations/agedcare-service-record";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { emitEvent } from "@/lib/event-bus";
@@ -93,6 +93,23 @@ const CLEANING_TASKS = [
   "Vacuuming", "Mopping", "Kitchen cleaning", "Bathroom cleaning",
   "Laundry", "Dusting", "Rubbish removal", "Bed making",
 ];
+
+/** The shift being completed, as the wizard reads it: its row (or the offline cache's copy) with the worker's and the
+ *  participant's names. */
+type WizardShift = {
+  id: string; client_id: string; employee_id: string | null; shift_date: string;
+  start_time: string | null; end_time: string | null; checklist_id?: string | null;
+  unit_price?: number | null; segment?: string | null; pre_shift_completed_at?: string | null;
+  mileage_km?: number | null; completed_at?: string | null;
+  employees: { full_name: string | null } | null;
+  clients: { name: string | null; segment?: string | null } | null;
+};
+
+/** A compliance checklist item (compliance_checklist_items, or the offline cache's copy). */
+type WizardChecklistItem = {
+  id: string; label: string; item_type: string; description?: string | null; is_mandatory?: boolean | null;
+  requires_photo?: boolean | null; condition_trigger?: string | null; options?: unknown;
+};
 
 const CONDITION_OPTIONS = ["Good", "Fair", "Poor"] as const;
 const ENGAGEMENT_OPTIONS = ["Highly engaged", "Moderately engaged", "Minimally engaged", "Refused"] as const;
@@ -215,12 +232,20 @@ function SignaturePad({ value, onSave }: { value?: string; onSave: (data: string
 }
 
 /* ─── Service Delivery Forms ─── */
+/** What a service form records for one service (service_delivery_data[<service>]); every field is optional. */
+type ServiceFields = {
+  activity?: string; engagement?: string; outcome?: string; description?: string;
+  tasks?: string[]; hygiene_outcome?: string; client_involvement?: string;
+  meal?: string; dietary_followed?: boolean; participation?: string; food_safety?: boolean;
+  destination?: string; transport?: string; safety_maintained?: boolean; response?: string;
+};
+
 function ServiceForm({ serviceType, data, onChange }: {
   serviceType: string;
-  data: Record<string, any>;
-  onChange: (d: Record<string, any>) => void;
+  data: ServiceFields;
+  onChange: (d: ServiceFields) => void;
 }) {
-  const update = (key: string, val: any) => onChange({ ...data, [key]: val });
+  const update = <K extends keyof ServiceFields>(key: K, val: ServiceFields[K]) => onChange({ ...data, [key]: val });
 
   if (serviceType === "social_support") {
     return (
@@ -370,7 +395,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
 
   // ─── Service Delivery state ───
   const [selectedServices, setSelectedServices] = useState<string[]>([]);
-  const [serviceData, setServiceData] = useState<Record<string, Record<string, any>>>({});
+  const [serviceData, setServiceData] = useState<Record<string, ServiceFields>>({});
 
   // ─── Notes state ───
   const [shiftNotes, setShiftNotes] = useState<{ type: string; content: string; is_ai_generated: boolean }[]>([
@@ -413,7 +438,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
   // Fetch shift details
   const { data: shift } = useQuery({
     queryKey: ["shift_detail", shiftId],
-    queryFn: async () => {
+    queryFn: async (): Promise<WizardShift | null> => {
       if (!navigator.onLine) {
         const cached = await offlineDb.shifts.get(shiftId);
         if (cached) return { ...cached, employees: { full_name: cached.employee_name }, clients: { name: cached.client_name } };
@@ -425,7 +450,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
         .eq("id", shiftId)
         .maybeSingle();
       if (error) throw error;
-      return data as any;
+      return data as WizardShift | null;
     },
     enabled: !!shiftId && open,
     retry: navigator.onLine ? 2 : 0,
@@ -474,7 +499,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
   // Fetch compliance checklist
   const { data: checklistItems = [] } = useQuery({
     queryKey: ["checklist_items", shift?.checklist_id, tenantId],
-    queryFn: async () => {
+    queryFn: async (): Promise<WizardChecklistItem[]> => {
       if (!navigator.onLine) {
         let checklistId = shift?.checklist_id;
         if (!checklistId) {
@@ -514,13 +539,13 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
   });
 
   const activeItems = useMemo(() => {
-    return checklistItems.filter((item: any) => {
+    return checklistItems.filter((item) => {
       if (item.condition_trigger === "incident" && !hasIncident) return false;
       return true;
     });
   }, [checklistItems, hasIncident]);
 
-  const mandatoryItems = activeItems.filter((i: any) => i.is_mandatory);
+  const mandatoryItems = activeItems.filter((i) => i.is_mandatory);
 
   /** Is a checklist actually configured for this shift/tenant? */
   const checklistConfigured = activeItems.length > 0;
@@ -533,7 +558,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
    */
   const completionPct = useMemo<number | null>(() => {
     if (mandatoryItems.length === 0) return null;
-    const completed = mandatoryItems.filter((item: any) => {
+    const completed = mandatoryItems.filter((item) => {
       const r = responses[item.id];
       if (!r) return false;
       if (item.item_type === "checkbox") return r.completed;
@@ -609,7 +634,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
   const exitValid = !!clientConditionEnd && !!attendance?.check_out && (!handoverRequired || handoverNotes.trim().length >= 20);
   const signoffValid = !!workerSignature;
 
-  const updateResponse = (itemId: string, field: string, value: any) => {
+  const updateResponse = (itemId: string, field: "completed" | "text" | "photo" | "option", value: string | boolean) => {
     setResponses(prev => ({
       ...prev,
       [itemId]: { ...prev[itemId] || { completed: false, text: "", photo: "", option: "" }, [field]: value },
@@ -948,7 +973,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
       // Fetch actual attendance hours
       let actualWorkedHours: number | null = null;
       if (navigator.onLine && shift) {
-        let att: any = null;
+        let att: { worked_hours: number | null; check_in: string | null; check_out: string | null } | null = null;
         const { data: byShift } = await supabase.from("client_attendance").select("worked_hours, check_in, check_out").eq("shift_id", shiftId).not("check_out", "is", null).order("check_in", { ascending: false }).limit(1).maybeSingle();
         if (byShift) { att = byShift; } else {
           const shiftDay = shift.shift_date;
@@ -981,16 +1006,12 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
           // Everyone — worker or manager — bills through the server chain (bill_my_completed_shift →
           // bill_completed_shift): the shift becomes a line on its participant's weekly invoice.
           if (shiftSegment === "aged_care") await createAgedCareServiceRecord(tenantId, user.id, shiftPayload);
-          const { data: bill, error: billErr } = await dbRpc<{ billed: boolean; existing?: boolean; reason?: string; week_start?: string }>(
-            "bill_my_completed_shift", { _shift_id: shiftId });
+          const { data: bill, error: billErr } = await dbRpc<CompletionBill>("bill_my_completed_shift", { _shift_id: shiftId });
           if (billErr) throw new Error(billErr.message);
-          if (!bill?.billed) {
-            toast.warning("Shift completed, but it wasn't billed automatically.", {
-              description: `Reason: ${(bill?.reason ?? "unknown").replace(/_/g, " ")}. Your office will need to review it before it can be invoiced.`,
-            });
-          } else if (!bill.existing && bill.week_start) {
-            toast.success(`Added to ${shift.clients?.name || "the participant"}'s invoice for the week of ${billingWeekLabel(bill.week_start)}.`);
-          }
+          // A visit that wasn't billed is explained in From Shifts' words (refusalText), never as a raw reason code.
+          const billToast = completionBillingToast(bill, shift.clients?.name);
+          if (billToast?.tone === "warning") toast.warning(billToast.message, { description: billToast.description });
+          else if (billToast) toast.success(billToast.message);
           // Announce completion on the event bus. This drives the previously
           // dormant shift→family in-app notification (shift_family_notify) and
           // lets the compliance/billing agents observe the shift. Invoicing stays
@@ -1001,7 +1022,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
             shift_id: shiftId,
             client_id: shift.client_id,
             shift_date: shift.shift_date,
-            employee_name: (shift as any).employees?.full_name || "",
+            employee_name: shift.employees?.full_name || "",
           }, "client_management");
           // Mark sync as success
           await updateMutation("client_shifts", shiftId, { sync_status: "success" });
@@ -1096,7 +1117,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
 
       // Invoice generation already handled in mutationFn — just do notifications here
       if (navigator.onLine && shift && tenantId && user?.id) {
-        dbUntyped.from("family_portal_users").select("id, name").eq("client_id", shift.client_id).eq("is_active", true).then(({ data: familyUsers }: any) => {
+        dbUntyped.from("family_portal_users").select("id, name").eq("client_id", shift.client_id).eq("is_active", true).then(({ data: familyUsers }: { data: { id: string; name: string | null }[] | null }) => {
           if (familyUsers?.length) {
             insertMutation("notifications", {
               tenant_id: tenantId, user_id: user.id, title: "Shift Completed",
@@ -1104,7 +1125,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
               type: "info", link: "/client-management",
             }).catch(() => {});
           }
-        }).catch((e: any) => console.error("Notification failed:", e));
+        }).catch((e: unknown) => console.error("Notification failed:", e));
 
         triggerWorkflow("shift_completed_notify", tenantId, {
           shift_id: shiftId, client_name: shift.clients?.name, worker_name: shift.employees?.full_name, shift_date: shift.shift_date,
@@ -1118,7 +1139,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const steps: { key: Step; label: string; icon: any }[] = [
+  const steps: { key: Step; label: string; icon: LucideIcon }[] = [
     { key: "arrival", label: "Arrival", icon: MapPin },
     { key: "services", label: "Services", icon: ClipboardList },
     { key: "notes", label: "Notes", icon: FileText },
@@ -1390,7 +1411,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-3">
-                  {activeItems.map((item: any) => (
+                  {activeItems.map((item) => (
                     <div key={item.id} className="space-y-1.5 p-3 rounded-md border bg-card">
                       <div className="flex items-start gap-2">
                         {item.item_type === "checkbox" && (

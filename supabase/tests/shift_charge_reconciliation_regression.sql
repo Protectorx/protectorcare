@@ -24,7 +24,7 @@ update public.platform_policies set value = 'false'::jsonb where key = 'dual_fac
 
 do $$
 declare
-  v_t uuid; v_mgr uuid; v_prov uuid; v_e_sub uuid; v_e_own uuid;
+  v_t uuid; v_mgr uuid; v_op uuid; v_prov uuid; v_e_sub uuid; v_e_own uuid;
   v_a uuid; v_pa uuid; v_bucket uuid;
   v_item text := '01_011_0107_1_1';
   w2 date;
@@ -42,6 +42,10 @@ begin
   insert into public.profiles (id, tenant_id, full_name) values (v_mgr, v_t, 'SCR Manager')
     on conflict (id) do update set tenant_id = excluded.tenant_id, full_name = excluded.full_name;
   insert into public.user_roles (user_id, role) values (v_mgr, 'manager') on conflict do nothing;
+  -- the PRTCAS leg's signer of s1 (a second person; round 8 of 20261029120000, D25)
+  v_op := gen_random_uuid();
+  insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
+  values (v_op, 'scr-op-' || substr(md5(random()::text),1,10) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated');
 
   w2 := public.billing_week_start(current_date) - 14;
   insert into ndis.providers (entity_name) values ('SCR Subcontractor') returning id into v_prov;
@@ -56,9 +60,12 @@ begin
   values (v_t, v_a, 'ndis', 'Core', public.ndis_item_bucket_code(v_item), 100000, true) returning id into v_bucket;
 
   -- s1: subcontractor shift, 2h roster, 2h attendance
+  -- (both legs recorded, by two different people: since 20261029120000 round 8 (D25) an authorised status alone,
+  -- with no leg timestamps, is not a sign-off and bills nothing for a subcontractor's shift)
   insert into public.client_shifts (tenant_id, client_id, care_plan_id, employee_id, shift_date, start_time, end_time, status,
-                                    unit_price, segment, ndis_support_item_number, authorization_status)
-  values (v_t, v_a, v_pa, v_e_sub, w2, '09:00', '11:00', 'completed', 100, 'ndis', v_item, 'authorized') returning id into s1;
+                                    unit_price, segment, ndis_support_item_number, authorization_status,
+                                    coordinator_authorized_by, coordinator_authorized_at, provider_authorized_by, provider_authorized_at)
+  values (v_t, v_a, v_pa, v_e_sub, w2, '09:00', '11:00', 'completed', 100, 'ndis', v_item, 'authorized', v_mgr, now(), v_op, now()) returning id into s1;
   insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
   values (v_t, v_a, v_e_sub, s1, (w2 + time '09:00') at time zone 'UTC', (w2 + time '11:00') at time zone 'UTC', 2) returning id into a1;
 

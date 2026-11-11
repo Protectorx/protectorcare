@@ -12,6 +12,7 @@ import { estimateAndStoreShiftCost } from "@/lib/shift-cost-estimate";
 import { addDays, shiftHours } from "@/lib/roster";
 import { approvalBlock, firstClash, isGroupSupport, moveBlock, time12, timeLock, type MovePatch, type ScheduleShift } from "@/lib/schedule";
 import { resolveShiftBilling, segmentConfig, segmentOf, shiftBillingCode, type BillingItem } from "@/lib/segment-config";
+import { SHIFT_AUTH_POINTER } from "@/lib/billing-week";
 
 export interface ActionCtx { tenantId: string; userId: string | undefined }
 // `reason` is set whenever ok is false; `warning` when it was done but a follow-on step failed (the
@@ -108,7 +109,8 @@ export async function withdrawOffers(shiftId: string): Promise<string | undefine
 /**
  * A subcontractor shift the support coordinator and PRTCAS have authorised goes back to their queue when its
  * subcontractor, client, day, hours, price or support item changes (the database resets it, 20261028160000).
- * Say so after a save, rather than let the change look like nothing else happened.
+ * Say so after a save, rather than let the change look like nothing else happened. Each note points to where they
+ * sign it again, in the words billing uses (SHIFT_AUTH_POINTER).
  */
 export async function authorisationResetNote(
   s: Pick<ScheduleShift, "id" | "authorization_status" | "coordinator_authorized_at" | "provider_authorized_at">,
@@ -118,12 +120,12 @@ export async function authorisationResetNote(
   const { data, error } = await dbUntyped.from("client_shifts")
     .select("authorization_status, coordinator_authorized_at, provider_authorized_at").eq("id", s.id).maybeSingle();
   if (error || !data) {
-    return `Saved, but whether its subcontractor authorisation still holds couldn't be checked${error ? ` (${error.message})` : ""} — look in the shift authorisation queue.`;
+    return `Saved, but whether its subcontractor authorisation still holds couldn't be checked${error ? ` (${error.message})` : ""} — look for it ${SHIFT_AUTH_POINTER}.`;
   }
   if (data.authorization_status === "authorized" || data.coordinator_authorized_at || data.provider_authorized_at) return undefined;
   return authorised
-    ? "Its subcontractor authorisation no longer covers it — it's back in the shift authorisation queue for the support coordinator and PRTCAS."
-    : "The authorisation already given for it was cleared by this change — the support coordinator and PRTCAS give it again from the shift authorisation queue.";
+    ? `Its subcontractor authorisation no longer covers it — it's back on the list for the support coordinator and PRTCAS to authorise ${SHIFT_AUTH_POINTER}.`
+    : `The authorisation already given for it was cleared by this change — the support coordinator and PRTCAS give it again ${SHIFT_AUTH_POINTER}.`;
 }
 
 /** Move (drag) or reassign a shift. Refreshes the roster-time cost snapshot for the new worker / day. */
