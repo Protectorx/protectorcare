@@ -18,48 +18,48 @@ declare
   fails text := '';
 begin
   -- B1
-  if not (select attnotnull from pg_attribute
-           where attrelid = 'public.client_shifts'::regclass and attname = 'authorization_status') then
-    fails := fails || ' B1:authorization_status nullable';
+  if not coalesce((select attnotnull from pg_attribute
+           where attrelid = 'public.client_shifts'::regclass and attname = 'authorization_status'), false) then
+    fails := fails || coalesce(' B1:authorization_status nullable', '[production_only_schema_backport_regression.sql:23 failure (message had a NULL part)]');
   end if;
   select pg_get_constraintdef(oid) into v_def from pg_constraint
    where conrelid = 'public.client_shifts'::regclass and conname = 'client_shifts_authorization_status_chk';
   if v_def is null then
-    fails := fails || ' B1:check missing';
+    fails := fails || coalesce(' B1:check missing', '[production_only_schema_backport_regression.sql:28 failure (message had a NULL part)]');
   elsif v_def <> 'CHECK ((authorization_status = ANY (ARRAY[''pending''::text, ''authorized''::text, ''rejected''::text])))' then
-    fails := fails || ' B1:check is ' || v_def;
+    fails := fails || coalesce(' B1:check is ' || v_def, '[production_only_schema_backport_regression.sql:30 failure (message had a NULL part)]');
   end if;
 
   -- B2
-  if not (select attnotnull from pg_attribute
-           where attrelid = 'public.client_shifts'::regclass and attname = 'subcontractor_liability') then
-    fails := fails || ' B2:subcontractor_liability nullable';
+  if not coalesce((select attnotnull from pg_attribute
+           where attrelid = 'public.client_shifts'::regclass and attname = 'subcontractor_liability'), false) then
+    fails := fails || coalesce(' B2:subcontractor_liability nullable', '[production_only_schema_backport_regression.sql:36 failure (message had a NULL part)]');
   end if;
 
   -- B3
   if not (select relrowsecurity and relforcerowsecurity from pg_class where oid = 'public.provider_remittances'::regclass) then
-    fails := fails || ' B3:provider_remittances RLS not forced';
+    fails := fails || coalesce(' B3:provider_remittances RLS not forced', '[production_only_schema_backport_regression.sql:41 failure (message had a NULL part)]');
   end if;
 
   -- B4
   select pg_get_indexdef(i.indexrelid) into v_def from pg_index i
    where i.indexrelid = to_regclass('public.employees_provider_id_idx');
   if v_def is distinct from 'CREATE INDEX employees_provider_id_idx ON public.employees USING btree (provider_id) WHERE (provider_id IS NOT NULL)' then
-    fails := fails || ' B4:index is ' || coalesce(v_def, 'missing');
+    fails := fails || coalesce(' B4:index is ' || coalesce(v_def, 'missing'), '[production_only_schema_backport_regression.sql:48 failure (message had a NULL part)]');
   end if;
 
   -- B5
   if coalesce(col_description('public.employees'::regclass,
                               (select attnum from pg_attribute where attrelid = 'public.employees'::regclass
                                   and attname = 'provider_id')), '') not like 'Subcontractor/umbrella provider%' then
-    fails := fails || ' B5:employees.provider_id comment';
+    fails := fails || coalesce(' B5:employees.provider_id comment', '[production_only_schema_backport_regression.sql:55 failure (message had a NULL part)]');
   end if;
   if coalesce(obj_description('public.tg_remove_infected_public_object()'::regprocedure, 'pg_proc'), '')
        not like 'Deletes an infected object from a PUBLIC bucket.%' then
-    fails := fails || ' B5:tg_remove_infected_public_object comment';
+    fails := fails || coalesce(' B5:tg_remove_infected_public_object comment', '[production_only_schema_backport_regression.sql:59 failure (message had a NULL part)]');
   end if;
 
-  if fails <> '' then raise exception 'FAIL:%', fails; end if;
+  if fails is distinct from '' then raise exception 'FAIL:%', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
 end $$;
 
 -- B1/B2 behaviour: the rules refuse what production refuses. Exercised on a temp copy of client_shifts with
@@ -72,13 +72,13 @@ begin
   begin
     insert into b_shift (id, tenant_id, client_id, shift_date, start_time, end_time, authorization_status)
     values (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), current_date, '09:00', '10:00', null);
-    fails := fails || ' B1:NULL authorization_status accepted';
+    fails := fails || coalesce(' B1:NULL authorization_status accepted', '[production_only_schema_backport_regression.sql:75 failure (message had a NULL part)]');
   exception when not_null_violation then null;
   end;
   begin
     insert into b_shift (id, tenant_id, client_id, shift_date, start_time, end_time, authorization_status)
     values (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), current_date, '09:00', '10:00', 'approved');
-    fails := fails || ' B1:authorization_status ''approved'' accepted';
+    fails := fails || coalesce(' B1:authorization_status ''approved'' accepted', '[production_only_schema_backport_regression.sql:81 failure (message had a NULL part)]');
   exception when check_violation then null;
   end;
   insert into b_shift (id, tenant_id, client_id, shift_date, start_time, end_time, authorization_status)
@@ -87,11 +87,11 @@ begin
   begin
     insert into b_shift (id, tenant_id, client_id, shift_date, start_time, end_time, subcontractor_liability)
     values (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), current_date, '09:00', '10:00', null);
-    fails := fails || ' B2:NULL subcontractor_liability accepted';
+    fails := fails || coalesce(' B2:NULL subcontractor_liability accepted', '[production_only_schema_backport_regression.sql:90 failure (message had a NULL part)]');
   exception when not_null_violation then null;
   end;
 
-  if fails <> '' then raise exception 'FAIL:%', fails; end if;
+  if fails is distinct from '' then raise exception 'FAIL:%', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'PASS production_only_schema_backport_regression (B1-B5)';
 end $$;
 

@@ -38,29 +38,29 @@ begin
 
   -- N1: the firm's admin was told about the invoice to review
   select count(*) into v_n from public.notifications where user_id = v_admin and link = '/entity?s=claims';
-  if v_n < 1 then fails := fails || '[N1 no invoice notification] '; end if;
+  if v_n < 1 then fails := fails || coalesce('[N1 no invoice notification] ', '[pm_workspace_regression.sql:41 failure (message had a NULL part)]'); end if;
 
   perform set_config('role', 'authenticated', true);
 
   -- V1: validation classifies each line
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
   select string_agg(description || '=' || result, ',' order by description) into v_s from public.get_pm_validation(v_e) where invoice_id = v_inv;
-  if v_s is distinct from 'No item=no_item,Over cap=over_cap,Unknown=unknown_item,Within cap=pass' then fails := fails || '[V1 ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from 'No item=no_item,Over cap=over_cap,Unknown=unknown_item,Within cap=pass' then fails := fails || coalesce('[V1 ' || coalesce(v_s, 'null') || '] ', '[pm_workspace_regression.sql:48 failure (message had a NULL part)]'); end if;
   -- V2: an outsider sees nothing
   perform set_config('request.jwt.claims', json_build_object('sub', v_x, 'role', 'authenticated')::text, true);
   select count(*) into v_n from public.get_pm_validation(v_e);
-  if v_n <> 0 then fails := fails || '[V2 outsider sees validation] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[V2 outsider sees validation] ', '[pm_workspace_regression.sql:52 failure (message had a NULL part)]'); end if;
 
   -- O1: an outsider cannot submit for the firm; the admin can, and the file must be in the request's folder
   begin
     perform public.submit_pm_onboarding(v_e, 'Outsider Pick');
-    fails := fails || '[O1a outsider submitted] ';
-  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[O1a unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[O1a outsider submitted] ', '[pm_workspace_regression.sql:57 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || coalesce('[O1a unexpected: ' || sqlerrm || '] ', '[pm_workspace_regression.sql:58 failure (message had a NULL part)]'); end if; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
   begin
     perform public.submit_pm_onboarding(v_e, 'Bad Path', _plan_file_path => 'someone-else/plan.pdf');
-    fails := fails || '[O1b foreign file path accepted] ';
-  exception when others then if sqlerrm <> 'invalid_file_path' then fails := fails || '[O1b unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[O1b foreign file path accepted] ', '[pm_workspace_regression.sql:62 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'invalid_file_path' then fails := fails || coalesce('[O1b unexpected: ' || sqlerrm || '] ', '[pm_workspace_regression.sql:63 failure (message had a NULL part)]'); end if; end;
   v_req := gen_random_uuid();
   perform public.submit_pm_onboarding(v_e, 'Nina New', 'NINA@example.test', null, '1990-02-01', current_date, current_date + 365,
                                       v_e::text || '/' || v_req::text || '/plan.pdf', 'Plan attached', v_req);
@@ -68,30 +68,30 @@ begin
   -- the firm cannot decide its own request
   begin
     perform public.decide_pm_onboarding(v_req, true);
-    fails := fails || '[O1c firm confirmed its own request] ';
-  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[O1c unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[O1c firm confirmed its own request] ', '[pm_workspace_regression.sql:71 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || coalesce('[O1c unexpected: ' || sqlerrm || '] ', '[pm_workspace_regression.sql:72 failure (message had a NULL part)]'); end if; end;
 
   -- O2: the provider manager was notified, and confirms: client created + PM engagement active
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   perform set_config('role', 'postgres', true); reset role;
   select count(*) into v_n from public.notifications where user_id = v_mgr and link = '/portals?tab=pm';
-  if v_n <> 2 then fails := fails || '[O2a manager notifications ' || v_n || '] '; end if;
+  if v_n <> 2 then fails := fails || coalesce('[O2a manager notifications ' || v_n || '] ', '[pm_workspace_regression.sql:78 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'authenticated', true);
   v_client := public.decide_pm_onboarding(v_req, true);
   select email || '|' || plan_management_type::text into v_s from public.clients where id = v_client and tenant_id = v_t;
-  if v_s is distinct from 'nina@example.test|plan_managed' then fails := fails || '[O2b client ' || coalesce(v_s, 'missing') || '] '; end if;
+  if v_s is distinct from 'nina@example.test|plan_managed' then fails := fails || coalesce('[O2b client ' || coalesce(v_s, 'missing') || '] ', '[pm_workspace_regression.sql:82 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.participant_engagements where participant_id = v_client and entity_id = v_e and service_kind = 'pm' and status = 'active';
-  if v_n <> 1 then fails := fails || '[O2c engagement missing] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[O2c engagement missing] ', '[pm_workspace_regression.sql:84 failure (message had a NULL part)]'); end if;
   begin
     perform public.decide_pm_onboarding(v_req2, false, null, ' ');
-    fails := fails || '[O2d decline without reason] ';
-  exception when others then if sqlerrm <> 'reason_required' then fails := fails || '[O2d unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[O2d decline without reason] ', '[pm_workspace_regression.sql:87 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'reason_required' then fails := fails || coalesce('[O2d unexpected: ' || sqlerrm || '] ', '[pm_workspace_regression.sql:88 failure (message had a NULL part)]'); end if; end;
   perform public.decide_pm_onboarding(v_req2, false, null, 'Already plan-managed elsewhere');
 
   -- O3: the firm hears both decisions
   perform set_config('role', 'postgres', true); reset role;
   select count(*) into v_n from public.notifications where user_id = v_admin and link = '/entity?s=pmonboard';
-  if v_n <> 2 then fails := fails || '[O3 firm decision notifications ' || v_n || '] '; end if;
+  if v_n <> 2 then fails := fails || coalesce('[O3 firm decision notifications ' || v_n || '] ', '[pm_workspace_regression.sql:94 failure (message had a NULL part)]'); end if;
 
   -- S1: SC referral notifies the firm; the decision notifies the provider managers
   perform set_config('role', 'authenticated', true);
@@ -101,12 +101,12 @@ begin
   perform public.decide_sc_request(v_rfs, true, null);
   perform set_config('role', 'postgres', true); reset role;
   select count(*) into v_n from public.notifications where user_id = v_scm and link = '/entity?s=rfs';
-  if v_n <> 1 then fails := fails || '[S1a SC not notified] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[S1a SC not notified] ', '[pm_workspace_regression.sql:104 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.notifications where user_id = v_mgr and title = 'Referral accepted';
-  if v_n <> 1 then fails := fails || '[S1b provider not told of acceptance] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[S1b provider not told of acceptance] ', '[pm_workspace_regression.sql:106 failure (message had a NULL part)]'); end if;
 
-  if fails <> '' then
-    raise exception 'PM WORKSPACE REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'PM WORKSPACE REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'pm workspace regression: all checks passed';
 end $$;

@@ -43,72 +43,72 @@ begin
   -- ---- G1 owner reads both tables ------------------------------------------------------------------
   begin
     select count(*) into n from public.tenant_groups where id = v_group;
-    if n <> 1 then fails := fails || '[G1a owner sees ' || n || ' groups (want 1)] '; end if;
+    if n <> 1 then fails := fails || coalesce('[G1a owner sees ' || n || ' groups (want 1)] ', '[tenant_groups_rls_regression.sql:46 failure (message had a NULL part)]'); end if;
     select count(*) into n from public.tenant_group_members where group_id = v_group;
-    if n <> 2 then fails := fails || '[G1b owner sees ' || n || ' membership rows (want 2)] '; end if;
+    if n <> 2 then fails := fails || coalesce('[G1b owner sees ' || n || ' membership rows (want 2)] ', '[tenant_groups_rls_regression.sql:48 failure (message had a NULL part)]'); end if;
     -- The query the page actually sends: every visible group, then the caller's own memberships.
     select count(*) into n from public.tenant_groups;
-    if n <> 1 then fails := fails || '[G1c owner sees ' || n || ' groups in an unfiltered read (want 1)] '; end if;
+    if n <> 1 then fails := fails || coalesce('[G1c owner sees ' || n || ' groups in an unfiltered read (want 1)] ', '[tenant_groups_rls_regression.sql:51 failure (message had a NULL part)]'); end if;
   exception when others then
-    fails := fails || '[G1 owner read failed: ' || sqlstate || ' ' || sqlerrm || '] ';
+    fails := fails || coalesce('[G1 owner read failed: ' || sqlstate || ' ' || sqlerrm || '] ', '[tenant_groups_rls_regression.sql:53 failure (message had a NULL part)]');
   end;
 
   -- ---- G2 invited tenant ---------------------------------------------------------------------------
   perform set_config('request.jwt.claims', json_build_object('sub', v_ub, 'role', 'authenticated')::text, true);
   begin
     select count(*) into n from public.tenant_groups where id = v_group;
-    if n <> 1 then fails := fails || '[G2a invited tenant sees ' || n || ' groups (want 1)] '; end if;
+    if n <> 1 then fails := fails || coalesce('[G2a invited tenant sees ' || n || ' groups (want 1)] ', '[tenant_groups_rls_regression.sql:60 failure (message had a NULL part)]'); end if;
     select count(*) into n from public.tenant_group_members where group_id = v_group;
-    if n <> 1 then fails := fails || '[G2b invited tenant sees ' || n || ' membership rows (want only its own)] '; end if;
+    if n <> 1 then fails := fails || coalesce('[G2b invited tenant sees ' || n || ' membership rows (want only its own)] ', '[tenant_groups_rls_regression.sql:62 failure (message had a NULL part)]'); end if;
     select count(*) into n from public.tenant_group_members where group_id = v_group and tenant_id = v_ta;
-    if n <> 0 then fails := fails || '[G2c invited tenant can read the owner''s membership row] '; end if;
+    if n <> 0 then fails := fails || coalesce('[G2c invited tenant can read the owner''s membership row] ', '[tenant_groups_rls_regression.sql:64 failure (message had a NULL part)]'); end if;
   exception when others then
-    fails := fails || '[G2 invited read failed: ' || sqlstate || ' ' || sqlerrm || '] ';
+    fails := fails || coalesce('[G2 invited read failed: ' || sqlstate || ' ' || sqlerrm || '] ', '[tenant_groups_rls_regression.sql:66 failure (message had a NULL part)]');
   end;
 
   -- ---- G4a invited (not yet accepted) => no rollup -------------------------------------------------
   begin
     perform public.group_rollup(v_group, null, null);
-    fails := fails || '[G4a an invited tenant got a rollup before consenting] ';
+    fails := fails || coalesce('[G4a an invited tenant got a rollup before consenting] ', '[tenant_groups_rls_regression.sql:72 failure (message had a NULL part)]');
   exception when others then
-    if sqlerrm not like 'forbidden%' then fails := fails || '[G4a unexpected: ' || sqlerrm || '] '; end if;
+    if sqlerrm not like 'forbidden%' then fails := fails || coalesce('[G4a unexpected: ' || sqlerrm || '] ', '[tenant_groups_rls_regression.sql:74 failure (message had a NULL part)]'); end if;
   end;
 
   -- ---- G3 outsider ---------------------------------------------------------------------------------
   perform set_config('request.jwt.claims', json_build_object('sub', v_uc, 'role', 'authenticated')::text, true);
   begin
     select count(*) into n from public.tenant_groups where id = v_group;
-    if n <> 0 then fails := fails || '[G3a outsider sees the group] '; end if;
+    if n <> 0 then fails := fails || coalesce('[G3a outsider sees the group] ', '[tenant_groups_rls_regression.sql:81 failure (message had a NULL part)]'); end if;
     select count(*) into n from public.tenant_group_members where group_id = v_group;
-    if n <> 0 then fails := fails || '[G3b outsider sees ' || n || ' membership rows] '; end if;
-    if public._tenant_group_owned_by_my_tenant(v_group) or public._tenant_group_has_my_tenant(v_group) then
-      fails := fails || '[G3c helper says the outsider belongs to the group] ';
+    if n <> 0 then fails := fails || coalesce('[G3b outsider sees ' || n || ' membership rows] ', '[tenant_groups_rls_regression.sql:83 failure (message had a NULL part)]'); end if;
+    if coalesce(public._tenant_group_owned_by_my_tenant(v_group), true) or coalesce(public._tenant_group_has_my_tenant(v_group), true) then
+      fails := fails || coalesce('[G3c helper says the outsider belongs to the group] ', '[tenant_groups_rls_regression.sql:85 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || '[G3 outsider read failed: ' || sqlstate || ' ' || sqlerrm || '] ';
+    fails := fails || coalesce('[G3 outsider read failed: ' || sqlstate || ' ' || sqlerrm || '] ', '[tenant_groups_rls_regression.sql:88 failure (message had a NULL part)]');
   end;
 
   -- ---- G4b accepted member sees only its own line; G4c owner sees both ------------------------------
   perform set_config('request.jwt.claims', json_build_object('sub', v_ub, 'role', 'authenticated')::text, true);
   perform public.respond_to_group_invite(v_group, true);
   j := public.group_rollup(v_group, null, null);
-  if jsonb_array_length(j->'members') <> 1 or (j->'members'->0->>'tenant_id')::uuid <> v_tb then
-    fails := fails || '[G4b member rollup is not just its own line: ' || (j->'members')::text || '] ';
+  if jsonb_array_length(j->'members') is distinct from 1 or (j->'members'->0->>'tenant_id')::uuid is distinct from v_tb then
+    fails := fails || coalesce('[G4b member rollup is not just its own line: ' || (j->'members')::text || '] ', '[tenant_groups_rls_regression.sql:96 failure (message had a NULL part)]');
   end if;
   perform set_config('request.jwt.claims', json_build_object('sub', v_ua, 'role', 'authenticated')::text, true);
   j := public.group_rollup(v_group, null, null);
-  if jsonb_array_length(j->'members') <> 2 then
-    fails := fails || '[G4c owner rollup has ' || jsonb_array_length(j->'members') || ' lines (want 2)] ';
+  if jsonb_array_length(j->'members') is distinct from 2 then
+    fails := fails || coalesce('[G4c owner rollup has ' || jsonb_array_length(j->'members') || ' lines (want 2)] ', '[tenant_groups_rls_regression.sql:101 failure (message had a NULL part)]');
   end if;
   perform set_config('role', 'postgres', true); reset role;
 
   -- ---- G5 grants -----------------------------------------------------------------------------------
   if has_function_privilege('anon', 'public._tenant_group_owned_by_my_tenant(uuid)', 'execute')
      or has_function_privilege('anon', 'public._tenant_group_has_my_tenant(uuid)', 'execute') then
-    fails := fails || '[G5 anon can execute a tenant-group RLS helper] ';
+    fails := fails || coalesce('[G5 anon can execute a tenant-group RLS helper] ', '[tenant_groups_rls_regression.sql:108 failure (message had a NULL part)]');
   end if;
 
-  if fails <> '' then raise exception 'tenant_groups RLS regression FAILED: %', fails; end if;
+  if fails is distinct from '' then raise exception 'tenant_groups RLS regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'tenant_groups RLS regression: PASS (G1-G5)';
 end $$;
 

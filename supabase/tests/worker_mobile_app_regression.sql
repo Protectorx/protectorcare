@@ -39,71 +39,71 @@ begin
   -- M1: geofence — location required, outside refused and logged, inside allowed
   begin
     perform public.worker_mobile_check_in(v_tok, v_sh, null, null);
-    fails := fails || '[M1a no-location check-in allowed] ';
-  exception when others then if sqlerrm <> 'location_required' then fails := fails || '[M1a unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[M1a no-location check-in allowed] ', '[worker_mobile_app_regression.sql:42 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'location_required' then fails := fails || coalesce('[M1a unexpected: ' || sqlerrm || '] ', '[worker_mobile_app_regression.sql:43 failure (message had a NULL part)]'); end if; end;
   v_j := public.worker_mobile_check_in(v_tok, v_sh, -33.8300, 151.0010);   -- ~1.7 km away
-  if (v_j->>'ok')::boolean or v_j->>'reason' <> 'outside_geofence' or (v_j->>'radius')::int <> 100 then fails := fails || '[M1b outside geofence: ' || v_j::text || '] '; end if;
+  if coalesce((v_j->>'ok')::boolean, true) or v_j->>'reason' is distinct from 'outside_geofence' or (v_j->>'radius')::int is distinct from 100 then fails := fails || coalesce('[M1b outside geofence: ' || v_j::text || '] ', '[worker_mobile_app_regression.sql:45 failure (message had a NULL part)]'); end if;
   -- the legacy entry point refuses too
   begin
     perform public.worker_mobile_clock_in(v_tok, v_sh, -33.8300, 151.0010);
-    fails := fails || '[M1b2 legacy clock-in outside geofence allowed] ';
-  exception when others then if sqlerrm not like 'outside_geofence:%:100' then fails := fails || '[M1b2 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[M1b2 legacy clock-in outside geofence allowed] ', '[worker_mobile_app_regression.sql:49 failure (message had a NULL part)]');
+  exception when others then if sqlerrm not like 'outside_geofence:%:100' then fails := fails || coalesce('[M1b2 unexpected: ' || sqlerrm || '] ', '[worker_mobile_app_regression.sql:50 failure (message had a NULL part)]'); end if; end;
   select count(*) into v_n from public.geofence_violations where shift_id = v_sh and action_taken = 'blocked';
-  if v_n < 1 then fails := fails || '[M1c violation not logged: ' || v_n || '] '; end if;
+  if v_n < 1 then fails := fails || coalesce('[M1c violation not logged: ' || v_n || '] ', '[worker_mobile_app_regression.sql:52 failure (message had a NULL part)]'); end if;
   v_j := public.worker_mobile_check_in(v_tok, v_sh, -33.8152, 151.0011);
-  if not (v_j->>'ok')::boolean then fails := fails || '[M1d2 inside refused: ' || v_j::text || '] '; end if;
+  if not coalesce((v_j->>'ok')::boolean, false) then fails := fails || coalesce('[M1d2 inside refused: ' || v_j::text || '] ', '[worker_mobile_app_regression.sql:54 failure (message had a NULL part)]'); end if;
   select status into v_s from public.client_shifts where id = v_sh;
-  if v_s <> 'in_progress' then fails := fails || '[M1d inside check-in failed: ' || v_s || '] '; end if;
+  if v_s is distinct from 'in_progress' then fails := fails || coalesce('[M1d inside check-in failed: ' || v_s || '] ', '[worker_mobile_app_regression.sql:56 failure (message had a NULL part)]'); end if;
 
   -- M2: screening lapses after rostering → mobile check-in refused on the day
   update public.document_compliance set expiry_date = current_date - 1 where id = v_doc;
   begin
     perform public.worker_mobile_check_in(v_tok, v_sh2, null, null);
-    fails := fails || '[M2 lapsed screening checked in] ';
-  exception when others then if sqlerrm not like 'compliance_blocked:%' then fails := fails || '[M2 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[M2 lapsed screening checked in] ', '[worker_mobile_app_regression.sql:62 failure (message had a NULL part)]');
+  exception when others then if sqlerrm not like 'compliance_blocked:%' then fails := fails || coalesce('[M2 unexpected: ' || sqlerrm || '] ', '[worker_mobile_app_regression.sql:63 failure (message had a NULL part)]'); end if; end;
   v_j := public.worker_mobile_get_alerts(v_tok);
-  if v_j->>'compliance_gap' is null then fails := fails || '[M2b alert missing compliance gap] '; end if;
+  if v_j->>'compliance_gap' is null then fails := fails || coalesce('[M2b alert missing compliance gap] ', '[worker_mobile_app_regression.sql:65 failure (message had a NULL part)]'); end if;
   update public.document_compliance set expiry_date = current_date + 365 where id = v_doc;
 
   -- M3: completion needs the declaration and a real note; records note, km and an incident for triage
   begin
     perform public.worker_mobile_complete_shift(v_tok, v_sh, -33.8152, 151.0011, 'Went to the library and chose two books.', '{}'::jsonb, 6.4, false, null);
-    fails := fails || '[M3a completed without declaration] ';
-  exception when others then if sqlerrm <> 'declaration_required' then fails := fails || '[M3a unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[M3a completed without declaration] ', '[worker_mobile_app_regression.sql:71 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'declaration_required' then fails := fails || coalesce('[M3a unexpected: ' || sqlerrm || '] ', '[worker_mobile_app_regression.sql:72 failure (message had a NULL part)]'); end if; end;
   v_j := public.worker_mobile_complete_shift(v_tok, v_sh, -33.8152, 151.0011,
            'Went to the library and chose two books independently.', '{"mood":"good","meals":"all","mobility":"usual"}'::jsonb, 6.4, true,
            '{"severity":"moderate","type":"behavioural","description":"Became distressed by noise at the library; calmed with a quiet break."}'::jsonb);
   select status || '|' || coalesce(mileage_km::text, '') into v_s from public.client_shifts where id = v_sh;
-  if v_s <> 'completed|6.4' then fails := fails || '[M3b shift ' || v_s || '] '; end if;
+  if v_s is distinct from 'completed|6.4' then fails := fails || coalesce('[M3b shift ' || v_s || '] ', '[worker_mobile_app_regression.sql:77 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.km_reimbursements where shift_id = v_sh and distance_km = 6.4 and total_amount = round(6.4 * public.ato_km_rate(current_date), 2);
-  if v_n <> 1 then fails := fails || '[M3e km not reimbursed] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[M3e km not reimbursed] ', '[worker_mobile_app_regression.sql:79 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.client_notes where shift_id = v_sh and content like '%Wellbeing: mood good · meals all · mobility usual%';
-  if v_n <> 1 then fails := fails || '[M3c wellbeing note missing] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[M3c wellbeing note missing] ', '[worker_mobile_app_regression.sql:81 failure (message had a NULL part)]'); end if;
   -- severity and source as reported; whether it needs regulator triage is the incident router's call
   select severity || '|' || source || '|' || (triage_status is not null)::text into v_s from public.incidents where id = (v_j->>'incident_id')::uuid;
-  if v_s is distinct from 'medium|worker_mobile|true' then fails := fails || '[M3d incident ' || coalesce(v_s, 'missing') || '] '; end if;
+  if v_s is distinct from 'medium|worker_mobile|true' then fails := fails || coalesce('[M3d incident ' || coalesce(v_s, 'missing') || '] ', '[worker_mobile_app_regression.sql:84 failure (message had a NULL part)]'); end if;
 
   -- M4: roster and offers through the session; another worker can't take this worker's offer
   select count(*) into v_n from public.worker_mobile_get_upcoming(v_tok, 14);
-  if v_n < 2 then fails := fails || '[M4a roster rows ' || v_n || '] '; end if;
+  if v_n < 2 then fails := fails || coalesce('[M4a roster rows ' || v_n || '] ', '[worker_mobile_app_regression.sql:88 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.worker_mobile_get_offers(v_tok) where id = v_offer;
-  if v_n <> 1 then fails := fails || '[M4b offer not listed] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[M4b offer not listed] ', '[worker_mobile_app_regression.sql:90 failure (message had a NULL part)]'); end if;
   begin
     perform public.worker_mobile_respond_offer(v_tok2, v_offer, true);
-    fails := fails || '[M4c another worker took the offer] ';
-  exception when others then if sqlerrm <> 'this offer is not addressed to you' then fails := fails || '[M4c unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[M4c another worker took the offer] ', '[worker_mobile_app_regression.sql:93 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'this offer is not addressed to you' then fails := fails || coalesce('[M4c unexpected: ' || sqlerrm || '] ', '[worker_mobile_app_regression.sql:94 failure (message had a NULL part)]'); end if; end;
   v_j := public.worker_mobile_respond_offer(v_tok, v_offer, true);
   select employee_id::text into v_s from public.client_shifts where id = v_open;
-  if v_j->>'status' <> 'accepted' or v_s is distinct from v_emp::text then fails := fails || '[M4d accept did not assign] '; end if;
+  if v_j->>'status' is distinct from 'accepted' or v_s is distinct from v_emp::text then fails := fails || coalesce('[M4d accept did not assign] ', '[worker_mobile_app_regression.sql:97 failure (message had a NULL part)]'); end if;
 
   -- M5: a bad token reads nothing
   begin
     perform public.worker_mobile_get_upcoming('not-a-token', 14);
-    fails := fails || '[M5 bad token accepted] ';
+    fails := fails || coalesce('[M5 bad token accepted] ', '[worker_mobile_app_regression.sql:102 failure (message had a NULL part)]');
   exception when others then null; end;
 
-  if fails <> '' then
-    raise exception 'WORKER MOBILE REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'WORKER MOBILE REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'worker mobile regression: all checks passed';
 end $$;

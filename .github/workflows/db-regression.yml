@@ -181,8 +181,11 @@ jobs:
             help_guide_misses_regression.sql \
             help_conversations_regression.sql \
             help_handover_regression.sql \
+            helpdesk_chatbot_fixes_regression.sql \
             platform_operator_claim_regression.sql \
+            two_person_identity_regression.sql \
             shift_authorisation_guard_regression.sql \
+            subcontractor_claim_two_legs_regression.sql \
             ; do
             echo "Running $t…"
             # Suites end in ROLLBACK, so a DEFERRABLE INITIALLY DEFERRED check never reaches commit. Run the

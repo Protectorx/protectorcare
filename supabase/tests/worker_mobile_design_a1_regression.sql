@@ -48,57 +48,57 @@ begin
   -- T1: today (tenant timezone) carries the service, funding tag, geofence point and reference
   select string_agg(funding_tag || '|' || service || '|' || client_address || '|' || radius_m, ',') into v_s
     from public.worker_mobile_get_today_shifts(v_tok);
-  if v_s is distinct from 'NDIS · Core|Community Access|12 Banksia St, Parramatta|50' then fails := fails || '[T1 today ' || coalesce(v_s, 'null') || '] '; end if;
-  if (select ref from public.worker_mobile_get_today_shifts(v_tok) limit 1) is distinct from public._shift_ref(v_sh) then fails := fails || '[T1b ref] '; end if;
+  if v_s is distinct from 'NDIS · Core|Community Access|12 Banksia St, Parramatta|50' then fails := fails || coalesce('[T1 today ' || coalesce(v_s, 'null') || '] ', '[worker_mobile_design_a1_regression.sql:51 failure (message had a NULL part)]'); end if;
+  if (select ref from public.worker_mobile_get_today_shifts(v_tok) limit 1) is distinct from public._shift_ref(v_sh) then fails := fails || coalesce('[T1b ref] ', '[worker_mobile_design_a1_regression.sql:52 failure (message had a NULL part)]'); end if;
 
   -- S1: shift detail — about, supports from the care plan, scheduled (non-PRN) medication, coordinator
   v_j := public.worker_mobile_get_shift(v_tok, v_sh);
-  if v_j->'client'->>'about' is distinct from '24 · Autism Spectrum Disorder' then fails := fails || '[S1 about ' || coalesce(v_j->'client'->>'about', 'null') || '] '; end if;
-  if v_j->'client'->>'first' is distinct from 'Sarah' then fails := fails || '[S1b first] '; end if;
-  if jsonb_array_length(v_j->'tasks') is distinct from 2 then fails := fails || '[S2 tasks ' || coalesce((v_j->'tasks')::text, 'null') || '] '; end if;
-  if (v_j->'medications')::text is distinct from '["Sertraline 50 mg (midday)"]' then fails := fails || '[S3 meds ' || coalesce((v_j->'medications')::text, 'null') || '] '; end if;
-  if v_j->>'coordinator' is distinct from 'Grace Kim' then fails := fails || '[S4 coordinator] '; end if;
-  if (v_j->>'km_rate')::numeric is distinct from public.ato_km_rate(v_local::date) then fails := fails || '[S5 km rate] '; end if;
+  if v_j->'client'->>'about' is distinct from '24 · Autism Spectrum Disorder' then fails := fails || coalesce('[S1 about ' || coalesce(v_j->'client'->>'about', 'null') || '] ', '[worker_mobile_design_a1_regression.sql:56 failure (message had a NULL part)]'); end if;
+  if v_j->'client'->>'first' is distinct from 'Sarah' then fails := fails || coalesce('[S1b first] ', '[worker_mobile_design_a1_regression.sql:57 failure (message had a NULL part)]'); end if;
+  if jsonb_array_length(v_j->'tasks') is distinct from 2 then fails := fails || coalesce('[S2 tasks ' || coalesce((v_j->'tasks')::text, 'null') || '] ', '[worker_mobile_design_a1_regression.sql:58 failure (message had a NULL part)]'); end if;
+  if (v_j->'medications')::text is distinct from '["Sertraline 50 mg (midday)"]' then fails := fails || coalesce('[S3 meds ' || coalesce((v_j->'medications')::text, 'null') || '] ', '[worker_mobile_design_a1_regression.sql:59 failure (message had a NULL part)]'); end if;
+  if v_j->>'coordinator' is distinct from 'Grace Kim' then fails := fails || coalesce('[S4 coordinator] ', '[worker_mobile_design_a1_regression.sql:60 failure (message had a NULL part)]'); end if;
+  if (v_j->>'km_rate')::numeric is distinct from public.ato_km_rate(v_local::date) then fails := fails || coalesce('[S5 km rate] ', '[worker_mobile_design_a1_regression.sql:61 failure (message had a NULL part)]'); end if;
   begin
     perform public.worker_mobile_get_shift(v_tok2, v_sh);
-    fails := fails || '[S6 other worker read the shift] ';
-  exception when others then if sqlerrm <> 'Shift not found for this worker' then fails := fails || '[S6 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[S6 other worker read the shift] ', '[worker_mobile_design_a1_regression.sql:64 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'Shift not found for this worker' then fails := fails || coalesce('[S6 unexpected: ' || sqlerrm || '] ', '[worker_mobile_design_a1_regression.sql:65 failure (message had a NULL part)]'); end if; end;
 
   -- C1: completion — unexplained missed supports are refused; then recorded with the reason
   v_j := public.worker_mobile_check_in(v_tok, v_sh, -33.8151, 151.0010);
-  if (v_j->>'ok')::boolean is not true then fails := fails || '[C0 check-in ' || coalesce(v_j::text, 'null') || '] '; end if;
+  if (v_j->>'ok')::boolean is not true then fails := fails || coalesce('[C0 check-in ' || coalesce(v_j::text, 'null') || '] ', '[worker_mobile_design_a1_regression.sql:69 failure (message had a NULL part)]'); end if;
   begin
     perform public.worker_mobile_complete_shift(v_tok, v_sh, -33.8151, 151.0010, 'Library visit went well; chose two books.', '{"mood":"good"}'::jsonb, 6.4, true, null,
       '[{"label":"Community outing — local library","done":true},{"label":"Meal preparation together","done":false}]'::jsonb, null, 'Prompted & taken', true);
-    fails := fails || '[C1 missed without reason] ';
-  exception when others then if sqlerrm <> 'missed_reason_required' then fails := fails || '[C1 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[C1 missed without reason] ', '[worker_mobile_design_a1_regression.sql:73 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'missed_reason_required' then fails := fails || coalesce('[C1 unexpected: ' || sqlerrm || '] ', '[worker_mobile_design_a1_regression.sql:74 failure (message had a NULL part)]'); end if; end;
 
   v_j := public.worker_mobile_complete_shift(v_tok, v_sh, -33.8151, 151.0010, 'Library visit went well; chose two books.', '{"mood":"good"}'::jsonb, 6.4, true, null,
     '[{"label":"Community outing — local library","done":true},{"label":"Meal preparation together","done":false}]'::jsonb, 'Sarah was tired after the outing', 'Prompted & taken', true);
-  if (v_j->>'supports_done')::int is distinct from 1 or (v_j->>'supports_total')::int is distinct from 2 then fails := fails || '[C2 supports ' || coalesce(v_j::text, 'null') || '] '; end if;
-  if v_j->>'ref' is distinct from public._shift_ref(v_sh) or (v_j->>'schads_level')::int is distinct from 3 then fails := fails || '[C3 ref/level ' || coalesce(v_j::text, 'null') || '] '; end if;
-  if (v_j->>'coordinators_notified')::int is distinct from 1 or v_j->>'coordinator' is distinct from 'Grace Kim' then fails := fails || '[C4 coordinator ' || coalesce(v_j::text, 'null') || '] '; end if;
-  if (v_j->>'km_amount')::numeric is distinct from round(6.4 * public.ato_km_rate(v_local::date), 2) then fails := fails || '[C5 km] '; end if;
+  if (v_j->>'supports_done')::int is distinct from 1 or (v_j->>'supports_total')::int is distinct from 2 then fails := fails || coalesce('[C2 supports ' || coalesce(v_j::text, 'null') || '] ', '[worker_mobile_design_a1_regression.sql:78 failure (message had a NULL part)]'); end if;
+  if v_j->>'ref' is distinct from public._shift_ref(v_sh) or (v_j->>'schads_level')::int is distinct from 3 then fails := fails || coalesce('[C3 ref/level ' || coalesce(v_j::text, 'null') || '] ', '[worker_mobile_design_a1_regression.sql:79 failure (message had a NULL part)]'); end if;
+  if (v_j->>'coordinators_notified')::int is distinct from 1 or v_j->>'coordinator' is distinct from 'Grace Kim' then fails := fails || coalesce('[C4 coordinator ' || coalesce(v_j::text, 'null') || '] ', '[worker_mobile_design_a1_regression.sql:80 failure (message had a NULL part)]'); end if;
+  if (v_j->>'km_amount')::numeric is distinct from round(6.4 * public.ato_km_rate(v_local::date), 2) then fails := fails || coalesce('[C5 km] ', '[worker_mobile_design_a1_regression.sql:81 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.client_notes where shift_id = v_sh
      and content like '%Supports: 1 of 2 delivered. Not delivered: Meal preparation together — Sarah was tired after the outing.%'
      and content like '%Medication: Prompted & taken.%' and content like '%Client transported.%';
-  if v_n is distinct from 1 then fails := fails || '[C6 note content] '; end if;
+  if v_n is distinct from 1 then fails := fails || coalesce('[C6 note content] ', '[worker_mobile_design_a1_regression.sql:85 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.notifications where user_id = v_coord and title = 'Shift completed — Sarah Mitchell' and type = 'warning';
-  if v_n is distinct from 1 then fails := fails || '[C7 coordinator notification ' || v_n || '] '; end if;
-  if (select allowances_json->>'client_transported' from public.client_shifts where id = v_sh) is distinct from 'true' then fails := fails || '[C8 transported] '; end if;
+  if v_n is distinct from 1 then fails := fails || coalesce('[C7 coordinator notification ' || v_n || '] ', '[worker_mobile_design_a1_regression.sql:87 failure (message had a NULL part)]'); end if;
+  if (select allowances_json->>'client_transported' from public.client_shifts where id = v_sh) is distinct from 'true' then fails := fails || coalesce('[C8 transported] ', '[worker_mobile_design_a1_regression.sql:88 failure (message had a NULL part)]'); end if;
 
   -- B1: brand stays ProtectorCare until the provider is verified
   v_j := public.worker_mobile_get_brand(v_tok);
-  if v_j->>'provider_name' is distinct from 'ProtectorCare' or v_j->>'first_name' is distinct from 'Alice' then fails := fails || '[B1 ' || coalesce(v_j::text, 'null') || '] '; end if;
+  if v_j->>'provider_name' is distinct from 'ProtectorCare' or v_j->>'first_name' is distinct from 'Alice' then fails := fails || coalesce('[B1 ' || coalesce(v_j::text, 'null') || '] ', '[worker_mobile_design_a1_regression.sql:92 failure (message had a NULL part)]'); end if;
   insert into public.tenant_registrations (tenant_id, program, status, verified_at) values (v_t, 'ndis', 'registered', now());
   v_j := public.worker_mobile_get_brand(v_tok);
-  if v_j->>'provider_name' is distinct from 'A1 Co' then fails := fails || '[B2 ' || coalesce(v_j::text, 'null') || '] '; end if;
+  if v_j->>'provider_name' is distinct from 'A1 Co' then fails := fails || coalesce('[B2 ' || coalesce(v_j::text, 'null') || '] ', '[worker_mobile_design_a1_regression.sql:95 failure (message had a NULL part)]'); end if;
 
   -- F1: funding tags
-  if public._shift_funding_tag('aged_care', null, 'HCP L4') is distinct from 'Aged Care · HCP L4' then fails := fails || '[F1] '; end if;
-  if public._shift_funding_tag('ndis', '15_056_0128_1_3', null) is distinct from 'NDIS · Capacity Building' then fails := fails || '[F2] '; end if;
+  if public._shift_funding_tag('aged_care', null, 'HCP L4') is distinct from 'Aged Care · HCP L4' then fails := fails || coalesce('[F1] ', '[worker_mobile_design_a1_regression.sql:98 failure (message had a NULL part)]'); end if;
+  if public._shift_funding_tag('ndis', '15_056_0128_1_3', null) is distinct from 'NDIS · Capacity Building' then fails := fails || coalesce('[F2] ', '[worker_mobile_design_a1_regression.sql:99 failure (message had a NULL part)]'); end if;
 
-  if fails <> '' then raise exception 'worker mobile design A1 regression failed: %', fails; end if;
+  if fails is distinct from '' then raise exception 'worker mobile design A1 regression failed: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'worker mobile design A1 regression: all checks passed';
 end $$;
 

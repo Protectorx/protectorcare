@@ -52,19 +52,19 @@ begin
   perform set_config('role', 'authenticated', true);
   -- A
   perform set_config('request.jwt.claims', json_build_object('sub', v_emp_user, 'role', 'authenticated')::text, true);
-  begin perform public.migration_import_shifts(v_rows, false); fails := fails || '[A1 an employee ran the import] ';
+  begin perform public.migration_import_shifts(v_rows, false); fails := fails || coalesce('[A1 an employee ran the import] ', '[shift_import_regression.sql:55 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_aud, 'role', 'authenticated')::text, true);
-  begin perform public.migration_import_shifts(v_rows, true); fails := fails || '[A2 an auditor ran the import] ';
+  begin perform public.migration_import_shifts(v_rows, true); fails := fails || coalesce('[A2 an auditor ran the import] ', '[shift_import_regression.sql:58 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
 
   -- D: clean dry run then commit
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   v_j := public.migration_import_shifts(v_rows, false);
-  if (v_j->>'valid')::int <> 3 or (v_j->>'committed')::boolean then fails := fails || '[D1 clean dry run: ' || (v_j->'rows')::text || '] '; end if;
+  if (v_j->>'valid')::int is distinct from 3 or coalesce((v_j->>'committed')::boolean, true) then fails := fails || coalesce('[D1 clean dry run: ' || (v_j->'rows')::text || '] ', '[shift_import_regression.sql:64 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true); reset role;
   select count(*) into v_n from public.client_shifts where tenant_id = v_a;
-  if v_n <> 1 then fails := fails || '[D2 a dry run wrote shifts] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[D2 a dry run wrote shifts] ', '[shift_import_regression.sql:67 failure (message had a NULL part)]'); end if;
 
   -- R / V / O: a file with problems
   perform set_config('role', 'authenticated', true);
@@ -85,54 +85,54 @@ begin
     -- O: Tom already has a shift d1 13–15; Tom with Alex at 14:00 clashes for the client (table rule)
     jsonb_build_object('row', 13, 'client', 'Tom Import', 'worker', 'alex@shi.test', 'shift_date', d1::text, 'start_time', '14:30', 'end_time', '16:00')
   ), true);
-  if (v_j->>'committed')::boolean then fails := fails || '[D3 a file with errors committed] '; end if;
+  if coalesce((v_j->>'committed')::boolean, true) then fails := fails || coalesce('[D3 a file with errors committed] ', '[shift_import_regression.sql:88 failure (message had a NULL part)]'); end if;
   select string_agg(format('%s:%s', e->>'row', jsonb_array_length(e->'errors')), ' ') into v_s
-    from jsonb_array_elements(v_j->'rows') e where jsonb_array_length(e->'errors') = 0 and e->>'row' <> '10';
-  if v_s is not null then fails := fails || '[V0 rows passed that should fail: ' || v_s || '] '; end if;
+    from jsonb_array_elements(v_j->'rows') e where coalesce(jsonb_array_length(e->'errors'), 0) = 0 and e->>'row' is distinct from '10';
+  if v_s is not null then fails := fails || coalesce('[V0 rows passed that should fail: ' || v_s || '] ', '[shift_import_regression.sql:91 failure (message had a NULL part)]'); end if;
   select string_agg(e->>'row' || '=' || (e->'errors')::text, ' | ') into function_errors from jsonb_array_elements(v_j->'rows') e;
-  if function_errors not like '%2=["2 clients match%' then fails := fails || '[R1 ambiguous client] '; end if;
-  if function_errors not like '%3=["Client %Other Tenant Client%not found%' then fails := fails || '[R2 other tenant client resolved] '; end if;
-  if function_errors not like '%4=[%Worker%bworker@shi.test%not found%' then fails := fails || '[R3 other tenant worker resolved] '; end if;
-  if function_errors not like '%5=[%is inactive%' then fails := fails || '[R4 inactive worker] '; end if;
-  if function_errors not like '%6=[%Date%isn''t valid%Start time%' then fails := fails || '[V1 unnormalised date/time accepted] '; end if;
-  if function_errors not like '%7=[%Start and end time are the same%' then fails := fails || '[V2 equal times] '; end if;
-  if function_errors not like '%8=[%can''t be in the past%' then fails := fails || '[V3 past scheduled shift] '; end if;
-  if function_errors not like '%9=[%completed history is not importable%' then fails := fails || '[V4 completed status] '; end if;
-  if function_errors not like '%11=[%Overlaps row 10 for the same client%' then fails := fails || '[O1 in-file overlap] '; end if;
-  if function_errors not like '%12=[%Sam Import already has a shift then%' then fails := fails || '[O2 worker overlap with existing] '; end if;
-  if function_errors not like '%13=[%This client already has a shift at that time%' then fails := fails || '[O3 client overlap with existing (table rule)] '; end if;
+  if coalesce(function_errors, '') not like '%2=["2 clients match%' then fails := fails || coalesce('[R1 ambiguous client] ', '[shift_import_regression.sql:93 failure (message had a NULL part)]'); end if;
+  if coalesce(function_errors, '') not like '%3=["Client %Other Tenant Client%not found%' then fails := fails || coalesce('[R2 other tenant client resolved] ', '[shift_import_regression.sql:94 failure (message had a NULL part)]'); end if;
+  if coalesce(function_errors, '') not like '%4=[%Worker%bworker@shi.test%not found%' then fails := fails || coalesce('[R3 other tenant worker resolved] ', '[shift_import_regression.sql:95 failure (message had a NULL part)]'); end if;
+  if coalesce(function_errors, '') not like '%5=[%is inactive%' then fails := fails || coalesce('[R4 inactive worker] ', '[shift_import_regression.sql:96 failure (message had a NULL part)]'); end if;
+  if coalesce(function_errors, '') not like '%6=[%Date%isn''t valid%Start time%' then fails := fails || coalesce('[V1 unnormalised date/time accepted] ', '[shift_import_regression.sql:97 failure (message had a NULL part)]'); end if;
+  if coalesce(function_errors, '') not like '%7=[%Start and end time are the same%' then fails := fails || coalesce('[V2 equal times] ', '[shift_import_regression.sql:98 failure (message had a NULL part)]'); end if;
+  if coalesce(function_errors, '') not like '%8=[%can''t be in the past%' then fails := fails || coalesce('[V3 past scheduled shift] ', '[shift_import_regression.sql:99 failure (message had a NULL part)]'); end if;
+  if coalesce(function_errors, '') not like '%9=[%completed history is not importable%' then fails := fails || coalesce('[V4 completed status] ', '[shift_import_regression.sql:100 failure (message had a NULL part)]'); end if;
+  if coalesce(function_errors, '') not like '%11=[%Overlaps row 10 for the same client%' then fails := fails || coalesce('[O1 in-file overlap] ', '[shift_import_regression.sql:101 failure (message had a NULL part)]'); end if;
+  if coalesce(function_errors, '') not like '%12=[%Sam Import already has a shift then%' then fails := fails || coalesce('[O2 worker overlap with existing] ', '[shift_import_regression.sql:102 failure (message had a NULL part)]'); end if;
+  if coalesce(function_errors, '') not like '%13=[%This client already has a shift at that time%' then fails := fails || coalesce('[O3 client overlap with existing (table rule)] ', '[shift_import_regression.sql:103 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true); reset role;
   select count(*) into v_n from public.client_shifts where tenant_id = v_a;
-  if v_n <> 1 then fails := fails || '[D4 a failed commit wrote shifts] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[D4 a failed commit wrote shifts] ', '[shift_import_regression.sql:106 failure (message had a NULL part)]'); end if;
 
   -- D: clean commit
   perform set_config('role', 'authenticated', true);
   v_j := public.migration_import_shifts(v_rows, true);
-  if not (v_j->>'committed')::boolean or (v_j->>'created')::int <> 3 then fails := fails || '[D5 clean commit: ' || v_j::text || '] '; end if;
+  if not coalesce((v_j->>'committed')::boolean, false) or (v_j->>'created')::int is distinct from 3 then fails := fails || coalesce('[D5 clean commit: ' || v_j::text || '] ', '[shift_import_regression.sql:111 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true); reset role;
   select count(*) into v_n from public.client_shifts where tenant_id = v_a and client_id = v_jane;
-  if v_n <> 3 then fails := fails || format('[D6 expected 3 Jane shifts, got %s] ', v_n); end if;
+  if v_n <> 3 then fails := fails || coalesce(format('[D6 expected 3 Jane shifts, got %s] ', v_n), '[shift_import_regression.sql:114 failure (message had a NULL part)]'); end if;
   if not exists (select 1 from public.client_shifts where client_id = v_jane and shift_date = d2 and start_time = '22:00' and end_time = '06:00' and notes = 'overnight' and employee_id = v_alex) then
-    fails := fails || '[D7 overnight row not stored as given] '; end if;
+    fails := fails || coalesce('[D7 overnight row not stored as given] ', '[shift_import_regression.sql:116 failure (message had a NULL part)]'); end if;
   if not exists (select 1 from public.client_shifts where client_id = v_jane and status = 'cancelled' and employee_id = v_sam) then
-    fails := fails || '[D8 cancelled row not stored] '; end if;
+    fails := fails || coalesce('[D8 cancelled row not stored] ', '[shift_import_regression.sql:118 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.audit_logs where tenant_id = v_a and action = 'data_import' and entity_type = 'client_shifts' and user_id = v_mgr
      and (new_data->>'created')::int = 3 and jsonb_array_length(new_data->'shift_ids') = 3;
-  if v_n <> 1 then fails := fails || '[D9 audit log entry missing] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[D9 audit log entry missing] ', '[shift_import_regression.sql:121 failure (message had a NULL part)]'); end if;
   -- Re-importing the same file now clashes with what was imported (nothing doubles up).
   perform set_config('role', 'authenticated', true);
   v_j := public.migration_import_shifts(v_rows, true);
-  if (v_j->>'committed')::boolean then fails := fails || '[D10 the same file imported twice] '; end if;
+  if coalesce((v_j->>'committed')::boolean, true) then fails := fails || coalesce('[D10 the same file imported twice] ', '[shift_import_regression.sql:125 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true); reset role;
 
   -- H
   select string_agg(p.oid::regprocedure::text, ', ') into v_s from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public' and p.proname = 'migration_import_shifts'
      and (not p.prosecdef or p.provolatile <> 'v' or not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%'));
-  if v_s is not null then fails := fails || '[H1 ' || v_s || '] '; end if;
-  if has_function_privilege('anon', 'public.migration_import_shifts(jsonb, boolean)', 'execute') then fails := fails || '[H2 anon can import] '; end if;
+  if v_s is not null then fails := fails || coalesce('[H1 ' || v_s || '] ', '[shift_import_regression.sql:132 failure (message had a NULL part)]'); end if;
+  if has_function_privilege('anon', 'public.migration_import_shifts(jsonb, boolean)', 'execute') then fails := fails || coalesce('[H2 anon can import] ', '[shift_import_regression.sql:133 failure (message had a NULL part)]'); end if;
 
-  if fails <> '' then raise exception 'SHIFT IMPORT REGRESSION FAILED: %', fails; end if;
+  if fails is distinct from '' then raise exception 'SHIFT IMPORT REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'shift import regression: all checks passed';
 end $$;
 

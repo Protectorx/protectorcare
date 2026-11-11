@@ -37,22 +37,22 @@ begin
   select * into v_rep from public.rp_monthly_reports
    where tenant_id = v_t and period_month = v_month;
   if v_rep.id is null then
-    fails := fails || ' [M1 no monthly report row was created]';
+    fails := fails || coalesce(' [M1 no monthly report row was created]', '[rp_bsp_regression.sql:40 failure (message had a NULL part)]');
   else
-    if v_rep.use_count <> 2 or v_rep.nil_use then
-      fails := fails || format(' [M1b use_count should be 2 non-nil, got %s nil=%s]', v_rep.use_count, v_rep.nil_use);
+    if v_rep.use_count is distinct from 2 or v_rep.nil_use then
+      fails := fails || coalesce(format(' [M1b use_count should be 2 non-nil, got %s nil=%s]', v_rep.use_count, v_rep.nil_use), '[rp_bsp_regression.sql:43 failure (message had a NULL part)]');
     end if;
     v_expected := public.add_business_days(date_trunc('month', current_date)::timestamptz, 5,
                                            public.tenant_jurisdiction(v_t));
-    if abs(extract(epoch from (v_rep.due_at - v_expected))) > 120 then
-      fails := fails || format(' [M1c due %s should be 5 business days after month end (%s)]', v_rep.due_at, v_expected);
+    if v_rep.due_at is null or v_expected is null or abs(extract(epoch from (v_rep.due_at - v_expected))) > 120 then
+      fails := fails || coalesce(format(' [M1c due %s should be 5 business days after month end (%s)]', v_rep.due_at, v_expected), '[rp_bsp_regression.sql:48 failure (message had a NULL part)]');
     end if;
   end if;
 
   -- ---- M2: idempotent — a second run creates nothing new -----------------
   perform public.run_rp_monthly_cycle();
   if (select count(*) from public.rp_monthly_reports where tenant_id = v_t and period_month = v_month) <> 1 then
-    fails := fails || ' [M2 the cycle duplicated the monthly report row]';
+    fails := fails || coalesce(' [M2 the cycle duplicated the monthly report row]', '[rp_bsp_regression.sql:55 failure (message had a NULL part)]');
   end if;
 
   -- ---- M3: a tenant with an active RPA but ZERO uses still gets a NIL row
@@ -66,7 +66,7 @@ begin
     perform public.run_rp_monthly_cycle();
     if not exists (select 1 from public.rp_monthly_reports
                     where tenant_id = v_t2 and period_month = v_month and nil_use and use_count = 0) then
-      fails := fails || ' [M3 nil-use month did not get a nil report row]';
+      fails := fails || coalesce(' [M3 nil-use month did not get a nil report row]', '[rp_bsp_regression.sql:69 failure (message had a NULL part)]');
     end if;
   end;
 
@@ -77,11 +77,11 @@ begin
   perform set_config('request.jwt.claims', jsonb_build_object('sub', gen_random_uuid(), 'role', 'authenticated')::text, true);
   begin
     update public.restrictive_practice_uses set details = 'tampered' where id = v_use;
-    fails := fails || ' [U1 a use record was edited — append-only failed]';
+    fails := fails || coalesce(' [U1 a use record was edited — append-only failed]', '[rp_bsp_regression.sql:80 failure (message had a NULL part)]');
   exception when others then null; end;
   begin
     delete from public.restrictive_practice_uses where id = v_use;
-    fails := fails || ' [U1b a use record was deleted — append-only failed]';
+    fails := fails || coalesce(' [U1b a use record was deleted — append-only failed]', '[rp_bsp_regression.sql:84 failure (message had a NULL part)]');
   exception when others then null; end;
   perform set_config('request.jwt.claims', null, true);
 
@@ -90,21 +90,21 @@ begin
   values (v_t, v_c, date '2026-08-01');
   select * into v_bsp from public.behaviour_support_plans
    where tenant_id = v_t and client_id = v_c;
-  if v_bsp.interim_due <> date '2026-09-01' or v_bsp.comprehensive_due <> date '2027-02-01' then
-    fails := fails || format(' [B1 clocks wrong: interim %s (want 2026-09-01), comprehensive %s (want 2027-02-01)]',
-                             v_bsp.interim_due, v_bsp.comprehensive_due);
+  if v_bsp.interim_due is distinct from date '2026-09-01' or v_bsp.comprehensive_due is distinct from date '2027-02-01' then
+    fails := fails || coalesce(format(' [B1 clocks wrong: interim %s (want 2026-09-01), comprehensive %s (want 2027-02-01)]',
+                             v_bsp.interim_due, v_bsp.comprehensive_due), '[rp_bsp_regression.sql:94 failure (message had a NULL part)]');
   end if;
 
   -- Correcting the engagement date moves the clocks.
   update public.behaviour_support_plans set engaged_on = date '2026-08-15' where id = v_bsp.id;
   select * into v_bsp from public.behaviour_support_plans where id = v_bsp.id;
-  if v_bsp.interim_due <> date '2026-09-15' or v_bsp.comprehensive_due <> date '2027-02-15' then
-    fails := fails || format(' [B1b corrected engagement did not move the clocks: %s / %s]',
-                             v_bsp.interim_due, v_bsp.comprehensive_due);
+  if v_bsp.interim_due is distinct from date '2026-09-15' or v_bsp.comprehensive_due is distinct from date '2027-02-15' then
+    fails := fails || coalesce(format(' [B1b corrected engagement did not move the clocks: %s / %s]',
+                             v_bsp.interim_due, v_bsp.comprehensive_due), '[rp_bsp_regression.sql:102 failure (message had a NULL part)]');
   end if;
 
-  if fails <> '' then
-    raise exception 'RP/BSP REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'RP/BSP REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'rp/bsp regression: all checks passed';
 end $$;

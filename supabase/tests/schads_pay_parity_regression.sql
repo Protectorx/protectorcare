@@ -1158,11 +1158,11 @@ begin
            (c->>'casualLoading')::numeric, (c->>'minEng')::numeric);
     for k in select jsonb_object_keys(c->'expected') loop
       if jsonb_typeof(c->'expected'->k) = 'number' then
-        if abs((r->>k)::numeric - (c->'expected'->>k)::numeric) > 0.01 then
-          fails := fails || format('[C %s: %s sql=%s ts=%s] ', c->>'name', k, r->>k, c->'expected'->>k);
+        if coalesce(abs((r->>k)::numeric - (c->'expected'->>k)::numeric) > 0.01, true) then
+          fails := fails || coalesce(format('[C %s: %s sql=%s ts=%s] ', c->>'name', k, r->>k, c->'expected'->>k), '[schads_pay_parity_regression.sql:1162 failure (message had a NULL part)]');
         end if;
       elsif (r->>k) is distinct from (c->'expected'->>k) then
-        fails := fails || format('[C %s: %s sql=%s ts=%s] ', c->>'name', k, r->>k, c->'expected'->>k);
+        fails := fails || coalesce(format('[C %s: %s sql=%s ts=%s] ', c->>'name', k, r->>k, c->'expected'->>k), '[schads_pay_parity_regression.sql:1165 failure (message had a NULL part)]');
       end if;
       n_checked := n_checked + 1;
     end loop;
@@ -1174,11 +1174,11 @@ begin
     r := public._schads_calc_sleepover_by_date(c->'rate', c->'bands', v_hol, (c->>'casual')::boolean, 0.25);
     for k in select jsonb_object_keys(c->'expected') loop
       if jsonb_typeof(c->'expected'->k) = 'number' then
-        if abs((r->>k)::numeric - (c->'expected'->>k)::numeric) > 0.01 then
-          fails := fails || format('[S %s: %s sql=%s ts=%s] ', c->>'name', k, r->>k, c->'expected'->>k);
+        if coalesce(abs((r->>k)::numeric - (c->'expected'->>k)::numeric) > 0.01, true) then
+          fails := fails || coalesce(format('[S %s: %s sql=%s ts=%s] ', c->>'name', k, r->>k, c->'expected'->>k), '[schads_pay_parity_regression.sql:1178 failure (message had a NULL part)]');
         end if;
       elsif (r->>k) is distinct from (c->'expected'->>k) then
-        fails := fails || format('[S %s: %s sql=%s ts=%s] ', c->>'name', k, r->>k, c->'expected'->>k);
+        fails := fails || coalesce(format('[S %s: %s sql=%s ts=%s] ', c->>'name', k, r->>k, c->'expected'->>k), '[schads_pay_parity_regression.sql:1181 failure (message had a NULL part)]');
       end if;
       n_checked := n_checked + 1;
     end loop;
@@ -1189,14 +1189,14 @@ begin
     r := public._schads_sleepover_bands_by_date(c->'periods', fx->>'tz');
     if (select array_agg(x order by x) from jsonb_object_keys(r) x) is distinct from
        (select array_agg(x order by x) from jsonb_object_keys(c->'expected') x) then
-      fails := fails || format('[B %s: dates sql=%s ts=%s] ', c->>'name', r, c->'expected');
+      fails := fails || coalesce(format('[B %s: dates sql=%s ts=%s] ', c->>'name', r, c->'expected'), '[schads_pay_parity_regression.sql:1192 failure (message had a NULL part)]');
     else
       for k in select jsonb_object_keys(c->'expected') loop
-        if abs((r->k->>'nightHours')::numeric - (c->'expected'->k->>'nightHours')::numeric) > 0.001
+        if coalesce(abs((r->k->>'nightHours')::numeric - (c->'expected'->k->>'nightHours')::numeric) > 0.001
            or abs((r->k->>'eveningHours')::numeric - (c->'expected'->k->>'eveningHours')::numeric) > 0.001
            or abs((r->k->>'normalHours')::numeric - (c->'expected'->k->>'normalHours')::numeric) > 0.001
-           or abs((r->k->>'totalHours')::numeric - (c->'expected'->k->>'totalHours')::numeric) > 0.001 then
-          fails := fails || format('[B %s %s: sql=%s ts=%s] ', c->>'name', k, r->k, c->'expected'->k);
+           or abs((r->k->>'totalHours')::numeric - (c->'expected'->k->>'totalHours')::numeric) > 0.001, true) then
+          fails := fails || coalesce(format('[B %s %s: sql=%s ts=%s] ', c->>'name', k, r->k, c->'expected'->k), '[schads_pay_parity_regression.sql:1199 failure (message had a NULL part)]');
         end if;
         n_checked := n_checked + 1;
       end loop;
@@ -1207,7 +1207,7 @@ begin
   for c in select x from jsonb_array_elements(fx->'dayType') x loop
     select coalesce(array_agg(h::date), '{}'::date[]) into v_hol from jsonb_array_elements_text(c->'holidays') h;
     if public._schads_day_type((c->>'date')::date, v_hol) is distinct from c->>'expected' then
-      fails := fails || format('[D %s: sql=%s ts=%s] ', c->>'date', public._schads_day_type((c->>'date')::date, v_hol), c->>'expected');
+      fails := fails || coalesce(format('[D %s: sql=%s ts=%s] ', c->>'date', public._schads_day_type((c->>'date')::date, v_hol), c->>'expected'), '[schads_pay_parity_regression.sql:1210 failure (message had a NULL part)]');
     end if;
     n_checked := n_checked + 1;
   end loop;
@@ -1216,14 +1216,14 @@ begin
   for c in select x from jsonb_array_elements(fx->'loading') x loop
     select b.night_minutes, b.evening_minutes, b.normal_minutes into v_n, v_e, v_o
       from public._schads_band_minutes(public._schads_hm_minutes(c->>'start'), public._schads_hm_minutes(c->>'end')) b;
-    if v_n <> (c->'expected'->>'nightMinutes')::int or v_e <> (c->'expected'->>'eveningMinutes')::int
-       or v_o <> (c->'expected'->>'normalMinutes')::int then
-      fails := fails || format('[L %s-%s: sql=%s/%s/%s ts=%s] ', c->>'start', c->>'end', v_n, v_e, v_o, c->'expected');
+    if v_n is distinct from (c->'expected'->>'nightMinutes')::int or v_e is distinct from (c->'expected'->>'eveningMinutes')::int
+       or v_o is distinct from (c->'expected'->>'normalMinutes')::int then
+      fails := fails || coalesce(format('[L %s-%s: sql=%s/%s/%s ts=%s] ', c->>'start', c->>'end', v_n, v_e, v_o, c->'expected'), '[schads_pay_parity_regression.sql:1221 failure (message had a NULL part)]');
     end if;
     n_checked := n_checked + 1;
   end loop;
 
-  if fails <> '' then raise exception 'SCHADS parity FAIL: %', fails; end if;
+  if fails is distinct from '' then raise exception 'SCHADS parity FAIL: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'SCHADS parity PASS (% comparisons)', n_checked;
 end $parity$;
 

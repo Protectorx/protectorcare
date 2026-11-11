@@ -32,41 +32,41 @@ begin
   -- a draft can't be varied; edit recomputes the total
   begin
     perform public.create_service_agreement_variation(v_sa, 'x');
-    fails := fails || '[D1 draft varied] ';
-  exception when others then if sqlerrm <> 'only_signed_can_be_varied' then fails := fails || '[D1 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[D1 draft varied] ', '[service_agreement_register_regression.sql:35 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'only_signed_can_be_varied' then fails := fails || coalesce('[D1 unexpected: ' || sqlerrm || '] ', '[service_agreement_register_regression.sql:36 failure (message had a NULL part)]'); end if; end;
   v_j := public.update_service_agreement_draft(v_sa,
     '[{"description":"Self-care","hours":100,"unit_price":70},{"description":"Transport","amount":3000}]'::jsonb,
     current_date, current_date + 365, 'first');
-  if (v_j->>'total_value')::numeric is distinct from 10000 then fails := fails || '[D2 total ' || coalesce(v_j::text, 'null') || '] '; end if;
+  if (v_j->>'total_value')::numeric is distinct from 10000 then fails := fails || coalesce('[D2 total ' || coalesce(v_j::text, 'null') || '] ', '[service_agreement_register_regression.sql:40 failure (message had a NULL part)]'); end if;
   begin
     perform public.update_service_agreement_draft(v_sa, '[]'::jsonb, current_date, current_date - 1, null);
-    fails := fails || '[D3 end before start accepted] ';
-  exception when others then if sqlerrm <> 'end_before_start' then fails := fails || '[D3 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[D3 end before start accepted] ', '[service_agreement_register_regression.sql:43 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'end_before_start' then fails := fails || coalesce('[D3 unexpected: ' || sqlerrm || '] ', '[service_agreement_register_regression.sql:44 failure (message had a NULL part)]'); end if; end;
 
   perform public.record_service_agreement_signed(v_sa, 'client-docs/' || v_t || '/' || v_c || '/signed.pdf', 'signed.pdf');
   begin
     perform public.update_service_agreement_draft(v_sa, '[]'::jsonb, null, null, null);
-    fails := fails || '[D4 signed edited] ';
-  exception when others then if sqlerrm <> 'not_draft' then fails := fails || '[D4 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[D4 signed edited] ', '[service_agreement_register_regression.sql:49 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_draft' then fails := fails || coalesce('[D4 unexpected: ' || sqlerrm || '] ', '[service_agreement_register_regression.sql:50 failure (message had a NULL part)]'); end if; end;
 
   -- spend 70% → no alert; 85% → 80% alert once; 110% → 100% alert
   perform set_config('role', 'postgres', true); reset role;
   update public.funding_buckets set spent_amount = 7000 where id = v_b;
-  if exists (select 1 from public.service_agreements where id = v_sa and alert_80_at is not null) then fails := fails || '[T1 early alert] '; end if;
+  if exists (select 1 from public.service_agreements where id = v_sa and alert_80_at is not null) then fails := fails || coalesce('[T1 early alert] ', '[service_agreement_register_regression.sql:55 failure (message had a NULL part)]'); end if;
   update public.funding_buckets set spent_amount = 8000, committed_amount = 500 where id = v_b;
   update public.funding_buckets set committed_amount = 600 where id = v_b;
   select count(*) into v_n from public.notifications where user_id = v_mgr and title = 'Service agreement 80% used';
-  if v_n <> 1 then fails := fails || '[T2 80% alerts ' || v_n || '] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[T2 80% alerts ' || v_n || '] ', '[service_agreement_register_regression.sql:59 failure (message had a NULL part)]'); end if;
 
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   select threshold, pct_used into v_s, v_v from public.service_agreement_register() where id = v_sa;
-  if v_s is distinct from 'over_80' or v_v is distinct from 86.0 then fails := fails || '[R1 register ' || coalesce(v_s, 'null') || '/' || coalesce(v_v::text, 'null') || '] '; end if;
+  if v_s is distinct from 'over_80' or v_v is distinct from 86.0 then fails := fails || coalesce('[R1 register ' || coalesce(v_s, 'null') || '/' || coalesce(v_v::text, 'null') || '] ', '[service_agreement_register_regression.sql:64 failure (message had a NULL part)]'); end if;
 
   perform set_config('role', 'postgres', true); reset role;
   update public.funding_buckets set spent_amount = 11000, committed_amount = 0 where id = v_b;
   select count(*) into v_n from public.notifications where user_id = v_mgr and title = 'Service agreement fully used';
-  if v_n <> 1 then fails := fails || '[T3 100% alerts ' || v_n || '] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[T3 100% alerts ' || v_n || '] ', '[service_agreement_register_regression.sql:69 failure (message had a NULL part)]'); end if;
 
   -- vary: one open variation at a time; signing it supersedes the parent and restarts the count
   perform set_config('role', 'authenticated', true);
@@ -74,17 +74,17 @@ begin
   v_var := public.create_service_agreement_variation(v_sa, 'More hours');
   begin
     perform public.create_service_agreement_variation(v_sa, 'again');
-    fails := fails || '[V1 second variation] ';
-  exception when others then if sqlerrm <> 'variation_already_open' then fails := fails || '[V1 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[V1 second variation] ', '[service_agreement_register_regression.sql:77 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'variation_already_open' then fails := fails || coalesce('[V1 unexpected: ' || sqlerrm || '] ', '[service_agreement_register_regression.sql:78 failure (message had a NULL part)]'); end if; end;
   select open_variation_id into v_s from public.service_agreement_register() where id = v_sa;
-  if v_s is distinct from v_var::text then fails := fails || '[V2 open variation not shown] '; end if;
+  if v_s is distinct from v_var::text then fails := fails || coalesce('[V2 open variation not shown] ', '[service_agreement_register_regression.sql:80 failure (message had a NULL part)]'); end if;
   perform public.update_service_agreement_draft(v_var, '[{"description":"Self-care","amount":20000}]'::jsonb, current_date, current_date + 365, 'v2');
   perform public.record_service_agreement_signed(v_var, 'client-docs/' || v_t || '/' || v_c || '/v2.pdf', 'v2.pdf');
   perform set_config('role', 'postgres', true); reset role;
   select string_agg(version || ':' || status, ',' order by version) into v_s from public.service_agreements where client_id = v_c;
-  if v_s is distinct from '1:superseded,2:signed' then fails := fails || '[V3 chain ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from '1:superseded,2:signed' then fails := fails || coalesce('[V3 chain ' || coalesce(v_s, 'null') || '] ', '[service_agreement_register_regression.sql:85 failure (message had a NULL part)]'); end if;
   if exists (select 1 from public.service_agreements where id = v_var and (alert_80_at is not null or alert_100_at is not null)) then
-    fails := fails || '[V4 55% should not alert] ';
+    fails := fails || coalesce('[V4 55% should not alert] ', '[service_agreement_register_regression.sql:87 failure (message had a NULL part)]');
   end if;
 
   -- cancel only drafts/sent; register hidden from non-staff
@@ -92,14 +92,14 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   begin
     perform public.cancel_service_agreement_draft(v_var);
-    fails := fails || '[C1 signed cancelled] ';
-  exception when others then if sqlerrm <> 'not_cancellable' then fails := fails || '[C1 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[C1 signed cancelled] ', '[service_agreement_register_regression.sql:95 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_cancellable' then fails := fails || coalesce('[C1 unexpected: ' || sqlerrm || '] ', '[service_agreement_register_regression.sql:96 failure (message had a NULL part)]'); end if; end;
   perform set_config('request.jwt.claims', json_build_object('sub', gen_random_uuid(), 'role', 'authenticated')::text, true);
   select count(*) into v_n from public.service_agreement_register();
-  if v_n <> 0 then fails := fails || '[C2 register leaked ' || v_n || '] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[C2 register leaked ' || v_n || '] ', '[service_agreement_register_regression.sql:99 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true); reset role;
 
-  if fails <> '' then raise exception 'service agreement register regression failed: %', fails; end if;
+  if fails is distinct from '' then raise exception 'service agreement register regression failed: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'service agreement register regression: all checks passed';
 end $$;
 

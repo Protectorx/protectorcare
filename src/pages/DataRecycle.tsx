@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
+import { dbUntyped } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -11,6 +11,7 @@ import { Recycle, Trash2, RotateCcw, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { invoiceRestoreRefusal } from "@/lib/billing-week";
 
 const SOFT_DELETE_TABLES = [
   { table: "crm_contacts", label: "Contact", nameCol: "name" },
@@ -36,6 +37,14 @@ type DeletedRecord = {
   table: string;
 };
 
+/** A soft-deleted row as the list reads it (id, deleted_at and the table's name column). */
+type DeletedRow = { id: string; deleted_at: string } & Record<string, string | null>;
+
+/** The restore changed no row: the record was restored or purged meanwhile, or the caller may not change it. */
+class NothingRestored extends Error {
+  constructor() { super("Nothing was restored."); }
+}
+
 export default function DataRecycle() {
   const { tenantId } = useAuth();
   const queryClient = useQueryClient();
@@ -47,15 +56,16 @@ export default function DataRecycle() {
     queryFn: async () => {
       const results: DeletedRecord[] = [];
       for (const t of SOFT_DELETE_TABLES) {
-        const { data, error } = await supabase
-          .from(t.table as any)
+        // The table is picked at run time from the list above, which the generated types can't follow.
+        const { data, error } = await dbUntyped
+          .from(t.table)
           .select(`id, deleted_at, ${t.nameCol}`)
           .not("deleted_at", "is", null)
           .order("deleted_at", { ascending: false })
           .limit(50);
         if (error) throw error;
         if (data) {
-          data.forEach((r: any) =>
+          (data as DeletedRow[]).forEach((r) =>
             results.push({
               id: r.id,
               name: r[t.nameCol] || r.id.slice(0, 8),
@@ -71,22 +81,36 @@ export default function DataRecycle() {
     enabled: !!tenantId,
   });
 
+  // "Restored" only for a row the server says it changed. A refused restore - e.g. a deleted invoice whose visits need
+  // their sign-offs again (FIXES7 D22) - changes nothing and is shown as the error it is, in plain words.
   const restoreMutation = useMutation({
     mutationFn: async ({ table, id }: { table: string; id: string }) => {
       setActionId(id);
-      const { error } = await supabase
-        .from(table as any)
-        .update({ deleted_at: null } as any)
-        .eq("id", id);
+      const { data, error } = await dbUntyped
+        .from(table)
+        .update({ deleted_at: null })
+        .eq("id", id)
+        .select("id");
       if (error) throw error;
+      if (!Array.isArray(data) || data.length === 0) throw new NothingRestored();
     },
     onSuccess: () => {
       toast.success("Record restored");
       queryClient.invalidateQueries({ queryKey: ["data_recycle"] });
       setActionId(null);
     },
-    onError: (err: any) => {
-      toast.error("Restore failed: " + err.message);
+    onError: (err: Error) => {
+      const refusal = invoiceRestoreRefusal(err);
+      if (err instanceof NothingRestored) {
+        toast.error("Nothing was restored.", {
+          description: "The record may have been restored or purged meanwhile, or you can't change it. The list has been refreshed.",
+        });
+        queryClient.invalidateQueries({ queryKey: ["data_recycle"] });
+      } else if (refusal) {
+        toast.error(refusal.message, { description: refusal.description });
+      } else {
+        toast.error("Restore failed: " + err.message);
+      }
       setActionId(null);
     },
   });
@@ -101,7 +125,7 @@ export default function DataRecycle() {
       queryClient.invalidateQueries({ queryKey: ["data_recycle"] });
       setActionId(null);
     },
-    onError: (err: any) => {
+    onError: (err: Error) => {
       toast.error("Delete failed: " + err.message);
       setActionId(null);
     },

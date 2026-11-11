@@ -32,20 +32,20 @@ begin
   -- H1a: check-in far from the shift is refused
   begin
     insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in) values (v_t, v_c, v_emp, v_sh, now() + interval '3 days');
-    fails := fails || '[H1a check-in days ahead accepted] ';
-  exception when others then if sqlerrm <> 'outside_shift_window' then fails := fails || '[H1a unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[H1a check-in days ahead accepted] ', '[fix_first_hardening_regression.sql:35 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'outside_shift_window' then fails := fails || coalesce('[H1a unexpected: ' || sqlerrm || '] ', '[fix_first_hardening_regression.sql:36 failure (message had a NULL part)]'); end if; end;
 
   -- H1b: an in-window check-in works; 5 hours recorded against a 2-hour roster is held at 2 and alerted
   insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in) values (v_t, v_c, v_emp, v_sh, now()) returning id into v_att;
   update public.client_attendance set check_out = now(), worked_hours = 5 where id = v_att;
   select worked_hours, recorded_hours::text into v_h, v_s from public.client_attendance where id = v_att;
-  if v_h <> 2 or v_s <> '5.00' then fails := fails || '[H1b cap ' || v_h || '/' || coalesce(v_s,'null') || '] '; end if;
+  if v_h is distinct from 2 or v_s is distinct from '5.00' then fails := fails || coalesce('[H1b cap ' || v_h || '/' || coalesce(v_s,'null') || '] ', '[fix_first_hardening_regression.sql:42 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.shift_alerts where shift_id = v_sh and alert_type = 'hours_over_roster' and status <> 'resolved';
-  if v_n <> 1 then fails := fails || '[H1c no overrun alert] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[H1c no overrun alert] ', '[fix_first_hardening_regression.sql:44 failure (message had a NULL part)]'); end if;
   -- small overruns (<= 30 min) pass untouched
   update public.client_attendance set worked_hours = 2.4, recorded_hours = null where id = v_att;
   select worked_hours into v_h from public.client_attendance where id = v_att;
-  if v_h <> 2.4 then fails := fails || '[H1d small overrun changed to ' || v_h || '] '; end if;
+  if v_h is distinct from 2.4 then fails := fails || coalesce('[H1d small overrun changed to ' || v_h || '] ', '[fix_first_hardening_regression.sql:48 failure (message had a NULL part)]'); end if;
   update public.client_attendance set worked_hours = 5 where id = v_att;
 
   -- H1e: a manager approves the extra time
@@ -54,28 +54,28 @@ begin
   perform public.approve_hours_overrun(v_sh, null, 'Client needed extra help');
   perform set_config('role', 'postgres', true); reset role;
   select worked_hours into v_h from public.client_attendance where id = v_att;
-  if v_h <> 5 then fails := fails || '[H1e approval did not restore hours: ' || v_h || '] '; end if;
+  if v_h is distinct from 5 then fails := fails || coalesce('[H1e approval did not restore hours: ' || v_h || '] ', '[fix_first_hardening_regression.sql:57 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.shift_alerts where shift_id = v_sh and alert_type = 'hours_over_roster' and status <> 'resolved';
-  if v_n <> 0 then fails := fails || '[H1f alert not resolved] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[H1f alert not resolved] ', '[fix_first_hardening_regression.sql:59 failure (message had a NULL part)]'); end if;
 
   -- H2: provider managers can no longer write plan-manager decisions
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   begin
     insert into public.pm_invoice_reviews (tenant_id, invoice_id, participant_id, decision) values (v_t, gen_random_uuid(), v_c, 'approved');
-    fails := fails || '[H2 provider manager wrote a PM decision] ';
+    fails := fails || coalesce('[H2 provider manager wrote a PM decision] ', '[fix_first_hardening_regression.sql:66 failure (message had a NULL part)]');
   exception when others then null; end;
 
   -- M2: a listing can't point at another tenant's portal request
   begin
     perform public.raise_job_listing(v_c, 'Garden help', null, null, null, null, null, null, null, v_req);
-    fails := fails || '[M2 foreign source request accepted] ';
-  exception when others then if sqlerrm <> 'invalid_source_request' then fails := fails || '[M2 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[M2 foreign source request accepted] ', '[fix_first_hardening_regression.sql:72 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'invalid_source_request' then fails := fails || coalesce('[M2 unexpected: ' || sqlerrm || '] ', '[fix_first_hardening_regression.sql:73 failure (message had a NULL part)]'); end if; end;
 
   -- L: coordinator assignment to a client of another tenant is refused
   begin
     insert into public.coordinator_assignments (tenant_id, user_id, client_id, is_active) values (v_t, v_mgr, v_other_client, true);
-    fails := fails || '[L coordinator on foreign client] ';
+    fails := fails || coalesce('[L coordinator on foreign client] ', '[fix_first_hardening_regression.sql:78 failure (message had a NULL part)]');
   exception when others then null; end;
 
   perform set_config('role', 'postgres', true); reset role;
@@ -84,15 +84,15 @@ begin
   -- starts tomorrow can't.
   begin
     update public.client_shifts set status = 'completed', completed_at = now() where id = v_sh;
-  exception when others then fails := fails || '[C1a early finish refused: ' || sqlerrm || '] '; end;
+  exception when others then fails := fails || coalesce('[C1a early finish refused: ' || sqlerrm || '] ', '[fix_first_hardening_regression.sql:87 failure (message had a NULL part)]'); end;
   begin
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
     values (v_t, v_c, v_emp, (now() at time zone public.tenant_tz(v_t))::date + 1, '09:00', '10:00', 'completed');
-    fails := fails || '[C1b future shift completed] ';
+    fails := fails || coalesce('[C1b future shift completed] ', '[fix_first_hardening_regression.sql:91 failure (message had a NULL part)]');
   exception when others then null; end;
 
-  if fails <> '' then
-    raise exception 'FIX-FIRST HARDENING REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'FIX-FIRST HARDENING REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'fix-first hardening regression: all checks passed';
 end $$;

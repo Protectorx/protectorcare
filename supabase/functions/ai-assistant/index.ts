@@ -1,11 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { chatFor, platformAnthropic } from "../_shared/tenant-ai.ts";
+import { chatFor } from "../_shared/tenant-ai.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
-import { HELP_AI_MAX_TOKENS, HELP_AI_MODEL, buildHelpAiMessages, parseHelpAiReply, redactForAi, sanitiseCatalogue } from "../_shared/help-guide-ai.ts";
-import {
-  HELP_ANSWER_MAX_TOKENS, buildHelpAnswerMessages, parseHelpAnswerReply, redactHelpQuestion, sanitiseHelpHint, sanitiseHelpHistory,
-  sanitiseScreenContext, validateHelpAnswer,
-} from "../_shared/help-answer-ai.ts";
+import { handleHelpMode, isHelpMode, serveHelpMode } from "./help.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -43,9 +39,22 @@ serveWithSentry("ai-assistant", async (req) => {
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
     );
+    const body = await req.json();
     const { data: tenantId, error: tenantErr } = await adminClient.rpc("get_user_tenant_id", {
       _user_id: user.id,
     });
+
+    // The help assistant (help_answer, help_guide, help_status) — ./help.ts. It runs BEFORE the
+    // organisation / entity gate below: written answers are for every help persona, including plan
+    // managers and support coordinators (tenant-less entity members), providers and workers, and help.ts
+    // checks who may use what itself. Its errors use the help contract ({ error: <code>, detail?,
+    // retry_after_seconds? }, codes listed in help.ts), never a raw message. serveHelpMode builds the
+    // response (status and body unchanged) and answers a failed tenant lookup itself — tested in
+    // src/test/help-edge-modes.test.ts, which also pins this one statement.
+    if (isHelpMode(body?.mode)) {
+      return await serveHelpMode(tenantErr, () => handleHelpMode(body.mode, body, { admin: adminClient, userId: user.id, tenantId: tenantId ?? null }), corsHeaders);
+    }
+
     if (tenantErr) {
       return new Response(JSON.stringify({ error: "Unauthorized" }), {
         status: 403,
@@ -58,46 +67,6 @@ serveWithSentry("ai-assistant", async (req) => {
         status: 429,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
-
-    const body = await req.json();
-
-    // Written help answers (help assistant, every persona): organisation staff, plan managers and support
-    // coordinators (tenant-less entity members), providers and workers — so this runs BEFORE the
-    // organisation / entity gate below. The answer is grounded in the screen titles and labels the caller
-    // sends (from the captured screen library) and validated against them; the browser validates again
-    // against its own library before showing anything. Uses the organisation's own AI connection when it
-    // has one, otherwise ProtectorCare's (owner decision 2026-10-28: help answers for every organisation,
-    // not only those with the AI module). Rate limited per user; read-only auditors refused.
-    if (body?.mode === "help_answer") {
-      const json = (status: number, payload: Record<string, unknown>) =>
-        new Response(JSON.stringify(payload), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-      const { data: audRole, error: roleErr } = await adminClient
-        .from("user_roles").select("role").eq("user_id", user.id).eq("role", "auditor").maybeSingle();
-      if (roleErr) return json(503, { error: "Couldn't check your access.", code: "role_unreadable" });
-      if (audRole) return json(403, { error: "AI answers aren't available on read-only access.", code: "auditor_read_only" });
-      const { data: allowed, error: rlErr } = await adminClient.rpc("check_rate_limit_window", {
-        p_identifier: user.id, p_endpoint: "help-answer", p_max: 20, p_window_seconds: 300,
-      });
-      if (rlErr) return json(503, { error: "Couldn't check the request limit — try again in a minute.", code: "rate_limit_unavailable" });
-      if (allowed !== true) return rateLimited();
-      const screens = sanitiseScreenContext(body?.screens);
-      const question = typeof body?.question === "string" ? redactHelpQuestion(body.question) : "";
-      if (!screens || question.length < 2) return json(400, { error: "invalid_help_request" });
-      const res = await chatFor(adminClient, tenantId ?? null, {
-        model: HELP_AI_MODEL,
-        max_tokens: HELP_ANSWER_MAX_TOKENS,
-        response_format: { type: "json_object" },
-        messages: buildHelpAnswerMessages(question, screens, sanitiseHelpHistory(body?.history), sanitiseHelpHint(body?.hint)),
-        stream: false,
-      }, { platformProvider: platformAnthropic() ? "anthropic" : undefined });
-      if (!res.ok) {
-        console.error("help_answer AI error:", res.status, (await res.text()).slice(0, 300));
-        return json(503, { error: "AI answers are unavailable right now.", code: "ai_provider_error", provider_status: res.status });
-      }
-      const out = await res.json();
-      const answer = parseHelpAnswerReply(out?.choices?.[0]?.message?.content);
-      return json(200, { answer, verdict: validateHelpAnswer(answer, screens).kind });
-    }
 
     // G9 — tenant-less ENTITY callers (a support-coordination or other entity firm's member, whose
     // login deliberately has no profile tenant) may use ONLY plan extraction for their "Onboard
@@ -137,44 +106,6 @@ serveWithSentry("ai-assistant", async (req) => {
       if (rateErr || !rateResult?.allowed) {
         return rateLimited();
       }
-    }
-
-    // Help assistant AI mode: the model only PICKS guide ids from the caller's curated guide index;
-    // the browser renders the library's own verified steps. Only for tenants with the AI Assistant
-    // module switched on (the tenant's AI setting), and only guide metadata + a redacted question
-    // ever reach the model.
-    if (body?.mode === "help_guide") {
-      const json = (status: number, payload: Record<string, unknown>) =>
-        new Response(JSON.stringify(payload), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-      // Read-only auditors don't get AI (the client hides it too; this is the server-side rule).
-      const { data: audRole, error: roleErr } = await adminClient
-        .from("user_roles").select("role").eq("user_id", user.id).eq("role", "auditor").maybeSingle();
-      if (roleErr) return json(503, { error: "Couldn't check your access.", code: "role_unreadable" });
-      if (audRole) return json(403, { error: "AI answers aren't available on read-only access.", code: "auditor_read_only" });
-      const { data: aiModule, error: modErr } = await adminClient
-        .from("tenant_modules").select("is_enabled")
-        .eq("tenant_id", tenantId).eq("module_id", "ai").maybeSingle();
-      if (modErr) return json(503, { error: "Couldn't check whether AI is switched on for your organisation.", code: "ai_setting_unreadable" });
-      if (!aiModule?.is_enabled) return json(403, { error: "AI answers are switched off for your organisation.", code: "ai_disabled" });
-      const catalogue = sanitiseCatalogue(body?.catalogue);
-      const question = typeof body?.question === "string" ? redactForAi(body.question) : "";
-      if (!catalogue || question.length < 2) return json(400, { error: "invalid_help_request" });
-      // The tenant's own AI connection (if any) is used as-is; otherwise ProtectorCare's Anthropic key
-      // runs Claude Haiku 4.5 (falling back to the platform's default provider only when no Anthropic
-      // key is configured).
-      const res = await chatFor(adminClient, tenantId, {
-        model: HELP_AI_MODEL,
-        max_tokens: HELP_AI_MAX_TOKENS,
-        response_format: { type: "json_object" },
-        messages: buildHelpAiMessages(question, catalogue),
-        stream: false,
-      }, { platformProvider: platformAnthropic() ? "anthropic" : undefined });
-      if (!res.ok) {
-        console.error("help_guide AI error:", res.status, (await res.text()).slice(0, 300));
-        return json(503, { error: "AI answers are unavailable right now — the guide search still works.", code: "ai_provider_error", provider_status: res.status });
-      }
-      const out = await res.json();
-      return json(200, { guide_ids: parseHelpAiReply(out?.choices?.[0]?.message?.content, catalogue) });
     }
 
     // Input validation & length caps.
@@ -277,6 +208,22 @@ serveWithSentry("ai-assistant", async (req) => {
       }
       const t = await response.text();
       console.error("AI gateway error:", response.status, t);
+      // The adapter's own codes (_shared/ai.ts): neither is "temporarily unavailable", and retrying can't
+      // fix either — a tenant key that can't be read (the call is never re-run on our key), or no key at all.
+      let adapterCode: string | undefined;
+      try { adapterCode = JSON.parse(t)?.error?.code; } catch { /* a provider's own body */ }
+      if (adapterCode === "tenant_ai_unavailable" || adapterCode === "ai_not_configured") {
+        return new Response(JSON.stringify({
+          error: adapterCode === "tenant_ai_unavailable"
+            ? "Your organisation's saved AI key couldn't be read, so nothing was sent. An admin can re-enter it under Settings → AI Connection. You can still enter details manually."
+            : "AI isn't set up on ProtectorCare yet. Connect your own AI key under Settings → AI Connection, or enter details manually.",
+          code: adapterCode,
+          provider_status: response.status,
+        }), {
+          status: 503,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
       // A 401/403 from the provider is not "temporarily unavailable" — it is a rejected key.
       // Say so, so the operator looks at the credential (platform secrets, or the tenant's own
       // connection) instead of retrying. Seen live 2026-09-23: Ollama Cloud answering 401 to the

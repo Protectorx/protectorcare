@@ -48,65 +48,65 @@ begin
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   v_ov := public.billing_ops_overview();
-  if (v_ov->'ready'->'ndia_claim'->>'value')::numeric is distinct from 100 then fails := fails || '[O1 ndia ' || coalesce((v_ov->'ready'->'ndia_claim')::text, 'null') || '] '; end if;
-  if (v_ov->'ready'->'plan_managed_invoices'->>'value')::numeric is distinct from 200 then fails := fails || '[O2 pm ' || coalesce((v_ov->'ready'->'plan_managed_invoices')::text, 'null') || '] '; end if;
-  if (v_ov->'ready'->'self_managed_invoices'->>'value')::numeric is distinct from 50 then fails := fails || '[O3 sm ' || coalesce((v_ov->'ready'->'self_managed_invoices')::text, 'null') || '] '; end if;
-  if (v_ov->'ready'->'aged_care_statements'->>'value')::numeric is distinct from 300 then fails := fails || '[O4 aged ' || coalesce((v_ov->'ready'->'aged_care_statements')::text, 'null') || '] '; end if;
-  if (v_ov->'self_managed_overdue'->>'count')::int is distinct from 1 then fails := fails || '[O5 overdue ' || coalesce((v_ov->'self_managed_overdue')::text, 'null') || '] '; end if;
+  if (v_ov->'ready'->'ndia_claim'->>'value')::numeric is distinct from 100 then fails := fails || coalesce('[O1 ndia ' || coalesce((v_ov->'ready'->'ndia_claim')::text, 'null') || '] ', '[billing_runs_regression.sql:51 failure (message had a NULL part)]'); end if;
+  if (v_ov->'ready'->'plan_managed_invoices'->>'value')::numeric is distinct from 200 then fails := fails || coalesce('[O2 pm ' || coalesce((v_ov->'ready'->'plan_managed_invoices')::text, 'null') || '] ', '[billing_runs_regression.sql:52 failure (message had a NULL part)]'); end if;
+  if (v_ov->'ready'->'self_managed_invoices'->>'value')::numeric is distinct from 50 then fails := fails || coalesce('[O3 sm ' || coalesce((v_ov->'ready'->'self_managed_invoices')::text, 'null') || '] ', '[billing_runs_regression.sql:53 failure (message had a NULL part)]'); end if;
+  if (v_ov->'ready'->'aged_care_statements'->>'value')::numeric is distinct from 300 then fails := fails || coalesce('[O4 aged ' || coalesce((v_ov->'ready'->'aged_care_statements')::text, 'null') || '] ', '[billing_runs_regression.sql:54 failure (message had a NULL part)]'); end if;
+  if (v_ov->'self_managed_overdue'->>'count')::int is distinct from 1 then fails := fails || coalesce('[O5 overdue ' || coalesce((v_ov->'self_managed_overdue')::text, 'null') || '] ', '[billing_runs_regression.sql:55 failure (message had a NULL part)]'); end if;
   if (v_ov->'unbilled'->'plan_managed'->>'hours')::numeric is distinct from 3.0 or (v_ov->'unbilled') ? 'self_managed' then
-    fails := fails || '[O6 unbilled ' || coalesce((v_ov->'unbilled')::text, 'null') || '] ';
+    fails := fails || coalesce('[O6 unbilled ' || coalesce((v_ov->'unbilled')::text, 'null') || '] ', '[billing_runs_regression.sql:57 failure (message had a NULL part)]');
   end if;
 
   -- runs: NDIA takes only NDIA-managed claims; the same items can't be batched twice
   v_j := public.create_billing_run('ndia_claim', v_d - 7, current_date);
   v_run := (v_j->>'id')::uuid;
-  if (v_j->>'items')::int is distinct from 1 or (v_j->>'value')::numeric is distinct from 100 then fails := fails || '[R1 ndia run ' || coalesce(v_j::text, 'null') || '] '; end if;
+  if (v_j->>'items')::int is distinct from 1 or (v_j->>'value')::numeric is distinct from 100 then fails := fails || coalesce('[R1 ndia run ' || coalesce(v_j::text, 'null') || '] ', '[billing_runs_regression.sql:63 failure (message had a NULL part)]'); end if;
   begin
     perform public.create_billing_run('ndia_claim', v_d - 7, current_date);
-    fails := fails || '[R2 double batch] ';
-  exception when others then if sqlerrm <> 'nothing_to_bill' then fails := fails || '[R2 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[R2 double batch] ', '[billing_runs_regression.sql:66 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'nothing_to_bill' then fails := fails || coalesce('[R2 unexpected: ' || sqlerrm || '] ', '[billing_runs_regression.sql:67 failure (message had a NULL part)]'); end if; end;
   v_j := public.create_billing_run('plan_managed_invoices', v_d - 7, current_date);
-  if (v_j->>'value')::numeric is distinct from 200 then fails := fails || '[R3 pm run ' || coalesce(v_j::text, 'null') || '] '; end if;
+  if (v_j->>'value')::numeric is distinct from 200 then fails := fails || coalesce('[R3 pm run ' || coalesce(v_j::text, 'null') || '] ', '[billing_runs_regression.sql:69 failure (message had a NULL part)]'); end if;
   v_j := public.create_billing_run('aged_care_statements', v_d - 7, current_date);
-  if (v_j->>'value')::numeric is distinct from 300 then fails := fails || '[R4 aged run ' || coalesce(v_j::text, 'null') || '] '; end if;
+  if (v_j->>'value')::numeric is distinct from 300 then fails := fails || coalesce('[R4 aged run ' || coalesce(v_j::text, 'null') || '] ', '[billing_runs_regression.sql:71 failure (message had a NULL part)]'); end if;
   begin
     perform public.create_billing_run('self_managed_invoices', v_d, current_date + 1);
-    fails := fails || '[R5 future period] ';
-  exception when others then if sqlerrm <> 'period_in_future' then fails := fails || '[R5 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[R5 future period] ', '[billing_runs_regression.sql:74 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'period_in_future' then fails := fails || coalesce('[R5 unexpected: ' || sqlerrm || '] ', '[billing_runs_regression.sql:75 failure (message had a NULL part)]'); end if; end;
 
   -- status flow; cancelling a queued run releases its items
   begin
     perform public.set_billing_run_status(v_run, 'completed');
-    fails := fails || '[S1 skipped sent] ';
-  exception when others then if sqlerrm <> 'invalid_transition' then fails := fails || '[S1 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[S1 skipped sent] ', '[billing_runs_regression.sql:80 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'invalid_transition' then fails := fails || coalesce('[S1 unexpected: ' || sqlerrm || '] ', '[billing_runs_regression.sql:81 failure (message had a NULL part)]'); end if; end;
   perform public.set_billing_run_status(v_run, 'cancelled');
   v_j := public.create_billing_run('ndia_claim', v_d - 7, current_date);
-  if (v_j->>'items')::int is distinct from 1 then fails := fails || '[S2 not released ' || coalesce(v_j::text, 'null') || '] '; end if;
+  if (v_j->>'items')::int is distinct from 1 then fails := fails || coalesce('[S2 not released ' || coalesce(v_j::text, 'null') || '] ', '[billing_runs_regression.sql:84 failure (message had a NULL part)]'); end if;
   v_run := (v_j->>'id')::uuid;
   perform public.set_billing_run_status(v_run, 'sent');
   perform public.set_billing_run_status(v_run, 'completed');
   begin
     perform public.set_billing_run_status(v_run, 'sent');
-    fails := fails || '[S3 closed run moved] ';
-  exception when others then if sqlerrm <> 'run_closed' then fails := fails || '[S3 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[S3 closed run moved] ', '[billing_runs_regression.sql:90 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'run_closed' then fails := fails || coalesce('[S3 unexpected: ' || sqlerrm || '] ', '[billing_runs_regression.sql:91 failure (message had a NULL part)]'); end if; end;
 
   -- workers can't see or run billing; direct writes refused
   perform set_config('request.jwt.claims', json_build_object('sub', v_emp, 'role', 'authenticated')::text, true);
-  if public.billing_ops_overview() is not null then fails := fails || '[X1 worker sees overview] '; end if;
+  if public.billing_ops_overview() is not null then fails := fails || coalesce('[X1 worker sees overview] ', '[billing_runs_regression.sql:95 failure (message had a NULL part)]'); end if;
   begin
     perform public.create_billing_run('self_managed_invoices', v_d - 7, current_date);
-    fails := fails || '[X2 worker ran billing] ';
-  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[X2 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[X2 worker ran billing] ', '[billing_runs_regression.sql:98 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || coalesce('[X2 unexpected: ' || sqlerrm || '] ', '[billing_runs_regression.sql:99 failure (message had a NULL part)]'); end if; end;
   select count(*) into v_n from public.billing_runs;
-  if v_n <> 0 then fails := fails || '[X3 worker reads runs ' || v_n || '] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[X3 worker reads runs ' || v_n || '] ', '[billing_runs_regression.sql:101 failure (message had a NULL part)]'); end if;
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   begin
     update public.billing_runs set value = 1 where id = v_run;
-    fails := fails || '[X4 direct update] ';
+    fails := fails || coalesce('[X4 direct update] ', '[billing_runs_regression.sql:105 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   perform set_config('role', 'postgres', true); reset role;
 
-  if fails <> '' then raise exception 'billing runs regression failed: %', fails; end if;
+  if fails is distinct from '' then raise exception 'billing runs regression failed: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'billing runs regression: all checks passed';
 end $$;
 

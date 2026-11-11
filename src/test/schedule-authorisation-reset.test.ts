@@ -32,19 +32,33 @@ describe("schedule: a saved change that resets a subcontractor authorisation say
     expect(from).toHaveBeenCalledWith("client_shifts");
   });
 
-  it("says the shift is back in the queue when the database reset it", async () => {
+  // FIXES5 D16: every note points to where the two sign-offs are given, in the words billing uses.
+  const POINTER = "(Subcontractor Claims → Shift authorisations)";
+
+  it("says the shift is back on the list when the database reset it, and where that list is", async () => {
     readBack({ data: { authorization_status: "pending", ...none }, error: null });
-    expect(await authorisationResetNote(authorised)).toMatch(/back in the shift authorisation queue/);
+    expect(await authorisationResetNote(authorised)).toBe(
+      `Its subcontractor authorisation no longer covers it — it's back on the list for the support coordinator and PRTCAS to authorise ${POINTER}.`);
   });
 
   it("says a leg already given was cleared on a part-authorised shift", async () => {
     readBack({ data: { authorization_status: "pending", ...none }, error: null });
     expect(await authorisationResetNote({ id: "s1", authorization_status: "pending", coordinator_authorized_at: "x", provider_authorized_at: null }))
-      .toMatch(/already given for it was cleared/);
+      .toBe(`The authorisation already given for it was cleared by this change — the support coordinator and PRTCAS give it again ${POINTER}.`);
   });
 
   it("reports a failed read-back instead of staying quiet", async () => {
     readBack({ data: null, error: { message: "network down" } });
-    expect(await authorisationResetNote(authorised)).toMatch(/couldn't be checked \(network down\)/);
+    expect(await authorisationResetNote(authorised)).toBe(
+      `Saved, but whether its subcontractor authorisation still holds couldn't be checked (network down) — look for it ${POINTER}.`);
+    readBack({ data: null, error: null });
+    expect(await authorisationResetNote(authorised)).toBe(
+      `Saved, but whether its subcontractor authorisation still holds couldn't be checked — look for it ${POINTER}.`);
+  });
+
+  it("billing's awaiting-re-authorisation words use the same pointer", async () => {
+    const { BILL_REFUSAL_REASONS, SHIFT_AUTH_POINTER } = await import("@/lib/billing-week");
+    expect(SHIFT_AUTH_POINTER).toBe(POINTER);
+    expect(BILL_REFUSAL_REASONS.awaiting_reauthorisation.endsWith(` ${POINTER}`)).toBe(true);
   });
 });

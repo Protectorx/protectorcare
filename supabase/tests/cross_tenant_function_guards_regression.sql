@@ -49,12 +49,12 @@ begin
   -- ---- F1 / F2: grants -------------------------------------------------------------------------------------
   foreach f in array array['public.client_safety_flags(uuid)', 'public.resolve_shift_engagement(uuid)',
                            'public.upload_scan_coverage()', 'public.worker_compliance_gap(uuid,date)'] loop
-    if has_function_privilege('authenticated', f, 'execute') then fails := fails || '[F1 authenticated can run ' || f || '] '; end if;
-    if has_function_privilege('anon', f, 'execute') then fails := fails || '[F1 anon can run ' || f || '] '; end if;
+    if has_function_privilege('authenticated', f, 'execute') then fails := fails || coalesce('[F1 authenticated can run ' || f || '] ', '[cross_tenant_function_guards_regression.sql:52 failure (message had a NULL part)]'); end if;
+    if has_function_privilege('anon', f, 'execute') then fails := fails || coalesce('[F1 anon can run ' || f || '] ', '[cross_tenant_function_guards_regression.sql:53 failure (message had a NULL part)]'); end if;
   end loop;
   foreach f in array array['public.has_role(uuid,public.app_role)', 'public.get_user_tenant_id(uuid)'] loop
-    if has_function_privilege('anon', f, 'execute') then fails := fails || '[F2 anon can run ' || f || '] '; end if;
-    if not has_function_privilege('authenticated', f, 'execute') then fails := fails || '[F2 authenticated lost ' || f || '] '; end if;
+    if has_function_privilege('anon', f, 'execute') then fails := fails || coalesce('[F2 anon can run ' || f || '] ', '[cross_tenant_function_guards_regression.sql:56 failure (message had a NULL part)]'); end if;
+    if not has_function_privilege('authenticated', f, 'execute') then fails := fails || coalesce('[F2 authenticated lost ' || f || '] ', '[cross_tenant_function_guards_regression.sql:57 failure (message had a NULL part)]'); end if;
   end loop;
 
   -- ---- as manager A ----------------------------------------------------------------------------------------
@@ -64,19 +64,19 @@ begin
   -- F3a
   begin
     v_txt := public.roster_compliance_gap(v_bad, current_date);
-    if v_txt is null then fails := fails || '[F3a roster_compliance_gap cleared an expired worker for their own manager] '; end if;
+    if v_txt is null then fails := fails || coalesce('[F3a roster_compliance_gap cleared an expired worker for their own manager] ', '[cross_tenant_function_guards_regression.sql:67 failure (message had a NULL part)]'); end if;
   exception when others then
-    fails := fails || '[F3a roster_compliance_gap refused the worker''s own manager: ' || sqlerrm || '] ';
+    fails := fails || coalesce('[F3a roster_compliance_gap refused the worker''s own manager: ' || sqlerrm || '] ', '[cross_tenant_function_guards_regression.sql:69 failure (message had a NULL part)]');
   end;
 
   -- F5: worker_capacity_week (SECURITY DEFINER) still calls worker_compliance_gap for an authenticated caller.
   begin
     select blocked_reason into v_txt from public.worker_capacity_week(current_date) where employee_id = v_bad;
     if v_txt is null or v_txt not like 'Compliance:%' then
-      fails := fails || '[F5 worker_capacity_week lost the compliance block: ' || coalesce(v_txt, 'null') || '] ';
+      fails := fails || coalesce('[F5 worker_capacity_week lost the compliance block: ' || coalesce(v_txt, 'null') || '] ', '[cross_tenant_function_guards_regression.sql:76 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || '[F5 worker_capacity_week failed: ' || sqlerrm || '] ';
+    fails := fails || coalesce('[F5 worker_capacity_week failed: ' || sqlerrm || '] ', '[cross_tenant_function_guards_regression.sql:79 failure (message had a NULL part)]');
   end;
 
   -- F6a: raise a request in A and evaluate it as A's manager.
@@ -84,9 +84,9 @@ begin
                                          200, '01_011_0107_1_1', 'Core', '4 hours/week');
   begin
     v_gates := public.evaluate_change_request_gates(v_req);
-    if v_gates is null or not (v_gates ? 'can_approve') then fails := fails || '[F6a no gate result for A''s own manager] '; end if;
+    if v_gates is null or not (v_gates ? 'can_approve') then fails := fails || coalesce('[F6a no gate result for A''s own manager] ', '[cross_tenant_function_guards_regression.sql:87 failure (message had a NULL part)]'); end if;
   exception when others then
-    fails := fails || '[F6a evaluate_change_request_gates refused A''s own manager: ' || sqlerrm || '] ';
+    fails := fails || coalesce('[F6a evaluate_change_request_gates refused A''s own manager: ' || sqlerrm || '] ', '[cross_tenant_function_guards_regression.sql:89 failure (message had a NULL part)]');
   end;
 
   -- ---- as manager B ----------------------------------------------------------------------------------------
@@ -95,23 +95,23 @@ begin
   -- F3b
   begin
     v_txt := public.roster_compliance_gap(v_bad, current_date);
-    fails := fails || '[F3b another organisation''s manager read A''s worker''s compliance gap] ';
+    fails := fails || coalesce('[F3b another organisation''s manager read A''s worker''s compliance gap] ', '[cross_tenant_function_guards_regression.sql:98 failure (message had a NULL part)]');
   exception when others then
-    if sqlerrm <> 'worker not found' then fails := fails || '[F3b unexpected refusal: ' || sqlerrm || '] '; end if;
+    if sqlerrm <> 'worker not found' then fails := fails || coalesce('[F3b unexpected refusal: ' || sqlerrm || '] ', '[cross_tenant_function_guards_regression.sql:100 failure (message had a NULL part)]'); end if;
   end;
 
   -- F6b
   begin
     v_gates := public.evaluate_change_request_gates(v_req);
-    fails := fails || '[F6b another organisation''s manager read A''s change-request gates (funding, consent)] ';
+    fails := fails || coalesce('[F6b another organisation''s manager read A''s change-request gates (funding, consent)] ', '[cross_tenant_function_guards_regression.sql:106 failure (message had a NULL part)]');
   exception when others then
-    if sqlerrm <> 'request not found' then fails := fails || '[F6b unexpected refusal: ' || sqlerrm || '] '; end if;
+    if sqlerrm <> 'request not found' then fails := fails || coalesce('[F6b unexpected refusal: ' || sqlerrm || '] ', '[cross_tenant_function_guards_regression.sql:108 failure (message had a NULL part)]'); end if;
   end;
 
   -- F1 in practice: the revoked function refuses a direct call.
   begin
     perform public.client_safety_flags(v_client);
-    fails := fails || '[F1b a signed-in user called client_safety_flags directly] ';
+    fails := fails || coalesce('[F1b a signed-in user called client_safety_flags directly] ', '[cross_tenant_function_guards_regression.sql:114 failure (message had a NULL part)]');
   exception when insufficient_privilege then null;
   end;
 
@@ -122,7 +122,7 @@ begin
   begin
     v_txt := public.roster_compliance_gap(v_self, current_date);
   exception when others then
-    fails := fails || '[F4 a worker could not check their own compliance: ' || sqlerrm || '] ';
+    fails := fails || coalesce('[F4 a worker could not check their own compliance: ' || sqlerrm || '] ', '[cross_tenant_function_guards_regression.sql:125 failure (message had a NULL part)]');
   end;
 
   reset role;
@@ -132,9 +132,9 @@ begin
    where id in ('avatars', 'compliance-docs', 'compliance-logos', 'files', 'pm-invoices', 'pm-onboarding',
                 'sub-onboarding', 'subcontractor-docs')
      and file_size_limit is null;
-  if v_txt is not null then fails := fails || '[F7 buckets without a size limit: ' || v_txt || '] '; end if;
+  if v_txt is not null then fails := fails || coalesce('[F7 buckets without a size limit: ' || v_txt || '] ', '[cross_tenant_function_guards_regression.sql:135 failure (message had a NULL part)]'); end if;
 
-  if fails <> '' then raise exception 'cross-tenant function guards regression FAILED: %', fails; end if;
+  if fails is distinct from '' then raise exception 'cross-tenant function guards regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'cross-tenant function guards regression: PASS (F1-F7)';
 end $$;
 

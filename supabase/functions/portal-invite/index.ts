@@ -15,9 +15,11 @@ const corsHeaders = {
 };
 
 const STAFF_ROLES = ["manager", "company_admin", "platform_admin"];
-const CONFIG: Record<string, { table: string; role: string }> = {
-  family: { table: "family_portal_users", role: "family" },
-  client: { table: "clients", role: "client" },
+const CONFIG: Record<string, { table: string; role: string; restore: string }> = {
+  // `restore`: the columns step 5 changes besides user_id, read first so a refused role grant can put
+  // the record back exactly as it was.
+  family: { table: "family_portal_users", role: "family", restore: "is_active, verified_at" },
+  client: { table: "clients", role: "client", restore: "portal_access_removed_at" },
 };
 
 Deno.serve(async (req) => {
@@ -58,7 +60,7 @@ Deno.serve(async (req) => {
     if (!recordId) return json(400, { error: "record_id required" });
 
     const { data: rec } = await admin.from(cfg.table)
-      .select("id, tenant_id, email, name, user_id")
+      .select(`id, tenant_id, email, name, user_id, ${cfg.restore}`)
       .eq("id", recordId).maybeSingle();
     if (!rec || rec.tenant_id !== callerTenant) return json(404, { error: "Record not found" });
     if (!rec.email) return json(400, { error: "Record has no email" });
@@ -104,7 +106,32 @@ Deno.serve(async (req) => {
     if (kind === "client") update.portal_access_removed_at = null;
     const { error: linkErr } = await admin.from(cfg.table).update(update).eq("id", rec.id);
     if (linkErr) return json(500, { error: `The account was invited but could not be linked to the record: ${linkErr.message}` });
-    await admin.from("user_roles").upsert({ user_id: invitedId, role: cfg.role }, { onConflict: "user_id,role", ignoreDuplicates: true });
+    // The role grant can be refused (20261029130000: an auditor login is read-only for good and can hold
+    // no other role). This error used to be ignored, so an auditor's email got "invite sent" and a record
+    // linked to — and readable by — the auditor login. Check it, and on a refusal put the record back.
+    const { error: roleErr } = await admin.from("user_roles")
+      .upsert({ user_id: invitedId, role: cfg.role }, { onConflict: "user_id,role", ignoreDuplicates: true });
+    if (roleErr) {
+      const roleMsg = roleErr.message || "unknown error";
+      console.error("portal-invite: role grant failed", cfg.role, roleMsg);
+      const restore: Record<string, unknown> = { user_id: rec.user_id ?? null };
+      for (const col of cfg.restore.split(",").map((c) => c.trim())) restore[col] = (rec as Record<string, unknown>)[col] ?? null;
+      const { error: undoErr } = await admin.from(cfg.table).update(restore).eq("id", rec.id);
+      if (undoErr) console.error("portal-invite: could not undo the record link", undoErr.message);
+      const undone = undoErr
+        ? ` The record is still linked to that login (undoing the link failed: ${undoErr.message}) — it needs to be unlinked by hand.`
+        : " The record was left as it was.";
+      if (roleMsg.split(":")[0].trim() === "auditor_login_cannot_hold_role") {
+        return json(409, {
+          error: "auditor_login_cannot_hold_role",
+          detail: `${rec.email} belongs to an auditor login. Auditor logins stay read-only and can't be given portal access — use a different email address.${undone}`,
+        });
+      }
+      return json(500, {
+        error: "role_not_granted",
+        detail: `${rec.email} was ${invited ? "invited" : "found"}, but their portal access could not be set up (${roleMsg}).${undone}`,
+      });
+    }
     // Do NOT set profiles.tenant_id for portal users. Migration 20260630000200
     // deliberately keeps portal users tenant-less: a profile tenant would make
     // them satisfy broad tenant-scoped RLS and read ALL of the tenant's data.

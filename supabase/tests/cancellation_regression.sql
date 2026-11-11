@@ -57,19 +57,19 @@ begin
   values (v_t, v_c, v_emp, current_date + 1, '10:00', '13:00', 'scheduled') returning id into v_fill;
 
   select status into v_status from public.cancellation_pay_items where id = v_item;
-  if v_status <> 'superseded' then
-    fails := fails || format('[G1b the fill shift did not supersede the pay item (status %s)] ', v_status);
+  if v_status is distinct from 'superseded' then
+    fails := fails || coalesce(format('[G1b the fill shift did not supersede the pay item (status %s)] ', v_status), '[cancellation_regression.sql:61 failure (message had a NULL part)]');
   end if;
   if (select fill_shift_id from public.cancellation_pay_items where id = v_item) is distinct from v_fill then
-    fails := fails || '[G1b the pay item does not reference its fill shift] ';
+    fails := fails || coalesce('[G1b the pay item does not reference its fill shift] ', '[cancellation_regression.sql:64 failure (message had a NULL part)]');
   end if;
   if (select fill_shift_id from public.shift_cancellations where id = v_canc) is distinct from v_fill then
-    fails := fails || '[G1b the cancellation chain does not record the fill shift] ';
+    fails := fails || coalesce('[G1b the cancellation chain does not record the fill shift] ', '[cancellation_regression.sql:67 failure (message had a NULL part)]');
   end if;
   if exists (select 1 from public.ops_exceptions
               where tenant_id = v_t and type = 'cancellation_payable'
                 and source_id = v_item::text and status = 'open') then
-    fails := fails || '[G1b the ops-inbox card did not self-resolve on fill] ';
+    fails := fails || coalesce('[G1b the ops-inbox card did not self-resolve on fill] ', '[cancellation_regression.sql:72 failure (message had a NULL part)]');
   end if;
 
   -- A SECOND shift overlapping the ORIGINAL pay-item window [09:00,12:00)
@@ -78,8 +78,8 @@ begin
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
   values (v_t, v_c2, v_emp, current_date + 1, '09:00', '10:00', 'scheduled');
   if (select fill_shift_id from public.cancellation_pay_items where id = v_item) is distinct from v_fill
-     or (select status from public.cancellation_pay_items where id = v_item) <> 'superseded' then
-    fails := fails || '[G1c a second shift disturbed a settled pay item] ';
+     or (select status from public.cancellation_pay_items where id = v_item) is distinct from 'superseded' then
+    fails := fails || coalesce('[G1c a second shift disturbed a settled pay item] ', '[cancellation_regression.sql:82 failure (message had a NULL part)]');
   end if;
 
   -- ---- G1c2: OVERNIGHT windows supersede too (verification-pass finding:
@@ -97,14 +97,14 @@ begin
     -- An evening fill inside the freed overnight window:
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
     values (v_t, v_c, v_emp, current_date + 3, '23:00', '03:00', 'scheduled') returning id into v_night_fill;
-    if (select status from public.cancellation_pay_items where id = v_night_item) <> 'superseded' then
-      fails := fails || '[G1c2 an overnight freed window was NOT superseded by an overnight fill — double-pay] ';
+    if (select status from public.cancellation_pay_items where id = v_night_item) is distinct from 'superseded' then
+      fails := fails || coalesce('[G1c2 an overnight freed window was NOT superseded by an overnight fill — double-pay] ', '[cancellation_regression.sql:101 failure (message had a NULL part)]');
     end if;
   end;
 
   -- ---- G1d: CANC-01 defaults ---------------------------------------------
-  if (public.ops_policy_rule_for(v_t, 'CANC-01')).params->>'worker_pay_window_hours' <> '48' then
-    fails := fails || '[G1d CANC-01 default window is not 48h] ';
+  if (public.ops_policy_rule_for(v_t, 'CANC-01')).params->>'worker_pay_window_hours' is distinct from '48' then
+    fails := fails || coalesce('[G1d CANC-01 default window is not 48h] ', '[cancellation_regression.sql:107 failure (message had a NULL part)]');
   end if;
 
   -- ---- G2a: the appointment state machine --------------------------------
@@ -117,11 +117,11 @@ begin
   update public.clinical_appointments set state = 'confirmed' where id = v_appt;
   begin
     update public.clinical_appointments set state = 'draft' where id = v_appt;
-    fails := fails || '[G2a confirmed regressed to draft] ';
+    fails := fails || coalesce('[G2a confirmed regressed to draft] ', '[cancellation_regression.sql:120 failure (message had a NULL part)]');
   exception when others then null; end;
   begin
     update public.clinical_appointments set state = 'expired' where id = v_appt;
-    fails := fails || '[G2a a confirmed appointment expired] ';
+    fails := fails || coalesce('[G2a a confirmed appointment expired] ', '[cancellation_regression.sql:124 failure (message had a NULL part)]');
   exception when others then null; end;
 
   -- ---- G2b: stale handoffs nag, week-old handoffs expire -----------------
@@ -139,15 +139,15 @@ begin
   if not exists (select 1 from public.ops_exceptions
                   where tenant_id = v_t and type = 'handoff_expiring'
                     and source_id = v_appt::text and status = 'open') then
-    fails := fails || '[G2b a 2-day-old handoff did not raise a nag] ';
+    fails := fails || coalesce('[G2b a 2-day-old handoff did not raise a nag] ', '[cancellation_regression.sql:142 failure (message had a NULL part)]');
   end if;
   if not exists (select 1 from public.clinical_appointments
                   where tenant_id = v_t and clinic_name = 'Dead Clinic' and state = 'expired') then
-    fails := fails || '[G2b an 8-day-old handoff was not expired] ';
+    fails := fails || coalesce('[G2b an 8-day-old handoff was not expired] ', '[cancellation_regression.sql:146 failure (message had a NULL part)]');
   end if;
 
-  if fails <> '' then
-    raise exception 'CANCELLATION REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'CANCELLATION REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'cancellation regression: all checks passed';
 end $$;

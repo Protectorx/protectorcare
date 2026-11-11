@@ -20,7 +20,7 @@ begin
   -- A1: the tenant ABN must pass the ATO checksum
   begin
     update public.tenants set abn = '12345678901' where id = v_t;
-    fails := fails || '[A1a bad ABN accepted] ';
+    fails := fails || coalesce('[A1a bad ABN accepted] ', '[payslip_complete_regression.sql:23 failure (message had a NULL part)]');
   exception when check_violation then null; end;
   update public.tenants set abn = '51824753556', legal_name = 'PSC Pty Ltd' where id = v_t;
 
@@ -41,22 +41,22 @@ begin
 
   -- I1: income statement separates the sacrifice and the reimbursement
   v_j := public.get_income_statement(case when extract(month from current_date) >= 7 then extract(year from current_date)::int else extract(year from current_date)::int - 1 end);
-  if (v_j->>'salary_sacrifice')::numeric <> 200 or (v_j->>'taxable_gross')::numeric <> 1800 or (v_j->>'reimbursements')::numeric <> 25.34 then
-    fails := fails || '[I1 income ' || v_j::text || '] ';
+  if (v_j->>'salary_sacrifice')::numeric is distinct from 200 or (v_j->>'taxable_gross')::numeric is distinct from 1800 or (v_j->>'reimbursements')::numeric is distinct from 25.34 then
+    fails := fails || coalesce('[I1 income ' || v_j::text || '] ', '[payslip_complete_regression.sql:45 failure (message had a NULL part)]');
   end if;
 
   -- S1: web extra-super choice
   begin
     perform public.set_my_voluntary_super(3);
-    fails := fails || '[S1a odd pct accepted] ';
-  exception when others then if sqlerrm <> 'invalid_super_pct' then fails := fails || '[S1a unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[S1a odd pct accepted] ', '[payslip_complete_regression.sql:51 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'invalid_super_pct' then fails := fails || coalesce('[S1a unexpected: ' || sqlerrm || '] ', '[payslip_complete_regression.sql:52 failure (message had a NULL part)]'); end if; end;
   perform public.set_my_voluntary_super(5);
-  if (public.get_my_voluntary_super()->>'pct')::int <> 5 then fails := fails || '[S1b pct not saved] '; end if;
+  if (public.get_my_voluntary_super()->>'pct')::int is distinct from 5 then fails := fails || coalesce('[S1b pct not saved] ', '[payslip_complete_regression.sql:54 failure (message had a NULL part)]'); end if;
   -- the guard still refuses the same change made directly, bypassing the audited path
   begin
     update public.employees set voluntary_super_pct = 20 where id = v_emp;
     get diagnostics v_n = row_count;
-    if v_n > 0 then fails := fails || '[S1c direct update allowed] '; end if;
+    if v_n > 0 then fails := fails || coalesce('[S1c direct update allowed] ', '[payslip_complete_regression.sql:59 failure (message had a NULL part)]'); end if;
   exception when others then null; end;
 
   perform set_config('role', 'postgres', true); reset role;
@@ -64,10 +64,10 @@ begin
   -- M1: mobile list labels pay-run payslips vs manual records
   select session_token into v_tok from public.worker_mobile_issue_session(v_emp, '{}'::jsonb);
   select string_agg(kind, ',' order by kind) into v_s from public.worker_mobile_get_payslips(v_tok);
-  if v_s is distinct from 'entry,manual' then fails := fails || '[M1 kinds ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from 'entry,manual' then fails := fails || coalesce('[M1 kinds ' || coalesce(v_s, 'null') || '] ', '[payslip_complete_regression.sql:67 failure (message had a NULL part)]'); end if;
 
-  if fails <> '' then
-    raise exception 'PAYSLIP COMPLETE REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'PAYSLIP COMPLETE REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'payslip complete regression: all checks passed';
 end $$;

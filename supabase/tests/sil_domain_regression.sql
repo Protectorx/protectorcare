@@ -38,7 +38,7 @@ begin
   -- ---- D1: capacity blocks a third current resident ----------------------
   begin
     insert into public.sil_residencies (tenant_id, house_id, client_id) values (v_t, v_house, v_c3);
-    fails := fails || '[D1 a house over capacity accepted a resident] ';
+    fails := fails || coalesce('[D1 a house over capacity accepted a resident] ', '[sil_domain_regression.sql:41 failure (message had a NULL part)]');
   exception when others then null; end;
 
   -- ---- D2/D5: draft + shares validation + four-eyes ----------------------
@@ -54,7 +54,7 @@ begin
   perform set_config('request.jwt.claims', jsonb_build_object('sub', v_activator, 'role', 'authenticated')::text, true);
   begin
     perform public.activate_roc_version(v_v1);
-    fails := fails || '[D5 activation accepted shares summing to 0.9] ';
+    fails := fails || coalesce('[D5 activation accepted shares summing to 0.9] ', '[sil_domain_regression.sql:57 failure (message had a NULL part)]');
   exception when others then null; end;
   perform set_config('request.jwt.claims', null, true);
   delete from public.sil_roc_blocks where roc_version_id = v_v1 and day_of_week = 2;
@@ -65,7 +65,7 @@ begin
   perform set_config('request.jwt.claims', jsonb_build_object('sub', v_activator, 'role', 'authenticated')::text, true);
   begin
     perform public.activate_roc_version(v_v1);
-    fails := fails || '[D5b activation accepted a non-resident share] ';
+    fails := fails || coalesce('[D5b activation accepted a non-resident share] ', '[sil_domain_regression.sql:68 failure (message had a NULL part)]');
   exception when others then null; end;
   perform set_config('request.jwt.claims', null, true);
   delete from public.sil_roc_blocks where roc_version_id = v_v1 and day_of_week = 3;
@@ -74,7 +74,7 @@ begin
   perform set_config('request.jwt.claims', jsonb_build_object('sub', v_author, 'role', 'authenticated')::text, true);
   begin
     perform public.activate_roc_version(v_v1);
-    fails := fails || '[D2 the author activated their own RoC version] ';
+    fails := fails || coalesce('[D2 the author activated their own RoC version] ', '[sil_domain_regression.sql:77 failure (message had a NULL part)]');
   exception when others then null; end;
   perform set_config('request.jwt.claims', null, true);
 
@@ -83,19 +83,19 @@ begin
   begin
     perform public.activate_roc_version(v_v1);
   exception when others then
-    fails := fails || '[D2b a second staff member could not activate: '||sqlerrm||'] '; end;
+    fails := fails || coalesce('[D2b a second staff member could not activate: '||sqlerrm||'] ', '[sil_domain_regression.sql:86 failure (message had a NULL part)]'); end;
   perform set_config('request.jwt.claims', null, true);
 
   -- ---- D3: active content is frozen --------------------------------------
   perform set_config('request.jwt.claims', jsonb_build_object('sub', v_activator, 'role', 'authenticated')::text, true);
   begin
     update public.sil_roc_versions set effective_from = current_date - 80 where id = v_v1;
-    fails := fails || '[D3 an ACTIVE version''s content was edited] ';
+    fails := fails || coalesce('[D3 an ACTIVE version''s content was edited] ', '[sil_domain_regression.sql:93 failure (message had a NULL part)]');
   exception when others then null; end;
   begin
     insert into public.sil_roc_blocks (tenant_id, roc_version_id, day_of_week, start_time, end_time, shares)
     values (v_t, v_v1, 4, '07:00', '15:00', jsonb_build_object(v_c1::text, 1.0));
-    fails := fails || '[D3b a block was added to an ACTIVE version] ';
+    fails := fails || coalesce('[D3b a block was added to an ACTIVE version] ', '[sil_domain_regression.sql:98 failure (message had a NULL part)]');
   exception when others then null; end;
   perform set_config('request.jwt.claims', null, true);
 
@@ -108,15 +108,15 @@ begin
   perform public.activate_roc_version(v_v2);
   perform set_config('request.jwt.claims', null, true);
 
-  if (select status from public.sil_roc_versions where id = v_v1) <> 'superseded'
-     or (select effective_to from public.sil_roc_versions where id = v_v1) <> current_date - 31 then
-    fails := fails || '[D4 supersession did not close the incumbent''s effective range] ';
+  if (select status from public.sil_roc_versions where id = v_v1) is distinct from 'superseded'
+     or (select effective_to from public.sil_roc_versions where id = v_v1) is distinct from current_date - 31 then
+    fails := fails || coalesce('[D4 supersession did not close the incumbent''s effective range] ', '[sil_domain_regression.sql:113 failure (message had a NULL part)]');
   end if;
-  if public.roc_version_for(v_house, current_date - 60) <> v_v1 then
-    fails := fails || '[D4b an old service date must resolve to the version effective THEN] ';
+  if public.roc_version_for(v_house, current_date - 60) is distinct from v_v1 then
+    fails := fails || coalesce('[D4b an old service date must resolve to the version effective THEN] ', '[sil_domain_regression.sql:116 failure (message had a NULL part)]');
   end if;
-  if public.roc_version_for(v_house, current_date) <> v_v2 then
-    fails := fails || '[D4c a current service date must resolve to the active version] ';
+  if public.roc_version_for(v_house, current_date) is distinct from v_v2 then
+    fails := fails || coalesce('[D4c a current service date must resolve to the active version] ', '[sil_domain_regression.sql:119 failure (message had a NULL part)]');
   end if;
 
   -- ---- D6: house coverage passes the screening gate ----------------------
@@ -126,7 +126,7 @@ begin
   begin
     insert into public.sil_coverage_shifts (tenant_id, house_id, employee_id, shift_date, start_time, end_time)
     values (v_t, v_house, v_emp, current_date + 1, '07:00', '15:00');
-    fails := fails || '[D6 a suspended worker was rostered onto the house] ';
+    fails := fails || coalesce('[D6 a suspended worker was rostered onto the house] ', '[sil_domain_regression.sql:129 failure (message had a NULL part)]');
   exception when others then null; end;
 
   perform set_config('request.jwt.claims', jsonb_build_object('sub', v_activator, 'role', 'authenticated')::text, true);
@@ -137,7 +137,7 @@ begin
     values (v_t, v_house, v_emp, current_date + 1, '22:00', '06:00', 'sleepover')
     returning id into v_cov;
   exception when others then
-    fails := fails || '[D6b a cleared worker was refused: '||sqlerrm||'] '; end;
+    fails := fails || coalesce('[D6b a cleared worker was refused: '||sqlerrm||'] ', '[sil_domain_regression.sql:140 failure (message had a NULL part)]'); end;
 
   -- ---- D7: sleepover periods attach to coverage shifts -------------------
   if v_cov is not null then
@@ -145,11 +145,11 @@ begin
       insert into public.sleepover_periods (tenant_id, coverage_shift_id, employee_id, start_ts, end_ts)
       values (v_t, v_cov, v_emp, now() - interval '3 hours', now() - interval '2 hours');
     exception when others then
-      fails := fails || '[D7 a sleepover period could not attach to house coverage: '||sqlerrm||'] '; end;
+      fails := fails || coalesce('[D7 a sleepover period could not attach to house coverage: '||sqlerrm||'] ', '[sil_domain_regression.sql:148 failure (message had a NULL part)]'); end;
     begin
       insert into public.sleepover_periods (tenant_id, start_ts)
       values (v_t, now());
-      fails := fails || '[D7b an ownerless sleepover period was accepted] ';
+      fails := fails || coalesce('[D7b an ownerless sleepover period was accepted] ', '[sil_domain_regression.sql:152 failure (message had a NULL part)]');
     exception when others then null; end;
   end if;
 
@@ -169,20 +169,20 @@ begin
     update public.sil_reconciliations set status = 'claimed', claimed_at = now() where id = v_recon;
     begin
       update public.sil_reconciliation_lines set amount = 1.00 where id = v_line;
-      fails := fails || '[D8 a claimed reconciliation line accepted an amount edit] ';
+      fails := fails || coalesce('[D8 a claimed reconciliation line accepted an amount edit] ', '[sil_domain_regression.sql:172 failure (message had a NULL part)]');
     exception when others then null; end;
     begin
       delete from public.sil_reconciliation_lines where id = v_line;
-      fails := fails || '[D8b a claimed reconciliation line was deleted] ';
+      fails := fails || coalesce('[D8b a claimed reconciliation line was deleted] ', '[sil_domain_regression.sql:176 failure (message had a NULL part)]');
     exception when others then null; end;
     begin
       update public.sil_reconciliation_lines set note = 'x' where id = v_line;
-      fails := fails || '[D8c a claimed line accepted a note edit] ';
+      fails := fails || coalesce('[D8c a claimed line accepted a note edit] ', '[sil_domain_regression.sql:180 failure (message had a NULL part)]');
     exception when others then null; end;
   end;
 
-  if fails <> '' then
-    raise exception 'SIL DOMAIN REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'SIL DOMAIN REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'sil domain regression: all checks passed';
 end $$;

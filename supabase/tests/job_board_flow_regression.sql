@@ -43,32 +43,32 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_x, 'role', 'authenticated')::text, true);
   begin
     perform public.convert_portal_request_to_listing(v_req, 'Community access · Sat 2 h');
-    fails := fails || '[F1 outsider converted] ';
-  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[F1 unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[F1 outsider converted] ', '[job_board_flow_regression.sql:46 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || coalesce('[F1 unexpected: ' || sqlerrm || '] ', '[job_board_flow_regression.sql:47 failure (message had a NULL part)]'); end if; end;
 
   -- F2: staff convert a service request; a details update is refused; converting twice is refused
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   begin
     perform public.convert_portal_request_to_listing(v_upd, 'Not a service');
-    fails := fails || '[F2a details update listed] ';
-  exception when others then if sqlerrm <> 'not_a_service_request' then fails := fails || '[F2a unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[F2a details update listed] ', '[job_board_flow_regression.sql:53 failure (message had a NULL part)]');
+  exception when others then if sqlerrm <> 'not_a_service_request' then fails := fails || coalesce('[F2a unexpected: ' || sqlerrm || '] ', '[job_board_flow_regression.sql:54 failure (message had a NULL part)]'); end if; end;
   v_l := public.convert_portal_request_to_listing(v_req, 'Community access · Sat 2 h', 'weekly', 2);
   begin
     perform public.convert_portal_request_to_listing(v_req, 'Again');
-    fails := fails || '[F2b converted twice] ';
-  exception when others then if sqlerrm not in ('request_closed', 'already_listed') then fails := fails || '[F2b unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || coalesce('[F2b converted twice] ', '[job_board_flow_regression.sql:58 failure (message had a NULL part)]');
+  exception when others then if sqlerrm not in ('request_closed', 'already_listed') then fails := fails || coalesce('[F2b unexpected: ' || sqlerrm || '] ', '[job_board_flow_regression.sql:59 failure (message had a NULL part)]'); end if; end;
 
   perform set_config('role', 'postgres', true); reset role;
   select source || '|' || status || '|' || coalesce(details, '') into v_s from public.job_board_listings where id = v_l;
-  if v_s is distinct from 'family_request|pending_approval|Saturday afternoons if possible' then fails := fails || '[F2c listing ' || coalesce(v_s, 'missing') || '] '; end if;
+  if v_s is distinct from 'family_request|pending_approval|Saturday afternoons if possible' then fails := fails || coalesce('[F2c listing ' || coalesce(v_s, 'missing') || '] ', '[job_board_flow_regression.sql:63 failure (message had a NULL part)]'); end if;
   select status into v_s from public.portal_requests where id = v_req;
-  if v_s <> 'actioned' then fails := fails || '[F2d request left ' || v_s || '] '; end if;
+  if v_s is distinct from 'actioned' then fails := fails || coalesce('[F2d request left ' || v_s || '] ', '[job_board_flow_regression.sql:65 failure (message had a NULL part)]'); end if;
 
   -- N1: the coordinator is asked to approve; no subcontractor hears anything yet
   select count(*) into v_n from public.notifications where user_id = v_sc and title = 'Job board approval needed';
-  if v_n <> 1 then fails := fails || '[N1a coordinator notifications ' || v_n || '] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[N1a coordinator notifications ' || v_n || '] ', '[job_board_flow_regression.sql:69 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.notifications where user_id = v_u1;
-  if v_n <> 0 then fails := fails || '[N1b subcontractor told before approval] '; end if;
+  if v_n <> 0 then fails := fails || coalesce('[N1b subcontractor told before approval] ', '[job_board_flow_regression.sql:71 failure (message had a NULL part)]'); end if;
 
   -- N2: approval offers it; the subcontractor, the raiser and the family requester are told
   perform set_config('role', 'authenticated', true);
@@ -76,11 +76,11 @@ begin
   perform public.decide_job_listing(v_l, true, true);
   perform set_config('role', 'postgres', true); reset role;
   select count(*) into v_n from public.notifications where user_id = v_u1 and title = 'New job offer' and link = '/provider-portal/jobs';
-  if v_n <> 1 then fails := fails || '[N2a subcontractor offer notifications ' || v_n || '] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[N2a subcontractor offer notifications ' || v_n || '] ', '[job_board_flow_regression.sql:79 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.notifications where user_id = v_mgr and title = 'Listed on the job board';
-  if v_n <> 1 then fails := fails || '[N2b raiser not told] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[N2b raiser not told] ', '[job_board_flow_regression.sql:81 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.notifications where user_id = v_fam and title = 'Your request was approved';
-  if v_n <> 1 then fails := fails || '[N2c requester not told] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[N2c requester not told] ', '[job_board_flow_regression.sql:83 failure (message had a NULL part)]'); end if;
 
   -- N3: the subcontractor accepts; the family hears a provider was found
   select id into v_o from public.job_board_offers where listing_id = v_l and entity_id = v_e1;
@@ -89,10 +89,10 @@ begin
   perform public.respond_job_offer(v_o, true);
   perform set_config('role', 'postgres', true); reset role;
   select count(*) into v_n from public.notifications where user_id = v_fam and title = 'A provider was found';
-  if v_n <> 1 then fails := fails || '[N3 requester not told of placement] '; end if;
+  if v_n <> 1 then fails := fails || coalesce('[N3 requester not told of placement] ', '[job_board_flow_regression.sql:92 failure (message had a NULL part)]'); end if;
 
-  if fails <> '' then
-    raise exception 'JOB BOARD FLOW REGRESSION FAILED: %', fails;
+  if fails is distinct from '' then
+    raise exception 'JOB BOARD FLOW REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'job board flow regression: all checks passed';
 end $$;

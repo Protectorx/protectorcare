@@ -49,9 +49,19 @@ const customDetails: Record<string, Partial<ModuleDetails>> = {
     features: ["Drag-and-drop email builder", "Mailing list segmentation", "A/B testing", "Open & click tracking", "Automated campaigns", "Unsubscribe management"],
     longDescription: "Design beautiful emails, target the right audience, and measure results. Build automated drip campaigns and grow your business with data-driven email marketing.",
   },
+  // Only what the desk does (20260930050000_helpdesk.sql, Helpdesk.tsx) — src/test/module-details-helpdesk.test.ts
+  // checks each claim against the code. It has no satisfaction surveys, knowledge-base link, routing rules or
+  // severity field, so none is listed (W9).
   helpdesk: {
-    features: ["Ticket creation & assignment", "SLA tracking", "Priority & severity levels", "Customer satisfaction surveys", "Knowledge base integration", "Auto-routing rules"],
-    longDescription: "Deliver exceptional customer support with a full-featured helpdesk. Track, prioritize, and resolve tickets efficiently with SLA management and automated routing.",
+    features: [
+      "Requests from workers, participants and families in their own apps",
+      "Log phone, email and in-person requests for someone",
+      "Assign requests to a manager or admin",
+      "Priorities with first-response targets and overdue flags",
+      "Internal notes the requester never sees",
+      "Laya suggests a category and priority (when Laya is on for Helpdesk)",
+    ],
+    longDescription: "One queue for the questions and problems your workers, participants and families raise. Each request has a priority with a first-response target, can be assigned to a manager or admin, and keeps its replies and internal notes together until it is resolved.",
   },
   ai: {
     features: ["AI-powered suggestions", "Natural language search", "Smart data categorization", "Automated report generation", "Predictive analytics", "Content generation"],
