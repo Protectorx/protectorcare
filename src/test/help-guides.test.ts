@@ -3,6 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { HELP_GUIDES, HELP_LIBRARY_VERSION, HELP_ROLES, type HelpGuide } from "@/lib/help/guides";
 import { guidesFor, redactQuestion, searchGuides, tokenize } from "@/lib/help/search";
+import { redactPii } from "../../supabase/functions/_shared/pii-redact";
+import { HELP_ANSWER_MAX_QUESTION, redactHelpQuestion } from "../../supabase/functions/_shared/help-answer-ai";
 import { helpAssistantVisibleOn } from "@/lib/help/surface";
 import { MODULE_REGISTRY } from "@/lib/modules";
 import {
@@ -206,6 +208,24 @@ describe("searchGuides", () => {
     expect(r).not.toMatch(/jane|430123456|0412/);
     expect(r).toContain("[email]");
     expect(r).toContain("[number]");
+  });
+
+  it("redacts with the server's one scrubber — dates of birth and BSBs too, redacted before it is shortened", () => {
+    const q = "how do I add notes for a client born 12/03/1980, BSB 062-000 acct 12345678";
+    expect(redactQuestion(q)).toBe(redactPii(q).trim());
+    expect(redactQuestion(q)).not.toMatch(/1980|062-000|12345678/);
+    // A number straddling the 300-character cut is still redacted whole.
+    expect(redactQuestion(`${"x".repeat(290)} 0412 345 678`)).not.toMatch(/\d/);
+  });
+
+  it("is the server's own question scrubber, not a copy: same output, same length cap", () => {
+    const samples = [
+      "DOB 12-Mar-1980, Acc No: 123456, email zoë@example.com",
+      `  ${"how do I export claims ".repeat(20)} call +61 412 345 678  `,
+      "Medicare 2123 45670 1 and NDIS #43-012-3456 on 3rd of March, 1980",
+    ];
+    for (const q of samples) expect(redactQuestion(q), q).toBe(redactHelpQuestion(q));
+    expect(redactQuestion("y".repeat(400))).toHaveLength(HELP_ANSWER_MAX_QUESTION);
   });
 });
 

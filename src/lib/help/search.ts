@@ -3,6 +3,7 @@
 
 import { HELP_GUIDES, type HelpGuide, type HelpRole, type HelpSurface } from "./guides";
 import type { HelpScreen } from "./screens";
+import { redactHelpQuestion } from "../../../supabase/functions/_shared/help-answer-ai";
 
 const HELP_ROLE_SET = new Set<string>(["platform_admin", "company_admin", "manager", "employee", "viewer"]);
 
@@ -153,11 +154,14 @@ export function searchScreens(query: string, screens: HelpScreen[], limit = 6): 
   return out.sort((a, b) => b.score - a.score || a.screen.title.localeCompare(b.screen.title)).slice(0, limit);
 }
 
-/** Strip things that look like personal data before a question leaves the browser. */
+/**
+ * Strip things that look like personal data before a question leaves the browser. It IS the server's
+ * own question scrubber (help-answer-ai.ts redactHelpQuestion: the one help redactor in
+ * supabase/functions/_shared/pii-redact.ts — emails, dates, phone and ID numbers, BSBs, account numbers —
+ * then the same 300-character cut), imported rather than copied: both files are plain TypeScript with no
+ * Deno APIs, so the browser build bundles them (as it does help-answer-ai.ts's HELP_ANSWER_ACTIONS and limits
+ * for written-answer.ts). Redacted first, shortened after, so a cut never leaves half a number.
+ */
 export function redactQuestion(text: string): string {
-  return text
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]")
-    .replace(/\+?\d[\d\s()-]{6,}\d/g, "[number]")
-    .slice(0, 300)
-    .trim();
+  return redactHelpQuestion(text);
 }

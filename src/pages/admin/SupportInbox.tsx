@@ -1,8 +1,10 @@
 // Support inbox — PRTCAS platform admins only. "Talk to a person" in the help assistant sends an
 // organisation admin's, plan manager's, support coordinator's, provider's or subcontractor's conversation
 // here (20261028190000_help_handover); a worker's goes to their own organisation's Helpdesk instead.
-// Replies reach the person in their help assistant ("Your questions") and as a notification; internal
-// notes never do. Status changes are audit-logged server-side (platform_support_set_status).
+// Replies reach the person in their help assistant ("Your questions"), and as a notification where their
+// pages have the bell (not a provider portal without an organisation); internal notes never do. Status
+// changes are audit-logged server-side (platform_support_set_status). The "Unanswered questions & guide
+// feedback" tab reads what the assistant records (HelpInsights).
 import { Fragment, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useSearchParams } from "react-router-dom";
@@ -12,10 +14,12 @@ import { ModuleHeader } from "@/components/ModuleHeader";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Tag } from "@/components/workspace/primitives";
-import { DesignTable, Loading, StatCard, StatGrid, TableEmpty } from "@/components/admin/design";
+import { DesignTable, Loading, StatCard, StatGrid, TabStrip, TableEmpty } from "@/components/admin/design";
+import { HelpInsights } from "@/components/help/HelpInsights";
 import { QueryError } from "@/components/QueryError";
 import { dbRpc } from "@/integrations/supabase/db";
 import { rpcMessage } from "@/lib/admin-design";
+import { replyNotifies } from "@/lib/help/capabilities";
 
 type Status = "open" | "in_progress" | "resolved" | "closed";
 type Message = {
@@ -25,6 +29,12 @@ type Message = {
 type Ticket = {
   id: string; ref: string; subject: string; description: string | null; status: Status; persona: string;
   requester_name: string | null; requester_org: string | null; requester_email: string | null; assignee_name: string | null;
+  /**
+   * Sent by an applicant (a member of a firm still being onboarded): requester_org is then the firm's name in
+   * their own words, on one line and already quoted and escaped by the server (help_handover). Missing from a
+   * server older than round 4, which never marks one.
+   */
+  requester_applicant?: boolean;
   created_at: string; last_activity_at: string; awaiting_reply: boolean; messages: Message[];
 };
 type Payload = { counts: { awaiting_reply: number; active: number; resolved: number }; tickets: Ticket[] };
@@ -42,6 +52,15 @@ const ERRORS: Record<string, string> = {
   ticket_closed: "This question is closed.", no_change: "Nothing to change.",
   message_required: "Write a reply first.", message_too_long: "Keep replies under 5,000 characters.",
 };
+/**
+ * Who asked, under their name: "<persona> · <organisation>", or for an applicant "<persona> (applicant) ·
+ * "<firm name>"" — the firm's name is what they typed when registering, so it is marked as theirs and never
+ * reads as a verified organisation (N5). The server quotes it; it is shown as sent, not quoted again.
+ */
+function requesterLine(t: Pick<Ticket, "persona" | "requester_org" | "requester_applicant">): string {
+  const persona = (PERSONA_LABEL[t.persona] ?? t.persona) + (t.requester_applicant ? " (applicant)" : "");
+  return t.requester_org ? `${persona} · ${t.requester_org}` : persona;
+}
 const fmt = (iso: string) => new Date(iso).toLocaleString("en-AU", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const errorText = (m: string) => ERRORS[m] ?? rpcMessage(m);
 
@@ -52,7 +71,30 @@ function nextStatuses(s: Status): { status: Status; label: string; variant?: "ou
   return [];
 }
 
+type View = "questions" | "insights";
+const VIEWS: { key: View; label: string }[] = [
+  { key: "questions", label: "Questions sent to us" }, { key: "insights", label: "Unanswered questions & guide feedback" },
+];
+
 export default function SupportInbox() {
+  const [params, setParams] = useSearchParams();
+  const view: View = params.get("view") === "insights" ? "insights" : "questions";
+  const setView = (v: View) => {
+    const next = new URLSearchParams(params);
+    if (v === "insights") next.set("view", v); else next.delete("view");
+    setParams(next, { replace: true });
+  };
+  return (
+    <div className="space-y-5">
+      <Helmet><title>Support inbox — ProtectorCare</title></Helmet>
+      <ModuleHeader title="Support inbox" description="Questions the help assistant couldn't answer, sent to ProtectorCare by organisation admins, plan managers, support coordinators and providers — and what people asked it that nobody answered." />
+      <TabStrip tabs={VIEWS} value={view} onChange={setView} />
+      {view === "insights" ? <HelpInsights /> : <SupportQueue />}
+    </div>
+  );
+}
+
+function SupportQueue() {
   const qc = useQueryClient();
   const [params] = useSearchParams();
   const [filter, setFilter] = useState<Filter>("active");
@@ -76,12 +118,15 @@ export default function SupportInbox() {
   };
 
   const post = useMutation({
-    mutationFn: async ({ id }: { id: string }) => {
+    mutationFn: async ({ id }: { id: string; persona: string }) => {
       const { error } = await dbRpc("platform_support_post", { _ticket_id: id, _body: reply, _internal: internal });
       if (error) throw new Error(errorText(error.message));
     },
-    onSuccess: () => {
-      toast.success(internal ? "Internal note added — only PRTCAS sees it." : "Reply sent — they'll see it in their help assistant and get a notification.");
+    onSuccess: (_d, { persona }) => {
+      // Only promise a notification where their pages show one (W4). The queue doesn't say whether a
+      // provider has an organisation, so providers aren't promised one.
+      toast.success(internal ? "Internal note added — only PRTCAS sees it."
+        : `Reply sent — they'll see it in their help assistant${replyNotifies(persona, null) ? " and get a notification" : ""}.`);
       setReply(""); setInternal(false);
       refresh();
     },
@@ -102,9 +147,6 @@ export default function SupportInbox() {
 
   return (
     <div className="space-y-5">
-      <Helmet><title>Support inbox — ProtectorCare</title></Helmet>
-      <ModuleHeader title="Support inbox" description="Questions the help assistant couldn't answer, sent to ProtectorCare by organisation admins, plan managers, support coordinators and providers." />
-
       {q.isLoading ? <Loading /> : q.isError ? (
         <QueryError what="support questions" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
       ) : (
@@ -135,7 +177,7 @@ export default function SupportInbox() {
                     </td>
                     <td>
                       <div>{t.requester_name ?? "—"}</div>
-                      <div className="text-[11px] text-foreground/60">{PERSONA_LABEL[t.persona] ?? t.persona}{t.requester_org ? ` · ${t.requester_org}` : ""}</div>
+                      <div className="text-[11px] text-foreground/60">{requesterLine(t)}</div>
                     </td>
                     <td className="whitespace-nowrap">{fmt(t.last_activity_at)}</td>
                     <td><Tag tone={t.awaiting_reply ? "accent" : t.status === "resolved" || t.status === "closed" ? "neutral" : "outline"}>{STATUS_LABEL[t.status] ?? t.status}</Tag></td>
@@ -177,7 +219,7 @@ export default function SupportInbox() {
                             Internal note (not sent to them)
                           </label>
                           <div className="flex flex-wrap gap-2">
-                            <Button size="sm" disabled={!reply.trim() || post.isPending} onClick={() => post.mutate({ id: t.id })}>
+                            <Button size="sm" disabled={!reply.trim() || post.isPending} onClick={() => post.mutate({ id: t.id, persona: t.persona })}>
                               {internal ? "Add note" : "Send reply"}
                             </Button>
                             {nextStatuses(t.status).map((a) => (

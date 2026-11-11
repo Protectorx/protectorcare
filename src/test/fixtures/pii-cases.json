@@ -1,0 +1,780 @@
+{
+  "about": [
+    "One list of personal-data cases that BOTH help scrubbers must pass exactly: the TypeScript one",
+    "(supabase/functions/_shared/pii-redact.ts redactPii; src/test/help-pii-redact.test.ts reads this file) and",
+    "the SQL one (public._help_redact; supabase/tests/helpdesk_chatbot_fixes_regression.sql has the same cases",
+    "inline). Inputs write digits in other scripts (fullwidth, Arabic-Indic, Extended Arabic-Indic, Devanagari,",
+    "one case for every decimal digit set) and fullwidth e-mail addresses; both engines first normalise",
+    "(NFKC, then every decimal digit as ASCII), so `expected` shows ASCII digits where the input had none.",
+    "The kept/precomposed-* cases have letters NFKC keeps composed and NFKD would take apart (é, Hangul, ễ).",
+    "No input starts or ends with whitespace (_help_redact trims, redactPii does not)."
+  ],
+  "sql_form": [
+    "In the SQL suite each case is one row  ('<id>', '<input>', '<expected>')  using plain SQL string literals",
+    "(a ' doubled; no E'' or U&'' strings; the characters themselves, UTF-8), one row per line, in this file's",
+    "order, between a line '-- pii-cases: begin' and a line '-- pii-cases: end'. src/test/help-pii-redact.test.ts",
+    "parses that block and fails unless it is exactly this list."
+  ],
+  "cases": [
+    {
+      "id": "phone/fullwidth",
+      "input": "call ０４１２ ３４５ ６７８",
+      "expected": "call [number]"
+    },
+    {
+      "id": "phone-international/fullwidth",
+      "input": "ph +６１ ４１２ ３４５ ６７８ now",
+      "expected": "ph [number] now"
+    },
+    {
+      "id": "phone-landline/fullwidth",
+      "input": "ring (０２) ９１２３ ４５６７",
+      "expected": "ring [number]"
+    },
+    {
+      "id": "dob/fullwidth",
+      "input": "dob １２/０３/１９８０",
+      "expected": "dob [date]"
+    },
+    {
+      "id": "dob-iso/fullwidth",
+      "input": "born １９８０-０３-１２",
+      "expected": "born [date]"
+    },
+    {
+      "id": "dob-written/fullwidth",
+      "input": "born １２ March １９８０",
+      "expected": "born [date]"
+    },
+    {
+      "id": "dob-bare-digits/fullwidth",
+      "input": "dob: １２０３８０",
+      "expected": "dob: [date]"
+    },
+    {
+      "id": "bsb/fullwidth",
+      "input": "BSB ０６２-０００",
+      "expected": "BSB [bsb]"
+    },
+    {
+      "id": "bsb-space/fullwidth",
+      "input": "bank ０６２ ０００ acc",
+      "expected": "bank [bsb] acc"
+    },
+    {
+      "id": "account/fullwidth",
+      "input": "account number １２３４５６",
+      "expected": "account number [account]"
+    },
+    {
+      "id": "account-acct/fullwidth",
+      "input": "acct # １２３４５６７",
+      "expected": "acct # [account]"
+    },
+    {
+      "id": "medicare/fullwidth",
+      "input": "Medicare ２１２３ ４５６７０ １",
+      "expected": "Medicare [number]"
+    },
+    {
+      "id": "ndis/fullwidth",
+      "input": "NDIS ４３０１２３４５６ plan",
+      "expected": "NDIS [number] plan"
+    },
+    {
+      "id": "ndis-spaced/fullwidth",
+      "input": "participant ４３０ １２３ ４５６",
+      "expected": "participant [number]"
+    },
+    {
+      "id": "kept-small-numbers/fullwidth",
+      "input": "add ３ shifts at １０:３０",
+      "expected": "add 3 shifts at 10:30"
+    },
+    {
+      "id": "phone/arabic-indic",
+      "input": "call ٠٤١٢ ٣٤٥ ٦٧٨",
+      "expected": "call [number]"
+    },
+    {
+      "id": "phone-international/arabic-indic",
+      "input": "ph +٦١ ٤١٢ ٣٤٥ ٦٧٨ now",
+      "expected": "ph [number] now"
+    },
+    {
+      "id": "phone-landline/arabic-indic",
+      "input": "ring (٠٢) ٩١٢٣ ٤٥٦٧",
+      "expected": "ring [number]"
+    },
+    {
+      "id": "dob/arabic-indic",
+      "input": "dob ١٢/٠٣/١٩٨٠",
+      "expected": "dob [date]"
+    },
+    {
+      "id": "dob-iso/arabic-indic",
+      "input": "born ١٩٨٠-٠٣-١٢",
+      "expected": "born [date]"
+    },
+    {
+      "id": "dob-written/arabic-indic",
+      "input": "born ١٢ March ١٩٨٠",
+      "expected": "born [date]"
+    },
+    {
+      "id": "dob-bare-digits/arabic-indic",
+      "input": "dob: ١٢٠٣٨٠",
+      "expected": "dob: [date]"
+    },
+    {
+      "id": "bsb/arabic-indic",
+      "input": "BSB ٠٦٢-٠٠٠",
+      "expected": "BSB [bsb]"
+    },
+    {
+      "id": "bsb-space/arabic-indic",
+      "input": "bank ٠٦٢ ٠٠٠ acc",
+      "expected": "bank [bsb] acc"
+    },
+    {
+      "id": "account/arabic-indic",
+      "input": "account number ١٢٣٤٥٦",
+      "expected": "account number [account]"
+    },
+    {
+      "id": "account-acct/arabic-indic",
+      "input": "acct # ١٢٣٤٥٦٧",
+      "expected": "acct # [account]"
+    },
+    {
+      "id": "medicare/arabic-indic",
+      "input": "Medicare ٢١٢٣ ٤٥٦٧٠ ١",
+      "expected": "Medicare [number]"
+    },
+    {
+      "id": "ndis/arabic-indic",
+      "input": "NDIS ٤٣٠١٢٣٤٥٦ plan",
+      "expected": "NDIS [number] plan"
+    },
+    {
+      "id": "ndis-spaced/arabic-indic",
+      "input": "participant ٤٣٠ ١٢٣ ٤٥٦",
+      "expected": "participant [number]"
+    },
+    {
+      "id": "kept-small-numbers/arabic-indic",
+      "input": "add ٣ shifts at ١٠:٣٠",
+      "expected": "add 3 shifts at 10:30"
+    },
+    {
+      "id": "phone/extended-arabic-indic",
+      "input": "call ۰۴۱۲ ۳۴۵ ۶۷۸",
+      "expected": "call [number]"
+    },
+    {
+      "id": "phone-international/extended-arabic-indic",
+      "input": "ph +۶۱ ۴۱۲ ۳۴۵ ۶۷۸ now",
+      "expected": "ph [number] now"
+    },
+    {
+      "id": "phone-landline/extended-arabic-indic",
+      "input": "ring (۰۲) ۹۱۲۳ ۴۵۶۷",
+      "expected": "ring [number]"
+    },
+    {
+      "id": "dob/extended-arabic-indic",
+      "input": "dob ۱۲/۰۳/۱۹۸۰",
+      "expected": "dob [date]"
+    },
+    {
+      "id": "dob-iso/extended-arabic-indic",
+      "input": "born ۱۹۸۰-۰۳-۱۲",
+      "expected": "born [date]"
+    },
+    {
+      "id": "dob-written/extended-arabic-indic",
+      "input": "born ۱۲ March ۱۹۸۰",
+      "expected": "born [date]"
+    },
+    {
+      "id": "dob-bare-digits/extended-arabic-indic",
+      "input": "dob: ۱۲۰۳۸۰",
+      "expected": "dob: [date]"
+    },
+    {
+      "id": "bsb/extended-arabic-indic",
+      "input": "BSB ۰۶۲-۰۰۰",
+      "expected": "BSB [bsb]"
+    },
+    {
+      "id": "bsb-space/extended-arabic-indic",
+      "input": "bank ۰۶۲ ۰۰۰ acc",
+      "expected": "bank [bsb] acc"
+    },
+    {
+      "id": "account/extended-arabic-indic",
+      "input": "account number ۱۲۳۴۵۶",
+      "expected": "account number [account]"
+    },
+    {
+      "id": "account-acct/extended-arabic-indic",
+      "input": "acct # ۱۲۳۴۵۶۷",
+      "expected": "acct # [account]"
+    },
+    {
+      "id": "medicare/extended-arabic-indic",
+      "input": "Medicare ۲۱۲۳ ۴۵۶۷۰ ۱",
+      "expected": "Medicare [number]"
+    },
+    {
+      "id": "ndis/extended-arabic-indic",
+      "input": "NDIS ۴۳۰۱۲۳۴۵۶ plan",
+      "expected": "NDIS [number] plan"
+    },
+    {
+      "id": "ndis-spaced/extended-arabic-indic",
+      "input": "participant ۴۳۰ ۱۲۳ ۴۵۶",
+      "expected": "participant [number]"
+    },
+    {
+      "id": "kept-small-numbers/extended-arabic-indic",
+      "input": "add ۳ shifts at ۱۰:۳۰",
+      "expected": "add 3 shifts at 10:30"
+    },
+    {
+      "id": "phone/devanagari",
+      "input": "call ०४१२ ३४५ ६७८",
+      "expected": "call [number]"
+    },
+    {
+      "id": "phone-international/devanagari",
+      "input": "ph +६१ ४१२ ३४५ ६७८ now",
+      "expected": "ph [number] now"
+    },
+    {
+      "id": "phone-landline/devanagari",
+      "input": "ring (०२) ९१२३ ४५६७",
+      "expected": "ring [number]"
+    },
+    {
+      "id": "dob/devanagari",
+      "input": "dob १२/०३/१९८०",
+      "expected": "dob [date]"
+    },
+    {
+      "id": "dob-iso/devanagari",
+      "input": "born १९८०-०३-१२",
+      "expected": "born [date]"
+    },
+    {
+      "id": "dob-written/devanagari",
+      "input": "born १२ March १९८०",
+      "expected": "born [date]"
+    },
+    {
+      "id": "dob-bare-digits/devanagari",
+      "input": "dob: १२०३८०",
+      "expected": "dob: [date]"
+    },
+    {
+      "id": "bsb/devanagari",
+      "input": "BSB ०६२-०००",
+      "expected": "BSB [bsb]"
+    },
+    {
+      "id": "bsb-space/devanagari",
+      "input": "bank ०६२ ००० acc",
+      "expected": "bank [bsb] acc"
+    },
+    {
+      "id": "account/devanagari",
+      "input": "account number १२३४५६",
+      "expected": "account number [account]"
+    },
+    {
+      "id": "account-acct/devanagari",
+      "input": "acct # १२३४५६७",
+      "expected": "acct # [account]"
+    },
+    {
+      "id": "medicare/devanagari",
+      "input": "Medicare २१२३ ४५६७० १",
+      "expected": "Medicare [number]"
+    },
+    {
+      "id": "ndis/devanagari",
+      "input": "NDIS ४३०१२३४५६ plan",
+      "expected": "NDIS [number] plan"
+    },
+    {
+      "id": "ndis-spaced/devanagari",
+      "input": "participant ४३० १२३ ४५६",
+      "expected": "participant [number]"
+    },
+    {
+      "id": "kept-small-numbers/devanagari",
+      "input": "add ३ shifts at १०:३०",
+      "expected": "add 3 shifts at 10:30"
+    },
+    {
+      "id": "email/fullwidth",
+      "input": "email ｊａｎｅ．ｄｏｅ＠ｅｘａｍｐｌｅ．ｃｏｍ．ａｕ please",
+      "expected": "email [email] please"
+    },
+    {
+      "id": "email/fullwidth-digits",
+      "input": "write to ｊａｎｅ１２＠ｅｘ．ｃｏｍ",
+      "expected": "write to [email]"
+    },
+    {
+      "id": "email/fullwidth-at-only",
+      "input": "send to jane＠example.com",
+      "expected": "send to [email]"
+    },
+    {
+      "id": "email/fullwidth-dot-only",
+      "input": "send to jane@example．com",
+      "expected": "send to [email]"
+    },
+    {
+      "id": "email/arabic-indic-digits",
+      "input": "write to jane٣@example.com",
+      "expected": "write to [email]"
+    },
+    {
+      "id": "phone/fullwidth-brackets-plus",
+      "input": "ring （０２） ９１２３ ４５６７ or ＋６１ ４１２ ３４５ ６７８",
+      "expected": "ring [number] or [number]"
+    },
+    {
+      "id": "phone/ideographic-spaces",
+      "input": "call ０４１２　３４５　６７８",
+      "expected": "call [number]"
+    },
+    {
+      "id": "phone/mixed-scripts",
+      "input": "call 0٤1२ ３4۵ ६7٨",
+      "expected": "call [number]"
+    },
+    {
+      "id": "phone/superscript",
+      "input": "call ⁰⁴¹² ³⁴⁵ ⁶⁷⁸",
+      "expected": "call [number]"
+    },
+    {
+      "id": "phone/mathematical-bold",
+      "input": "call 𝟎𝟒𝟏𝟐 𝟑𝟒𝟓 𝟔𝟕𝟖",
+      "expected": "call [number]"
+    },
+    {
+      "id": "dob/fullwidth-slashes",
+      "input": "dob １２／０３／１９８０",
+      "expected": "dob [date]"
+    },
+    {
+      "id": "kept/fullwidth-words",
+      "input": "ｐｒｉｃｅ ｇｕｉｄｅ ２０２６",
+      "expected": "price guide 2026"
+    },
+    {
+      "id": "kept/arabic-indic-price",
+      "input": "rate is $٦٧.٥٦ an hour",
+      "expected": "rate is $67.56 an hour"
+    },
+    {
+      "id": "kept/precomposed-latin",
+      "input": "Café ０４１２ ３４５ ６７８",
+      "expected": "Café [number]"
+    },
+    {
+      "id": "kept/precomposed-hangul",
+      "input": "전화 ０１０-１２３４-５６７８",
+      "expected": "전화 [number]"
+    },
+    {
+      "id": "kept/precomposed-vietnamese",
+      "input": "Nguyễn gọi ０９１２ ３４５ ６７８",
+      "expected": "Nguyễn gọi [number]"
+    },
+    {
+      "id": "digit-set/U+0660",
+      "input": "ph ٠٤١٢٣٤٥٦٧٨",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+06F0",
+      "input": "ph ۰۴۱۲۳۴۵۶۷۸",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+07C0",
+      "input": "ph ߀߄߁߂߃߄߅߆߇߈",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+0966",
+      "input": "ph ०४१२३४५६७८",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+09E6",
+      "input": "ph ০৪১২৩৪৫৬৭৮",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+0A66",
+      "input": "ph ੦੪੧੨੩੪੫੬੭੮",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+0AE6",
+      "input": "ph ૦૪૧૨૩૪૫૬૭૮",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+0B66",
+      "input": "ph ୦୪୧୨୩୪୫୬୭୮",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+0BE6",
+      "input": "ph ௦௪௧௨௩௪௫௬௭௮",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+0C66",
+      "input": "ph ౦౪౧౨౩౪౫౬౭౮",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+0CE6",
+      "input": "ph ೦೪೧೨೩೪೫೬೭೮",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+0D66",
+      "input": "ph ൦൪൧൨൩൪൫൬൭൮",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+0DE6",
+      "input": "ph ෦෪෧෨෩෪෫෬෭෮",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+0E50",
+      "input": "ph ๐๔๑๒๓๔๕๖๗๘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+0ED0",
+      "input": "ph ໐໔໑໒໓໔໕໖໗໘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+0F20",
+      "input": "ph ༠༤༡༢༣༤༥༦༧༨",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1040",
+      "input": "ph ၀၄၁၂၃၄၅၆၇၈",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1090",
+      "input": "ph ႐႔႑႒႓႔႕႖႗႘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+17E0",
+      "input": "ph ០៤១២៣៤៥៦៧៨",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1810",
+      "input": "ph ᠐᠔᠑᠒᠓᠔᠕᠖᠗᠘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1946",
+      "input": "ph ᥆᥊᥇᥈᥉᥊᥋᥌᥍᥎",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+19D0",
+      "input": "ph ᧐᧔᧑᧒᧓᧔᧕᧖᧗᧘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1A80",
+      "input": "ph ᪀᪄᪁᪂᪃᪄᪅᪆᪇᪈",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1A90",
+      "input": "ph ᪐᪔᪑᪒᪓᪔᪕᪖᪗᪘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1B50",
+      "input": "ph ᭐᭔᭑᭒᭓᭔᭕᭖᭗᭘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1BB0",
+      "input": "ph ᮰᮴᮱᮲᮳᮴᮵᮶᮷᮸",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1C40",
+      "input": "ph ᱀᱄᱁᱂᱃᱄᱅᱆᱇᱈",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1C50",
+      "input": "ph ᱐᱔᱑᱒᱓᱔᱕᱖᱗᱘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+A620",
+      "input": "ph ꘠꘤꘡꘢꘣꘤꘥꘦꘧꘨",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+A8D0",
+      "input": "ph ꣐꣔꣑꣒꣓꣔꣕꣖꣗꣘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+A900",
+      "input": "ph ꤀꤄꤁꤂꤃꤄꤅꤆꤇꤈",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+A9D0",
+      "input": "ph ꧐꧔꧑꧒꧓꧔꧕꧖꧗꧘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+A9F0",
+      "input": "ph ꧰꧴꧱꧲꧳꧴꧵꧶꧷꧸",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+AA50",
+      "input": "ph ꩐꩔꩑꩒꩓꩔꩕꩖꩗꩘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+ABF0",
+      "input": "ph ꯰꯴꯱꯲꯳꯴꯵꯶꯷꯸",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+FF10",
+      "input": "ph ０４１２３４５６７８",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+104A0",
+      "input": "ph 𐒠𐒤𐒡𐒢𐒣𐒤𐒥𐒦𐒧𐒨",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+10D30",
+      "input": "ph 𐴰𐴴𐴱𐴲𐴳𐴴𐴵𐴶𐴷𐴸",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+10D40",
+      "input": "ph 𐵀𐵄𐵁𐵂𐵃𐵄𐵅𐵆𐵇𐵈",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+11066",
+      "input": "ph 𑁦𑁪𑁧𑁨𑁩𑁪𑁫𑁬𑁭𑁮",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+110F0",
+      "input": "ph 𑃰𑃴𑃱𑃲𑃳𑃴𑃵𑃶𑃷𑃸",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+11136",
+      "input": "ph 𑄶𑄺𑄷𑄸𑄹𑄺𑄻𑄼𑄽𑄾",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+111D0",
+      "input": "ph 𑇐𑇔𑇑𑇒𑇓𑇔𑇕𑇖𑇗𑇘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+112F0",
+      "input": "ph 𑋰𑋴𑋱𑋲𑋳𑋴𑋵𑋶𑋷𑋸",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+11450",
+      "input": "ph 𑑐𑑔𑑑𑑒𑑓𑑔𑑕𑑖𑑗𑑘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+114D0",
+      "input": "ph 𑓐𑓔𑓑𑓒𑓓𑓔𑓕𑓖𑓗𑓘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+11650",
+      "input": "ph 𑙐𑙔𑙑𑙒𑙓𑙔𑙕𑙖𑙗𑙘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+116C0",
+      "input": "ph 𑛀𑛄𑛁𑛂𑛃𑛄𑛅𑛆𑛇𑛈",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+116D0",
+      "input": "ph 𑛐𑛔𑛑𑛒𑛓𑛔𑛕𑛖𑛗𑛘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+116DA",
+      "input": "ph 𑛚𑛞𑛛𑛜𑛝𑛞𑛟𑛠𑛡𑛢",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+11730",
+      "input": "ph 𑜰𑜴𑜱𑜲𑜳𑜴𑜵𑜶𑜷𑜸",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+118E0",
+      "input": "ph 𑣠𑣤𑣡𑣢𑣣𑣤𑣥𑣦𑣧𑣨",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+11950",
+      "input": "ph 𑥐𑥔𑥑𑥒𑥓𑥔𑥕𑥖𑥗𑥘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+11BF0",
+      "input": "ph 𑯰𑯴𑯱𑯲𑯳𑯴𑯵𑯶𑯷𑯸",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+11C50",
+      "input": "ph 𑱐𑱔𑱑𑱒𑱓𑱔𑱕𑱖𑱗𑱘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+11D50",
+      "input": "ph 𑵐𑵔𑵑𑵒𑵓𑵔𑵕𑵖𑵗𑵘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+11DA0",
+      "input": "ph 𑶠𑶤𑶡𑶢𑶣𑶤𑶥𑶦𑶧𑶨",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+11DE0",
+      "input": "ph 𑷠𑷤𑷡𑷢𑷣𑷤𑷥𑷦𑷧𑷨",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+11F50",
+      "input": "ph 𑽐𑽔𑽑𑽒𑽓𑽔𑽕𑽖𑽗𑽘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+16130",
+      "input": "ph 𖄰𖄴𖄱𖄲𖄳𖄴𖄵𖄶𖄷𖄸",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+16A60",
+      "input": "ph 𖩠𖩤𖩡𖩢𖩣𖩤𖩥𖩦𖩧𖩨",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+16AC0",
+      "input": "ph 𖫀𖫄𖫁𖫂𖫃𖫄𖫅𖫆𖫇𖫈",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+16B50",
+      "input": "ph 𖭐𖭔𖭑𖭒𖭓𖭔𖭕𖭖𖭗𖭘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+16D70",
+      "input": "ph 𖵰𖵴𖵱𖵲𖵳𖵴𖵵𖵶𖵷𖵸",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1CCF0",
+      "input": "ph 𜳰𜳴𜳱𜳲𜳳𜳴𜳵𜳶𜳷𜳸",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1D7CE",
+      "input": "ph 𝟎𝟒𝟏𝟐𝟑𝟒𝟓𝟔𝟕𝟖",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1D7D8",
+      "input": "ph 𝟘𝟜𝟙𝟚𝟛𝟜𝟝𝟞𝟟𝟠",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1D7E2",
+      "input": "ph 𝟢𝟦𝟣𝟤𝟥𝟦𝟧𝟨𝟩𝟪",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1D7EC",
+      "input": "ph 𝟬𝟰𝟭𝟮𝟯𝟰𝟱𝟲𝟳𝟴",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1D7F6",
+      "input": "ph 𝟶𝟺𝟷𝟸𝟹𝟺𝟻𝟼𝟽𝟾",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1E140",
+      "input": "ph 𞅀𞅄𞅁𞅂𞅃𞅄𞅅𞅆𞅇𞅈",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1E2F0",
+      "input": "ph 𞋰𞋴𞋱𞋲𞋳𞋴𞋵𞋶𞋷𞋸",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1E4F0",
+      "input": "ph 𞓰𞓴𞓱𞓲𞓳𞓴𞓵𞓶𞓷𞓸",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1E5F1",
+      "input": "ph 𞗱𞗵𞗲𞗳𞗴𞗵𞗶𞗷𞗸𞗹",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1E950",
+      "input": "ph 𞥐𞥔𞥑𞥒𞥓𞥔𞥕𞥖𞥗𞥘",
+      "expected": "ph [number]"
+    },
+    {
+      "id": "digit-set/U+1FBF0",
+      "input": "ph 🯰🯴🯱🯲🯳🯴🯵🯶🯷🯸",
+      "expected": "ph [number]"
+    }
+  ]
+}

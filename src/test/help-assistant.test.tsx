@@ -26,6 +26,35 @@ const ask = (text: string) => {
   fireEvent.change(screen.getByLabelText("Your question"), { target: { value: text } });
   fireEvent.click(screen.getByRole("button", { name: "Ask" }));
 };
+/** What supabase-js returns for a non-2xx answer: its context is the Response with the contract's body. */
+const aiError = (status: number, body: Record<string, unknown>) => ({
+  data: null,
+  error: Object.assign(new Error("Edge Function returned a non-2xx status code"), {
+    name: "FunctionsHttpError", context: new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }),
+  }),
+});
+const missCalls = () => rpc.mock.calls.filter((c) => c[0] === "submit_help_guide_miss");
+const callsFor = (mode: string) => invoke.mock.calls.filter((c) => (c[1] as { body?: { mode?: string } })?.body?.mode === mode);
+const guideCalls = () => callsFor("help_guide");
+/** ai-assistant's help_status for staff whose organisation has the guide picker. */
+const PICKER_ON = {
+  configured: true, provider: "anthropic", model: "claude-haiku-4-5-20251001",
+  written_answers_available: true, guide_picker_available: true, reason: null,
+};
+/**
+ * ai-assistant by mode: help_status answers `status` (the picker available, by default); each help_guide
+ * call takes the next of `guide` (the last one repeats).
+ */
+const aiReplies = (guide: unknown[], status: unknown = { data: PICKER_ON, error: null }) => {
+  let n = 0;
+  invoke.mockImplementation(async (_fn: string, opts: { body?: { mode?: string } }) =>
+    opts?.body?.mode === "help_status" ? status : guide[Math.min(n++, guide.length - 1)]);
+};
+const description = () => {
+  const dialog = screen.getByRole("dialog");
+  return document.getElementById(dialog.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
+};
+const AI_SENTENCE = /If no guide matches your words, AI looks for the closest guide/;
 
 beforeEach(() => {
   auth = { user: { id: "u1" }, roles: ["manager"], isReadOnly: false, tenant: { id: "t1" } };
@@ -95,14 +124,14 @@ describe("HelpAssistant", () => {
 
   it("asks AI for guide ids when the AI module is on, and shows only library steps for real visible guides", async () => {
     enabled = ["client-management", "ai"];
-    invoke.mockResolvedValue({ data: { guide_ids: ["create-client", "add-employee"] }, error: null });
+    aiReplies([{ data: { guide_ids: ["create-client", "add-employee"] }, error: null }]);
     renderAt();
     openPanel();
     ask("onboarding somebody fresh 430123456");
     await waitFor(() => expect(screen.getByRole("region", { name: "Create a client" })).toBeTruthy());
     // hr is off for this tenant, so the AI's second pick is not shown.
     expect(screen.queryByRole("region", { name: "Add an employee" })).toBeNull();
-    const body = invoke.mock.calls[0][1].body;
+    const body = guideCalls()[0][1].body;
     expect(body.mode).toBe("help_guide");
     expect(body.question).not.toContain("430123456");
     expect(body.catalogue.map((c: { id: string }) => c.id)).not.toContain("add-employee");
@@ -111,11 +140,13 @@ describe("HelpAssistant", () => {
 
   it("an AI failure is reported, not shown as a silent empty answer", async () => {
     enabled = ["client-management", "ai"];
-    invoke.mockResolvedValue({ data: null, error: new Error("503") });
+    aiReplies([{ data: null, error: new Error("503") }]);
     renderAt();
     openPanel();
     ask("zzz qqq");
-    await waitFor(() => expect(screen.getByText(/AI search couldn't be reached/)).toBeTruthy());
+    expect(await screen.findByText("I couldn't get an answer from the AI.")).toBeTruthy();
+    expect(screen.getByText(/Something went wrong getting an AI answer\. No guide matched your words — try other words/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Talk to a person/ })).toBeTruthy();
   });
 
   it("stores helpful / not helpful feedback per guide version and reports failures", async () => {
@@ -142,5 +173,264 @@ describe("HelpAssistant", () => {
     renderAt();
     openPanel();
     expect(screen.getByText(/Couldn't check which modules/)).toBeTruthy();
+  });
+});
+
+describe("HelpAssistant — AI failures by error code (guide picker)", () => {
+  beforeEach(() => { enabled = ["client-management", "ai"]; });
+
+  it("AI not set up: says so, never 'try again', keeps a person on offer, and counts the question as unanswered", async () => {
+    aiReplies([aiError(503, { error: "ai_not_configured", detail: "AI answers aren't set up on ProtectorCare yet." })]);
+    renderAt();
+    openPanel();
+    ask("zzz qqq");
+    const note = await screen.findByText(/AI search isn't set up yet, so the AI wasn't asked\./);
+    expect(note.textContent).not.toMatch(/just now|in a minute|ask again|try again/i);
+    expect(screen.getByRole("button", { name: /Talk to a person/ })).toBeTruthy();
+    await waitFor(() => expect(missCalls()).toHaveLength(1));
+    expect(missCalls()[0][1]).toMatchObject({ _reason: "no_answer" });
+    // The call carries a client deadline, so a hung provider can't keep "Looking for an answer…" up forever.
+    expect(guideCalls()[0][1]).toMatchObject({ timeout: 30_000 });
+  });
+
+  it("a rate limit says when to ask again; a used-up allowance says when it resets, then the picker stops", async () => {
+    aiReplies([
+      aiError(429, { error: "rate_limited", retry_after_seconds: 60 }),
+      aiError(429, { error: "usage_limit", retry_after_seconds: 5 * 3600 }),
+    ]);
+    renderAt();
+    openPanel();
+    ask("zzz qqq");
+    expect(await screen.findByText(/AI search is paused for now — too many questions went to the AI in a short time\. You can ask again in about a minute\./)).toBeTruthy();
+    // A passing limit: the picker is still offered.
+    expect(description()).toMatch(AI_SENTENCE);
+    ask("qqq zzz");
+    expect(await screen.findByText(/Your organisation's monthly AI allowance is used up\. It resets in about 5 hours\./)).toBeTruthy();
+    // The limit is an outage, not a missing guide; the used-up allowance is a question no guide answered.
+    await waitFor(() => expect(missCalls().map((c) => c[1]._reason)).toEqual(["ai_unavailable", "no_answer"]));
+    // Asking again can't fix the allowance: the picker isn't promised or called again this session (UX-R6).
+    expect(description()).not.toMatch(AI_SENTENCE);
+    ask("zzq qzz");
+    expect(await screen.findByText("I don't have a guide for that.")).toBeTruthy();
+    expect(guideCalls()).toHaveLength(2);
+  });
+
+  it("a transient provider error or our own timeout says asking again may work, and is counted as an outage", async () => {
+    aiReplies([
+      aiError(503, { error: "ai_provider_error" }),
+      { data: null, error: Object.assign(new Error("x"), { name: "FunctionsFetchError", context: { name: "AbortError" } }) },
+    ]);
+    renderAt();
+    openPanel();
+    ask("zzz qqq");
+    expect(await screen.findByText(/The AI service had a problem just now\. Asking again in a little while may work\./)).toBeTruthy();
+    ask("qqq zzz");
+    expect(await screen.findByText(/The AI didn't answer in time\. Asking again may work\./)).toBeTruthy();
+    // Not a missing guide (UX-R5): counted apart, as 'ai_unavailable'.
+    await waitFor(() => expect(missCalls().map((c) => c[1]._reason)).toEqual(["ai_unavailable", "ai_unavailable"]));
+    expect(description()).toMatch(AI_SENTENCE);
+  });
+
+  it("failures that never reached the AI (a gateway page, an expired session) aren't counted as missing guides", async () => {
+    aiReplies([
+      aiError(502, { message: "Bad gateway" }),
+      { data: null, error: Object.assign(new Error("x"), { name: "FunctionsHttpError", context: new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 }) }) },
+    ]);
+    renderAt();
+    openPanel();
+    ask("zzz qqq");
+    expect(await screen.findByText(/Something went wrong getting an AI answer\./)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Talk to a person/ })).toBeTruthy();
+    await waitFor(() => expect(missCalls().map((c) => c[1]._reason)).toEqual(["ai_unavailable"]));
+    // A gateway page isn't known to last: the picker stays on offer (worded without a retry promise).
+    expect(description()).toMatch(AI_SENTENCE);
+    ask("qqq zzz");
+    expect(await screen.findByText(/Your session has expired — sign in again/)).toBeTruthy();
+    await waitFor(() => expect(missCalls().map((c) => c[1]._reason)).toEqual(["ai_unavailable", "ai_unavailable"]));
+    // An expired session lasts until they sign in again: no more AI promise this session.
+    expect(description()).not.toMatch(AI_SENTENCE);
+    expect(guideCalls()).toHaveLength(2);
+  });
+
+  it("ProtectorCare's own AI account refusing is said plainly, never as the organisation's allowance or 'try again'", async () => {
+    aiReplies([aiError(503, { error: "platform_ai_unavailable", detail: "ProtectorCare's AI provider account has no credit left." })]);
+    renderAt();
+    openPanel();
+    ask("zzz qqq");
+    const note = await screen.findByText(/AI search isn't working on ProtectorCare at the moment — ProtectorCare's AI provider is refusing its requests/);
+    expect(note.textContent).not.toMatch(/allowance|again|in a minute|just now/i);
+    expect(screen.getByRole("button", { name: /Talk to a person/ })).toBeTruthy();
+    await waitFor(() => expect(missCalls().map((c) => c[1]._reason)).toEqual(["ai_unavailable"]));
+    expect(description()).not.toMatch(AI_SENTENCE);
+  });
+});
+
+describe("HelpAssistant — the guide picker follows help_status (UX-R6)", () => {
+  beforeEach(() => { enabled = ["client-management", "ai"]; });
+
+  it("asks help_status when opened, and promises and calls the picker only when it says the picker runs", async () => {
+    aiReplies([{ data: { guide_ids: [] }, error: null }]);
+    renderAt();
+    expect(callsFor("help_status")).toHaveLength(0); // not on every page load: only when the panel opens
+    openPanel();
+    await waitFor(() => expect(description()).toMatch(AI_SENTENCE));
+    expect(callsFor("help_status")).toHaveLength(1);
+    expect(callsFor("help_status")[0][1]).toMatchObject({ body: { mode: "help_status" }, timeout: 30_000 });
+  });
+
+  it("AI not set up per help_status: no AI promise and no AI call — a plain 'no guide', counted as unanswered", async () => {
+    aiReplies([{ data: { guide_ids: ["create-client"] }, error: null }], {
+      data: { configured: false, provider: null, model: null, written_answers_available: false, guide_picker_available: false, reason: "ai_not_configured" },
+      error: null,
+    });
+    renderAt();
+    openPanel();
+    await waitFor(() => expect(callsFor("help_status")).toHaveLength(1));
+    ask("zzz qqq");
+    expect(await screen.findByText("I don't have a guide for that.")).toBeTruthy();
+    expect(screen.queryByText(/I couldn't get an answer from the AI/)).toBeNull();
+    expect(description()).toBe("Step-by-step guides for this app.");
+    expect(guideCalls()).toHaveLength(0);
+    await waitFor(() => expect(missCalls().map((c) => c[1]._reason)).toEqual(["no_answer"]));
+  });
+
+  it("help_status refusing the account is a 'no', not a failed check: no AI promise, no AI call, no error", async () => {
+    aiReplies([{ data: { guide_ids: ["create-client"] }, error: null }], aiError(403, { error: "forbidden" }));
+    renderAt();
+    openPanel();
+    await waitFor(() => expect(callsFor("help_status")).toHaveLength(1));
+    ask("zzz qqq");
+    expect(await screen.findByText("I don't have a guide for that.")).toBeTruthy();
+    expect(screen.queryByText(/Couldn't check whether AI search is available/)).toBeNull();
+    expect(description()).toBe("Step-by-step guides for this app.");
+    expect(guideCalls()).toHaveLength(0);
+    ask("qqq zzz");
+    await waitFor(() => expect(screen.getAllByText("I don't have a guide for that.")).toHaveLength(2));
+    expect(callsFor("help_status")).toHaveLength(1); // an answer, so not asked again
+  });
+
+  it("a help_status check that fails is said, the AI isn't asked, and the next question checks again", async () => {
+    let checks = 0;
+    invoke.mockImplementation(async (_fn: string, opts: { body?: { mode?: string } }) => {
+      if (opts?.body?.mode !== "help_status") return { data: { guide_ids: ["create-client"] }, error: null };
+      return ++checks <= 2 ? aiError(503, { error: "ai_provider_error" }) : { data: PICKER_ON, error: null };
+    });
+    renderAt();
+    openPanel();
+    await waitFor(() => expect(checks).toBe(1));
+    expect(description()).not.toMatch(AI_SENTENCE); // not known, so not promised
+    ask("zzz qqq");
+    expect(await screen.findByText(/Couldn't check whether AI search is available \(the check couldn't run just now\), so the AI wasn't asked\./)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Talk to a person/ })).toBeTruthy();
+    expect(guideCalls()).toHaveLength(0);
+    await waitFor(() => expect(missCalls().map((c) => c[1]._reason)).toEqual(["ai_unavailable"]));
+    ask("qqq zzz");
+    expect(await screen.findByRole("region", { name: "Create a client" })).toBeTruthy();
+    expect(checks).toBe(3);
+    expect(guideCalls()).toHaveLength(1);
+  });
+});
+
+describe("HelpAssistant — personas with nothing to answer from (empty screen library)", () => {
+  it("a worker is told plainly, offered a person first, and never shown admin examples", async () => {
+    auth = { user: { id: "w1" }, roles: ["employee"], isReadOnly: false, tenant: { id: "t1" } };
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "help_conversation_start" ? { data: "conv-w", error: null }
+      : fn === "help_conversation_add_turn" ? { data: { id: "turn-1", seq: 1 }, error: null }
+      : fn === "help_handover_route" ? { data: { to: "organisation", desk: "managers" }, error: null }
+      : fn === "help_handover" ? { data: { to: "organisation", desk: "managers", ref: "HD-000007" }, error: null }
+      : { data: null, error: null });
+    renderAt("/worker");
+    openPanel();
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/Nothing has been written for these pages yet, so the assistant can't answer questions here/)).toBeTruthy();
+    expect(within(dialog).getByText(/I can't answer questions on this page yet/)).toBeTruthy();
+    expect(within(dialog).queryByText(/add prices|turn on MFA/)).toBeNull();
+    // "Talk to a person" before anything is asked: the question goes in the hand-over itself.
+    fireEvent.click(within(dialog).getByRole("button", { name: /Talk to a person/ }));
+    const send = await screen.findByRole("button", { name: /Send to a person/ });
+    expect((send as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Your question for the person"), { target: { value: "where do I see my pay slips" } });
+    fireEvent.click(send);
+    expect(await screen.findByText(/Sent to your organisation's admins and managers/)).toBeTruthy();
+    expect(rpc.mock.calls.find((c) => c[0] === "help_conversation_start")?.[1]).toMatchObject({ _persona: "worker", _question: "where do I see my pay slips" });
+    expect(rpc.mock.calls.find((c) => c[0] === "help_conversation_add_turn")?.[1]).toMatchObject({ _kind: "question", _text: "where do I see my pay slips" });
+    expect(rpc.mock.calls.find((c) => c[0] === "help_handover")?.[1]).toEqual({ _conversation_id: "conv-w", _message: null });
+    // The worker portal has no notification bell, so none is promised (W4).
+    expect(screen.getByText(/A person will reply here and under Your questions/)).toBeTruthy();
+    expect(screen.queryByText(/you'll get a notification/)).toBeNull();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("sending again after a failed send doesn't repeat the question as a message", async () => {
+    auth = { user: { id: "w1" }, roles: ["employee"], isReadOnly: false, tenant: { id: "t1" } };
+    let sends = 0;
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "help_conversation_start" ? { data: "conv-w", error: null }
+      : fn === "help_conversation_add_turn" ? { data: { id: "turn-1", seq: 1 }, error: null }
+      : fn === "help_handover_route" ? { data: { to: "organisation", desk: "helpdesk" }, error: null }
+      : fn === "help_handover" ? (++sends === 1 ? { data: null, error: { message: "fetch failed" } } : { data: { to: "organisation", desk: "helpdesk", ref: "HD-000008" }, error: null })
+      : { data: null, error: null });
+    renderAt("/worker");
+    openPanel();
+    fireEvent.click(screen.getByRole("button", { name: /Talk to a person/ }));
+    fireEvent.change(await screen.findByLabelText("Your question for the person"), { target: { value: "where do I see my pay slips" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send to a person/ }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Couldn't send your question/);
+    fireEvent.click(screen.getByRole("button", { name: /Send to a person/ }));
+    expect(await screen.findByText(/Sent to your organisation's Helpdesk/)).toBeTruthy();
+    expect(rpc.mock.calls.filter((c) => c[0] === "help_handover").map((c) => c[1])).toEqual([
+      { _conversation_id: "conv-w", _message: null }, { _conversation_id: "conv-w", _message: null },
+    ]);
+    expect(rpc.mock.calls.filter((c) => c[0] === "help_conversation_add_turn")).toHaveLength(1);
+  });
+
+  it("asking anyway gets the same honest answer and the hand-over, never 'try asking another way'", async () => {
+    auth = { user: { id: "p1" }, roles: ["provider"], isReadOnly: false, tenant: null };
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "help_handover_route" ? { data: { to: "protectorcare" }, error: null }
+      : fn === "help_conversation_start" ? { data: "conv-p", error: null }
+      : fn === "help_conversation_add_turn" ? { data: { id: "turn-1", seq: 1 }, error: null }
+      : { data: null, error: null });
+    renderAt("/provider-portal");
+    openPanel();
+    ask("how do I accept a shift");
+    expect(await screen.findByText("I can't answer questions on this page yet.")).toBeTruthy();
+    expect(screen.queryByText(/Try asking another way/)).toBeNull();
+    expect(await screen.findByText(/goes to the ProtectorCare support team/)).toBeTruthy(); // the composer, opened for them
+    expect(screen.getByLabelText("Message for the person (optional)")).toBeTruthy();
+    await waitFor(() => expect(missCalls()).toHaveLength(1));
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("staff examples come from their own guides", () => {
+    renderAt();
+    openPanel();
+    expect(screen.getByText("Ask how to do something — for example “how do I add prices?” or “turn on MFA”.")).toBeTruthy();
+  });
+
+  it("an employee's examples are an employee's", () => {
+    auth.roles = ["employee"];
+    renderAt();
+    openPanel();
+    expect(screen.getByText("Ask how to do something — for example “turn on MFA” or “update my details”.")).toBeTruthy();
+  });
+});
+
+describe("HelpAssistant — /entity lookup failure (TC-07)", () => {
+  it("keeps the button and says the lookup failed, with a retry, instead of vanishing", async () => {
+    auth = { user: { id: "pm1" }, roles: [], isReadOnly: false, tenant: null };
+    let calls = 0;
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "get_my_entities"
+        ? (++calls === 1 ? { data: null, error: { message: "canceling statement due to statement timeout" } } : { data: [{ entity_type: "plan_management" }], error: null })
+        : { data: null, error: null });
+    renderAt("/entity");
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Couldn't check which organisations you belong to \(canceling statement due to statement timeout\)/);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(calls).toBe(2));
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    expect(await screen.findByText(/I can't answer questions on this page yet/)).toBeTruthy();
   });
 });

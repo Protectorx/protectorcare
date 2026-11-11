@@ -15,7 +15,8 @@ const DEFAULT_MODEL = "claude-sonnet-5";
 // Provider selection. AI_PROVIDER=ollama|anthropic forces one; otherwise we auto-pick
 // Ollama whenever its key is present, else Anthropic. All callers send OpenAI-shaped
 // bodies, so Ollama Cloud's OpenAI-compatible endpoint is a near drop-in — no translation.
-const OLLAMA_BASE_URL = (Deno.env.get("OLLAMA_BASE_URL") || "https://ollama.com").replace(/\/+$/, "");
+// Read per call (not at import) so the module imports cleanly in vitest, where Deno is stubbed per test.
+const ollamaBaseUrl = () => (Deno.env.get("OLLAMA_BASE_URL") || "https://ollama.com").replace(/\/+$/, "");
 // gpt-oss:120b: exists on Ollama Cloud, included in the account's free usage tier, and returned
 // clean JSON in <1s on the 2026-09-23 probe. "qwen2.5" (the old default) 404s on Ollama Cloud,
 // and the larger "pro" models 402 without paid credits. OLLAMA_MODEL still overrides this.
@@ -29,6 +30,43 @@ export function aiProvider(): "ollama" | "anthropic" {
   if (p === "ollama") return "ollama";
   if (p === "anthropic") return "anthropic";
   return (Deno.env.get("OLLAMA_API_KEY") || Deno.env.get("OLLAMA_BASE_URL")) ? "ollama" : "anthropic";
+}
+
+/**
+ * Error codes this adapter puts in its error bodies ({ error: { message, code } }) so a caller can tell
+ * failures apart without parsing prose. A provider's own HTTP error passes through with its status and no
+ * code (the caller maps the status).
+ *   ai_not_configured     no platform key for the provider that would run the call
+ *   ai_timeout            the provider did not answer within the caller's timeoutMs
+ *   tenant_ai_unavailable the tenant's own connection can't be used (its saved key can't be read);
+ *                         the call is NOT re-run on the platform key
+ *   ai_provider_error     the request never reached the provider (network/DNS/TLS)
+ */
+export type AiAdapterErrorCode = "ai_not_configured" | "ai_timeout" | "tenant_ai_unavailable" | "ai_provider_error";
+
+/** Optional per-call settings, passed through chatFor. */
+export type ChatCallOptions = {
+  /** Abort when the provider hasn't answered in this many ms (headers for a stream, the whole body otherwise). */
+  timeoutMs?: number;
+};
+
+/** Where a platform call (no tenant connection) goes and which model it sends — the same decision chatCompletions makes. */
+export type PlatformChatTarget = { provider: "anthropic" | "ollama"; model: string; configured: boolean };
+
+export function platformChatTarget(model?: string, forced?: "ollama" | "anthropic"): PlatformChatTarget {
+  const provider = forced ?? aiProvider();
+  if (provider === "ollama") {
+    return { provider, model: Deno.env.get("OLLAMA_MODEL") || OLLAMA_DEFAULT_MODEL, configured: !!Deno.env.get("OLLAMA_API_KEY") };
+  }
+  return { provider, model: toAnthropicModel(model), configured: !!Deno.env.get("ANTHROPIC_API_KEY") };
+}
+
+/** The model a call on a tenant's own connection sends — the same decision tenantChatCompletions makes. */
+export function tenantChatModel(t: { provider: string; model: string | null }, requested?: string): string {
+  if (t.provider === "anthropic") return t.model || toAnthropicModel(requested);
+  // NEVER the caller's model id: call sites name gateway-specific models ("google/gemini-3-flash-preview",
+  // "haiku") that only this adapter's Anthropic mapping understands.
+  return t.model || (t.provider === "openai" ? "gpt-4o" : "default");
 }
 
 export function aiConfigured(): boolean {
@@ -214,72 +252,116 @@ function translateStream(body: ReadableStream<Uint8Array>, model: string): Reada
   });
 }
 
+const errJson = (message: string, status: number, code?: AiAdapterErrorCode, upstream?: Response) => {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  // Keep the provider's Retry-After on a 429/529, so the caller can say when to try again.
+  const retryAfter = upstream?.headers.get("retry-after");
+  if (retryAfter) headers["Retry-After"] = retryAfter;
+  return new Response(JSON.stringify({ error: code ? { message, code } : { message } }), { status, headers });
+};
+
+/**
+ * A deadline for one provider call. Without one a stalled provider holds the request (and the help
+ * assistant's "Looking for an answer…") until the edge runtime kills it. The abort also cancels a body
+ * that is still being read. A stream stops the clock once its headers arrive: a long answer that is
+ * still arriving must not be cut off.
+ */
+function startDeadline(timeoutMs?: number) {
+  const ctrl = new AbortController();
+  let expired = false;
+  const timer = timeoutMs && timeoutMs > 0
+    ? setTimeout(() => { expired = true; ctrl.abort(); }, timeoutMs)
+    : undefined;
+  return {
+    signal: timeoutMs && timeoutMs > 0 ? ctrl.signal : undefined,
+    expired: () => expired,
+    clear: () => { if (timer !== undefined) clearTimeout(timer); },
+    timeoutResponse: () => errJson(`The AI provider didn't answer within ${Math.round((timeoutMs ?? 0) / 1000)} s.`, 504, "ai_timeout"),
+  };
+}
+
+const failMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 // Ollama Cloud (or any OpenAI-compatible Ollama endpoint via OLLAMA_BASE_URL). Callers
 // already send and parse OpenAI-shaped payloads, so we proxy through: swap in the configured
 // model, add the bearer key, and stream the response straight back (JSON or SSE) — Ollama
 // returns OpenAI-shaped responses, so no translation is needed.
-async function ollamaChatCompletions(body: ChatBody): Promise<Response> {
+async function ollamaChatCompletions(body: ChatBody, model: string, timeoutMs?: number): Promise<Response> {
   const key = Deno.env.get("OLLAMA_API_KEY");
-  if (!key) {
-    return new Response(JSON.stringify({ error: { message: "OLLAMA_API_KEY not configured" } }), {
-      status: 500, headers: { "Content-Type": "application/json" },
-    });
-  }
-  const url = `${OLLAMA_BASE_URL}/v1/chat/completions`;
-  const payload = { ...body, model: Deno.env.get("OLLAMA_MODEL") || OLLAMA_DEFAULT_MODEL };
-  let upstream: Response;
+  if (!key) return errJson("OLLAMA_API_KEY not configured", 500, "ai_not_configured");
+  const url = `${ollamaBaseUrl()}/v1/chat/completions`;
+  const payload = { ...body, model };
+  const deadline = startDeadline(timeoutMs);
   try {
-    upstream = await fetch(url, {
+    const upstream = await fetch(url, {
       method: "POST",
       headers: { "Authorization": `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      signal: deadline.signal,
     });
+    const headers: Record<string, string> = { "Content-Type": upstream.headers.get("Content-Type") || "application/json" };
+    const retryAfter = upstream.headers.get("retry-after");
+    if (retryAfter) headers["Retry-After"] = retryAfter;
+    if (body.stream) {
+      deadline.clear();
+      return new Response(upstream.body, { status: upstream.status, headers });
+    }
+    // Read the whole reply inside the deadline (a provider can send headers and then stall).
+    const text = await upstream.text();
+    return new Response(text, { status: upstream.status, headers });
   } catch (e) {
-    return new Response(JSON.stringify({ error: { message: `ollama request failed: ${e instanceof Error ? e.message : String(e)}` } }), {
-      status: 503, headers: { "Content-Type": "application/json" },
-    });
+    if (deadline.expired()) return deadline.timeoutResponse();
+    return errJson(`ollama request failed: ${failMessage(e)}`, 503, "ai_provider_error");
+  } finally {
+    deadline.clear();
   }
-  return new Response(upstream.body, {
-    status: upstream.status,
-    headers: { "Content-Type": upstream.headers.get("Content-Type") || "application/json" },
-  });
 }
-
-const errJson = (message: string, status: number) =>
-  new Response(JSON.stringify({ error: { message } }), {
-    status, headers: { "Content-Type": "application/json" },
-  });
 
 /** The Anthropic leg, shared by the platform key and a tenant's own Anthropic connection. */
 async function anthropicChatCompletions(
-  key: string, body: ChatBody, modelOverride?: string | null,
+  key: string, body: ChatBody, modelOverride?: string | null, timeoutMs?: number,
 ): Promise<Response> {
   const req = buildAnthropicRequest(body);
   if (modelOverride) req.model = modelOverride;
-  let upstream: Response;
+  const deadline = startDeadline(timeoutMs);
   try {
-    upstream = await fetch(ANTHROPIC_URL, {
-      method: "POST",
-      headers: { "x-api-key": key, "anthropic-version": ANTHROPIC_VERSION, "Content-Type": "application/json" },
-      body: JSON.stringify({ ...req, stream: !!body.stream }),
+    let upstream: Response;
+    try {
+      upstream = await fetch(ANTHROPIC_URL, {
+        method: "POST",
+        headers: { "x-api-key": key, "anthropic-version": ANTHROPIC_VERSION, "Content-Type": "application/json" },
+        body: JSON.stringify({ ...req, stream: !!body.stream }),
+        signal: deadline.signal,
+      });
+    } catch (e) {
+      if (deadline.expired()) return deadline.timeoutResponse();
+      return errJson(`anthropic request failed: ${failMessage(e)}`, 503, "ai_provider_error");
+    }
+
+    if (!upstream.ok) {
+      const errText = await upstream.text().catch(() => "");
+      if (deadline.expired()) return deadline.timeoutResponse();
+      return errJson(errText.slice(0, 800), upstream.status, undefined, upstream);
+    }
+
+    if (!body.stream) {
+      let data: unknown;
+      try {
+        data = await upstream.json();
+      } catch (e) {
+        if (deadline.expired()) return deadline.timeoutResponse();
+        throw e;
+      }
+      return new Response(JSON.stringify(toOpenAiCompletion(data)), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    deadline.clear();
+    return new Response(translateStream(upstream.body!, req.model), {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive" },
     });
-  } catch (e) {
-    return errJson(`anthropic request failed: ${e instanceof Error ? e.message : String(e)}`, 503);
+  } finally {
+    deadline.clear();
   }
-
-  if (!upstream.ok) {
-    const errText = await upstream.text().catch(() => "");
-    return errJson(errText.slice(0, 800), upstream.status);
-  }
-
-  if (!body.stream) {
-    const data = await upstream.json();
-    return new Response(JSON.stringify(toOpenAiCompletion(data)), { status: 200, headers: { "Content-Type": "application/json" } });
-  }
-  return new Response(translateStream(upstream.body!, req.model), {
-    status: 200,
-    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive" },
-  });
 }
 
 /**
@@ -289,10 +371,13 @@ async function anthropicChatCompletions(
  * it forwards verbatim and the upstream response (JSON or SSE) passes straight back. Only Anthropic
  * needs the existing two-way translation, which is why that leg is shared rather than duplicated.
  */
-async function tenantChatCompletions(t: TenantAiConnection, body: ChatBody): Promise<Response> {
+async function tenantChatCompletions(t: TenantAiConnection, body: ChatBody, timeoutMs?: number): Promise<Response> {
+  // Fail closed: a connection whose saved key can't be read is the tenant's broken connection, never a
+  // reason to run the call on our key (tenant-ai.ts rule 1).
+  if (t.unreadable) return errJson(t.unreadable, 503, "tenant_ai_unavailable");
   if (t.provider === "anthropic") {
     if (!t.api_key) return errJson("No API key is saved for your Anthropic connection.", 400);
-    return await anthropicChatCompletions(t.api_key, body, t.model);
+    return await anthropicChatCompletions(t.api_key, body, tenantChatModel(t, body.model), timeoutMs);
   }
 
   const base = t.provider === "openai" ? "https://api.openai.com" : t.endpoint_url;
@@ -305,29 +390,45 @@ async function tenantChatCompletions(t: TenantAiConnection, body: ChatBody): Pro
   // ("google/gemini-3-flash-preview", "haiku") that this adapter maps to Claude — passing one to
   // OpenAI or a self-hosted endpoint is a guaranteed "unknown model" 400. Use what the tenant
   // configured, or that provider's own default.
-  const model = t.model || (t.provider === "openai" ? "gpt-4o" : "default");
+  const model = tenantChatModel(t, body.model);
 
-  let upstream: Response;
+  const deadline = startDeadline(timeoutMs);
   try {
-    upstream = await fetch(`${base.replace(/\/+$/, "")}/v1/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(t.api_key ? { Authorization: `Bearer ${t.api_key}` } : {}),
-      },
-      body: JSON.stringify({ ...body, model }),
-    });
-  } catch (e) {
-    return errJson(`your AI endpoint failed: ${e instanceof Error ? e.message : String(e)}`, 503);
+    let upstream: Response;
+    try {
+      upstream = await fetch(`${base.replace(/\/+$/, "")}/v1/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(t.api_key ? { Authorization: `Bearer ${t.api_key}` } : {}),
+        },
+        body: JSON.stringify({ ...body, model }),
+        signal: deadline.signal,
+      });
+    } catch (e) {
+      if (deadline.expired()) return deadline.timeoutResponse();
+      return errJson(`your AI endpoint failed: ${failMessage(e)}`, 503, "ai_provider_error");
+    }
+    if (!upstream.ok) {
+      const errText = await upstream.text().catch(() => "");
+      if (deadline.expired()) return deadline.timeoutResponse();
+      return errJson(errText.slice(0, 800), upstream.status, undefined, upstream);
+    }
+    const headers = { "Content-Type": upstream.headers.get("Content-Type") || "application/json" };
+    if (body.stream) {
+      deadline.clear();
+      return new Response(upstream.body, { status: upstream.status, headers });
+    }
+    try {
+      const text = await upstream.text();
+      return new Response(text, { status: upstream.status, headers });
+    } catch (e) {
+      if (deadline.expired()) return deadline.timeoutResponse();
+      throw e;
+    }
+  } finally {
+    deadline.clear();
   }
-  if (!upstream.ok) {
-    const errText = await upstream.text().catch(() => "");
-    return errJson(errText.slice(0, 800), upstream.status);
-  }
-  return new Response(upstream.body, {
-    status: upstream.status,
-    headers: { "Content-Type": upstream.headers.get("Content-Type") || "application/json" },
-  });
 }
 
 /** Drop-in replacement for a POST to the OpenAI-compatible chat/completions endpoint.
@@ -337,13 +438,14 @@ async function tenantChatCompletions(t: TenantAiConnection, body: ChatBody): Pro
  *  tenant-ai.ts, which resolves the connection and records whether it worked. */
 export async function chatCompletions(
   body: ChatBody,
-  opts?: { provider?: "ollama" | "anthropic"; tenant?: TenantAiConnection | null },
+  opts?: { provider?: "ollama" | "anthropic"; tenant?: TenantAiConnection | null } & ChatCallOptions,
 ): Promise<Response> {
-  if (opts?.tenant) return tenantChatCompletions(opts.tenant, body);
+  if (opts?.tenant) return tenantChatCompletions(opts.tenant, body, opts.timeoutMs);
 
-  const provider = opts?.provider ?? aiProvider();
-  if (provider === "ollama") return ollamaChatCompletions(body);
+  // platformChatTarget is also what ai-assistant's help_status reports, so Settings shows this decision.
+  const target = platformChatTarget(body.model, opts?.provider);
+  if (target.provider === "ollama") return ollamaChatCompletions(body, target.model, opts?.timeoutMs);
   const key = Deno.env.get("ANTHROPIC_API_KEY");
-  if (!key) return errJson("ANTHROPIC_API_KEY not configured", 500);
-  return await anthropicChatCompletions(key, body);
+  if (!key) return errJson("ANTHROPIC_API_KEY not configured", 500, "ai_not_configured");
+  return await anthropicChatCompletions(key, body, target.model, opts?.timeoutMs);
 }
