@@ -425,14 +425,18 @@ Every client writer sets `user_id` to the signed-in user: `logAudit` / `logAudit
 frontend fix, always record the session's user), RosteringTab's override row, and the offline replay, which now sends
 only the signed-in user's own queued rows (round 3, G4 part 1). The RESTRICTIVE insert policy
 `audit_logs_client_own_row` requires `user_id = auth.uid()` (a NULL `user_id` is refused). It also refuses every name in
-`public.audit_server_only_actions()`: 238 action names that only SECURITY DEFINER functions and edge functions (service
+`public.audit_server_only_actions()`: 246 action names that only SECURITY DEFINER functions and edge functions (service
 role) write. The list was derived from their `INSERT INTO audit_logs` literals, CASE branches and prefixed values (for
 example `'timesheet_' || v_new`), plus task #5's `user_role_granted` / `user_role_revoked`. Every name a client call site
 in `src/` writes was then removed, so `created`, `updated`, `deleted`, `data_import` and `childcare_rostering_override`
-stay client-writable. The gate's new rule **G7** reads the constant: when a client can insert into `audit_logs`, a
-RESTRICTIVE policy must refuse those names in every branch. The suite checks that each literal action a definer
+stay client-writable. The merge with #4, #5 and #7 added eight names: #4's `subcontractor_claim_amount_reset`,
+`subcontractor_claim_authorized`, `subcontractor_claim_item_reset`, `subcontractor_claim_leg_recorded`,
+`subcontractor_claim_rejected`, `subcontractor_claim_reopened` and `funder_payment_recorded` (its definer functions),
+and `ai_connection_unreadable` (#7's tenant-AI helper, service role). No `src/` call site writes any of them. The
+gate's new rule **G7** reads the constant: when a client can insert into `audit_logs`, a RESTRICTIVE policy must refuse
+those names in every branch. The suite checks that each literal action a definer
 function inserts in the common shape
-(`insert into audit_logs (tenant_id, user_id, action, …) values (…, …, '<name>'`, 119 names today) is in the
+(`insert into audit_logs (tenant_id, user_id, action, …) values (…, …, '<name>'`, 121 names after the merge) is in the
 constant or is a shared name. A new definer writer of that shape with a new name fails CI until the name is added; a
 writer in another shape (a CASE, a prefix, another column order) must be added by hand. The policy is ANDed with
 every permissive insert branch and with the auditor's own rule. Definer functions and the service role are not
@@ -452,7 +456,7 @@ excuse for `audit_logs` / `storage.objects`, so a regression there is listed wit
   listed when it fires on some columns only, fires after, fires per statement, fires on UPDATE only, is disabled or
   names another function; a missing column or table is listed too. A revoked column and a column behind a proper guard
   are not. A policy that ORs the action refusal away or inverts it is listed. Today's catalog lists nothing new.
-- **A:** forging another login's row and a NULL `user_id` are refused for every persona. All 238 server-only names are
+- **A:** forging another login's row and a NULL `user_id` are refused for every persona. All 246 server-only names are
   refused. `logAuditAction`, the shared names, RosteringTab's row and a three-row offline replay still insert, and the
   service role and a definer writer are unaffected.
 - **S:** tenant B's client, invoice, shift, care plan, incident, expense, leave request, restrictive practice and change
@@ -838,3 +842,42 @@ round-6 runs are in `scratchpad/t12/fix7/mut/r6/`).
 
 The CI replica (all 117 suites of db-regression.yml, as CI runs them, with the two pending patches applied to scratch
 copies) is green, and the matrix suite took 97.9 s.
+
+## Merge with #4, #5 and #7 (task #12)
+
+The branch now carries main with #4 (subcontractor claim two legs), #5 (two-person identity), #6 (suite null-safety),
+#7 (helpdesk chatbot fixes) and the hotfix. The database was rebuilt from the merged migrations, and the self-check
+of 20261029150000 passes.
+
+**The gate.** On the rebuilt database `client_write_tie_gaps()` lists only `ndis_claims` (task #10, still open). No
+earlier PR added a client-writable table or a client write policy. #5 revoked every client write on `user_roles` and
+`auditor_assignments`, so they are no longer client-writable. #4's, #5's and #7's own tables (`shift_authorized_amounts`,
+`shift_awaiting_reauthorisation`, `auditor_accounts`, `user_role_history`, the help tables, `platform_support_tickets`)
+have no client write grant. The gate's owner exemptions for #4, #5 and #7 now match nothing and are stale. They are
+left in place. The hotfix's auditor_no_* policies on its five tables are still RESTRICTIVE.
+
+**The audit constant.** #4's definer functions write seven new audit actions: `subcontractor_claim_amount_reset`,
+`subcontractor_claim_authorized`, `subcontractor_claim_item_reset`, `subcontractor_claim_leg_recorded`,
+`subcontractor_claim_rejected`, `subcontractor_claim_reopened` and `funder_payment_recorded`. #7's tenant-AI helper
+writes `ai_connection_unreadable` with the service role. All eight are now in `audit_server_only_actions()`
+(20261029152000), so a client can no longer forge them. `external_ids_audit_ties_regression` A8 failed on the merged
+tree until then. A10 now names the three that A8's scan cannot see.
+
+**The matrix, regenerated** (`cross_tenant_matrix_regression.sql`; generator `scratchpad/t12/merge/gen/`):
+- Coverage is 301 client-writable relations, 299 of them covered, with 4,519 probes = 72,304 runs. `user_roles` and
+  `auditor_assignments` left the matrix, and so did their accepted entries.
+- #4's `invoices_no_client_shift_source` refuses a client's invoice whose source is a shift before RLS runs. Left
+  as it was, the regenerated suite would have stopped seeing ten of invoices' insert-tie terms. One rolled-back mutant
+  shows the gap: with `billing_care_plan_id` dropped from the insert tie, that version of the suite still passed.
+- The fix: invoices' fixture rows and probe row now carry the `expense` source type. The regenerated suite catches that
+  mutant (M1808).
+- The `client_shift` and `shift` types are still probed by K4 and K8. Every persona now gets #4's refusal (`x`).
+- 1,094 of 1,143 tie terms are seen. Probe numbers (M<n>) in the round sections above refer to the round-7 file.
+
+**Other suites.**
+- `subcontractor_claim_two_legs_regression` R5c used to insert a forged `shift_authorization_reset` row as a client.
+  Now it checks that the client insert is refused (`audit_logs_client_own_row`). It then writes the forged row as the
+  owner, so the rest of R5c still runs on it.
+- `two_person_identity_regression` EM2 and EM10 used to link a tenant-less login with no link to the tenant. #12's
+  insert tie refuses that. These two checks now use an ordinary login of the admin's own tenant. No app code writes
+  `business_entity_members` directly; invite-entity-member uses the service role, and EM2 still covers it.

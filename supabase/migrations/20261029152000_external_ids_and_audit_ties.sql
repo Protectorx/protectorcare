@@ -43,6 +43,9 @@
 -- deleted / upserted, RosteringTab's childcare_rostering_override, the offline queue's insert_<table> /
 -- update_<table>). Shared names (created, updated, deleted, data_import, childcare_rostering_override) stay
 -- client-writable. user_role_granted / user_role_revoked are task #5's grant_user_role / revoke_user_role.
+-- Merge step (with #4, #5, #7): #4's subcontractor_claim_* (review_subcontractor_claim, bill_completed_shift,
+-- tg_shift_link_release_claim_reset) and funder_payment_recorded (record_funder_payment), and #7's
+-- ai_connection_unreadable (supabase/functions/_shared/tenant-ai.ts, service role); no src/ client writer uses them.
 -- Derivation: scratchpad/t12/fix3-db/audit_actions.py, client_actions.py. The gate (G7) and the suite read it.
 create or replace function public.audit_server_only_actions()
 returns text[]
@@ -52,7 +55,8 @@ parallel safe
 set search_path = pg_catalog
 as $f$
   select array[
-    'ai_auto_act_mistake', 'api_client_created', 'applicant_hired', 'approve', 'audit_export',
+    'ai_auto_act_mistake', 'ai_connection_unreadable', 'api_client_created', 'applicant_hired', 'approve',
+    'audit_export',
     'audit_export_approved', 'audit_export_declined', 'audit_export_requested', 'auditor_consent_bypass',
     'auditor_document_opened', 'auditor_export', 'auditor_session_started', 'auto_linked', 'billing_resync',
     'billing_resync_dry_run', 'billing_run_created', 'billing_run_status', 'br1_subcontractor_referred',
@@ -69,7 +73,8 @@ as $f$
     'email_campaign_sent', 'email_campaign_unscheduled', 'employee_bank_decrypt', 'employee_details_updated',
     'engagement_classification_set', 'entity_bank_decrypt', 'entity_contact_updated', 'fairness_alert_actioned',
     'family_access_revoked', 'family_contact_nominated', 'family_request_approved', 'family_request_denied',
-    'final_report_required', 'firewall_mode_changed', 'funding_period_rolled_over', 'funding_periods_generated',
+    'final_report_required', 'firewall_mode_changed', 'funder_payment_recorded', 'funding_period_rolled_over',
+    'funding_periods_generated',
     'guardian_data_read', 'guardian_health_record_update', 'hcp_prices_approved', 'hcp_prices_rejected',
     'helpdesk_ticket_logged', 'helpdesk_ticket_updated', 'hours_overrun_approved', 'infected_public_object_removed',
     'intake_stage_moved', 'integration_status_updated', 'invoice_skipped_no_rate', 'invoice_skipped_zero_total',
@@ -103,7 +108,9 @@ as $f$
     'space_coordinator_plan_added', 'space_coordinator_plan_amended', 'space_coordinator_support_added',
     'space_coordinator_support_amended', 'sub_space_coordinator_assigned', 'sub_space_coordinator_unassigned',
     'sub_space_shift_booked', 'sub_space_shift_cancelled', 'sub_space_shift_changed',
-    'sub_worker_screening_submitted', 'subcontractor_care_note', 'subcontractor_disengaged',
+    'sub_worker_screening_submitted', 'subcontractor_care_note', 'subcontractor_claim_amount_reset',
+    'subcontractor_claim_authorized', 'subcontractor_claim_item_reset', 'subcontractor_claim_leg_recorded',
+    'subcontractor_claim_rejected', 'subcontractor_claim_reopened', 'subcontractor_disengaged',
     'subcontractor_liability_unauthorized', 'subcontractor_participant_report', 'submission_converted_to_incident',
     'submission_marked_paid', 'tax_declaration_recorded', 'tenant_holiday_override_deleted',
     'tenant_holiday_override_set', 'tenant_mfa_policy_changed', 'timesheet_approved', 'timesheet_rejected',

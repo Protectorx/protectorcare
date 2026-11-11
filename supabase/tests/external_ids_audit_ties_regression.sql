@@ -534,7 +534,7 @@ begin
   end if;
   -- A10 the names the A8 scan cannot see - built by a definer writer with CASE or a prefix ('timesheet_' || v_new),
   -- written by _coordination_audit's callers or by an edge function (service role), and task #5's role grants - are
-  -- in the constant too
+  -- in the constant too (merge step: #4's funder_payment_recorded and subcontractor_claim_reopened, #7's edge name)
   select string_agg(x, ', ') into v_txt
     from unnest(array[
       'approve', 'audit_export_approved', 'audit_export_declined', 'auditor_export', 'billing_resync',
@@ -556,7 +556,7 @@ begin
       'space_coordinator_plan_amended', 'space_coordinator_support_added', 'space_coordinator_support_amended',
       'sub_space_shift_cancelled', 'sub_space_shift_changed', 'subcontractor_participant_report',
       'timesheet_approved', 'timesheet_rejected', 'user_mfa_disabled', 'user_mfa_enabled', 'user_role_granted',
-      'user_role_revoked', 'worker_onboarding_approved', 'worker_onboarding_changes_requested']) x
+      'user_role_revoked', 'worker_onboarding_approved', 'worker_onboarding_changes_requested', 'funder_payment_recorded', 'subcontractor_claim_reopened', 'ai_connection_unreadable']) x
    where not (x = any (public.audit_server_only_actions()));
   if v_txt is not null then
     insert into ex_fail values ('[A10 the constant misses server-only names: ' || v_txt || ']');
