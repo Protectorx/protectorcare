@@ -45,7 +45,7 @@ export async function cacheFileLocally(params: {
   await ensureStorageQuota(params.file.size);
 
   // Compute SHA-256 hash for integrity
-  const hashBuffer = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+  const hashBuffer = await crypto.subtle.digest("SHA-256", new Uint8Array(await blob.arrayBuffer()));
   const hashArray = Array.from(new Uint8Array(hashBuffer));
   const hash = hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
 
@@ -75,7 +75,7 @@ export async function verifyFileIntegrity(tempId: string): Promise<boolean> {
   const file = await offlineDb.files.where("temp_id").equals(tempId).first();
   if (!file || !file.hash) return false;
 
-  const hashBuffer = await crypto.subtle.digest("SHA-256", await file.blob.arrayBuffer());
+  const hashBuffer = await crypto.subtle.digest("SHA-256", new Uint8Array(await file.blob.arrayBuffer()));
   const hashArray = Array.from(new Uint8Array(hashBuffer));
   const currentHash = hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
 
