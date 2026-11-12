@@ -9,8 +9,10 @@
 --
 -- What: the gate is re-created with 20261029153000's body unchanged except that the #4, #5 and #7 branches are gone
 -- (#10's stays exactly as it was), with the same revokes. The self-check fails if the gate lists anything with
--- allowed_reason NULL or excuses anything but #10's ndis_claims rows. cross_tenant_write_ties_regression.sql (C8)
--- plants an untied client write on every table the dropped clauses covered and requires allowed_reason NULL.
+-- allowed_reason NULL or excuses anything but #10's ndis_claims rows; it sees only the rows that exist when it runs.
+-- cross_tenant_write_ties_regression.sql (C8) plants an untied client insert, update and delete on every RLS-enabled
+-- public table and storage.objects and requires allowed_reason NULL on each but ndis_claims (#10's reason exactly),
+-- so no exemption, dead, new or widened, can name a table unseen while no real row matches it.
 -- Re-applying this migration is a no-op; re-applying 20261029153000 or an earlier gate brings the clauses back.
 
 -- ---- 1. the write-tie gate (20261029153000's, without the dead exemptions) ------------------------------------
