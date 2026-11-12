@@ -82,7 +82,11 @@
 --       and service_role but not by anon or PUBLIC, and refuse a relation that is not a parent in the reference
 --       map (a NULL id too); person_in_tenant_scope answers its rule (the caller, a login of the tenant, a linked
 --       tenant-less login, NULL: yes; another tenant's login, a NULL tenant: no); the gate's parts and the map are
---       not callable by clients
+--       not callable by clients; C8 (task #23) an untied client insert planted on every table the gate's dropped
+--       #4 / #5 / #7 exemptions named (audit_section_reviews, user_roles, user_role_history, auditor_accounts,
+--       auditor_assignments, subcontractor_shift_claims, shift_authorized_amounts, help_guide_misses,
+--       platform_support_tickets) is reported with allowed_reason NULL, and the only excused rows are task #10's on
+--       ndis_claims
 
 \set ON_ERROR_STOP on
 begin;
@@ -2643,6 +2647,58 @@ begin
   end if;
 end $$;
 
+-- C8 (task #23, 20261112100000) the gate excuses nothing but task #10's ndis_claims rows. An untied client insert
+-- (a permissive WITH CHECK (true) policy for authenticated, plus the INSERT grant where a task revoked it: the gate
+-- judges only writes a client role holds the privilege for) is planted on every table the dropped #4 / #5 / #7
+-- exemptions named - audit_section_reviews (matched by LIKE), user_roles, user_role_history, auditor_accounts and
+-- auditor_assignments (auditor_* by LIKE), subcontractor_shift_claims, shift_authorized_amounts, help_guide_misses,
+-- platform_support_tickets. The gate must report each with allowed_reason NULL, and every row it does excuse must be
+-- #10's on ndis_claims, so a dead exemption cannot come back unnoticed. Planted here, rolled back with the suite.
+do $$
+declare
+  v_t text;
+  v_txt text;
+  v_n int;
+  v_tables text[] := array['audit_section_reviews', 'user_roles', 'user_role_history', 'auditor_accounts',
+    'auditor_assignments', 'subcontractor_shift_claims', 'shift_authorized_amounts', 'help_guide_misses',
+    'platform_support_tickets'];
+begin
+  foreach v_t in array v_tables loop
+    if to_regclass('public.' || v_t) is null then
+      insert into xt_fail values (format('[C8 probe table public.%s is missing]', v_t));
+      continue;
+    end if;
+    execute format('grant insert on public.%I to authenticated', v_t);
+    execute format('create policy xt_c8_untied_probe on public.%I for insert to authenticated with check (true)', v_t);
+  end loop;
+  create temp table xt_c8_gate on commit drop as select * from public.client_write_tie_gaps();
+  -- every planted probe is listed, with no owner's reason
+  select string_agg(x.t, ', ' order by x.t) into v_txt
+    from unnest(v_tables) x(t)
+   where to_regclass('public.' || x.t) is not null
+     and not exists (select 1 from xt_c8_gate g
+                      where g.tablename = x.t and g.policyname = 'xt_c8_untied_probe' and g.cmd = 'INSERT'
+                        and g.allowed_reason is null);
+  if v_txt is not null then
+    insert into xt_fail values ('[C8 the gate does not report the planted untied insert with allowed_reason NULL on: ' || v_txt || ']');
+  end if;
+  select count(distinct g.tablename) into v_n from xt_c8_gate g
+   where g.policyname = 'xt_c8_untied_probe' and g.allowed_reason is null;
+  if v_n is null or v_n < cardinality(v_tables) then
+    insert into xt_fail values (format('[C8 the gate reports the planted insert with allowed_reason NULL on only %s of %s tables]',
+                                       coalesce(v_n::text, '<null>'), cardinality(v_tables)));
+  end if;
+  -- the only rows the gate excuses are task #10's, on ndis_claims
+  select string_agg(distinct coalesce(g.tablename, '<null table>') || ': ' || g.allowed_reason, '; ') into v_txt
+    from xt_c8_gate g
+   where g.allowed_reason is not null
+     and (g.tablename is distinct from 'ndis_claims'
+          or g.allowed_reason is distinct from 'task #10 owns the ndis_claims policies (reported in #12, fixed there)');
+  if v_txt is not null then
+    insert into xt_fail values ('[C8 the gate excuses rows with a reason other than task #10''s on ndis_claims: ' || v_txt || ']');
+  end if;
+end $$;
+
 -- report: every failure recorded above, through one NULL-safe accumulator
 do $$
 declare
@@ -2652,19 +2708,19 @@ declare
 begin
   select count(*) into v_n from xt_res;
   for r in select msg from xt_fail order by msg loop
-    fails := fails || coalesce(r.msg || ' ', '[cross_tenant_write_ties_regression.sql:2655 failure (message had a NULL part)]');
+    fails := fails || coalesce(r.msg || ' ', '[cross_tenant_write_ties_regression.sql:2711 failure (message had a NULL part)]');
   end loop;
   if v_n is null or v_n < 15000 then
-    fails := fails || coalesce(format('[G ran only %s probes] ', v_n), '[cross_tenant_write_ties_regression.sql:2658 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[G ran only %s probes] ', v_n), '[cross_tenant_write_ties_regression.sql:2714 failure (message had a NULL part)]');
   end if;
   select count(*) into v_n from xt_tres;
   if v_n is null or v_n < 4000 then
-    fails := fails || coalesce(format('[T ran only %s probes] ', v_n), '[cross_tenant_write_ties_regression.sql:2662 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[T ran only %s probes] ', v_n), '[cross_tenant_write_ties_regression.sql:2718 failure (message had a NULL part)]');
   end if;
   if fails is distinct from '' then
     raise exception 'cross-tenant write ties regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
-  raise notice 'cross-tenant write ties regression PASS (G: % ties, % probes; T: % guarded columns, % probes; N1-N20; C1-C7)',
+  raise notice 'cross-tenant write ties regression PASS (G: % ties, % probes; T: % guarded columns, % probes; N1-N20; C1-C8)',
     (select count(*) from xt_tie), (select count(*) from xt_res), (select count(*) from xt_trig), (select count(*) from xt_tres);
 end $$;
 

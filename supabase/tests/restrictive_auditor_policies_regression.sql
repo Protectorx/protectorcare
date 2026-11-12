@@ -10,8 +10,8 @@
 --       and none whose only expression is NOT current_user_is_auditor()
 --   R3  catalog gate: public.client_write_tie_gaps() (20261029150000, built on pg_depend: every client write
 --       policy is split into its OR-branches and each branch's dependencies are read from pg_depend). R3a today's
---       catalog has no finding outside the tables other in-flight tasks own; R3b those exceptions are only those
---       tables; R3c positive controls: planted policies of every bad shape (a caller-only has_role gate on a global
+--       catalog has no finding that is not excused; R3b the only excused table is task #10's ndis_claims (task
+--       #23); R3c positive controls: planted policies of every bad shape (a caller-only has_role gate on a global
 --       table, true, auth.uid() IS NOT NULL, NOT current_user_is_auditor(), a tenant-less-caller insert, a trivial
 --       atom ORed in, an insert tied only to requested_by, an entity branch that never ties tenant_id, an item tied
 --       only to a visible parent, an update with no WITH CHECK, own tenant_id plus another tenant's parent, an
@@ -482,11 +482,11 @@ begin
   if v_txt is not null then
     fails := fails || coalesce('[R3a client writes the gate finds untied: ' || v_txt || '] ', '[restrictive_auditor_policies_regression.sql:483 failure (message had a NULL part)]');
   end if;
-  -- R3b the exceptions are only the tables other in-flight tasks own
+  -- R3b the only excused table is task #10's ndis_claims (20261112100000 dropped the dead #4 / #5 / #7 exemptions)
   select string_agg(distinct g.tablename, ',' order by g.tablename) into v_txt
     from hf_gate g where g.allowed_reason is not null;
-  if v_txt is not null and v_txt !~ '^(audit_logs|ndis_claims|subcontractor_shift_claims|shift_authorized_amounts|user_roles|user_role_history|auditor_[a-z_]+|audit_section_reviews|help_guide_misses|platform_support_tickets)(,(audit_logs|ndis_claims|subcontractor_shift_claims|shift_authorized_amounts|user_roles|user_role_history|auditor_[a-z_]+|audit_section_reviews|help_guide_misses|platform_support_tickets))*$' then
-    fails := fails || coalesce('[R3b the gate excuses tables no other task owns: ' || v_txt || '] ', '[restrictive_auditor_policies_regression.sql:489 failure (message had a NULL part)]');
+  if v_txt is not null and v_txt is distinct from 'ndis_claims' then
+    fails := fails || coalesce('[R3b the gate excuses tables other than ndis_claims: ' || v_txt || '] ', '[restrictive_auditor_policies_regression.sql:489 failure (message had a NULL part)]');
   end if;
   -- R3c every bad shape is listed under its rule, and no tied shape is
   select string_agg(distinct g.tablename || ':' || coalesce(g.policyname, '*') || ':' || g.cmd || ':' || g.kind || ':'
