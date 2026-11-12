@@ -1,0 +1,30 @@
+name: Docs staleness
+
+# Lists docs/platform pages whose source files changed after the commit in their `last_verified`
+# (scripts/docs/stale-report.mjs) and writes the list to the job summary. Report only: it never fails
+# the build — a writer re-checks each listed page and bumps its `last_verified`.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stale:
+    name: Pages to re-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # git log <last_verified>..HEAD needs the history, not a shallow clone.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      # The report uses Node built-ins only, so no npm ci.
+      - name: Staleness report
+        run: npm run docs:stale

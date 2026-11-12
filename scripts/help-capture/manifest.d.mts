@@ -12,3 +12,6 @@ export interface CaptureScreen {
 }
 export const PERSONAS: Record<string, CapturePersona>;
 export const SCREENS: CaptureScreen[];
+export const READ_RPCS: ReadonlySet<string>;
+export type RequestVerdict = "allow" | "block" | "block-unknown-rpc";
+export function classifyRequest(method: string, urlString: string, apiHost: string): RequestVerdict;

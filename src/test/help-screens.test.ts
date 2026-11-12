@@ -9,7 +9,7 @@
 import { describe, expect, it } from "vitest";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { PERSONAS, SCREENS } from "../../scripts/help-capture/manifest.mjs";
+import { PERSONAS, READ_RPCS, SCREENS, classifyRequest } from "../../scripts/help-capture/manifest.mjs";
 import { SCREEN_LIBRARY, findLabel, screensFor, type HelpScreen } from "@/lib/help/screens";
 
 const ROOT = resolve(__dirname, "../..");
@@ -49,8 +49,12 @@ describe("help capture manifest", () => {
       const path = s.route.split("?")[0];
       expect(appPaths.has(path), `${s.id}: ${path} is not a route in src/App.tsx`).toBe(true);
       if (path === "/entity") {
-        const section = new URLSearchParams(s.route.split("?")[1]).get("section");
+        // EntityPortal reads ?s= (params.get("s")); the old ?section= is ignored by the app.
+        const params = new URLSearchParams(s.route.split("?")[1]);
+        expect(params.has("section"), `${s.id}: /entity takes ?s=, not ?section=`).toBe(false);
+        const section = params.get("s");
         expect(entitySections.has(section ?? ""), `${s.id}: unknown section ${section}`).toBe(true);
+        if (s.section) expect(s.section, `${s.id}: section field must match the route`).toBe(section);
       }
     }
   });
@@ -62,6 +66,43 @@ describe("help capture manifest", () => {
         expect(step.role, s.id).toBe("button");
         expect(step.name, `${s.id}: "${step.name}" must be an Add/New/Open/View/Show button`).toMatch(/^(add|new|open|view|show)\b/i);
       }
+    }
+  });
+});
+
+describe("help capture write safety", () => {
+  const API = "abc.supabase.co";
+  const call = (method: string, path: string, host = API) => classifyRequest(method, `https://${host}${path}`, API);
+
+  it("lets reads and other hosts through", () => {
+    expect(call("GET", "/rest/v1/clients?select=id")).toBe("allow");
+    expect(call("POST", "/anything", "protectorcare.vercel.app")).toBe("allow");
+  });
+
+  it("allows sign-in and listed read RPCs only", () => {
+    expect(call("POST", "/auth/v1/token?grant_type=password")).toBe("allow");
+    expect(READ_RPCS.size).toBeGreaterThan(0);
+    for (const name of READ_RPCS) expect(call("POST", `/rest/v1/rpc/${name}`), name).toBe("allow");
+  });
+
+  it("fails closed on RPCs that are not listed, and on every other write", () => {
+    expect(call("POST", "/rest/v1/rpc/grant_user_role")).toBe("block-unknown-rpc");
+    expect(call("POST", "/rest/v1/rpc/some_new_rpc/")).toBe("block-unknown-rpc");
+    expect(call("PUT", `/rest/v1/rpc/${[...READ_RPCS][0]}`)).toBe("block-unknown-rpc");
+    expect(call("POST", "/rest/v1/clients")).toBe("block");
+    expect(call("PATCH", "/rest/v1/clients?id=eq.1")).toBe("block");
+    expect(call("DELETE", "/rest/v1/clients?id=eq.1")).toBe("block");
+    expect(call("POST", "/storage/v1/object/files/x")).toBe("block");
+    expect(call("POST", "/functions/v1/ai-assistant")).toBe("block");
+    expect(call("POST", "/auth/v1/logout")).toBe("block");
+    expect(call("POST", "/unknown/path")).toBe("block");
+  });
+
+  it("lists only well-formed names that src/ actually calls", () => {
+    const code = corpus();
+    for (const name of READ_RPCS) {
+      expect(name, name).toMatch(/^[a-z][a-z0-9_]*$/);
+      expect(code.includes(`"${name}"`), `${name} is not called anywhere in src/`).toBe(true);
     }
   });
 });

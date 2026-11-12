@@ -19,7 +19,7 @@ const { FIXTURE } = vi.hoisted(() => {
   return {
     FIXTURE: [
       shot("fleet", "staff_admin", "Fleet", "/fleet", ["Add Vehicle", "Service due"]),
-      shot("pm-claims", "plan_manager", "Claims board", "/entity?section=claims", ["Claims board", "Submit batch"]),
+      shot("pm-claims", "plan_manager", "Claims board", "/entity?s=claims", ["Claims board", "Submit batch"]),
       shot("provider-shifts", "provider", "Shifts", "/provider-portal/shifts", ["Shifts", "Accept shift"]),
     ],
   };
@@ -321,7 +321,7 @@ describe("HelpAssistant — written answers", () => {
     rpc.mockImplementation(async (fn: string) =>
       fn === "get_my_entities" ? { data: [{ entity_type: "plan_management", status: "active" }], error: null } : { data: null, error: null });
     answer("pm-claims", [["Submit batch", "click"]]);
-    renderAt("/entity?section=claims");
+    renderAt("/entity?s=claims");
     fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
     ask("how do I submit a batch of claims");
     await screen.findByText(/chosen by AI/);
@@ -504,7 +504,7 @@ describe("HelpAssistant — firms that aren't active (RA-1, browser half)", () =
   it.each([["invited"], ["onboarding"], ["suspended"], [null], [undefined]])(
     "a member of a firm whose status is %s gets the panel and a person, but no AI answer", async (status) => {
       asEntityMember([{ entity_type: "plan_management", ...(status === undefined ? {} : { status }) }]);
-      renderAt("/entity?section=claims");
+      renderAt("/entity?s=claims");
       fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
       // The fixture has plan-manager screens, so this isn't "nothing written": the firm isn't active.
       expect(description()).toBe("Your organisation isn't active on ProtectorCare, so the assistant can't answer questions here. It can pass your question to a person.");
@@ -526,7 +526,7 @@ describe("HelpAssistant — firms that aren't active (RA-1, browser half)", () =
   it("a member of an active firm and of one that isn't gets answers from the active firm's screens only", async () => {
     asEntityMember([{ entity_type: "support_coordination", status: "invited" }, { entity_type: "plan_management", status: "active" }]);
     answer("pm-claims", [["Submit batch", "click"]]);
-    renderAt("/entity?section=claims");
+    renderAt("/entity?s=claims");
     fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
     ask("how do I submit a batch of claims");
     await screen.findByText(/chosen by AI/);
@@ -559,7 +559,7 @@ describe("HelpAssistant — firms that were rejected or have exited (N2)", () =>
   ])(
     "a member of only a %s firm: panel offered = %s", async (status, offered) => {
       asEntityMember([{ entity_type: "plan_management", status }]);
-      renderAt("/entity?section=claims");
+      renderAt("/entity?s=claims");
       await settle();
       if (offered) {
         expect(screen.getByRole("button", { name: "Open the help assistant" })).toBeTruthy();
@@ -573,7 +573,7 @@ describe("HelpAssistant — firms that were rejected or have exited (N2)", () =>
 
   it("a rejected firm and one still onboarding: the panel and hand-over are for the onboarding firm's persona only", async () => {
     asEntityMember([{ entity_type: "plan_management", status: "rejected" }, { entity_type: "support_coordination", status: "invited" }]);
-    renderAt("/entity?section=claims");
+    renderAt("/entity?s=claims");
     fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
     ask("talk to a person");
     expect(await screen.findByRole("region", { name: "Talk to a person" })).toBeTruthy();

@@ -13,8 +13,9 @@
 //   * before capturing, each persona's own session must see NO non-demo client, employee, shift, contact
 //     or invoice (row-level security limits that check to exactly what the persona can see) — otherwise
 //     the run stops, so real people never end up in a screenshot;
-//   * every database write is blocked (POST/PUT/PATCH/DELETE to table, storage and function endpoints;
-//     only sign-in and read RPCs pass), so capturing can't change anything;
+//   * every database write is blocked: any POST/PUT/PATCH/DELETE to the Supabase API is aborted except
+//     sign-in and the RPCs listed in READ_RPCS (manifest.mjs). The list fails closed: an RPC that is not
+//     on it is aborted and logged, so capturing can't change anything;
 //   * manifest clicks may only open things (tabs, or buttons named Add / New / Open / View / Show);
 //   * only labels that appear literally in src/ are recorded — record data (names, amounts) never is.
 import { chromium } from "playwright";
@@ -22,7 +23,7 @@ import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PERSONAS, SCREENS } from "./manifest.mjs";
+import { PERSONAS, SCREENS, classifyRequest } from "./manifest.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const OUT_IMG = join(ROOT, "public/help/screens");
@@ -89,20 +90,22 @@ function checkOpenSteps(screen) {
 }
 
 // ── safety ──────────────────────────────────────────────────────────────────────────────────────────
+/** RPC names that were aborted because they are not in READ_RPCS. Printed at the end of the run. */
+const blockedRpcs = new Set();
+
 async function blockWrites(context) {
   const api = new URL(SUPABASE_URL);
   await context.route("**/*", (route) => {
     const req = route.request();
+    const verdict = classifyRequest(req.method(), req.url(), api.host);
+    if (verdict === "allow") return route.continue();
     const url = new URL(req.url());
-    const write = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method());
-    if (write && url.host === api.host) {
-      const p = url.pathname;
-      const allowed = p.startsWith("/auth/v1/token") || p.startsWith("/rest/v1/rpc/");
-      if (!allowed && (p.startsWith("/rest/v1/") || p.startsWith("/storage/v1/") || p.startsWith("/functions/v1/"))) {
-        return route.abort("blockedbyclient");
-      }
+    if (verdict === "block-unknown-rpc") {
+      const name = url.pathname.split("/").filter(Boolean).pop();
+      if (!blockedRpcs.has(name)) console.warn(`  BLOCKED unknown RPC ${req.method()} ${name} — not in READ_RPCS (scripts/help-capture/manifest.mjs); the page may render incomplete`);
+      blockedRpcs.add(name);
     }
-    return route.continue();
+    return route.abort("blockedbyclient");
   });
 }
 
@@ -242,6 +245,10 @@ async function main() {
     }
   } finally {
     await browser.close();
+  }
+  if (blockedRpcs.size > 0) {
+    console.warn(`\n${blockedRpcs.size} RPC(s) were blocked because they are not in READ_RPCS: ${[...blockedRpcs].sort().join(", ")}`);
+    console.warn("If one only reads, add it to READ_RPCS in scripts/help-capture/manifest.mjs and capture again; screens that call it may be incomplete.");
   }
 
   let commit = null;
