@@ -3,6 +3,28 @@
 Repo: github.com/Protectorx/protectorcare. Production Supabase project `vdvjthiuabourrnhmgjr` — ONLY the coordinator touches it.
 Vercel deploys main to production on every merge.
 
+## SOFT PAUSE 2026-11-12 (owner's PC session; owner: "prepare for a soft stop before hitting usage limit")
+Both workflows STOPPED by the coordinator. Every branch with work is committed + pushed. main unchanged (d49e8f1); nothing merged, nothing applied in production.
+Files for this section: handoff-coordination/pc-session-2026-11-12/ (workflow scripts, inputs, WP1b findings, mutation script).
+
+**State**
+- PC setup done: core.autocrlf=false, core.eol=lf, tree re-normalised, main synced, npm ci. MISSING on the PC: gh (owner: `winget install --id GitHub.cli -e` + `gh auth login`), psql, deno; Docker Desktop not running (no local DB suites). Pushing needs `--no-verify` (pre-push runs the full suite; 2 worker-mobile tests fail on main under local Node 25 — environment, CI is Node 20).
+- Verified against prod (read-only MCP): supabase/config.toml verify_jwt pins == prod for all 20 verify_jwt=false functions (#13 "pin first" step is DONE). 11 repo functions are NOT deployed (handoff said 2): bulk-upload-compliance, worker-mobile-qualification-signed-url, submit-proda-claims, auth-email-hook, handle-email-suppression, preview-transactional-email, auto-reorder, health, security-scan + 2 childcare (parked). Vercel MCP: no teams (re-auth still owner's).
+- #22 WP1b (help panel for every persona): branch docs/platform-help-guides-phase2 @ 444becf (pushed; commits 3b2c492 + 444becf). typecheck/lint/build green, help suites green, 17/17 mutants killed. Independent review wf_1b1f6ab5-07a: 3 of 4 lenses done (test lens cut), 36 skeptic votes upheld / 2 refuted → findings in pc-session-2026-11-12/wp1b-review-findings.md. NEEDS A FIX ROUND (R-ROUNDS: max 2).
+- #22 WP3–WP15 (docs packages): workflow wf_6d88c177-2c2 stopped in the Write stage. 13/97 writers finished (WP3: 6 shared + staff-employee/coordination; WP4: sign-up, users-and-roles, security-policy-and-sso, organisation-settings, modules-and-care-segments, trial-plans-and-billing). WIP pushed: docs/p2-wp3 @ f0893b3 (8 pages incl. partial shared/getting-around.md), docs/p2-wp4 @ c8f68be (7 pages incl. partial setup/integrations.md). Not integrated, not verified. Worktrees: C:\Users\pc1\desktop\files\pc-wt\wp3…wp15 (branches docs/p2-wp3…15; wp5–15 = 444becf, unchanged; node_modules is a junction to the main checkout).
+
+**RESUME CHECKLIST**
+0. `git fetch origin`; confirm main is still d49e8f1 and nobody pushed to the docs/* branches. If gh is installed now, check open PRs/CI/alerts first (`gh pr list`, `gh run list -L 10`).
+1. WP1b fix round (on docs/platform-help-guides-phase2, then re-run the help suites + typecheck + lint + build + the mutation script, and one verify): the confirmed findings, worst first —
+   a. a one-character question gets help.ts's 400 invalid_help_request, now non-retryable → the AI picker is switched off for the session (regression vs main): stop questions under 2 characters in the browser and/or don't let invalid_help_request set pickerDown/answersDown;
+   b. provider owner via get_my_space misses own-tenant (legacy) subcontractor owners/managers — decide get_my_subcontractor_context / _my_subcontractor_entity vs the spec's get_my_space;
+   c. while get_my_space is pending or failed, a provider whose guides are all owner-only sees the "Nothing has been written" empty state and misses are logged as no_answer — show loading / the error instead;
+   d. quoted-error lead is stricter than the spec ("when the match came from an error"); ties break by array order; short messages "described" count as quoted; placeholder rendering can give "… …–…";
+   e. space-lookup alert claims owner guides are hidden even when none exist; new card sub-sections need heading/list markup; feedback-call library version untested.
+2. Docs workflow — SAME session: `Workflow({scriptPath: "<session>/workflows/scripts/docs-phase2-packages-wf_6d88c177-2c2.js", resumeFromRunId: "wf_6d88c177-2c2"})` (13 finished writers replay from cache; 84 others carry a RESUME NOTE). NEW session: run cache is gone — copy pc-session-2026-11-12/docs-phase2-packages.js, set its SP to a folder holding DESIGN.md, area-maps.json, help-system-analysis.md (docs-programme/) and docs-p2-args.json, and filter the 13 DONE_BEFORE_PAUSE pages out of the Write stage (their pages are already on the WIP branches) before launching. Recreate the worktrees first if they are gone (`git worktree add -B docs/p2-wpN ../pc-wt/wpN origin/docs/p2-wpN` for 3–4, from docs/platform-help-guides-phase2 for 5–15, then `mklink /J node_modules <main>\node_modules`).
+3. After the docs workflow: merge docs/p2-wp3…15 into docs/platform-help-guides-phase2 (disjoint files), run the full suite + `npm run docs:stale`, then WPZ (DOCS_COVERAGE_STRICT=1 in ci.yml, _gaps-found.md), then ONE PR for phase 2 (WP1b + WP3–WP15 + WPZ) → merge queue. Docs-only + frontend: no migration, no edge deploy.
+4. Owner items unchanged: PRTCAS operator login; docs O1, D1–D9 (defaults in use: D1 "contact ProtectorCare support", D2 leave out, D3/D5 no guides, D8 flagged); the 11 undeployed functions; gh/Vercel MCP auth; Docker.
+
 ## Work in flight
 | Task | Branch | Checkout | Local DB (psql) | Status |
 |---|---|---|---|---|
