@@ -3,11 +3,12 @@ title: Messages and notifications
 personas: [staff_admin, staff_employee]
 roles: [platform_admin, company_admin, manager, employee]
 modules: [discuss, communications]
-routes: [/dashboard, /discuss, /communications]
+routes: [/dashboard, /settings, /discuss, /communications]
 sources:
   - src/components/MessagingLauncher.tsx
   - src/components/MessagingCenter.tsx
   - src/hooks/use-secure-messaging.ts
+  - src/pages/WorkerPortal.tsx
   - src/components/NotificationCenter.tsx
   - src/lib/url-sanitizer.ts
   - src/pages/TeamChat.tsx
@@ -25,12 +26,13 @@ sources:
   - supabase/migrations/20261001010000_owner_decisions_careers_chat_support.sql
   - supabase/migrations/20260308132144_ff764490-17fe-427f-9364-6c29f5093a54.sql
   - supabase/migrations/20260928150000_mobile_portals.sql
+  - supabase/migrations/20261002021200_subcontractor_space_messages.sql
   - supabase/migrations/20260414140033_e71182dc-c623-4e22-80fe-caff65302f6a.sql
   - supabase/functions/portal-invite/index.ts
   - supabase/functions/send-transactional-email/index.ts
   - supabase/functions/_shared/transactional-email-templates/staff-message.tsx
 covers: [MSG-01, MSG-02, MSG-03]
-gaps: [GAP-001, GAP-015, GAP-024, GAP-037, GAP-055]
+gaps: [GAP-001, GAP-015, GAP-024, GAP-037, GAP-055, NEW-shared-41]
 status: current
 last_verified: 444becf
 ---
@@ -41,9 +43,9 @@ This page covers the ways people in your organisation reach each other inside Pr
 Messages (the round button in the corner of every back-office page), the notification bell in the top
 bar, Team Chat channels and direct messages, and the Communications log of emails. Messages and the bell
 are on every back-office page; Team Chat and the Communications log are modules your organisation
-switches on. Three things people often assume and that are not so: sending a secure message does not
-notify the other person, Team Chat does not include participants or families, and the Communications
-log records that an email was queued, not that it was delivered.
+switches on. Three things people often assume and that are not so: a message you send from the back
+office does not notify the other person, Team Chat does not include participants or families, and the
+Communications log records that an email was queued, not that it was delivered.
 
 ## Send a secure message
 
@@ -52,7 +54,7 @@ Start a conversation with one or more people who have a login in your organisati
 Tick one person for a one-to-one conversation, or several for a group.
 
 ### Who can do this
-- Every back-office login: platform admins, company admins, managers, employees and viewers. The Messages button is on every page that has the sidebar and top bar. It is hidden from external auditors, whose access is read-only.
+- Every back-office login: platform admins, company admins, managers, employees and viewers. The Messages button is on every page that has the sidebar and top bar, and in the Worker Portal. It is hidden from external auditors, whose access is read-only.
 
 ### Before you start
 - Only people with a login in your organisation are listed. Participants and family members aren't; when one of them messages from their app, the conversation appears in your list instead.
@@ -61,13 +63,14 @@ Tick one person for a one-to-one conversation, or several for a group.
 | You are | How to get there |
 |---|---|
 | Any back-office role | The round **Messages** button in the bottom-right corner of the page |
+| Employee in the Worker Portal | The same round **Messages** button, or the **Messages** tab |
 
 Page: any back-office page, for example `/dashboard`. Company admins and managers also see the same list on the Messages tab of Client Management.
 
 ### Steps
 1. Click the round **Messages** button in the bottom-right corner of the page.
 2. Click the plus button next to **Secure Messages**. The **New Conversation** window opens.
-3. Under **Participants**, tick the person you want to message, or tick several people for a group.
+3. Under **Participants**, tick the person you want to message, or tick several people for a group. Leave your own name unticked: you are always added.
 4. For a group, type a name in **Title (optional)**.
 5. Click **Create**.
 6. Type your message in **Type a message...** and press Enter, or click the send button beside it.
@@ -86,9 +89,10 @@ Page: any back-office page, for example `/dashboard`. Company admins and manager
 | "Something went wrong" | Your message wasn't saved. A technical message can appear instead of these words. | The box clears as soon as you send, so type the message again and resend it. |
 
 ### Rules behind it
-- The **Participants** list is every profile with a login in your organisation. — *Source:* `src/components/MessagingCenter.tsx` · `".eq("tenant_id", tenant!.id)"`
+- The **Participants** list is every profile with a login in your organisation, your own included. — *Source:* `src/components/MessagingCenter.tsx` · `".eq("tenant_id", tenant!.id)"`
 - Participant and family portal logins have no organisation on their profile, so they never appear in the list. — *Source:* `supabase/functions/portal-invite/index.ts` · `"Do NOT set profiles.tenant_id for portal users."`
 - Ticking one person makes a direct conversation; ticking more than one makes a group. You are always added to a conversation you create. — *Source:* `src/components/MessagingCenter.tsx` · `"selectedUsers.length > 1 ? "group" : "direct""` ; `src/hooks/use-secure-messaging.ts` · `"Add all participants including self"`
+- Sending a message from the back office saves it and nothing else: no notification is created. — *Source:* `src/hooks/use-secure-messaging.ts` · `".from("secure_messages")"`
 - Messages are not end-to-end encrypted. The header's lock label explains what it means when you point at it. — *Source:* `src/components/MessagingCenter.tsx` · `"They are not end-to-end encrypted: authorised staff of your organisation, and ProtectorCare as the platform operator, can read them."`
 - Each message sent is recorded in the audit log with its sender and length, never its text. — *Source:* `src/hooks/use-secure-messaging.ts` · `"Audit metadata only (not content)"`
 - The Messages button is not shown to read-only external auditors. — *Source:* `src/components/MessagingLauncher.tsx` · `"if (isReadOnly) return null;"`
@@ -109,12 +113,13 @@ roles: [platform_admin, company_admin, manager, employee, viewer]
 modules: []
 surface: desktop
 route: /dashboard
+lead: Participants and family members aren't in the list. You can reply once they message you from their app.
 ```
 
 ## Read and reply to your conversations
 
 ### What it's for
-Open a conversation you are part of and reply to it. This includes conversations a participant or family member starts from their app, when you are their coordinator.
+Open a conversation you are part of and reply to it. This includes conversations that participants, family members and support workers start from their apps.
 
 ### Who can do this
 - Every back-office login that is in the conversation. The Messages button is hidden from read-only external auditors.
@@ -126,6 +131,7 @@ Nothing to set up. You see only the conversations you were added to.
 | You are | How to get there |
 |---|---|
 | Any back-office role | The round **Messages** button in the bottom-right corner of the page |
+| Employee in the Worker Portal | The same round **Messages** button, or the **Messages** tab |
 
 Page: any back-office page, for example `/dashboard`.
 
@@ -137,6 +143,8 @@ Page: any back-office page, for example `/dashboard`.
 
 ### What you see after
 - Opening a conversation marks the messages other people sent you as read.
+- A message a participant or family member sends from their app gives everyone else in the conversation a bell notification "New message from {name}". Clicking it opens the coordinator screen of the phone app, not the conversation, so open **Messages** to reply here.
+- Messages from colleagues, and from support workers in the worker app, come with no notification. Open **Messages** to check for them.
 - "No conversations yet" — you haven't been added to any conversation.
 - "Select a conversation or start a new one" — shown until you click a conversation.
 
@@ -147,6 +155,8 @@ Page: any back-office page, for example `/dashboard`.
 
 ### Rules behind it
 - A participant's or family member's first message from their app starts a conversation with the participant's active coordinators. When the participant has no coordinator, it goes to the organisation's managers and company admins. — *Source:* `supabase/migrations/20260928150000_mobile_portals.sql` · `"participants/family into their coordinator thread"` ; `supabase/migrations/20260928150000_mobile_portals.sql` · `"ur.role in ('manager'::app_role, 'company_admin'::app_role)"`
+- Each message from a participant or family member notifies everyone else in the conversation, with a link to the coordinator screen of the phone app. — *Source:* `supabase/migrations/20260928150000_mobile_portals.sql` · `"'New message from ' || coalesce(v.vname, 'the app')"` ; `supabase/migrations/20260928150000_mobile_portals.sql` · `"case when v.vrole = 'coordinator' then null else '/m/c' end"`
+- A support worker's first message from the worker app starts a conversation named after them with the organisation's managers and company admins. — *Source:* `supabase/migrations/20261002021200_subcontractor_space_messages.sql` · `"coalesce(v_name, 'Worker') || ' — managers', w.user_id)"`
 - The list shows the conversations you are a participant in, most recently active first. — *Source:* `src/hooks/use-secure-messaging.ts` · `".order("updated_at", { ascending: false })"`
 - New messages in the open conversation appear without refreshing; the panel also checks every 5 seconds. — *Source:* `src/hooks/use-secure-messaging.ts` · `"refetchInterval: 5000"`
 - Only the first 200 messages of a conversation (the oldest) are loaded. In a longer conversation, newer messages don't appear here, so start a new conversation instead. — *Source:* `src/hooks/use-secure-messaging.ts` · `".order("created_at", { ascending: true })"` ; `src/hooks/use-secure-messaging.ts` · `".limit(200)"`
@@ -154,6 +164,7 @@ Page: any back-office page, for example `/dashboard`.
 
 ### Related
 - [Send a secure message](#send-a-secure-message)
+- [Read and clear notifications](#read-and-clear-notifications)
 
 ## Read and clear notifications
 
@@ -161,7 +172,7 @@ Page: any back-office page, for example `/dashboard`.
 See the alerts ProtectorCare sends you, open the page each one points to, and mark them read or clear them.
 
 ### Who can do this
-- Every back-office login. The bell is in the top bar of every page that has the sidebar, and it lists only your own notifications.
+- Every back-office login. The bell is in the top bar of every page that has the sidebar, and it lists only your own notifications. The Worker Portal has no bell.
 
 ### Before you start
 Nothing to set up. A number on the bell shows how many unread notifications you have.
@@ -169,9 +180,10 @@ Nothing to set up. A number on the bell shows how many unread notifications you 
 ### Where
 | You are | How to get there |
 |---|---|
-| Any back-office role | Top bar → the bell (**Notifications**), just left of your avatar |
+| Company admin, manager or viewer | Top bar → the bell (**Notifications**), just left of your avatar |
+| Employee | The same bell, on back-office pages such as Team Chat and Settings. The Worker Portal has no bell: open a back-office page, for example `/settings`. |
 
-Page: any back-office page, for example `/dashboard`.
+Page: any back-office page, for example `/settings`.
 
 ### Steps
 1. Click the bell (**Notifications**) in the top bar.
@@ -181,7 +193,7 @@ Page: any back-office page, for example `/dashboard`.
 
 ### What you see after
 - Unread notifications have a dot and a tinted background. A small arrow icon means the notification opens a page.
-- The number on the bell counts unread notifications, and shows "9+" above nine.
+- The number on the bell counts the unread notifications in the list, and shows "9+" above nine.
 - "No notifications yet" — your list is empty, for example after **Clear**.
 
 ### If something goes wrong
@@ -193,6 +205,7 @@ Page: any back-office page, for example `/dashboard`.
 
 ### Rules behind it
 - The bell lists your 50 most recent notifications, and only your own. — *Source:* `src/components/NotificationCenter.tsx` · `".limit(50)"` ; `supabase/migrations/20260308132144_ff764490-17fe-427f-9364-6c29f5093a54.sql` · `"Users can view own notifications"`
+- The unread number is worked out from those 50, so older unread notifications aren't counted. — *Source:* `src/components/NotificationCenter.tsx` · `"const unreadCount = notifications.filter((n) => !n.is_read).length;"`
 - New notifications arrive while the page is open, without refreshing. — *Source:* `src/components/NotificationCenter.tsx` · `"Realtime subscription"`
 - A notification opens only a page inside ProtectorCare. A link to anywhere else is ignored, and the notification is just marked read. — *Source:* `src/lib/url-sanitizer.ts` · `"Block absolute URLs, javascript:, data:, etc."`
 - **Read all** and **Clear** act only on the notifications in the list. — *Source:* `src/components/NotificationCenter.tsx` · `"const unreadIds = notifications.filter((n) => !n.is_read).map((n) => n.id);"`
@@ -201,6 +214,7 @@ Page: any back-office page, for example `/dashboard`.
 ### Related
 - Guide `notification-preferences`
 - [Use Team Chat channels and direct messages](#use-team-chat-channels-and-direct-messages) (Team Chat sends some of these notifications)
+- [Read and reply to your conversations](#read-and-reply-to-your-conversations) (messages from participants and families send some of them too)
 
 ### Help guide
 ```help-guide
@@ -210,7 +224,7 @@ keywords: [notifications, notification, bell, alerts, unread, read all, clear no
 roles: [platform_admin, company_admin, manager, employee, viewer]
 modules: []
 surface: desktop
-route: /dashboard
+route: /settings
 ```
 
 ## Use Team Chat channels and direct messages
@@ -230,11 +244,12 @@ Participants and families aren't in Team Chat; use Messages for them.
 |---|---|
 | Company admin, manager or employee | Sidebar → **Communications** → **Team Chat** |
 | Any of these roles (shortcut) | Ctrl/Cmd+K → **Navigation** → **Team Chat** |
+| Employee in the Worker Portal | The Worker Portal has no sidebar: open `/discuss` |
 
 Page: `/discuss`
 
 ### Steps
-1. Open **Team Chat**. `→ /discuss`
+1. Open **Team Chat**. It opens on #general. `→ /discuss`
 2. Click a channel under **Channels**, or click a person's name under **Direct messages** to message them alone.
 3. If the channel is greyed out, you haven't joined it yet: click **Join**.
 4. Type your message in the box at the bottom and click **Send**, or press Enter.
@@ -254,6 +269,7 @@ Page: `/discuss`
 |---|---|---|
 | "A channel with that name already exists." | Channel names are unique among channels that aren't archived. | Choose a different name. |
 | "That channel isn't available — it may have been archived or you were removed." | The channel was archived, or you were taken out of a private channel. | Choose another channel. Ask the channel's owner if you need to be added back. |
+| "That channel no longer exists or you can't see it." | The channel was archived, or you lost access to it, before your click went through. | Choose another channel. |
 | "That channel is archived." | The channel was archived while you had it open. | Post in another channel. |
 | "That person isn't on your team any more." | The person no longer has a team role in your organisation. | Message someone else, or ask a company admin. |
 | "Team Chat is for your organisation's staff and workers." | Your login isn't on the team (for example, it also has the viewer role). | Ask a company admin to check your role. |
@@ -263,7 +279,7 @@ Page: `/discuss`
 ### Rules behind it
 - The team is the organisation's employees, managers, company admins and platform admins. Viewers and auditors are never on it. — *Source:* `supabase/migrations/20261001010000_owner_decisions_careers_chat_support.sql` · `"ur.role in ('auditor','viewer')"`
 - Every Team Chat action checks on the server that the module is switched on for your organisation. — *Source:* `supabase/migrations/20260930050100_team_chat.sql` · `"raise exception 'chat_not_enabled'"`
-- Every organisation gets a public #general channel the first time someone opens Team Chat. Everyone stays in it, and it can't be archived. — *Source:* `supabase/migrations/20260930050100_team_chat.sql` · `"Every team gets a public #general the first time anyone opens chat."` ; `src/lib/team-chat.ts` · `"Everyone stays in #general."`
+- Every organisation gets a public #general channel the first time someone opens Team Chat, and Team Chat opens on it. Once you are in #general you can't leave it, and it can't be archived. — *Source:* `supabase/migrations/20260930050100_team_chat.sql` · `"Every team gets a public #general the first time anyone opens chat."` ; `src/pages/TeamChat.tsx` · `"channels.find((c) => c.is_default)"` ; `src/lib/team-chat.ts` · `"Everyone stays in #general."`
 - Public channels can be read and joined by anyone on the team. Private channels are seen only by their members. — *Source:* `supabase/migrations/20260930050100_team_chat.sql` · `"Channels: public (any team member reads and may join) or private (members only)."`
 - Posting in a public channel joins it. — *Source:* `supabase/migrations/20260930050100_team_chat.sql` · `"Posting in a public channel joins it."`
 - Channel names are shown in lower case with hyphens for spaces, and need 2 to 60 characters. — *Source:* `src/lib/team-chat.ts` · `"lower case, spaces to hyphens"` ; `src/lib/team-chat.ts` · `"Channel names need 2–60 characters."`
@@ -335,6 +351,7 @@ Page: `/discuss`
 | You see | What it means | What to do |
 |---|---|---|
 | "That channel isn't available — it may have been archived or you were removed." | Someone archived the channel, or took you out of it. | Choose another channel. |
+| "That channel no longer exists or you can't see it." | The channel was archived, or you lost access to it, before your click went through. | Choose another channel. |
 | "Something went wrong — please try again." | The change didn't go through. | Try again. |
 
 ### Rules behind it
@@ -350,7 +367,7 @@ Page: `/discuss`
 ## Check the Communications log
 
 ### What it's for
-See the emails ProtectorCare has logged for your organisation, who they went to or came from, and whether they were queued or not sent.
+See the emails ProtectorCare has logged for your organisation, who they went to, and whether they were queued or not sent.
 
 ### Who can do this
 - Anyone with a back-office login, when your organisation has the Communications module switched on. Everyone who can open the page sees every logged email of the organisation.
@@ -369,11 +386,11 @@ Page: `/communications`
 
 ### Steps
 1. Open **Communications**. `→ /communications`
-2. Choose **All**, **Inbox** (emails received) or **Sent** (outgoing emails, whatever their status).
+2. Choose **All** or **Sent** (outgoing emails, whatever their status).
 3. To find an email, type in **Search emails...**. It searches the subject and the to and from addresses.
-4. To see one status only, choose it in the status filter: **All Status**, **Sent**, **Queued**, **Failed** or **Received**.
+4. To see one status only, choose it in the status filter, for example **Queued** or **Failed**.
 5. Point at a row's status to see more about it.
-6. Use **Prev** and **Next** to move between pages of 30 rows.
+6. When there are more than 30 rows, use **Prev** and **Next** to move between pages.
 
 ### What you see after
 - Each row shows **Contact**, **Subject**, **Entity** (the kind of record it is linked to), **Source** (who or what sent it), **Status** and **Date**.
@@ -395,6 +412,8 @@ Page: `/communications`
 - Each page holds 30 rows. — *Source:* `src/pages/Communications.tsx` · `"const limit = 30;"`
 
 ### Not available
+> Nothing in ProtectorCare records received emails or confirms delivery. The **Inbox** tab and the **Received** filter stay empty, and an email sent today stays "queued" or "not sent" here, so the **Sent** count and the **Sent** filter don't fill up either. (NEW-shared-41)
+
 > The browser tab title for this page is "Communications | ERP". It is the same page. (GAP-037)
 
 > If Communications is switched off, managers, employees and viewers see a screen saying it is not switched on, with **Open Modules** and **Upgrade plan** buttons that don't work for them. Ask a company admin to switch it on. (GAP-015, GAP-055)

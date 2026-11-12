@@ -16,6 +16,9 @@ sources:
   - src/pages/Settings.tsx
   - src/components/AccountMenu.tsx
   - src/components/ProtectedRoute.tsx
+  - src/contexts/AuthContext.tsx
+  - src/components/TrialGate.tsx
+  - src/lib/trial.ts
   - src/lib/coordination.ts
   - src/lib/auth-config.ts
   - supabase/migrations/20261001040000_user_mfa_opt_in.sql
@@ -67,6 +70,7 @@ Page: `/login`
 ### What you see after
 - You go to your home page. Company admins, managers, platform admins and viewers open the dashboard. Employees open the Worker Portal, or Coordination if they coordinate support and aren't support workers.
 - If a link sent you to sign in first (for example a team invitation), you go back to that page instead.
+- If you were signed out while working (for example your session ended), the app sends you to the sign-in page and, after you sign in, back to the page you were on.
 - If your organisation's MFA policy covers you, or you turned MFA on, you are asked for a code first. See [Enter or set up your code at sign-in](#enter-or-set-up-your-code-at-sign-in).
 - If you are already signed in, opening the sign-in page takes you straight to your home page.
 
@@ -84,6 +88,7 @@ Check both and try again, or use **Forgot password?**.
 - Both boxes are checked in your browser before anything is sent: the email must look like an email address and the password can't be empty. — *Source:* `src/pages/Login.tsx` · `"password: z.string().min(1, "Password is required")"`
 - Your home page depends on your role. An employee who has active coordination assignments and isn't a support worker goes to Coordination; other employees go to the Worker Portal; company admins, managers and platform admins go to the dashboard. — *Source:* `src/pages/Login.tsx` · `"if (roles.includes("employee")) return employeeHomeRoute(coordination);"` ; `src/lib/coordination.ts` · `"if (access && access.active_assignments > 0 && !access.is_support_worker) return "/coordination";"`
 - A link that sends you back to a page after sign-in can only point to a page inside ProtectorCare. — *Source:* `src/pages/Login.tsx` · `"Validate the post-login redirect to prevent open redirects"`
+- When a signed-in session ends on a back-office page, the app remembers that page and returns you to it after you sign in again. — *Source:* `src/contexts/AuthContext.tsx` · `"/login?reason=session_expired&next=${next}"`
 - If your account can't be loaded, the app shows an error with **Try again** instead of guessing where to send you. — *Source:* `src/components/ProtectedRoute.tsx` · `"The account's profile / organisation / roles could not be loaded."`
 
 ### Not available
@@ -130,11 +135,12 @@ Page: `/login`
 |---|---|---|
 | "Enter your work email address." | The **Work email** box is empty or the address has no domain. | Type your full work email address. |
 | "Single sign-on isn't set up for that email domain. Sign in with your password instead." | No switched-on single sign-on set-up matches your email domain. | Sign in with your email and password, or ask your company admin whether single sign-on is set up. |
-| "Single sign-on couldn't start. Ask your administrator to check the SSO setup, or sign in with your password." | The domain lookup failed, or your organisation's sign-in page couldn't be opened. | Sign in with your password, and ask your company admin to check the set-up. |
+| "Single sign-on couldn't start. Ask your administrator to check the SSO setup, or sign in with your password." | The domain lookup failed, too many look-ups came from your network in the last five minutes, or your organisation's sign-in page couldn't be opened. | Sign in with your password, or wait five minutes and try again. If it keeps happening, ask your company admin to check the set-up. |
 
 ### Rules behind it
 - Single sign-on is meant to replace the password for people who already have an account. — *Source:* `src/components/auth/SsoSignIn.tsx` · `"SSO replaces the password for people who already have an"`
 - Only a single sign-on set-up that is switched on is found for your domain. — *Source:* `supabase/functions/sso-lookup/index.ts` · `".eq("enabled", true)"`
+- Domain look-ups are limited to 20 every five minutes from one network address; over the limit, single sign-on can't start. — *Source:* `supabase/functions/sso-lookup/index.ts` · `"const MAX_LOOKUPS_PER_IP_PER_5MIN = 20;"` ; `src/components/auth/SsoSignIn.tsx` · `"if (lookupErr) throw new Error("lookup");"`
 
 ### Not available
 > If your organisation uses SAML single sign-on, sign-in may not start, because nothing in ProtectorCare registers a SAML provider with the sign-in service. Turning on Enforce SSO doesn't block password sign-in either: the email and password boxes keep working for everyone. (GAP-005)
@@ -187,8 +193,10 @@ Page: `/forgot-password`, then `/reset-password` from the link in the email.
 | "Password must contain at least one number" | The new password has no digit. | Add at least one number. |
 | "Passwords do not match" | **New password** and **Confirm password** hold different text. | Type the same password in both boxes. |
 
-If no email arrives, check your junk or spam folder, then ask again with **Send reset link**. Any other
-message in red comes from the sign-in service and is shown as it is.
+If no email arrives, check your junk or spam folder and that you typed the address you sign in with, then
+ask again with **Send reset link**. If it still never arrives, ask your organisation's administrator to
+contact ProtectorCare support. Any other message in red comes from the sign-in service and is shown as
+it is.
 
 ### Rules behind it
 - The reset email's link opens the **Set new password** page on ProtectorCare's own address. — *Source:* `src/lib/auth-config.ts` · `"Redirect URL for password reset emails"`
@@ -299,6 +307,9 @@ Page: `/settings?tab=security` · Tab: **Security** (`?tab=security`)
 | "Couldn't start two-factor set-up." | The QR code couldn't be made. | Reload the page and click **Turn on two-factor authentication** again. |
 | "The authenticator was added, but MFA could not be switched on: {reason}" | The code worked and the authenticator is saved, but turning MFA on was refused. | Follow [Switch on an authenticator that is already set up](#switch-on-an-authenticator-that-is-already-set-up). |
 | "Couldn't cancel the set-up: {reason}" | The unfinished set-up couldn't be removed. | Click **Cancel** again, or reload the page. |
+| "Activate your subscription" (instead of Settings) | Your organisation's trial or subscription has ended, so Settings is locked. | Ask your company admin to activate the subscription, then try again. |
+
+The sign-in service's own message can also appear here in red. It is shown as it is.
 
 ### Rules behind it
 - Having an authenticator is not the same as MFA being on. Your choice is recorded separately, and only a recorded "on" (or your organisation's policy) makes the app ask for a code. — *Source:* `supabase/migrations/20261001040000_user_mfa_opt_in.sql` · `"No row = MFA off, even if an authenticator is enrolled."`
@@ -386,6 +397,7 @@ Page: `/settings?tab=security` · Tab: **Security** (`?tab=security`)
 
 ### What you see after
 - "Backup authenticator added." — both authenticators are listed in the card.
+- If your organisation requires MFA but you never turned it on yourself, the button says **Verify and turn on** instead, and you see "Two-factor authentication is on. You'll be asked for a code when you sign in." Your own choice is then recorded as on as well.
 - The backup's codes are accepted in **Turn off two-factor authentication?**, which tries each of your authenticators.
 - Keep the setup key of the authenticator you sign in with as well, for example in a password manager (see Not available below).
 
@@ -443,6 +455,7 @@ Page: `/settings?tab=security` · Tab: **Security** (`?tab=security`)
 | "That code didn't match any of your authenticators. Enter the newest 6-digit code from your app." | The code didn't match any authenticator on your account. | Type the newest code from one of your apps. |
 | "To turn MFA off, sign out and sign back in with your authenticator code first, then try again." | The sign-in service only lets a code-verified session remove an authenticator. | Sign out, sign in again with your code, then try again. |
 | "Couldn't turn two-factor authentication off: {reason}. Some authenticators may already have been removed — check the list above." | Something failed part-way. The reason can be "Your organisation requires two-factor authentication for your account, so it can't be turned off." | Check the list of authenticators in the card. If the reason is your organisation's policy, MFA stays on; ask your company admin about the policy. |
+| "Activate your subscription" (instead of Settings) | Your organisation's trial or subscription has ended, so Settings is locked. | Ask your company admin to activate the subscription, then try again. |
 
 ### Rules behind it
 - Turning MFA off always needs a current code, even if you signed in with one, so a signed-in browser left open isn't enough. — *Source:* `src/components/security/MfaSettingsCard.tsx` · `"turning off means an unattended, signed-in browser is not enough to strip the second factor"`
@@ -488,6 +501,7 @@ Page: `/settings?tab=security` · Tab: **Security** (`?tab=security`)
 | "Passwords don't match" | The two boxes hold different text. | Type the same new password in both boxes. |
 | "Password must be at least 8 characters" | The new password is shorter than 8 characters. | Choose a longer password. |
 | "Password must contain at least one uppercase letter and one number" | The new password has no capital letter, or no digit. | Add at least one capital letter and one number. |
+| "Activate your subscription" (instead of Settings) | Your organisation's trial or subscription has ended, so Settings is locked. | Use **Forgot password?** on the sign-in page to set a new password, or ask your company admin to activate the subscription. |
 
 Any other message comes from the sign-in service, for example when it wants a longer or stronger
 password. It is shown as it is.
@@ -496,6 +510,7 @@ password. It is shown as it is.
 - These checks run in your browser before anything is sent: the two boxes must match, and the password needs at least 8 characters, an upper-case letter and a number. — *Source:* `src/pages/Settings.tsx` · `"if (newPassword.length < 8)"`
 - **Update Password** stays greyed out until the **New Password** box has something in it. — *Source:* `src/pages/Settings.tsx` · `"disabled={changingPw || !newPassword}"`
 - The sign-in service checks the password again with its own rules: the platform's auth settings ask for at least 10 characters with lower-case and upper-case letters and digits. — *Source:* `supabase/config.toml` · `"minimum_password_length = 10"`
+- When your organisation's trial or subscription has ended, Settings (and so the Security tab) is locked; only the Subscription page stays open. The sign-in, forgot-password and code pages aren't affected. — *Source:* `src/components/TrialGate.tsx` · `"if (status.state === "expired" && !isTrialPathAllowed(location.pathname)) {"` ; `src/lib/trial.ts` · `"export const TRIAL_EXPIRED_ALLOWED_PATHS = ["/settings/subscription", "/mfa"];"`
 
 ### Not available
 > If your login has no organisation workspace (some provider-portal and firm logins), the Settings page doesn't open for you, so you can't change your password there. Use **Forgot password?** on the sign-in page instead. (GAP-067)

@@ -13,13 +13,16 @@ sources:
   - src/lib/help/personas.ts
   - src/lib/help/surface.ts
   - src/lib/help/history.ts
+  - src/lib/help/screens.json
   - src/components/help/HelpInsights.tsx
   - supabase/functions/ai-assistant/help.ts
   - supabase/functions/_shared/help-guide-ai.ts
   - supabase/functions/_shared/pii-redact.ts
+  - supabase/functions/create-auditor/index.ts
   - supabase/migrations/20261028180000_help_conversations.sql
   - supabase/migrations/20261028190000_help_handover.sql
   - supabase/migrations/20261029140000_helpdesk_chatbot_fixes.sql
+  - supabase/migrations/20261001010000_owner_decisions_careers_chat_support.sql
   - supabase/migrations/20260930050000_helpdesk.sql
   - supabase/migrations/20260723060000_worker_scoped_rls_foundation.sql
 covers: [HELP-01]
@@ -45,9 +48,10 @@ Find the step-by-step guide for a task without leaving the page you are on. Use 
 want to do but not where it is or which buttons to press.
 
 ### Who can do this
-- Anyone signed in to the back office with an organisation: company admins, managers and platform admins, and employees and viewers. The button shows on every signed-in desktop page. It doesn't show on the sign-in and MFA screens, the public website, signing links or the phone app.
+- Anyone signed in to the back office with an organisation: company admins, managers and platform admins, and employees and viewers. The button shows on every signed-in desktop page. It doesn't show on the sign-in and MFA screens, the public website, signing links, invitation links or the phone app.
 - You see only the guides written for your role, and only those whose module your organisation has switched on. Platform admins see every module's guides.
-- AI search (see Rules behind it) is offered only when your organisation has the AI Assistant module on. Read-only access never gets it.
+- External auditor logins don't get the help button: their only role is the auditor role, and the panel is for organisation roles.
+- AI search (see Rules behind it) is used only when your organisation has the AI Assistant module on, AI is set up, and the organisation's monthly AI allowance isn't used up.
 
 ### Before you start
 - Don't type client names or personal details. The line under the question box says "Don't type client names or personal details — the assistant is about how to use the app."
@@ -68,36 +72,47 @@ Page: any back-office page, for example `/dashboard` · Panel: **Help assistant*
 5. Follow the guide's numbered steps. Click **Take me there** beside a step, or at the bottom of the card, to open that page.
 
 ### What you see after
-- At the top of the panel, "Step-by-step guides for this app." When AI search is on for your organisation, it adds "If no guide matches your words, AI looks for the closest guide — it never makes up steps."
-- "Here's the guide:" or "These guides match — the best match is first:" — up to three guides whose title, keywords or summary match your words.
+- At the top of the panel, "Step-by-step guides for this app." When AI search is available to you, it adds "If no guide matches your words, AI looks for the closest guide — it never makes up steps."
+- "Here's the guide:" or "These guides match — the best match is first:" — up to three guides whose title, keywords, summary or error messages match your words.
 - "AI picked {this guide or these guides} for your question:" — no guide matched your words, so AI search chose from your guides instead.
+- "Looking for an answer…" — shows while AI search is working.
 - Clicking **Take me there** closes the panel and opens the page. Your conversation is still there when you open the panel again.
 - Instead of asking, you can click one of the suggested guides under the first message, or open **All guides** at the bottom of the panel and pick one.
 
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "I don't have a guide for that." | No guide matched your words, and AI search was not available or found nothing. | Try other words, preferably the words you see on screen. Look through **All guides**, or click **Talk to a person**. |
+| "I don't have a guide for that." | No guide matched your words, and AI search wasn't available or found nothing. | Try other words, preferably the words you see on screen. Look through **All guides**, or click **Talk to a person**. |
 | "I couldn't get an answer from the AI." | AI search was asked to find a guide and failed. The line under it says why, and ends "No guide matched your words — try other words, or browse the guides below." | Do what that line says. Other words can still find a guide without AI. |
-| "{AI search is} paused for now — too many questions went to the AI in a short time. You can ask again {when}." | Your organisation sent AI search more questions in a minute than it allows, or the AI provider is busy. | Wait until the time shown, or try other words. |
+| "{AI search is} paused for now — too many questions went to the AI in a short time. You can ask again {when}." | Your organisation asked the AI more than 30 questions in the last minute (AI search shares this limit with the organisation's other AI Assistant requests), or the AI provider is busy. | Wait until the time shown, or try other words. |
+| "Your organisation's monthly AI allowance is used up." | AI search can't run until the allowance resets at the start of next month. | Try other words, or look through **All guides**. Keyword search doesn't use the allowance. |
 | "The AI didn't answer in time. Asking again may work." | The AI took longer than the assistant waits. | Ask again. |
-| "Your organisation's own AI connection isn't working, so nothing was sent to the AI. An admin can check it under Settings → AI connection." | Your organisation connected its own AI, and that connection is failing. AI search does not switch to ProtectorCare's AI instead. | Ask a company admin to check the AI connection. Keyword search still works. |
+| "The AI service had a problem just now. Asking again in a little while may work." | The AI provider failed for a moment. | Ask again in a little while. |
+| "Couldn't reach ProtectorCare — check your internet connection, then ask again." | Your browser couldn't reach ProtectorCare. | Check your connection, then ask again. |
+| "Your session has expired — sign in again, then ask again." | You have been signed out. | Sign in again, then ask again. |
+| "Your organisation's own AI connection isn't working, so nothing was sent to the AI. An admin can check it under Settings → AI connection." | Your organisation connected its own AI, and that connection is failing. AI search doesn't switch to ProtectorCare's AI instead. | Ask a company admin to check the AI connection. Keyword search still works. |
+| "{AI search isn't} working on ProtectorCare at the moment — ProtectorCare's AI provider is refusing its requests until ProtectorCare fixes its AI account." | ProtectorCare's own AI account is refusing requests. Nothing in your organisation causes it. | Use keyword search, or click **Talk to a person**. |
 | "Couldn't check whether AI search is available ({reason}), so the AI wasn't asked." | The assistant couldn't find out whether AI search is on for you. | Try other words, or close the panel and ask again later. |
 | "Couldn't check which modules your organisation has on, so guides for module pages are hidden. Reload to try again." | Your organisation's modules didn't load, so guides for module pages are hidden. Guides that need no module still show. | Reload the page. |
 
 ### Rules behind it
-- Guides are matched to your words in your browser, by their title, keywords and summary. This needs no AI and no network. — *Source:* `src/lib/help/search.ts` · `"Pure functions, no network: the help assistant works"`
+- Guides are matched to your words in your browser, by their title, keywords, summary and error messages. This needs no AI and no network. — *Source:* `src/lib/help/search.ts` · `"Pure functions, no network: the help assistant works"`
 - You get only guides for your role and for modules your organisation has switched on, so a guide never sends you to a page you can't open. — *Source:* `src/lib/help/search.ts` · `"a guide to a page they can't open would be a dead end"`
+- Who the panel answers as depends on your role: company admins, managers and platform admins get organisation-admin guides, employees and viewers get employee guides, and a login with neither (such as an external auditor) gets no panel. — *Source:* `src/lib/help/personas.ts` · `"if (opts.roles.some((r) => MANAGER_ROLES.includes(r))) return ["staff_admin"];"` ; `src/lib/help/personas.ts` · `"if (opts.roles.some((r) => r === "employee" || r === "viewer")) return ["staff_employee"];"` ; `supabase/functions/create-auditor/index.ts` · `"insert({ user_id: auditorId, role: "auditor" })"`
 - AI search runs only when keyword search finds nothing, for organisation staff who aren't read-only and whose organisation has the AI Assistant module on. — *Source:* `src/lib/help/capabilities.ts` · `"const guidePickerPossible = o.staff && !o.readOnly && o.aiModuleOn && o.guides > 0"`
+- Before AI search is offered, ProtectorCare checks that AI is set up, the module is on and the monthly allowance isn't used up. — *Source:* `supabase/functions/ai-assistant/help.ts` · `"guide_picker_available: usable && !readOnly && moduleOn && allowanceLeft,"`
 - AI search can only pick from the guides it is sent, at most three. It never writes steps. — *Source:* `supabase/functions/_shared/help-guide-ai.ts` · `"Parse the model's reply into ids that exist in the catalogue (max 3)."`
 - AI search is sent your question and the 40 guides closest to its words, never your whole guide list. — *Source:* `src/components/help/HelpAssistant.tsx` · `"never the whole visible library"` ; `src/lib/help/search.ts` · `"export const HELP_PICKER_CATALOGUE_MAX = 40;"`
-- AI search uses your organisation's monthly AI allowance and is limited to 30 questions a minute for each organisation. — *Source:* `supabase/functions/ai-assistant/help.ts` · `"Your organisation's monthly AI allowance is used up."` ; `supabase/functions/ai-assistant/help.ts` · `"export const HELP_GUIDE_RATE = { key: "ai-assistant", max: 30, windowSeconds: 60 };"`
+- AI search runs only while your organisation has monthly AI allowance left. Each organisation can ask the AI 30 questions a minute, counting AI search and its other AI Assistant requests together. — *Source:* `supabase/functions/ai-assistant/help.ts` · `"Your organisation's monthly AI allowance is used up."` ; `supabase/functions/ai-assistant/help.ts` · `"export const HELP_GUIDE_RATE = { key: "ai-assistant", max: 30, windowSeconds: 60 };"` ; `supabase/functions/ai-assistant/help.ts` · `"the same counter the generic ai-assistant modes use"`
+- After an AI search failure that asking again can't fix, AI search isn't tried again until you reload the page. — *Source:* `src/components/help/HelpAssistant.tsx` · `"after a picker failure asking again can't fix, it is dropped for"`
+- Answers written by AI from screenshots of the app are offered only when screenshots have been captured. None have been captured in this version, so every answer is a guide. — *Source:* `src/lib/help/capabilities.ts` · `"written answers are only ever advertised to a persona that has"` ; `supabase/functions/ai-assistant/help.ts` · `"empty until the screens are captured, so today every"`
 - A question can be up to 300 characters. Email addresses, dates, phone and ID numbers, BSBs and account numbers are taken out before it is saved or sent anywhere. Names and street addresses can't be caught, which is why you are asked not to type them. — *Source:* `src/components/help/HelpAssistant.tsx` · `"maxLength={300}"` ; `supabase/functions/_shared/pii-redact.ts` · `"What it can NOT catch, by design: people's names and street addresses."`
-- Who the panel answers as depends on your role: company admins, managers and platform admins get organisation-admin guides, and employees and viewers get employee guides. — *Source:* `src/lib/help/personas.ts` · `"if (opts.roles.some((r) => MANAGER_ROLES.includes(r))) return ["staff_admin"];"`
 
 ### Related
 - [Say whether a guide helped](#say-whether-a-guide-helped)
 - [Talk to a person](#talk-to-a-person)
+- [Find a page that isn't in your sidebar](getting-around.md#find-a-page-that-isnt-in-your-sidebar)
+- [See which AI the help assistant uses](profile-notifications-appearance.md#see-which-ai-the-help-assistant-uses)
 
 ## Say whether a guide helped
 
@@ -105,7 +120,7 @@ Page: any back-office page, for example `/dashboard` · Panel: **Help assistant*
 Tell ProtectorCare whether a guide answered your question, so guides that miss can be fixed.
 
 ### Who can do this
-- Anyone who can see guides in the help assistant. Read-only access can't leave feedback.
+- Anyone who can see guides in the help assistant. Logins with the external auditor role can't leave feedback.
 
 ### Before you start
 - Ask a question or open a guide first, so a guide card is on screen.
@@ -130,7 +145,7 @@ Page: any back-office page, for example `/dashboard` · Panel: **Help assistant*
 | You see | What it means | What to do |
 |---|---|---|
 | "Couldn't save your feedback — try again." | Your vote didn't reach ProtectorCare. | Click the thumb again. |
-| "Read-only access can't leave feedback." | Your login has read-only (external auditor) access. | Nothing to do: read-only logins can't leave feedback. |
+| "Read-only access can't leave feedback." | Your login has the external auditor role, which is read-only. | Nothing to do: auditor logins can't leave feedback. |
 
 ### Rules behind it
 - **No** records your question as not answered, for PRTCAS to review. — *Source:* `src/components/help/HelpAssistant.tsx` · `"if (!yes) logMiss("not_answered", t.question, ids);"`
@@ -153,8 +168,8 @@ conversation.
 - Any back-office login except read-only access, which never sees **Talk to a person**.
 - Who answers depends on your login, and the panel tells you before you send:
   - Company admins, managers and platform admins: the ProtectorCare support team.
-  - Employees and viewers with an employee record in their organisation: the organisation's Helpdesk when it has the Helpdesk module on, otherwise its admins and managers.
-  - Any other login: the ProtectorCare support team.
+  - Employees and viewers with an employee record in their organisation: the organisation's Helpdesk when it has the Helpdesk module on, otherwise its admins and managers. If the organisation has neither, the question goes to the ProtectorCare support team.
+  - Any other employee or viewer login: the ProtectorCare support team.
 
 ### Before you start
 - Ask your question in the help assistant first. **Talk to a person** appears once something has been asked.
@@ -185,12 +200,12 @@ Page: any back-office page, for example `/dashboard` · Panel: **Help assistant*
 | You see | What it means | What to do |
 |---|---|---|
 | "Nobody is available to take questions right now." | There is nobody to send it to: ProtectorCare has no support team set up to take questions, and your login has no organisation desk to send it to instead. | Nothing you change will fix this. Look through **All guides**, or ask a colleague. |
-| "You've sent a lot of questions today. Reply on one you already sent instead." | You reached the daily limit: 10 questions a day to ProtectorCare, or 20 a day to your organisation's desk. | Open the request under **Your questions** and reply there. |
+| "You've sent a lot of questions today. Reply on one you already sent instead." | You reached the daily limit: 10 questions a day to ProtectorCare, or 20 requests a day to your organisation's desk. | Open the request under **Your questions** and reply there. |
 | "This conversation is already with a person — reply below instead." | This conversation was sent to a person already. | Reply in the conversation below. |
 | "This conversation couldn't be saved, so it can't be sent to a person yet. Check your connection and press Send again — it will try to save it again." | Your questions weren't saved, so there was nothing on the server to send. | Check your connection, then click **Send to a person** again. |
 | "You've started a lot of help conversations today, so this one can't be saved or sent. Carry on in one you already have under Your questions." | You started 100 help conversations in the last 24 hours. | Open a conversation under **Your questions** and carry on there. |
 | "Read-only access can't contact support." | Your login has the external auditor role, which is read-only. | Ask someone without read-only access to send the question. |
-| "Couldn't {send your question}. Try again in a minute." | The request failed for another reason, usually the connection. | Wait a minute, then click **Send to a person** again. |
+| "Couldn't {action}. Try again in a minute." | Checking who can answer, or sending your question, failed for another reason, usually the connection. | Wait a minute, then click **Send to a person** again. |
 
 ### Rules behind it
 - Company admins, managers and platform admins always go to ProtectorCare: the organisation desk is tried only for logins that aren't organisation staff. — *Source:* `supabase/migrations/20261028190000_help_handover.sql` · `"if not public.is_tenant_staff(v_uid) then"` ; `supabase/migrations/20260723060000_worker_scoped_rls_foundation.sql` · `"SELECT public.has_role(_uid,'manager'::app_role)"`
@@ -198,7 +213,7 @@ Page: any back-office page, for example `/dashboard` · Panel: **Help assistant*
 - A question goes to ProtectorCare only while it has at least one support operator. Otherwise nobody is offered. — *Source:* `supabase/migrations/20261028190000_help_handover.sql` · `"if public._prtcas_tenant_id() is not null and exists (select 1 from public._prtcas_operator_ids()) then"` ; `src/lib/help/handover.ts` · `"export const HANDOVER_NO_OPERATORS = "Nobody is available to take questions right now.";"`
 - What is sent is built on the server from your saved conversation (questions already redacted) and your message, which is redacted the same way. Nothing from your organisation's records is sent. — *Source:* `supabase/migrations/20261028190000_help_handover.sql` · `"Never records from the organisation."` ; `supabase/migrations/20261029140000_helpdesk_chatbot_fixes.sql` · `"v_msg text := nullif(left(public._help_redact(_message), 1000), '');"`
 - A long conversation is cut to 5,000 characters from its oldest part, never your question. — *Source:* `supabase/migrations/20261029140000_helpdesk_chatbot_fixes.sql` · `"v_body := public._help_handover_body(v_conv.id, v_msg, 5000, v_note);"`
-- One login can send ProtectorCare 10 questions a day, and its organisation's desk 20. — *Source:* `supabase/migrations/20261029140000_helpdesk_chatbot_fixes.sql` · `"if v_recent >= 10 then"` ; `supabase/migrations/20261029140000_helpdesk_chatbot_fixes.sql` · `"if v_recent >= 20 then raise exception 'too_many_requests'"`
+- One login can send ProtectorCare 10 questions a day. Its organisation's desk takes 20 requests a day from one login, counting requests raised anywhere, not only from the help assistant. — *Source:* `supabase/migrations/20261029140000_helpdesk_chatbot_fixes.sql` · `"if v_recent >= 10 then"` ; `supabase/migrations/20261029140000_helpdesk_chatbot_fixes.sql` · `"if v_recent >= 20 then raise exception 'too_many_requests'"`
 - A conversation is sent to a person once. — *Source:* `supabase/migrations/20261029140000_helpdesk_chatbot_fixes.sql` · `"raise exception 'already_with_a_person'"`
 - Read-only access never gets **Talk to a person**. — *Source:* `src/components/help/HelpAssistant.tsx` · `"const canHandOver = !isReadOnly &&"`
 
@@ -223,6 +238,7 @@ under **Your questions** for you to come back to.
 |---|---|
 | Any back-office role | **Open the help assistant** → **Your questions** tab |
 | After ProtectorCare replies | The bell notification "ProtectorCare replied to your question" opens the help assistant on that conversation |
+| After your organisation replies | The bell notification "Reply to your request {ref}" doesn't open the help assistant. Open **Your questions** to read the reply here |
 
 Page: any back-office page; the ProtectorCare reply notification opens `/dashboard` · Panel: **Help assistant** · Tab: **Your questions**
 
@@ -245,6 +261,7 @@ Page: any back-office page; the ProtectorCare reply notification opens `/dashboa
 |---|---|---|
 | "That request is closed. Ask a new question to start again." | The person closed the request. A closed request can't be reopened. | Click **New question** and ask again. |
 | "Your reply was sent. Couldn't refresh the conversation, so anything newer won't show until you reopen it from Your questions." | Your reply went through, but the conversation didn't reload. | Don't send it again. Reopen the conversation from **Your questions** later. |
+| "Couldn't {action}. Try again in a minute." | Your reply didn't go through, usually because of the connection. | Wait a minute, then click **Send reply** again. |
 | "Couldn't open that conversation. You'll find it under Your questions." | A notification link couldn't open the conversation. | Open it from the **Your questions** tab. |
 | "Those guides aren't available to you any more. Ask again for an up-to-date answer." | The guides shown in that answer have changed or are no longer yours (for example, a module was switched off). | Ask the question again. |
 | "Couldn't load your questions" | Your saved conversations didn't load. | Close the panel and open **Your questions** again. |
@@ -257,6 +274,7 @@ Page: any back-office page; the ProtectorCare reply notification opens `/dashboa
 - The tab lists your 30 most recent conversations. — *Source:* `src/components/help/HelpAssistant.tsx` · `"myConversations(30)"`
 - A reopened conversation is checked against today's guides, so it never shows a guide you can no longer open. — *Source:* `src/components/help/HelpAssistant.tsx` · `"re-validated against today's screens and guides"`
 - A ProtectorCare reply sends a notification that opens the help assistant on your conversation. — *Source:* `supabase/migrations/20261028190000_help_handover.sql` · `"'ProtectorCare replied to your question'"` ; `supabase/migrations/20261028190000_help_handover.sql` · `"coalesce('?help=' || _conversation_id::text, '')"`
+- A reply from your organisation's desk sends the notification it sends for any support request, which links to the worker portal's support list rather than the help assistant. The reply still shows in your conversation. — *Source:* `supabase/migrations/20261001010000_owner_decisions_careers_chat_support.sql` · `"else 'Reply to your request ' || public._helpdesk_ref(t.ticket_no) end,"` ; `supabase/migrations/20260930050000_helpdesk.sql` · `"select case _kind when 'worker' then '/worker?tab=tickets'"`
 - Replying to a resolved request opens it again, whether it went to ProtectorCare or to your organisation. A closed request takes no more replies. — *Source:* `supabase/migrations/20261028190000_help_handover.sql` · `"set status = case when status = 'resolved' then 'open' else status end,"` ; `supabase/migrations/20261028190000_help_handover.sql` · `"raise exception 'ticket_closed'"` ; `supabase/migrations/20261001010000_owner_decisions_careers_chat_support.sql` · `"set status = case when status in ('resolved','waiting') then 'open' else status end,"`
 
 ### Related

@@ -10,6 +10,8 @@ sources:
   - src/components/AppLayout.tsx
   - src/pages/Login.tsx
   - src/components/public/PublicLayout.tsx
+  - src/App.tsx
+  - src/components/ProtectedRoute.tsx
   - supabase/functions/_shared/transactional-email-templates/entity-worker-invitation.tsx
   - supabase/functions/invite-entity-worker/index.ts
   - supabase/migrations/20260723050000_entity_worker_invitation_handshake.sql
@@ -58,13 +60,13 @@ Page: `/accept-invite/:id` (each invitation has its own link)
 ### Steps
 1. In the invitation email, click **Review invitation**.
 2. If the sign-in page opens, type the invited email address in **Email** and your password in **Password**.
-3. Click **Sign in**. You come straight back to the invitation.
+3. Click **Sign in**. You come straight back to the invitation. If your login uses two-factor authentication, you aren't asked for your code yet: that comes when you go on to your home page.
 4. On **Team invitation**, read which firm invited you and the role it is inviting you as.
 5. Click **Accept** to join the team, or **Decline** to turn it down.
 
 ### What you see after
 - "Invitation accepted — loading your workspace…" — you are now on the firm's team. Your login reloads through the sign-in page, which takes you to your home page for your roles.
-- "Invitation declined." — the invitation is closed and nothing else on your login changes. You are taken to the ProtectorCare home page.
+- "Invitation declined." — the invitation is closed and nothing else on your login changes. You are taken to the ProtectorCare public home page.
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -81,6 +83,7 @@ Page: `/accept-invite/:id` (each invitation has its own link)
 - The invitation is listed only for the login it was sent to, and only while it is pending and in date. — *Source:* `supabase/migrations/20260723050000_entity_worker_invitation_handshake.sql` · `"WHERE e.invitee_user_id=v_uid AND e.status='pending' AND e.expires_at>now()"`
 - An invitation expires 14 days after it is sent. — *Source:* `supabase/migrations/20260723050000_entity_worker_invitation_handshake.sql` · `"expires_at timestamptz NOT NULL DEFAULT (now() + interval '14 days')"`
 - If you aren't signed in, the invitation link sends you to the sign-in page and brings you back afterwards. — *Source:* `src/pages/AcceptInvite.tsx` · `"Must be signed in as the invited account"`
+- The invitation page sits outside the two-factor check that guards the app's pages, so your code is asked for when you move on to your home page, not before you answer. — *Source:* `src/App.tsx` · `"<Route path="/accept-invite/:id" element={<LP><AcceptInvite /></LP>} />"` ; `src/components/ProtectedRoute.tsx` · `"if (mfaRequired && location.pathname !== "/mfa")"`
 - For a login that already exists, the firm's invite only records a pending invitation. No role, team membership or organisation changes until you accept. — *Source:* `supabase/functions/invite-entity-worker/index.ts` · `"never grafted: it gets a pending invitation and must accept before any role/membership/tenant change."`
 - An email address with no login is added to the firm's team at once, with no invitation to accept. — *Source:* `supabase/functions/invite-entity-worker/index.ts` · `"A brand-new account (invited=true) was created"`
 - Accepting is refused unless the invitation is still pending and in date, and the firm is active. — *Source:* `supabase/migrations/20260723050000_entity_worker_invitation_handshake.sql` · `"RAISE EXCEPTION 'invitation_not_pending'"` ; `supabase/migrations/20260723050000_entity_worker_invitation_handshake.sql` · `"RAISE EXCEPTION 'entity_inactive'"`
@@ -89,11 +92,13 @@ Page: `/accept-invite/:id` (each invitation has its own link)
 - Accepting doesn't move a login that already belongs to an organisation: the login is placed in the firm's workspace only when it has no organisation. — *Source:* `supabase/migrations/20261002020900_subcontractor_space_workers.sql` · `"WHERE id=_user_id AND tenant_id IS NULL"`
 - After you accept, the sign-in page chooses your home page from all your roles. Company admins, managers and platform admins still go to the dashboard. For anyone else the provider role goes to the provider portal and the partner role to the firm workspace, ahead of the employee home, so accepting can change where you land after signing in. — *Source:* `src/pages/Login.tsx` · `"if (roles.includes("provider")) return "/provider-portal";"` ; `src/pages/Login.tsx` · `"if (roles.includes("partner")) return "/entity";"`
 - Declining only records your answer. — *Source:* `supabase/migrations/20260723050000_entity_worker_invitation_handshake.sql` · `"SET status='declined', responded_at=now()"`
+- Declining changes only an invitation that is still pending. It doesn't take away access you have already accepted, even though "Invitation declined." still shows. To leave a firm's team after accepting, ask the firm. — *Source:* `supabase/migrations/20260723050000_entity_worker_invitation_handshake.sql` · `"WHERE id=_invitation_id AND invitee_user_id=v_uid AND status='pending'"`
 - An external auditor login can't be made a member of a firm's team. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"An auditor login cannot be a member of a business entity"`
 - Inviting the same email address again while the old invitation is still pending reuses it, link and all, even when it has expired. That is why the firm revokes the old invitation before inviting you again. — *Source:* `supabase/functions/invite-entity-worker/index.ts` · `".eq("status", "pending").maybeSingle()"` ; `supabase/functions/invite-entity-worker/index.ts` · `"Re-inviting reuses the invitation id (same idempotency key)"`
 
 ### Related
 - [Accept or decline a team invitation from the banner](#accept-or-decline-a-team-invitation-from-the-banner)
+- [Sign in to ProtectorCare](sign-in-and-mfa.md#sign-in-to-protectorcare) and [Reset a forgotten password](sign-in-and-mfa.md#reset-a-forgotten-password)
 - The firm's side (inviting a worker, revoking an invitation) is on the firm's Team page, documented in the `firms/` folder.
 
 ## Accept or decline a team invitation from the banner
@@ -120,7 +125,7 @@ Page: any page with the left sidebar.
 2. Click **Accept** to join the team, or **Decline** to turn it down.
 
 ### What you see after
-- "Invitation accepted — loading your new access…" — you are now on the firm's team. The page then reloads on the ProtectorCare public home page, not in your workspace. Click **Sign in** at the top: you are still signed in, so it takes you straight to your home page.
+- "Invitation accepted — loading your new access…" — you are now on the firm's team. The page then reloads on the ProtectorCare public home page, not in your workspace. Click **Sign in** at the top (on a phone it is in the menu): you are still signed in, so it takes you straight to your home page.
 - "Invitation declined." — the line disappears from the banner and nothing else on your login changes. The banner goes away when no invitations are left.
 
 ### If something goes wrong

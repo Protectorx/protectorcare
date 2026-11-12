@@ -16,6 +16,7 @@ sources:
   - src/main.tsx
   - supabase/functions/ai-assistant/help.ts
   - supabase/functions/_shared/pii-redact.ts
+  - supabase/migrations/20260312130343_d64c912d-8c2f-49c8-9ad5-b1741613dca6.sql
   - supabase/migrations/20260405113214_c88f89fd-6017-46af-9aec-621f733d5f00.sql
   - supabase/migrations/20261002040400_shift_swap_colleague_accept.sql
   - supabase/migrations/20261028130000_cross_tenant_function_guards.sql
@@ -80,7 +81,7 @@ Page: `/settings?tab=profile` · Tab: **Profile** (`?tab=profile`)
 - Your email address is shown but can't be changed here. — *Source:* `src/pages/Settings.tsx` · `"Email cannot be changed"`
 - **Save Changes** saves only your name. Your picture is saved the moment you choose the file. — *Source:* `src/pages/Settings.tsx` · `"{ full_name: fullName, updated_at: new Date().toISOString() }"` ; `src/pages/Settings.tsx` · `"onChange={handleAvatarUpload}"`
 - The image type and size are checked in your browser first, and the picture store refuses any other type or a larger file as well. — *Source:* `src/pages/Settings.tsx` · `"if (file.size > 5 * 1024 * 1024)"` ; `supabase/migrations/20261028130000_cross_tenant_function_guards.sql` · `"allowed_mime_types = array['image/jpeg', 'image/png', 'image/gif', 'image/webp']"`
-- You can change only your own profile, and only its name, picture and time of change. — *Source:* `supabase/migrations/20261029152000_external_ids_and_audit_ties.sql` · `"grant update (full_name, avatar_url, updated_at) on public.profiles to authenticated;"`
+- You can change only your own profile, and only its name, picture and time of change. — *Source:* `supabase/migrations/20260312130343_d64c912d-8c2f-49c8-9ad5-b1741613dca6.sql` · `"USING (id = auth.uid())"` ; `supabase/migrations/20261029152000_external_ids_and_audit_ties.sql` · `"grant update (full_name, avatar_url, updated_at) on public.profiles to authenticated;"`
 - Your picture is kept in a private store and shown to signed-in people only. — *Source:* `src/pages/Settings.tsx` · `"The avatars bucket is private"`
 - Provider-portal and firm logins that have no organisation workspace are sent back to their portal before Settings opens. — *Source:* `src/components/ProtectedRoute.tsx` · `"if (roles.includes("provider") && !tenant) {"` ; `src/components/ProtectedRoute.tsx` · `"if (roles.includes("partner") && !tenant) {"`
 
@@ -121,8 +122,9 @@ Page: `/settings?tab=profile` · Tab: **Profile** (`?tab=profile`)
 ### What you see after
 - "AI in use" or "AI not in use" beside the heading: whether the help assistant would use AI for you today.
 - **AI used** says what it runs on: "ProtectorCare AI (Anthropic)", "ProtectorCare AI (Ollama)", "Your organisation's own AI connection" or "None — AI isn't set up". When the organisation's own connection is failing, the row adds "not working".
+- **Model** names the model the questions are sent to, for example "Claude Haiku 4.5", or shows a dash when there is none.
 - **Guide picker** says "On — when your words match no guide, AI picks the closest guides." or "Off — {reason}.", where the reason says why, for example "the AI Assistant module is off for your organisation" or "your organisation's monthly AI allowance is used up".
-- At the bottom, company admins see "To run it on your own AI account instead, set up" followed by an **AI connection** link. Everyone else sees "A company admin can switch it to your organisation's own AI account under AI connection."
+- At the bottom, company admins and platform admins see "To run it on your own AI account instead, set up" followed by an **AI connection** link. Everyone else sees "A company admin can switch it to your organisation's own AI account under AI connection."
 - While the check runs, the card shows "Checking what the help assistant runs on…".
 
 ### If something goes wrong
@@ -132,7 +134,7 @@ Page: `/settings?tab=profile` · Tab: **Profile** (`?tab=profile`)
 
 ### Rules behind it
 - The card shows the server's own answer, worked out by the same code the help assistant's AI calls use. A failed check is shown as an error, never as a guess. — *Source:* `src/lib/help/ai-model.ts` · `"A failed check is an error state on the page, never a fallback guess."`
-- Only organisation staff get an answer. — *Source:* `supabase/functions/ai-assistant/help.ts` · `"Help assistant status is for organisation staff."`
+- Only organisation staff, and external auditors, get an answer. An auditor's card always says AI is off. — *Source:* `supabase/functions/ai-assistant/help.ts` · `"Help assistant status is for organisation staff."` ; `src/lib/help/ai-model.ts` · `"read-only access doesn't use AI answers"`
 - The guide picker runs only when AI is set up and working, the AI Assistant module is on and your organisation has AI allowance left. — *Source:* `supabase/functions/ai-assistant/help.ts` · `"guide_picker_available: usable && !readOnly && moduleOn && allowanceLeft,"`
 - Email addresses, phone and other long numbers, account numbers and dates are removed from your question before the AI sees it. Names and street addresses are not, so don't type client names or personal details. — *Source:* `supabase/functions/_shared/pii-redact.ts` · `"What it can NOT catch, by design: people's names and street addresses."`
 - The **AI connection** link is shown only to company admins and platform admins. — *Source:* `src/pages/Settings.tsx` · `"<HelpAssistantAiCard canManageAi={hasRole("company_admin") || hasRole("platform_admin")} />"`
@@ -142,7 +144,7 @@ Page: `/settings?tab=profile` · Tab: **Profile** (`?tab=profile`)
 
 ### Related
 - [Change your name or profile picture](#change-your-name-or-profile-picture)
-- The help assistant itself is described on the Help assistant page in this folder.
+- [The help assistant](help-assistant.md): asking it a question, and what it will and won't do
 
 ## Set your notification preferences
 
@@ -190,6 +192,7 @@ Page: `/settings?tab=notifications` · Tab: **Notifications** (`?tab=notificatio
 
 ### Related
 - Guide `notification-preferences` (the hand-written in-app guide for this screen)
+- [Messages and notifications](messages-and-notifications.md): reading and clearing what the bell shows
 - [Switch between light and dark mode](#switch-between-light-and-dark-mode)
 
 ## Switch between light and dark mode

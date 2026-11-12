@@ -35,6 +35,8 @@ sources:
   - src/lib/search/module-search.ts
   - src/hooks/use-tenant-modules.ts
   - src/lib/module-tiers.ts
+  - src/pages/AuditReports.tsx
+  - src/components/ui/sidebar.tsx
 covers: [NAV-01]
 gaps: [GAP-006, GAP-011, GAP-012, GAP-015, GAP-016, GAP-020, GAP-024, GAP-026, GAP-055]
 status: current
@@ -99,6 +101,9 @@ Page: `/dashboard` and every other back-office page
 ### Related
 - [Search for a page or a record](#search-for-a-page-or-a-record)
 - [Open the menu at the bottom of the sidebar](#open-the-menu-at-the-bottom-of-the-sidebar)
+- [Read and clear notifications](messages-and-notifications.md#read-and-clear-notifications)
+- [Send a secure message](messages-and-notifications.md#send-a-secure-message)
+- [Ask the help assistant how to do something](help-assistant.md#ask-the-help-assistant-how-to-do-something)
 - Guide `notification-preferences`
 
 ## Find your way around the sidebar
@@ -124,13 +129,13 @@ Page: `/dashboard` and every other back-office page
 ### Steps
 1. Read the heading at the top of the sidebar: your organisation's name, and under it **Tenant Admin**, **Provider Operations**, **Employee** or **Viewer**.
 2. Click a link in one of the groups to open that page.
-3. Check the number beside a link, if there is one: it counts the items waiting for you on that page.
+3. Check the number beside a link, if there is one: it counts the items waiting for you on that page. Beside **Apps & modules** it counts the modules your organisation has switched on.
 4. When the sidebar is shrunk to icons, point at an icon to see its name.
 
 ### What you see after
 - Company admins (**Tenant Admin**) get the groups **Care Operations**, **Finance**, **Human Resources**, **Sales & CRM**, **Operations**, **Communications**, **AI & Automation** and **Platform**. A group shows only when it has something in it, and a module's link shows only when the module is switched on.
 - Managers (**Provider Operations**) see "{plan} plan — features follow billing" above a shorter sidebar. Its **Care Operations** group holds **Intake pipeline**, **Care plan intake**, **Service agreements**, **Roster builder**, **Compliance register**, **Costing & invoicing**, **Capacity** and **Plan reviews**, each shown only when its module is on. Then come **Portals**, the module groups, and **Apps & modules** under **Platform**.
-- Employees see **Worker Portal**, **Team Chat** and **Knowledge Base**, plus **Coordination** if they coordinate participants. The Worker Portal opens on its own screen, without the sidebar.
+- Employees see **Worker Portal**, **Team Chat** and **Knowledge Base**, each only when its module is on, plus **Coordination** if they coordinate participants. The Worker Portal opens on its own screen, without the sidebar.
 - Viewers don't get the **Finance**, **Human Resources** or **Platform** groups.
 - PRTCAS operators also see **Signed in as**, which switches the sidebar between the PRTCAS view and their organisation's view.
 
@@ -141,7 +146,7 @@ See [Work out why a page won't open](#work-out-why-a-page-wont-open).
 ### Rules behind it
 - A module's link appears only when your organisation has switched that module on. — *Source:* `src/components/AppSidebar.tsx` · `".filter((m) => m.status === "installed" && (isReadOnly || isModuleEnabled(m.id)))"`
 - The Finance, Human Resources and Platform groups are hidden from anyone below manager. — *Source:* `src/components/AppSidebar.tsx` · `"const MANAGER_ONLY_GROUPS = new Set<GroupKey>(["finance", "hr", "platform"]);"`
-- A login whose only staff role is employee gets the Worker Portal, Team Chat and Knowledge Base links and nothing else from the module list. — *Source:* `src/components/AppSidebar.tsx` · `"const WORKER_ALLOWED_IDS = new Set(["worker-portal", "settings", "discuss", "knowledge"]);"`
+- A login with the employee role and no manager or admin role gets the Worker Portal, Team Chat and Knowledge Base links and nothing else from the module list. — *Source:* `src/components/AppSidebar.tsx` · `"const WORKER_ALLOWED_IDS = new Set(["worker-portal", "settings", "discuss", "knowledge"]);"`
 - A manager who is not also a company admin gets the shorter Provider Operations sidebar. — *Source:* `src/components/AppSidebar.tsx` · `"const isProviderOps = !devBypass && !isReadOnly && !isWorkerOnly && roles.includes("manager") && !isAdmin"` ; `src/components/AppSidebar.tsx` · `"if (roles.includes("manager")) return "Provider Operations";"`
 - A manager's sidebar never shows modules whose pages only company admins can open. — *Source:* `src/lib/provider-workspace.ts` · `"Modules whose routes are gated to tenant admins — a manager's sidebar must not advertise them."`
 
@@ -182,6 +187,7 @@ Page: every back-office page
 - Company admins see **Settings & Admin**, **Care Services**, **Integrations**, **Email domain** and **App Store**. Managers, employees and viewers see **Settings & Admin** and **App Store**.
 - **Settings & Admin** opens Settings, not the Admin page. See [Open the Admin page](#open-the-admin-page).
 - The line under your name reads "{organisation} · tenant admin" for a company admin and "{organisation} · manager" for a manager.
+- When the sidebar is shrunk to icons, clicking the building icon at the bottom opens the sidebar and this menu. **Sign out** and the segment button show only while the sidebar is open.
 
 ### If something goes wrong
 If **App Store** takes you back to your home page, it isn't open to your role. See Not available below.
@@ -191,6 +197,7 @@ If **App Store** takes you back to your home page, it isn't open to your role. S
 - The App Store opens only for company admins and platform admins, and for staff of the PRTCAS organisation. Everyone else is sent to the Dashboard, which then sends employees on to their own home page. — *Source:* `src/App.tsx` · `"if (!tenant.is_platform && !hasRole("company_admin") && !hasRole("platform_admin")) {"`
 - The segment switcher appears only when your organisation has more than one care segment. — *Source:* `src/components/SegmentSwitcher.tsx` · `"if (!hasMultiple || !activeSegment) return null;"`
 - Signing out ends your session and opens the sign-in page. — *Source:* `src/components/AppSidebar.tsx` · `"navigate("/login");"`
+- Opening the menu from the icon rail opens the sidebar too. — *Source:* `src/components/AppSidebar.tsx` · `"if (tenantMenuOpen && collapsed) {"`
 
 ### Not available
 > Managers, employees and viewers see **App Store** in this menu, but it returns them to their home page with no message. Ask a company admin to switch a module on (GAP-015).
@@ -229,24 +236,29 @@ Page: `/dashboard` and every other back-office page
 6. Press Esc to close either search.
 
 ### What you see after
-- The search box lists up to 6 pages, only ones your organisation has switched on and your role can open, then the matching records.
+- The search box lists up to 6 matching pages, then the matching records. It lists only modules your organisation has switched on, and leaves out pages kept from your role, such as **Admin** for anyone who isn't a company admin.
+- With the employee role and no manager or admin role, the search box offers only **Worker Portal** and **Settings** from the pages. Use the Ctrl+K window for the rest.
 - Choosing a staff member opens their employee page. Choosing a client or a care plan opens Client Management, and an invoice opens Finance; find the record on that page.
 - The **Navigation** list in the Ctrl+K window is the same for everyone: it shows every module in ProtectorCare, including modules your organisation hasn't switched on and pages your role can't open.
 
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "No matches for '{search}'" | No page you can open and no record you can read matches what you typed. | Check the spelling, or type fewer characters. |
+| "No matches for '{search}'" | None of the pages the search box offers you, and no record you can read, matches what you typed. | Check the spelling, or type fewer characters. |
 | "Record search unavailable" | The record search failed. Page results still show. | Try again in a moment. |
 | "Record search unavailable — modules still work." | The record search failed in the Ctrl+K window. | Choose a page from **Navigation**, or try again later. |
 | "No results found." | Nothing in the Ctrl+K window matches what you typed. | Type fewer characters, or use the search box instead. |
 
 ### Rules behind it
-- The search box offers only pages you can open, using the same rules as the sidebar. — *Source:* `src/lib/search/module-search.ts` · `"so search never advertises"`
+- The search box offers only modules your organisation has switched on, and hides admin-only pages from everyone else. — *Source:* `src/lib/search/module-search.ts` · `"if (!readOnly && !ctx.isModuleEnabled(m.id)) return false;"` ; `src/lib/search/module-search.ts` · `"if (ADMIN_ONLY_IDS.has(m.id) && !isAdmin) return false;"`
+- A login with the employee role and no manager or admin role gets only the Worker Portal and Settings in the search box. — *Source:* `src/lib/search/module-search.ts` · `"const WORKER_ALLOWED_IDS = new Set(["worker-portal", "settings"]);"`
 - The Ctrl+K window lists every installed module, without checking your organisation's modules or your role. — *Source:* `src/components/CommandPalette.tsx` · `"const modules = useMemo(() => getInstalledModules(), []);"` ; `src/lib/modules.ts` · `"return MODULE_REGISTRY.filter((m) => m.status === "installed");"`
 - The Navigation list shows only while fewer than 2 characters are typed. — *Source:* `src/components/CommandPalette.tsx` · `"{debouncedQuery.length < 2 && ("`
 - Record search runs with your own access and needs at least 2 characters. — *Source:* `supabase/migrations/20260923120000_global_search.sql` · `"security invoker"` ; `src/lib/search/record-search.ts` · `"export const MIN_RECORD_QUERY = 2;"`
 - A client or care plan result links to Client Management, a staff result to that person's employee page, and an invoice to Finance. — *Source:* `supabase/migrations/20260923120000_global_search.sql` · `"'/client-management'::text as route"` ; `supabase/migrations/20260923120000_global_search.sql` · `"'/hr/employees/' || e.id::text"`
+
+### Not available
+> Viewers can see pages in the search box, such as **Client Management**, that send them back to the Dashboard, because those pages are for managers and admins (GAP-024).
 
 ### Related
 - [Find a page that isn't in your sidebar](#find-a-page-that-isnt-in-your-sidebar)
@@ -271,15 +283,15 @@ several finance and compliance pages that they can still open.
 ### Where
 | You are | How to get there |
 |---|---|
-| Manager | The search box, or Ctrl/Cmd+K → **Navigation**, for **Client Management**, **Rostering**, **Helpdesk** and **Timesheets**. Neither search lists **Billing Ops**, **Subcontractor Claims**, **Restricted payments**, **Reportable incidents**, **Ops Inbox**, **Worker support**, **Job board approvals**, **Form Submissions** or **Coordination**: open those from a link to them in a notification, or from **Take me there** in a help guide. |
-| Company admin | Almost everything is in the sidebar. **Compliance register** is not: open it from a link to it in a notification, or from **Take me there** in a help guide. |
+| Manager | The search box, or Ctrl/Cmd+K → **Navigation**, for **Client Management**, **Rostering**, **Helpdesk** and **Timesheets**. Neither search lists **Audit Reports**, **Billing Ops**, **Subcontractor Claims**, **Restricted payments**, **Reportable incidents**, **Ops Inbox**, **Worker support**, **Job board approvals**, **Form Submissions** or **Coordination**: open those from a link to them in a notification, or from **Take me there** in a help guide. |
+| Company admin | Almost everything is in the sidebar. **Compliance register** and **Audit Reports** are not: open them from a link to them in a notification, or from **Take me there** in a help guide. |
 | Employee or viewer | Ctrl/Cmd+K → **Navigation** → **Leave Management** (the Time Off page) or **Attendances**. The search box doesn't list these for you. |
 
 Page: `/dashboard` and every other back-office page
 
 ### Steps
 1. Click the search box at the top of the page (**Search modules, records...**) and type part of the page's name.
-2. Choose the page under **Modules**; only pages you can open are listed there.
+2. Choose the page under **Modules**.
 3. If it isn't listed, press Ctrl+K (⌘K on a Mac) and, without typing anything, choose the page from the **Navigation** list.
 4. For a page that isn't a module, such as **Billing Ops** or **Subcontractor Claims**, click a link to it in a notification, or ask the help assistant and click **Take me there** in its guide.
 
@@ -295,14 +307,15 @@ Page: `/dashboard` and every other back-office page
 | "Couldn't check which modules are switched on" | Your organisation's list of modules couldn't be read, so the page can't tell whether it is allowed. | Click **Try again**. |
 
 ### Rules behind it
-- The search box offers only pages you can open. — *Source:* `src/lib/search/module-search.ts` · `"so search never advertises"`
+- The search box leaves out modules that are switched off and admin-only pages. — *Source:* `src/lib/search/module-search.ts` · `"if (!readOnly && !ctx.isModuleEnabled(m.id)) return false;"` ; `src/lib/search/module-search.ts` · `"if (ADMIN_ONLY_IDS.has(m.id) && !isAdmin) return false;"`
 - The Ctrl+K Navigation list is every installed module, whatever your role. — *Source:* `src/components/CommandPalette.tsx` · `"const modules = useMemo(() => getInstalledModules(), []);"`
 - A manager's sidebar is built from a fixed list whose module groups leave out Client Management, Rostering, Helpdesk and Timesheets. — *Source:* `src/lib/provider-workspace.ts` · `"label: "Care modules", moduleIds: ["manager-dashboard", "sil-homes", "auditor-portal", "field-service", "appointments"]"`
 - Pages such as Billing Ops are fixed sidebar links, not modules, so neither search lists them; managers don't get those links because they have the Provider Operations sidebar. — *Source:* `src/components/AppSidebar.tsx` · `"{ id: "billing-ops", label: "Billing Ops", icon: Banknote, route: "/admin/billing-ops", group: "finance", lead: true, show: umbrella },"`
 - A role a page doesn't admit is sent to its home page, without a message. — *Source:* `src/components/ProtectedRoute.tsx` · `"return <Navigate to={landingRouteForRoles(roles)} replace />;"` ; `src/pages/Login.tsx` · `"if (roles.includes("employee")) return employeeHomeRoute(coordination);"`
+- Your organisation's Audit Reports page is not a module, and the sidebar link named Audit Reports is a PRTCAS-only page, so neither search nor the sidebar lists it. — *Source:* `src/App.tsx` · `"<Route path="/audit-reports" element={<ModuleRoute moduleId="manager-dashboard""` ; `src/components/AppSidebar.tsx` · `"route: "/admin/audit-reports", group: "platform", lead: true, prtcasOnly: true"`
 
 ### Not available
-> The sidebar leaves out pages your role can open. Managers have no link to **Client Management**, **Rostering**, **Helpdesk**, **Timesheets**, **Billing Ops**, **Subcontractor Claims**, **Restricted payments**, **Reportable incidents**, **Ops Inbox**, **Worker support**, **Job board approvals**, **Form Submissions** or **Coordination**, and company admins have none to **Compliance register** (GAP-016). Employees and viewers can open **Leave Management** and **Attendances**, but neither is in their sidebar (GAP-024).
+> The sidebar leaves out pages your role can open. Managers have no link to **Client Management**, **Rostering**, **Helpdesk**, **Timesheets**, **Audit Reports**, **Billing Ops**, **Subcontractor Claims**, **Restricted payments**, **Reportable incidents**, **Ops Inbox**, **Worker support**, **Job board approvals**, **Form Submissions** or **Coordination**, and company admins have none to **Compliance register** or **Audit Reports** (GAP-016). Employees and viewers can open **Leave Management** and **Attendances**, but neither is in their sidebar (GAP-024).
 
 ### Related
 - [Search for a page or a record](#search-for-a-page-or-a-record)
@@ -332,7 +345,7 @@ the plan and PRODA.
 - A manager, employee or viewer who chooses **Admin** is returned to their home page with no message.
 
 ### Before you start
-- You need the company admin role. If you're not sure, open the **Account menu**: your role is shown under your name.
+- You need the company admin role. If you're not sure, open the **Account menu**: your roles are shown under your name, and company admin shows as **Admin**.
 
 ### Where
 | You are | How to get there |
@@ -351,6 +364,7 @@ Page: the Admin page · Tab: **Users & Roles** (`?tab=users`)
 ### What you see after
 - The Admin page opens on the **Users & Roles** tab.
 - Its other tabs are **Permissions**, **Modules**, **Audit Log**, **Auditors**, **Fairness**, **Registration**, **Plan** and **PRODA**.
+- A platform admin also sees the **Tenants** and **Launch Checklist** tabs.
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -413,16 +427,17 @@ Page: `/dashboard` and every other back-office page
 ### Steps
 1. Read the banner under the top bar.
 2. If you're a company admin, click its button: **Add payment details**, **Update payment details**, **Restore Account**, **Clear demo data** or **See current status**.
-3. If you're not a company admin, tell one what the banner says.
-4. To hide the demo or beta banner while this browser tab stays open, click its cross (**Dismiss**).
-5. If a business has invited you to join its team, click **Accept** or **Decline** on its banner.
+3. For **Clear demo data**, click **Clear demo data** again in the **Clear demo data?** box to confirm.
+4. If you're not a company admin, tell one what the banner says.
+5. To hide the demo banner or the beta banner while this browser tab stays open, click its cross (**Dismiss** or **Dismiss banner**).
+6. If a business has invited you to join its team, click **Accept** or **Decline** on its banner.
 
 ### What you see after
 - "Free trial: {days} left" — your organisation is in its free trial. Company admins also see **Add payment details**.
 - "Your last payment didn't go through." — a payment failed. Everything keeps working while the payment is retried during a grace period, and company admins see **Update payment details**.
 - "Activate your subscription" — replaces the page once the trial has ended or the grace period has run out. Other roles see "Ask your organisation's admin to activate the subscription. Nothing has been deleted."
-- "Your account is scheduled for deletion." — company admins only. **Restore Account** cancels the deletion; **View Details** opens Settings.
-- "Demo mode active" — your workspace holds sample records tagged DEMO. Roles that can't clear them see "A company admin can clear it."
+- "Your account is scheduled for deletion." — company admins only. **Restore Account** cancels the deletion, shows "Organisation restored successfully. Reload to see changes." and reloads the page; **View Details** opens Settings.
+- "Demo mode active" — your workspace holds sample records tagged DEMO. Roles that can't clear them see "A company admin can clear it." After a clear you see "Demo data cleared" and the workspace reloads.
 - "running in manual mode during beta" — company admins only: some integrations aren't automatic yet. **See current status** opens the list of integrations.
 
 ### If something goes wrong
@@ -431,6 +446,7 @@ Page: `/dashboard` and every other back-office page
 | "Demo data wasn't cleared" | The clear was refused and nothing was removed. The message under it says why, for example a real record linked to demo data. | Deal with what the message names, then click **Clear demo data** again. |
 | "Demo data only partly loaded" | Some sample records couldn't be created when the workspace was set up. | Click **Clear demo data** to remove the sample data, or leave it. |
 | "Couldn't count the sample records: {error}" | The banner couldn't check how much demo data there is. | Reload the page. |
+| "Failed to restore organisation" | The restore didn't save, so the deletion is still scheduled. A message from the server can show here instead. | Click **Restore Account** again. If it still fails, contact ProtectorCare support. |
 
 ### Rules behind it
 - Once the trial has ended, or a failed payment's grace period has run out, every back-office page is replaced by the activation screen except Subscription and the MFA page. — *Source:* `src/lib/trial.ts` · `"export const TRIAL_EXPIRED_ALLOWED_PATHS = ["/settings/subscription", "/mfa"];"`
@@ -440,9 +456,11 @@ Page: `/dashboard` and every other back-office page
 - Only company admins and platform admins can clear demo data. — *Source:* `src/components/DemoModeBanner.tsx` · `"const canClear = hasRole("company_admin") || hasRole("platform_admin");"`
 - Dismissing the demo banner lasts until the browser tab is closed. — *Source:* `src/components/DemoModeBanner.tsx` · `"sessionStorage.setItem("demo_banner_dismissed", "1")"`
 - Only company admins and platform admins see the beta banner. — *Source:* `src/components/BetaIntegrationsBanner.tsx` · `"if (!isAdmin || dismissed || count === 0) return null;"`
+- Clearing demo data asks you to confirm first. — *Source:* `src/components/DemoModeBanner.tsx` · `"<AlertDialogTitle>Clear demo data?</AlertDialogTitle>"`
 
 ### Related
 - [Work out why a page won't open](#work-out-why-a-page-wont-open)
+- [Accept or decline a team invitation from the banner](accept-a-team-invitation.md#accept-or-decline-a-team-invitation-from-the-banner)
 
 ## Work out why a page won't open
 
@@ -472,6 +490,7 @@ Page: any back-office page
 ### What you see after
 - These screens replace the whole page, without the sidebar or the top bar. The "Activate your subscription" screen is the exception: it keeps both.
 - A role that a page doesn't admit is sent to its home page: the Dashboard for company admins, managers and viewers, or the Worker Portal (or Coordination) for employees.
+- If you turned on two-factor authentication, or your organisation requires it, and you haven't entered a code yet, you're taken to the two-factor page before any page opens.
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -489,6 +508,7 @@ Page: any back-office page
 - Dashboard, Settings, App Store, Admin and Install App are always on. — *Source:* `src/lib/module-tiers.ts` · `"export const PLATFORM_MODULES = ["dashboard", "settings", "app-store", "admin", "install"];"`
 - If your account can't be loaded, you get the error and a retry instead of a guess at your home page. — *Source:* `src/components/ProtectedRoute.tsx` · `"if (loadError) {"`
 - PRTCAS-only pages send everyone else to the Dashboard. — *Source:* `src/App.tsx` · `"if (!ok) return <Navigate to="/dashboard" replace />;"`
+- A login that owes a two-factor code is sent to the two-factor page first. — *Source:* `src/components/ProtectedRoute.tsx` · `"if (mfaRequired && location.pathname !== "/mfa") {"`
 
 ### Not available
 > On the "{module} is not switched on" screen, **Open Modules** and **Upgrade plan** lead to pages only company admins can use. Anyone else who clicks them is returned to their home page with no message, so ask a company admin instead (GAP-015, GAP-055).
@@ -496,6 +516,7 @@ Page: any back-office page
 ### Related
 - Guide `enable-module`
 - [Find a page that isn't in your sidebar](#find-a-page-that-isnt-in-your-sidebar)
+- [Enter or set up your code at sign-in](sign-in-and-mfa.md#enter-or-set-up-your-code-at-sign-in)
 
 ## Use the back office on a phone
 

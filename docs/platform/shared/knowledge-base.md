@@ -55,8 +55,8 @@ Your confirmation is kept for audit, against the version of the article you read
 | Manager | Sidebar → **Communications** → **Knowledge Base** |
 | Viewer | Sidebar → **Communications** → **Knowledge Base** |
 | Employee | In the Worker Portal, open the **Help** tab and choose the **Knowledge Base** card. On other back-office pages: Sidebar → **Communications** → **Knowledge Base** |
-| Asked to confirm an article | Top bar → **Notifications** (the bell) → the "Please read: …" notification, which opens the article |
-| Any role | Ctrl/Cmd+K → **Navigation** → **Knowledge Base** |
+| Asked to confirm an article | On any page with the sidebar: top bar → **Notifications** (the bell) → the "Please read: …" notification, which opens the article. The Worker Portal has no bell. |
+| Any role, on a page with the sidebar | Ctrl/Cmd+K → **Navigation** → **Knowledge Base** |
 
 Page: `/knowledge-base`
 
@@ -79,8 +79,9 @@ Page: `/knowledge-base`
 | "No articles match." | Your search, or the **Only what I need to confirm** switch, hides every article. | Clear the search box, or switch off **Only what I need to confirm**. |
 | "This article is empty." | The article was saved with no text. | Ask a manager to add the text. |
 | "That article no longer exists or you can't see it." | While you had the article open, a manager unpublished or archived it, or made it **Managers only**. | Refresh the page. If the article is gone, ask a manager. |
+| "Only published articles can be confirmed." | You're a manager or admin, and while you had the article open someone moved it back to draft or archived it. | Refresh the page. |
 | "The Knowledge Base isn't switched on for your organisation. An admin can turn it on in Apps & modules." | The Knowledge Base was switched off for your organisation. | Ask a company admin to switch it back on. |
-| "{module} is not switched on" | Your organisation hasn't switched on the Knowledge Base, so the page doesn't open. | Ask a company admin to switch it on. The **Open Modules** and **Upgrade plan** buttons on that screen work only for company admins; for anyone else they redirect without opening anything (GAP-015, GAP-055). |
+| "{module} is not switched on" | Your organisation hasn't switched on the Knowledge Base, so the page doesn't open. | Ask a company admin to switch it on. |
 | "The Knowledge Base is for your organisation's staff and workers." | Your login has none of the staff roles in this organisation, for example an external auditor login. | Use your organisation's staff login. |
 | "Couldn't load {what}" | The list of articles couldn't be loaded (the screen says *Couldn't load the knowledge base*). | Click **Try again**. |
 
@@ -92,10 +93,16 @@ Page: `/knowledge-base`
 - Nobody can change or delete a confirmation from the app, so the record stays for audit. — *Source:* `supabase/migrations/20260930050200_knowledge_base.sql` · `"revoke insert, update, delete on public.kb_articles, public.kb_acknowledgements from anon, authenticated"`
 - The server refuses every Knowledge Base request while the module is switched off, whatever the page shows. — *Source:* `supabase/migrations/20260930050200_knowledge_base.sql` · `"raise exception 'knowledge_not_enabled'"`
 - A login that is an external auditor is never a reader. — *Source:* `supabase/migrations/20260930050200_knowledge_base.sql` · `"and not exists (select 1 from public.user_roles ur where ur.user_id = _uid and ur.role = 'auditor')"`
+- Confirming checks the article again on the server: someone who can no longer see it is told it no longer exists, and an article that isn't published can't be confirmed. — *Source:* `supabase/migrations/20260930050200_knowledge_base.sql` · `"if a.status <> 'published' then raise exception 'article_not_published'"`
+
+### Not available
+> On the "{module} is not switched on" screen, **Open Modules** and **Upgrade plan** lead to pages only company admins can use. Anyone else who clicks them lands on another page with no message, and nothing is switched on, so ask a company admin instead. (GAP-015, GAP-055)
 
 ### Related
 - Guide `write-knowledge-article` · [Write and publish a Knowledge Base article](#write-and-publish-a-knowledge-base-article)
 - [See who has confirmed an article](#see-who-has-confirmed-an-article)
+- [Read and clear notifications](messages-and-notifications.md#read-and-clear-notifications)
+- [Work out why a page won't open](getting-around.md#work-out-why-a-page-wont-open)
 - Workers who use the phone app can confirm articles there too; the worker pages cover it.
 
 ### Help guide
@@ -154,7 +161,7 @@ Page: `/knowledge-base`
 |---|---|---|
 | "Write the article before publishing it." | You clicked **Publish** on an article with no text. | Click **Edit**, type the article in **Text**, click **Save**, then click **Publish**. |
 | "Please sign in again." | The server received the request without a signed-in login. | The article window stays open: copy your text, sign in again, then add the article again. |
-| "{module} is not switched on" | Your organisation hasn't switched on the Knowledge Base. | A company admin switches it on. Managers: ask a company admin (GAP-015). |
+| "{module} is not switched on" | Your organisation hasn't switched on the Knowledge Base. | Company admins: switch the Knowledge Base on for your organisation. Managers: ask a company admin. |
 
 ### Rules behind it
 - Only managers, company admins and platform admins can write, change or publish articles. The server checks this on every request. — *Source:* `supabase/migrations/20260930050200_knowledge_base.sql` · `"if _editor and not public.is_tenant_staff(v_uid)"` ; `supabase/migrations/20260723060000_worker_scoped_rls_foundation.sql` · `"SELECT public.has_role(_uid,'manager'::app_role)"`
@@ -165,10 +172,14 @@ Page: `/knowledge-base`
 - Creating, changing and publishing an article are written to the audit log. — *Source:* `supabase/migrations/20260930050200_knowledge_base.sql` · `"'kb_article_created'"` ; `supabase/migrations/20260930050200_knowledge_base.sql` · `"'kb_article_' || _status"`
 - Articles are listed by category, A to Z, with General first. — *Source:* `src/lib/knowledge-base.ts` · `"Categories A–Z, "General" first"`
 
+### Not available
+> Managers who see the "{module} is not switched on" screen can't use its **Open Modules** and **Upgrade plan** buttons: they land on another page with no message. Ask a company admin to switch the Knowledge Base on. (GAP-015)
+
 ### Related
 - Guide `confirm-knowledge-article` · [Read and confirm a Knowledge Base article](#read-and-confirm-a-knowledge-base-article)
 - [Change a Knowledge Base article](#change-a-knowledge-base-article)
 - [See who has confirmed an article](#see-who-has-confirmed-an-article)
+- [Work out why a page won't open](getting-around.md#work-out-why-a-page-wont-open)
 
 ### Help guide
 ```help-guide
@@ -240,7 +251,7 @@ archiving it, and an archived article can be published again.
 - Managers, company admins and platform admins. The buttons show only to them.
 
 ### Before you start
-- The change happens as soon as you click. There is no "are you sure?" step.
+- The change happens as soon as you click. You aren't asked to check first.
 
 ### Where
 | You are | How to get there |

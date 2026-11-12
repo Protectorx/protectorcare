@@ -36,8 +36,8 @@ last_verified: 444becf
 
 # In-house coordination
 
-Coordination is the workspace for support coordinators employed by your own organisation. A manager
-assigns participants to a coordinator from Client Management, and those participants make up the
+Coordination is the workspace for support coordinators employed by your own organisation. A manager or
+company admin assigns participants to a coordinator from Client Management, and those participants make up the
 coordinator's caseload. From the caseload you open a participant's care plan, goals and funded
 supports, medication chart, notes and timeline, and funding. You can amend the plan, goals, supports
 and medication chart. Funding is read-only, and managers approve uploaded plans. Job board approvals is
@@ -56,18 +56,18 @@ See every participant you coordinate, with the plan problems that need you first
 Upcoming assignments are listed too, so you know who is about to join your caseload.
 
 ### Who can do this
-- Anyone a manager has assigned as a participant's coordinator, once the assignment's start date has arrived. Only managers, company admins and employees a manager has marked as a coordinator can be assigned. Viewers and auditors can never coordinate.
+- Anyone a manager or company admin has assigned as a participant's coordinator, once the assignment's start date has arrived. Only managers, company admins and employees a manager has marked as a coordinator can be assigned. Viewers and auditors can never coordinate.
 - The page opens for any signed-in staff login when Client Management is switched on. What it shows comes only from your own assignments, which the server checks.
 
 ### Before you start
-- A manager has assigned you to at least one participant. You get a **Participant added to your caseload** notification when they do.
+- A manager or company admin has assigned you to at least one participant. You get a **Participant added to your caseload** notification when they do (or "{n} participants added to your caseload" when they assign several at once).
 - Client Management is switched on for your organisation.
 
 ### Where
 | You are | How to get there |
 |---|---|
 | Employee who coordinates and has no support-worker record | You land on Coordination when you sign in. It is also in the sidebar: **Care Operations** → **Coordination**. |
-| Employee who coordinates and also has a support-worker record | You land on the Worker Portal. Open the **Coordination** link under your name, or use the sidebar: **Care Operations** → **Coordination**. |
+| Employee who coordinates and also has a support-worker record | You land on the Worker Portal. Open the **Coordination** link under the welcome heading (it also says how many participants you coordinate), or use the sidebar: **Care Operations** → **Coordination**. |
 | Company admin | Sidebar → **Care Operations** → **Coordination** (shown once you hold a current assignment) |
 | Manager | No sidebar link (see Not available). Open the **Participant added to your caseload** notification from the bell (**Notifications**). |
 
@@ -85,14 +85,14 @@ Page: `/coordination`
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "You aren't coordinating any participants right now." | You have no current or upcoming assignment. Ended assignments aren't listed. | Ask a manager to assign you from Client Management. |
+| "You aren't coordinating any participants right now." | You have no current or upcoming assignment. Ended assignments aren't listed. | Ask a manager or company admin to assign you from Client Management. |
 | "Couldn't load {what}" | The caseload failed to load. This is a loading error, not an empty list. | Click **Try again**. If it keeps failing, reload the page. |
 | "{Module} is not switched on" | Client Management is switched off for your organisation. | Ask a company admin to switch it on. |
 | "Couldn't check which modules are switched on" | The app couldn't read your organisation's modules, so it can't open the page. | Click **Try again**. |
 
 ### Rules behind it
 - Your caseload lists open assignments that are current or start in the future. Ended assignments drop off. — *Source:* `supabase/migrations/20260929100000_coordinator_workspace.sql` · `"and (ca.is_active or ca.start_date > v_today)"`
-- An assignment is current from its start date to its end date, in your organisation's own time zone, and an hourly job switches assignments on and off as those dates pass. — *Source:* `supabase/migrations/20260929100000_coordinator_workspace.sql` · `"is_active = not ended AND start_date <= today"` ; `supabase/migrations/20260929100000_coordinator_workspace.sql` · `"an hourly job flips rows whose window opened or closed"`
+- An assignment is current from its start date to its end date, in your organisation's own time zone, and an hourly job switches assignments on and off as those dates pass. An assignment made with a later start date opens within the first hour of that day. — *Source:* `supabase/migrations/20260929100000_coordinator_workspace.sql` · `"is_active = not ended AND start_date <= today"` ; `supabase/migrations/20260929100000_coordinator_workspace.sql` · `"an hourly job flips rows whose window opened or closed"`
 - Only managers, company admins, and employees a manager has marked as a coordinator can coordinate. Viewer, auditor, client and family logins never can. — *Source:* `src/lib/coordination.ts` · `"Coordinators are managers, company admins, or employees a manager has marked as a coordinator."` ; `supabase/migrations/20260929100000_coordinator_workspace.sql` · `"r.role::text in ('auditor', 'client', 'family', 'viewer')"`
 - If your role changes so that you can no longer coordinate, your open assignments end automatically and you are told. — *Source:* `supabase/migrations/20260929100000_coordinator_workspace.sql` · `"end_reason = 'No longer eligible to coordinate'"`
 - A plan ending within 60 days raises an alert. It is high priority within 30 days. — *Source:* `supabase/migrations/20260929100000_coordinator_workspace.sql` · `"case when b.pend - v_today <= 30 then 'high' else 'medium' end"`
@@ -133,6 +133,7 @@ Page: `/coordination` · the open participant is kept in the address as `?client
 - **Care plan** lists the participant's plans. You can add one with **New Care Plan** or change one with **Edit plan**, but the **Total Budget ($)** box is greyed out: "A manager sets up the plan's budget and funding."
 - If you add a plan, you see "Plan saved. A manager sets up this plan's budget and funding."
 - **Goals & supports** shows the current plan's **Care Plan Goals** (**Add Goal**, **Achieved**) and **Funded supports** (**Add support**). With no active plan: "No active care plan yet — add one under Care plan, then its goals and supports."
+- A goal or support you add to an uploaded plan that a manager hasn't approved yet shows "Awaiting manager approval".
 - **Medication chart** lets you **Add Medication**, **Amend** a medication or **Discontinue** it. There is no **Record Admin** button and no administration history here.
 - **Notes & timeline** lists progress notes, past visits and incidents, newest first. With nothing recorded: "No notes, visits or incidents recorded yet."
 - **Funding** is a read-only table of **Category**, **Allocated**, **Spent**, **Committed** and **Remaining**: "Read-only. A manager sets up funding — ask them if a budget is missing or wrong."
@@ -146,7 +147,9 @@ Page: `/coordination` · the open participant is kept in the address as `?client
 | "Couldn't load {what}" | The participant's details, timeline or funding failed to load. | Click **Try again**. |
 | "The care plan was not updated — you don't have permission to change this client's plan." | The plan change was refused, because you are no longer the participant's current coordinator. | Ask a manager to check your assignment. |
 | "Goal not updated — you don't have permission to change this care plan." | The goal change was refused for the same reason. | Ask a manager to check your assignment. |
-| "A manager approves uploaded plans. You can amend the plan's details, goals and supports, but not approve or reject it." | You tried to change whether an uploaded plan or one of its items is approved. | Ask a manager to approve or reject it. |
+| "Support line not updated — you don't have permission to change this care plan." | The change to a funded support was refused for the same reason. | Ask a manager to check your assignment. |
+| "Support line not added — you don't have permission to change this care plan." | The new funded support was refused for the same reason. | Ask a manager to check your assignment. |
+| "A manager approves uploaded plans. You can amend the plan's details, goals and supports, but not approve or reject it." | The goal or support change would have approved or rejected an uploaded plan or one of its items, which only a manager or company admin can do. | Ask a manager to approve or reject it. |
 | "No funding set up for this participant yet — a manager sets up funding." | No funding has been set up for the participant. | Ask a manager. You can't set up funding yourself. |
 
 ### Rules behind it
@@ -188,11 +191,11 @@ Page: `/job-board-approvals`
 
 ### What you see after
 - A table with **Request**, **Client**, **Source** and **Status**. Listings waiting for you come first, marked "Awaiting your approval", with **Approve & list** and **Decline**.
-- **Source** says who raised it: **Client request**, **Family request**, **Provider can't deliver**, **Raised by coordinator** or **Raised by PRTCAS**.
+- **Source** says who raised it: **Client request**, **Family request**, **Provider can't deliver**, **Raised by coordinator** or **Raised by PRTCAS**. **Raised by PRTCAS** is shown for any listing a manager or company admin of the participant's organisation raised without being their coordinator.
 - To approve, you tick "The participant (or their nominee) consented to this service being offered to a different subcontractor." and can add a **Note (optional)**. **Approve & list** stays greyed out until you tick it.
-- After approving: "Approved — listed on the job board; {n} eligible subcontractor{s} notified". The row then reads "Approved {date} — live on job board {n} offered", with the number of subcontractors offered it.
+- After approving: "Approved — listed on the job board; {n} eligible subcontractor{s} notified". The row then reads "Approved {date} — live on job board", followed by the number of subcontractors offered it.
 - To decline, you give a **Reason**. **Decline listing** stays greyed out until you do.
-- After declining: "Declined — reason recorded on the listing". If someone else raised the listing, they are told.
+- After declining: "Declined — reason recorded on the listing". The row then reads "Declined". If someone else raised the listing, they are told.
 - When a subcontractor takes the listing on, the row reads "Filled — {provider}".
 - With no listings for your participants: "No listings waiting for your approval."
 
@@ -204,12 +207,14 @@ Page: `/job-board-approvals`
 | "Confirm the participant consented before approving." | The consent box wasn't ticked when the approval reached the server. | Tick the consent box, then click **Approve & list** again. |
 | "Give a reason for declining the listing." | The reason was empty. | Type a reason, then click **Decline listing**. |
 | "Couldn't load job board approvals." | The list failed to load. | Reload the page. |
+| "Couldn't load {what}" | The list of participants you coordinate failed to load, so **+ New listing** stays greyed out. | Click **Try again**. |
 
 ### Rules behind it
 - Only the participant's coordinator decides a listing: someone with a current in-house assignment, or an active member of a support-coordination firm engaged with the participant. — *Source:* `supabase/migrations/20260925100000_job_board.sql` · `"RAISE EXCEPTION 'not_coordinator'"` ; `supabase/migrations/20260925100000_job_board.sql` · `"WHERE ca.client_id = _participant_id AND ca.user_id = _uid AND ca.is_active"`
 - Approving needs the consent box. Declining needs a reason. — *Source:* `supabase/migrations/20261002020800_subcontractor_space_workspace.sql` · `"IF NOT coalesce(_consent_confirmed, false) THEN RAISE EXCEPTION 'consent_required'"` ; `supabase/migrations/20261002020800_subcontractor_space_workspace.sql` · `"IF coalesce(btrim(_notes), '') = '' THEN RAISE EXCEPTION 'reason_required'"`
 - Only a listing that is still waiting can be decided. — *Source:* `supabase/migrations/20261002020800_subcontractor_space_workspace.sql` · `"IF l.status <> 'pending_approval' THEN RAISE EXCEPTION 'already_decided'"`
-- Approving offers the listing at once to every active, set-up subcontractor held in the participant's organisation, except the one the participant is moving from and any already serving the participant. — *Source:* `supabase/migrations/20261002020800_subcontractor_space_workspace.sql` · `"WHERE b.tenant_id = l.tenant_id AND b.entity_type = 'provider' AND b.status = 'active'"` ; `supabase/migrations/20261002020800_subcontractor_space_workspace.sql` · `"AND b.id IS DISTINCT FROM l.exclude_entity_id"`
+- Approving offers the listing at once to every eligible PRTCAS subcontractor: each active, set-up subcontractor held under the participant's organisation, except the one the participant is moving from and any already serving the participant. — *Source:* `src/components/job-board/JobBoardApprovalsPanel.tsx` · `"Approving offers the listing to every eligible PRTCAS subcontractor."` ; `supabase/migrations/20261002020800_subcontractor_space_workspace.sql` · `"WHERE b.tenant_id = l.tenant_id AND b.entity_type = 'provider' AND b.status = 'active'"` ; `supabase/migrations/20261002020800_subcontractor_space_workspace.sql` · `"AND b.id IS DISTINCT FROM l.exclude_entity_id"`
+- Subcontractors who are offered the listing have 3 days to respond, and the first to accept takes the participant on. — *Source:* `supabase/migrations/20261002020800_subcontractor_space_workspace.sql` · `"_notes text DEFAULT NULL, _respond_days integer DEFAULT 3"` ; `src/components/job-board/JobBoardApprovalsPanel.tsx` · `"the first to accept takes the participant on."`
 - Before they accept, subcontractors see the service and the suburb, not the participant's name or address. — *Source:* `supabase/migrations/20260925100000_job_board.sql` · `"the only location a subcontractor sees pre-accept"`
 - The table shows every listing still waiting, plus anything raised in the last 90 days, up to 200 rows. — *Source:* `supabase/migrations/20260925100000_job_board.sql` · `"l.raised_at > now() - interval '90 days'"` ; `supabase/migrations/20260925100000_job_board.sql` · `"LIMIT 200;"`
 - Every coordinator with a current assignment for the participant is notified when a listing is raised. — *Source:* `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"'Job board approval needed'"`
