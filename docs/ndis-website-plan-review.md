@@ -43,7 +43,7 @@ But note the locked model: the **provider-facing surface is ALLOCATION-based, no
 
 The plan's P0 asks are already half-built:
 - `FORCE ROW LEVEL SECURITY` + no `USING(true)` + append-only-via-trigger → matches the pattern in `usign_audit_events` and our remediation.
-- "Public form submission via a narrow SECURITY DEFINER RPC that derives `tenant_id` server-side, not an anon INSERT policy" → **exactly** our anon-definer discipline; and it's the correct replacement for the `demo_requests`/`family_verification` `WITH CHECK(true)` policies we risk-accepted.
+- "Public form submission via a narrow SECURITY DEFINER RPC that derives `tenant_id` server-side, not an anon INSERT policy" → **exactly** our anon-definer discipline; and it's the correct replacement for the `demo_requests`/`family_verification` `WITH CHECK(true)` policies we risk-accepted (both are gone now: `demo_requests` in `20260929070000`, `family_verification_attempts` in `20261029150000` — its only writer is the service-role family-verify function).
 - "Query `pg_policies` in CI, fail on RLS-disabled or `USING(true)`" → **extend `src/test/security-definer-guard.test.ts`** (already drafted) to add these assertions rather than a new harness.
 
 ## 4. §13 open decisions — resolved against locked facts

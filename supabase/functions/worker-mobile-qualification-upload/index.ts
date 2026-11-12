@@ -3,6 +3,7 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 // Body: multipart form-data with `session_token`, `qualification_id`, `file`.
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { platformVisionConfigured, resolveTenantAi, visionRead } from '../_shared/tenant-ai.ts'
+import { qualificationPathOk } from '../_shared/storage-path.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -63,8 +64,9 @@ serveWithSentry("worker-mobile-qualification-upload", async (req) => {
     return json({ error: 'Upload failed' }, 500)
   }
 
-  // If there was a previous file, remove it.
-  if (row.document_url && row.document_url !== path) {
+  // If there was a previous file, remove it - only from this worker's own folder (task #12 round 4: the old path comes
+  // from the row, and the service role removes any path).
+  if (row.document_url && row.document_url !== path && qualificationPathOk(row.document_url, row.tenant_id, row.employee_id)) {
     await admin.storage.from('qualification-documents').remove([row.document_url])
   }
 

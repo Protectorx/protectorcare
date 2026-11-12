@@ -3,6 +3,7 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 // Validates JWT, checks the user is either tenant admin/manager OR an active
 // auditor for the tenant that owns the document, then returns a signed URL.
 import { createClient } from 'npm:@supabase/supabase-js@2'
+import { qualificationPathOk } from '../_shared/storage-path.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -45,7 +46,7 @@ serveWithSentry("qualification-signed-url", async (req) => {
   const admin = createClient(url, serviceKey)
   const { data: qual, error: qualErr } = await admin
     .from('employee_qualifications')
-    .select('id, tenant_id, document_url')
+    .select('id, tenant_id, employee_id, document_url')
     .eq('id', qualificationId)
     .is('deleted_at', null)
     .maybeSingle()
@@ -57,12 +58,17 @@ serveWithSentry("qualification-signed-url", async (req) => {
     admin.from('user_roles').select('role, tenant_id').eq('user_id', userId),
     admin.from('auditor_assignments').select('tenant_id, status').eq('auditor_user_id', userId).eq('status', 'active'),
   ])
-  const isTenantAdmin = (roles ?? []).some((r: any) =>
+  const isTenantAdmin = (roles ?? []).some((r: { role: string; tenant_id: string | null }) =>
     r.tenant_id === qual.tenant_id &&
     ['company_admin', 'manager', 'platform_admin'].includes(r.role),
   )
-  const isAuditor = (assigns ?? []).some((a: any) => a.tenant_id === qual.tenant_id)
+  const isAuditor = (assigns ?? []).some((a: { tenant_id: string }) => a.tenant_id === qual.tenant_id)
   if (!isTenantAdmin && !isAuditor) return json({ error: 'Forbidden' }, 403)
+  // Only the qualification's own {tenant}/{employee}/ folder (task #12 round 4): the path comes from the row, and the
+  // service role signs any path.
+  if (!qualificationPathOk(qual.document_url, qual.tenant_id, qual.employee_id)) {
+    return json({ error: 'Document path does not belong to this qualification' }, 409)
+  }
 
   const { data: signed, error: signErr } = await admin.storage
     .from('qualification-documents')

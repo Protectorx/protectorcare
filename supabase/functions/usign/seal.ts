@@ -7,6 +7,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { importRsaPrivateKey } from "../_shared/proda.ts";
 import { sealDocument, buildCertificate, type SealField } from "../_shared/usign-pdf.ts";
 import { isServiceRoleAuth } from "../_shared/service-auth.ts";
+import { usignSourcePathOk } from "../_shared/storage-path.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -56,7 +57,9 @@ export async function handler(req: Request): Promise<Response> {
     .eq("envelope_id", env.id).order("routing_order", { ascending: true });
   const { data: fields } = await admin.from("usign_fields").select("*").eq("envelope_id", env.id);
 
-  // Download the source PDF.
+  // Download the source PDF - only the envelope's own (task #12 round 4): the service role opens any path, and the
+  // path comes from the row, so a path in another tenant's namespace is refused here as well as by the database.
+  if (!usignSourcePathOk(env.source_document_path, env)) return json({ error: "bad_document_path" }, 409);
   const { data: srcBlob, error: dlErr } = await admin.storage.from("files").download(env.source_document_path);
   if (dlErr || !srcBlob) return json({ error: "source_download_failed" }, 500);
   const sourceBytes = new Uint8Array(await srcBlob.arrayBuffer());

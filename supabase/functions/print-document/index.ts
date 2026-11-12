@@ -21,6 +21,7 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { logger, getOrCreateRequestId } from "../_shared/log.ts";
 import { callerIsAuditor } from "../_shared/auditor-guard.ts";
 import { canOpenWorkerUpload, documentComplianceBucket, WORKER_DOCUMENT_BUCKET } from "../_shared/worker-document.ts";
+import { storedDocumentPathOk } from "../_shared/storage-path.ts";
 import { brandHeaderHtml, docBrand, type DocBrand } from "./branding.ts";
 
 const corsHeaders = {
@@ -397,7 +398,8 @@ async function storedDocumentUrl(
     .maybeSingle();
   if (error || !row) throw new Error("document_not_found_or_denied");
 
-  const bucket = spec.bucketCol ? documentComplianceBucket((row as any)[spec.bucketCol]) : spec.bucket;
+  const rec = row as unknown as Record<string, string | null>;
+  const bucket = spec.bucketCol ? documentComplianceBucket(rec[spec.bucketCol]) : spec.bucket;
   if (!bucket) throw new Error("document_not_found_or_denied");
   // A Tier 1 auditor opens worker documents only through their live assignment, and every open is
   // logged (read-only: nothing here writes the document).
@@ -407,16 +409,18 @@ async function storedDocumentUrl(
     if (!isLiveAuditor) throw new Error("document_not_found_or_denied");
   }
   if (bucket === WORKER_DOCUMENT_BUCKET
-      && !(await callerMayOpenWorkerUpload(db, userId, tenantId, (row as any).employee_id ?? null, isLiveAuditor))) {
+      && !(await callerMayOpenWorkerUpload(db, userId, tenantId, rec.employee_id ?? null, isLiveAuditor))) {
     throw new Error("document_not_found_or_denied");
   }
 
-  const path = (row as any)[spec.pathCol] as string | null;
+  const path = rec[spec.pathCol];
   if (!path) throw new Error("document_has_no_file");
 
-  // Defense in depth: confirm the storage path is under the tenant's
-  // own prefix. Catches any future row that's been tampered with.
-  if (!path.startsWith(`${tenantId}/`) && !path.includes(`/${tenantId}/`)) {
+  // Defense in depth: confirm the storage path is in the tenant's own namespace of its bucket (task #12 round 4: a
+  // client document in {tenant}/..., client-docs/{tenant}/... or compliance/{tenant}/...; a document_compliance file
+  // under {tenant}/...). The old test also accepted the tenant id as ANY later folder, so a path like
+  // {other tenant}/{tenant}/x.pdf in the other tenant's namespace passed.
+  if (!storedDocumentPathOk(table, path, tenantId)) {
     throw new Error("path_not_in_tenant");
   }
 
@@ -427,7 +431,7 @@ async function storedDocumentUrl(
 
   return {
     url: signed.signedUrl,
-    title: (row as any)[spec.titleCol] || "Document",
+    title: rec[spec.titleCol] || "Document",
   };
 }
 

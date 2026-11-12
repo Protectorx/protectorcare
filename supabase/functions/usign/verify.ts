@@ -2,6 +2,7 @@
 // PDF's SHA-256 and verifies the stored RSA signature against the public key that
 // sealed it (matched by fingerprint, so key rotation still verifies old docs).
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { usignPathInEnvelope } from "../_shared/storage-path.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -44,6 +45,12 @@ export async function handler(req: Request): Promise<Response> {
   const { data: env } = await admin.from("usign_envelopes").select("*").eq("id", body.envelope_id).maybeSingle();
   if (!env || env.tenant_id !== tenantId) return json({ error: "not_found" }, 404);
   if (!env.sealed_document_path || !env.seal_signature) return json({ sealed: false });
+  // usign/seal stores the sealed copy and the certificate in the envelope's own folder; anything else is not opened
+  // (task #12 round 4: these paths come from the row and are signed with the service role).
+  if (!usignPathInEnvelope(env.sealed_document_path, env)
+      || (env.certificate_path && !usignPathInEnvelope(env.certificate_path, env))) {
+    return json({ error: "bad_document_path" }, 409);
+  }
 
   // Recompute the sealed PDF's hash.
   const { data: blob, error: dlErr } = await admin.storage.from("files").download(env.sealed_document_path);

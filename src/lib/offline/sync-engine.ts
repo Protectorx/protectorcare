@@ -1,6 +1,13 @@
-import { offlineDb, type SyncQueueItem } from "./db";
+import { offlineDb, type SyncQueueItem, type OfflineAuditEntry } from "./db";
 import { supabase } from "@/integrations/supabase/client";
+import { dbUntyped } from "@/integrations/supabase/db";
+import type { Json } from "@/integrations/supabase/types";
 import { refreshOnlineSession } from "./auth-cache";
+import { asSession, getSessionIdentity, recordDeviceUser, startOwnerTracking } from "./owner";
+
+/** The token to send the next replayed request with, or null when the stored session is no longer this user's. */
+type OwnToken = () => Promise<string | null>;
+const AUTH = "Authorization";
 
 let isSyncing = false;
 let syncInterval: ReturnType<typeof setInterval> | null = null;
@@ -39,8 +46,34 @@ function detectCycles(items: SyncQueueItem[]): Set<string> {
   return cycleIds;
 }
 
+/** The fields of a supabase-js / PostgREST error (or a thrown Error) the engine looks at. */
+function errorInfo(err: unknown): { code?: string; status?: number; message?: string } {
+  if (err && typeof err === "object") {
+    const e = err as { code?: unknown; status?: unknown; message?: unknown };
+    return {
+      code: typeof e.code === "string" ? e.code : undefined,
+      status: typeof e.status === "number" ? e.status : undefined,
+      message: typeof e.message === "string" ? e.message : undefined,
+    };
+  }
+  return { message: typeof err === "string" ? err : undefined };
+}
+
+const isOpen = (item: SyncQueueItem) =>
+  (item.status === "pending" || item.status === "failed") && item.retries < item.max_retries;
+
+/** This user's pending / failed rows (an index read on [owner_user_id+status]). */
+const ownOpenRows = (uid: string) =>
+  offlineDb.syncQueue.where("[owner_user_id+status]").anyOf([[uid, "pending"], [uid, "failed"]]).toArray();
+
 /**
  * Process the sync queue in dependency order with deadlock detection and chunking.
+ *
+ * Only the rows of the user whose session the requests carry are replayed (task #12 G4): syncQueue writes,
+ * offline audit rows and cached files whose owner_user_id is that user. Everyone else's rows on this device are
+ * left exactly as they are, still queued for their owner. The session's user is re-checked before every send,
+ * and the run stops if it changed (another tab signed in as someone else); each send carries the token of the
+ * session just checked, so it cannot go out as a user who signed in after the check.
  */
 export async function processSyncQueue(): Promise<{ synced: number; failed: number }> {
   if (isSyncing || !navigator.onLine) return { synced: 0, failed: 0 };
@@ -53,31 +86,34 @@ export async function processSyncQueue(): Promise<{ synced: number; failed: numb
     // Force token refresh before syncing
     await refreshOnlineSession();
 
-    const allItems = await offlineDb.syncQueue.toArray();
+    const uid = (await getSessionIdentity())?.uid;
+    if (!uid) return { synced: 0, failed: 0 };
+    await recordDeviceUser(uid).catch(() => { /* the ledger is best-effort */ });
+    const ownToken: OwnToken = async () => {
+      const now = await getSessionIdentity();
+      return now?.uid === uid ? now.token : null;
+    };
+
+    const mine = (await ownOpenRows(uid)).filter(isOpen);
 
     // Detect deadlocks
-    const pending = allItems.filter(
-      item => (item.status === "pending" || item.status === "failed") && item.retries < item.max_retries
-    );
-    const cycleIds = detectCycles(pending);
-    if (cycleIds.size > 0) {
-      // Mark cycle items as manual_intervention
-      for (const tempId of cycleIds) {
-        await offlineDb.syncQueue.where("temp_id").equals(tempId).modify({
-          status: "manual_intervention" as any,
+    const cycleIds = detectCycles(mine);
+    for (const item of mine) {
+      if (item.id !== undefined && cycleIds.has(item.temp_id)) {
+        // Mark cycle items as manual_intervention
+        await offlineDb.syncQueue.update(item.id, {
+          status: "manual_intervention",
           last_error: "Dependency cycle detected — requires manual intervention",
         });
       }
     }
 
     // Re-fetch after marking cycles
-    const processable = await offlineDb.syncQueue
-      .where("status")
-      .anyOf(["pending", "failed"])
-      .and(item => item.retries < item.max_retries)
-      .sortBy("created_at");
+    const processable = (await ownOpenRows(uid))
+      .filter(isOpen)
+      .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0));
 
-    // Build status map
+    // Build status map (every row: a dependency on a row that is not synced, whoever's, waits)
     const statusMap = new Map<string, string>();
     const allCurrent = await offlineDb.syncQueue.toArray();
     allCurrent.forEach(item => statusMap.set(item.temp_id, item.status));
@@ -94,33 +130,38 @@ export async function processSyncQueue(): Promise<{ synced: number; failed: numb
         }
       }
 
-      await offlineDb.syncQueue.where("temp_id").equals(item.temp_id).modify({ status: "syncing" });
+      const token = await ownToken();
+      if (item.id === undefined || !token) break;
+      const key = item.id;
+
+      await offlineDb.syncQueue.update(key, { status: "syncing" });
 
       try {
-        const serverId = await syncItem(item);
-        await offlineDb.syncQueue.where("temp_id").equals(item.temp_id).modify({
+        const serverId = await syncItem(item, token);
+        await offlineDb.syncQueue.update(key, {
           status: "synced",
           server_id: serverId,
           synced_at: new Date().toISOString(),
         });
         statusMap.set(item.temp_id, "synced");
         syncedCount++;
-      } catch (err: any) {
-        const isConflict = err?.code === "23505" || err?.status === 409;
+      } catch (err: unknown) {
+        const e = errorInfo(err);
+        const isConflict = e.code === "23505" || e.status === 409;
 
         if (isConflict && COMPLIANCE_TABLES.has(item.table)) {
           // Compliance-critical conflict — flag for user resolution
-          await offlineDb.syncQueue.where("temp_id").equals(item.temp_id).modify({
+          await offlineDb.syncQueue.update(key, {
             status: "conflict",
             retries: (item.retries || 0) + 1,
-            last_error: `Compliance conflict: ${err?.message || "Data changed on server"}`,
+            last_error: `Compliance conflict: ${e.message || "Data changed on server"}`,
           });
         } else if (isConflict) {
           // Non-critical conflict — last-write-wins auto-merge
           try {
-            const merged = await autoMerge(item);
+            const merged = await autoMerge(item, token);
             if (merged) {
-              await offlineDb.syncQueue.where("temp_id").equals(item.temp_id).modify({
+              await offlineDb.syncQueue.update(key, {
                 status: "synced",
                 synced_at: new Date().toISOString(),
               });
@@ -129,16 +170,16 @@ export async function processSyncQueue(): Promise<{ synced: number; failed: numb
               continue;
             }
           } catch { /* fall through to failed */ }
-          await offlineDb.syncQueue.where("temp_id").equals(item.temp_id).modify({
+          await offlineDb.syncQueue.update(key, {
             status: "failed",
             retries: (item.retries || 0) + 1,
-            last_error: err?.message || "Unknown error",
+            last_error: e.message || "Unknown error",
           });
         } else {
-          await offlineDb.syncQueue.where("temp_id").equals(item.temp_id).modify({
+          await offlineDb.syncQueue.update(key, {
             status: "failed",
             retries: (item.retries || 0) + 1,
-            last_error: err?.message || "Unknown error",
+            last_error: e.message || "Unknown error",
           });
         }
         statusMap.set(item.temp_id, "failed");
@@ -147,10 +188,10 @@ export async function processSyncQueue(): Promise<{ synced: number; failed: numb
     }
 
     // Sync offline audit logs — fail-safe: never drop
-    await syncAuditLogs();
+    await syncAuditLogs(uid, ownToken);
 
     // Sync offline files
-    await syncPendingFiles();
+    await syncPendingFiles(uid, ownToken);
 
     lastSyncAt = new Date().toISOString();
   } finally {
@@ -163,7 +204,7 @@ export async function processSyncQueue(): Promise<{ synced: number; failed: numb
 /**
  * Auto-merge for non-critical fields (last-write-wins).
  */
-async function autoMerge(item: SyncQueueItem): Promise<boolean> {
+async function autoMerge(item: SyncQueueItem, token: string): Promise<boolean> {
   if (item.action !== "update" || !item.payload.id) return false;
 
   const payload = { ...item.payload };
@@ -173,20 +214,22 @@ async function autoMerge(item: SyncQueueItem): Promise<boolean> {
   delete payload._temp_id;
 
   // Force update with our values (last-write-wins)
-  const { error } = await supabase
-    .from(item.table as any)
+  const { error } = await dbUntyped
+    .from(item.table)
     .update(payload)
+    .setHeader(AUTH, asSession(token)[AUTH])
     .eq("id", id);
-  return true;
+  return !error;
 }
 
-async function syncItem(item: SyncQueueItem): Promise<string | undefined> {
+/** Send one queued write, as the session `token` belongs to. A refused request throws (it used to be marked synced and lost). */
+async function syncItem(item: SyncQueueItem, token: string): Promise<string | undefined> {
   const payload = { ...item.payload };
 
-  // Replace temp references with server IDs
+  // Replace temp references with server IDs (only from the same owner's synced row)
   if (item.depends_on) {
     const depItem = await offlineDb.syncQueue.where("temp_id").equals(item.depends_on).first();
-    if (depItem?.server_id) {
+    if (depItem?.server_id && depItem.owner_user_id === item.owner_user_id) {
       for (const key of Object.keys(payload)) {
         if (payload[key] === item.depends_on) {
           payload[key] = depItem.server_id;
@@ -199,68 +242,102 @@ async function syncItem(item: SyncQueueItem): Promise<string | undefined> {
   delete payload._temp_id;
 
   if (item.action === "insert") {
-    const { data, error } = await supabase
-      .from(item.table as any)
+    const { data, error } = await dbUntyped
+      .from(item.table)
       .insert(payload)
+      .setHeader(AUTH, asSession(token)[AUTH])
       .select()
       .single();
-    return (data as any)?.id;
+    if (error) throw error;
+    return data?.id;
   } else if (item.action === "update") {
     const id = payload.id;
     delete payload.id;
-    const { error } = await supabase
-      .from(item.table as any)
+    const { error } = await dbUntyped
+      .from(item.table)
       .update(payload)
+      .setHeader(AUTH, asSession(token)[AUTH])
       .eq("id", id);
+    if (error) throw error;
     return id;
   }
 }
 
+const byAttemptsThen = <T>(attempts: (x: T) => number, at: (x: T) => string) => (a: T, b: T) =>
+  attempts(a) - attempts(b) || (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0);
+
 /**
  * Audit log fail-safe: keep retrying indefinitely, never drop audit entries.
+ * Only this user's rows, each sent with user_id = this user (= auth.uid() of the request). If the batch is
+ * refused, rows are sent one by one so one refused row cannot hold the rest back; a refused row stays queued
+ * and moves behind the others.
  */
-async function syncAuditLogs() {
-  const unsyncedLogs = await offlineDb.auditLog.where("synced").equals(0).limit(CHUNK_SIZE).toArray();
+async function syncAuditLogs(uid: string, ownToken: OwnToken) {
+  const unsynced = (await offlineDb.auditLog.where("queued_for").equals(uid).toArray())
+    .sort(byAttemptsThen<OfflineAuditEntry>(l => l.sync_attempts ?? 0, l => l.timestamp));
+  const unsyncedLogs = unsynced.slice(0, CHUNK_SIZE);
   if (unsyncedLogs.length === 0) return;
 
-  const inserts = unsyncedLogs
-    .filter(log => log.tenant_id)
-    .map(log => ({
-      tenant_id: log.tenant_id!,
-      user_id: log.user_id || null,
-      action: log.action,
-      entity_type: log.entity_type,
-      entity_id: log.entity_id || null,
-      created_at: log.timestamp,
-      new_data: { offline: true, device_info: log.device_info, ...log.metadata } as any,
-    }));
+  const toRow = (log: OfflineAuditEntry) => ({
+    tenant_id: log.tenant_id!,
+    user_id: uid,
+    action: log.action,
+    entity_type: log.entity_type,
+    entity_id: log.entity_id || null,
+    created_at: log.timestamp,
+    new_data: { offline: true, device_info: log.device_info, ...log.metadata } as Json,
+  });
+  // A row without a tenant can never be inserted (the insert policy needs the caller's tenant): as before,
+  // it is marked done without being sent.
+  const sendable = unsyncedLogs.filter(log => log.tenant_id);
+  const markSynced = async (logs: OfflineAuditEntry[]) => {
+    const ids = logs.map(l => l.id!).filter(id => id !== undefined);
+    if (ids.length) await offlineDb.auditLog.where("id").anyOf(ids).modify({ synced: true, queued_for: undefined });
+  };
 
-  if (inserts.length > 0) {
-    const { error } = await supabase.from("audit_logs").insert(inserts);
+  const token = await ownToken();
+  if (!token) return;
+  if (sendable.length > 0) {
+    const { error } = await supabase.from("audit_logs").insert(sendable.map(toRow)).setHeader(AUTH, asSession(token)[AUTH]);
     if (error) {
-      // Fail-safe: do NOT mark as synced, will retry next cycle
-      console.warn("[SyncEngine] Audit log sync failed, will retry:", error.message);
+      console.warn("[SyncEngine] Audit log sync failed, retrying row by row:", error.message);
+      for (const log of sendable) {
+        const rowToken = await ownToken();
+        if (!rowToken) return;
+        const { error: rowError } = await supabase.from("audit_logs").insert(toRow(log)).setHeader(AUTH, asSession(rowToken)[AUTH]);
+        if (rowError) {
+          await offlineDb.auditLog.update(log.id!, { sync_attempts: (log.sync_attempts ?? 0) + 1, last_error: rowError.message });
+        } else {
+          await markSynced([log]);
+        }
+      }
+      await markSynced(unsyncedLogs.filter(log => !log.tenant_id));
       return;
     }
   }
 
-  const ids = unsyncedLogs.map(l => l.id!).filter(Boolean);
-  await offlineDb.auditLog.where("id").anyOf(ids).modify({ synced: true });
+  await markSynced(unsyncedLogs);
 }
 
-async function syncPendingFiles() {
-  const files = await offlineDb.files.where("uploaded").equals(0).limit(10).toArray();
+/** Upload this user's cached files (never another user's: the upload would be made as this user). */
+async function syncPendingFiles(uid: string, ownToken: OwnToken) {
+  const files = (await offlineDb.files.where("queued_for").equals(uid).toArray())
+    .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0))
+    .slice(0, 10);
   for (const file of files) {
     if (!file.storage_path) continue;
+    const token = await ownToken();
+    if (!token) return;
     try {
       await offlineDb.files.where("id").equals(file.id!).modify({ upload_progress: 10 });
 
       const { error } = await supabase.storage.from("files").upload(file.storage_path, file.blob, {
         contentType: file.mime_type,
+        headers: asSession(token),
       });
       if (error && !error.message.includes("already exists")) throw error;
 
-      await offlineDb.files.where("id").equals(file.id!).modify({ uploaded: true, upload_progress: 100 });
+      await offlineDb.files.where("id").equals(file.id!).modify({ uploaded: true, upload_progress: 100, queued_for: undefined });
     } catch {
       await offlineDb.files.where("id").equals(file.id!).modify({ upload_progress: 0 });
       // Will retry next cycle
@@ -277,6 +354,7 @@ async function syncPendingFiles() {
  * or when the network comes back online.
  */
 export function startSyncEngine() {
+  startOwnerTracking();
   if (syncInterval) return;
 
   const runOnce = () => {

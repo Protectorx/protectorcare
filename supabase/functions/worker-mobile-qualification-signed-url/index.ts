@@ -2,6 +2,7 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 // Worker mobile: get a 15-min signed URL to view their own qualification document.
 // Body: { session_token, qualification_id }
 import { createClient } from 'npm:@supabase/supabase-js@2'
+import { qualificationPathOk } from '../_shared/storage-path.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -38,6 +39,10 @@ serveWithSentry("worker-mobile-qualification-signed-url", async (req) => {
   if (error) return json({ error: error.message }, 401)
   const row = Array.isArray(data) ? data[0] : null
   if (!row?.document_url) return json({ error: 'No document on this qualification' }, 404)
+  // only the worker's own {tenant}/{employee}/ folder (task #12 round 4: the path comes from the row)
+  if (!qualificationPathOk(row.document_url, row.tenant_id, row.employee_id)) {
+    return json({ error: 'Document path does not belong to this qualification' }, 409)
+  }
 
   const { data: signed, error: signErr } = await admin.storage
     .from('qualification-documents')

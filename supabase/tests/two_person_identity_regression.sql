@@ -1493,8 +1493,8 @@ begin
     format('insert into public.business_entity_members (entity_id, user_id, role, active) values (%L, %L, ''member'', true)', v_ent, v_aud2),
     'auditor_login_cannot_hold_role'), '[two_person_identity_regression.sql EM1 failure (message had a NULL part)]');
   perform pg_temp.tpi_pg();
-  -- a company admin's own PostgREST write (RLS bem_admin_write): an ordinary login is linked, the auditor login is not
-  v_dir := pg_temp.tpi_login('em_direct', null, '{}');
+  -- a company admin's own PostgREST write (RLS bem_admin_write): an ordinary login is linked, the auditor login is not (task #12: of its own tenant)
+  v_dir := pg_temp.tpi_login('em_direct', v_t, '{}');
   perform pg_temp.tpi_as(v_tadm);
   fails := fails || coalesce(pg_temp.tpi_ok('EM2 a company admin links an ordinary login directly',
     format('insert into public.business_entity_members (entity_id, user_id, role, active) values (%L, %L, ''member'', true)', v_ent, v_dir)), '[two_person_identity_regression.sql EM2 failure (message had a NULL part)]');
@@ -1591,8 +1591,8 @@ begin
   fails := fails || coalesce(pg_temp.tpi_expect('EM8 re-role an inactive legacy auditor membership', format('update public.business_entity_members set role = ''owner'', active = true where id = %L', v_mem), 'auditor_login_cannot_hold_role'), '[two_person_identity_regression.sql:1166 failure (message had a NULL part)]');
   perform pg_temp.tpi_pg();
   -- EM10: the direct-session exemption is the table owner's only: a direct session as a role that inherits
-  -- authenticated (not postgres, not a superuser) is refused like the application's paths
-  v_new := pg_temp.tpi_login('em_direct2', null, '{}');
+  -- authenticated (not postgres, not a superuser) is refused like the application's paths (the ordinary login: of T, task #12)
+  v_new := pg_temp.tpi_login('em_direct2', v_t, '{}');
   create role tpi_direct nologin inherit;
   grant authenticated to tpi_direct;
   grant tpi_direct to postgres;
