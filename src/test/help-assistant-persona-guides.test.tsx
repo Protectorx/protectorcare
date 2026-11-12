@@ -22,6 +22,7 @@ const { FIXTURES } = vi.hoisted(() => {
       g({ id: "pm-claims", title: "Track a claim on the claims board", personas: ["plan_manager"], entitySection: "claims", route: "/entity?s=claims" }),
       g({ id: "pm-enter-invoice", title: "Enter a provider invoice", personas: ["plan_manager"], entitySection: "invoices", entityCap: "pmAdmin", route: "/entity?s=invoices" }),
       g({ id: "sc-notes", title: "Write a case note", personas: ["support_coordinator"], entitySection: "notes", route: "/entity?s=notes" }),
+      g({ id: "firm-rfs", title: "Open a request for service", personas: ["plan_manager", "support_coordinator"], entitySection: "rfs", route: "/entity?s=rfs" }),
       g({ id: "firm-team", title: "Invite someone to your team", personas: ["plan_manager", "support_coordinator"], entitySection: "team", entityCap: "owner", route: "/entity?s=team" }),
       g({ id: "provider-visits", title: "See your upcoming visits", personas: ["provider"], route: "/provider-portal" }),
       g({ id: "provider-add-worker", title: "Add a worker to your space", personas: ["provider"], entityCap: "owner", route: "/provider-portal" }),
@@ -31,7 +32,7 @@ const { FIXTURES } = vi.hoisted(() => {
         steps: [{ text: "Open Timesheets." }, { text: "Press Submit week." }],
         errors: [
           { message: "Timesheet for {week} is already submitted", meaning: "You sent this week already.", fix: "Ask your manager to reopen it." },
-          { message: "Shift times overlap", meaning: "Two shifts cover the same time.", fix: "Fix the times, then submit." },
+          { message: "Shift times overlap with another shift booked for this worker", meaning: "Two shifts cover the same time.", fix: "Fix the times, then submit." },
         ],
       }),
       g({
@@ -107,10 +108,10 @@ describe("plan managers and support coordinators on /entity: firm caps from memb
     expect(within(dialog).getByText("Ask how to do something — for example “enter an invoice”.")).toBeTruthy();
   });
 
-  it("a support coordinator sees no plan-management guides", async () => {
+  it("a support coordinator sees no plan-management guides, and the guides of sections only coordinators have", async () => {
     rpcAnswers.get_my_entities = entities({ entity_type: "support_coordination", status: "active", member_role: "admin" });
     const dialog = await openAt("/entity");
-    await waitFor(() => expect(listed(dialog).sort()).toEqual(["Invite someone to your team", "Write a case note"]));
+    await waitFor(() => expect(listed(dialog).sort()).toEqual(["Invite someone to your team", "Open a request for service", "Write a case note"]));
   });
 
   it("asking gets a guide card from keyword search; the AI is never called for a portal persona", async () => {
@@ -122,6 +123,16 @@ describe("plan managers and support coordinators on /entity: firm caps from memb
     ask("enter a provider invoice"); // pmAdmin only: not this member's
     expect(await screen.findByText("I don't have a guide for that.")).toBeTruthy();
     expect(invoke).not.toHaveBeenCalled();
+    // The unanswered question is reported with the whole library's version (library.ts), not guides.ts's.
+    await waitFor(() => expect(rpc.mock.calls.filter((c) => c[0] === "submit_help_guide_miss").map((c) => c[1]._library_version)).toEqual([7]));
+  });
+
+  it("an owner of a firm that isn't active yet gets no firm guides — applicant guides wait for owner decision D3", async () => {
+    rpcAnswers.get_my_entities = entities({ entity_type: "plan_management", status: "onboarding", member_role: "owner" });
+    const dialog = await openAt("/entity");
+    await waitFor(() => expect(rpc.mock.calls.some((c) => c[0] === "get_my_entities")).toBe(true));
+    expect(await within(dialog).findByText(/I can't answer questions on this page/)).toBeTruthy();
+    expect(listed(dialog)).toEqual([]);
   });
 });
 
@@ -202,7 +213,7 @@ describe("a worker's guide cards", () => {
     // The other error is still there, under "If something goes wrong"; the quoted one isn't repeated.
     expect(within(card).getByText("If something goes wrong")).toBeTruthy();
     expect(within(card).getAllByText(/Timesheet for … is already submitted/)).toHaveLength(1);
-    expect(within(card).getByText(/Shift times overlap/)).toBeTruthy();
+    expect(within(card).getByText(/Shift times overlap with another shift/)).toBeTruthy();
     expect(invoke).not.toHaveBeenCalled();
   });
 
@@ -212,6 +223,17 @@ describe("a worker's guide cards", () => {
     const card = await screen.findByRole("region", { name: "Submit your timesheet" });
     expect(within(card).queryByText(/The message you saw/)).toBeNull();
     expect(within(card).getByText("If something goes wrong")).toBeTruthy();
+  });
+
+  it("two words in common with a long message isn't quoting it (most of the message's words are needed)", async () => {
+    await openAt("/worker");
+    // "shift" and "time" are in "Shift times overlap with another shift booked for this worker" — a third of its words.
+    ask("timesheet shift times");
+    const card = await screen.findByRole("region", { name: "Submit your timesheet" });
+    expect(within(card).queryByText(/The message you saw/)).toBeNull();
+    // Pasting the message itself does lead with it.
+    ask("Shift times overlap with another shift booked for this worker");
+    await waitFor(() => expect(screen.getAllByText(/The message you saw:/)).toHaveLength(1));
   });
 
   it("an explainer reads as paragraphs, not numbered steps; worker starter chips are the worker's", async () => {
