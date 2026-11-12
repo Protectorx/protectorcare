@@ -19,6 +19,7 @@ vi.mock("@/integrations/supabase/client", () => ({ supabase: { functions: { invo
 vi.mock("@/integrations/supabase/db", () => ({ dbRpc: (...a: unknown[]) => rpc(...a) }));
 
 import { HelpAssistant } from "@/components/help/HelpAssistant";
+import { HELP_GUIDES } from "@/lib/help/guides";
 
 const renderAt = (path = "/dashboard") => render(<MemoryRouter initialEntries={[path]}><HelpAssistant /></MemoryRouter>);
 const openPanel = () => fireEvent.click(screen.getByRole("button", { name: "Open the help assistant" }));
@@ -164,7 +165,7 @@ describe("HelpAssistant", () => {
     fireEvent.click(screen.getByRole("button", { name: "Not helpful: Create a client" }));
     await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/improve this guide/));
     expect(rpc.mock.calls.filter((c) => c[0] === "submit_help_guide_feedback").at(-1)?.[1]).toEqual(expect.objectContaining({
-      _guide_id: "create-client", _guide_version: 1, _helpful: false, _surface: "desktop",
+      _guide_id: "create-client", _guide_version: HELP_GUIDES.find((g) => g.id === "create-client")!.version, _helpful: false, _surface: "desktop",
     }));
   });
 

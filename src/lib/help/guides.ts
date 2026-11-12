@@ -11,41 +11,12 @@
 //    bump HELP_LIBRARY_VERSION when guides are added or removed.
 //  * Never describe a control that does not exist yet, and never invent data in examples.
 
+import type { HelpGuide, HelpRole } from "./guide-types";
+export type { HelpGuide, HelpRole, HelpStep, HelpSurface } from "./guide-types";
+
 export const HELP_LIBRARY_VERSION = 2;
 
-export type HelpRole = "platform_admin" | "company_admin" | "manager" | "employee" | "viewer";
 export const HELP_ROLES: readonly HelpRole[] = ["platform_admin", "company_admin", "manager", "employee", "viewer"];
-
-export type HelpSurface = "desktop" | "mobile";
-
-export interface HelpStep {
-  text: string;
-  /** Optional deep link for this step ("Take me there"). */
-  route?: string;
-}
-
-export interface HelpGuide {
-  id: string;
-  version: number;
-  title: string;
-  summary: string;
-  /** Extra search words people actually type ("prices", "rates", "2fa" …). */
-  keywords: string[];
-  /** Who the guide applies to (signed-in web roles). Mobile guides use "employee". */
-  roles: HelpRole[];
-  /** Module ids (src/lib/modules.ts) the tenant must have enabled. Empty = always available. */
-  modules: string[];
-  surface: HelpSurface;
-  /** The page the task happens on — the guide's "Take me there" link. */
-  route: string;
-  /** One line shown above the steps when the question assumes something the app doesn't do
-   *  ("Clients aren't permanently deleted…"). */
-  lead?: string;
-  steps: HelpStep[];
-  notes?: string[];
-  /** UI text each step relies on, and the file that renders it (verified by the test). */
-  checks: Array<{ file: string; text: string }>;
-}
 
 const STAFF: HelpRole[] = ["platform_admin", "company_admin", "manager", "employee", "viewer"];
 const MANAGERS: HelpRole[] = ["platform_admin", "company_admin", "manager"];
@@ -57,11 +28,12 @@ export const HELP_GUIDES: HelpGuide[] = [
   // ── Account & security (everyone) ────────────────────────────────────────────────────────────
   {
     id: "turn-on-mfa",
-    version: 2,
+    version: 3,
     title: "Turn on two-factor authentication (MFA)",
     summary: "Protect your login with a 6-digit code from an authenticator app. It's optional — you choose.",
     keywords: ["mfa", "2fa", "two factor", "two-factor", "authenticator", "totp", "security", "code", "activate", "enable", "secure"],
     roles: STAFF,
+    personas: ["worker"],
     modules: [],
     surface: "desktop",
     route: "/settings?tab=security",
@@ -92,11 +64,12 @@ export const HELP_GUIDES: HelpGuide[] = [
   },
   {
     id: "turn-off-mfa",
-    version: 2,
+    version: 3,
     title: "Turn off two-factor authentication (MFA)",
     summary: "Stop being asked for an authenticator code when you sign in.",
     keywords: ["mfa", "2fa", "two factor", "disable", "remove", "turn off", "deactivate", "authenticator", "lost phone"],
     roles: STAFF,
+    personas: ["worker"],
     modules: [],
     surface: "desktop",
     route: "/settings?tab=security",
@@ -147,11 +120,12 @@ export const HELP_GUIDES: HelpGuide[] = [
   },
   {
     id: "update-my-details",
-    version: 1,
+    version: 2,
     title: "Edit or update your details",
     summary: "Change the name and photo on your account.",
     keywords: ["profile", "details", "name", "photo", "avatar", "picture", "edit", "update", "change", "my account", "personal"],
     roles: STAFF,
+    personas: ["worker"],
     modules: [],
     surface: "desktop",
     route: "/settings?tab=profile",
@@ -171,11 +145,12 @@ export const HELP_GUIDES: HelpGuide[] = [
   },
   {
     id: "change-password",
-    version: 1,
+    version: 2,
     title: "Change your password",
     summary: "Set a new password for your login.",
     keywords: ["password", "change password", "reset", "login", "security"],
     roles: STAFF,
+    personas: ["worker"],
     modules: [],
     surface: "desktop",
     route: "/settings?tab=security",
@@ -194,11 +169,12 @@ export const HELP_GUIDES: HelpGuide[] = [
   },
   {
     id: "notification-preferences",
-    version: 1,
+    version: 2,
     title: "Choose which notifications you get",
     summary: "Switch individual notifications on or off.",
     keywords: ["notifications", "alerts", "emails", "notify", "preferences", "stop emails"],
     roles: STAFF,
+    personas: ["worker"],
     modules: [],
     surface: "desktop",
     route: "/settings?tab=notifications",
@@ -214,11 +190,12 @@ export const HELP_GUIDES: HelpGuide[] = [
   },
   {
     id: "dark-mode",
-    version: 1,
+    version: 2,
     title: "Switch to dark mode",
     summary: "Change between the light and dark theme.",
     keywords: ["dark mode", "theme", "appearance", "light", "colour", "color", "night"],
     roles: STAFF,
+    personas: ["worker"],
     modules: [],
     surface: "desktop",
     route: "/settings?tab=appearance",
@@ -259,29 +236,38 @@ export const HELP_GUIDES: HelpGuide[] = [
   },
   {
     id: "invite-team-member",
-    version: 1,
-    title: "Invite a team member",
-    summary: "Give a colleague a login to your organisation.",
-    keywords: ["invite", "team", "user", "colleague", "staff", "add user", "login", "access", "member"],
+    version: 2,
+    title: "Give a colleague access (what works today)",
+    summary: "How to give someone a login to your organisation, given that the Invite button on Settings → Team does not send an email.",
+    keywords: ["invite", "team", "user", "colleague", "staff", "add user", "login", "access", "member", "add role", "new user", "invite email"],
     roles: ADMINS,
     modules: [],
     surface: "desktop",
-    route: "/settings?tab=team",
+    route: "/admin?tab=users",
+    lead: "Invite on Settings → Team doesn't send an email yet — nothing reaches them.",
     steps: [
-      { text: OPEN_SETTINGS },
-      { text: "Open the Team tab.", route: "/settings?tab=team" },
-      { text: "In Invite Team Member, type their email address and pick a role (company admin, manager, employee or viewer)." },
-      { text: "Click Invite. They get an email to set up their login." },
+      { text: "If the person already has a login in your organisation: press Ctrl+K (⌘K on a Mac), choose Admin under Navigation and open the Users & Roles tab.", route: "/admin?tab=users" },
+      { text: "In Users & Role Management, find their row and pick a role from Add role... to give them that role." },
+      { text: "If the person is a support worker: open Employees in the left sidebar and click Invite to mobile on their row. That sends them the worker phone app invite. They need an email address on their employee record first." },
+      { text: "If the person is a new office login: there is no in-app way to create one today. Contact ProtectorCare support." },
+    ],
+    notes: [
+      "The Invite button on Settings → Team shows \"Email invites aren't enabled yet\" and sends nothing, so don't rely on it.",
     ],
     checks: [
-      { file: "src/pages/Settings.tsx", text: '<TabsTrigger value="team">Team</TabsTrigger>' },
-      { file: "src/pages/Settings.tsx", text: "Invite Team Member" },
-      { file: "src/pages/Settings.tsx", text: 'placeholder="colleague@company.com"' },
+      { file: "src/pages/Settings.tsx", text: "Email invites aren't enabled yet" },
+      { file: "src/pages/Admin.tsx", text: '<TabsTrigger value="users">Users & Roles</TabsTrigger>' },
+      { file: "src/pages/Admin.tsx", text: "Users & Role Management" },
+      { file: "src/pages/Admin.tsx", text: 'placeholder="Add role..."' },
+      { file: "src/components/CommandPalette.tsx", text: 'heading="Navigation"' },
+      { file: "src/lib/modules.ts", text: 'name: "Employees"' },
+      { file: "src/components/employees/WorkerMobileInviteButton.tsx", text: "Invite to mobile" },
+      { file: "src/components/employees/WorkerMobileInviteButton.tsx", text: "Add an email to this employee first" },
     ],
   },
   {
     id: "enable-module",
-    version: 1,
+    version: 2,
     title: "Switch on a module",
     summary: "Install an app (module) your plan includes so it appears in the sidebar.",
     keywords: ["module", "app", "install", "enable", "activate", "app store", "feature", "turn on"],
@@ -290,13 +276,25 @@ export const HELP_GUIDES: HelpGuide[] = [
     surface: "desktop",
     route: "/app-store",
     steps: [
-      { text: "In the left sidebar, open App Store.", route: "/app-store" },
+      { text: "At the bottom of the sidebar, click your name (the Settings menu) and choose App Store.", route: "/app-store" },
       { text: "Find the module and click Install. Modules your plan doesn't include show an upgrade option instead." },
       { text: "The module appears in the sidebar. To remove it later, open the Installed tab and click Uninstall." },
     ],
-    notes: ["Apps & modules shows what your plan includes and lets you change plan."],
+    notes: [
+      "Apps & modules shows what your plan includes and lets you change plan.",
+      "Managers can't open the App Store in their own organisation: ask a company admin.",
+    ],
+    errors: [
+      { message: "Cannot uninstall: {modules} depend on this module", meaning: "Another module you have switched on needs this one.", fix: "Uninstall the modules listed first, then uninstall this one." },
+      { message: "{Module} is not switched on", meaning: "You opened a page whose module isn't installed for your organisation.", fix: "A company admin installs it in the App Store (click Open Modules on that page). If your plan doesn't include it, the upgrade option is on the same page." },
+    ],
     checks: [
+      { file: "src/components/AppSidebar.tsx", text: 'aria-label="Settings menu"' },
       { file: "src/components/AppSidebar.tsx", text: 'label: "App Store"' },
+      { file: "src/pages/AppStore.tsx", text: "Cannot uninstall:" },
+      { file: "src/pages/AppStore.tsx", text: "depend on this module" },
+      { file: "src/components/ProtectedRoute.tsx", text: "is not switched on" },
+      { file: "src/components/ProtectedRoute.tsx", text: "Open Modules" },
       { file: "src/pages/AppStore.tsx", text: " Install</>" },
       { file: "src/pages/AppStore.tsx", text: " Uninstall</>" },
       { file: "src/pages/AppStore.tsx", text: '<TabsTrigger value="installed">Installed' },
@@ -306,7 +304,7 @@ export const HELP_GUIDES: HelpGuide[] = [
   // ── Clients & pricing (managers) ─────────────────────────────────────────────────────────────
   {
     id: "add-prices",
-    version: 1,
+    version: 2,
     title: "Add prices (NDIS price guide items)",
     summary: "Add a support item and its prices so shifts and claims can be billed.",
     keywords: ["price", "prices", "pricing", "rate", "rates", "price guide", "support item", "line item", "ndis", "catalogue", "charge", "cost", "fee"],
@@ -315,7 +313,7 @@ export const HELP_GUIDES: HelpGuide[] = [
     surface: "desktop",
     route: "/client-management?tab=pricing",
     steps: [
-      { text: "In the left sidebar, open Client Management.", route: "/client-management" },
+      { text: "Company admins: in the left sidebar, open Client Management. Managers: press Ctrl+K (⌘K on a Mac) and choose Client Management under Navigation.", route: "/client-management" },
       { text: "In the selector at the top right of the page, make sure NDIS is chosen (with Aged Care chosen, the same tab shows the Support at Home price guide)." },
       { text: "In the page's own menu, expand Admin & Billing and click Price Guide.", route: "/client-management?tab=pricing" },
       { text: "Click Add Item." },
@@ -328,6 +326,7 @@ export const HELP_GUIDES: HelpGuide[] = [
     ],
     checks: [
       { file: "src/lib/modules.ts", text: 'name: "Client Management"' },
+      { file: "src/components/CommandPalette.tsx", text: 'heading="Navigation"' },
       { file: "src/pages/ClientManagement.tsx", text: 'title: "Admin & Billing"' },
       { file: "src/pages/ClientManagement.tsx", text: 'label: "Price Guide"' },
       { file: "src/pages/ClientManagement.tsx", text: 'label: "HCP Price Upload"' },
@@ -340,7 +339,7 @@ export const HELP_GUIDES: HelpGuide[] = [
   },
   {
     id: "create-client",
-    version: 1,
+    version: 2,
     title: "Create a client",
     summary: "Add a new client (participant) record.",
     keywords: ["client", "participant", "new client", "add client", "create client", "customer", "person", "resident"],
@@ -349,7 +348,7 @@ export const HELP_GUIDES: HelpGuide[] = [
     surface: "desktop",
     route: "/client-management?tab=clients&create=1",
     steps: [
-      { text: "In the left sidebar, open Client Management.", route: "/client-management" },
+      { text: "Company admins: in the left sidebar, open Client Management. Managers: press Ctrl+K (⌘K on a Mac) and choose Client Management under Navigation.", route: "/client-management" },
       { text: "In the page's own menu, expand Clinical and click Clients.", route: "/client-management?tab=clients" },
       { text: "Click New Client." },
       { text: "Type the client's name (required) and add what you have: email, phone, address, NDIS number (9 digits, starts with 43) or My Aged Care ID, contacts and notes." },
@@ -357,6 +356,8 @@ export const HELP_GUIDES: HelpGuide[] = [
     ],
     notes: ["To change a client later, click the pencil icon on their row, edit, then click Update."],
     checks: [
+      { file: "src/lib/modules.ts", text: 'name: "Client Management"' },
+      { file: "src/components/CommandPalette.tsx", text: 'heading="Navigation"' },
       { file: "src/pages/ClientManagement.tsx", text: 'title: "Clinical"' },
       { file: "src/pages/ClientManagement.tsx", text: '{ id: "clients", label: "Clients"' },
       { file: "src/components/client-management/ClientsTab.tsx", text: "New Client</Button>" },
@@ -367,7 +368,7 @@ export const HELP_GUIDES: HelpGuide[] = [
   },
   {
     id: "create-shift",
-    version: 2,
+    version: 3,
     title: "Roster a shift",
     summary: "Create a shift for a client and assign a worker, or leave it vacant to offer later.",
     keywords: ["shift", "roster", "rostering", "schedule", "calendar", "booking", "assign worker", "new shift", "create shift", "vacant shift", "allocate worker", "allocate carer"],
@@ -376,14 +377,28 @@ export const HELP_GUIDES: HelpGuide[] = [
     surface: "desktop",
     route: "/client-management?tab=schedule",
     steps: [
-      { text: "In the left sidebar, open Client Management.", route: "/client-management" },
+      { text: "Company admins: in the left sidebar, open Client Management. Managers: press Ctrl+K (⌘K on a Mac) and choose Client Management under Navigation.", route: "/client-management" },
       { text: "In the page's own menu, under Operations, click Schedule.", route: "/client-management?tab=schedule" },
       { text: "Click Add Shift, or the + in a worker's day on the calendar." },
       { text: "Choose the client and the worker (Select worker), or Vacant to offer it later; pick the support item to bill, then set the date, start and end time. Tick Sleepover shift or Broken shift if they apply." },
       { text: "Click Create Shift. If the roster check blocks the shift, the reasons are shown above the button." },
     ],
     notes: ["The Rostering page shows the same Schedule; its Roster a shift button opens Client Management."],
+    errors: [
+      { message: "Insufficient funding: this shift ({cost}) exceeds the {person}'s remaining {budget} for this category.", meaning: "The client's remaining budget for the funding category can't cover this shift.", fix: "Check the client's remaining budget for that category before you roster the shift." },
+      { message: "The worker already has {shift} {start}–{end} on {date} — the hours overlap. A worker can only be on one shift at a time (group activities may overlap only when both shifts bill a group-activity item).", meaning: "The worker is already rostered on another shift at those hours.", fix: "Choose another worker or change the times." },
+      { message: "Cannot roster this worker on that date: {reason}.", meaning: "When you move a shift to another date, the worker's screening doesn't allow that date.", fix: "Renew the document or choose another worker." },
+    ],
     checks: [
+      { file: "src/components/schedule/ShiftFormDialog.tsx", text: "Insufficient funding: this shift (" },
+      { file: "src/components/schedule/ShiftFormDialog.tsx", text: ") exceeds the" },
+      { file: "src/components/schedule/ShiftFormDialog.tsx", text: "'s remaining" },
+      { file: "src/components/schedule/ShiftFormDialog.tsx", text: "for this category." },
+      { file: "src/components/schedule/ShiftFormDialog.tsx", text: "Cannot roster this worker on that date:" },
+      { file: "src/lib/schedule-actions.ts", text: "The worker already has" },
+      { file: "src/lib/schedule-actions.ts", text: "— the hours overlap. A worker can only be on one shift at a time (group activities may overlap only when both shifts bill a group-activity item)." },
+      { file: "src/lib/modules.ts", text: 'name: "Client Management"' },
+      { file: "src/components/CommandPalette.tsx", text: 'heading="Navigation"' },
       { file: "src/pages/ClientManagement.tsx", text: '{ id: "schedule", label: "Schedule"' },
       { file: "src/components/schedule/ScheduleView.tsx", text: "Add Shift" },
       { file: "src/components/schedule/ShiftFormDialog.tsx", text: 'placeholder="Select worker"' },
@@ -395,7 +410,7 @@ export const HELP_GUIDES: HelpGuide[] = [
   },
   {
     id: "cancel-shift",
-    version: 1,
+    version: 2,
     title: "Cancel a shift",
     summary: "Cancel a rostered shift and record who cancelled it. The notice given is checked before you confirm.",
     keywords: ["cancel shift", "cancel", "cancellation", "cancelled", "client cancelled", "short notice", "called off", "shift cancelled"],
@@ -404,13 +419,15 @@ export const HELP_GUIDES: HelpGuide[] = [
     surface: "desktop",
     route: "/client-management?tab=schedule",
     steps: [
-      { text: "In the left sidebar, open Client Management.", route: "/client-management" },
+      { text: "Company admins: in the left sidebar, open Client Management. Managers: press Ctrl+K (⌘K on a Mac) and choose Client Management under Navigation.", route: "/client-management" },
       { text: "In the page's own menu, under Operations, click Schedule.", route: "/client-management?tab=schedule" },
       { text: "Click the shift on the calendar to open its details." },
       { text: "Click Cancel shift. Only scheduled and draft shifts can be cancelled this way." },
       { text: "Choose who cancelled it under Cancelled by, add a Reason if you like, check the notice summary, then click Confirm cancellation. Click Keep the shift to back out." },
     ],
     checks: [
+      { file: "src/lib/modules.ts", text: 'name: "Client Management"' },
+      { file: "src/components/CommandPalette.tsx", text: 'heading="Navigation"' },
       { file: "src/pages/ClientManagement.tsx", text: '{ id: "schedule", label: "Schedule"' },
       { file: "src/components/schedule/ShiftDetailSheet.tsx", text: "/>Cancel shift</Button>" },
       { file: "src/components/client-management/CancellationDialog.tsx", text: "<Label>Cancelled by</Label>" },
@@ -421,7 +438,7 @@ export const HELP_GUIDES: HelpGuide[] = [
   },
   {
     id: "remove-client",
-    version: 1,
+    version: 2,
     title: "Delete a client, or mark them inactive",
     summary: "Mark a client who has left as Inactive, or delete their record if you're a company admin.",
     keywords: ["delete client", "remove client", "archive client", "deactivate client", "inactive", "client left", "discharge", "delete", "remove"],
@@ -431,7 +448,7 @@ export const HELP_GUIDES: HelpGuide[] = [
     route: "/client-management?tab=clients",
     lead: "Clients aren't permanently deleted: their records are always kept. Most of the time, set them to Inactive.",
     steps: [
-      { text: "In the left sidebar, open Client Management.", route: "/client-management" },
+      { text: "Company admins: in the left sidebar, open Client Management. Managers: press Ctrl+K (⌘K on a Mac) and choose Client Management under Navigation.", route: "/client-management" },
       { text: "In the page's own menu, expand Clinical and click Clients.", route: "/client-management?tab=clients" },
       { text: "To mark a client as no longer active: click the pencil icon on their row, set Status to Inactive and click Update." },
       { text: "To delete them (company admins only): click the bin icon (Delete client) on their row, read the warning and click Delete client." },
@@ -441,6 +458,8 @@ export const HELP_GUIDES: HelpGuide[] = [
       "Managers see the bin icon greyed out: deleting is reserved for the workspace owner or a company admin.",
     ],
     checks: [
+      { file: "src/lib/modules.ts", text: 'name: "Client Management"' },
+      { file: "src/components/CommandPalette.tsx", text: 'heading="Navigation"' },
       { file: "src/pages/ClientManagement.tsx", text: 'title: "Clinical"' },
       { file: "src/pages/ClientManagement.tsx", text: '{ id: "clients", label: "Clients"' },
       { file: "src/components/client-management/ClientsTab.tsx", text: 'className="text-sm font-medium">Status</label>' },
@@ -456,7 +475,7 @@ export const HELP_GUIDES: HelpGuide[] = [
   // ── People (managers) ────────────────────────────────────────────────────────────────────────
   {
     id: "add-employee",
-    version: 1,
+    version: 2,
     title: "Add an employee",
     summary: "Create a staff record for a worker.",
     keywords: ["employee", "worker", "staff", "carer", "support worker", "add employee", "new worker", "hr"],
@@ -470,8 +489,16 @@ export const HELP_GUIDES: HelpGuide[] = [
       { text: "Enter Full Name (required) and, if you have them, Email, Department, Position, Phone and Salary ($)." },
       { text: "Click Add." },
     ],
-    notes: ["Adding an employee doesn't give them a login. To give them one, invite them from Settings → Team."],
+    notes: [
+      "Adding an employee doesn't give them a login. To give them the worker phone app, click Invite to mobile on their row (they need an email address first).",
+      "Before they can be rostered, add First Aid and Police Check (and NDIS Worker Screening on NDIS) as qualifications on their employee profile.",
+    ],
     checks: [
+      { file: "src/components/employees/WorkerMobileInviteButton.tsx", text: "Invite to mobile" },
+      { file: "src/hooks/use-employee-qualifications.ts", text: 'first_aid: "First Aid"' },
+      { file: "src/hooks/use-employee-qualifications.ts", text: 'police_check: "Police Check"' },
+      { file: "src/hooks/use-employee-qualifications.ts", text: 'ndis_worker_screening: "NDIS Worker Screening"' },
+      { file: "supabase/migrations/20260505132341_e5fd942e-cb8e-473d-b9b0-9dc79861b366.sql", text: "ARRAY['first_aid','police_check']::qualification_type_enum[]" },
       { file: "src/lib/modules.ts", text: 'name: "Employees"' },
       { file: "src/pages/HR.tsx", text: " Add Employee</Button>" },
       { file: "src/pages/HR.tsx", text: "Full Name *</Label>" },
@@ -503,7 +530,7 @@ export const HELP_GUIDES: HelpGuide[] = [
   },
   {
     id: "approve-timesheets",
-    version: 1,
+    version: 2,
     title: "Approve or reject timesheets",
     summary: "Review submitted timesheets before the pay run.",
     keywords: ["timesheet", "timesheets", "approve", "reject", "hours", "pay run", "payroll"],
@@ -516,7 +543,15 @@ export const HELP_GUIDES: HelpGuide[] = [
       { text: "Check each timesheet and click Approve — it is then ready for the next pay run." },
       { text: "To send one back, click Reject, write a note for the worker and click Reject again." },
     ],
+    notes: [
+      "Approving locks the week for the next pay run; rejecting returns it to the worker with your note.",
+      "Corrections workers add from the phone appear in the Manual entries card on the same page. Click Decline or Approve on each one; approving adds the hours to payroll. If the entry has no client, choose one before you can approve.",
+    ],
     checks: [
+      { file: "src/pages/TimesheetApprovals.tsx", text: "Approving locks the week for the next pay run" },
+      { file: "src/components/ManualTimesheetReview.tsx", text: "Manual entries (" },
+      { file: "src/components/ManualTimesheetReview.tsx", text: "Approving adds the hours to payroll." },
+      { file: "src/components/ManualTimesheetReview.tsx", text: "Decline" },
       { file: "src/components/AppSidebar.tsx", text: 'label: "Timesheet Approvals"' },
       { file: "src/pages/TimesheetApprovals.tsx", text: ">Approve</Button>" },
       { file: "src/pages/TimesheetApprovals.tsx", text: ">Reject</Button>" },
@@ -550,7 +585,7 @@ export const HELP_GUIDES: HelpGuide[] = [
   },
   {
     id: "log-helpdesk-request",
-    version: 1,
+    version: 2,
     title: "Log a support request on someone's behalf",
     summary: "Record a request that came in by phone, email or in person in the Helpdesk.",
     keywords: ["helpdesk", "support", "ticket", "request", "issue", "complaint", "log", "phone call"],
@@ -559,12 +594,14 @@ export const HELP_GUIDES: HelpGuide[] = [
     surface: "desktop",
     route: "/helpdesk",
     steps: [
-      { text: "In the left sidebar, open Helpdesk.", route: "/helpdesk" },
+      { text: "Company admins: in the left sidebar, open Helpdesk. Managers: press Ctrl+K (⌘K on a Mac) and choose Helpdesk under Navigation.", route: "/helpdesk" },
       { text: "Click + Log a request." },
       { text: "Under Who is it for? choose who raised it, under How did it come in? choose Phone, Email or In person, then use Find the person." },
       { text: "Type a Subject and the Details, then click Log request." },
     ],
     checks: [
+      { file: "src/lib/modules.ts", text: 'name: "Helpdesk"' },
+      { file: "src/components/CommandPalette.tsx", text: 'heading="Navigation"' },
       { file: "src/pages/Helpdesk.tsx", text: "+ Log a request" },
       { file: "src/pages/Helpdesk.tsx", text: "Who is it for?" },
       { file: "src/pages/Helpdesk.tsx", text: "How did it come in?" },
@@ -621,7 +658,7 @@ export const HELP_GUIDES: HelpGuide[] = [
   },
   {
     id: "mobile-request-leave",
-    version: 1,
+    version: 2,
     title: "Request leave",
     summary: "Ask for annual, personal or other leave from the worker app.",
     keywords: ["leave", "holiday", "annual leave", "sick", "personal leave", "time off", "day off", "request"],
@@ -635,7 +672,9 @@ export const HELP_GUIDES: HelpGuide[] = [
       { text: "Tap + Request, choose the Type and pick the From and To dates." },
       { text: "Tap Submit request." },
     ],
+    notes: ["The phone offers Annual, Personal and FDV leave only."],
     checks: [
+      { file: "src/lib/worker-work.ts", text: '[["Annual", "annual"], ["Personal", "personal"], ["FDV", "fdv"]]' },
       { file: "src/components/mobile/MobileLayout.tsx", text: 'label="Work"' },
       { file: "src/pages/mobile/Work.tsx", text: '["leave", "Leave"]' },
       { file: "src/pages/mobile/work/Leave.tsx", text: 'openLabel="+ Request"' },
@@ -644,25 +683,34 @@ export const HELP_GUIDES: HelpGuide[] = [
   },
   {
     id: "mobile-expense-claim",
-    version: 1,
+    version: 2,
     title: "Claim an expense",
-    summary: "Claim back money you spent while working.",
+    summary: "Claim back money you spent while working. The phone can't attach a receipt.",
     keywords: ["expense", "claim", "reimbursement", "receipt", "parking", "money back", "spent"],
     roles: ["employee"],
     modules: [],
     surface: "mobile",
     route: "/m/work?tab=expenses",
+    lead: "The phone can't attach a receipt. If you have a staff login, claim on the web Worker Portal → Expenses to attach one.",
     steps: [
       { text: "Tap Work at the bottom of the screen.", route: "/m/work" },
       { text: "Choose the Expenses tab.", route: "/m/work?tab=expenses" },
       { text: "Tap + Claim, choose a Category, enter the Amount ($) and a Note." },
-      { text: "Tap Submit claim. A receipt is required before it can be approved." },
+      { text: "Tap Submit claim." },
+    ],
+    notes: [
+      "The categories are Client activity, Consumables and Parking.",
+      "Travel km is claimed automatically when you check out of a shift, so don't claim it here.",
     ],
     checks: [
+      { file: "src/pages/mobile/work/Expenses.tsx", text: '{ participant_activity: "Client activity", supplies: "Consumables", travel: "Parking" }' },
+      { file: "src/pages/mobile/work/Expenses.tsx", text: "Travel km from shift checkouts claim automatically." },
+      { file: "src/components/worker/WorkerExpensesTab.tsx", text: "Attach a receipt photo" },
+      { file: "src/pages/WorkerPortal.tsx", text: '<TabsTrigger value="expenses"' },
+      { file: "src/lib/modules.ts", text: 'name: "Worker Portal"' },
       { file: "src/pages/mobile/Work.tsx", text: '["expenses", "Expenses"]' },
       { file: "src/pages/mobile/work/Expenses.tsx", text: 'openLabel="+ Claim"' },
       { file: "src/pages/mobile/work/Expenses.tsx", text: "Submit claim" },
-      { file: "src/pages/mobile/work/Expenses.tsx", text: "receipt required" },
     ],
   },
   {
@@ -688,21 +736,31 @@ export const HELP_GUIDES: HelpGuide[] = [
   },
   {
     id: "mobile-my-details",
-    version: 1,
+    version: 2,
     title: "Check or correct your details (worker app)",
-    summary: "See the name, phone, email and address on your employee file.",
-    keywords: ["details", "profile", "name", "phone", "address", "email", "update", "edit", "change"],
+    summary: "See your details, and change your mobile, email or address from the worker app.",
+    keywords: ["details", "profile", "name", "phone", "address", "email", "update", "edit", "change", "mobile", "date of birth"],
     roles: ["employee"],
     modules: [],
     surface: "mobile",
     route: "/m/profile?sec=details",
     steps: [
       { text: "Tap Profile at the bottom of the screen.", route: "/m/profile" },
-      { text: "Tap My details to see what's on your employee file.", route: "/m/profile?sec=details" },
-      { text: "These details can't be edited in the app. To change your legal name or verified details, contact People & Culture (your manager)." },
+      { text: "Tap My details.", route: "/m/profile?sec=details" },
+      { text: "To change your mobile or email, tap Change mobile or email, edit them and tap Save details. If your date of birth, mobile or email is missing, the button says Add missing details instead, and the form also asks for a missing date of birth." },
+      { text: "To change your home address, tap Change address, edit it and tap Save address." },
+    ],
+    notes: [
+      "To change your legal name or bank-verified details, contact People & Culture (your manager).",
+      "A date of birth that is already on file can't be changed here: ask your manager if it's wrong.",
     ],
     checks: [
       { file: "src/pages/mobile/Profile.tsx", text: '"My details"' },
+      { file: "src/pages/mobile/Profile.tsx", text: "Change mobile or email" },
+      { file: "src/pages/mobile/Profile.tsx", text: "Add missing details" },
+      { file: "src/pages/mobile/Profile.tsx", text: "Save details" },
+      { file: "src/pages/mobile/Profile.tsx", text: "Change address" },
+      { file: "src/pages/mobile/Profile.tsx", text: "Save address" },
       { file: "src/pages/mobile/Profile.tsx", text: "To change legal name or bank-verified details, contact People & Culture." },
     ],
   },

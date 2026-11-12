@@ -13,6 +13,11 @@ vi.mock("sonner", () => ({ toast: toastFns }));
 vi.mock("@/components/ModuleHeader", () => ({ ModuleHeader: ({ title }: { title: string }) => <h1>{title}</h1> }));
 
 import SupportInbox from "@/pages/admin/SupportInbox";
+import { HELP_GUIDES } from "@/lib/help/guides";
+
+// Current library versions: the votes for create-client are on its current version, those for turn-on-mfa on an
+// older one, so only turn-on-mfa shows the "now version" note (versions are bumped whenever a guide changes).
+const vNow = (id: string) => HELP_GUIDES.find((g) => g.id === id)!.version;
 
 const ticket = {
   id: "t1", ref: "PS-000042", subject: "Help assistant: how do I export claims", status: "open", persona: "plan_manager",
@@ -125,9 +130,9 @@ describe("PRTCAS Support inbox — unanswered questions & guide feedback (W3)", 
     { reason: "ai_unavailable", query: "export during an outage", times: 1, guide_ids: [], last_asked: "2026-10-26T12:00:00Z" },
   ];
   const feedback = [
-    { guide_id: "create-client", guide_version: 1, helpful: 3, not_helpful: 2, recent_unhelpful_questions: ["create a participant from a referral"] },
-    // Votes on an older version of a guide that has changed since (turn-on-mfa is version 2 in the library).
-    { guide_id: "turn-on-mfa", guide_version: 1, helpful: 7, not_helpful: 5, recent_unhelpful_questions: [] },
+    { guide_id: "create-client", guide_version: vNow("create-client"), helpful: 3, not_helpful: 2, recent_unhelpful_questions: ["create a participant from a referral"] },
+    // Votes on the version before turn-on-mfa's current one: a guide that has changed since.
+    { guide_id: "turn-on-mfa", guide_version: vNow("turn-on-mfa") - 1, helpful: 7, not_helpful: 5, recent_unhelpful_questions: [] },
   ];
   /** The cells of the table row that holds `text`. */
   const rowOf = async (text: string) => {
@@ -160,9 +165,9 @@ describe("PRTCAS Support inbox — unanswered questions & guide feedback (W3)", 
     // A question asked while the AI couldn't be reached is listed apart from the missing guides.
     expect(await rowOf("export during an outage")).toEqual(["export during an outage", "AI couldn't be reached", "1", "26 Oct 2026", "—"]);
     // Helpful and Not helpful in their own columns; the version note only for a guide that changed since.
-    expect(await rowOf("Create a client")).toEqual(["Create a clientversion 1", "3", "2", "create a participant from a referral"]);
+    expect(await rowOf("Create a client")).toEqual([`Create a clientversion ${vNow("create-client")}`, "3", "2", "create a participant from a referral"]);
     expect(await rowOf("Turn on two-factor authentication (MFA)")).toEqual([
-      "Turn on two-factor authentication (MFA)version 1 (the guide is now version 2)", "7", "5", "—",
+      `Turn on two-factor authentication (MFA)version ${vNow("turn-on-mfa") - 1} (the guide is now version ${vNow("turn-on-mfa")})`, "7", "5", "—",
     ]);
     expect(rpc).toHaveBeenCalledWith("help_guide_misses_summary", { _days: 30 });
     fireEvent.click(screen.getByRole("button", { name: "Last 7 days" }));

@@ -1,25 +1,64 @@
-// Search and filtering over the curated help guide library (src/lib/help/guides.ts). Pure functions,
-// no network: the help assistant works without AI and for every tenant.
+// Search and filtering over the help guide library (src/lib/help/library.ts: guides.ts plus the guides
+// generated from the platform documentation). Pure functions, no network: the help assistant works
+// without AI and for every tenant.
 
-import { HELP_GUIDES, type HelpGuide, type HelpRole, type HelpSurface } from "./guides";
-import type { HelpScreen } from "./screens";
+import type { HelpGuide, HelpGuideError, HelpPortalPersona, HelpRole, HelpSurface } from "./guide-types";
+import { HELP_PORTAL_PERSONAS } from "./guide-types";
+import { ALL_GUIDES } from "./library";
+import type { HelpPersona, HelpScreen } from "./screens";
+import type { EntityCaps } from "../entity-sections";
 import { redactHelpQuestion } from "../../../supabase/functions/_shared/help-answer-ai";
 
 const HELP_ROLE_SET = new Set<string>(["platform_admin", "company_admin", "manager", "employee", "viewer"]);
+const STAFF_PERSONAS = new Set<string>(["staff_admin", "staff_employee"]);
+const PORTAL_PERSONAS = new Set<string>(HELP_PORTAL_PERSONAS);
 
-/** Guides this person can actually follow: their role, their surface, and their tenant's modules. */
-export function guidesFor(opts: {
+export interface GuidesForOptions {
+  /** The person's web roles (anything that isn't a help role, such as auditor, is ignored). */
   roles: readonly string[];
+  /** The tenant's switched-on modules; null while unknown (module guides stay hidden). */
   enabledModules: readonly string[] | null;
   surface: HelpSurface;
-  guides?: HelpGuide[];
-}): HelpGuide[] {
-  const { roles, enabledModules, surface, guides = HELP_GUIDES } = opts;
+  /** Defaults to the whole library (ALL_GUIDES). */
+  guides?: readonly HelpGuide[];
+  /**
+   * The panel's answer personas (src/lib/help/personas.ts). Role-audience guides need a staff persona
+   * (staff_admin or staff_employee) among them; portal guides need their own persona. Leaving it out
+   * means a staff caller, which is how every caller worked before personas existed.
+   */
+  personas?: readonly HelpPersona[];
+  /** /entity sections this person can open (entitySections(caps) ids). A guide tied to a section needs it. */
+  entitySections?: readonly string[];
+  /** Owner/admin capabilities in their firm or provider space. A guide with entityCap needs that cap. */
+  entityCaps?: Partial<Pick<EntityCaps, "pmAdmin" | "owner">>;
+  /** usePrtcasOperator(). A platform_admin is an operator by definition, so their role counts too. */
+  isPrtcasOperator?: boolean;
+}
+
+/**
+ * Guides this person can actually follow, on this surface. A guide is shown when:
+ *  - its audience matches: it shares a role with them and they are a staff caller, or it shares a portal
+ *    persona with them (an account guide can have both, and either is enough);
+ *  - on the role path only, its modules are switched on (platform admins see every module's guides);
+ *    portal pages have no module gate;
+ *  - its entitySection is one they can open, its entityCap is one they hold, and a prtcasOnly guide is
+ *    shown to PRTCAS operators only (platform admins included in that rule: they are operators).
+ */
+export function guidesFor(opts: GuidesForOptions): HelpGuide[] {
+  const { roles, enabledModules, surface, guides = ALL_GUIDES, personas, entitySections, entityCaps, isPrtcasOperator } = opts;
   const mine = roles.filter((r) => HELP_ROLE_SET.has(r)) as HelpRole[];
   const isPlatformAdmin = mine.includes("platform_admin");
+  const staffCaller = personas === undefined || personas.some((p) => STAFF_PERSONAS.has(p));
+  const portal = new Set<string>((personas ?? []).filter((p) => PORTAL_PERSONAS.has(p)));
+  const sections = new Set<string>(entitySections ?? []);
+  const operator = isPrtcasOperator === true || isPlatformAdmin;
   return guides.filter((g) => {
     if (g.surface !== surface) return false;
-    if (!g.roles.some((r) => mine.includes(r))) return false;
+    if (g.entitySection && !sections.has(g.entitySection)) return false;
+    if (g.entityCap && entityCaps?.[g.entityCap] !== true) return false;
+    if (g.prtcasOnly && !operator) return false;
+    if ((g.personas ?? []).some((p: HelpPortalPersona) => portal.has(p))) return true;
+    if (!staffCaller || !g.roles.some((r) => mine.includes(r))) return false;
     // Platform admins see every module's guides (they administer every tenant). Others only see
     // guides whose modules are switched on — a guide to a page they can't open would be a dead end.
     if (isPlatformAdmin || g.modules.length === 0) return true;
@@ -93,9 +132,20 @@ function correctTypos(words: string[], vocab: Set<string>): string[] {
 
 export type HelpMatch = { guide: HelpGuide; score: number };
 
-/** Ranked guides for a free-text question. Empty when nothing is a reasonable match. */
-export function searchGuides(query: string, guides: HelpGuide[], limit = 5): HelpMatch[] {
-  const vocab = new Set(guides.flatMap((g) => [...tokenize(g.title), ...g.keywords.flatMap((k) => tokenize(k)), ...tokenize(g.summary)]));
+/** An error message's searchable words: its fixed text, without the {placeholder} names. */
+function errorWords(e: HelpGuideError): string[] {
+  return tokenize(e.message.replace(/\{[^}]*\}/g, " "));
+}
+
+/**
+ * Ranked guides for a free-text question. Empty when nothing is a reasonable match. Words in the title
+ * count 3, keywords and error messages (errors[].message, so a pasted "Cannot roster …" finds its guide)
+ * 2, the summary 1. Steps are not searched.
+ */
+export function searchGuides(query: string, guides: readonly HelpGuide[], limit = 5): HelpMatch[] {
+  const vocab = new Set(guides.flatMap((g) => [
+    ...tokenize(g.title), ...g.keywords.flatMap((k) => tokenize(k)), ...tokenize(g.summary), ...(g.errors ?? []).flatMap(errorWords),
+  ]));
   const q = Array.from(new Set(correctTypos(tokenize(query), vocab)));
   if (q.length === 0) return [];
   const out: HelpMatch[] = [];
@@ -103,13 +153,14 @@ export function searchGuides(query: string, guides: HelpGuide[], limit = 5): Hel
     const title = new Set(tokenize(g.title));
     const keys = new Set(g.keywords.flatMap((k) => tokenize(k)));
     const summary = new Set(tokenize(g.summary));
+    const errors = new Set((g.errors ?? []).flatMap(errorWords));
     let score = 0;
     let hits = 0;
     let topical = false;
     for (const w of q) {
       let s = 0;
       if (title.has(w)) s = Math.max(s, 3);
-      if (keys.has(w)) s = Math.max(s, 2);
+      if (keys.has(w) || errors.has(w)) s = Math.max(s, 2);
       if (summary.has(w)) s = Math.max(s, 1);
       if (s > 0) { hits += 1; if (!GENERIC.has(w)) topical = true; }
       score += s;

@@ -1,0 +1,53 @@
+{
+  "$comment": "Promises the documentation must never make. Each pattern is a JavaScript regular expression, matched case-insensitively against page text after entities are decoded, curly quotes are straightened and whitespace is collapsed. A match is allowed only inside a Not available callout (the '### Not available' section, or a blockquote starting 'Not available:'). Front matter, help-guide keywords and the *Source:* evidence of Rules bullets are not scanned. Changing this list needs the owner (decision D9).",
+  "patterns": [
+    {
+      "id": "ip-allow-list",
+      "pattern": "\\bIP[ -]?(?:allow[- ]?list|white[- ]?list)",
+      "gaps": ["GAP-004"],
+      "why": "IP allow-lists are not built, though the module description and the Enterprise card advertise them."
+    },
+    {
+      "id": "they-get-an-email",
+      "pattern": "\\bthey(?:'ll| will)? (?:get|receive) an email",
+      "gaps": ["GAP-001", "GAP-002"],
+      "why": "Settings → Team Invite sends nothing; no staff invite email exists."
+    },
+    {
+      "id": "enforce-sso-blocks",
+      "pattern": "Enforce SSO.{0,40}block",
+      "gaps": ["GAP-005"],
+      "why": "Enforce SSO does not block password sign-in."
+    },
+    {
+      "id": "proda-lodgement",
+      "pattern": "lodg\\w*.{0,20}\\bPRODA\\b|\\bPRODA\\b.{0,20}lodg",
+      "gaps": ["GAP-027"],
+      "why": "There is no direct PRODA lodgement."
+    },
+    {
+      "id": "phone-receipt-upload",
+      "pattern": "receipts? (?:is|are) required|(?:phone|mobile app|worker app)\\b.{0,60}\\b(?:attach|upload|add|photograph|scan)\\w*\\b.{0,20}\\breceipts?\\b",
+      "gaps": ["GAP-040"],
+      "why": "Phone expense claims have no receipt upload; never tell PIN-only workers to attach a receipt on the phone."
+    },
+    {
+      "id": "permanently-deleted-after",
+      "pattern": "permanently deleted after",
+      "gaps": ["GAP-013"],
+      "why": "No server job that permanently deletes an organisation was verified; do not promise deletion timing."
+    },
+    {
+      "id": "lodged-to-services-australia",
+      "pattern": "lodged (?:to|with) Services Australia",
+      "gaps": ["GAP-027"],
+      "why": "Mark submitted (staged) sends nothing to Services Australia."
+    },
+    {
+      "id": "email-invites",
+      "pattern": "\\bemail invites\\b",
+      "gaps": ["GAP-001"],
+      "why": "Email invites for office staff aren't enabled; mention them only to say so."
+    }
+  ]
+}
