@@ -181,3 +181,15 @@ describe("portal personas with guides (docs programme WP1b)", () => {
     }
   });
 });
+
+describe("a failed lookup of which guides are the person's (provider workspace)", () => {
+  it("is its own reason, never 'nothing has been written', and only when nothing else can be answered", () => {
+    const o = helpOffer({ ...base, lookupFailed: true });
+    expect(o.cantAnswer).toBe("lookup_failed");
+    for (const text of [helpDescription(o), helpIntro(o, []), helpNoAnswer(o).title, helpNoAnswer(o).note]) {
+      expect(text).not.toMatch(/Nothing has been written|nothing has been written/);
+    }
+    expect(helpNoAnswer(o)).toEqual({ title: "I can't answer questions on this page right now.", note: "I couldn't check which guides are yours, so I won't guess. A person can answer instead." });
+    expect(helpOffer({ ...base, guides: 1, lookupFailed: true }).cantAnswer).toBeNull();
+  });
+});

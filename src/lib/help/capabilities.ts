@@ -26,9 +26,10 @@ export type HelpOffer = {
   /**
    * Why nothing can be answered here (null when something can): nothing has been written for these pages,
    * written answers failed this session in a way asking again can't fix, or the person's firm isn't active
-   * (its members get no AI answers — the pages have screens, but not for them).
+   * (its members get no AI answers — the pages have screens, but not for them), or the lookup that decides
+   * which guides are the person's failed (provider workspace) — then it is not known that nothing is written.
    */
-  cantAnswer: "nothing_written" | "answers_down" | "firm_not_active" | null;
+  cantAnswer: "nothing_written" | "answers_down" | "firm_not_active" | "lookup_failed" | null;
   /** What the person was told when written answers went down for this session (null while they work). */
   answersDown: string | null;
 };
@@ -49,6 +50,8 @@ export function helpOffer(o: {
   answersDown?: string | null;
   /** Screens the person would have if their firm were active (helpAnswerPersonasFor left those personas out). */
   withheldScreens?: number;
+  /** The lookup deciding which guides are the person's failed (provider workspace, get_my_subcontractor_context). */
+  lookupFailed?: boolean;
 }): HelpOffer {
   const answersDown = o.answersDown || null;
   const writtenAnswers = !o.readOnly && o.screens > 0 && !answersDown;
@@ -58,6 +61,7 @@ export function helpOffer(o: {
   const cantAnswer = canAnswer ? null
     : !o.readOnly && o.screens > 0 && answersDown ? "answers_down"
     : !o.readOnly && (o.withheldScreens ?? 0) > 0 ? "firm_not_active"
+    : o.lookupFailed ? "lookup_failed"
     : "nothing_written";
   return { guides: o.guides, writtenAnswers, guidePickerPossible, guidePicker, canAnswer, cantAnswer, answersDown };
 }
@@ -70,6 +74,9 @@ export function helpDescription(offer: HelpOffer): string {
     }
     if (offer.cantAnswer === "firm_not_active") {
       return "Your organisation isn't active on ProtectorCare, so the assistant can't answer questions here. It can pass your question to a person.";
+    }
+    if (offer.cantAnswer === "lookup_failed") {
+      return "The assistant couldn't check which guides are yours, so it can't answer questions here right now. It can pass your question to a person.";
     }
     return "Nothing has been written for these pages yet, so the assistant can't answer questions here. It can pass your question to a person.";
   }
@@ -89,6 +96,9 @@ export function helpNoAnswer(offer: HelpOffer): { title: string; note: string } 
   }
   if (offer.cantAnswer === "firm_not_active") {
     return { title: "I can't answer questions on this page.", note: "Your organisation isn't active on ProtectorCare. A person can answer instead." };
+  }
+  if (offer.cantAnswer === "lookup_failed") {
+    return { title: "I can't answer questions on this page right now.", note: "I couldn't check which guides are yours, so I won't guess. A person can answer instead." };
   }
   return { title: "I can't answer questions on this page yet.", note: "Nothing has been written for these pages yet, so I won't guess. A person can answer instead." };
 }
@@ -170,6 +180,9 @@ export function helpIntro(
     }
     if (offer.cantAnswer === "firm_not_active") {
       return "I can't answer questions on this page: your organisation isn't active on ProtectorCare. A person can help instead.";
+    }
+    if (offer.cantAnswer === "lookup_failed") {
+      return "I can't answer questions on this page right now — I couldn't check which guides are yours, so I won't guess. A person can help instead.";
     }
     return "I can't answer questions on this page yet — nothing has been written for it, so I won't guess. A person can help instead.";
   }

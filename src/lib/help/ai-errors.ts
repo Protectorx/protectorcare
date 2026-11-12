@@ -142,7 +142,7 @@ export function helpAiFailureText(f: HelpAiFailure, leg: HelpAiLeg, now = new Da
       // help.ts answers 400 to a body it can't read. The panel never sends a question under 2 characters, so
       // what is left is a page out of step with the server — not an AI outcome, and not known to last: the
       // panel doesn't switch AI off for the session over it (like "unknown").
-      return { text: "The AI service couldn't read this request, so the AI wasn't asked. Try other words; if this keeps happening, reload the page.", retryable: false };
+      return { text: "The AI service couldn't read this request, so the AI wasn't asked. If this keeps happening, reload the page.", retryable: false };
     default:
       return { text: "Something went wrong getting an AI answer.", retryable: false };
   }

@@ -484,7 +484,32 @@ describe("HelpAssistant — /entity lookup failure (TC-07)", () => {
     expect((await screen.findByRole("alert")).textContent).toMatch(/Couldn't check which organisations you belong to \(canceling statement due to statement timeout\)/);
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(calls).toBe(2));
-    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    // It worked: the panel opens by itself (the person was asking for help), so there is nothing to press again.
     expect(await screen.findByText(/I can't answer questions on this page yet/)).toBeTruthy();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("while it checks again the sheet stays open and says so; a second failure is said again, not silently", async () => {
+    auth = { user: { id: "pm1" }, roles: [], isReadOnly: false, tenant: null };
+    let calls = 0;
+    let release: (v: unknown) => void = () => {};
+    rpc.mockImplementation(async (fn: string) => {
+      if (fn !== "get_my_entities") return { data: null, error: null };
+      calls++;
+      if (calls === 2) return new Promise((r) => { release = r; });
+      return { data: null, error: { message: "timeout" } };
+    });
+    renderAt("/entity");
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    fireEvent.click(retry);
+    expect(await screen.findByRole("status")).toHaveProperty("textContent", "Checking again…");
+    // The button keeps focus while it checks (aria-disabled, not disabled), and pressing it does nothing.
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(retry);
+    expect(calls).toBe(2);
+    release({ data: null, error: { message: "timeout" } });
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/Tried again once — it still didn't work\.$/));
+    expect(screen.getByRole("dialog")).toBeTruthy();
   });
 });

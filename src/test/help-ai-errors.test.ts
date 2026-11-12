@@ -40,7 +40,7 @@ describe("readHelpAiFailure", () => {
     expect(await readHelpAiFailure(httpError(400, { error: "invalid_help_request" }))).toEqual({ code: "invalid_help_request" });
     for (const leg of ["answer", "guide"] as const) {
       expect(helpAiFailureText({ code: "invalid_help_request" }, leg)).toEqual({
-        text: "The AI service couldn't read this request, so the AI wasn't asked. Try other words; if this keeps happening, reload the page.",
+        text: "The AI service couldn't read this request, so the AI wasn't asked. If this keeps happening, reload the page.",
         retryable: false,
       });
     }

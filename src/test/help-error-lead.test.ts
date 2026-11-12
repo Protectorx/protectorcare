@@ -61,3 +61,44 @@ describe("errorMessageParts", () => {
     expect(read("No placeholders here.")).toBe("No placeholders here.");
   });
 });
+
+describe("fix round 2: quotes, truncated pastes and how much of the question an error must cover", () => {
+  const long = guide({ errors: [{ message: "Cannot roster this worker on that date: {reason}.", meaning: "long", fix: "x" }] });
+
+  it("a truncated paste (the opening words) leads, without claiming the whole message was seen", () => {
+    expect(guideErrorLead("Cannot roster this worker", long)).toEqual({ error: long.errors![0], verbatim: false });
+    expect(guideErrorLead("I get the error cannot roster this worker on", long)).toEqual({ error: long.errors![0], verbatim: false });
+    expect(guideErrorLead("cannot roster", long)).toBeNull(); // two words is not a paste; and the title matches
+  });
+
+  it("word for word means in order, and the message is most of what was typed", () => {
+    const msg = guide({ title: "Upload a file", keywords: ["upload"], summary: "Add a document.",
+      errors: [{ message: "The file {name} is too large for upload", meaning: "m", fix: "x" }] });
+    expect(guideErrorLead("The file report.pdf is too large for upload", msg)?.verbatim).toBe(true);
+    expect(guideErrorLead("is too large for upload the file", msg)?.verbatim ?? false).toBe(false); // out of order
+    // A long sentence that happens to contain the fixed text is a description, not a quote.
+    expect(guideErrorLead("my manager says that when I try it the file x is too large for upload so what can we do today", msg)?.verbatim ?? false).toBe(false);
+  });
+
+  it("matched only through an error: its words must cover at least half the question", () => {
+    const g = guide({ title: "Upload a file", keywords: ["upload"], summary: "Add a document.",
+      errors: [{ message: "Insufficient funding: this shift exceeds the remaining budget", meaning: "m", fix: "x" }] });
+    expect(guideErrorLead("insufficient funding", g)?.verbatim).toBe(false);
+    expect(guideErrorLead("budget question about a participant next month", g)).toBeNull(); // 1 word of 6
+  });
+
+  it("quoteOnly: a card found another way leads only with a quote", () => {
+    expect(guideErrorLead("insufficient funding", roster, { quoteOnly: true })).toBeNull();
+    expect(guideErrorLead("Cannot roster this worker on that date: screening", roster, { quoteOnly: true })?.verbatim).toBe(true);
+  });
+
+  it("typos are corrected against the guide's own words, as searchGuides corrects them", () => {
+    expect(guideErrorLead("insuficient fundng", roster)).toEqual({ error: roster.errors![2], verbatim: false });
+  });
+
+  it("a full stop after a placeholder is dropped only when it ends the message", () => {
+    const read = (m: string) => errorMessageParts(m).map((p) => ("text" in p ? p.text : "…")).join("");
+    expect(read("Paid on {date}. Check the remittance.")).toBe("Paid on …. Check the remittance.");
+    expect(read("Paid on {date}.")).toBe("Paid on …");
+  });
+});

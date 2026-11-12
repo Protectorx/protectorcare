@@ -172,22 +172,30 @@ describe("providers on /provider-portal: who runs the workspace, from get_my_sub
     expect(listed(screen.getByRole("dialog")).sort()).toEqual(["Add a worker to your space", "See your upcoming visits"]);
   });
 
-  it("a failed lookup says so with a retry, never 'nothing has been written'; no question is logged as a missing guide", async () => {
+  it("a failed lookup is said inside the panel, with a retry; the other guides and 'Talk to a person' stay; the panel stays open through the retry", async () => {
     let calls = 0;
-    rpc.mockImplementation(async (fn: string) =>
-      fn === "get_my_subcontractor_context"
-        ? (++calls === 1 ? { data: null, error: { message: "canceling statement due to statement timeout" } } : { data: { entity_id: "e1", mode: "space" }, error: null })
-        : { data: null, error: null });
+    let release: (v: unknown) => void = () => {};
+    rpc.mockImplementation(async (fn: string) => {
+      if (fn !== "get_my_subcontractor_context") return { data: null, error: null };
+      calls++;
+      if (calls === 1) return { data: null, error: { message: "canceling statement due to statement timeout" } };
+      return new Promise((r) => { release = r; });
+    });
     const dialog = await openAt("/provider-portal");
+    // It says exactly what is hidden (one owner guide exists in this library) — never "nothing has been written".
     expect((await within(dialog).findByRole("alert")).textContent).toBe(
-      "Couldn't check whether you run this provider's workspace (canceling statement due to statement timeout), so the help assistant can't tell which guides are yours.",
+      "Couldn't check whether you run this provider's workspace (canceling statement due to statement timeout). One guide for the people who run it is hidden until that check works.",
     );
     expect(within(dialog).queryByText(/Nothing has been written/)).toBeNull();
-    expect(within(dialog).queryByLabelText("Your question")).toBeNull();
+    expect(listed(dialog)).toEqual(["See your upcoming visits"]);
+    expect(within(dialog).getByLabelText("Your question")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(calls).toBe(2));
-    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
-    expect(listed(screen.getByRole("dialog")).sort()).toEqual(["Add a worker to your space", "See your upcoming visits"]);
+    expect(await within(dialog).findByRole("status")).toHaveProperty("textContent", "Checking again…");
+    release({ data: { entity_id: "e1", mode: "space" }, error: null });
+    // Same dialog, still open: the owner guide appears and the alert goes.
+    await waitFor(() => expect(listed(dialog).sort()).toEqual(["Add a worker to your space", "See your upcoming visits"]));
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("dialog")).toBe(dialog);
     expect(rpc.mock.calls.filter((c) => c[0] === "submit_help_guide_miss")).toHaveLength(0);
   });
 });
@@ -228,7 +236,7 @@ describe("questions too short to answer, and a request the server can't read", (
     await openAt("/dashboard");
     await waitFor(() => expect(screen.getByRole("dialog").textContent).toMatch(/AI looks for the closest guide/));
     ask("zebra stripes paperwork elephants");
-    expect(await screen.findByText(/The AI service couldn't read this request, so the AI wasn't asked\. Try other words; if this keeps happening, reload the page\./)).toBeTruthy();
+    expect(await screen.findByText(/The AI service couldn't read this request, so the AI wasn't asked\. If this keeps happening, reload the page\./)).toBeTruthy();
     expect(screen.getByRole("dialog").textContent).toMatch(/AI looks for the closest guide/);
     ask("zebra stripes paperwork giraffes");
     expect(await screen.findByRole("region", { name: "Fixture staff task" })).toBeTruthy();
@@ -280,7 +288,7 @@ describe("a worker's guide cards", () => {
     const card = await screen.findByRole("region", { name: "Submit your timesheet" });
     // The changing part reads "…" on screen and "details" to a screen reader.
     expect(within(card).getByRole("note", { name: "The message you saw" }).textContent).toBe(
-      "The message you saw: “Timesheet for …details is already submitted”It means: You sent this week already.What to do: Ask your manager to reopen it.",
+      "The message you saw: “Timesheet for … (a detail)  is already submitted”It means: You sent this week already.What to do: Ask your manager to reopen it.",
     );
     expect(within(card).getByRole("group", { name: "Before you start" })).toBeTruthy();
     expect(within(card).getByText("Every shift in the week has finished.")).toBeTruthy();
@@ -310,6 +318,18 @@ describe("a worker's guide cards", () => {
     expect(within(card).queryByText(/The message you saw/)).toBeNull();
     ask("Shift times overlap with another shift booked for this worker");
     await waitFor(() => expect(screen.getAllByRole("note", { name: "The message you saw" })).toHaveLength(1));
+  });
+
+  it("the same guide shown twice in one conversation keeps every id unique (labels stay attached to their card)", async () => {
+    await openAt("/worker");
+    ask("how do I submit my timesheet");
+    await screen.findByRole("region", { name: "Submit your timesheet" });
+    ask("how do I submit my timesheet");
+    await waitFor(() => expect(screen.getAllByRole("region", { name: "Submit your timesheet" })).toHaveLength(2));
+    const ids = Array.from(document.querySelectorAll("[id]")).map((e) => e.id).filter((id) => id.startsWith("help-guide-"));
+    expect(ids.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const g of screen.getAllByRole("group", { name: "If something goes wrong" })) expect(g).toBeTruthy();
   });
 
   it("feedback on a guide is sent with the whole library's version (library.ts)", async () => {
