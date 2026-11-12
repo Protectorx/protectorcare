@@ -21,7 +21,7 @@ sources:
   - src/components/ProtectedRoute.tsx
   - src/components/QueryError.tsx
 covers: [KB-01]
-gaps: [GAP-015, GAP-055]
+gaps: [GAP-015, GAP-055, NEW-shared-51, NEW-shared-52]
 status: current
 last_verified: 444becf
 ---
@@ -221,7 +221,7 @@ Page: `/knowledge-base`
 
 ### What you see after
 - "Saved." — the change is saved without a new version: the article is a draft or archived, or only its category, audience or confirmation setting changed.
-- "Saved as version {n} — readers will be asked to confirm again." — the published article's title or text changed, so it is now a new version. If it asks for confirmation, everyone in its audience gets a notification titled "Updated: {title}" and must confirm the new version. If it doesn't ask for confirmation, this message still appears, but nobody is asked or notified.
+- "Saved as version {n} — readers will be asked to confirm again." — the published article's title or text changed, so it is now a new version. If it asks for confirmation, everyone in its audience gets a notification titled "Updated: {title}" and must confirm the new version.
 - Switching on the confirmation for an article that is already published, without changing its title or text, notifies nobody. Readers see the **Confirm** tag the next time they open the Knowledge Base.
 
 ### If something goes wrong
@@ -236,6 +236,9 @@ Page: `/knowledge-base`
 - Earlier confirmations stay on record against the version they were given for. — *Source:* `supabase/migrations/20260930050200_knowledge_base.sql` · `"unique (article_id, version, user_id)"`
 - Making a published article Managers only hides it from employees and viewers straight away. — *Source:* `supabase/migrations/20260930050200_knowledge_base.sql` · `"_status = 'published' and _audience = 'team'"`
 - Every change is written to the audit log with the old and new title, version, audience and confirmation setting. — *Source:* `supabase/migrations/20260930050200_knowledge_base.sql` · `"'kb_article_updated'"`
+
+### Not available
+> "Saved as version {n} — readers will be asked to confirm again." also appears when the article doesn't ask for confirmation. In that case nobody is asked or notified (NEW-shared-51). A published article can be saved with its text removed, although an empty article can't be published, and readers then see "This article is empty." Check the **Text** before you click **Save** (NEW-shared-52).
 
 ### Related
 - [Write and publish a Knowledge Base article](#write-and-publish-a-knowledge-base-article)

@@ -18,7 +18,7 @@ sources:
   - supabase/migrations/20261002020900_subcontractor_space_workers.sql
   - supabase/migrations/20261029130000_two_person_identity.sql
 covers: [EO-09]
-gaps: [GAP-001]
+gaps: [GAP-001, NEW-shared-72]
 status: current
 last_verified: 444becf
 ---
@@ -125,7 +125,7 @@ Page: any page with the left sidebar.
 2. Click **Accept** to join the team, or **Decline** to turn it down.
 
 ### What you see after
-- "Invitation accepted — loading your new access…" — you are now on the firm's team. The page then reloads on the ProtectorCare public home page, not in your workspace. Click **Sign in** at the top (on a phone it is in the menu): you are still signed in, so it takes you straight to your home page.
+- "Invitation accepted — loading your new access…" — you are now on the firm's team. The page then reloads on the ProtectorCare public home page (see Not available below).
 - "Invitation declined." — the line disappears from the banner and nothing else on your login changes. The banner goes away when no invitations are left.
 
 ### If something goes wrong
@@ -144,6 +144,9 @@ Page: any page with the left sidebar.
 - The banner lists every pending, in-date invitation for your login, and shows nothing when there are none. — *Source:* `src/components/entities/WorkerInvitationsBanner.tsx` · `"Renders nothing when there are no pending invites."`
 - After you accept here, the page reloads at the site's home address, which is the public home page. — *Source:* `src/components/entities/WorkerInvitationsBanner.tsx` · `"setTimeout(() => window.location.assign("/"), 900);"`
 - Accepting and declining run the same server checks as the email link. — *Source:* `src/components/entities/WorkerInvitationsBanner.tsx` · `"accept ? "accept_entity_worker_invitation" : "decline_entity_worker_invitation""`
+
+### Not available
+> After **Accept**, the banner reloads the ProtectorCare public home page instead of your workspace (NEW-shared-72). Click **Sign in** at the top (on a phone it is in the menu): you are still signed in, so it takes you straight to your home page.
 
 ### Related
 - [Accept or decline a team invitation from the email](#accept-or-decline-a-team-invitation-from-the-email)

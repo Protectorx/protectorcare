@@ -1,0 +1,30 @@
+{
+  "confirm-knowledge-article": {
+    "version": 1,
+    "hash": "55697d6a007c15e7"
+  },
+  "find-admin-page": {
+    "version": 1,
+    "hash": "b31c77247d984515"
+  },
+  "find-page-not-in-sidebar": {
+    "version": 1,
+    "hash": "f0c73b3298cd59d8"
+  },
+  "read-notifications": {
+    "version": 1,
+    "hash": "2a10dc3aba88d55a"
+  },
+  "send-secure-message": {
+    "version": 1,
+    "hash": "b4ba615f31a2fbfc"
+  },
+  "team-chat-channel": {
+    "version": 1,
+    "hash": "ef97090919a3c4c9"
+  },
+  "write-knowledge-article": {
+    "version": 1,
+    "hash": "785bcdf7d34deee5"
+  }
+}

@@ -29,7 +29,7 @@ sources:
   - supabase/migrations/20261002020800_subcontractor_space_workspace.sql
   - supabase/migrations/20261028150000_resync_function_text_to_repo.sql
 covers: []
-gaps: [GAP-016, GAP-074]
+gaps: [GAP-016, GAP-074, NEW-staff-employee-21]
 status: reference
 last_verified: 444becf
 ---
@@ -220,7 +220,7 @@ Page: `/job-board-approvals`
 - Every coordinator with a current assignment for the participant is notified when a listing is raised. — *Source:* `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"'Job board approval needed'"`
 
 ### Not available
-> Managers have no sidebar link to Job board approvals, and Ctrl/Cmd+K doesn't list it. Use the **Job board approval needed** notification to get there. (GAP-016)
+> Managers have no sidebar link to Job board approvals, and Ctrl/Cmd+K doesn't list it (GAP-016). Employee coordinators have no sidebar link either, and the Coordination page doesn't link to it (NEW-staff-employee-21). Use the **Job board approval needed** notification to get there.
 
 ### Related
 - [Raise a job board listing for a participant you coordinate](#raise-a-job-board-listing-for-a-participant-you-coordinate)

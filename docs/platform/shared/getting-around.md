@@ -38,7 +38,7 @@ sources:
   - src/pages/AuditReports.tsx
   - src/components/ui/sidebar.tsx
 covers: [NAV-01]
-gaps: [GAP-006, GAP-011, GAP-012, GAP-015, GAP-016, GAP-020, GAP-024, GAP-026, GAP-055]
+gaps: [GAP-006, GAP-011, GAP-012, GAP-015, GAP-016, GAP-020, GAP-024, GAP-026, GAP-055, NEW-shared-11, NEW-shared-12, NEW-shared-13]
 status: current
 last_verified: 444becf
 ---
@@ -96,7 +96,7 @@ Page: `/dashboard` and every other back-office page
 - The status chip is hidden while you are online with nothing queued and no stale data. — *Source:* `src/components/OfflineIndicator.tsx` · `"if (isOnline && !isReconnecting && totalIssues === 0 && !staleCacheWarning) return null;"`
 
 ### Not available
-> Some Control Wizard shortcuts don't do what their names suggest. **Create Organisation** and **Users & Permissions** just open Settings (GAP-012). **Unsubscribe** opens the email-unsubscribe page and does not cancel your subscription; company admins cancel from **Subscription** in the **Account menu** instead (GAP-011). A shortcut to a page your role can't open returns you to your home page with no message.
+> Some Control Wizard shortcuts don't do what their names suggest. **Create Organisation** and **Users & Permissions** just open Settings (GAP-012). **Delete Organisation** opens Settings too, not its danger tab (NEW-shared-13). **Unsubscribe** opens the email-unsubscribe page and does not cancel your subscription; company admins cancel from **Subscription** in the **Account menu** instead (GAP-011). A shortcut to a page your role can't open returns you to your home page with no message.
 
 ### Related
 - [Search for a page or a record](#search-for-a-page-or-a-record)
@@ -258,7 +258,7 @@ Page: `/dashboard` and every other back-office page
 - A client or care plan result links to Client Management, a staff result to that person's employee page, and an invoice to Finance. — *Source:* `supabase/migrations/20260923120000_global_search.sql` · `"'/client-management'::text as route"` ; `supabase/migrations/20260923120000_global_search.sql` · `"'/hr/employees/' || e.id::text"`
 
 ### Not available
-> Viewers can see pages in the search box, such as **Client Management**, that send them back to the Dashboard, because those pages are for managers and admins (GAP-024).
+> Viewers can see pages in the search box, such as **Client Management**, that send them back to the Dashboard, because those pages are for managers and admins (GAP-024). With the employee role only, the search box leaves out Team Chat and the Knowledge Base, although your sidebar shows both: use the sidebar or the Ctrl+K window (NEW-shared-12). Company admins outside PRTCAS don't get **App Store** in the search box, although the menu at the bottom of the sidebar opens it (NEW-shared-11).
 
 ### Related
 - [Find a page that isn't in your sidebar](#find-a-page-that-isnt-in-your-sidebar)

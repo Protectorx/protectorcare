@@ -9,6 +9,7 @@ sources:
   - src/components/MessagingCenter.tsx
   - src/hooks/use-secure-messaging.ts
   - src/pages/WorkerPortal.tsx
+  - src/components/worker/WorkerTeamLinks.tsx
   - src/components/NotificationCenter.tsx
   - src/lib/url-sanitizer.ts
   - src/pages/TeamChat.tsx
@@ -181,7 +182,7 @@ Nothing to set up. A number on the bell shows how many unread notifications you 
 | You are | How to get there |
 |---|---|
 | Company admin, manager or viewer | Top bar → the bell (**Notifications**), just left of your avatar |
-| Employee | The same bell, on back-office pages such as Team Chat and Settings. The Worker Portal has no bell: open a back-office page, for example `/settings`. |
+| Employee | The same bell, on back-office pages such as Team Chat and Settings. The Worker Portal has no bell: open its **Help** tab and click **Team Chat** or **Knowledge Base** to reach a page that has it. |
 
 Page: any back-office page, for example `/settings`.
 
@@ -244,7 +245,7 @@ Participants and families aren't in Team Chat; use Messages for them.
 |---|---|
 | Company admin, manager or employee | Sidebar → **Communications** → **Team Chat** |
 | Any of these roles (shortcut) | Ctrl/Cmd+K → **Navigation** → **Team Chat** |
-| Employee in the Worker Portal | The Worker Portal has no sidebar: open `/discuss` |
+| Employee in the Worker Portal | Worker Portal → **Help** tab → **Team Chat** (shown when Team Chat is switched on) |
 
 Page: `/discuss`
 

@@ -31,7 +31,7 @@ sources:
   - supabase/migrations/20261029152000_external_ids_and_audit_ties.sql
   - supabase/migrations/20260505144728_1db741bf-a7ac-49ab-8fc7-a53b4426f4d2.sql
 covers: []
-gaps: [GAP-024, GAP-026, GAP-047, GAP-055, GAP-056]
+gaps: [GAP-024, GAP-026, GAP-047, GAP-055, GAP-056, NEW-staff-employee-12]
 status: current
 last_verified: 444becf
 ---
@@ -178,7 +178,7 @@ Page: `/time-off` (the page is titled Time Off)
 - If your organisation has an active approval flow for leave, the new request also starts it, with its length in business days; with no flow, nothing else happens. — *Source:* `src/pages/TimeOff.tsx` · `"business days is passed as the amount so duration-gated steps"` ; `supabase/migrations/20261029152000_external_ids_and_audit_ties.sql` · `"IF v_wf.id IS NULL THEN RETURN NULL; END IF;"`
 
 ### Not available
-> The Time Off page has no family and domestic violence leave type. Employees can choose it on the Worker Portal's **Leave** tab, whose list of leave types differs from this page's (GAP-047). The sidebar link is named **Leave Management** but opens a page titled Time Off (GAP-026), and employees and viewers have no sidebar link to it (GAP-024).
+> The Time Off page has no family and domestic violence leave type. Employees can choose it on the Worker Portal's **Leave** tab, whose list of leave types differs from this page's (GAP-047). The sidebar link is named **Leave Management** but opens a page titled Time Off (GAP-026), and employees and viewers have no sidebar link to it (GAP-024). There is no way to withdraw a request (NEW-staff-employee-12).
 
 ### Related
 - [Check in and out on Attendances](#check-in-and-out-on-attendances)
