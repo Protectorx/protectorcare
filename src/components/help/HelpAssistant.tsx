@@ -11,10 +11,13 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { HELP_LIBRARY_VERSION, type HelpGuide } from "@/lib/help/guides";
-import { guidesFor, redactQuestion, searchGuides, searchScreens } from "@/lib/help/search";
+import { HELP_LIBRARY_VERSION } from "@/lib/help/library";
+import type { HelpGuide, HelpGuideError } from "@/lib/help/guide-types";
+import { guidesFor, pickerCatalogue, quotedGuideError, redactQuestion, searchGuides, searchScreens } from "@/lib/help/search";
 import { helpAssistantVisibleOn } from "@/lib/help/surface";
-import { helpAnswerPersonasFor, helpPersonasFor, type HelpEntityMembership } from "@/lib/help/personas";
+import { helpAnswerPersonasFor, helpPersonasFor } from "@/lib/help/personas";
+import { helpEntityCaps, helpEntitySectionIds, type HelpCapsMembership } from "@/lib/help/help-caps";
+import { usePrtcasOperator } from "@/hooks/use-prtcas-operator";
 import { screensFor, type HelpPersona, type HelpScreen } from "@/lib/help/screens";
 import {
   answerSummary, readHelpAnswerReply, readStoredWrittenAnswer, stepSentence, storedWrittenAnswer, type ShownWrittenAnswer,
@@ -26,7 +29,9 @@ import {
 import {
   handOver, handoverAudience, handoverNobodyText, handoverRefusal, handoverRoute, replyToPerson, type Handover, type HandoverRoute,
 } from "@/lib/help/handover";
-import { helpDescription, helpIntro, helpNoAnswer, helpOffer, replyNotifies, type GuidePickerState } from "@/lib/help/capabilities";
+import {
+  helpDescription, helpIntro, helpNoAnswer, helpOffer, helpStarters, replyNotifies, type GuidePickerState,
+} from "@/lib/help/capabilities";
 import {
   HELP_AI_CLIENT_TIMEOUT_MS, helpAiFailureText, helpAiMissReason, readHelpAiFailure, type HelpAiFailure, type HelpAiLeg,
 } from "@/lib/help/ai-errors";
@@ -58,8 +63,6 @@ type Turn = TurnBody & { id: number };
 type PickerCheck = { ok: true; available: boolean } | { ok: false; reason: string };
 type AnsweredTurn = Extract<Turn, { kind: "answer" | "written" }>;
 
-const STARTERS = ["add-prices", "create-client", "turn-on-mfa", "update-my-details", "invite-team-member", "change-password"];
-
 /** Organisation admins and managers: the only people whose verdicts the AI learns from (record_ai_extraction_feedback). */
 const LEARNING_WRITERS = ["platform_admin", "company_admin", "manager"];
 
@@ -76,26 +79,43 @@ export function HelpAssistant() {
   const { user, roles, tenant } = useAuth();
   const location = useLocation();
   const onEntity = location.pathname === "/entity" || location.pathname.startsWith("/entity/");
-  const [entities, setEntities] = useState<HelpEntityMembership[]>([]);
+  const onProviderPortal = location.pathname === "/provider-portal" || location.pathname.startsWith("/provider-portal/");
+  const [entities, setEntities] = useState<HelpCapsMembership[]>([]);
   const [entityError, setEntityError] = useState<string | null>(null);
   const [entityAttempt, setEntityAttempt] = useState(0);
+  // get_my_space: a row only for the owners and admins of a provider's PRTCAS space (help-caps.ts).
+  const [space, setSpace] = useState<{ owner: boolean } | { error: string } | null>(null);
 
   // Which firms (plan management / support coordination) the person belongs to decides their /entity screens,
-  // and whether each firm is active decides whether AI answers are offered for it (RA-1).
+  // and whether each firm is active decides whether AI answers are offered for it (RA-1). Their role in each
+  // firm (member_role) decides which owner/admin guides they get, as it decides the workspace's sections.
   useEffect(() => {
     if (!user || !onEntity) return;
     let live = true;
     setEntityError(null);
-    void Promise.resolve(dbRpc<HelpEntityMembership[]>("get_my_entities")).then(
+    void Promise.resolve(dbRpc<HelpCapsMembership[]>("get_my_entities")).then(
       (res) => {
         if (!live || !res) return;
         if (res.error) { setEntityError(res.error.message || "unknown error"); return; }
-        setEntities((res.data ?? []).map((e) => ({ entity_type: e.entity_type, status: e.status ?? null })));
+        setEntities((res.data ?? []).map((e) => ({ entity_type: e.entity_type, status: e.status ?? null, member_role: e.member_role ?? null })));
       },
       (e: unknown) => { if (live) setEntityError(e instanceof Error ? e.message : "unknown error"); },
     );
     return () => { live = false; };
   }, [user, onEntity, entityAttempt]);
+
+  useEffect(() => {
+    if (!user || !onProviderPortal) return;
+    let live = true;
+    void Promise.resolve(dbRpc<unknown>("get_my_space")).then(
+      (res) => {
+        if (!live || !res) return;
+        setSpace(res.error ? { error: res.error.message || "unknown error" } : { owner: res.data != null });
+      },
+      (e: unknown) => { if (live) setSpace({ error: e instanceof Error ? e.message : "unknown error" }); },
+    );
+    return () => { live = false; };
+  }, [user, onProviderPortal]);
 
   if (!user || !helpAssistantVisibleOn(location.pathname)) return null;
   // A failed lookup is an error, never "no assistant here" (TC-07): keep the button and say what went wrong.
@@ -109,7 +129,12 @@ export function HelpAssistant() {
   if (personas.length === 0) return null;
   // Members of a firm that isn't active keep the panel and "Talk to a person", but get no AI answers (RA-1).
   const answerPersonas = helpAnswerPersonasFor({ pathname: location.pathname, roles, hasTenant: !!tenant, entities });
-  return <HelpAssistantPanel personas={personas} answerPersonas={answerPersonas} />;
+  return (
+    <HelpAssistantPanel personas={personas} answerPersonas={answerPersonas}
+      entities={onEntity ? entities : []}
+      spaceOwner={onProviderPortal && !!space && "owner" in space && space.owner}
+      spaceError={onProviderPortal && space && "error" in space ? space.error : null} />
+  );
 }
 
 /** The help button when the assistant can't start: opening it says why, with a way to try again. */
@@ -202,11 +227,17 @@ function turnsFromStored(
 }
 
 /**
- * `personas`: who the panel is for (a hand-over is saved under the first). `answerPersonas`: whose screens
- * AI answers may be written from — the same, less any firm that isn't active (helpAnswerPersonasFor).
+ * `personas`: who the panel is for (a hand-over is saved under the first). `answerPersonas`: whose guides
+ * and screens it answers from — the same, less any firm that isn't active (helpAnswerPersonasFor).
+ * `entities`: the person's firm memberships on /entity; `spaceOwner` / `spaceError`: get_my_space on
+ * /provider-portal. Together they decide the owner/admin guides (help-caps.ts).
  */
-function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas: HelpPersona[]; answerPersonas?: HelpPersona[] }) {
+function HelpAssistantPanel({ personas, answerPersonas = personas, entities = [], spaceOwner = false, spaceError = null }: {
+  personas: HelpPersona[]; answerPersonas?: HelpPersona[];
+  entities?: HelpCapsMembership[]; spaceOwner?: boolean; spaceError?: string | null;
+}) {
   const { roles, isReadOnly, tenant } = useAuth();
+  const isPrtcasOperator = usePrtcasOperator();
   const location = useLocation();
   const navigate = useNavigate();
   const { isModuleEnabled, isLoading: modulesLoading, error: modulesError } = useTenantModules();
@@ -240,7 +271,15 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
   const staff = personas.includes("staff_admin") || personas.includes("staff_employee");
   // Cheap (a few dozen modules / guides / screens), so recomputed per render rather than memoised.
   const enabledModules = modulesLoading || modulesError ? null : MODULE_REGISTRY.map((m) => m.id).filter((id) => isModuleEnabled(id));
-  const visible = staff ? guidesFor({ roles, enabledModules, surface: "desktop" }) : [];
+  // The guides this person can follow here: their personas' guides (staff guides by role and module), less
+  // /entity sections they can't open, owner/admin actions they don't hold, and PRTCAS-only guides unless
+  // they are a PRTCAS operator.
+  const caps = helpEntityCaps(entities, { spaceOwner });
+  const visible = guidesFor({
+    personas: answerPersonas, roles, enabledModules, surface: "desktop",
+    entitySections: helpEntitySectionIds(entities, caps), entityCaps: caps, isPrtcasOperator,
+  });
+  const visibleIds = visible.map((g) => g.id);
   const screens = answerPersonas.flatMap((p) => screensFor({ persona: p, roles, enabledModules }));
   // Screens the person would have if their firm were active: what tells "not for you yet" from "nothing written".
   const withheldScreens = personas.filter((p) => !answerPersonas.includes(p))
@@ -254,7 +293,7 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
     answersDown: answersDown?.text ?? null, withheldScreens,
   });
   const writtenAi = offer.writtenAnswers;
-  const starters = STARTERS.map((id) => visible.find((g) => g.id === id)).filter(Boolean) as HelpGuide[];
+  const starters = helpStarters(answerPersonas, visibleIds).map((id) => visible.find((g) => g.id === id)).filter(Boolean) as HelpGuide[];
   // Where a person's reply will show: only some portals have the notification bell (W4).
   const notifies = personas.some((p) => replyNotifies(p, !!tenant));
 
@@ -361,7 +400,8 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
           body: {
             mode: "help_guide",
             question: redactQuestion(question),
-            catalogue: visible.map((g) => ({ id: g.id, title: g.title, summary: g.summary, keywords: g.keywords })),
+            // The closest HELP_PICKER_CATALOGUE_MAX guides by words, never the whole visible library.
+            catalogue: pickerCatalogue(question, visible).map((g) => ({ id: g.id, title: g.title, summary: g.summary, keywords: g.keywords })),
           },
           timeout: HELP_AI_CLIENT_TIMEOUT_MS,
         });
@@ -616,7 +656,7 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
   }, [helpParam]);
 
   const description = helpDescription(offer);
-  const intro = helpIntro(offer, visible.map((g) => g.id));
+  const intro = helpIntro(offer, visibleIds, answerPersonas);
   const noAnswer = helpNoAnswer(offer);
 
   return (
@@ -706,7 +746,7 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
                             : t.closest ? "I couldn't find a sure answer." : "I don't have a guide for that."}</p>
                           <p className="mt-1 text-xs text-muted-foreground">{t.note ?? (t.noAnswers
                             ? noAnswer.note
-                            : staff
+                            : visible.length > 0
                               ? "Try other words, or browse all guides below."
                               : "Try asking another way, with the words you see on screen.")}</p>
                           {t.aiFailed && t.closest && <p className="mt-1 text-xs text-muted-foreground">This is the closest screen to your question.</p>}
@@ -756,6 +796,9 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
                 {historyError && <p className="text-xs text-muted-foreground">{historyError}</p>}
                 {staff && modulesError && (
                   <p role="alert" className="text-xs text-destructive">Couldn't check which modules your organisation has on, so guides for module pages are hidden. Reload to try again.</p>
+                )}
+                {spaceError && (
+                  <p role="alert" className="text-xs text-destructive">Couldn't check whether you run this provider space ({spaceError}), so guides for space owners are hidden. Reload to try again.</p>
                 )}
                 {visible.length > 0 && (
                   <details className="rounded-md border border-border">
@@ -1045,6 +1088,20 @@ function HandoverThread({ handover, onReply, notifies }: {
   );
 }
 
+/**
+ * A message the app shows when the task goes wrong, what it means and what to do — the guide's own words.
+ * A {placeholder} in the message stands for the part that changes (a name, a date), shown as "…".
+ */
+function GuideError({ error, label }: { error: HelpGuideError; label: string }) {
+  return (
+    <div className="space-y-0.5 rounded border border-border bg-muted/50 px-2 py-1.5 text-sm">
+      <p><span className="font-medium">{label}:</span> “{error.message.replace(/\{[^}]*\}/g, "…")}”</p>
+      <p><span className="font-medium">It means:</span> {error.meaning}</p>
+      <p><span className="font-medium">What to do:</span> {error.fix}</p>
+    </div>
+  );
+}
+
 export function GuideCard({ guide, question, collapsed = false, onNavigate }: {
   guide: HelpGuide; question?: string; collapsed?: boolean; onNavigate?: () => void;
 }) {
@@ -1053,6 +1110,9 @@ export function GuideCard({ guide, question, collapsed = false, onNavigate }: {
   const [saving, setSaving] = useState(false);
   const [voteError, setVoteError] = useState<string | null>(null);
   const headingId = `help-guide-${guide.id}`;
+  // The question quotes one of this guide's error messages: lead with what it means and what to do.
+  const quoted = question ? quotedGuideError(question, guide) : null;
+  const otherErrors = (guide.errors ?? []).filter((e) => e !== quoted);
 
   const send = async (helpful: boolean) => {
     setSaving(true); setVoteError(null);
@@ -1076,19 +1136,46 @@ export function GuideCard({ guide, question, collapsed = false, onNavigate }: {
       </button>
       {expanded && (
         <div className="space-y-3 border-t px-3 py-2">
+          {quoted && <GuideError error={quoted} label="The message you saw" />}
           {guide.lead && <p className="rounded bg-muted px-2 py-1.5 text-sm">{guide.lead}</p>}
-          <ol className="list-decimal space-y-1.5 pl-5 text-sm">
-            {guide.steps.map((s, i) => (
-              <li key={i}>
-                {s.text}
-                {s.route && (
-                  <> <Link to={s.route} onClick={onNavigate} className="whitespace-nowrap text-xs font-medium text-primary underline-offset-2 hover:underline">Take me there</Link></>
-                )}
-              </li>
-            ))}
-          </ol>
+          {guide.when && guide.when.length > 0 && (
+            <div className="text-sm">
+              <p className="font-medium">Before you start</p>
+              <ul className="mt-1 list-disc space-y-1 pl-5">{guide.when.map((w, i) => <li key={i}>{w}</li>)}</ul>
+            </div>
+          )}
+          {guide.kind === "explainer" ? (
+            // An explainer's paragraphs, shown as written — not steps to follow.
+            <div className="space-y-2 text-sm">
+              {guide.steps.map((s, i) => (
+                <p key={i}>
+                  {s.text}
+                  {s.route && (
+                    <> <Link to={s.route} onClick={onNavigate} className="whitespace-nowrap text-xs font-medium text-primary underline-offset-2 hover:underline">Take me there</Link></>
+                  )}
+                </p>
+              ))}
+            </div>
+          ) : (
+            <ol className="list-decimal space-y-1.5 pl-5 text-sm">
+              {guide.steps.map((s, i) => (
+                <li key={i}>
+                  {s.text}
+                  {s.route && (
+                    <> <Link to={s.route} onClick={onNavigate} className="whitespace-nowrap text-xs font-medium text-primary underline-offset-2 hover:underline">Take me there</Link></>
+                  )}
+                </li>
+              ))}
+            </ol>
+          )}
           {guide.notes && guide.notes.length > 0 && (
             <ul className="space-y-1 text-xs text-muted-foreground">{guide.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
+          )}
+          {otherErrors.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium">If something goes wrong</p>
+              {otherErrors.map((e, i) => <GuideError key={i} error={e} label="You see" />)}
+            </div>
           )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Button asChild size="sm" variant="outline"><Link to={guide.route} onClick={onNavigate}>Take me there <ArrowRight className="ml-1 h-3.5 w-3.5" /></Link></Button>

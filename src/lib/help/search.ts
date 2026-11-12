@@ -171,6 +171,58 @@ export function searchGuides(query: string, guides: readonly HelpGuide[], limit 
   return out.sort((a, b) => b.score - a.score || a.guide.title.localeCompare(b.guide.title)).slice(0, limit);
 }
 
+/**
+ * The most catalogue entries the browser sends the AI guide picker. The server's hard limit
+ * (HELP_AI_MAX_CATALOGUE, 80) stays as a backstop; the browser never sends the whole visible library.
+ */
+export const HELP_PICKER_CATALOGUE_MAX = 40;
+
+/**
+ * The guides to offer the AI picker for a question keyword search couldn't answer: every visible guide,
+ * ranked by a looser score than searchGuides (same weights, but no "most words must match" threshold and
+ * no topical test, so a guide sharing one word still ranks above one sharing none), ties broken by title,
+ * and cut to `limit`. Guides sharing no word are kept to fill the list: the picker exists for questions
+ * worded differently from every guide.
+ */
+export function pickerCatalogue(query: string, guides: readonly HelpGuide[], limit = HELP_PICKER_CATALOGUE_MAX): HelpGuide[] {
+  const q = Array.from(new Set(tokenize(query)));
+  const scored = guides.map((g) => {
+    const title = new Set(tokenize(g.title));
+    const keys = new Set(g.keywords.flatMap((k) => tokenize(k)));
+    const summary = new Set(tokenize(g.summary));
+    const errors = new Set((g.errors ?? []).flatMap(errorWords));
+    let score = 0;
+    for (const w of q) score += title.has(w) ? 3 : keys.has(w) || errors.has(w) ? 2 : summary.has(w) ? 1 : 0;
+    return { guide: g, score };
+  });
+  return scored
+    .sort((a, b) => b.score - a.score || a.guide.title.localeCompare(b.guide.title))
+    .slice(0, Math.max(0, limit))
+    .map((s) => s.guide);
+}
+
+/**
+ * The error message a question quotes, when it quotes one of the guide's errors (someone pasted what
+ * they saw): most of the message's own words (its fixed text, placeholders left out) are in the question —
+ * at least two of them, and at least 60%. Sharing a word or two with a long message is not quoting it, so
+ * "how do I roster a worker" never leads with "Cannot roster this worker …". The best-covered error wins;
+ * null when none is quoted.
+ */
+export function quotedGuideError(query: string, guide: HelpGuide): HelpGuideError | null {
+  const errors = guide.errors ?? [];
+  if (errors.length === 0) return null;
+  const q = new Set(tokenize(query));
+  let best: { error: HelpGuideError; coverage: number } | null = null;
+  for (const e of errors) {
+    const words = Array.from(new Set(errorWords(e)));
+    if (words.length === 0) continue;
+    const shared = words.filter((w) => q.has(w)).length;
+    const coverage = shared / words.length;
+    if (shared >= 2 && coverage >= 0.6 && (!best || coverage > best.coverage)) best = { error: e, coverage };
+  }
+  return best?.error ?? null;
+}
+
 export type ScreenMatch = { screen: HelpScreen; score: number };
 
 /**

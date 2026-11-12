@@ -12,9 +12,14 @@ export const HELP_AI_ERROR_CODES = [
 ] as const;
 export type HelpAiErrorCode = (typeof HELP_AI_ERROR_CODES)[number];
 
-/** What went wrong: one of the contract's codes, or what the browser could tell on its own. */
+/**
+ * What went wrong: one of the contract's codes, what the browser could tell on its own, or
+ * "invalid_help_request" — help.ts's 400 for a body it can't read. That one is kept out of the contract's
+ * list on purpose (a page out of step with the server, not an AI outcome), but it gets its own sentence
+ * rather than "something went wrong".
+ */
 export type HelpAiFailure = {
-  code: HelpAiErrorCode | "offline" | "session_expired" | "unknown";
+  code: HelpAiErrorCode | "invalid_help_request" | "offline" | "session_expired" | "unknown";
   /** From the server's retry_after_seconds, when it knows. */
   retryAfterSeconds?: number;
 };
@@ -44,6 +49,7 @@ export async function readHelpAiFailure(error: unknown): Promise<HelpAiFailure> 
       const ra = Number(body?.retry_after_seconds);
       return Number.isFinite(ra) && ra > 0 ? { code: body.error, retryAfterSeconds: Math.ceil(ra) } : { code: body.error };
     }
+    if (body?.error === "invalid_help_request") return { code: "invalid_help_request" };
     if (ctx.status === 401) return { code: "session_expired" };
   }
   return { code: "unknown" };
@@ -132,6 +138,10 @@ export function helpAiFailureText(f: HelpAiFailure, leg: HelpAiLeg, now = new Da
       return { text: "Written answers are only for people who work in ProtectorCare, and this account isn't set up as one yet.", retryable: false };
     case "forbidden":
       return { text: "AI answers aren't available to this account.", retryable: false };
+    case "invalid_help_request":
+      // The server couldn't read what this page sent (help.ts answers 400): a page out of step with the
+      // server, not an AI outcome. The same page would send the same request, so it isn't asked again.
+      return { text: "This page sent a request the AI service couldn't read, so the AI wasn't asked. Reloading the page may fix it.", retryable: false };
     default:
       return { text: "Something went wrong getting an AI answer.", retryable: false };
   }

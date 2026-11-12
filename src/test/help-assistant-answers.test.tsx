@@ -25,7 +25,7 @@ const { FIXTURE } = vi.hoisted(() => {
   };
 });
 
-vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => auth }));
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ ...auth, hasRole: (r: string) => auth.roles.includes(r) }) }));
 vi.mock("@/hooks/use-tenant-modules", () => ({
   useTenantModules: () => ({ isModuleEnabled: () => false, isLoading: false, error: null }),
 }));

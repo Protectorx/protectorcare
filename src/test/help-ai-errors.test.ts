@@ -35,6 +35,19 @@ describe("readHelpAiFailure", () => {
     expect(await readHelpAiFailure(null)).toEqual({ code: "unknown" });
   });
 
+  it("reads help.ts's 400 for a body it can't read — outside the contract's AI codes, but named", async () => {
+    expect(HELP_AI_ERROR_CODES as readonly string[]).not.toContain("invalid_help_request");
+    expect(await readHelpAiFailure(httpError(400, { error: "invalid_help_request" }))).toEqual({ code: "invalid_help_request" });
+    for (const leg of ["answer", "guide"] as const) {
+      expect(helpAiFailureText({ code: "invalid_help_request" }, leg)).toEqual({
+        text: "This page sent a request the AI service couldn't read, so the AI wasn't asked. Reloading the page may fix it.",
+        retryable: false,
+      });
+    }
+    // A page out of step with the server says nothing about a missing guide.
+    expect(helpAiMissReason({ code: "invalid_help_request" })).toBe("ai_unavailable");
+  });
+
   it("gives up only after the server's own AI deadline, so the server's ai_timeout normally arrives first", () => {
     expect(HELP_AI_CLIENT_TIMEOUT_MS).toBeGreaterThan(HELP_AI_TIMEOUT_MS);
   });
@@ -42,7 +55,7 @@ describe("readHelpAiFailure", () => {
 
 describe("helpAiFailureText", () => {
   const now = new Date("2026-10-29T10:00:00Z");
-  const all: HelpAiFailure["code"][] = [...HELP_AI_ERROR_CODES, "offline", "session_expired", "unknown"];
+  const all: HelpAiFailure["code"][] = [...HELP_AI_ERROR_CODES, "invalid_help_request", "offline", "session_expired", "unknown"];
 
   it("says to ask again only for failures that waiting can fix", () => {
     const retryable = all.filter((code) => helpAiFailureText({ code }, "answer", now).retryable);
@@ -98,7 +111,7 @@ describe("helpAiFailureText", () => {
 });
 
 describe("helpAiMissReason (UX-R5)", () => {
-  const all: HelpAiFailure["code"][] = [...HELP_AI_ERROR_CODES, "offline", "session_expired", "unknown"];
+  const all: HelpAiFailure["code"][] = [...HELP_AI_ERROR_CODES, "invalid_help_request", "offline", "session_expired", "unknown"];
 
   it("counts a question as a missing guide only when AI isn't on offer here; every outage is counted apart", () => {
     const noAnswer = all.filter((code) => helpAiMissReason({ code }) === "no_answer").sort();
@@ -107,7 +120,7 @@ describe("helpAiMissReason (UX-R5)", () => {
     // "unknown", an expired session) — is 'ai_unavailable', never 'no_answer'.
     for (const code of all.filter((c) => !noAnswer.includes(c))) expect(helpAiMissReason({ code }), code).toBe("ai_unavailable");
     expect(all.filter((code) => helpAiMissReason({ code }) === "ai_unavailable").sort()).toEqual([
-      "ai_provider_error", "ai_timeout", "offline", "platform_ai_unavailable", "rate_limited", "session_expired", "tenant_ai_unavailable", "unknown",
+      "ai_provider_error", "ai_timeout", "invalid_help_request", "offline", "platform_ai_unavailable", "rate_limited", "session_expired", "tenant_ai_unavailable", "unknown",
     ]);
   });
 });
