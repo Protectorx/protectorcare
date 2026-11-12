@@ -3,6 +3,23 @@
 Repo: github.com/Protectorx/protectorcare. Production Supabase project `vdvjthiuabourrnhmgjr` — ONLY the coordinator touches it.
 Vercel deploys main to production on every merge.
 
+## SOFT PAUSE 3 — 2026-11-12 ~23:00 AEDT (owner: "prepare for a soft stop before hitting usage limit")
+All 3 workflows + the cap watcher STOPPED; every branch with work committed + pushed; main still d49e8f1; nothing merged, nothing applied in production. Local DB stays up (Docker autostarts; `bash C:/Users/pc1/desktop/files/pc-wt/start_local_db.sh` → READY).
+
+**State**
+- #22 WP1b fix round 1 (7491972): its verify wf_964feb23-1f1 finished all 3 reviews (19 findings) and 39 of 57 skeptic votes → pc-session-2026-11-12/wp1b-fix-round1-verify-findings.md. Real problems include a regression FROM fix round 1: on /provider-portal the effect re-runs when the auth `user` object changes (tab refocus, token refresh), sets space back to null, unmounts the panel and wipes the conversation — key the effect on user.id and don't clear `space` on re-check. Also: error lead too eager (AI-picked cards and one shared common word lead with an unrelated error; typo-correction mismatch with searchGuides); "The message you saw" still claimed for short fragments; a failed provider lookup removes "Talk to a person" too; Try again focus; one-character questions still logged as misses where nothing is written; sr-only "details" copies as "…details"; repeated group ids; list-style for Safari. → FIX ROUND 2 (the last allowed), then mutate3.sh + suites + build, one more verify; anything left is escalated to the owner.
+- #22 docs (wf_6d88c177-2c2): 23/97 pages finished (shared 7, staff-employee 2, setup 11, people 2, operations 1). WP3 INTEGRATED: docs/p2-wp3 @ 12fa4d1e (9 pages, 9 guides). WIP pushed: docs/p2-wp4 @ c8b9c3e, wp5 @ 05b2970, wp6 @ f8ed8a4. OWNER ASKED FOR AT MOST 5 AGENTS AT A TIME: the script now has a 5-slot cap (MAX_CONCURRENT = 5, every agent() via limitedAgent; prompts byte-identical, so finished agents replay from cache). The cap takes effect on the next resume. Copy: pc-session-2026-11-12/docs-phase2-packages.js.
+- #23 (#12 follow-ups) — NEW, branch fix/write-tie-followups (from main d49e8f1), worktree C:\Users\pc1\desktop\files\pc-wt\t23. Workflow wf_43441f6f-d33 (build → independent mutation verify → ≤2 fix rounds) stopped mid-build: WIP pushed @ 27a70ce (new migration 20261112100000_write_tie_gate_dead_exemptions.sql + suite edits; 53 unpinned names in pc-session-2026-11-12/t23-unpinned-names.txt). The build agent had applied its new client_write_tie_gaps() to the LOCAL DB (unrecorded) — for a main-state dry run first `supabase db reset`. Script with RESUME NOTE: pc-session-2026-11-12/task23-write-tie-followups.js. Production: the new migration will need the owner's SQL-editor paste via the merge queue (only that function's body changes).
+
+**RESUME CHECKLIST**
+0. `git fetch origin`; main still d49e8f1? `gh pr list`, `gh run list -L 5` ("C:/Program Files/GitHub CLI/gh.exe"); `bash C:/Users/pc1/desktop/files/pc-wt/start_local_db.sh`.
+1. SAME session: resume the three workflows (no edits needed — notes + cap are in):
+   - verify: `Workflow({scriptPath: "<session>/workflows/scripts/verify-wp1b-fix-round-1-wf_964feb23-1f1.js", resumeFromRunId: "wf_964feb23-1f1"})` → survivors list → fix round 2.
+   - docs (now capped at 5): `Workflow({scriptPath: "<session>/workflows/scripts/docs-phase2-packages-wf_6d88c177-2c2.js", resumeFromRunId: "wf_6d88c177-2c2"})`.
+   - #23: `Workflow({scriptPath: "<session>/workflows/scripts/task23-write-tie-followups-wf_43441f6f-d33.js", resumeFromRunId: "wf_43441f6f-d33"})`.
+   NEW session: run the copies in pc-session-2026-11-12/ (fix paths: SP/DESIGN/ARGS/MAPS/FINDINGS_MD; for docs, filter out the 23 finished pages — see the journal summary above or `git log` of docs/p2-wp*).
+2. Then: fix round 2 for WP1b; docs → merge package branches → WPZ → one PR; #23 → PR → merge queue → owner paste + verify + record 20261112100000.
+
 ## LOCAL TOOLS READY — 2026-11-12 ~22:30 AEDT (owner: "i need the docker ready for our use when our usage resets")
 - **Local test database:** `bash C:/Users/pc1/desktop/files/pc-wt/start_local_db.sh` — starts Docker Desktop if needed, brings the stack up with the flags that work here, keeps only db + auth running, compares applied vs checked-out migrations, runs the money suite, prints READY. Cold start from the saved volume: ~14 s (verified). Copies of both scripts: pc-session-2026-11-12/.
 - **Run suites like CI:** `bash C:/Users/pc1/desktop/files/pc-wt/run_suite.sh <suite.sql> ...` (CI's wrapper, through the db container's psql — no psql on the PC).

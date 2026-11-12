@@ -176,22 +176,31 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01Ea1EvVkyr4bTkGbe2MohtH
 Do not push.`
 
+// Owner, 2026-11-12: "have only 5 running at a time". Every agent() call goes through this 5-slot queue.
+// Prompts and options are unchanged, so agents that already finished still replay from the run cache.
+const MAX_CONCURRENT = 5
+let activeAgents = 0
+const waitingAgents = []
+const acquireSlot = () => (activeAgents < MAX_CONCURRENT ? (activeAgents++, Promise.resolve()) : new Promise((r) => waitingAgents.push(r)))
+const releaseSlot = () => { const next = waitingAgents.shift(); if (next) next(); else activeAgents-- }
+const limitedAgent = (prompt, opts) => acquireSlot().then(() => agent(prompt, opts).finally(releaseSlot))
+
 const results = await pipeline(
   PKG,
   (pkg) => parallel(pkg.pages.map((page) => () =>
-    agent(writerPrompt(pkg, page), { label: `write:${page}`, phase: 'Write', schema: WRITE }))),
+    limitedAgent(writerPrompt(pkg, page), { label: `write:${page}`, phase: 'Write', schema: WRITE }))),
   (writes, pkg) => {
     const ok = (writes ?? []).filter(Boolean)
     if (ok.length < pkg.pages.length) log(`${pkg.wp}: ${pkg.pages.length - ok.length} writer(s) returned nothing — the integrator finishes those pages`)
-    return agent(integratorPrompt(pkg, ok), { label: `integrate:${pkg.wp}`, phase: 'Integrate', schema: INTEGRATE }).then((integ) => ({ writes: ok, integ }))
+    return limitedAgent(integratorPrompt(pkg, ok), { label: `integrate:${pkg.wp}`, phase: 'Integrate', schema: INTEGRATE }).then((integ) => ({ writes: ok, integ }))
   },
   (prev, pkg) => parallel(Object.keys(LENS).map((lens) => () =>
-    agent(verifyPrompt(pkg, lens), { label: `verify:${pkg.wp}:${lens}`, phase: 'Verify', schema: FINDINGS })))
+    limitedAgent(verifyPrompt(pkg, lens), { label: `verify:${pkg.wp}:${lens}`, phase: 'Verify', schema: FINDINGS })))
     .then((vs) => ({ ...prev, findings: vs.filter(Boolean).flatMap((v) => v.findings ?? []) })),
   (prev, pkg) => {
     log(`${pkg.wp}: ${prev.findings.length} verification finding(s)`)
     if (!prev.findings.length) return { ...prev, fix: null }
-    return agent(fixPrompt(pkg, prev.findings), { label: `fix:${pkg.wp}`, phase: 'Fix', schema: FIX }).then((fix) => ({ ...prev, fix }))
+    return limitedAgent(fixPrompt(pkg, prev.findings), { label: `fix:${pkg.wp}`, phase: 'Fix', schema: FIX }).then((fix) => ({ ...prev, fix }))
   },
 )
 
