@@ -3,6 +3,22 @@
 Repo: github.com/Protectorx/protectorcare. Production Supabase project `vdvjthiuabourrnhmgjr` — ONLY the coordinator touches it.
 Vercel deploys main to production on every merge.
 
+## SOFT PAUSE 2 — 2026-11-12 ~21:40 AEDT (same PC session; owner: "prepare for a soft stop before hitting usage limit")
+Both workflows STOPPED; every branch with work committed + pushed. main still d49e8f1; nothing merged, nothing applied in production. Read the SOFT PAUSE (1) section below for setup facts and the full checklist; this section is the delta.
+
+**Done since pause 1**
+- #22 WP1b FIX ROUND 1 committed + pushed: docs/platform-help-guides-phase2 @ 7491972 (all 12 actionable review findings addressed; the search.ts file-ownership note is recorded for the PR body instead). Mutation check 27/27 killed (pc-session-2026-11-12/mutate3.sh). Full vitest: 3558 passed, 2 failed (the known worker-mobile Node 25 pair, also failing on main), 66 skipped; build green; typecheck + lint clean.
+- Decision taken in the fix round (flag to owner in the PR): provider owner guides follow get_my_subcontractor_context (the workspace's own check, incl. legacy own-tenant owners/managers), not get_my_space — the spec named both.
+- Docs workflow wf_6d88c177-2c2 resumed, then stopped again: 19/97 writers finished — WP3: all 9 pages (shared x7, staff-employee x2); WP4: 10 of 11 (all but setup/data-export-import-and-deletion.md, which is partial). WP3 has not been integrated even though its writers are done, because the run was stopped first. Partial pages also exist: staff-admin/people/onboarding-and-profile-changes.md (wp5), staff-admin/operations/client-management-tour.md (wp6). No integration has run.
+- WIP pushed: docs/p2-wp3 @ 3dd029b, docs/p2-wp4 @ 53afdd0, docs/p2-wp5 @ 3e0ccf7 (new), docs/p2-wp6 @ b5f1139 (new). NOTE: in wp3 a writer also edited sibling pages (accuracy fixes, e.g. "the Worker Portal has no bell") despite "write only your page" — the integrator/verifiers must re-check those pages.
+- Fix-round verify wf_964feb23-1f1 (pc-session-2026-11-12/verify-wp1b-fix-round-1.js): stopped with its 3 reviewers still running — NO results. It must run again (R-ROUNDS: one verify per fix round; at most 1 more fix round).
+
+**RESUME CHECKLIST (supersedes steps 1–2 of pause 1)**
+0. `git fetch origin`; main still d49e8f1? branches as above? gh installed yet (then `gh pr list`, `gh run list -L 10`)?
+1. Re-run the WP1b fix-round verify. SAME session: `Workflow({scriptPath: "<session>/workflows/scripts/verify-wp1b-fix-round-1-wf_964feb23-1f1.js", resumeFromRunId: "wf_964feb23-1f1"})` (nothing cached — it re-runs). NEW session: run pc-session-2026-11-12/verify-wp1b-fix-round-1.js after pointing its SPEC / FINDINGS_MD paths at real files (DESIGN.md is in docs-programme/; the findings file is pc-session-2026-11-12/wp1b-review-findings.md). If findings survive: fix round 2 (the last allowed), then mutate3.sh + help suites + typecheck/lint/build.
+2. Docs workflow. SAME session: `Workflow({scriptPath: "<session>/workflows/scripts/docs-phase2-packages-wf_6d88c177-2c2.js", resumeFromRunId: "wf_6d88c177-2c2"})` — do NOT edit the script first: every unfinished writer already carries the RESUME NOTE, and the 19 finished writers replay from cache only if their prompts stay byte-identical. NEW session: as pause 1 step 2, but skip all 19 finished pages listed above. Throughput was ~6 pages per resumed stretch; consider letting it run unattended between pauses.
+3–4. As in pause 1 (merge package branches → full suite → WPZ → one PR; owner items).
+
 ## SOFT PAUSE 2026-11-12 (owner's PC session; owner: "prepare for a soft stop before hitting usage limit")
 Both workflows STOPPED by the coordinator. Every branch with work is committed + pushed. main unchanged (d49e8f1); nothing merged, nothing applied in production.
 Files for this section: handoff-coordination/pc-session-2026-11-12/ (workflow scripts, inputs, WP1b findings, mutation script).
