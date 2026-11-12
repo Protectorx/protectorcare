@@ -50,7 +50,7 @@ Until you approve it, the worker's checklist shows "Approved by your manager" as
 
 ### Before you start
 - The worker has sent their onboarding from the phone app or the web Worker Portal. Managers and admins get an "Onboarding ready for review" notification that opens this page.
-- Have the worker's bank and super documents to hand if you want to check the numbers.
+- Have the worker's bank document to hand if you want to check their account: the panel shows the full account number, but only a masked super member number and USI.
 
 ### Where
 | You are | How to get there |
@@ -78,6 +78,7 @@ Page: `/hr/onboarding-approvals` · Tab: **Pending**
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
+| "Still outstanding: {items}." | You clicked **Approve & activate** while a required checklist item is still missing. Approving doesn't fill it in. | Click **Approve anyway** to approve regardless, or close the panel and wait for the worker to finish it. |
 | "Please provide at least 10 characters of feedback" | You clicked **Request changes** with less than 10 characters in **Feedback (required if requesting changes)**. | Say what the worker needs to fix, in at least 10 characters. |
 | "Couldn't load onboarding submissions." | The list of workers didn't load. | Click **Try again**. |
 | "Couldn't check" | The **Before first shift** column didn't load for the list. | Reload the page. |
@@ -160,7 +161,7 @@ Page: `/hr/onboarding-approvals`
 | "That tax file number isn't valid — check the 9 digits." | The number fails the tax file number check. | Check each digit against the paper form. |
 | "That tax file number isn't valid — check the digits." | The server refused the number for the same reason. | Check each digit against the paper form. |
 | "Choose your residency for tax." | No residency is chosen. | Choose the residency on the paper form. |
-| "Answer the tax-free threshold question." | The worker is a resident and the threshold question has no answer. | Choose the answer on the paper form. |
+| "Answer the tax-free threshold question." | The threshold question has no answer. It appears once you choose **Australian resident for tax**. | Choose the residency, then the threshold answer on the paper form. |
 | "Answer the study and training loan question." | The study loan question has no answer. | Choose **Yes** or **No**. |
 | "Type your full name to sign." | The name box has fewer than 2 characters. | Type the name as signed on the paper form. |
 | "Confirm the declaration is true and correct." | The confirmation box isn't ticked. | Tick the box once you've checked the form. |
@@ -186,9 +187,10 @@ Emergency-contact changes apply when you approve them. Bank and super changes ne
 - Company admins and platform admins — the page admits only these roles, and the sidebar link is shown only to them. Managers can't open it.
 - Not the person who raised the request: the server refuses a review of your own change request.
 - Bank and super only: your session must be verified with MFA, and while Tier 2 dual approval is on, a second, different approver must also approve.
+- Tier 2 dual approval is one platform-wide setting that PRTCAS controls. You can't switch it for your organisation.
 
 ### Before you start
-- A worker has asked to change their details. Company admins and platform admins get a notification when a request arrives.
+- A worker has asked to change their details. Company admins and platform admins get a "Profile change request" notification when one arrives. Open this page from the sidebar to decide it.
 - To approve a bank or super change, your session must be verified with MFA. If the page shows a note that approving needs your second factor, use its **Settings → Security** link and click **Turn on two-factor authentication** first.
 - The line under the page heading says whether Tier 2 dual approval is on. If it is, a second company admin must approve each bank or super change after you.
 
@@ -229,7 +231,7 @@ Page: `/admin/profile-change-approvals`
 - The reviewer must be staff of the request's organisation and can't be the person who raised it. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"if v_uid = r.requested_by then raise exception 'you cannot review your own change request'; end if;"`
 - Approving a bank or super change always needs an MFA-verified session, whether dual approval is on or off. — *Source:* `supabase/migrations/20261002050200_tier2_mfa_bank_super.sql` · `"if not public._is_aal2() then raise exception 'mfa_required' using errcode = '42501'; end if;"`
 - While dual approval is on, the first approval is only recorded. The second must come from a different person, and the 24-hour cooling-off starts at the second approval. — *Source:* `supabase/migrations/20261002050200_tier2_mfa_bank_super.sql` · `"if r.first_approved_by = v_uid then raise exception 'second_approver_required' using errcode = '42501'; end if;"`
-- When no dual-approval setting has been saved, dual approval counts as on. — *Source:* `supabase/migrations/20260928130000_admin_prtcas_design.sql` · `"where p.key = 'dual_factor_override'), true);"`
+- Dual approval is one platform-wide setting, switched by PRTCAS on its Access & roles page. It starts on, and counts as on when no setting is saved. — *Source:* `supabase/migrations/20260928130000_admin_prtcas_design.sql` · `"insert into public.platform_policies (key, value) values ('dual_factor_override', 'true'::jsonb)"` ; `supabase/migrations/20260928130000_admin_prtcas_design.sql` · `"where p.key = 'dual_factor_override'), true);"` ; `supabase/migrations/20260928130000_admin_prtcas_design.sql` · `"-- Access & roles (PRTCAS-only): the policy switch"`
 - An approved bank or super change takes effect 24 hours after the final approval. A scheduled job applies due changes every 30 minutes, so it can land up to half an hour after the time shown. — *Source:* `supabase/migrations/20261002050200_tier2_mfa_bank_super.sql` · `"v_eff := now() + interval '24 hours';"` ; `supabase/migrations/20260724010000_module6b_profile_change_review_cooling_off.sql` · `"'apply-due-profile-changes', '*/30 * * * *'"`
 - An emergency-contact change applies as soon as it is approved, with no MFA check and no second approver. — *Source:* `supabase/migrations/20261002050200_tier2_mfa_bank_super.sql` · `"emergency contact changes are unchanged (one Tier 2 approver, applied at once, no MFA)."`
 - Rejecting is always a single action, and a reason is optional. — *Source:* `supabase/migrations/20261002050200_tier2_mfa_bank_super.sql` · `"rejecting stays a single action at any level"` ; `src/pages/ProfileChangeApprovals.tsx` · `"p_note: reviewNote || null"`
