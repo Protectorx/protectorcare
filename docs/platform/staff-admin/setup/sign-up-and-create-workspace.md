@@ -21,6 +21,7 @@ sources:
   - src/pages/Admin.tsx
   - src/components/admin/TenantRegistrationPanel.tsx
   - src/components/CommandPalette.tsx
+  - src/lib/modules.ts
   - supabase/migrations/20261028150000_resync_function_text_to_repo.sql
 covers: [signup-create-workspace]
 gaps: [GAP-001]
@@ -59,7 +60,7 @@ Page: `/signup`
 
 ### Steps
 1. Open the sign-up page (**Create your account**). `→ /signup`
-2. If you came from a plan on the pricing page, check the **Selected plan:** line. To pick another plan, click **change**.
+2. If you came from a plan on the pricing page, check the **Selected plan:** line. It shows the plan's internal name, so Growth appears as *professional*. To pick another plan, click **change**.
 3. Type your name in **Full name**.
 4. Type your organisation's name in **Company name**.
 5. Type your email address in **Work email**.
@@ -113,6 +114,7 @@ Prove the email address is yours, then sign in so ProtectorCare can take you to 
 
 ### Before you start
 - You've clicked **Create account** and seen **Check your email**.
+- If you chose a plan with **Start free trial** on the pricing page, keep the tab you signed up in open. After you click the link in the email, go back to that tab, click **Back to login** and finish there. A workspace set up in another tab or browser starts as a free workspace.
 
 ### Where
 | You are | How to get there |
@@ -182,7 +184,7 @@ Page: `/dashboard`
 ### What you see after
 - "Workspace created! Reloading…" — the page reloads into your new workspace, and you are its company admin.
 - Your 30-day trial starts when the workspace is created.
-- To check your registration answer, press Ctrl/Cmd+K, choose **Admin** under **Navigation**, and open the **Registration** tab. It shows **Registered & verified**, **Registered — pending verification** or **Under umbrella**. If it shows **Not declared**, your answer wasn't saved: declare it there.
+- To check your registration answer, press Ctrl/Cmd+K, choose **Admin** under **Navigation**, and open the **Registration** tab. The row for the service you picked shows **Registered & verified**, **Registered — pending verification** or **Under umbrella**. If that row shows **Not declared**, your answer wasn't saved: declare it there. The row for the other service shows **Not declared** until you declare it.
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -195,6 +197,8 @@ Page: `/dashboard`
 | "Something went wrong" | Something unexpected stopped the set-up. | Check your connection, then click **Create Workspace** again. |
 
 ### Rules behind it
+- Continue on Your Company stays greyed out while the company name has fewer than 2 characters or the ABN box has a problem. Continue on Your Name stays greyed out while the name has fewer than 2 characters. — *Source:* `src/components/OnboardingWizard.tsx` · `"disabled={companyName.length < 2 || !!abnProblem}"` ; `src/components/OnboardingWizard.tsx` · `"disabled={fullName.length < 2}"`
+- Create Workspace stays greyed out until you answer the registration question and, if you answered yes, until the number box holds at least 2 characters. — *Source:* `src/components/OnboardingWizard.tsx` · `"disabled={loading || !regStatus || (regStatus === "registered" && regNumber.trim().length < 2)}"`
 - Finishing the wizard creates the organisation, links your login to it and makes you its company admin. — *Source:* `supabase/functions/atomic-onboard/index.ts` · `"role: "company_admin""`
 - Every workspace created this way starts a 30-day trial. — *Source:* `supabase/functions/atomic-onboard/index.ts` · `"is a 30-day trial of whichever plan it picked"`
 - The plan you picked on the pricing page is kept only in that browser tab. If you finish the wizard in another tab or browser, for example the one the confirmation link opened, the workspace starts as a free workspace. A company admin can change the plan later on the Subscription page (`/settings/subscription`). — *Source:* `src/pages/Pricing.tsx` · `"sessionStorage.setItem("protectorcare:pending_plan", code);"` ; `src/components/OnboardingWizard.tsx` · `"plan: pendingPlan || "free""`

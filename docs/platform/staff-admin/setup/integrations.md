@@ -27,6 +27,9 @@ sources:
   - supabase/functions/public-api/index.ts
   - supabase/migrations/20260909150000_phaseH1_public_api_webhooks_adm.sql
   - supabase/migrations/20260910150000_phaseK_verification_hardening.sql
+  - supabase/migrations/20260908150000_phaseF1_ops_inbox.sql
+  - supabase/migrations/20260911090000_phaseL_ops_actions_act.sql
+  - supabase/migrations/20260930040200_platform_ops_monitoring_billing.sql
   - src/components/AppSidebar.tsx
   - src/lib/modules.ts
   - src/components/CommandPalette.tsx
@@ -42,7 +45,7 @@ last_verified: 444becf
 These pages connect your organisation to services outside ProtectorCare. You can check which
 platform integrations (email, SMS, Stripe, accounting and others) are working, run ProtectorCare's AI
 features on your own AI account, send your organisation's email from your own domain, and give other
-systems access through the API and webhooks. The same page holds the automated decision-making
+systems access through the API and webhooks. The API page also holds the automated decision-making
 register behind your privacy policy. All four pages are for company admins and platform admins only;
 managers can't open them. The platform integrations themselves are set up by ProtectorCare: on the
 Integrations Status page you can see their state, but you can't change it.
@@ -77,7 +80,8 @@ Page: `/settings/integrations`
 ### What you see after
 - Each badge is explained under the card's name: **Live** "Fully operational", **Beta** "Working, not battle-tested", **Manual (beta)** "Functionality exists; integration step done by humans during beta", **Planned** "On the roadmap, not yet built", **Disabled** "Explicitly turned off".
 - When a live check fails, the card shows a red badge such as **Not configured**, **Degraded** or **Partly configured**, and "Down — not working right now" under its name, whatever its written status says.
-- Cards with a live check: email, SMS, Stripe, bank feeds and accounting. Each card also shows "Last updated {date}", the date its text was last changed.
+- The email, SMS, Stripe and accounting cards always have a live check. The bank feeds card shows one only when bank feeds aren't set up. Each card also shows "Last updated {date}", the date its text was last changed.
+- The **You're in beta** box says you'll be told as each integration goes fully live, but changing a card sends no notification. Check this page again before you rely on an integration.
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -112,7 +116,7 @@ Run the AI features in ProtectorCare on your organisation's own AI account and k
 
 ### Who can do this
 - Company admins and platform admins. The route admits only these roles, and the server refuses anyone else. A platform admin connects their own organisation's AI.
-- It is free on every plan: the page is not switched on or off as a module. The **MCP / AI Connection** sidebar link appears only when that module is switched on.
+- **Apps & modules** shows it as a free add-on. The page itself isn't switched on or off as a module: you can always open it. Only the **MCP / AI Connection** sidebar link needs that module switched on.
 
 ### Before you start
 - For **Anthropic (Claude)** or **OpenAI (ChatGPT)**, have an API key from that provider ready.
@@ -137,8 +141,9 @@ Page: `/settings/ai-connection`
 
 ### What you see after
 - "Connection saved — it will be verified on first use" — the connection is saved, and **Status** shows **connected, not yet verified**.
-- **Status** changes to **connected & verified** only after a real AI call through your connection succeeds. If a call fails, **Status** shows "Last attempt failed: {error}", and the call is not re-run on ProtectorCare's AI.
-- To change the provider, model, endpoint or key later, fill in **Update connection** and click **Save changes**. Leave **API key** blank to keep the stored key. Saving any change clears the verification until the next successful call.
+- **Status** changes to **connected & verified** only after a real AI call through your connection succeeds. If a call fails, **Status** goes back to **connected, not yet verified** and shows "Last attempt failed: {error}". The call is not re-run on ProtectorCare's AI.
+- To change the provider, model, endpoint or key later, fill in **Update connection** and click **Save changes**, leaving **API key** blank to keep the stored key. To stop using your own AI, click **Disconnect and delete credential**.
+- Saving any change clears the verification until the next successful call.
 - **Status** also says whether the help assistant runs on this connection: "The help assistant's AI uses this connection · model {model}" when it does.
 
 ### If something goes wrong
@@ -154,7 +159,7 @@ Page: `/settings/ai-connection`
 - The key is encrypted before it is stored, and no one using the app can read it back. The page only shows whether a key is stored. — *Source:* `supabase/migrations/20260815110000_mcp_ai_connection.sql` · `"v_enc := pgp_sym_encrypt(btrim(_api_key), v_key);"`
 - A blank API key on an existing connection keeps the stored key. — *Source:* `supabase/migrations/20260815110000_mcp_ai_connection.sql` · `"if coalesce(btrim(_api_key), '') <> '' then"`
 - Endpoint addresses must be https. — *Source:* `supabase/migrations/20260815110000_mcp_ai_connection.sql` · `"raise exception 'endpoint URL must be https'"`
-- Saving any change clears the verified mark. Only the server, after a real call through your connection, can set it again. — *Source:* `supabase/migrations/20260815110000_mcp_ai_connection.sql` · `"verified_at = null,"` ; `supabase/migrations/20260815110000_mcp_ai_connection.sql` · `"Only an edge function that actually made the call may set verified_at"`
+- Saving any change clears the verified mark. Only the server, after a real call through your connection, can set it again, and a failed call clears it. — *Source:* `supabase/migrations/20260815110000_mcp_ai_connection.sql` · `"verified_at = null,"` ; `supabase/migrations/20260815110000_mcp_ai_connection.sql` · `"Only an edge function that actually made the call may set verified_at"` ; `supabase/migrations/20260815110000_mcp_ai_connection.sql` · `"set verified_at = case when _ok then now() else null end,"`
 - A call on your connection that fails is never re-run on ProtectorCare's AI key. — *Source:* `supabase/functions/_shared/tenant-ai.ts` · `"A tenant connection that FAILS never silently falls back to the platform key."`
 - **Connect** stays greyed out until the provider's required box (endpoint or key) is filled. — *Source:* `src/pages/AiConnection.tsx` · `"(!p.needsUrl || endpointUrl.trim().length > 0) &&"`
 
@@ -176,7 +181,7 @@ route: /settings/ai-connection
 ## Disconnect your AI connection
 
 ### What it's for
-Stop using your own AI account and delete the stored key. AI features then use ProtectorCare's AI again.
+Stop using your own AI account and delete the stored key. AI features then go back to ProtectorCare's own AI, where the platform has one set up.
 
 ### Who can do this
 - Company admins and platform admins. The route admits only these roles, and the server refuses anyone else.
@@ -209,7 +214,7 @@ Page: `/settings/ai-connection`
 
 ### Rules behind it
 - Disconnecting deletes the connection and its key rather than switching it off. — *Source:* `supabase/migrations/20260815110000_mcp_ai_connection.sql` · `"delete from public.tenant_ai_connections where tenant_id = v_tenant;"`
-- With no connection, AI features use ProtectorCare's key. — *Source:* `supabase/functions/_shared/tenant-ai.ts` · `"and through the platform's key only when they have not."`
+- With no connection of your own, AI features use ProtectorCare's key when one is set up. — *Source:* `supabase/functions/_shared/tenant-ai.ts` · `"and through the platform's key only when they have not."`
 
 ### Related
 - [Connect your own AI (Anthropic, OpenAI, MCP or Ollama)](#connect-your-own-ai-anthropic-openai-mcp-or-ollama)
@@ -260,14 +265,16 @@ Page: `/settings/email-domain`
 | "That is a domain ending (like com.au), not your organisation's domain." | You typed only the ending. | Type the full domain. |
 | "Amazon SES is not configured for this platform, so a domain cannot be added or verified yet." | ProtectorCare's email service is not set up, so **Add domain** is greyed out. | Contact ProtectorCare support. |
 | "Bounce and complaint tracking (Amazon SNS) is not configured, so a domain cannot be added yet." | A platform setting is missing, so **Add domain** is greyed out. | Contact ProtectorCare support. |
+| "The email configuration could not be checked, so a domain cannot be added right now." | The page couldn't ask whether ProtectorCare's email service is set up. A red **Could not check the email configuration** box shows the reason. | Click **Try again** in that box. If it keeps failing, contact ProtectorCare support. |
 | "Only a company admin of this organisation can add an email domain (platform admins cannot add one on an organisation's behalf)." | You are signed in as a platform admin without the company admin role. | Ask a company admin of the organisation to add it. |
 | "that domain is already set up by another organisation" | Another organisation on ProtectorCare has this domain. | If the domain is yours, contact ProtectorCare support. |
 | "that domain overlaps a domain another organisation has set up" | Another organisation has verified a parent domain or subdomain of it. | If the domain is yours, contact ProtectorCare support. |
 | "that domain was verified by another organisation on this platform. A platform admin must confirm the new owner and release it (Tenant email domains) before it can be added" | Another organisation verified this domain before. | Contact ProtectorCare support to confirm you own it. |
 | "This domain is already registered in the platform's Amazon SES account (an earlier setup that was not removed). Ask platform support to remove it, then try again." | An old setup of this domain was never removed. | Contact ProtectorCare support, then add it again. |
 | "Amazon SES has not returned the DKIM records for this domain yet. Use “Check status” to fetch them." | The records aren't ready yet. | Click **Check status**. |
-| "Verification failed" | Amazon SES could not confirm the DKIM records. | Check each record against the table exactly, then click **Check status**. |
+| "Verification failed" | Amazon SES could not confirm the DKIM records, or the domain overlaps one another organisation has verified (a red box under the domain says so). | Check each record against the table exactly, then click **Check status**. |
 | "Amazon SES has no identity for this domain. Remove it and add it again." | The domain is missing on the email service. | Click **Remove domain**, then add it again and publish the new records. |
+| "This domain overlaps a domain another organisation on this platform has verified, so it cannot be used. Contact platform support." | Another organisation has verified this domain, or a parent domain or subdomain of it, so yours shows **Verification failed** even if your records are right. | If the domain is yours, contact ProtectorCare support. |
 | "Email is being signed for {domain}. The MAIL FROM records (mail.{domain}) are not verified yet" | Email already goes from your domain, but bounces use Amazon's address. | Publish the **MAIL FROM** and **SPF** records from the table. |
 | "Status check failed: {detail}" | Amazon SES didn't answer the check. | Try **Check status** again later. |
 
@@ -275,6 +282,7 @@ Page: `/settings/email-domain`
 - Only your organisation's own company admins can add a domain. — *Source:* `supabase/functions/tenant-email-domain/index.ts` · `"Only a company admin of this organisation can add an email domain."` ; `supabase/migrations/20261001030000_tenant_email_domains.sql` · `"only the tenant's OWN company admins add (or re-add) a claim"`
 - An organisation has one active domain. Remove the current one before you add another. — *Source:* `supabase/migrations/20261001030000_tenant_email_domains.sql` · `"domain_exists: remove the current email domain before adding another"`
 - A domain counts as verified when Amazon SES confirms its DKIM records. MAIL FROM records that are still pending only mean bounces use Amazon's address. — *Source:* `supabase/migrations/20261001030000_tenant_email_domains.sql` · `"v_status := case when v_dkim = 'SUCCESS' and coalesce(p_verified_for_sending, false) then 'verified'"`
+- A domain that overlaps one another organisation has verified (the same domain, a parent or a subdomain) is never marked verified. — *Source:* `supabase/migrations/20261001030000_tenant_email_domains.sql` · `"if another tenant has verified an overlapping domain (and it has not"`
 - An unverified claim expires 7 days after it is added. Once a domain has verified, it never expires. — *Source:* `supabase/migrations/20261001030000_tenant_email_domains.sql` · `"claim_expires_at      timestamptz default (now() + interval '7 days')"` ; `supabase/migrations/20261001030000_tenant_email_domains.sql` · `"claim_expires_at = case when ever_verified or v_status = 'verified' then null else claim_expires_at end"`
 - The address is chosen when each email is sent. Until the domain is verified, the platform address is used, and sign-in and account email always uses the platform address. — *Source:* `supabase/migrations/20261001030000_tenant_email_domains.sql` · `"if d.status <> 'verified' then"` ; `supabase/functions/_shared/email-domain.ts` · `"Platform email (sign-in, account) always uses the platform address."`
 - Pending domains are re-checked every 30 minutes, and verified domains at least once a day, so a domain whose records were taken down falls back to the platform address. — *Source:* `supabase/functions/tenant-email-domain/index.ts` · `"refresh_pending  service role only (pg_cron, every 30 min)"`
@@ -508,7 +516,7 @@ route: /api-integrations
 ## Add, disable or redeliver a webhook
 
 ### What it's for
-Send signed event notifications to another system's web address, and turn them off or resend them when needed. The events are `shift.completed`, `timesheet.approved`, `claim.rejected`, `booking.confirmed`, `screening.expiring` and `incident.reported`.
+Send signed event notifications to another system's web address, and turn them off or resend them when needed. The events are `shift.completed`, `timesheet.approved`, `claim.rejected`, `booking.confirmed`, `screening.expiring` and `incident.reported`. `incident.reported` means a regulator notification is falling due, not that an incident has just been reported: see Rules behind it.
 
 ### Who can do this
 - Company admins and platform admins. The route admits only these roles, and only they can add or change an endpoint.
@@ -534,20 +542,21 @@ Page: `/api-integrations`
 5. Click **Add**.
 6. Click **Secret** on the endpoint's row to copy its signing secret, and give it to the receiving system so it can check each delivery's signature.
 7. To stop deliveries, click **Disable** on the row. Click **Re-enable** to start them again.
-8. To resend a failed delivery, find it under **Recent deliveries** and click **Redeliver**.
+8. To resend a delivery that has stopped retrying (marked `dead`), find it under **Recent deliveries** and click **Redeliver**.
 
 ### What you see after
 - "Endpoint added — the signing secret is in the list below." — the endpoint is listed as **active**, with its events.
 - "Endpoint disabled — no further deliveries." or "Endpoint re-enabled — the failure counter was reset." after **Disable** or **Re-enable**. A disabled endpoint shows the reason under it, for example "disabled by an administrator".
 - "Queued for redelivery (endpoint re-armed if the breaker had tripped)." — the delivery is tried again on the next run, within about 5 minutes.
-- After 10 failed deliveries in a row, the endpoint is disabled and your organisation's managers and admins get a notification titled "Webhook endpoint disabled".
+- After 10 failed deliveries in a row, the endpoint is disabled and your organisation's managers and admins get a notification titled "Webhook endpoint disabled". If a delivery finds that the address leads to a private or internal address, the endpoint is disabled straight away and the notification is titled "Webhook endpoint blocked".
+- Under **Recent deliveries**, each delivery shows `delivered`, `pending` (still being retried) or `dead` (no more retries), with its number of attempts and the last error.
 
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
 | "Webhook URL rejected: {reason}" | The address is not a public https:// address: for example it uses http://, has no full host name, or points at a private or internal address. | Use the receiving system's public https:// address. |
 | "Subscribe to at least one event" | No event is ticked. | Tick at least one event, then click **Add**. |
-| "circuit breaker: {n} consecutive delivery failures (last: {error})" | Deliveries kept failing, so the endpoint was disabled. | Fix the receiving system, then click **Redeliver** on a failed delivery: that turns the endpoint back on. |
+| "circuit breaker: {n} consecutive delivery failures (last: {error})" | Deliveries kept failing, so the endpoint was disabled. | Fix the receiving system, then click **Re-enable**, or click **Redeliver** on a `dead` delivery to resend it, which also turns the endpoint back on. |
 | "blocked destination: {reason}" | When a delivery was tried, the address pointed at a private or internal address, so the endpoint was disabled. | Change the receiving system to a public https:// address, then add it as a new endpoint. |
 | "endpoint disabled (circuit breaker)" | This delivery was waiting when its endpoint was disabled. | Click **Redeliver** once the receiving system works again. |
 
@@ -555,7 +564,10 @@ Page: `/api-integrations`
 - Each delivery is signed with HMAC-SHA256 in an X-Signature header, and receivers should reject anything older than 5 minutes. — *Source:* `src/pages/ApiIntegrations.tsx` · `"reject anything older than 5 minutes"` ; `supabase/functions/deliver-webhooks/index.ts` · `"hmacSha256Hex(ep.secret"`
 - The delivery worker runs every 5 minutes. A failed delivery is retried with growing waits of up to 24 hours, and gives up after 12 attempts. — *Source:* `supabase/functions/deliver-webhooks/index.ts` · `"const MAX_ATTEMPTS = 12;"` ; `supabase/functions/deliver-webhooks/index.ts` · `"Math.min(2 ** attempts, 1440)"` ; `supabase/migrations/20260909150000_phaseH1_public_api_webhooks_adm.sql` · `"select cron.schedule('deliver-webhooks', '*/5 * * * *', $$"`
 - Ten failures in a row disable the endpoint and notify the organisation's managers and admins. — *Source:* `supabase/functions/deliver-webhooks/index.ts` · `"const BREAKER_THRESHOLD = 10;"`
-- **Redeliver** also turns a disabled endpoint back on. — *Source:* `supabase/migrations/20260909150000_phaseH1_public_api_webhooks_adm.sql` · `"Re-arm the endpoint if the breaker tripped."`
+- **Redeliver** also turns a disabled endpoint back on, even one you disabled yourself. Don't redeliver to an endpoint you switched off on purpose. — *Source:* `supabase/migrations/20260909150000_phaseH1_public_api_webhooks_adm.sql` · `"Re-arm the endpoint if the breaker tripped."` ; `supabase/migrations/20260909150000_phaseH1_public_api_webhooks_adm.sql` · `"where id = d.endpoint_id and is_active = false;"`
+- A delivery is marked `dead` after its last retry, or straight away when its endpoint was already disabled. **Redeliver** shows only on deliveries that are no longer being retried. — *Source:* `supabase/functions/deliver-webhooks/index.ts` · `"status: isDead ? "dead" : "pending","` ; `src/pages/ApiIntegrations.tsx` · `"(d.status === "failed" || d.status === "dead") &&"`
+- `incident.reported` is not sent when an incident is reported. An hourly check sends it when a regulator notification for an incident is due within 48 hours, or overdue, and hasn't been submitted. `screening.expiring` is sent when a worker's cleared screening check expires within 14 days, or their screening is in a blocking state. Each is sent once per situation. — *Source:* `supabase/migrations/20260909150000_phaseH1_public_api_webhooks_adm.sql` · `"screening.expiring + incident.reported ride the ops-exception inserts"` ; `supabase/migrations/20260909150000_phaseH1_public_api_webhooks_adm.sql` · `"the sweep already dedupes, so the webhook fires once per situation."` ; `supabase/migrations/20260911090000_phaseL_ops_actions_act.sql` · `"incident_clock: a regulator notification due within 48h (or overdue) and"` ; `supabase/migrations/20260911090000_phaseL_ops_actions_act.sql` · `"screening_block: a cleared check expiring within 14 days, or a worker in a"` ; `supabase/migrations/20260908150000_phaseF1_ops_inbox.sql` · `"select cron.schedule('ops-inbox-sweep', '17 * * * *',"`
+- **Events** starts with `claim.rejected` ticked. — *Source:* `src/pages/ApiIntegrations.tsx` · `"events: ["claim.rejected"] as string[]"`
 - Redirects are never followed, and private, loopback and cloud-metadata addresses are refused. — *Source:* `supabase/functions/deliver-webhooks/index.ts` · `"Never follow redirects"` ; `supabase/functions/_shared/url-safety.ts` · `"cloud metadata hosts are not allowed"`
 - Events fire from the records themselves, whichever screen changed them: for example `shift.completed` fires when a shift's status becomes completed. — *Source:* `supabase/migrations/20260909150000_phaseH1_public_api_webhooks_adm.sql` · `"Emitters, bound at the ROW so every path fires them."`
 - **Recent deliveries** shows the last 30 deliveries and refreshes every minute. — *Source:* `src/pages/ApiIntegrations.tsx` · `".limit(30)"` ; `src/pages/ApiIntegrations.tsx` · `"refetchInterval: 60_000"`

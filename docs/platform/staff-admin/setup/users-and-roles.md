@@ -5,6 +5,7 @@ roles: [platform_admin, company_admin]
 modules: []
 routes: [/settings?tab=team, /admin?tab=users, /admin?tab=audit, /admin?tab=permissions]
 sources:
+  - src/components/GlobalSearch.tsx
   - src/pages/Admin.tsx
   - src/lib/user-roles.ts
   - src/pages/Settings.tsx
@@ -12,8 +13,10 @@ sources:
   - supabase/migrations/20260929000100_audit_money_write_security.sql
   - supabase/migrations/20260308133026_1c66fa33-f169-40ef-9b59-de681b40077f.sql
   - src/components/PermissionsMatrix.tsx
+  - src/lib/search/module-search.ts
   - src/components/CommandPalette.tsx
   - src/lib/modules.ts
+  - src/lib/module-tiers.ts
   - src/components/AccountMenu.tsx
   - src/components/AppSidebar.tsx
   - src/components/admin/GlobalControlWizard.tsx
@@ -52,7 +55,7 @@ have a login in your organisation, because no screen in ProtectorCare can create
 ### Where
 | You are | How to get there |
 |---|---|
-| Company admin | Top-right avatar (**Account menu**) → **Profile & settings** → **Team** tab |
+| Company admin | Top-right avatar (**Account menu**) → **Profile & settings** → **Team** tab, or click your name at the bottom of the sidebar (**Settings menu**) → **Settings & Admin** → **Team** tab |
 | Platform admin | Top-right avatar (**Account menu**) → **Profile & settings** → **Team** tab |
 
 Page: `/settings?tab=team` · Tab: **Team** (`?tab=team`)
@@ -62,7 +65,7 @@ Page: `/settings?tab=team` · Tab: **Team** (`?tab=team`)
 2. Open the **Team** tab. `→ /settings?tab=team`
 3. Look for the person under **Team Members**.
 4. If they are listed, give them the role they need on the Admin page (see [Make someone a manager or company admin, or remove a role](#make-someone-a-manager-or-company-admin-or-remove-a-role)).
-5. If they are a support worker, invite them to the phone app instead: open **Employees** in the sidebar and click **Invite to mobile** on their row.
+5. If they are a support worker, invite them to the phone app instead: in the sidebar, open **Employees** (under **Human Resources**) and click **Invite to mobile** on their row.
 6. If they are an office colleague who isn't listed, contact ProtectorCare support to get them a login in your organisation.
 
 ### What you see after
@@ -95,7 +98,7 @@ Open the Admin page, where you change people's roles and read your organisation'
 link in the sidebar, so you open it from the search box.
 
 ### Who can do this
-- Company admins and platform admins. The page's route admits only those two roles.
+- Company admins and platform admins. The page's route admits only those two roles, and the search box doesn't offer **Admin** to managers, employees or viewers.
 
 ### Before you start
 Nothing needs to be set up first.
@@ -103,14 +106,14 @@ Nothing needs to be set up first.
 ### Where
 | You are | How to get there |
 |---|---|
-| Company admin | Ctrl/Cmd+K → **Navigation** → **Admin** |
-| Platform admin | Ctrl/Cmd+K → **Navigation** → **Admin** |
+| Company admin | Search box at the top of the page → type admin → **Admin** under **Modules**, or Ctrl/Cmd+K → **Navigation** → **Admin** |
+| Platform admin | Search box at the top of the page → type admin → **Admin** under **Modules**, or Ctrl/Cmd+K → **Navigation** → **Admin** |
 
 Page: `/admin?tab=users` · Tab: **Users & Roles** (`?tab=users`)
 
 ### Steps
-1. Press Ctrl+K (⌘K on a Mac) to open the search box.
-2. Without typing anything, choose **Admin** in the **Navigation** list. `→ /admin?tab=users`
+1. Click the search box at the top of the page (**Search modules, records...**) and type admin.
+2. Choose **Admin** under **Modules**. `→ /admin?tab=users`
 3. Open the tab you need, for example **Users & Roles** or **Audit Log**.
 
 ### What you see after
@@ -120,18 +123,21 @@ Page: `/admin?tab=users` · Tab: **Users & Roles** (`?tab=users`)
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "No results found." | You typed in the search box. Once two or more characters are typed, the **Navigation** list is hidden and only records are searched. | Clear the search box, then choose **Admin** from the **Navigation** list. |
+| "No matches for '{text}'" | Nothing matches what you typed in the search box at the top of the page. Managers, employees and viewers aren't offered **Admin** there. | Check the spelling. If you typed admin and still see this, your login is not a company admin: ask a company admin in your organisation. |
+| "No results found." | You typed in the Ctrl/Cmd+K search box. Once two or more characters are typed, its **Navigation** list is hidden and only records are searched. | Clear the box, then choose **Admin** from the **Navigation** list, or use the search box at the top of the page instead. |
 
 If ProtectorCare takes you to your usual home page instead of the Admin page, your login is not a company
 admin. Ask a company admin in your organisation to give you the role.
 
 ### Rules behind it
 - Only company admins and platform admins can open the Admin page. Anyone else is sent to their own home page, without a message. — *Source:* `src/App.tsx` · `"<ModuleRoute moduleId="admin" roles={["platform_admin", "company_admin"]}><Admin />"` ; `src/components/ProtectedRoute.tsx` · `"Send them to their own home instead."`
-- The search box shows the **Navigation** list only while fewer than 2 characters are typed. — *Source:* `src/components/CommandPalette.tsx` · `"{debouncedQuery.length < 2 && ("`
+- The Admin page can't be switched off: it is one of the platform modules that are always on. — *Source:* `src/lib/module-tiers.ts` · `"export const PLATFORM_MODULES = ["dashboard", "settings", "app-store", "admin", "install"];"`
+- The search box at the top of the page doesn't offer **Admin** to managers, employees or viewers. — *Source:* `src/lib/search/module-search.ts` · `"const ADMIN_ONLY_IDS = new Set(["install", "monitoring", "enterprise", "data-migration", "admin", "webhooks"]);"`
+- The Ctrl/Cmd+K box shows the **Navigation** list only while fewer than 2 characters are typed. — *Source:* `src/components/CommandPalette.tsx` · `"{debouncedQuery.length < 2 && ("`
 - The page opens on the Users & Roles tab unless the link names another tab. — *Source:* `src/pages/Admin.tsx` · `"const initialTab = searchParams.get("tab") || "users";"`
 
 ### Not available
-> There is no sidebar link to the Admin page. **Settings & Admin** in the sidebar's settings menu opens Settings, not the Admin page. (GAP-016)
+> There is no sidebar link to the Admin page. **Settings & Admin**, in the menu under your name at the bottom of the sidebar, opens Settings, not the Admin page. (GAP-016)
 
 ### Related
 - [Make someone a manager or company admin, or remove a role](#make-someone-a-manager-or-company-admin-or-remove-a-role)
@@ -148,28 +154,28 @@ company_admin, manager, employee and viewer, and a person can hold more than one
 - Platform admins, who can also give and remove the platform_admin role. Company admins can't.
 
 ### Before you start
-- The person must already have a login in your organisation, so that they are listed in **Users & Role Management**. A new office login comes from ProtectorCare support (see [Add an office colleague: what works today](#add-an-office-colleague-what-works-today)).
+- The person must already have a login in your organisation, so that they are listed in **Users & Role Management**. A new office login comes from ProtectorCare support.
 - To take **company_admin** away from someone, another person in your organisation must already hold it.
 
 ### Where
 | You are | How to get there |
 |---|---|
-| Company admin | Ctrl/Cmd+K → **Navigation** → **Admin** → **Users & Roles** tab |
-| Platform admin | Ctrl/Cmd+K → **Navigation** → **Admin** → **Users & Roles** tab |
+| Company admin | Search box at the top of the page → type admin → **Admin** → **Users & Roles** tab |
+| Platform admin | Search box at the top of the page → type admin → **Admin** → **Users & Roles** tab |
 
 Page: `/admin?tab=users` · Tab: **Users & Roles** (`?tab=users`)
 
 ### Steps
-1. Press Ctrl+K (⌘K on a Mac) and, without typing, choose **Admin** under **Navigation**. `→ /admin?tab=users`
+1. In the search box at the top of the page, type admin and choose **Admin** under **Modules**. `→ /admin?tab=users`
 2. On the **Users & Roles** tab, find the person in **Users & Role Management**.
 3. To give a role, open **Add role...** in their row and choose the role, for example **manager** or **company_admin**.
 4. To remove a role, click the × on that role's badge under **Current Roles**.
 5. In the confirmation box, click **Remove role**.
 
 ### What you see after
-- "Role added" or "Role removed" — their row changes straight away. If they are signed in, their own screens change after they reload the page or sign in again.
-- Removing your own **company_admin** role takes the Admin page away from you. The confirmation box warns "You will lose access to this Admin page immediately."
+- "Role added" or "Role removed" — their row changes straight away. If they are signed in, their own screens catch up when their app next loads their account, for example when they reload the page or sign in again.
 - "They already have the {role} role." or "They no longer had the {role} role." — someone else made the same change first, so nothing more changed.
+- If you remove your own **company_admin** role, the confirmation box warns "You will lose access to this Admin page immediately." From then on the server refuses any role change you try, and the Admin page closes for you when your account next loads.
 - A row that reads **Auditor login — can't hold other roles** has no **Add role...** list. Auditor logins stay read-only.
 
 ### If something goes wrong
@@ -186,15 +192,17 @@ Page: `/admin?tab=users` · Tab: **Users & Roles** (`?tab=users`)
 ### Rules behind it
 - Signed-in users can't write roles directly. Every change goes through two server functions that check who is asking. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"revoke insert, update, delete on public.user_roles from authenticated, anon;"`
 - A company admin can change roles only for people in their own organisation, and never the platform_admin role. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"You can change roles only for people in your organisation."` ; `supabase/migrations/20261029130000_two_person_identity.sql` · `"Only a platform admin can give or remove platform_admin."`
+- The × on a platform_admin badge is greyed out unless you are a platform admin, and platform_admin is offered in **Add role...** only to platform admins. — *Source:* `src/pages/Admin.tsx` · `"(r.role === "platform_admin" && !isPlatformAdmin)"` ; `src/pages/Admin.tsx` · `"const assignableRoles = isPlatformAdmin ? ALL_ROLES : TENANT_ASSIGNABLE_ROLES;"`
 - An organisation always keeps at least one company admin. The page checks before it asks you to confirm, and the database refuses the removal too. — *Source:* `src/pages/Admin.tsx` · `"if (admins <= 1) {"` ; `supabase/migrations/20260929000100_audit_money_write_security.sql` · `"Never remove a tenant's last company_admin (self-lockout)."`
 - The auditor role is never given on this tab, and an auditor login can hold no other role. Auditor logins are created separately, on the Auditors tab. — *Source:* `src/pages/Admin.tsx` · `"const ALL_ROLES: AppRole[] = ["platform_admin", "company_admin", "manager", "employee", "viewer"];"` ; `supabase/migrations/20261029130000_two_person_identity.sql` · `"Auditor access is issued with Create auditor, which makes a dedicated auditor login."`
 - The manager, company_admin and platform_admin roles can be given only to a login that belongs to an organisation. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"%s can be given only to someone who belongs to an organisation."`
-- Every role change is written to the role history and to your organisation's audit log. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"case _op when 'grant' then 'user_role_granted' else 'user_role_revoked' end"`
+- The list shows only logins whose profile belongs to your organisation. — *Source:* `src/pages/Admin.tsx` · `"const { data: profiles, error: profilesError } = await supabase.from("profiles").select("*").eq("tenant_id", tenant.id);"`
+- Every role change is written to the role history and to your organisation's audit log. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"insert into public.user_role_history (op, user_id, role, tenant_id, actor, via, source, reason, role_row_id)"` ; `supabase/migrations/20261029130000_two_person_identity.sql` · `"case _op when 'grant' then 'user_role_granted' else 'user_role_revoked' end"`
 - A change is reported only when the server confirms it happened. — *Source:* `src/lib/user-roles.ts` · `"if (r?.granted === true) return { already: false };"` ; `src/lib/user-roles.ts` · `"if (r?.revoked === true) return { missing: false };"`
-- A person's roles are read when their app loads their account, which happens again when they reload the page or sign in. — *Source:* `src/contexts/AuthContext.tsx` · `"Fetch user roles (a failure here must not leave roles = [] as if the user had none)."`
+- A person's roles are read each time their app loads their account: when the page loads, when they sign in, and when their session changes. — *Source:* `src/contexts/AuthContext.tsx` · `"Fetch user roles (a failure here must not leave roles = [] as if the user had none)."` ; `src/contexts/AuthContext.tsx` · `"supabase.auth.onAuthStateChange("`
 
 ### Not available
-> The **Permissions** tab (**Permissions Matrix**) saves ticks for each role, but nothing in ProtectorCare reads them. Changing these has no effect today. (GAP-006)
+> The **Permissions** tab (**Permissions Matrix**) saves ticks for each role, but nothing in ProtectorCare reads them. Changing these has no effect today, even when the page confirms the change. (GAP-006)
 
 > In the Control Wizard, **Users & Permissions** only opens Settings. It has no role controls. (GAP-012)
 
@@ -212,13 +220,18 @@ roles: [platform_admin, company_admin]
 modules: []
 surface: desktop
 route: /admin?tab=users
+checks:
+  - file: src/lib/modules.ts
+    text: 'id: "admin", name: "Admin"'
+  - file: src/lib/search/module-search.ts
+    text: '"data-migration", "admin", "webhooks"'
 ```
 
 ## See what changed in your organisation
 
 ### What it's for
-See the audit trail recorded for your organisation, newest first, 15 entries per page. It shows what kind
-of change was made and when, for example a role given or removed.
+See the audit trail recorded for your organisation, newest first, 15 entries per page. Each entry shows the
+action, the kind of record and when it happened, for example a role given or removed.
 
 ### Who can do this
 - Company admins and platform admins. The Admin page is limited to them, and the database shows an organisation's audit entries only to its company admins and platform admins.
@@ -229,13 +242,13 @@ Nothing needs to be set up first.
 ### Where
 | You are | How to get there |
 |---|---|
-| Company admin | Ctrl/Cmd+K → **Navigation** → **Admin** → **Audit Log** tab |
-| Platform admin | Ctrl/Cmd+K → **Navigation** → **Admin** → **Audit Log** tab |
+| Company admin | Search box at the top of the page → type admin → **Admin** → **Audit Log** tab |
+| Platform admin | Search box at the top of the page → type admin → **Admin** → **Audit Log** tab |
 
 Page: `/admin?tab=audit` · Tab: **Audit Log** (`?tab=audit`)
 
 ### Steps
-1. Press Ctrl+K (⌘K on a Mac) and, without typing, choose **Admin** under **Navigation**.
+1. In the search box at the top of the page, type admin and choose **Admin** under **Modules**.
 2. Open the **Audit Log** tab. `→ /admin?tab=audit`
 3. Read the **Audit Trail**: each row shows the **Action**, the **Entity** (the kind of record), the start of the **Entity ID** and the **Time**.
 4. To show one kind of record, choose it in the **All entities** list.
@@ -244,7 +257,7 @@ Page: `/admin?tab=audit` · Tab: **Audit Log** (`?tab=audit`)
 ### What you see after
 - The **All entities** list offers, and filters, only the kinds of record on the page you are looking at. For older entries of one kind, click **Next** and choose the kind again.
 - A role change shows the action `user_role_granted` or `user_role_revoked`, with the entity `user_roles`.
-- The trail shows what changed and when. It doesn't show who made the change or the values before and after.
+- The trail doesn't show who made a change, which person a role change was for, or the values before and after.
 - **Next** is greyed out on the last page.
 
 ### If something goes wrong
@@ -256,6 +269,7 @@ Page: `/admin?tab=audit` · Tab: **Audit Log** (`?tab=audit`)
 ### Rules behind it
 - Entries are read for your organisation only, newest first, 15 at a time. — *Source:* `src/pages/Admin.tsx` · `"const AUDIT_PAGE_SIZE = 15;"` ; `src/pages/Admin.tsx` · `".order("created_at", { ascending: false })"`
 - The database lets only a company admin or platform admin of the organisation read its audit entries. — *Source:* `supabase/migrations/20260308133026_1c66fa33-f169-40ef-9b59-de681b40077f.sql` · `"AND (has_role(auth.uid(), 'platform_admin') OR has_role(auth.uid(), 'company_admin'))"`
+- The table has four columns: Action, Entity, Entity ID (its first 8 characters) and Time. — *Source:* `src/pages/Admin.tsx` · `"log.entity_id ? log.entity_id.slice(0, 8)"`
 - The kind-of-record filter works on the 15 entries already loaded, not on the whole trail. — *Source:* `src/pages/Admin.tsx` · `"return auditLogs.filter((l: any) => l.entity_type === entityFilter);"`
 - **Next** is greyed out when the page holds fewer than 15 entries. — *Source:* `src/pages/Admin.tsx` · `"disabled={(auditLogs?.length || 0) < AUDIT_PAGE_SIZE}"`
 - Role changes write an audit entry as they happen. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"case _op when 'grant' then 'user_role_granted' else 'user_role_revoked' end"`
@@ -273,5 +287,8 @@ roles: [platform_admin, company_admin]
 modules: []
 surface: desktop
 route: /admin?tab=audit
-lead: The audit trail shows what changed and when, not who made the change.
+lead: The audit trail shows the action and when it happened, not who made the change.
+checks:
+  - file: src/lib/modules.ts
+    text: 'id: "admin", name: "Admin"'
 ```

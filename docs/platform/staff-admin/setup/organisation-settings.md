@@ -11,6 +11,8 @@ sources:
   - src/components/laya/LayaSettingsCard.tsx
   - src/lib/laya.ts
   - src/hooks/use-laya.ts
+  - src/lib/migrate-mutation.ts
+  - src/pages/Sales.tsx
   - src/pages/Finance.tsx
   - src/components/finance/CreateInvoiceDialog.tsx
   - supabase/functions/_shared/abn.ts
@@ -28,7 +30,7 @@ sources:
   - supabase/migrations/20260720000000_approval_sla_escalation.sql
   - supabase/migrations/20261019150000_laya_decisions.sql
 covers: [company-details, customise-workspace, field-visibility, qualification-expiry-emails, approval-sla, laya-settings]
-gaps: [GAP-008, GAP-022, GAP-100]
+gaps: [GAP-008, GAP-022, GAP-100, NEW-staff-admin-setup-41, NEW-staff-admin-setup-42]
 status: current
 last_verified: 444becf
 ---
@@ -48,7 +50,7 @@ Change the company name, legal entity name and ABN that ProtectorCare holds for 
 Payslips print the legal entity name and ABN saved here.
 
 ### Who can do this
-- Company admins — the Company tab is shown only to company admins and platform admins, and the database lets only a company admin of your organisation change the company record.
+- Company admins. The Company tab is shown to company admins and platform admins, but the database lets only a company admin of your organisation change the company record.
 
 ### Before you start
 - Have your 11-digit ABN to hand. The **ABN** box checks it against the ATO rule as you type.
@@ -84,7 +86,12 @@ Page: `/settings?tab=company` · Tab: **Company** (`?tab=company`)
 - An ABN must be 11 digits that pass the ATO's weighted check, and it can't start with 0. The browser checks it before saving, and the database checks it again. — *Source:* `supabase/functions/_shared/abn.ts` · `"export const ABN_WEIGHTS = [10, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19] as const;"` ; `supabase/migrations/20260926160000_payslip_complete.sql` · `"check (abn is null or public.is_valid_abn(abn))"`
 - Only a company admin of the organisation can change the organisation's record. — *Source:* `supabase/migrations/20260308125952_e14d4e49-499f-4b60-b8c7-f7a43429924c.sql` · `"Company admins can update their tenant"`
 - Payslips take the employer's legal name and ABN from this record. — *Source:* `supabase/functions/_shared/payslip.ts` · `"employerAbn: tenant?.abn ?? null"`
+- On a payslip, a legal entity name that differs from the company name is printed with "trading as" and the company name; with no legal entity name, the company name is printed. A payslip with no ABN saved says "ABN not recorded". — *Source:* `supabase/functions/_shared/payslip.ts` · `"(trading as ${d.tenantName})"` ; `supabase/functions/_shared/payslip.ts` · `"ABN not recorded"`
 - Spaces are stripped from the ABN, and an empty legal name is saved as blank. — *Source:* `src/pages/Settings.tsx` · `"legal_name: legalName.trim() || null"`
+- **Save** doesn't check that a row was actually changed: it reports success unless the database returns an error. — *Source:* `src/lib/migrate-mutation.ts` · `"if (error) throw error;"` ; `src/pages/Settings.tsx` · `"toast.success("Company details updated");"`
+
+### Not available
+> If you're a platform admin without the company admin role, **Save** changes nothing, yet "Company details updated" still appears: the database only lets a company admin change the company record, and a refused change isn't reported as an error. Ask a company admin to make the change. (NEW-staff-admin-setup-42)
 
 ### Related
 - Guide `update-company-details` (the hand-written in-app guide for this task)
@@ -134,6 +141,7 @@ Page: `/settings?tab=customize` · Tab: **Customize** (`?tab=customize`)
 ### Rules behind it
 - The prefix, payment terms and tax rate fill in an invoice you create by hand on the Finance page. You can change them on the invoice itself. — *Source:* `src/components/finance/CreateInvoiceDialog.tsx` · `"invoiceNumber: generateNumber(settings.invoice_prefix, invoiceCount)"` ; `src/components/finance/CreateInvoiceDialog.tsx` · `"due.setDate(due.getDate() + settings.default_payment_terms_days)"`
 - Invoices the server makes from completed shifts don't use your invoice prefix. They are numbered with the prefix of their funding type: NDIS for NDIS work and SAH for Support at Home. — *Source:* `supabase/migrations/20261029120000_subcontractor_claim_two_legs.sql` · `"coalesce(v_cfg->>'invoice_prefix', 'NDIS')"` ; `supabase/migrations/20260811100000_phase0_classification_foundations.sql` · `"'services_australia', 'SAH'"`
+- The order prefix fills in the order number of a new sales order on the Sales page. — *Source:* `src/pages/Sales.tsx` · `"generateNumber(settings.order_prefix, orders.length)"`
 - A payment term of 0 days, or an empty box, is saved as 30 days. — *Source:* `src/pages/Settings.tsx` · `"default_payment_terms_days: Number(e.target.value) || 30"`
 - Currency only changes how amounts are formatted on screen. No amount is converted. — *Source:* `src/hooks/use-tenant-settings.ts` · `"const formatCurrency = (value: number) =>"`
 - The whole settings record is written back on every change, so nothing is saved until your real settings have loaded. — *Source:* `src/hooks/use-tenant-settings.ts` · `"if (!isSuccess) throw new Error"`
@@ -142,7 +150,9 @@ Page: `/settings?tab=customize` · Tab: **Customize** (`?tab=customize`)
 ### Not available
 > Changing **Currency** changes only the currency shown beside amounts on pages such as Finance and Expenses. No amount is converted and billing is in Australian dollars, so keep it on **AUD**. (GAP-022)
 
-> **Date Format** and the **Module Defaults** card (**Default Deal Stage**, **Default Project Status** and **Default Task Priority**) are saved, but no page reads them yet, so changing them has no effect. The Module Defaults are meant for the Sales & CRM and Projects modules, which have no guides yet. (GAP-100)
+> **Date Format** and the **Module Defaults** card (**Default Deal Stage**, **Default Project Status** and **Default Task Priority**) are saved, but no page reads them yet, so changing them has no effect: dates keep their usual format everywhere. (NEW-staff-admin-setup-41)
+
+> The Module Defaults are meant for the Sales & CRM and Projects modules, which have no guides yet. (GAP-100)
 
 ### Related
 - [Hide or show fields with Field Visibility](#hide-or-show-fields-with-field-visibility)
@@ -232,7 +242,7 @@ Page: `/settings?tab=customize` · Tab: **Customize** (`?tab=customize`)
 3. In **Qualification Expiry Reminders**, turn on **Email workers too**.
 
 ### What you see after
-- "Expiry emails on" — from the next daily run, each worker reminder is also emailed to the worker, from your organisation's name at a ProtectorCare no-reply address.
+- "Expiry emails on" — from the next daily run, each new worker reminder is also emailed to the worker, from your organisation's name at a ProtectorCare no-reply address. A reminder that already went out in-app isn't emailed again.
 - "Expiry emails off" — shown when you turn the switch off. Emails stop; the in-app reminders carry on.
 - Workers get an in-app reminder 90, 30 and 7 days before a qualification expires and on the day, if they have a login. Managers and admins are told in-app from 30 days.
 

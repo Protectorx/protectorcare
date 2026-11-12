@@ -73,7 +73,7 @@ Page: `/settings?tab=security` · Tab: **Security** (`?tab=security`)
 
 ### What you see after
 - "Organisation MFA policy: {policy}." — the new policy is saved, and the change is written to your organisation's audit log.
-- The people it covers are sent to a two-factor page the next time they open ProtectorCare: "Set up two-factor authentication" if they have no authenticator yet, or "Enter your authenticator code" if they have one. They can't open any other page in ProtectorCare until they finish that step or sign out.
+- The people it covers are sent to a two-factor page the next time they open ProtectorCare: "Set up two-factor authentication" if they have no authenticator yet, or "Enter your authenticator code" if they have one. They can't open any other signed-in page until they finish that step or click **Sign out**.
 - On their own Security tab, the **Two-factor authentication (MFA)** card shows **Required by your organisation**, and they can't turn MFA off.
 - To make MFA optional again, choose **Optional — each person chooses** and click **Save policy**.
 
@@ -129,13 +129,13 @@ Page: `/settings?tab=sso` · Tab: **SSO** (`?tab=sso`)
 5. In **Provider**, choose **Google Workspace** or **SAML 2.0**.
 6. In **Email Domain**, type your organisation's email domain.
 7. For **SAML 2.0**, fill in **SAML Entity ID (Issuer)**, **SAML SSO URL** and **SAML Certificate (X.509)** from your identity provider.
-8. Leave the **Enforce SSO** switch off, because it has no effect today.
+8. Leave the **Enforce SSO** switch off. Today it only adds an **Enforced** badge to the row, and people can still sign in with their password.
 9. Click **Save Configuration**.
 
 ### What you see after
 - "SSO configuration saved" — the configuration is listed under its domain with an **Active** badge, and a **Google Workspace** or **SAML** badge.
-- On the sign-in page, people click **Sign in with SSO**, type their **Work email** and click **Continue with SSO**. ProtectorCare looks up their email domain and sends them to Google or to your identity provider to sign in.
-- To turn a configuration off without deleting it, use the switch on its row ("SSO {enabled or disabled} for @{domain}"). The bin removes it straight away, with no confirmation ("SSO config for @{domain} removed").
+- On the sign-in page, people click **Sign in with SSO**, type their **Work email** and click **Continue with SSO**. ProtectorCare looks up their email domain and, for **Google Workspace**, sends them to Google to sign in. **SAML 2.0** sign-in may not start yet (GAP-005).
+- To turn a configuration off without deleting it, use the switch on its row ("SSO {enabled or disabled} for @{domain}"); the badge changes to **Disabled**. The bin removes it straight away, with no confirmation ("SSO config for @{domain} removed").
 - There is no way to edit a saved configuration. To change one, remove it and add it again.
 
 ### If something goes wrong
@@ -208,7 +208,7 @@ Page: `/enterprise` · Tab: **Compliance** (the page always opens on **Soft-Dele
 
 ### What you see after
 - One row each for **Row-Level Security**, **MFA — company admins (enforced at sign-in)**, **MFA — managers (optional)**, **Audit log hash chain**, **Audit logging (last 30 days)**, **Webhook signing** and **Single sign-on**. A green badge means the check passes; an amber badge means it needs a look.
-- The MFA rows read "{people} of {total} enrolled": how many of your company admins (or managers) have an authenticator set up.
+- The MFA rows read "{people} of {total} enrolled": how many of your company admins (or managers) have an authenticator set up. They read "no admins" or "no managers" when there is nobody in that role.
 - **Row-Level Security** reads "on for all {count} tables" when every table is protected. **Audit log hash chain** reads "verified {date}", "not verified", "not yet anchored" or "BREAK detected". **Single sign-on** reads "enabled (not enforced)" or "not configured" (see Not available for "enabled and enforced").
 - At the bottom, "Checked {date and time}." shows when the report was read.
 
