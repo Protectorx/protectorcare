@@ -212,7 +212,7 @@ heading, the menu, the Price Guide and the client tabs follow your choice.
 ### Where
 | You are | How to get there |
 |---|---|
-| Any role that can open the page | The selector at the top right of Client Management, next to the button for a new plan |
+| Any role that can open the page | The selector at the top right of Client Management, next to the New NDIS Plan button (New Aged Care Plan in the Aged Care view) |
 
 Page: `/client-management`
 
@@ -268,7 +268,7 @@ Page: `/client-management?tab=care_plans` (put any tab id in place of `care_plan
 ### What you see after
 - The tab opens and its menu group opens with it. This also works when Client Management is already open on another tab, for example from a help guide's Take me there link.
 - Old Schedule tab ids still work: `shifts` opens the Schedule as a list, `shift_alerts` opens its alerts drawer, `rostering` opens the roster templates and `shift_offers` shows only vacant shifts.
-- `?tab=clients&create=1` opens the **New Client** form once. ProtectorCare then removes `create=1` from the address, so a refresh doesn't open the form again.
+- `?tab=clients&create=1` opens the **New Client** form once. ProtectorCare then removes `create=1` from the address, so a refresh doesn't open the form again. If the Clients tab is already on screen when you follow the link, the form doesn't open; click **New Client** instead.
 - A tab id that doesn't exist shows the **Compliance** tab, with nothing highlighted in the menu.
 
 ### If something goes wrong
@@ -280,7 +280,7 @@ Page: `/client-management?tab=care_plans` (put any tab id in place of `care_plan
 - The page reads `?tab=` each time you arrive, including from a link to the page that is already open. — *Source:* `src/hooks/use-url-tab.ts` · `"if (t) cb.current(t);"` ; `src/pages/ClientManagement.tsx` · `"const t = searchParams.get("tab") || "compliance";"`
 - The old Schedule ids map to Schedule views: list, alerts drawer, templates and vacant shifts. The templates panel opens only for people who can manage the roster. — *Source:* `src/lib/schedule.ts` · `"case "shifts": return { period: "list" };"` ; `src/lib/schedule.ts` · `"case "shift_offers": return { vacant: true };"` ; `src/components/schedule/ScheduleView.tsx` · `"useState(initial?.panel === "templates" && canManage)"`
 - A link to the Schedule can also carry `&period=` (`day`, `week`, `fortnight` or `list`), `&date=` (a real calendar date written YYYY-MM-DD; anything else is ignored) and `&shift=` (opens that shift). — *Source:* `src/pages/ClientManagement.tsx` · `"["day", "week", "fortnight", "list"].includes(period)"` ; `src/pages/ClientManagement.tsx` · `"YYYY-MM-DD that is a real calendar day"` ; `src/pages/ClientManagement.tsx` · `"shiftId: params.get("shift")!"`
-- `create=1` on the Clients tab opens the New Client form, then is taken out of the address. — *Source:* `src/components/client-management/ClientsTab.tsx` · `"if (searchParams.get("create") !== "1") return;"` ; `src/components/client-management/ClientsTab.tsx` · `"next.delete("create");"`
+- `create=1` on the Clients tab opens the New Client form, then is taken out of the address. The Clients tab checks for it only when it first appears, so a link followed while the tab is already showing doesn't open the form. — *Source:* `src/components/client-management/ClientsTab.tsx` · `"if (searchParams.get("create") !== "1") return;"` ; `src/components/client-management/ClientsTab.tsx` · `"next.delete("create");"`
 - An unknown tab id falls back to the Compliance tab. — *Source:* `src/pages/ClientManagement.tsx` · `"default: return <ComplianceDashboard />;"`
 - A tab hidden from subcontractor logins shows the subcontractor message when a link names it. — *Source:* `src/pages/ClientManagement.tsx` · `"if (isSubcontractor && UMBRELLA_ONLY_TABS.has(activeTab)) {"`
 
@@ -320,7 +320,7 @@ Page: `/client-management?tab=clients`
 ### What you see after
 - Before you choose anyone, the bar says "Select a {person} to log billable coordination time + calls."
 - While a call runs, the button reads **End call** with the call's length in minutes and seconds. After you click it, **Start call** comes back. No message confirms the call was recorded.
-- Time on the record stops when you choose another participant, open a tab without the bar, or leave Client Management. Each session or call with at least 10 seconds of counted time becomes a draft entry under **Coordination billing** on the Billing Ops page (`/admin/billing-ops`). A manager bills it there with **Approve & bill**. An entry with no price shows **No rate** and can't be billed.
+- Time on the record stops when you choose another participant, open a tab without the bar, or leave Client Management. Each session or call with at least 10 seconds of counted time becomes a draft entry under **Coordination billing** on the Billing Ops page (`/admin/billing-ops`). A manager or company admin bills it there with **Approve & bill**. An entry with no price shows **No rate** and can't be billed.
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -335,7 +335,7 @@ Page: `/client-management?tab=clients`
 - Every entry is a draft for NDIS item 07_002_0106_8_3, recorded as NDIS whatever view you're in. It is priced at the national price for that item on the day; if the price catalogue has none, it is priced at $0. — *Source:* `src/hooks/use-coordinator-session.ts` · `"const COORD_ITEM = "07_002_0106_8_3";"` ; `src/hooks/use-coordinator-session.ts` · `"segment: "ndis","` ; `src/hooks/use-coordinator-session.ts` · `"_geography: "national","` ; `supabase/migrations/20260718250000_ndis_papl_catalogue.sql` · `"Point-in-time cap lookup"`
 - A call is billed to whichever participant is selected when you click **End call**, so end the call before you choose someone else. — *Source:* `src/hooks/use-coordinator-session.ts` · `"await createDraftCoordinationEntry(tenantId, userId, clientId, c.sessionId, "phone_call", seconds);"`
 - Leaving Client Management ends the time on the record but not a running call, so a call you haven't ended when you leave is never billed. — *Source:* `src/hooks/use-coordinator-session.ts` · `"return () => { endSession(); };"`
-- Billing Ops lists draft entries under Coordination billing ("Coordination of Supports" time). Approving one creates an invoice, debits the participant's Coordination budget and drafts an NDIS claim; an unpriced entry is refused. — *Source:* `src/pages/BillingOps.tsx` · `".eq("status", "draft")"` ; `src/lib/coordination-billing.ts` · `"if (!(total > 0)) return { ok: false, error: "unpriced" };"` ; `src/lib/coordination-billing.ts` · `"notes: "Auto-generated from approved coordination time.","`
+- Billing Ops lists draft entries under Coordination billing ("Coordination of Supports" time), and an unpriced entry is refused. Approving one creates an invoice. It also tries to debit the participant's Coordination budget (when they have one) and to draft an NDIS claim, but if either of those fails the invoice still stands and no message says so. — *Source:* `src/pages/BillingOps.tsx` · `".eq("status", "draft")"` ; `src/lib/coordination-billing.ts` · `"if (!(total > 0)) return { ok: false, error: "unpriced" };"` ; `src/lib/coordination-billing.ts` · `"Coordination budget debit failed (non-fatal):"` ; `src/lib/coordination-billing.ts` · `"notes: "Auto-generated from approved coordination time.","`
 
 ### Related
 - [Find your way around the page menu](#find-your-way-around-the-page-menu)
