@@ -537,10 +537,11 @@ begin
   -- A10 the names the A8 scan cannot see are in the constant too: those a definer writer builds with CASE or a prefix
   -- ('timesheet_' || v_new), those _coordination_audit's callers write, the edge writers' names (service role),
   -- task #5's role grants, the merge step's (#4's funder_payment_recorded and subcontractor_claim_reopened, #7's edge
-  -- name), and (task #23) every literal a definer writer inserts in a shape the A8 pattern does not parse: user_id
-  -- given as auth.uid() or a subquery, no user_id column, INSERT ... SELECT, a CTE insert. A name dropped from the
-  -- constant fails here (or in A8), so a client can never start forging it unnoticed; A12 below fails on a name in the
-  -- constant that neither A8 nor this list pins
+  -- name), and (task #23) every literal a definer writer inserts in a shape the A8 pattern does not parse (tenant_id
+  -- or user_id given as a function call such as auth.uid() or as a subquery, no user_id column, INSERT ... SELECT, a
+  -- CTE insert), plus three names nothing writes any more. A name dropped from the constant fails here (or in A8), so
+  -- a client can never start forging it unnoticed; A12 below fails on a name in the constant that neither A8 nor this
+  -- list pins
   v_a10 := array[
       'approve', 'audit_export_approved', 'audit_export_declined', 'auditor_export', 'billing_resync',
       'billing_resync_dry_run', 'br1_transition_rejected', 'br1_transition_verified',
@@ -828,10 +829,10 @@ declare
 begin
   select count(*) into v_n from ex_res;
   for r in select msg from ex_fail order by msg loop
-    fails := fails || coalesce(r.msg || ' ', '[external_ids_audit_ties_regression.sql:831 failure (message had a NULL part)]');
+    fails := fails || coalesce(r.msg || ' ', '[external_ids_audit_ties_regression.sql:832 failure (message had a NULL part)]');
   end loop;
   if v_n is null or v_n < 1143 then
-    fails := fails || coalesce(format('[only %s probes ran] ', v_n), '[external_ids_audit_ties_regression.sql:834 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[only %s probes ran] ', v_n), '[external_ids_audit_ties_regression.sql:835 failure (message had a NULL part)]');
   end if;
   if fails is distinct from '' then
     raise exception 'external ids audit ties regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');

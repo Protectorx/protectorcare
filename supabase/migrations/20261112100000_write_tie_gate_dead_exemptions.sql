@@ -1,24 +1,17 @@
 -- Task #23 (b): the write-tie gate drops its dead owner exemptions.
 --
--- public.client_write_tie_gaps() (task #12, last defined by 20261029153000) lists every client write that is not
--- tied to the caller, and its allowed_reason column excused the tables other in-flight tasks were fixing at the time:
--- #4 (subcontractor_shift_claims, shift_authorized_amounts), #5 (user_roles, user_role_history, auditor_accounts,
--- auditor_*, and audit_section_reviews by LIKE), #7 (help_guide_misses, platform_support_tickets) and #10
--- (ndis_claims). #4, #5 and #7 have merged (20261029120000, 20261029130000, 20261029140000), and on a database built
--- from migrations their three clauses match no row: the gate's only excused rows are #10's twelve ndis_claims rows.
--- A dead exemption is not harmless. Every self-check and suite that reads the gate counts only rows with
--- allowed_reason NULL, so a new untied client write on one of those tables would be excused without anyone seeing it.
--- audit_section_reviews is the live case: clients still hold INSERT and UPDATE on it, and #5's LIKE clause would
--- have hidden a regression in its policies.
+-- Why: client_write_tie_gaps() (task #12, last defined by 20261029153000) excused, in its allowed_reason CASE, the
+-- tables tasks #4, #5 and #7 were still fixing. Those tasks merged (20261029120000, 20261029130000, 20261029140000)
+-- and the three clauses now match no row; only #10's twelve ndis_claims rows are excused. A dead exemption still
+-- hides things: the self-checks and suites fail only on rows with allowed_reason NULL, so a new untied client write on
+-- those tables would pass unseen. audit_section_reviews (excused by LIKE) is the live case: clients hold INSERT and
+-- UPDATE on it.
 --
--- This migration re-creates the gate with 20261029153000's body copied unchanged, minus the #4, #5 and #7 branches of
--- the allowed_reason CASE. #10's branch stays exactly as it was. The revokes repeat 20261029153000's. The self-check
--- below fails the migration if the gate lists anything with allowed_reason NULL, or if any row is excused with
--- something other than #10's reason on ndis_claims. supabase/tests/cross_tenant_write_ties_regression.sql (C8)
--- re-plants an untied client write on every table the dropped clauses covered and proves that the gate reports it
--- with allowed_reason NULL.
--- Re-applying this migration is a no-op. Re-applying 20261029153000 (or an earlier gate) brings the dead clauses
--- back; if you do that, re-apply this migration afterwards.
+-- What: the gate is re-created with 20261029153000's body unchanged except that the #4, #5 and #7 branches are gone
+-- (#10's stays exactly as it was), with the same revokes. The self-check fails if the gate lists anything with
+-- allowed_reason NULL or excuses anything but #10's ndis_claims rows. cross_tenant_write_ties_regression.sql (C8)
+-- plants an untied client write on every table the dropped clauses covered and requires allowed_reason NULL.
+-- Re-applying this migration is a no-op; re-applying 20261029153000 or an earlier gate brings the clauses back.
 
 -- ---- 1. the write-tie gate (20261029153000's, without the dead exemptions) ------------------------------------
 create or replace function public.client_write_tie_gaps()
