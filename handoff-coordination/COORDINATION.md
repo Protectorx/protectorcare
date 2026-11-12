@@ -3,6 +3,15 @@
 Repo: github.com/Protectorx/protectorcare. Production Supabase project `vdvjthiuabourrnhmgjr` — ONLY the coordinator touches it.
 Vercel deploys main to production on every merge.
 
+## LOCAL TOOLS READY — 2026-11-12 ~22:30 AEDT (owner: "i need the docker ready for our use when our usage resets")
+- **Local test database:** `bash C:/Users/pc1/desktop/files/pc-wt/start_local_db.sh` — starts Docker Desktop if needed, brings the stack up with the flags that work here, keeps only db + auth running, compares applied vs checked-out migrations, runs the money suite, prints READY. Cold start from the saved volume: ~14 s (verified). Copies of both scripts: pc-session-2026-11-12/.
+- **Run suites like CI:** `bash C:/Users/pc1/desktop/files/pc-wt/run_suite.sh <suite.sql> ...` (CI's wrapper, through the db container's psql — no psql on the PC).
+- What it took (details in the owner's Claude memory "local-supabase-stack"): Supabase CLI 2.108.0 → 3.1.0 (npm global; 2.108.0 fails the storage-quarantine migration, as db-regression.yml says); `supabase/.temp` from a 2026-06-26 link pinned production's older images — moved to C:\Users\pc1\desktop\files\pc-wt\supabase-temp-linked-2026-06-26; CLI 3.x on Windows can't launch edge-runtime (ENAMETOOLONG) → started with `-x edge-runtime,studio,imgproxy,logflare,vector,mailpit`. 628/628 migrations; money, plan_entitlement, two_person_identity suites PASS.
+- Docker: containers are `unless-stopped` (db + auth return with Docker); Docker Desktop AutoStart switched ON (backup settings-store.json.bak-2026-11-12); 9 unused images removed (16 → 7, 8.0 → 3.1 GB). C: has 550 GB free.
+- gh installed + authed (C:\Program Files\GitHub CLI\gh.exe). GitHub: no open PRs/issues; main CI green. Dependabot: 16 open npm alerts (1 high, vite dev-server/Windows); production deps only 2 (fast-uri, serialize-javascript). Code + secret scanning are OFF (owner setting). → new task: dependency refresh.
+- Vercel MCP re-authorised (team protectorxs-projects, project protectorcare); prod = d49e8f1 READY. Vercel missed the 7491972 preview (harmless). Every handoff/coordination push builds a preview (owner may want an Ignored Build Step).
+- Still missing on the PC: deno (only for #13).
+
 ## SOFT PAUSE 2 — 2026-11-12 ~21:40 AEDT (same PC session; owner: "prepare for a soft stop before hitting usage limit")
 Both workflows STOPPED; every branch with work committed + pushed. main still d49e8f1; nothing merged, nothing applied in production. Read the SOFT PAUSE (1) section below for setup facts and the full checklist; this section is the delta.
 
