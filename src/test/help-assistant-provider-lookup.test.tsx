@@ -89,9 +89,15 @@ describe("the open panel survives the auth context changing its user object for 
     const view = render(<MemoryRouter initialEntries={["/provider-portal"]}><HelpAssistant /></MemoryRouter>);
     await screen.findByRole("button", { name: "Open the help assistant" });
     auth = { ...auth, user: { id: "p2" } };
-    context = { data: null, error: null };
+    let answer: (v: unknown) => void = () => {};
+    context = new Promise((r) => { answer = r; });
     view.rerender(<MemoryRouter initialEntries={["/provider-portal"]}><HelpAssistant /></MemoryRouter>);
     await waitFor(() => expect(lookups()).toHaveLength(2));
+    // p1's "runs the workspace" answer is not used for p2 while p2's own lookup is pending.
+    expect(screen.queryByRole("button", { name: "Open the help assistant" })).toBeNull();
+    answer({ data: null, error: null });
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    expect(screen.getByRole("dialog").textContent).toMatch(/I can't answer questions on this page yet/);
   });
 });
 

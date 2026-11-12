@@ -513,3 +513,16 @@ describe("HelpAssistant — /entity lookup failure (TC-07)", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
 });
+
+describe("HelpAssistant — a failed provider lookup where no guide depends on it (real library)", () => {
+  it("says the check failed, without claiming any guide is hidden", async () => {
+    auth = { user: { id: "p1" }, roles: [], isReadOnly: false, tenant: null };
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "get_my_subcontractor_context" ? { data: null, error: { message: "timeout" } } : { data: null, error: null });
+    renderAt("/provider-portal");
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    const alert = await within(screen.getByRole("dialog")).findByRole("alert");
+    expect(alert.textContent).toBe("Couldn't check whether you run this provider's workspace (timeout).");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+});

@@ -295,6 +295,7 @@ describe("a worker's guide cards", () => {
     expect(within(card).getAllByRole("listitem").map((li) => li.textContent)).toContain("Press Submit week.");
     // The other error is still there, as a list under "If something goes wrong"; the quoted one isn't repeated.
     const errors = within(card).getByRole("group", { name: "If something goes wrong" });
+    expect(errors.querySelector('ul[role="list"]')).not.toBeNull(); // Safari keeps list semantics only with role="list"
     expect(within(errors).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
       "You see: “Shift times overlap with another shift booked for this worker”It means: Two shifts cover the same time.What to do: Fix the times, then submit.",
     ]);
