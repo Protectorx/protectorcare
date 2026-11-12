@@ -29,7 +29,7 @@
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // a backslash or a C0 / C1 control character (U+0000-U+001F, U+007F-U+009F): the same set storage_path_ok refuses
 // eslint-disable-next-line no-control-regex
-const BAD_CHAR_RE = /[\\\u0000-\u001f\u007f-\u009f]/;
+const BAD_CHAR_RE = /[\\\x00-\x1f\x7f-\x9f]/;
 const HAS_ESCAPE_RE = /%[0-9A-Fa-f]{2}/;
 const ESCAPE_RE = /%([0-9A-Fa-f]{2})/g;
 
