@@ -15,6 +15,7 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { platformVisionConfigured, resolveTenantAi, visionRead } from "../_shared/tenant-ai.ts";
 import { lineIssues, normaliseInvoiceLines } from "../_shared/invoice-lines.ts";
 import { replyAfterSave } from "../_shared/pm-intake-duplicate.ts";
+import { pmIntakePathOk } from "../_shared/storage-path.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -84,6 +85,11 @@ serveWithSentry("extract-provider-invoice", async (req) => {
     const conn = intake.tenant_id ? await resolveTenantAi(admin, intake.tenant_id) : null;
     if (!conn && !platformVisionConfigured()) return json(200, { available: false, is_trained: isTrained });
 
+    // The intake's own plan manager's folder of pm-invoices only (task #12 round 4): the service role opens any path, and
+    // the path comes from the row (create_pm_invoice_intake used to store whatever the caller sent).
+    if (!pmIntakePathOk(intake.file_path, intake.file_bucket, intake.entity_id)) {
+      return json(200, { available: true, extracted: null, is_trained: isTrained, note: "bad_document_path", issues: ["This document is not in this plan manager's own folder, so it was not opened. Enter the details manually."] });
+    }
     const ext = (intake.file_path.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1]) ?? "";
     const isImg = !!IMG[ext]; const isPdf = ext === "pdf";
     if (!isImg && !isPdf) {

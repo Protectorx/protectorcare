@@ -8,6 +8,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { platformVisionConfigured, resolveTenantAi, visionRead } from "../_shared/tenant-ai.ts";
+import { claimFilePathOk, submissionTenantRefusal } from "../_shared/storage-path.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -35,11 +36,17 @@ serveWithSentry("check-claim", async (req) => {
     const { submission_id } = await req.json().catch(() => ({}));
     if (!submission_id) return json(400, { error: "submission_id required" });
     const { data: sub } = await admin.from("form_submissions").select("id, tenant_id, form_type, payload").eq("id", submission_id).maybeSingle();
-    if (!sub) return json(404, { error: "not_found" });
+    // Only a submission of the caller's own tenant (task #12 round 4): the service role reads any submission, its
+    // file and its tenant's AI connection. Another tenant's submission answers as not found, like a missing one.
+    const { data: callerTenant, error: tenantErr } = await admin.rpc("get_user_tenant_id", { _user_id: user.id });
+    if (tenantErr) return json(500, { error: "tenant_lookup_failed" });
+    if (!sub || submissionTenantRefusal(sub.tenant_id, callerTenant)) return json(404, { error: "not_found" });
     if (!CLAIM_TYPES.has(sub.form_type)) return json(400, { error: "not_a_claim" });
     const payload = (sub.payload ?? {}) as Record<string, string>;
     const filePath = payload.claim_file;
     if (!filePath) return json(200, { available: true, extracted: null, note: "no_document", issues: ["No document was attached to this claim."] });
+    // The claim's own upload only: submit-form stores it at claims/{submission}/{file} (the service role opens any path).
+    if (!claimFilePathOk(filePath, sub.id)) return json(200, { available: true, extracted: null, note: "bad_document_path", issues: ["The attached document is not this claim's own upload, so it was not opened. Please review manually."] });
 
     const flow = `claim_${sub.form_type}`;
     let isTrained = false; let hint = "";

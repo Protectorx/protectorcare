@@ -6,6 +6,7 @@ import { setSentryUser } from "@/lib/sentry";
 import { setReadOnlyMode } from "@/lib/readonly-mode";
 import { cacheSession } from "@/lib/offline/auth-cache";
 import { refreshAllCaches, prefetchDailyShifts, isAnyCacheStale } from "@/lib/offline/cache";
+import { clearReadCachesAtSignOut } from "@/lib/offline/own-data";
 import { mfaReason, mfaStepRequired, normaliseMfaOptIn, normaliseTenantMfaPolicy, type Aal, type MfaOptIn } from "@/lib/mfa";
 import { AuthBootstrapError, isNoProfileRow, mayLinkEmployeeRecord, redirectsOnSessionLoss, startsNewSession, withRetry } from "@/lib/auth-bootstrap";
 
@@ -64,6 +65,9 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+/** The tenant id a session's user metadata names, if any (warms the offline caches before the profile loads). */
+const metadataTenantId = (user: User): string | undefined => (user.user_metadata as { tenant_id?: string } | undefined)?.tenant_id;
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
@@ -114,14 +118,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // Cache session for offline access
           cacheSession({
             user_id: session.user.id,
-            tenant_id: (session.user.user_metadata as any)?.tenant_id,
+            tenant_id: metadataTenantId(session.user),
             access_token: session.access_token,
             refresh_token: session.refresh_token,
             expires_at: session.expires_at || 0,
           }).catch((e) => console.warn("[auth] cacheSession failed:", e));
 
           // Warm offline caches if tenant is known from metadata
-          const metaTenantId = (session.user.user_metadata as any)?.tenant_id;
+          const metaTenantId = metadataTenantId(session.user);
           if (metaTenantId) {
             refreshAllCaches(metaTenantId);
             prefetchDailyShifts();
@@ -165,7 +169,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             const next = encodeURIComponent(
               window.location.pathname + window.location.search,
             );
-            window.location.assign(`/login?reason=session_expired&next=${next}`);
+            // Empty the signed-out user's offline read caches first, so whoever signs in next on this
+            // device never reads them (task #12 H2; their queued work stays, kept for them).
+            void clearReadCachesAtSignOut().then(() => {
+              window.location.assign(`/login?reason=session_expired&next=${next}`);
+            });
           }
         }
       },
@@ -181,6 +189,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
 
     return () => subscription.unsubscribe();
+    // Subscribes once for the provider's lifetime (unchanged); the callback keeps what it needs across
+    // events in refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchUserData = async (userId: string) => {
@@ -354,6 +365,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await supabase.auth.signOut();
     setReadOnlyMode(false);
     setSentryUser(null);
+    // The offline read caches (IndexedDB) outlive the reload: empty them first, so the next login on this
+    // device never reads this user's cached rows (task #12 H2). Their queued unsent work is kept for them.
+    await clearReadCachesAtSignOut();
     // Hard reload so no cached tenant-scoped data (incl. participant PII) can bleed into
     // a subsequent login in the same tab. Mirrors the session-expiry path.
     window.location.assign("/login");
@@ -396,6 +410,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- the hook lives with its provider
 export function useAuth() {
   const context = useContext(AuthContext);
   if (context === undefined) {

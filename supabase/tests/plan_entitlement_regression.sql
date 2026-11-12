@@ -103,9 +103,9 @@ begin
       from information_schema.role_table_grants
      where table_schema = 'public' and grantee = 'anon';
     -- demo_requests:INSERT left the surface in 20260929070000 (demo requests go through the
-    -- Turnstile-verified submit-demo-request function).
-    if coalesce(v_anon,'') <> 'family_verification_attempts:INSERT, '
-                              || 'ndis_support_category_rules:SELECT, subscription_plans:SELECT' then
+    -- Turnstile-verified submit-demo-request function), family_verification_attempts:INSERT in 20261029150000 (its only
+    -- writer is the service-role family-verify function), so anon writes nothing.
+    if coalesce(v_anon,'') <> 'ndis_support_category_rules:SELECT, subscription_plans:SELECT' then
       v_fail := v_fail || coalesce(format(' [P6 anon grant surface changed: %s]', coalesce(v_anon,'(none)')), '[plan_entitlement_regression.sql:109 failure (message had a NULL part)]');
     end if;
   end;

@@ -1,4 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { complianceLogoFolder, complianceLogoPathOk } from '../_shared/storage-path.ts';
 import { z } from 'npm:zod@4.6.7';
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
@@ -83,7 +84,7 @@ serveWithSentry("compliance-business-profile", async (req) => {
       const sizeBytes = z.number().int().positive().max(2 * 1024 * 1024).parse(body.sizeBytes);
       if (!ALLOWED_LOGO_MIME.includes(contentType)) return json({ error: 'Unsupported logo type' }, 400);
       const ext = contentType === 'image/png' ? 'png' : contentType === 'image/jpeg' ? 'jpg' : contentType === 'image/svg+xml' ? 'svg' : 'webp';
-      const path = `${emailLc.replace(/[^a-z0-9._-]+/g, '_')}/logo-${Date.now()}.${ext}`;
+      const path = `${complianceLogoFolder(emailLc)}/logo-${Date.now()}.${ext}`;
       const { data, error } = await sb.storage.from('compliance-logos').createSignedUploadUrl(path);
       if (error) throw error;
       return json({ path, token: data.token, signedUrl: data.signedUrl, sizeBytes });
@@ -95,7 +96,8 @@ serveWithSentry("compliance-business-profile", async (req) => {
         .select('logo_path')
         .eq('email', emailLc)
         .maybeSingle();
-      if (!profile?.logo_path) return json({ url: null });
+      // only a logo in the caller's own folder (task #12 round 4: the path comes from the row, signed with the service role)
+      if (!profile?.logo_path || !complianceLogoPathOk(profile.logo_path, emailLc)) return json({ url: null });
       const { data: signed, error } = await sb.storage
         .from('compliance-logos')
         .createSignedUrl(profile.logo_path, 600);
@@ -105,6 +107,8 @@ serveWithSentry("compliance-business-profile", async (req) => {
 
     if (action === 'attach-logo') {
       const path = z.string().min(1).max(500).parse(body.path);
+      // the logo upload-logo minted a URL for: the caller's own folder, never another buyer's object
+      if (!complianceLogoPathOk(path, emailLc)) return json({ error: 'Logo path is not in your folder' }, 400);
       const { error } = await sb
         .from('compliance_business_profiles')
         .update({ logo_path: path })

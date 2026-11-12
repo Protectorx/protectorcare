@@ -1,37 +1,48 @@
-import { useQuery, type UseQueryOptions } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
-import { offlineDb } from "@/lib/offline/db";
+import { useQuery, type QueryKey } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { useAuth } from "@/contexts/AuthContext";
+import { readOwnCache, type ReadCacheRows } from "@/lib/offline/own-data";
+import type { ReadCacheTable } from "@/lib/offline/db";
 
 /**
  * Offline-aware query hook.
  * Returns cached data from IndexedDB immediately, fetches from network in background.
  * Falls back to cache-only when offline.
+ * The cached copy is the signed-in user's own only (task #12 H2, own-data.ts readOwnCache): on a shared
+ * device another login's cached rows are never returned, and the copy is reloaded when the user changes.
  */
-export function useOfflineQuery<T>(params: {
-  queryKey: any[];
+export function useOfflineQuery<T, K extends ReadCacheTable = ReadCacheTable>(params: {
+  queryKey: QueryKey;
   queryFn: () => Promise<T>;
-  cacheTable: string; // Dexie table name
-  cacheFilter?: (item: any) => boolean;
+  cacheTable: K; // read-cache table name
+  cacheFilter?: (item: ReadCacheRows[K]) => boolean;
   enabled?: boolean;
 }) {
+  const { user } = useAuth();
+  const uid = user?.id ?? null;
   const [cachedData, setCachedData] = useState<T | undefined>(undefined);
   const isOnline = navigator.onLine;
+  // The latest filter, without reloading the cache on every render (callers pass inline functions).
+  const cacheFilter = useRef(params.cacheFilter);
+  cacheFilter.current = params.cacheFilter;
 
   // Load from IndexedDB immediately
   useEffect(() => {
+    let active = true;
+    setCachedData(undefined);
     async function loadCache() {
       try {
-        const table = (offlineDb as any)[params.cacheTable];
-        if (!table) return;
-        let data = await table.toArray();
-        if (params.cacheFilter) {
-          data = data.filter(params.cacheFilter);
+        let data = await readOwnCache(params.cacheTable, uid);
+        const filter = cacheFilter.current;
+        if (filter) {
+          data = data.filter(filter);
         }
-        setCachedData(data as T);
-      } catch {}
+        if (active) setCachedData(data as unknown as T);
+      } catch { /* no cached copy */ }
     }
     if (params.enabled !== false) loadCache();
-  }, [params.cacheTable, params.enabled]);
+    return () => { active = false; };
+  }, [params.cacheTable, params.enabled, uid]);
 
   // Use React Query for network fetch
   const query = useQuery({

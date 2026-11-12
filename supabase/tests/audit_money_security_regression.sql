@@ -170,7 +170,7 @@ begin
     insert into public.payments (tenant_id, invoice_id, amount, method) values (v_a, v_inv, 10, 'cash');
   exception when others then fails := fails || coalesce('[W14 company_admin could not record a payment: ' || sqlerrm || '] ', '[audit_money_security_regression.sql:171 failure (message had a NULL part)]'); end;
   begin
-    insert into public.ip_allowlists (tenant_id, ip_address) values (v_a, '203.0.113.11');
+    insert into public.ip_allowlists (tenant_id, ip_address, created_by) values (v_a, '203.0.113.11', v_admin);  -- created_by: the caller (20261029150000)
   exception when others then fails := fails || coalesce('[W15 company_admin could not add an IP allowlist entry: ' || sqlerrm || '] ', '[audit_money_security_regression.sql:174 failure (message had a NULL part)]'); end;
   perform set_config('role', 'postgres', true); reset role;
 

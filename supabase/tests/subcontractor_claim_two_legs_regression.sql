@@ -4008,11 +4008,19 @@ begin
   end if;
   perform pg_temp.tl_as(v_mgr);
   update public.client_attendance set worked_hours = 2.4 where shift_id in (s_r5b, s_r5c2, s_r5c3, s_r5d, s_r5e);
-  -- R5c: a forged reset audit row for the never-signed delivery (any login with a tenant can insert one through RLS)
+  -- R5c: a forged reset audit row for the never-signed delivery. Since task #12 a client can no longer insert one
+  -- (shift_authorization_reset is a server-only audit action: audit_logs_client_own_row refuses it, here as manager A);
+  -- one forged before that (written below as the owner) must still change nothing
+  v_txt := pg_temp.tl_try(format('insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, old_data, new_data) '
+                                 'values (%L, %L, ''shift_authorization_reset'', ''client_shift'', %L, '
+                                 '''{"authorization_status": "authorized"}''::jsonb, ''{"changed": ["attendance"]}''::jsonb)', v_t, v_mgr, s_r5c1));
+  if v_txt is null or v_txt not like '42501 %audit_logs_client_own_row%' then
+    fails := fails || coalesce('[R5c a client inserted a server-only shift_authorization_reset audit row: ' || v_txt || '] ', '[R5c (failed; its message had a NULL)] ');
+  end if;
+  perform pg_temp.tl_su();
   insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, old_data, new_data)
   values (v_t, v_mgr, 'shift_authorization_reset', 'client_shift', s_r5c1,
           '{"authorization_status": "authorized"}'::jsonb, '{"changed": ["attendance"]}'::jsonb);
-  perform pg_temp.tl_su();
   if (select count(*) from public.shift_awaiting_reauthorisation where shift_id in (s_r5b, s_r5d, s_r5e) and changed = 'attendance'
         and reset_by = v_mgr) is distinct from 3::bigint
      or exists (select 1 from public.shift_awaiting_reauthorisation where shift_id in (s_r5c1, s_r5c2, s_r5c3))

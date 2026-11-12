@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { tenantFolderPathOk } from "../_shared/storage-path.ts";
 // Per-file and per-request caps. PDF compliance docs are the supported
 // format; anything else is rejected by magic byte (not header).
 const MAX_FILES_PER_REQUEST = 50;
@@ -101,12 +102,15 @@ serveWithSentry("bulk-upload-compliance", async (req) => {
 
     for (const [storagePath, file] of entries) {
       // 1. Tenant-prefix guard. Path must be under the caller's tenant.
-      //    Block `..` traversal and absolute paths defensively.
+      //    Block `..` traversal and absolute paths defensively, and judge the path as the storage service resolves
+      //    it: "{tenant}/%2e%2e/{other}/x.pdf" passed the text checks and the upload landed in the other tenant's
+      //    folder (task #12 round 5).
       if (
         typeof storagePath !== "string" ||
         !storagePath.startsWith(allowedPrefix) ||
         storagePath.includes("..") ||
-        storagePath.startsWith("/")
+        storagePath.startsWith("/") ||
+        !tenantFolderPathOk(storagePath, tenantId)
       ) {
         results.push({ path: storagePath, ok: false, error: "path_not_in_tenant" });
         continue;

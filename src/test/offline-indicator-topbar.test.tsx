@@ -11,14 +11,15 @@ const status = {
   lastSyncAt: null as string | null, staleCacheWarning: false,
 };
 vi.mock("@/hooks/use-network-status", () => ({ useNetworkStatus: () => status }));
-vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ tenant: { id: "t1" } }) }));
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ tenant: { id: "t1" }, user: { id: "u1" } }) }));
 vi.mock("@/lib/offline/sync-engine", () => ({ processSyncQueue: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/offline/cache", () => ({ refreshAllCaches: vi.fn().mockResolvedValue(undefined) }));
-vi.mock("@/lib/offline/sync-queue", () => ({
-  getQueueItems: vi.fn().mockResolvedValue([
+vi.mock("@/lib/offline/sync-queue", () => ({ retryFailedItem: vi.fn() }));
+// The queue the chip opens is the signed-in user's own (task #12 H2; own-data.ts, tested in offline-shared-device-reads).
+vi.mock("@/lib/offline/own-data", () => ({
+  ownQueuedWrites: vi.fn(async (uid: string | null) => (uid === "u1" ? [
     { temp_id: "a", table: "client_notes", action: "insert", payload: { id: "11111111-x" }, created_at: new Date().toISOString(), status: "failed", retries: 3, max_retries: 3 },
-  ]),
-  retryFailedItem: vi.fn(),
+  ] : [])),
 }));
 
 import { OfflineIndicator } from "@/components/OfflineIndicator";

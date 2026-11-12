@@ -1,8 +1,9 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { PDFDocument, StandardFonts, rgb } from 'npm:pdf-lib@1.17.1';
+import { PDFDocument, StandardFonts, rgb, type PDFImage } from 'npm:pdf-lib@1.17.1';
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { resolveComplianceEmail, clientIp } from "../_shared/compliance-identity.ts";
+import { complianceLogoPathOk, compliancePlatformPathOk } from "../_shared/storage-path.ts";
 const corsHeaders = {
   // L6: restrict to the app origin when PUBLIC_SITE_ORIGIN is set (falls back to
   // '*' if unset, so no behaviour change until configured). Mirrors generate-payslip.
@@ -76,7 +77,7 @@ async function personalisePdf(pdfBytes: Uint8Array, p: BusinessProfile, logoByte
       const key = name.toUpperCase();
       const value = tokens[key] ?? tokens[key.replace(/[-\s]/g, '_')] ?? '';
       if (value && (field.constructor.name === 'PDFTextField')) {
-        try { (field as any).setText(value); } catch { /* ignore */ }
+        try { (field as unknown as { setText(text: string): void }).setText(value); } catch { /* ignore */ }
       }
     }
     try { form.flatten(); } catch { /* some fonts may not flatten */ }
@@ -86,7 +87,7 @@ async function personalisePdf(pdfBytes: Uint8Array, p: BusinessProfile, logoByte
   const helv = await pdf.embedFont(StandardFonts.Helvetica);
   const helvBold = await pdf.embedFont(StandardFonts.HelveticaBold);
 
-  let logoImage: any = null;
+  let logoImage: PDFImage | null = null;
   if (logoBytes && logoMime) {
     try {
       if (logoMime === 'image/png') logoImage = await pdf.embedPng(logoBytes);
@@ -187,6 +188,9 @@ serveWithSentry("compliance-doc-download", async (req) => {
       .eq('id', documentId).maybeSingle();
     if (docErr) throw docErr;
     if (!doc?.file_path) return json({ error: 'File not yet available' }, 404);
+    // A paid template is a platform file: never one inside a tenant's {tenant}/ folder of the bucket (task #12 round 4;
+    // the service role signs any path, and bulk-upload-compliance keeps tenants' own files in the same bucket).
+    if (!compliancePlatformPathOk(doc.file_path)) return json({ error: 'File not yet available' }, 404);
 
     // Determine if any of this buyer's entitlements covering this doc requested prefill
     const { data: ents } = await sb
@@ -195,7 +199,7 @@ serveWithSentry("compliance-doc-download", async (req) => {
       .ilike('email', emailLc)
       .eq('status', 'active');
 
-    const wantsPrefill = (ents ?? []).some((e: any) => {
+    const wantsPrefill = (ents ?? []).some((e: { scope: string; document_id: string | null; prefill: boolean | null }) => {
       if (!e.prefill) return false;
       if (e.scope === 'document') return e.document_id === documentId;
       return true;
@@ -230,7 +234,8 @@ serveWithSentry("compliance-doc-download", async (req) => {
     // Logo
     let logoBytes: Uint8Array | null = null;
     let logoMime: string | null = null;
-    if (profile.logo_path) {
+    // Only a logo in this buyer's own folder (compliance-business-profile uploads it there); the path comes from the row.
+    if (profile.logo_path && complianceLogoPathOk(profile.logo_path, emailLc)) {
       const { data: logoFile } = await sb.storage.from('compliance-logos').download(profile.logo_path);
       if (logoFile) {
         logoBytes = new Uint8Array(await logoFile.arrayBuffer());

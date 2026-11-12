@@ -1,4 +1,6 @@
 import { offlineDb, type CachedShift, type CachedAttendance } from "./db";
+import { getSignedInUserId } from "./owner";
+import { readOwnCache, writeOwnCache } from "./own-data";
 
 /**
  * Worker-portal offline cache — scoped and hygienic.
@@ -8,6 +10,9 @@ import { offlineDb, type CachedShift, type CachedAttendance } from "./db";
  * worker's own shifts/attendance, and prune everything else on every write, so the cache can never hold
  * another worker's data (e.g. after a shared-device handover). Each write stamps cacheMeta so the UI can
  * be honest about how stale the offline copy is.
+ *
+ * Like every read cache (own-data.ts, task #12 H2), these tables hold the signed-in user's rows only: writes go
+ * through writeOwnCache as the signed-in user, and reads return nothing unless the cache is theirs.
  */
 
 const SHIFTS_META = "worker_shifts";
@@ -27,17 +32,19 @@ export async function cacheWorkerShifts(employeeId: string, rows: any[]): Promis
       client_name: s.clients?.name ?? s.client_name ?? undefined,
       client_segment: s.clients?.segment ?? s.segment ?? null,
     }));
-    // Hygiene: drop any shift not belonging to this worker (stale / previous device user), then replace.
-    await offlineDb.shifts.where("employee_id").notEqual(employeeId).delete();
-    await offlineDb.shifts.where("employee_id").equals(employeeId).delete();
-    if (mapped.length) await offlineDb.shifts.bulkPut(mapped);
-    await offlineDb.cacheMeta.put({ table_name: SHIFTS_META, last_refreshed_at: new Date().toISOString(), record_count: mapped.length });
+    await writeOwnCache(await getSignedInUserId(), async (c) => {
+      // Hygiene: drop any shift not belonging to this worker (stale / previous device user), then replace.
+      await c.shifts.where("employee_id").notEqual(employeeId).delete();
+      await c.shifts.where("employee_id").equals(employeeId).delete();
+      if (mapped.length) await c.shifts.bulkPut(mapped);
+      await c.cacheMeta.put({ table_name: SHIFTS_META, last_refreshed_at: new Date().toISOString(), record_count: mapped.length });
+    });
   } catch { /* cache write is best-effort */ }
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function readWorkerShifts(employeeId: string): Promise<any[]> {
-  const rows = (await offlineDb.shifts.where("employee_id").equals(employeeId).toArray()) as ShiftRow[];
+  const rows = (await readOwnCache("shifts", await getSignedInUserId(), (t) => t.where("employee_id").equals(employeeId).toArray())) as ShiftRow[];
   return rows
     .map((r) => ({ ...r, clients: { name: r.client_name ?? null, segment: r.client_segment ?? null } }))
     .sort((a, b) => (a.shift_date < b.shift_date ? -1 : a.shift_date > b.shift_date ? 1 : 0));
@@ -52,16 +59,18 @@ export async function cacheWorkerAttendance(employeeId: string, rows: any[]): Pr
       check_out_lat: r.check_out_lat, check_out_lng: r.check_out_lng, worked_hours: r.worked_hours,
       client_name: r.clients?.name ?? r.client_name ?? undefined,
     }));
-    await offlineDb.attendance.where("employee_id").notEqual(employeeId).delete();
-    await offlineDb.attendance.where("employee_id").equals(employeeId).delete();
-    if (mapped.length) await offlineDb.attendance.bulkPut(mapped);
-    await offlineDb.cacheMeta.put({ table_name: ATTENDANCE_META, last_refreshed_at: new Date().toISOString(), record_count: mapped.length });
+    await writeOwnCache(await getSignedInUserId(), async (c) => {
+      await c.attendance.where("employee_id").notEqual(employeeId).delete();
+      await c.attendance.where("employee_id").equals(employeeId).delete();
+      if (mapped.length) await c.attendance.bulkPut(mapped);
+      await c.cacheMeta.put({ table_name: ATTENDANCE_META, last_refreshed_at: new Date().toISOString(), record_count: mapped.length });
+    });
   } catch { /* best-effort */ }
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function readWorkerAttendance(employeeId: string): Promise<any[]> {
-  const rows = (await offlineDb.attendance.where("employee_id").equals(employeeId).toArray()) as AttRow[];
+  const rows = (await readOwnCache("attendance", await getSignedInUserId(), (t) => t.where("employee_id").equals(employeeId).toArray())) as AttRow[];
   return rows
     .map((r) => ({ ...r, clients: { name: r.client_name ?? null } }))
     .sort((a, b) => (a.check_in < b.check_in ? 1 : a.check_in > b.check_in ? -1 : 0));
@@ -69,7 +78,7 @@ export async function readWorkerAttendance(employeeId: string): Promise<any[]> {
 
 /** Most-recent refresh time across the worker caches, for honest staleness display (null if never cached). */
 export async function getWorkerCacheStamp(): Promise<string | null> {
-  const metas = await offlineDb.cacheMeta.where("table_name").anyOf([SHIFTS_META, ATTENDANCE_META]).toArray();
+  const metas = await readOwnCache("cacheMeta", await getSignedInUserId(), (t) => t.where("table_name").anyOf([SHIFTS_META, ATTENDANCE_META]).toArray());
   if (!metas.length) return null;
   return metas.map((m) => m.last_refreshed_at).sort().pop() ?? null;
 }

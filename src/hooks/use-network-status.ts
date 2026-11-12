@@ -1,7 +1,8 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { getQueueSummary } from "@/lib/offline/sync-queue";
 import { getLastSyncAt } from "@/lib/offline/sync-engine";
 import { isAnyCacheStale } from "@/lib/offline/cache";
+import { onSignedInUserChange } from "@/lib/offline/owner";
 
 interface NetworkStatus {
   isOnline: boolean;
@@ -24,18 +25,27 @@ export function useNetworkStatus(): NetworkStatus {
   const [lastSyncAtState, setLastSyncAtState] = useState<string | null>(null);
   const [staleCacheWarning, setStaleCacheWarning] = useState(false);
 
+  // The counts are the signed-in user's own (getQueueSummary, isAnyCacheStale). Only the latest refresh may
+  // set them, so one started for the previous user that finishes after a sign-in change is dropped (H2).
+  const refreshSeq = useRef(0);
   const refreshCounts = useCallback(async () => {
+    const seq = ++refreshSeq.current;
     try {
       const summary = await getQueueSummary();
+      if (seq !== refreshSeq.current) return;
       setPendingCount(summary.pending + summary.syncing);
       setFailedCount(summary.failed);
       setConflictCount(summary.conflict);
       setManualCount(summary.manual);
       setLastSyncAtState(getLastSyncAt());
       const stale = await isAnyCacheStale();
+      if (seq !== refreshSeq.current) return;
       setStaleCacheWarning(stale);
-    } catch {}
+    } catch { /* keep the last counts */ }
   }, []);
+
+  // Another user signed in (or out): recount at once instead of showing the previous user's for up to 5s.
+  useEffect(() => onSignedInUserChange(() => { void refreshCounts(); }), [refreshCounts]);
 
   useEffect(() => {
     const handleOnline = () => {
