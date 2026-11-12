@@ -1,0 +1,169 @@
+{
+ "rev": "222ff8e4ab3f6aba7d9a0d9044bddd64b67a8920",
+ "functions": {
+  "basiq-connect": {
+   "files": [
+    "_shared/auditor-guard.ts",
+    "_shared/log.ts",
+    "_shared/sentry-edge.ts",
+    "basiq-connect/identity.ts",
+    "basiq-connect/index.ts"
+   ],
+   "verify_jwt": true
+  },
+  "basiq-sync": {
+   "files": [
+    "_shared/auditor-guard.ts",
+    "_shared/log.ts",
+    "_shared/sentry-edge.ts",
+    "basiq-sync/identity.ts",
+    "basiq-sync/index.ts"
+   ],
+   "verify_jwt": true
+  },
+  "check-claim": {
+   "files": [
+    "_shared/ai.ts",
+    "_shared/log.ts",
+    "_shared/sentry-edge.ts",
+    "_shared/storage-path.ts",
+    "_shared/tenant-ai.ts",
+    "check-claim/index.ts"
+   ],
+   "verify_jwt": true
+  },
+  "compliance-business-profile": {
+   "files": [
+    "_shared/compliance-identity.ts",
+    "_shared/log.ts",
+    "_shared/sentry-edge.ts",
+    "_shared/storage-path.ts",
+    "compliance-business-profile/index.ts"
+   ],
+   "verify_jwt": true
+  },
+  "compliance-doc-download": {
+   "files": [
+    "_shared/compliance-identity.ts",
+    "_shared/log.ts",
+    "_shared/sentry-edge.ts",
+    "_shared/storage-path.ts",
+    "compliance-doc-download/index.ts"
+   ],
+   "verify_jwt": false
+  },
+  "extract-provider-invoice": {
+   "files": [
+    "_shared/ai.ts",
+    "_shared/invoice-lines.ts",
+    "_shared/log.ts",
+    "_shared/pm-intake-duplicate.ts",
+    "_shared/sentry-edge.ts",
+    "_shared/storage-path.ts",
+    "_shared/tenant-ai.ts",
+    "extract-provider-invoice/index.ts"
+   ],
+   "verify_jwt": true
+  },
+  "mportal-document-url": {
+   "files": [
+    "_shared/log.ts",
+    "_shared/sentry-edge.ts",
+    "_shared/storage-path.ts",
+    "mportal-document-url/index.ts"
+   ],
+   "verify_jwt": true
+  },
+  "participant-reports": {
+   "files": [
+    "_shared/storage-path.ts",
+    "participant-reports/index.ts"
+   ],
+   "verify_jwt": true
+  },
+  "print-document": {
+   "files": [
+    "_shared/auditor-guard.ts",
+    "_shared/log.ts",
+    "_shared/sentry-edge.ts",
+    "_shared/storage-path.ts",
+    "_shared/worker-document.ts",
+    "print-document/branding.ts",
+    "print-document/index.ts"
+   ],
+   "verify_jwt": true
+  },
+  "qualification-signed-url": {
+   "files": [
+    "_shared/log.ts",
+    "_shared/sentry-edge.ts",
+    "_shared/storage-path.ts",
+    "qualification-signed-url/index.ts"
+   ],
+   "verify_jwt": true
+  },
+  "usign": {
+   "files": [
+    "_shared/log.ts",
+    "_shared/proda.ts",
+    "_shared/route-path.ts",
+    "_shared/router.ts",
+    "_shared/sentry-edge.ts",
+    "_shared/service-auth.ts",
+    "_shared/storage-path.ts",
+    "_shared/usign-auth.ts",
+    "_shared/usign-pdf.ts",
+    "usign/index.ts",
+    "usign/provision-key.ts",
+    "usign/seal.ts",
+    "usign/send.ts",
+    "usign/verify.ts"
+   ],
+   "verify_jwt": true
+  },
+  "usign-public": {
+   "files": [
+    "_shared/log.ts",
+    "_shared/route-path.ts",
+    "_shared/router.ts",
+    "_shared/sentry-edge.ts",
+    "_shared/service-auth.ts",
+    "_shared/storage-path.ts",
+    "_shared/usign-auth.ts",
+    "usign-public/decline.ts",
+    "usign-public/index.ts",
+    "usign-public/session.ts",
+    "usign-public/sign.ts"
+   ],
+   "verify_jwt": false
+  },
+  "worker-mobile-qualification-upload": {
+   "files": [
+    "_shared/ai.ts",
+    "_shared/log.ts",
+    "_shared/sentry-edge.ts",
+    "_shared/storage-path.ts",
+    "_shared/tenant-ai.ts",
+    "worker-mobile-qualification-upload/index.ts"
+   ],
+   "verify_jwt": true
+  },
+  "ai-assistant": {
+   "files": [
+    "_shared/ai-learning.ts",
+    "_shared/ai.ts",
+    "_shared/help-answer-ai.ts",
+    "_shared/help-guide-ai.ts",
+    "_shared/log.ts",
+    "_shared/pii-redact.ts",
+    "_shared/sentry-edge.ts",
+    "_shared/tenant-ai.ts",
+    "ai-assistant/help.ts",
+    "ai-assistant/index.ts",
+    "ai-assistant/screen-allowlist.data.ts",
+    "ai-assistant/screen-allowlist.ts"
+   ],
+   "verify_jwt": true
+  }
+ }
+}

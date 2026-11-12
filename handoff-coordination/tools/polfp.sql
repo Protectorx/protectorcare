@@ -1,0 +1,2 @@
+select md5(string_agg(n.nspname||'.'||c.relname||'.'||p.polname||':'||p.polcmd::text||':'||p.polpermissive::text||':'||array_to_string(array(select r.rolname::text from pg_roles r where r.oid = any(p.polroles) order by 1),',')||':'||coalesce(pg_get_expr(p.polqual,p.polrelid),'')||':'||coalesce(pg_get_expr(p.polwithcheck,p.polrelid),''), ';' order by n.nspname, c.relname, p.polname)) as pol_md5, count(*) as n_pol
+from pg_policy p join pg_class c on c.oid=p.polrelid join pg_namespace n on n.oid=c.relnamespace where n.nspname in ('public','storage');
