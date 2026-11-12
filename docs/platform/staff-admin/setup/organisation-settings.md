@@ -29,8 +29,11 @@ sources:
   - supabase/migrations/20260929020100_approval_requests_sla.sql
   - supabase/migrations/20260720000000_approval_sla_escalation.sql
   - supabase/migrations/20261019150000_laya_decisions.sql
+  - supabase/migrations/20261001030000_tenant_email_domains.sql
+  - supabase/migrations/20261029152000_external_ids_and_audit_ties.sql
+  - src/pages/Approvals.tsx
 covers: [company-details, customise-workspace, field-visibility, qualification-expiry-emails, approval-sla, laya-settings]
-gaps: [GAP-008, GAP-022, GAP-100, NEW-staff-admin-setup-41, NEW-staff-admin-setup-42]
+gaps: [GAP-008, GAP-022, GAP-100, NEW-staff-admin-setup-41, NEW-staff-admin-setup-42, NEW-staff-admin-setup-43]
 status: current
 last_verified: 444becf
 ---
@@ -144,6 +147,7 @@ Page: `/settings?tab=customize` · Tab: **Customize** (`?tab=customize`)
 - The order prefix fills in the order number of a new sales order on the Sales page. — *Source:* `src/pages/Sales.tsx` · `"generateNumber(settings.order_prefix, orders.length)"`
 - A payment term of 0 days, or an empty box, is saved as 30 days. — *Source:* `src/pages/Settings.tsx` · `"default_payment_terms_days: Number(e.target.value) || 30"`
 - Currency only changes how amounts are formatted on screen. No amount is converted. — *Source:* `src/hooks/use-tenant-settings.ts` · `"const formatCurrency = (value: number) =>"`
+- The **Currency** and **Date Format** lists take their starting choice once, when the tab opens, so they don't update if your saved settings arrive later. — *Source:* `src/pages/Settings.tsx` · `"defaultValue={settings.currency}"` ; `src/pages/Settings.tsx` · `"defaultValue={settings.date_format}"`
 - The whole settings record is written back on every change, so nothing is saved until your real settings have loaded. — *Source:* `src/hooks/use-tenant-settings.ts` · `"if (!isSuccess) throw new Error"`
 - Only company admins and platform admins of your organisation can save workspace settings. — *Source:* `supabase/migrations/20260308160316_c25f19a9-5894-4270-91e5-99b006f0592b.sql` · `"Company admins can manage tenant settings"`
 
@@ -153,6 +157,8 @@ Page: `/settings?tab=customize` · Tab: **Customize** (`?tab=customize`)
 > **Date Format** and the **Module Defaults** card (**Default Deal Stage**, **Default Project Status** and **Default Task Priority**) are saved, but no page reads them yet, so changing them has no effect: dates keep their usual format everywhere. (NEW-staff-admin-setup-41)
 
 > The Module Defaults are meant for the Sales & CRM and Projects modules, which have no guides yet. (GAP-100)
+
+> If the Customize tab opens before your saved settings have loaded (for example when you go straight to it from a link), the **Currency**, **Date Format** and **Module Defaults** lists can show the default choices instead of what is saved. Open another tab, then come back to **Customize** to see the saved choices before you change anything. (NEW-staff-admin-setup-43)
 
 ### Related
 - [Hide or show fields with Field Visibility](#hide-or-show-fields-with-field-visibility)
@@ -242,7 +248,7 @@ Page: `/settings?tab=customize` · Tab: **Customize** (`?tab=customize`)
 3. In **Qualification Expiry Reminders**, turn on **Email workers too**.
 
 ### What you see after
-- "Expiry emails on" — from the next daily run, each new worker reminder is also emailed to the worker, from your organisation's name at a ProtectorCare no-reply address. A reminder that already went out in-app isn't emailed again.
+- "Expiry emails on" — from the next daily run, each new worker reminder is also emailed to the worker. It comes from your own email domain if you have set one up and it is verified, otherwise from your organisation's name at the ProtectorCare no-reply address. A reminder that already went out in-app isn't emailed again.
 - "Expiry emails off" — shown when you turn the switch off. Emails stop; the in-app reminders carry on.
 - Workers get an in-app reminder 90, 30 and 7 days before a qualification expires and on the day, if they have a login. Managers and admins are told in-app from 30 days.
 
@@ -258,10 +264,13 @@ Page: `/settings?tab=customize` · Tab: **Customize** (`?tab=customize`)
 - The worker's in-app reminder needs a login linked to their employee record. — *Source:* `supabase/migrations/20260929020200_qualification_expiry_reminders.sql` · `"v_worker := q.user_id is not null;"`
 - Managers, company admins and platform admins of your organisation get an in-app notice from the 30-day level on. — *Source:* `supabase/migrations/20260929020200_qualification_expiry_reminders.sql` · `"if v_tier <= 30 then"` ; `supabase/migrations/20260807104000_shift_not_taken_path.sql` · `"ur.role in ('manager'::app_role, 'company_admin'::app_role, 'platform_admin'::app_role)"`
 - An email is queued only when this switch is on and the worker's email address looks valid; otherwise the reminder is logged as not emailed. — *Source:* `supabase/migrations/20260929020200_qualification_expiry_reminders.sql` · `"v_status := 'not_opted_in'"` ; `supabase/migrations/20260929020200_qualification_expiry_reminders.sql` · `"v_status := 'no_email'"`
+- A queued email is sent from your own email domain when it is verified and not paused; otherwise it goes from the platform no-reply address under your organisation's name. — *Source:* `supabase/migrations/20261001030000_tenant_email_domains.sql` · `"'mode', 'tenant', 'reason', 'verified'"` ; `supabase/migrations/20260929020200_qualification_expiry_reminders.sql` · `"coalesce(v_tenant_name, 'ProtectorCare') || ' <noreply@' || c_domain || '>'"`
 - The switch is greyed out while your settings can't be loaded or a save is in progress. — *Source:* `src/pages/Settings.tsx` · `"disabled={!!settingsError || updateSettings.isPending}"`
 
 ### Related
 - [Set how long approvals have before they escalate](#set-how-long-approvals-have-before-they-escalate)
+- [Check which integrations are live](integrations.md#check-which-integrations-are-live)
+- [Send email from your own domain](integrations.md#send-email-from-your-own-domain)
 
 ### Help guide
 ```help-guide
@@ -301,7 +310,8 @@ Page: `/settings?tab=customize` · Tab: **Customize** (`?tab=customize`)
 4. Click anywhere outside the box to save it.
 
 ### What you see after
-- "Approvals escalate after {hours} h" — requests raised from now on are due that many hours after they are raised. Requests already waiting keep their due time.
+- "Approvals escalate after {hours} h" — requests raised from now on, on the **Requests** tab of Approvals and on the Requests page, are due that many hours after they are raised. Requests already waiting keep their due time.
+- An approval under **My approvals** follows its workflow step's own time limit when the step has one. When it doesn't, the new number applies straight away, counted from when the approval was raised.
 - If the number is the one already saved, nothing is saved again and no message appears.
 - Overdue requests are checked every 6 hours, and the people who can approve them are reminded at most once a day.
 
@@ -316,8 +326,10 @@ Page: `/settings?tab=customize` · Tab: **Customize** (`?tab=customize`)
 - If no response time has been saved, requests are due 48 hours after they are raised. — *Source:* `supabase/migrations/20260929020100_approval_requests_sla.sql` · `"where ts.tenant_id = _tenant), 48);"`
 - A number with a decimal part is rounded down to whole hours before it is saved. — *Source:* `src/pages/Settings.tsx` · `"Math.floor(Number(e.target.value))"`
 - The overdue check runs every 6 hours, and a request is reminded about at most once every 24 hours. — *Source:* `supabase/migrations/20260720000000_approval_sla_escalation.sql` · `"'0 */6 * * *'"` ; `supabase/migrations/20260929020100_approval_requests_sla.sql` · `"ar.last_reminder_at < now() - interval '24 hours'"`
-- Managers and company admins are reminded about an overdue request, never the person who raised it. A worker's access request goes to company admins, or to managers when there is no company admin. — *Source:* `supabase/migrations/20260929020100_approval_requests_sla.sql` · `"if r.request_type = 'worker_access' then"`
-- From the third reminder on, the notice is titled "Approval escalation" instead of "Approval overdue". — *Source:* `supabase/migrations/20260929020100_approval_requests_sla.sql` · `"case when r.reminder_count >= 2 then 'Approval escalation' else 'Approval overdue' end"`
+- For a request, managers and company admins are reminded when it is overdue, never the person who raised it. A worker's access request goes to company admins, or to managers when there is no company admin. — *Source:* `supabase/migrations/20260929020100_approval_requests_sla.sql` · `"if r.request_type = 'worker_access' then"`
+- For a request, from the third reminder on the notice is titled "Approval escalation" instead of "Approval overdue". — *Source:* `supabase/migrations/20260929020100_approval_requests_sla.sql` · `"case when r.reminder_count >= 2 then 'Approval escalation' else 'Approval overdue' end"`
+- A workflow approval takes its due time from its first step's own time limit when the step sets one. Without one, the response time saved here is used, counted from when the approval was raised and read again at every check. — *Source:* `supabase/migrations/20261029152000_external_ids_and_audit_ties.sql` · `"v_sla := NULLIF(v_steps->0->>'sla_hours','')::int;"` ; `supabase/migrations/20260929020100_approval_requests_sla.sql` · `"coalesce(i.sla_deadline, i.created_at + make_interval(hours => public._approval_sla_hours(i.tenant_id))) as deadline"`
+- For a workflow approval, the people holding the step's approver role are reminded, and company admins are also told once it is more than 48 hours overdue. — *Source:* `supabase/migrations/20260929020100_approval_requests_sla.sql` · `"v_escalate := v_hours > 48;"`
 
 ### Related
 - [Email workers about expiring qualifications](#email-workers-about-expiring-qualifications)
@@ -360,7 +372,7 @@ Page: `/settings?tab=company` · Tab: **Company** (`?tab=company`)
 2. Open the **Company** tab. `→ /settings?tab=company`
 3. On the **Laya decisions** card, check that the line under **Connection** says **Healthy**. Click **Re-check** to ask the server again.
 4. Click **Test a decision** if you want to see the server answer one fixed test question.
-5. Turn on **Laya on**.
+5. Turn on the **Laya on** switch.
 6. In **Mode**, choose **Shadow — record only**.
 7. Turn on the switch for each check you want, for example **Helpdesk triage** or **Incident check on shift notes**.
 8. Click **Save**.
@@ -395,6 +407,7 @@ Page: `/settings?tab=company` · Tab: **Company** (`?tab=company`)
 > There is no guide yet for the Laya review queue that the **Review queue** link opens. (GAP-100)
 
 ### Related
+- [Switch a module on or off](modules-and-care-segments.md#switch-a-module-on-or-off)
 - [Update your company name, legal entity name and ABN](#update-your-company-name-legal-entity-name-and-abn)
 
 ### Help guide

@@ -39,7 +39,7 @@ sources:
   - supabase/migrations/20260414151327_0ab50017-1419-416b-b59b-0f202e2fed59.sql
   - supabase/migrations/20260308125952_e14d4e49-499f-4b60-b8c7-f7a43429924c.sql
 covers: [export-import-data, restore-deleted-record, bulk-migration, delete-organisation]
-gaps: [GAP-007, GAP-011, GAP-013]
+gaps: [GAP-007, GAP-011, GAP-013, NEW-staff-admin-setup-91, NEW-staff-admin-setup-92, NEW-staff-admin-setup-93, NEW-staff-admin-setup-94]
 status: current
 last_verified: 444becf
 ---
@@ -69,6 +69,7 @@ Use it for a backup, to move data to another system, or before you delete the or
 ### Before you start
 - For an import, have a CSV, JSON or XML file whose column headings are the column names the page lists for that module.
 - An import only adds records. Importing the same file twice creates every record twice.
+- Save a spreadsheet as CSV before you import it. In a CSV file, a value that contains a comma, such as an address, moves the columns after it.
 
 ### Where
 | You are | How to get there |
@@ -82,9 +83,9 @@ Page: `/data-exchange`
 ### Steps
 1. Click **Control Wizard** at the top right of the page.
 2. Click **Data**, then **Export Data**. `→ /data-exchange`
-3. Below the cards at the top of the page, choose the **Module**, for example **Clients** or **Employees**.
+3. Under the assistant panel at the top of the page, choose the **Module**, for example **Clients** or **Employees**.
 4. Choose the **Format**: **CSV**, **Excel (.xls)**, **JSON** or **XML**.
-5. To export, open the **Export** tab and click the button under **Columns included:**. The button names the format you chose.
+5. To export, open the **Export** tab under **Module** and **Format**, and click the button under **Columns included:**. The button names the format you chose.
 6. To import, open the **Import** tab, click **Select File** and choose your file.
 7. Check the preview of the first 10 rows, then click **Confirm Import**.
 
@@ -101,8 +102,8 @@ Page: `/data-exchange`
 | "Parse error: {reason}" | The file couldn't be read as the format its file name says. A JSON file must hold a list of records. | Check the file, or save it as CSV and choose it again. |
 | "Imported {count} records with {errors} errors" | Some rows were saved and some weren't. Rows are saved in batches of 100, and a refused batch saves none of its rows. | Read the lines under **Confirm Import**. Fix only those rows and import just them, so the saved rows aren't added twice. |
 | "Rows {from}-{to}: {reason}" | The database refused this batch of rows. The reason comes from the database. | Fix those rows, for example a value in the wrong format, and import only them again. |
-| "Export of {dataset} as {format} initiated." | You used the **Export Assistant** card at the top of the page. It shows this message but creates no file. | Use the **Export** tab below **Module** and **Format**. |
-| "Previewed {file} ({count} rows shown). Choose the same file in Data Exchange to validate and import it into {target}." | You used the **AI Import Assistant** card at the top of the page. It only previews a file, and nothing was imported. | Open the **Import** tab below **Module** and **Format**, and click **Select File**. |
+| "Export of {dataset} as {format} initiated." | You used the **Export Assistant** in the assistant panel at the top of the page. It shows this message but creates no file. | Use the **Export** tab under **Module** and **Format**. |
+| "Previewed {file} ({count} rows shown). Choose the same file in Data Exchange to validate and import it into {target}." | You clicked **Continue in Data Exchange** in the **AI Import Assistant** at the top of the page. It only previews a file, and nothing was imported. | Open the **Import** tab under **Module** and **Format**, and click **Select File**. |
 
 ### Rules behind it
 - Only company admins and platform admins can open the page. — *Source:* `src/App.tsx` · `"<Route path="/data-exchange" element={<ModuleRoute roles={["platform_admin", "company_admin"]}>"`
@@ -113,8 +114,11 @@ Page: `/data-exchange`
 - Only the module's listed columns are kept, and empty cells are left out. Column headings must be the exact column names. — *Source:* `src/lib/data-exchange.ts` · `"Filter to only valid columns and add tenant_id"`
 - An import always adds new records with your own permissions. It never matches or updates existing records. — *Source:* `src/lib/data-exchange.ts` · `"await supabase.from(mod.table as any).insert(chunk as any);"`
 - Rows are saved in batches of 100. — *Source:* `src/lib/data-exchange.ts` · `"const chunkSize = 100;"`
-- The three cards at the top of the page don't save or download anything: the import card only previews a file, and the export card only shows a message. — *Source:* `src/components/admin/AIDataAssistants.tsx` · `"Nothing is written from this screen."` ; `src/components/admin/AIDataAssistants.tsx` · `"initiated."`
+- The assistant panel at the top of the page (tabs AI Import, Export and Migration) doesn't save or download anything: its import tab only previews a file, and its export tab only shows a message. — *Source:* `src/components/admin/AIDataAssistants.tsx` · `"Nothing is written from this screen."` ; `src/components/admin/AIDataAssistants.tsx` · `"initiated."`
 - While the workspace is locked by an expired trial or unpaid subscription, only the Subscription and MFA pages open. — *Source:* `src/lib/trial.ts` · `"TRIAL_EXPIRED_ALLOWED_PATHS = ["/settings/subscription", "/mfa"]"`
+
+### Not available
+> **Export** in the assistant panel at the top of the page (the **Export Assistant**) shows "Export of {dataset} as {format} initiated." but no file is made. Export from the **Export** tab under **Module** and **Format** instead. (NEW-staff-admin-setup-91)
 
 ### Related
 - [Bulk-import clients, workers or invoices from a CSV file](#bulk-import-clients-workers-or-invoices-from-a-csv-file)
@@ -251,7 +255,7 @@ It is part of the Data Migration module, which comes with the Enterprise plan. F
 ### Before you start
 - Your organisation is on the Enterprise plan and the **Data Migration** module is switched on.
 - Your data is in a CSV file with a heading row.
-- For invoices, the clients they name are already in ProtectorCare, each under a unique name.
+- For invoices, rows that name a client aren't saved at the moment.
 
 ### Where
 | You are | How to get there |
@@ -266,7 +270,7 @@ Page: `/data-migration`
 1. In the sidebar, under **Platform**, click **Data Migration**. `→ /data-migration`
 2. Open the tab for what you're importing: **Clients / Participants**, **Workers / Employees** or **Invoices**.
 3. Click **Download sample CSV** to get a template with the column headings.
-4. Put your own data in the template, and delete its first row, which is marked "EXAMPLE — DELETE BEFORE UPLOAD".
+4. Replace every row under the headings with your own data, including the row marked "EXAMPLE — DELETE BEFORE UPLOAD" and the sample rows under it.
 5. Click **Select CSV File** and choose your file.
 6. Under **Column Mapping**, check that each **CSV Column** has the right field in **Maps To**. Choose **— Skip —** for a column you don't want.
 7. Click **Validate & preview**.
@@ -288,18 +292,24 @@ Page: `/data-migration`
 | “{field} isn't a valid date. Use DD/MM/YYYY format (got "{value}").” | A date isn't written as day/month/year. | Write the date as DD/MM/YYYY. |
 | “Client "{name}" not found — create it first or fix the name.” | An invoice names a client that isn't in ProtectorCare. | Add the client first, or correct the name in the file. |
 | “Multiple clients named "{name}" — please rename them or use a unique identifier.” | More than one client has that name, so the invoice can't be matched. | Give the clients different names, then import again. |
-| "{count} rows failed — download error report below" | Some rows had errors or were refused when saved. The other rows were imported. | Click **Download Error Report**, fix those rows, and import only them. |
+| "{count} rows failed — download error report below" | Some rows had errors or were refused when saved. The other rows were added, updated or skipped as the counts show. | Click **Download Error Report**, fix those rows, and import only them. |
 | "A record with this unique identifier already exists." | This reason in the error report means the database already holds a record with that number or ID. | Remove the row, or choose **Update existing records** if it matches a record you want to change. |
 
 ### Rules behind it
 - The page needs the Data Migration module, which is part of the Enterprise plan, and admits only company admins and platform admins. — *Source:* `src/App.tsx` · `"<Route path="/data-migration" element={<ModuleRoute moduleId="data-migration" roles={["platform_admin", "company_admin"]}>"` ; `supabase/migrations/20260907160000_phaseD2_sil_module_entitlement.sql` · `"'enterprise','data-migration'"`
 - An existing record is found by NDIS number for clients, email for workers and invoice number for invoices, and otherwise by the external ID column. — *Source:* `supabase/migrations/20261019110200_pm_invoice_numbers_per_provider.sql` · `"lower(email) = lower(_candidate->>'email')"` ; `supabase/migrations/20261019110200_pm_invoice_numbers_per_provider.sql` · `"'SELECT id FROM public.%I WHERE tenant_id = $1 AND external_id = $2 LIMIT 1'"`
 - Rows are saved one at a time. A row with an error is never saved, and a failed row doesn't stop the others, so an import can be partly done. — *Source:* `src/pages/DataMigration.tsx` · `"for (const row of preview) {"`
-- Update existing records only overwrites the fields that have a value in your file. — *Source:* `src/pages/DataMigration.tsx` · `"if (!v) return;"`
+- Update existing records writes every field that has a value in your file, plus the defaults a new record gets: a worker is made active, a client's status and a worker's department are set unless the file gives them, and an invoice gets no tax and draft status unless the file gives one. — *Source:* `src/pages/DataMigration.tsx` · `"if (!v) return;"` ; `src/pages/DataMigration.tsx` · `"if (row.duplicate && duplicateAction === "update") {"`
+- For an invoice row that names a client, the importer stores the matched client in a client_id field. — *Source:* `src/pages/DataMigration.tsx` · `"if (row.resolvedClientId) record.client_id = row.resolvedClientId;"`
 - New clients are saved as active. New workers are saved as active, in the Care department unless the file gives one. New invoices are saved as drafts with no tax, and the subtotal set to the total. — *Source:* `src/pages/DataMigration.tsx` · `"record.department = record.department || "Care";"` ; `src/pages/DataMigration.tsx` · `"record.tax_amount = 0;"`
-- The template's example row is an ordinary row. For clients and workers it passes the checks and is imported if you leave it in. — *Source:* `src/lib/migration-samples.ts` · `"EXAMPLE — DELETE BEFORE UPLOAD"` ; `src/pages/DataMigration.tsx` · `"requiredFields: ["name"],"`
+- The template's example row and its sample rows are ordinary rows. For clients and workers they pass the checks and are imported if you leave them in. — *Source:* `src/lib/migration-samples.ts` · `"EXAMPLE — DELETE BEFORE UPLOAD"` ; `src/pages/DataMigration.tsx` · `"requiredFields: ["name"],"`
 - An NDIS number must be nine digits starting with 43, the same rule the claim file uses. — *Source:* `src/lib/migration-samples.ts` · `"NINE digits starting with 43"`
 - Each import writes one audit-log entry with its counts. — *Source:* `src/pages/DataMigration.tsx` · `"logAuditAction(tenant.id, user.id, "data_import", entityType"`
+
+### Not available
+> **Update existing records** says "Overwrite fields with values from the CSV. Fields not in the CSV stay as they are." Some fields change anyway. An update makes every matched worker active, sets a worker's department to Care and a client's status to active when your file has no value for them, and sets an invoice's tax to 0 and its status to draft unless your file gives a status. Include those columns in your file, or change those records by hand. (NEW-staff-admin-setup-92)
+
+> Invoice rows that name a client pass **Validate & preview**, but aren't saved: the importer tries to store the matched client in a field that invoices don't have, so each of those rows fails and its reason is in the error report. Invoice rows with no client are saved as drafts that aren't linked to any client. Contact ProtectorCare support before you import invoices. (NEW-staff-admin-setup-93)
 
 ### Related
 - [Bulk-import future shifts from a CSV file](#bulk-import-future-shifts-from-a-csv-file)
@@ -360,6 +370,8 @@ Page: `/data-migration` · Tab: **Shifts**
 | "That file has more than 2,000 rows — split it and import each part." | The file is over the 2,000-row limit. | Split it into smaller files and import each one. |
 | "The file has no shifts to import." | No rows were sent. | Check that the file has rows under its heading row. |
 | “Client "{client}" not found — import or create the client first, or use their NDIS number or external ID.” | No client in your organisation matches that row. | Add the client first, or use their NDIS number or external ID in the file. |
+| “Worker "{worker}" not found — import the worker first, or use their email or external ID.” | No worker in your organisation matches that row. | Add the worker first, or use their email or external ID in the file. |
+| “{count} clients match "{client}" — use their NDIS number or external ID.” | More than one client has that name. | Use the client's NDIS number or external ID in the file. |
 | “Worker "{worker}" is inactive.” | The worker on that row is marked inactive. | Make the worker active, or change the row. |
 | "{worker} already has a shift then ({date} {start}–{end})." | The worker is already rostered at that time. | Change the row, or move the existing shift. |
 | "Overlaps row {row} for the same {client or worker}." | Two rows in the file overlap for the same client or worker. | Fix one of the two rows. |
@@ -412,7 +424,7 @@ Page: `/settings?tab=danger` · Tab: **Danger Zone** (`?tab=danger`)
 
 ### What you see after
 - "Organisation marked for deletion. 30-day grace period has started." — the request is saved and the organisation is marked as pending deletion.
-- After you reload the page, company admins see a red banner on every page: "Your account is scheduled for deletion. You have {days left} to restore it before it is archived."
+- After you reload the page, company admins and platform admins see a red banner on every page: "Your account is scheduled for deletion. You have {days left} to restore it before it is archived."
 - Everything else keeps working during the grace period. Your team can still sign in, and the subscription keeps running.
 
 ### If something goes wrong
@@ -433,7 +445,7 @@ Page: `/settings?tab=danger` · Tab: **Danger Zone** (`?tab=danger`)
 - While the workspace is locked by an expired trial or unpaid subscription, Settings doesn't open, so the Danger Zone can't be reached until the subscription is active. — *Source:* `src/lib/trial.ts` · `"TRIAL_EXPIRED_ALLOWED_PATHS = ["/settings/subscription", "/mfa"]"`
 
 ### Not available
-> The wizard's wording doesn't match what is built. The record-count box is headed **Records that will be permanently deleted**, while **Final Confirmation — Irreversible Action** says the organisation is archived after the grace period and kept for 5 years. Nothing in ProtectorCare was found that archives or removes an organisation when the 30 days end. Ask ProtectorCare support what happens to your data after the grace period, and don't rely on a date. (GAP-013)
+> The wizard's wording doesn't match what is built. The record-count box is headed **Records that will be permanently deleted**, while **Final Confirmation — Irreversible Action** says the organisation is archived after the grace period and kept for 5 years. The **Exit** section of the **Control Wizard** also says deleted organisations are retained for 5 years. Nothing in ProtectorCare was found that archives or removes an organisation when the 30 days end. Ask ProtectorCare support what happens to your data after the grace period, and don't rely on a date. (GAP-013)
 
 > **Unsubscribe** in the **Control Wizard**'s **Exit** section opens the email-unsubscribe page. It doesn't cancel your subscription. Cancel on the Subscription page with **Manage billing & cancel**. (GAP-011)
 
@@ -492,6 +504,8 @@ Page: any back-office page.
 
 ### Not available
 > The banner counts down to 0 days, but nothing was found that archives or removes the organisation when it reaches 0. Don't rely on restoring after the 30 days. Ask ProtectorCare support if your grace period has run out. (GAP-013)
+
+> A platform admin who isn't a company admin also sees **Restore Account**. Clicking it shows "Organisation restored successfully. Reload to see changes." but nothing changes, and the banner is back after the reload: only a company admin can change the organisation, and a refused change isn't reported as an error. Ask a company admin to restore it. (NEW-staff-admin-setup-94)
 
 ### Related
 - [Delete your organisation (and undo it in 30 days)](#delete-your-organisation-and-undo-it-in-30-days)

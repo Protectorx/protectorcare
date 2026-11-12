@@ -28,6 +28,7 @@ sources:
   - src/lib/edge-function-error.ts
   - src/components/admin/ProdaSetupPanel.tsx
   - supabase/functions/proda-activate-device/index.ts
+  - supabase/functions/proda-refresh-key/index.ts
   - supabase/migrations/20260807103000_fix_rate_watch_and_proda_crons.sql
   - docs/business-rules.md
 covers: [declare-registration, add-subcontractor, SUB-01]
@@ -66,7 +67,7 @@ that program yourself.
 ### Where
 | You are | How to get there |
 |---|---|
-| Company admin | Ctrl/Cmd+K → **Navigation** → **Admin** → **Registration** tab, or the **Admin → Registration** link in the banner on a claims tab |
+| Company admin | Ctrl/Cmd+K → **Navigation** → **Admin** → **Registration** tab, or, while a program is not declared, the **Admin → Registration** link on the NDIS **Claims** or **SaH Claims** tab of Client Management |
 | Platform admin | Ctrl/Cmd+K → **Navigation** → **Admin** → **Registration** tab |
 
 Page: `/admin?tab=registration` · Tab: **Registration** (`?tab=registration`)
@@ -84,9 +85,10 @@ The Admin page has no sidebar link, and its heading reads **Platform Admin** eve
 
 ### What you see after
 - "{program} registration submitted — pending Protector & Care verification before you can claim {program} directly" — after **Registered**. The badge changes to **Registered — pending verification**, every company admin gets a "{PROGRAM} registration submitted for verification" notification, and Protector & Care's platform admins are told it is waiting.
-- "{program} registration updated" — after **Not registered (under umbrella)**. The badge changes to **Under umbrella**.
+- "{program} registration updated" — after **Not registered (under umbrella)**. The badge changes to **Under umbrella**. A platform admin sees this message after **Registered** too, and the badge goes straight to **Registered & verified**.
 - If your number matches an active entry in the copy of the official register that ProtectorCare holds, the badge reads **Registered & verified** "(register)" straight away, even though the message says pending.
-- When Protector & Care verifies the number, the badge changes to **Registered & verified**. If they reject it, the program goes back to **Under umbrella** and the number is cleared. No notification is sent either way, so check this tab.
+- When Protector & Care verifies the number by hand, the badge changes to **Registered & verified**. If they reject it, the program goes back to **Under umbrella** and the number is cleared. Neither sends a notification, so check this tab.
+- Once ProtectorCare's copy of the official register is loaded, a daily check can also verify a pending number. Your company admins then get a "{PROGRAM} registration verified" notification.
 - Each declaration is written to your organisation's audit log.
 
 ### If something goes wrong
@@ -121,7 +123,7 @@ roles: [platform_admin, company_admin]
 modules: []
 surface: desktop
 route: /admin?tab=registration
-lead: Declaring Registered doesn't unlock claiming by itself. Protector & Care verifies the number first.
+lead: Declaring Registered doesn't unlock claiming by itself. The number has to be verified first.
 checks:
   - file: src/lib/modules.ts
     text: 'id: "admin", name: "Admin"'
@@ -131,7 +133,7 @@ checks:
 
 ### What it's for
 See what your registration status means for claiming: whether you can build and submit claims yourself, or are still waiting.
-A pending declaration is treated like not registered until Protector & Care verifies it.
+A pending declaration is treated like not registered until it is verified.
 
 ### Who can do this
 - Company admins and platform admins read the badges on the Registration tab.
@@ -165,6 +167,7 @@ Page: `/admin?tab=registration` · Tab: **Registration** (`?tab=registration`)
 | You see | What it means | What to do |
 |---|---|---|
 | "This organisation is not a verified {program} provider — {program} claims must be lodged through your umbrella provider, not directly." | A claim was created (for example with **New Claim**) before your registration was verified, and the database refused it. The program shows as `ndis` or `aged_care`. | Check your declaration on the **Registration** tab and wait until it reads **Registered & verified**. |
+| "{PROGRAM} registration needs review" | A notification: the daily register check could no longer match your verified number to an active entry in the official register. The program is back to **Registered — pending verification**, so you can't claim it directly. | Open the **Registration** tab with Ctrl/Cmd+K → **Admin** (the notification's link opens Settings). If the number is wrong, click **Update** and save the right one. If it is right, contact ProtectorCare support. |
 
 ### Rules behind it
 - Only a registered declaration that has been verified lets an organisation claim directly. — *Source:* `supabase/migrations/20260802090000_registration_verification_and_claim_gate.sql` · `"AND status = 'registered' AND verified_at IS NOT NULL"`
@@ -213,7 +216,8 @@ Page: `/admin?tab=registration` · Tab: **Registration** (`?tab=registration`)
 ### What you see after
 - "Added. PRTCAS will onboard them — they've been sent an invite, and you'll hear when PRTCAS approves them." — the form clears. The business is recorded under PRTCAS, with your organisation as the one that added it, and PRTCAS staff are notified.
 - When PRTCAS approves or turns down the business, your organisation's managers and admins get a "Subcontractor approved by PRTCAS" or "Subcontractor not approved by PRTCAS" notification. That outcome is all your organisation is told.
-- The message appears even if the invite couldn't be sent. If the contact says nothing arrived, ask ProtectorCare support: the business is still recorded, and PRTCAS can invite the contact by hand.
+- The message appears even if the invite couldn't be sent. If the contact says nothing arrived, ask ProtectorCare support: the business is still recorded, so PRTCAS can follow it up.
+- When someone in PRTCAS's own organisation adds the business (a platform admin, for example), no referring organisation is recorded and neither notification is sent.
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -301,8 +305,9 @@ Page: `/admin?tab=proda` · Tab: **PRODA** (`?tab=proda`)
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "Edge Function returned a non-2xx status code" | The activation was refused or failed. This screen doesn't show the reason. | Look in **Recent PRODA activity** for an *activate failed* row and its PRODA code. A code works only once, so get a new one in the PRODA web app before you try again. |
-| "Refresh failed" | **Rotate now** couldn't replace the signing key. | Check **Recent PRODA activity**. If the device now shows **Expired** or **Locked**, activate it again with a new code. |
+| "Edge Function returned a non-2xx status code" | The activation was refused or failed. This screen doesn't show the reason. After you refresh the page, the device is listed as **Pending**, **Expired** or **Locked**. | Look in **Recent PRODA activity** for an *activate failed* row and its PRODA code. A code works only once, so get a new one in the PRODA web app before you try again. |
+| `device_expired` or `key_already_expired` | **Rotate now** found that the device or its signing key had already expired, so it can't be rotated. After you refresh the page, the device shows **Expired**. | Request a new **Device Activation Code** in the PRODA web app, then activate again with the same device name. |
+| `token_exchange`, `refresh_call`, `no_old_key` or `store_new_key`, sometimes after a PRODA code | **Rotate now** failed at that step. | Look in **Recent PRODA activity** for the *refresh failed* row. Try again later, and contact ProtectorCare support if it keeps failing. |
 
 ### Rules behind it
 - Activation makes a new key pair, stores the private key encrypted, then sends the public key and the code to PRODA. Every attempt is logged in Recent PRODA activity. — *Source:* `supabase/functions/proda-activate-device/index.ts` · `"Generates a fresh 2048-bit RSA keypair."` ; `supabase/functions/proda-activate-device/index.ts` · `"activate_attempted"`

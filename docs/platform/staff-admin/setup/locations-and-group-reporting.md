@@ -100,7 +100,7 @@ Page: `/locations`
 - A code is optional, but it must be unique within your organisation. Sites without a code don't clash. — *Source:* `supabase/migrations/20260815100000_locations_multisite.sql` · `"constraint locations_code_unique_per_tenant unique (tenant_id, code)"` ; `src/pages/Locations.tsx` · `"code: draft.code.trim() || null,"`
 - **Close** and **Reopen** only switch a site between open and closed. You can't rename or delete a site on this page. — *Source:* `src/pages/Locations.tsx` · `".update({ is_active: v.next, updated_at: new Date().toISOString() })"`
 - Closed sites stay in the table with their counts, and sites are listed in name order. — *Source:* `supabase/migrations/20260815100000_locations_multisite.sql` · `"'is_active', l.is_active,"` ; `supabase/migrations/20260815100000_locations_multisite.sql` · `"coalesce(jsonb_agg(x order by x->>'name'), '[]'::jsonb)"`
-- **Clients** counts clients that aren't deleted, **Staff** counts active staff records, and **Shifts** counts shifts on any date. — *Source:* `supabase/migrations/20260815100000_locations_multisite.sql` · `"and e.deleted_at is null and e.is_active"`
+- **Clients** counts clients that aren't deleted, **Staff** counts active staff records, and **Shifts** counts shifts on any date, cancelled ones included. — *Source:* `supabase/migrations/20260815100000_locations_multisite.sql` · `"and e.deleted_at is null and e.is_active"` ; `supabase/migrations/20260815100000_locations_multisite.sql` · `"where s.tenant_id = v_tenant and s.location_id is null"`
 - Public holidays follow your organisation's timezone, not a site's state. — *Source:* `src/lib/holidays.ts` · `"Best-effort map a tenant timezone to its state jurisdiction."` ; `src/lib/payroll-engine.ts` · `"jurisdictionFromTimezone((tenantRow as { timezone?: string } | null)?.timezone)"`
 
 ### Not available
@@ -139,8 +139,8 @@ agree to join. Nothing is shared until each organisation accepts.
 - Company admins. The page admits company admins and platform admins, and only while the Franchise &
   Group module is switched on. Inviting also needs the company admin role in the organisation that owns
   the group, so a platform admin without that role can create a group but can't invite anyone.
-- Managers can't open this page. Their sidebar has no link to it, and the page sends them back to
-  their home page.
+- Managers can't open this page: it sends them back to their home page. The Provider Operations
+  sidebar that managers see has no link to it.
 
 ### Before you start
 - **Franchise & Group** must be switched on for your organisation.
@@ -294,14 +294,15 @@ Page: `/group-reporting`
 
 ### Rules behind it
 - **Clients** counts every client that isn't deleted, including inactive ones. **Staff** counts active staff records. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"where c.tenant_id=t.id and c.deleted_at is null"` ; `supabase/migrations/20261029130000_two_person_identity.sql` · `"where e.tenant_id=t.id and e.deleted_at is null and e.is_active"`
-- **Invoiced** adds up the totals of the organisation's invoices, whatever their status. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"'invoiced',(select coalesce(round(sum(i.total)::numeric, 2), 0) from public.invoices i"`
+- **Shifts** and **Hours** don't look at a shift's status, so cancelled shifts are counted too. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"where s.tenant_id=t.id and s.start_time is not null and s.end_time is not null"`
+- **Invoiced** adds up the totals of all the organisation's invoices, whatever their status, deleted ones included. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"'invoiced',(select coalesce(round(sum(i.total)::numeric, 2), 0) from public.invoices i"` ; `supabase/migrations/20261029130000_two_person_identity.sql` · `"where i.tenant_id=t.id"`
 - The page asks for every figure over all time; there is no date range to choose. — *Source:* `src/pages/GroupReporting.tsx` · `"_group_id: activeGroup.id, _from: null, _to: null"`
 - **Hours** adds up each shift's start-to-finish time, and a shift that finishes after midnight counts the hours past midnight too. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"then extract(epoch from (s.end_time - s.start_time)) / 3600.0 + 24"`
 - **Invoiced** is shown in Australian dollars, rounded to whole dollars. — *Source:* `src/pages/GroupReporting.tsx` · `"maximumFractionDigits: 0"`
 - The report is worked out on the server and returns only counts and totals, never another organisation's records. — *Source:* `supabase/migrations/20260815130000_franchise_groups.sql` · `"AGGREGATES ONLY. Returns per-member counts and sums for a group"`
 
 ### Not available
-> There is no date range: every figure covers all time, although the box calls them "Shifts in period (count)", "Rostered hours in period" and "Invoiced total in period". **Invoiced** also includes draft, cancelled and rejected invoices, and **Clients** includes inactive clients, though the box says "Active clients (count)". Treat the figures as rough all-time totals. (NEW-staff-admin-setup-113)
+> There is no date range: every figure covers all time, although the box calls them "Shifts in period (count)", "Rostered hours in period" and "Invoiced total in period". **Invoiced** also includes draft, cancelled, rejected and deleted invoices, **Shifts** and **Hours** include cancelled shifts, and **Clients** includes inactive clients, though the box says "Active clients (count)". Treat the figures as rough all-time totals. (NEW-staff-admin-setup-113)
 
 ### Related
 - [Create a reporting group and invite organisations](#create-a-reporting-group-and-invite-organisations)

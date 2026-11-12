@@ -13,6 +13,7 @@ sources:
   - src/hooks/use-tenant-modules.ts
   - src/lib/module-tiers.ts
   - src/lib/modules.ts
+  - src/lib/module-details.ts
   - src/hooks/use-tenant-capabilities.ts
   - src/contexts/ActiveSegmentContext.tsx
   - src/lib/plan-schemas.ts
@@ -24,7 +25,7 @@ sources:
   - supabase/migrations/20260925130000_subscription_pending_plan.sql
   - supabase/migrations/20260427131616_3a7ee5b7-009b-4d53-8d16-1fa4c5d923d6.sql
 covers: [enable-disable-module, care-segments]
-gaps: [GAP-015, GAP-020, GAP-055]
+gaps: [GAP-015, GAP-020, GAP-055, NEW-staff-admin-setup-31, NEW-staff-admin-setup-32]
 status: current
 last_verified: 444becf
 ---
@@ -45,6 +46,7 @@ use.
 
 ### Who can do this
 - Company admins. App Store opens for company admins and platform admins, and the database accepts a module change only from a login that holds the company admin role in your organisation.
+- Platform admins need the company admin role as well (see Not available below).
 - Managers and other roles can't. App Store sends them back to their home page (GAP-015). In the PRTCAS organisation everyone can open App Store, but only admins can use its Install and Uninstall buttons.
 
 ### Before you start
@@ -54,7 +56,7 @@ use.
 ### Where
 | You are | How to get there |
 |---|---|
-| Company admin | At the bottom of the sidebar, click your name (the **Settings menu**) → **App Store** |
+| Company admin or platform admin | At the bottom of the sidebar, click your name (the **Settings menu**) → **App Store** |
 | Manager | No access: the footer **App Store** link sends you back to your dashboard. Ask a company admin (GAP-015). |
 
 Page: `/app-store`
@@ -70,7 +72,7 @@ Page: `/app-store`
 - "Auto-installing dependencies: {modules}" — shown as soon as you click **Install**. The list names the module you clicked as well as any modules it needs that are off. They are all switched on in the same step.
 - "{count} modules installed successfully" — the module, and every module it needed, is now on, and its pages open for everyone in your organisation whose role allows them. The count includes the module you clicked twice, so it is one more than the number of modules switched on.
 - "Module uninstalled — removed from sidebar" — the module's pages now show "{module} is not switched on". Its records are kept.
-- The counts under the page title change. On a plan with a module limit, a badge shows "{used}/{max} module slots used ({plan})"; on a plan without one it shows "Unlimited ({plan})".
+- The counts under the page title change. On a plan with a module limit, a badge shows "{used}/{max} module slots used ({plan})"; on a plan without one it shows "Unlimited ({plan})". The plan appears by its internal name, so Growth shows as `professional`.
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -87,11 +89,15 @@ Page: `/app-store`
 - A module works only while it and every module it needs are on. An Enterprise add-on works only on the Enterprise plan, even if it is switched on. — *Source:* `src/hooks/use-tenant-modules.ts` · `"return required.every((id) => PLATFORM_MODULES.includes(id) || enabledModuleIds.includes(id));"` ; `src/hooks/use-tenant-modules.ts` · `"if (isPremiumModule(moduleId) && !canAccessPremium(tenantPlan)) return false;"`
 - Modules marked **Core** have no Install or Uninstall button, so they can't be switched off here. — *Source:* `src/pages/AppStore.tsx` · `"if (isCore) return"`
 - Uninstalling only switches the module off. Its records stay. — *Source:* `src/pages/AppStore.tsx` · `".update({ is_enabled: false })"`
-- When your organisation's plan changes, every module the new plan includes is switched on, including any you had uninstalled, and modules it doesn't include are switched off. Their records are kept. — *Source:* `supabase/migrations/20260925130000_subscription_pending_plan.sql` · `"ON CONFLICT (tenant_id, module_id) DO UPDATE SET is_enabled = true;"` ; `supabase/migrations/20260925130000_subscription_pending_plan.sql` · `"AND NOT (tm.module_id = ANY (public.plan_default_modules(NEW.plan::text)));"`
+- When your organisation is created, every module its plan includes is switched on. Whenever the plan changes, every module the new plan includes is switched on, including any you had uninstalled, and modules it doesn't include are switched off. Their records are kept. — *Source:* `supabase/migrations/20260925130000_subscription_pending_plan.sql` · `"IF TG_OP = 'INSERT' OR NEW.plan IS DISTINCT FROM OLD.plan THEN"` ; `supabase/migrations/20260925130000_subscription_pending_plan.sql` · `"ON CONFLICT (tenant_id, module_id) DO UPDATE SET is_enabled = true;"` ; `supabase/migrations/20260925130000_subscription_pending_plan.sql` · `"AND NOT (tm.module_id = ANY (public.plan_default_modules(NEW.plan::text)));"`
 - App Store opens for company admins and platform admins. In the PRTCAS organisation it opens for every role, but its Install and Uninstall buttons work only for admins. — *Source:* `src/App.tsx` · `"if (!tenant.is_platform && !hasRole("company_admin") && !hasRole("platform_admin")) {"` ; `src/pages/AppStore.tsx` · `"disabled={!isAdmin || installMutation.isPending}"`
 
 ### Not available
 > The **Modules** tab on the Admin page only lists modules with an Active or Off badge. You can't switch a module on or off there: use App Store. (GAP-020)
+
+> The **Pricing** line in a module's **Learn More** box ("Free — included in all plans" or "Included in Professional & Enterprise plans") doesn't match what each plan includes. Go by the button on the card instead: **Install** means your plan includes the module, and **Upgrade plan** means it doesn't. (NEW-staff-admin-setup-31)
+
+> If you're a platform admin without the company admin role, App Store lets you click **Install** and **Uninstall**, but the database accepts a module change only from a company admin. An install fails with the database's reason. An uninstall changes nothing, yet "Module uninstalled — removed from sidebar" still appears. Ask a company admin to make the change. (NEW-staff-admin-setup-32)
 
 ### Related
 - Guide `enable-module` (the hand-written in-app guide for this task)
@@ -114,7 +120,7 @@ Switch on a set of related modules in one go from the Bundles tab of App Store.
 ### Where
 | You are | How to get there |
 |---|---|
-| Company admin | At the bottom of the sidebar, click your name (the **Settings menu**) → **App Store** → **Bundles** tab |
+| Company admin or platform admin | At the bottom of the sidebar, click your name (the **Settings menu**) → **App Store** → **Bundles** tab |
 | Manager | No access. Ask a company admin (GAP-015). |
 
 Page: `/app-store` · Tab: **Bundles**
@@ -138,6 +144,10 @@ Page: `/app-store` · Tab: **Bundles**
 ### Rules behind it
 - A bundle is installed in one step, together with the modules its modules need. If any one of them isn't in your plan, the database refuses the whole step: an error message appears and nothing in the bundle is switched on. — *Source:* `src/pages/AppStore.tsx` · `"installMutation.mutate(finalList);"` ; `supabase/migrations/20260814100000_guard_billing_columns_and_module_entitlement.sql` · `"is_enabled is not true or public.module_entitled_for_tenant(tenant_id, module_id)"`
 - Modules already on are left as they are. — *Source:* `src/pages/AppStore.tsx` · `"const finalList = Array.from(allIds).filter((id) => !isInstalled(id));"`
+- Enterprise add-ons, such as payroll, the auditor portal and AI agents, are included only in the Enterprise plan, so a bundle that contains one installs only on Enterprise. — *Source:* `src/lib/module-tiers.ts` · `""payroll", "auditor-portal", "field-service""` ; `src/lib/module-tiers.ts` · `"return plan === "enterprise";"`
+
+### Not available
+> The plan named at the bottom of a bundle card, such as "Professional plan required", "Free with Professional" or "Included in Professional", isn't reliable. Some bundles include Enterprise add-ons such as payroll, which only the Enterprise plan includes. Before you click **Install Bundle**, check each of its modules on the **All** tab. (NEW-staff-admin-setup-31)
 
 ### Related
 - [Switch a module on or off](#switch-a-module-on-or-off)
@@ -179,10 +189,12 @@ Page: `/app-store`
 |---|---|---|
 | "{module} is not switched on" | You still see it after installing: a module it needs is off, or it is an Enterprise add-on and your plan isn't Enterprise. | In App Store, click **Learn More** on the module's card and install each module under **Dependencies** that has no tick. For an Enterprise add-on, change your plan. |
 | "Couldn't check which modules are switched on" | ProtectorCare couldn't read your organisation's modules, so it can't tell whether this one is on. | Click **Try again**. If it keeps happening, reload the page. |
+| "{module} — Coming Soon" | The module isn't built yet, so there is nothing to switch on. | Click **Back to Dashboard**. |
 
 ### Rules behind it
 - The screen replaces the page when its module is off, when any module it needs is off, or when it is an Enterprise add-on and the plan isn't Enterprise. — *Source:* `src/components/ProtectedRoute.tsx` · `"if (moduleId && !modulesLoading && !isModuleEnabled(moduleId)) {"` ; `src/hooks/use-tenant-modules.ts` · `"const required = resolveDependencies(moduleId);"`
 - If the modules can't be read, the page shows an error with **Try again**, never the not-switched-on screen. — *Source:* `src/components/ProtectedRoute.tsx` · `"if (moduleId && modulesError) {"`
+- A module marked Coming Soon shows its own screen instead, whatever your plan. — *Source:* `src/components/ProtectedRoute.tsx` · `"if (mod?.status === "coming_soon") {"`
 - **Open Modules** opens App Store. The screen's own **Upgrade plan** button opens Subscription, which only company admins and platform admins can open. — *Source:* `src/components/ProtectedRoute.tsx` · `"<Link to="/app-store">Open Modules</Link>"` ; `src/components/ProtectedRoute.tsx` · `"<Link to="/settings/subscription">Upgrade plan</Link>"` ; `src/App.tsx` · `"<Route path="/settings/subscription" element={<ModuleRoute roles={["company_admin", "platform_admin"]}>"`
 
 ### Not available
@@ -208,7 +220,7 @@ segment off, and its records come back when you turn it on again.
 ### Where
 | You are | How to get there |
 |---|---|
-| Company admin | At the bottom of the sidebar, click your name (the **Settings menu**) → **Care Services** |
+| Company admin or platform admin | At the bottom of the sidebar, click your name (the **Settings menu**) → **Care Services** |
 | Manager | No access: the link isn't in your menu. Ask a company admin. |
 
 Page: `/settings/care-services`
@@ -228,12 +240,12 @@ Page: `/settings/care-services`
 | You see | What it means | What to do |
 |---|---|---|
 | "At least one care segment must be active." | Only one segment is on, so its switch is greyed out (the **One segment required** notice). | Turn the other segment on first, then turn this one off. |
-| "Your plan includes {count} care segment{s}. Upgrade to run more." | The page counts as many segments on as your plan includes. Every plan includes at least two, so you shouldn't see this when you turn on NDIS or Aged Care. | Contact ProtectorCare support. **Upgrade** on the message opens Subscription. |
+| "Your plan includes {count} care segment{s}. Upgrade to run more." | The page counted every care segment your plan includes as already on. Every plan includes at least two, so you shouldn't see this when you turn on NDIS or Aged Care. | Contact ProtectorCare support. |
 | "Failed to update capability: {error}" | The change wasn't saved. | Reload the page and try again. If it keeps failing, contact ProtectorCare support. |
 
 ### Rules behind it
 - Only company admins and platform admins of your organisation can change care segments. The database refuses anyone else. — *Source:* `supabase/migrations/20260427131616_3a7ee5b7-009b-4d53-8d16-1fa4c5d923d6.sql` · `"OR public.has_role(auth.uid(), 'platform_admin'))"` ; `src/App.tsx` · `"<Route path="/settings/care-services" element={<ModuleRoute roles={["company_admin", "platform_admin"]}>"`
-- The page keeps at least one segment on by greying out the switch of the last segment that is on. — *Source:* `src/pages/CareServices.tsx` · `"const lastOne = enabled && enabledCount <= 1;"`
+- The page keeps at least one segment on by greying out the switch of the last segment that is on. The page checks this and the plan's segment limit; the database checks only who is making the change. — *Source:* `src/pages/CareServices.tsx` · `"const lastOne = enabled && enabledCount <= 1;"` ; `src/pages/CareServices.tsx` · `"if (nextEnabled && maxCaps != null && enabledCount >= maxCaps) {"`
 - Starter, Growth and Business each include two care segments. Enterprise has no limit. — *Source:* `src/lib/plan-schemas.ts` · `"starter: 2,"` ; `src/lib/plan-schemas.ts` · `"professional: 2,"` ; `src/lib/plan-schemas.ts` · `"business: 2,"` ; `src/lib/plan-schemas.ts` · `"enterprise: null,"`
 - Turning a segment off only marks it off, with the time and who did it. Its records are not touched. — *Source:* `src/pages/CareServices.tsx` · `"payload.disabled_at = new Date().toISOString();"`
 - If the segment someone was working in is turned off, they are moved to the first segment still on (NDIS before Aged Care). — *Source:* `src/contexts/ActiveSegmentContext.tsx` · `"const fallback = availableSegments[0];"` ; `src/hooks/use-tenant-capabilities.ts` · `"if (ndis) availableSegments.push("ndis");"`
@@ -271,7 +283,7 @@ check (owner decision D8).
 ### Where
 | You are | How to get there |
 |---|---|
-| Company admin | At the bottom of the sidebar, click your name (the **Settings menu**) → **Care Services** → the **Aged Care** card |
+| Company admin or platform admin | At the bottom of the sidebar, click your name (the **Settings menu**) → **Care Services** → the **Aged Care** card |
 | Manager | No access. Ask a company admin. |
 
 Page: `/settings/care-services`
@@ -326,7 +338,7 @@ Page: any back-office page with the sidebar.
 
 ### What you see after
 - The button shows the segment you chose, and the menu marks it "Active".
-- Client Management follows your choice: its heading reads "{segment} Compliance & Client Management" and it shows only that segment's tabs. For example, **SaH Claims** and **DEX Reporting** show only in Aged Care.
+- Client Management (for managers and admins) follows your choice: its heading reads "{segment} Compliance & Client Management" and it shows only that segment's tabs. For example, **SaH Claims** and **DEX Reporting** show only in Aged Care.
 - Your choice is kept in this browser only. Other people, and you on another device, choose separately.
 
 ### If something goes wrong

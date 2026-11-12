@@ -22,10 +22,14 @@ sources:
   - supabase/migrations/20260927170000_worker_mobile_design_a1.sql
   - supabase/migrations/20260928150000_mobile_portals.sql
   - supabase/migrations/20260802090000_registration_verification_and_claim_gate.sql
+  - supabase/migrations/20260802100000_provider_register_lookup.sql
+  - supabase/migrations/20261028150000_resync_function_text_to_repo.sql
+  - src/components/family-portal/CareAppCard.tsx
   - supabase/functions/_shared/payslip.ts
   - vite.config.ts
   - src/components/mobile/MobileLayout.tsx
   - public/mobile.webmanifest
+  - src/pages/Login.tsx
 covers: [white-label, install-app]
 gaps: []
 status: current
@@ -34,8 +38,8 @@ last_verified: 444becf
 
 # Branding and installing the app
 
-The White-label page holds your organisation's logo and provider name. Staff in your organisation
-see the logo at the top of the sidebar as soon as you save it. Support workers, participants and
+The White-label page holds your organisation's logo and provider name. Once the logo is saved, staff
+in your organisation see it at the top of the sidebar, verified or not. Support workers, participants and
 families see your name and logo in their apps only once ProtectorCare has verified your
 organisation's registration; until then their apps show ProtectorCare. The Install page adds
 ProtectorCare to a computer, phone or tablet so it opens like an app. Both pages are for company
@@ -98,13 +102,14 @@ Page: `/admin/white-label`
 - The logo is kept in the same place as the logo in Finance's Invoice Settings, so changing or removing it in one place changes both. A logo uploaded in Invoice Settings is saved as a file reference, not an `https` link, which is why this page refuses to save it. — *Source:* `supabase/migrations/20260928130000_admin_prtcas_design.sql` · `"on conflict (tenant_id) do update set logo_url = excluded.logo_url, updated_at = now();"` ; `src/components/finance/InvoiceSettingsDialog.tsx` · `"logo_url: toStorageRef("files", path)"`
 - Each upload is stored as a new private file, but its link works without signing in for 10 years, because the phone app's sign-in screen and printed documents show the logo. Upload only your logo here. — *Source:* `src/pages/admin/WhiteLabel.tsx` · `"const LOGO_URL_TTL_SECONDS = 10 * 365 * 24 * 60 * 60;"`
 - Staff in your organisation see the logo at the top of the sidebar whether or not your registration is verified. — *Source:* `src/components/AppSidebar.tsx` · `"{!navCtx.isSubcontractor && branding?.logo_url && ("`
-- Verified means your organisation declared itself a registered provider with a registration number, and a PRTCAS platform admin verified that declaration (the PRTCAS organisation counts as verified). An organisation working under the PRTCAS umbrella without its own registration stays at Verification pending. — *Source:* `supabase/migrations/20261002040100_payslip_branding.sql` · `"where r.tenant_id = t.id and r.status = 'registered' and r.verified_at is not null)"` ; `supabase/migrations/20260802090000_registration_verification_and_claim_gate.sql` · `"CREATE OR REPLACE FUNCTION public.verify_tenant_registration(_tenant_id uuid, _program text, _approve boolean)"`
-- The support workers' phone app and the participant and family portals show your name and logo only once you are verified; until then they show ProtectorCare. — *Source:* `supabase/migrations/20260927170000_worker_mobile_design_a1.sql` · `"'provider_name', case when v_verified then v_name else 'ProtectorCare' end,"` ; `supabase/migrations/20260928150000_mobile_portals.sql` · `"'provider_name', case when v_verified then v_name else 'ProtectorCare' end,"`
+- Verified means your organisation declared itself a registered provider, with a registration number, and ProtectorCare confirmed the declaration: either the number matched a currently registered provider in the provider register ProtectorCare checks against, or a PRTCAS platform admin approved it. The PRTCAS organisation counts as verified. An organisation working under the PRTCAS umbrella without its own registration stays at Verification pending. — *Source:* `supabase/migrations/20261002040100_payslip_branding.sql` · `"where r.tenant_id = t.id and r.status = 'registered' and r.verified_at is not null)"` ; `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"RAISE EXCEPTION 'a registration number is required for a registered provider';"` ; `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"v_method := 'register_auto';"` ; `supabase/migrations/20260802100000_provider_register_lookup.sql` · `"SET verified_at = now(), verified_by = auth.uid(), verification_method = 'manual',"`
+- The support workers' phone app and the participant and family portals show your name and logo only once you are verified; until then they show ProtectorCare. — *Source:* `supabase/migrations/20260927170000_worker_mobile_design_a1.sql` · `"'provider_name', case when v_verified then v_name else 'ProtectorCare' end,"` ; `supabase/migrations/20260928150000_mobile_portals.sql` · `"'provider_name', case when v_verified then v_name else 'ProtectorCare' end,"` ; `src/components/family-portal/CareAppCard.tsx` · `"const name = brand?.provider_name ?? fallback;"`
 - Documents printed through ProtectorCare and pay slips carry your logo only once you are verified; they always carry your organisation's name. — *Source:* `supabase/migrations/20261002050100_document_branding.sql` · `"'show_logo', v.verified and l.logo_url is not null)"` ; `supabase/functions/_shared/payslip.ts` · `"if (!branding || branding.verified !== true || typeof branding.logo_url !== "string") return null;"`
 - One exception: an invoice printed with the PDF button in Finance shows the logo whether or not you are verified, and shows the company name from Finance's Invoice Settings when one is saved there. This page fills in that company name only when your organisation has no invoice settings yet, so a later name change here doesn't reach those invoices; change it in Invoice Settings too. — *Source:* `src/components/InvoicePrintView.tsx` · `"const companyName = s?.company_name || invoice.tenant_name;"` ; `supabase/migrations/20260928130000_admin_prtcas_design.sql` · `"insert into public.invoice_settings (tenant_id, logo_url, company_name)"`
 
 ### Related
 - Guide `update-company-details` · [Update your company name, legal entity name and ABN](organisation-settings.md#update-your-company-name-legal-entity-name-and-abn)
+- Guide `declare-registration` · [Declare your NDIS or aged-care registration](registration-and-subcontractors.md#declare-your-ndis-or-aged-care-registration) (what gets you to Verified)
 - [Install ProtectorCare on a device](#install-protectorcare-on-a-device)
 
 ### Help guide
@@ -144,7 +149,7 @@ Page: `/install`
 2. If the page shows an **Install App** button, click it, then confirm in the box your browser opens.
 3. If there's no button, follow the numbered steps the page shows for your device. On an iPhone or iPad, that means opening the page in Safari and adding it to your home screen from the Share button.
 4. To install on your phone or tablet too, scan the QR code under **Open on your phone** with that device, or click the copy button next to the link (**Copy link**) and open the link on that device.
-5. On that device, sign in if asked, then follow step 2 or 3 there.
+5. On that device, sign in if asked. Signing in takes you to the dashboard, not back to the install page, so then choose **Install app** from the **Account menu** there and follow step 2 or 3.
 6. When you're done, click **Back to dashboard**.
 
 ### What you see after
@@ -156,13 +161,14 @@ Page: `/install`
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "Available in Chrome and Edge." | You're on a computer and your browser didn't offer to install. Installing on a computer works in Chrome and Edge. | Open the page in Chrome or Edge. |
-| "On iPhone/iPad, install is only available in Safari." | Only Safari can add ProtectorCare to the home screen of an iPhone or iPad. | Open the link in Safari. |
+| "Available in Chrome and Edge." | You're on a computer and your browser didn't offer a one-tap install. Installing on a computer works in Chrome and Edge. | Open the page in Chrome or Edge. If you're already in one of them, check your app list: ProtectorCare may already be installed. |
+| "On iPhone/iPad, install is only available in Safari." | This note always shows on an iPhone or iPad: only Safari can add ProtectorCare to the home screen. | If you're not in Safari, open the link in Safari, then follow the numbered steps. |
 | "Couldn't copy — long-press the link to copy" | Your browser didn't let the page copy the link. | Select the link shown next to the QR code and copy it yourself (on a phone, long-press it). |
 
 ### Rules behind it
 - Only company admins and platform admins can open the page. Anyone else who opens the link, for example from the QR code, is sent to their own home page, so the link is for your own devices. — *Source:* `src/App.tsx` · `"<Route path="/install" element={<ProtectedRoute requiredRoles={["company_admin", "platform_admin"]}>"` ; `src/components/ProtectedRoute.tsx` · `"return <Navigate to={landingRouteForRoles(roles)} replace />;"`
 - The **Install App** button appears only when your browser offers a one-tap install. Otherwise the page shows steps for the kind of device it detects. — *Source:* `src/pages/Install.tsx` · `"window.addEventListener("beforeinstallprompt", handler);"` ; `src/pages/Install.tsx` · `"// Platform-tailored manual steps (used when the browser can't offer a one-tap install)."`
+- If you're signed out when you open the link, you sign in first and then land on your home page (the dashboard), not on the install page. — *Source:* `src/components/ProtectedRoute.tsx` · `"return <Navigate to="/login" state={{ from: location }} replace />;"` ; `src/pages/Login.tsx` · `"const next = sanitizeInternalLink(params.get("next"));"`
 - The installed app opens at the dashboard. — *Source:* `vite.config.ts` · `"start_url: "/dashboard","`
 - The support workers' phone app is a separate install with its own home-screen icon, offered inside the phone app, not on this page. — *Source:* `src/components/mobile/MobileLayout.tsx` · `"link.setAttribute("href", "/mobile.webmanifest");"` ; `public/mobile.webmanifest` · `""start_url": "/m/today","`
 - The page opens without the sidebar, so it has its own way back to the dashboard. — *Source:* `src/pages/Install.tsx` · `"This page renders outside the sidebar — always give a way back."`

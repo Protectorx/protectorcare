@@ -159,6 +159,7 @@ Page: `/settings?tab=sso` · Tab: **SSO** (`?tab=sso`)
 - The lookup allows 20 tries from one network address every 5 minutes. — *Source:* `supabase/functions/sso-lookup/index.ts` · `"const MAX_LOOKUPS_PER_IP_PER_5MIN = 20;"`
 - Google Workspace sign-in sends the person to Google with your domain and their email filled in. — *Source:* `src/components/auth/SsoSignIn.tsx` · `"queryParams: { hd: domain, login_hint: email.trim() }"`
 - Single sign-on is for people who already have a login in your organisation. It doesn't add anyone to your organisation. — *Source:* `src/components/auth/SsoSignIn.tsx` · `"SSO replaces the password for people who already have an"`
+- Signing in through SSO doesn't count as two-factor authentication. Only a session verified with an authenticator code does, so anyone your MFA policy covers still enters their code after signing in with SSO. — *Source:* `src/lib/mfa.ts` · `"if (!aal || aal.current === "aal2") return false;"`
 
 ### Not available
 > **Enforce SSO (block password login for this domain)** does nothing yet: nothing checks it at sign-in, so people on the domain can still sign in with their password. The **Enforced** badge, and the line above the list ("When enforced, users with matching email domains must use SSO to sign in."), describe a rule that isn't in force. Nothing in ProtectorCare registers a SAML identity provider with the sign-in service, so **SAML 2.0** sign-in may not start at all. Contact ProtectorCare support before you rely on single sign-on. (GAP-005)
@@ -197,7 +198,7 @@ Check how your organisation stands on database security, MFA, audit logging, web
 ### Where
 | You are | How to get there |
 |---|---|
-| Company admin or platform admin | Sidebar → **Platform** → **Enterprise** |
+| Company admin or platform admin | Sidebar → **Platform** → **Enterprise**. The link is there only while the **Enterprise** module is switched on. |
 
 Page: `/enterprise` · Tab: **Compliance** (the page always opens on **Soft-Delete & Archive**; there is no link straight to the tab)
 
@@ -209,7 +210,7 @@ Page: `/enterprise` · Tab: **Compliance** (the page always opens on **Soft-Dele
 ### What you see after
 - One row each for **Row-Level Security**, **MFA — company admins (enforced at sign-in)**, **MFA — managers (optional)**, **Audit log hash chain**, **Audit logging (last 30 days)**, **Webhook signing** and **Single sign-on**. A green badge means the check passes; an amber badge means it needs a look.
 - The MFA rows read "{people} of {total} enrolled": how many of your company admins (or managers) have an authenticator set up. They read "no admins" or "no managers" when there is nobody in that role.
-- **Row-Level Security** reads "on for all {count} tables" when every table is protected. **Audit log hash chain** reads "verified {date}", "not verified", "not yet anchored" or "BREAK detected". **Single sign-on** reads "enabled (not enforced)" or "not configured" (see Not available for "enabled and enforced").
+- **Row-Level Security** reads "on for all {count} tables" when every table is protected, or "{unprotected} of {total} tables without RLS" when some are not. **Audit logging (last 30 days)** reads "{count} entries". **Webhook signing** reads "no active endpoints", "all {count} signed" or "{unsigned} of {total} unsigned". **Audit log hash chain** reads "verified {date}", "not verified", "not yet anchored" or "BREAK detected". **Single sign-on** reads "enabled (not enforced)" or "not configured" (see Not available for "enabled and enforced").
 - At the bottom, "Checked {date and time}." shows when the report was read.
 
 ### If something goes wrong

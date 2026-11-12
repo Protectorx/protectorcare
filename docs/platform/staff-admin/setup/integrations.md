@@ -80,7 +80,7 @@ Page: `/settings/integrations`
 ### What you see after
 - Each badge is explained under the card's name: **Live** "Fully operational", **Beta** "Working, not battle-tested", **Manual (beta)** "Functionality exists; integration step done by humans during beta", **Planned** "On the roadmap, not yet built", **Disabled** "Explicitly turned off".
 - When a live check fails, the card shows a red badge such as **Not configured**, **Degraded** or **Partly configured**, and "Down — not working right now" under its name, whatever its written status says.
-- The email, SMS, Stripe and accounting cards always have a live check. The bank feeds card shows one only when bank feeds aren't set up. Each card also shows "Last updated {date}", the date its text was last changed.
+- When the live check answers, the email, SMS, Stripe and accounting cards always show its result. The bank feeds card shows one only when bank feeds aren't set up. Each card also shows "Last updated {date}", the date its text was last changed.
 - The **You're in beta** box says you'll be told as each integration goes fully live, but changing a card sends no notification. Check this page again before you rely on an integration.
 
 ### If something goes wrong
@@ -142,7 +142,8 @@ Page: `/settings/ai-connection`
 ### What you see after
 - "Connection saved — it will be verified on first use" — the connection is saved, and **Status** shows **connected, not yet verified**.
 - **Status** changes to **connected & verified** only after a real AI call through your connection succeeds. If a call fails, **Status** goes back to **connected, not yet verified** and shows "Last attempt failed: {error}". The call is not re-run on ProtectorCare's AI.
-- To change the provider, model, endpoint or key later, fill in **Update connection** and click **Save changes**, leaving **API key** blank to keep the stored key. To stop using your own AI, click **Disconnect and delete credential**.
+- To change the connection later, use **Update connection** and click **Save changes**. The form doesn't load your current settings: **Provider** starts at **Anthropic (Claude)** and the other boxes start empty, and saving replaces the provider, model and endpoint with what the form holds. Choose the provider again and re-type the model and endpoint each time. Leave **API key** blank to keep the stored key.
+- To stop using your own AI, click **Disconnect and delete credential**.
 - Saving any change clears the verification until the next successful call.
 - **Status** also says whether the help assistant runs on this connection: "The help assistant's AI uses this connection · model {model}" when it does.
 
@@ -152,12 +153,13 @@ Page: `/settings/ai-connection`
 | "endpoint URL must be https" | The endpoint address doesn't start with https://. | Use the endpoint's https:// address, then click **Connect** again. |
 | "forbidden: company_admin required to configure an AI connection" | Your login is not a company admin or platform admin. | Ask a company admin to connect it. |
 | "Last attempt failed: {error}" | A real call through your connection failed: for example the key is wrong, the account has no credit, the model doesn't exist, or the provider was busy. | Check the key, credit and model with your AI provider, then update the connection. |
-| "Your organisation's saved AI key couldn't be read, so nothing was sent — and nothing was sent to ProtectorCare's AI instead. An admin can re-enter the key under Settings → AI connection." | The stored key could not be decrypted, so AI calls stop rather than move to ProtectorCare's AI. | Paste the key again in **API key** and click **Save changes**. |
+| "Your organisation's saved AI key couldn't be read, so nothing was sent — and nothing was sent to ProtectorCare's AI instead. An admin can re-enter the key under Settings → AI connection." | The stored key could not be decrypted, so AI calls stop rather than move to ProtectorCare's AI. | Choose your **Provider** again, paste the key into **API key** and click **Save changes**. |
 | "Couldn't load {what}" | The status of your AI connection couldn't be checked. It does not mean you have no connection. | Click **Try again** before you connect again. |
 
 ### Rules behind it
 - The key is encrypted before it is stored, and no one using the app can read it back. The page only shows whether a key is stored. — *Source:* `supabase/migrations/20260815110000_mcp_ai_connection.sql` · `"v_enc := pgp_sym_encrypt(btrim(_api_key), v_key);"`
 - A blank API key on an existing connection keeps the stored key. — *Source:* `supabase/migrations/20260815110000_mcp_ai_connection.sql` · `"if coalesce(btrim(_api_key), '') <> '' then"`
+- **Save changes** replaces the provider, model and endpoint with what the form holds, and the form always starts at Anthropic with the other boxes empty. An empty model clears the saved one. — *Source:* `src/pages/AiConnection.tsx` · `"const [provider, setProvider] = useState<string>("anthropic");"` ; `supabase/migrations/20260815110000_mcp_ai_connection.sql` · `"provider = excluded.provider,"` ; `supabase/migrations/20260815110000_mcp_ai_connection.sql` · `"model = excluded.model,"`
 - Endpoint addresses must be https. — *Source:* `supabase/migrations/20260815110000_mcp_ai_connection.sql` · `"raise exception 'endpoint URL must be https'"`
 - Saving any change clears the verified mark. Only the server, after a real call through your connection, can set it again, and a failed call clears it. — *Source:* `supabase/migrations/20260815110000_mcp_ai_connection.sql` · `"verified_at = null,"` ; `supabase/migrations/20260815110000_mcp_ai_connection.sql` · `"Only an edge function that actually made the call may set verified_at"` ; `supabase/migrations/20260815110000_mcp_ai_connection.sql` · `"set verified_at = case when _ok then now() else null end,"`
 - A call on your connection that fails is never re-run on ProtectorCare's AI key. — *Source:* `supabase/functions/_shared/tenant-ai.ts` · `"A tenant connection that FAILS never silently falls back to the platform key."`

@@ -15,6 +15,7 @@ sources:
   - src/lib/stripe.ts
   - src/lib/edge-function-error.ts
   - src/lib/plan-schemas.ts
+  - src/lib/plan-change.ts
   - src/components/QueryError.tsx
   - src/components/AccountMenu.tsx
   - src/components/AppSidebar.tsx
@@ -271,7 +272,7 @@ Page: `/settings/subscription` · Also from `/settings?tab=billing`
 - During a trial with no card on file, a switch is free and instant; it is refused once the trial has ended. — *Source:* `supabase/functions/trial-set-plan/index.ts` · `"if (state !== "trial") {"`
 - With a paid Stripe subscription, the plan changes on that subscription. ProtectorCare never starts a second one. — *Source:* `src/hooks/use-plan-switch.ts` · `"// A live subscription always changes in place — even with trial days left — never a second checkout."`
 - An upgrade, or a move from monthly to annual, applies now and Stripe invoices the pro-rata difference. If the card is declined, nothing changes. — *Source:* `supabase/functions/billing/change-plan.ts` · `"proration_behavior: "always_invoice","` ; `supabase/functions/billing/change-plan.ts` · `"payment_behavior: "error_if_incomplete","`
-- A downgrade, or a move from annual to monthly, starts at the end of the current billing period, with no refund for the current period. — *Source:* `supabase/functions/billing/change-plan.ts` · `"const effective = new Date(sub.current_period_end * 1000).toISOString();"`
+- A downgrade, or a move from annual to monthly, starts at the end of the current billing period, with no refund for the current period. — *Source:* `supabase/functions/billing/change-plan.ts` · `"const effective = new Date(sub.current_period_end * 1000).toISOString();"` ; `supabase/functions/billing/change-plan.ts` · `"proration_behavior: "none","`
 - Your modules follow the plan once the server sets it. — *Source:* `supabase/functions/payments-webhook/index.ts` · `"Setting tenants.plan fires trg_tenant_plan_sync_modules"`
 - The billing-cycle button appears only when the other cycle is on sale for your plan. — *Source:* `src/pages/SubscriptionSettings.tsx` · `"cycleAvailable(currentPlan, otherCycle)"`
 - Enterprise is never sold in the app: its button opens an email to sales. — *Source:* `src/hooks/use-plan-switch.ts` · `"mailto:hello@prtcas.com.au?subject=Enterprise%20plan%20enquiry"`

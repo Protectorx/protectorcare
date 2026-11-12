@@ -27,7 +27,7 @@ sources:
   - src/contexts/AuthContext.tsx
   - supabase/functions/atomic-onboard/index.ts
 covers: [invite-team-member, assign-remove-role, audit-log]
-gaps: [GAP-001, GAP-006, GAP-012, GAP-016]
+gaps: [GAP-001, GAP-006, GAP-012, GAP-016, GAP-020]
 status: current
 last_verified: 444becf
 ---
@@ -56,7 +56,7 @@ have a login in your organisation, because no screen in ProtectorCare can create
 | You are | How to get there |
 |---|---|
 | Company admin | Top-right avatar (**Account menu**) → **Profile & settings** → **Team** tab, or click your name at the bottom of the sidebar (**Settings menu**) → **Settings & Admin** → **Team** tab |
-| Platform admin | Top-right avatar (**Account menu**) → **Profile & settings** → **Team** tab |
+| Platform admin | Top-right avatar (**Account menu**) → **Profile & settings** → **Team** tab, or click your name at the bottom of the sidebar (**Settings menu**) → **Settings & Admin** → **Team** tab |
 
 Page: `/settings?tab=team` · Tab: **Team** (`?tab=team`)
 
@@ -65,7 +65,7 @@ Page: `/settings?tab=team` · Tab: **Team** (`?tab=team`)
 2. Open the **Team** tab. `→ /settings?tab=team`
 3. Look for the person under **Team Members**.
 4. If they are listed, give them the role they need on the Admin page (see [Make someone a manager or company admin, or remove a role](#make-someone-a-manager-or-company-admin-or-remove-a-role)).
-5. If they are a support worker, invite them to the phone app instead: in the sidebar, open **Employees** (under **Human Resources**) and click **Invite to mobile** on their row.
+5. If they are a support worker, invite them to the phone app instead: in the sidebar, open **Employees** (under **Human Resources**, when that module is switched on) and click **Invite to mobile** on their row.
 6. If they are an office colleague who isn't listed, contact ProtectorCare support to get them a login in your organisation.
 
 ### What you see after
@@ -83,6 +83,7 @@ Page: `/settings?tab=team` · Tab: **Team** (`?tab=team`)
 - Signing up creates a new organisation and makes the person its company admin. The only sign-up that joins an organisation that already exists is a claim on PRTCAS's own organisation. — *Source:* `supabase/functions/atomic-onboard/index.ts` · `"supabase.from("user_roles").insert({ user_id: userId, role: "company_admin" })"` ; `supabase/functions/atomic-onboard/index.ts` · `"PRTCAS's own ABN is a claim on the existing PRTCAS organisation, never"`
 - A login that already belongs to an organisation can't sign up for another one. — *Source:* `supabase/functions/atomic-onboard/index.ts` · `"User already has a workspace"`
 - The Team tab lists only logins whose profile belongs to your organisation. — *Source:* `src/pages/Settings.tsx` · `"const { data: profiles, error: profilesError } = await supabase.from("profiles").select("*").eq("tenant_id", tenant.id);"`
+- The **Employees** module is not part of every plan, so its sidebar entry can be missing. — *Source:* `src/lib/module-tiers.ts` · `"export const FREE_MODULES = ["client-management", "worker-portal", "discuss", "documents"];"`
 
 ### Not available
 > **Invite** on the **Team** tab shows "Email invites aren't enabled yet" and sends nothing. Its message suggests sending your sign-up link instead, but signing up creates a separate, new organisation; it never adds the person to yours. To get a new office login for your organisation, contact ProtectorCare support. (GAP-001)
@@ -90,6 +91,7 @@ Page: `/settings?tab=team` · Tab: **Team** (`?tab=team`)
 ### Related
 - Guide `invite-team-member` (the hand-written in-app guide for this task)
 - [Make someone a manager or company admin, or remove a role](#make-someone-a-manager-or-company-admin-or-remove-a-role)
+- [Use a login that already has a workspace](sign-up-and-create-workspace.md#use-a-login-that-already-has-a-workspace)
 
 ## Open the Admin page
 
@@ -117,8 +119,9 @@ Page: `/admin?tab=users` · Tab: **Users & Roles** (`?tab=users`)
 3. Open the tab you need, for example **Users & Roles** or **Audit Log**.
 
 ### What you see after
-- The page is headed **Platform Admin**, even for a company admin, and opens on the **Users & Roles** tab.
-- The **Modules** tab only lists each module as **Active** or **Off**. Modules are switched on and off in the App Store, not here.
+- The page is headed **Platform Admin**, even for a company admin, and opens on the **Users & Roles** tab. (GAP-020)
+- Company admins see the tabs **Users & Roles**, **Permissions**, **Modules**, **Audit Log**, **Auditors**, **Fairness**, **Registration**, **Plan** and **PRODA**. Platform admins also see **Tenants** and **Launch Checklist**.
+- The **Modules** tab only lists each module as **Active** or **Off**. Modules are switched on and off in the App Store, not here. (GAP-020)
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -133,8 +136,10 @@ admin. Ask a company admin in your organisation to give you the role.
 - Only company admins and platform admins can open the Admin page. Anyone else is sent to their own home page, without a message. — *Source:* `src/App.tsx` · `"<ModuleRoute moduleId="admin" roles={["platform_admin", "company_admin"]}><Admin />"` ; `src/components/ProtectedRoute.tsx` · `"Send them to their own home instead."`
 - The Admin page can't be switched off: it is one of the platform modules that are always on. — *Source:* `src/lib/module-tiers.ts` · `"export const PLATFORM_MODULES = ["dashboard", "settings", "app-store", "admin", "install"];"`
 - The search box at the top of the page doesn't offer **Admin** to managers, employees or viewers. — *Source:* `src/lib/search/module-search.ts` · `"const ADMIN_ONLY_IDS = new Set(["install", "monitoring", "enterprise", "data-migration", "admin", "webhooks"]);"`
+- The Ctrl/Cmd+K box lists every module under **Navigation**, whatever your role, so a manager can choose **Admin** there and is then sent back to their home page. — *Source:* `src/components/CommandPalette.tsx` · `"const modules = useMemo(() => getInstalledModules(), []);"`
 - The Ctrl/Cmd+K box shows the **Navigation** list only while fewer than 2 characters are typed. — *Source:* `src/components/CommandPalette.tsx` · `"{debouncedQuery.length < 2 && ("`
 - The page opens on the Users & Roles tab unless the link names another tab. — *Source:* `src/pages/Admin.tsx` · `"const initialTab = searchParams.get("tab") || "users";"`
+- The Tenants and Launch Checklist tabs are shown only to platform admins. — *Source:* `src/pages/Admin.tsx` · `"{isPlatformAdmin && <TabsTrigger value="tenants">Tenants</TabsTrigger>}"` ; `src/pages/Admin.tsx` · `"{isPlatformAdmin && <TabsTrigger value="launch">Launch Checklist</TabsTrigger>}"`
 
 ### Not available
 > There is no sidebar link to the Admin page. **Settings & Admin**, in the menu under your name at the bottom of the sidebar, opens Settings, not the Admin page. (GAP-016)
@@ -142,6 +147,7 @@ admin. Ask a company admin in your organisation to give you the role.
 ### Related
 - [Make someone a manager or company admin, or remove a role](#make-someone-a-manager-or-company-admin-or-remove-a-role)
 - [See what changed in your organisation](#see-what-changed-in-your-organisation)
+- [Switch a module on or off](modules-and-care-segments.md#switch-a-module-on-or-off)
 
 ## Make someone a manager or company admin, or remove a role
 
@@ -175,7 +181,8 @@ Page: `/admin?tab=users` · Tab: **Users & Roles** (`?tab=users`)
 ### What you see after
 - "Role added" or "Role removed" — their row changes straight away. If they are signed in, their own screens catch up when their app next loads their account, for example when they reload the page or sign in again.
 - "They already have the {role} role." or "They no longer had the {role} role." — someone else made the same change first, so nothing more changed.
-- If you remove your own **company_admin** role, the confirmation box warns "You will lose access to this Admin page immediately." From then on the server refuses any role change you try, and the Admin page closes for you when your account next loads.
+- If you remove your own **company_admin** role, the confirmation box warns "You will lose access to this Admin page immediately." Unless you are also a platform admin, the server refuses any role change you try from then on, and the Admin page closes for you when your account next loads.
+- Someone who holds no role shows **No roles** under **Current Roles**.
 - A row that reads **Auditor login — can't hold other roles** has no **Add role...** list. Auditor logins stay read-only.
 
 ### If something goes wrong
@@ -196,7 +203,7 @@ Page: `/admin?tab=users` · Tab: **Users & Roles** (`?tab=users`)
 - An organisation always keeps at least one company admin. The page checks before it asks you to confirm, and the database refuses the removal too. — *Source:* `src/pages/Admin.tsx` · `"if (admins <= 1) {"` ; `supabase/migrations/20260929000100_audit_money_write_security.sql` · `"Never remove a tenant's last company_admin (self-lockout)."`
 - The auditor role is never given on this tab, and an auditor login can hold no other role. Auditor logins are created separately, on the Auditors tab. — *Source:* `src/pages/Admin.tsx` · `"const ALL_ROLES: AppRole[] = ["platform_admin", "company_admin", "manager", "employee", "viewer"];"` ; `supabase/migrations/20261029130000_two_person_identity.sql` · `"Auditor access is issued with Create auditor, which makes a dedicated auditor login."`
 - The manager, company_admin and platform_admin roles can be given only to a login that belongs to an organisation. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"%s can be given only to someone who belongs to an organisation."`
-- The list shows only logins whose profile belongs to your organisation. — *Source:* `src/pages/Admin.tsx` · `"const { data: profiles, error: profilesError } = await supabase.from("profiles").select("*").eq("tenant_id", tenant.id);"`
+- The list shows only logins whose profile belongs to your organisation, platform admins included. — *Source:* `src/pages/Admin.tsx` · `"const { data: profiles, error: profilesError } = await supabase.from("profiles").select("*").eq("tenant_id", tenant.id);"`
 - Every role change is written to the role history and to your organisation's audit log. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"insert into public.user_role_history (op, user_id, role, tenant_id, actor, via, source, reason, role_row_id)"` ; `supabase/migrations/20261029130000_two_person_identity.sql` · `"case _op when 'grant' then 'user_role_granted' else 'user_role_revoked' end"`
 - A change is reported only when the server confirms it happened. — *Source:* `src/lib/user-roles.ts` · `"if (r?.granted === true) return { already: false };"` ; `src/lib/user-roles.ts` · `"if (r?.revoked === true) return { missing: false };"`
 - A person's roles are read each time their app loads their account: when the page loads, when they sign in, and when their session changes. — *Source:* `src/contexts/AuthContext.tsx` · `"Fetch user roles (a failure here must not leave roles = [] as if the user had none)."` ; `src/contexts/AuthContext.tsx` · `"supabase.auth.onAuthStateChange("`
@@ -255,10 +262,10 @@ Page: `/admin?tab=audit` · Tab: **Audit Log** (`?tab=audit`)
 5. Click **Next** for older entries, and **Previous** to go back.
 
 ### What you see after
-- The **All entities** list offers, and filters, only the kinds of record on the page you are looking at. For older entries of one kind, click **Next** and choose the kind again.
+- The **All entities** list offers only the kinds of record on the page you are looking at. The kind you chose stays chosen when you click **Next** or **Previous**, so a page with none of that kind shows "No audit entries found."
 - A role change shows the action `user_role_granted` or `user_role_revoked`, with the entity `user_roles`.
 - The trail doesn't show who made a change, which person a role change was for, or the values before and after.
-- **Next** is greyed out on the last page.
+- **Next** is greyed out when a page holds fewer than 15 entries. If the last page holds exactly 15, **Next** opens an empty page.
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -270,7 +277,7 @@ Page: `/admin?tab=audit` · Tab: **Audit Log** (`?tab=audit`)
 - Entries are read for your organisation only, newest first, 15 at a time. — *Source:* `src/pages/Admin.tsx` · `"const AUDIT_PAGE_SIZE = 15;"` ; `src/pages/Admin.tsx` · `".order("created_at", { ascending: false })"`
 - The database lets only a company admin or platform admin of the organisation read its audit entries. — *Source:* `supabase/migrations/20260308133026_1c66fa33-f169-40ef-9b59-de681b40077f.sql` · `"AND (has_role(auth.uid(), 'platform_admin') OR has_role(auth.uid(), 'company_admin'))"`
 - The table has four columns: Action, Entity, Entity ID (its first 8 characters) and Time. — *Source:* `src/pages/Admin.tsx` · `"log.entity_id ? log.entity_id.slice(0, 8)"`
-- The kind-of-record filter works on the 15 entries already loaded, not on the whole trail. — *Source:* `src/pages/Admin.tsx` · `"return auditLogs.filter((l: any) => l.entity_type === entityFilter);"`
+- The kind-of-record filter works on the 15 entries already loaded, not on the whole trail, and it is kept when you change page. — *Source:* `src/pages/Admin.tsx` · `"return auditLogs.filter((l: any) => l.entity_type === entityFilter);"` ; `src/pages/Admin.tsx` · `"const [entityFilter, setEntityFilter] = useState<string>("all");"`
 - **Next** is greyed out when the page holds fewer than 15 entries. — *Source:* `src/pages/Admin.tsx` · `"disabled={(auditLogs?.length || 0) < AUDIT_PAGE_SIZE}"`
 - Role changes write an audit entry as they happen. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"case _op when 'grant' then 'user_role_granted' else 'user_role_revoked' end"`
 
