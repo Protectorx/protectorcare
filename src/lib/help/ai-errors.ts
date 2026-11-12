@@ -139,9 +139,10 @@ export function helpAiFailureText(f: HelpAiFailure, leg: HelpAiLeg, now = new Da
     case "forbidden":
       return { text: "AI answers aren't available to this account.", retryable: false };
     case "invalid_help_request":
-      // The server couldn't read what this page sent (help.ts answers 400): a page out of step with the
-      // server, not an AI outcome. The same page would send the same request, so it isn't asked again.
-      return { text: "This page sent a request the AI service couldn't read, so the AI wasn't asked. Reloading the page may fix it.", retryable: false };
+      // help.ts answers 400 to a body it can't read. The panel never sends a question under 2 characters, so
+      // what is left is a page out of step with the server — not an AI outcome, and not known to last: the
+      // panel doesn't switch AI off for the session over it (like "unknown").
+      return { text: "The AI service couldn't read this request, so the AI wasn't asked. Try other words; if this keeps happening, reload the page.", retryable: false };
     default:
       return { text: "Something went wrong getting an AI answer.", retryable: false };
   }

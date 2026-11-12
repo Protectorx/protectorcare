@@ -13,7 +13,9 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { HELP_LIBRARY_VERSION } from "@/lib/help/library";
 import type { HelpGuide, HelpGuideError } from "@/lib/help/guide-types";
-import { guidesFor, pickerCatalogue, quotedGuideError, redactQuestion, searchGuides, searchScreens } from "@/lib/help/search";
+import {
+  errorMessageParts, guideErrorLead, guidesFor, pickerCatalogue, redactQuestion, searchGuides, searchScreens, type HelpErrorLead,
+} from "@/lib/help/search";
 import { helpAssistantVisibleOn } from "@/lib/help/surface";
 import { helpAnswerPersonasFor, helpPersonasFor } from "@/lib/help/personas";
 import { helpEntityCaps, helpEntitySectionIds, type HelpCapsMembership } from "@/lib/help/help-caps";
@@ -63,6 +65,15 @@ type Turn = TurnBody & { id: number };
 type PickerCheck = { ok: true; available: boolean } | { ok: false; reason: string };
 type AnsweredTurn = Extract<Turn, { kind: "answer" | "written" }>;
 
+/** Shorter questions are never sent to the AI: help.ts refuses them (invalid_help_request). */
+const HELP_MIN_QUESTION = 2;
+
+/**
+ * AI failures that say nothing about whether the AI can run here, so they never switch it off for the rest of
+ * the session: an unreadable gateway reply ("unknown"), and a request the server couldn't read.
+ */
+const PASSING_FAILURES: ReadonlySet<string> = new Set(["unknown", "invalid_help_request"]);
+
 /** Organisation admins and managers: the only people whose verdicts the AI learns from (record_ai_extraction_feedback). */
 const LEARNING_WRITERS = ["platform_admin", "company_admin", "manager"];
 
@@ -83,8 +94,10 @@ export function HelpAssistant() {
   const [entities, setEntities] = useState<HelpCapsMembership[]>([]);
   const [entityError, setEntityError] = useState<string | null>(null);
   const [entityAttempt, setEntityAttempt] = useState(0);
-  // get_my_space: a row only for the owners and admins of a provider's PRTCAS space (help-caps.ts).
+  // get_my_subcontractor_context: a row only for the people who run a provider's workspace — owners and
+  // admins of a PRTCAS space, or of a legacy workspace with its own tenant (help-caps.ts). null = not asked yet.
   const [space, setSpace] = useState<{ owner: boolean } | { error: string } | null>(null);
+  const [spaceAttempt, setSpaceAttempt] = useState(0);
 
   // Which firms (plan management / support coordination) the person belongs to decides their /entity screens,
   // and whether each firm is active decides whether AI answers are offered for it (RA-1). Their role in each
@@ -107,7 +120,8 @@ export function HelpAssistant() {
   useEffect(() => {
     if (!user || !onProviderPortal) return;
     let live = true;
-    void Promise.resolve(dbRpc<unknown>("get_my_space")).then(
+    setSpace(null);
+    void Promise.resolve(dbRpc<unknown>("get_my_subcontractor_context")).then(
       (res) => {
         if (!live || !res) return;
         setSpace(res.error ? { error: res.error.message || "unknown error" } : { owner: res.data != null });
@@ -115,12 +129,18 @@ export function HelpAssistant() {
       (e: unknown) => { if (live) setSpace({ error: e instanceof Error ? e.message : "unknown error" }); },
     );
     return () => { live = false; };
-  }, [user, onProviderPortal]);
+  }, [user, onProviderPortal, spaceAttempt]);
 
   if (!user || !helpAssistantVisibleOn(location.pathname)) return null;
   // A failed lookup is an error, never "no assistant here" (TC-07): keep the button and say what went wrong.
   if (onEntity && entityError) {
     return <HelpAssistantUnavailable reason={`Couldn't check which organisations you belong to (${entityError}), so the help assistant can't tell which pages are yours.`} onRetry={() => setEntityAttempt((n) => n + 1)} />;
+  }
+  // The provider workspace lookup decides which guides are this person's. Until it answers there is no panel
+  // (as on /entity), and a failed lookup is said, with a retry — never shown as "nothing has been written".
+  if (onProviderPortal && space === null) return null;
+  if (onProviderPortal && space && "error" in space) {
+    return <HelpAssistantUnavailable reason={`Couldn't check whether you run this provider's workspace (${space.error}), so the help assistant can't tell which guides are yours.`} onRetry={() => setSpaceAttempt((n) => n + 1)} />;
   }
   // A rejected or exited firm gives its members nothing to ask as (the server answers persona_required and
   // {to: null}), so it counts for neither the panel nor "Talk to a person" (N2).
@@ -132,8 +152,7 @@ export function HelpAssistant() {
   return (
     <HelpAssistantPanel personas={personas} answerPersonas={answerPersonas}
       entities={onEntity ? entities : []}
-      spaceOwner={onProviderPortal && !!space && "owner" in space && space.owner}
-      spaceError={onProviderPortal && space && "error" in space ? space.error : null} />
+      spaceOwner={onProviderPortal && !!space && "owner" in space && space.owner} />
   );
 }
 
@@ -229,12 +248,12 @@ function turnsFromStored(
 /**
  * `personas`: who the panel is for (a hand-over is saved under the first). `answerPersonas`: whose guides
  * and screens it answers from — the same, less any firm that isn't active (helpAnswerPersonasFor).
- * `entities`: the person's firm memberships on /entity; `spaceOwner` / `spaceError`: get_my_space on
- * /provider-portal. Together they decide the owner/admin guides (help-caps.ts).
+ * `entities`: the person's firm memberships on /entity; `spaceOwner`: get_my_subcontractor_context answered
+ * with a row on /provider-portal. Together they decide the owner/admin guides (help-caps.ts).
  */
-function HelpAssistantPanel({ personas, answerPersonas = personas, entities = [], spaceOwner = false, spaceError = null }: {
+function HelpAssistantPanel({ personas, answerPersonas = personas, entities = [], spaceOwner = false }: {
   personas: HelpPersona[]; answerPersonas?: HelpPersona[];
-  entities?: HelpCapsMembership[]; spaceOwner?: boolean; spaceError?: string | null;
+  entities?: HelpCapsMembership[]; spaceOwner?: boolean;
 }) {
   const { roles, isReadOnly, tenant } = useAuth();
   const isPrtcasOperator = usePrtcasOperator();
@@ -418,7 +437,7 @@ function HelpAssistantPanel({ personas, answerPersonas = personas, entities = []
         logMiss(failure.miss, question, []);
         // Asking again can't fix it: stop offering and calling the picker for this session. An unknown failure
         // (a gateway page) is worded without a retry promise but isn't known to last, so it doesn't count here.
-        if (!failure.retryable && failure.code !== "unknown") setPickerDown(true);
+        if (!failure.retryable && !PASSING_FAILURES.has(failure.code)) setPickerDown(true);
         return;
       }
       const picked = ids.map((id) => visible.find((g) => g.id === id)).filter(Boolean) as HelpGuide[];
@@ -452,7 +471,7 @@ function HelpAssistantPanel({ personas, answerPersonas = personas, entities = []
         // Asking again can't fix it: no more help_answer calls this session, and no more "answers come from
         // screenshots". An unknown failure (a gateway page) is worded without a retry promise but isn't known
         // to last, so — as for the guide picker — it doesn't count here.
-        if (!failure.retryable && failure.code !== "unknown") setAnswersDown({ text: failure.text, miss: failure.miss });
+        if (!failure.retryable && !PASSING_FAILURES.has(failure.code)) setAnswersDown({ text: failure.text, miss: failure.miss });
         return;
       }
       // Only the structure the server checked is read, and checked again against the browser's own library:
@@ -580,6 +599,12 @@ function HelpAssistantPanel({ personas, answerPersonas = personas, entities = []
     // 1. A curated guide (verified steps) wins when one matches the words.
     const hits = searchGuides(question, visible, 3);
     if (hits.length > 0) { reply({ kind: "answer", question, guides: hits.map((h) => h.guide), via: "search" }); return; }
+    // Too short to search or to send ("?", "a"): the AI would refuse it (help.ts: under 2 characters is an
+    // invalid request), so it isn't asked, and nothing is counted as a missing guide.
+    if (redactQuestion(question).length < HELP_MIN_QUESTION) {
+      reply({ kind: "none", question, note: "Type a few words about what you're trying to do — for example the name of the page or the button." });
+      return;
+    }
     // 2. Otherwise a written answer from the screens this person can open: the screens the question names,
     //    then (for a follow-up) the screens the last written answer used.
     const answered = before.filter((t): t is AnsweredTurn => t.kind === "answer" || t.kind === "written");
@@ -796,9 +821,6 @@ function HelpAssistantPanel({ personas, answerPersonas = personas, entities = []
                 {historyError && <p className="text-xs text-muted-foreground">{historyError}</p>}
                 {staff && modulesError && (
                   <p role="alert" className="text-xs text-destructive">Couldn't check which modules your organisation has on, so guides for module pages are hidden. Reload to try again.</p>
-                )}
-                {spaceError && (
-                  <p role="alert" className="text-xs text-destructive">Couldn't check whether you run this provider space ({spaceError}), so guides for space owners are hidden. Reload to try again.</p>
                 )}
                 {visible.length > 0 && (
                   <details className="rounded-md border border-border">
@@ -1090,17 +1112,25 @@ function HandoverThread({ handover, onReply, notifies }: {
 
 /**
  * A message the app shows when the task goes wrong, what it means and what to do — the guide's own words.
- * A {placeholder} in the message stands for the part that changes (a name, a date), shown as "…".
+ * The parts of the message that change (a name, a date) show as "…", announced as "details".
  */
 function GuideError({ error, label }: { error: HelpGuideError; label: string }) {
   return (
-    <div className="space-y-0.5 rounded border border-border bg-muted/50 px-2 py-1.5 text-sm">
-      <p><span className="font-medium">{label}:</span> “{error.message.replace(/\{[^}]*\}/g, "…")}”</p>
+    <>
+      <p>
+        <span className="font-medium">{label}:</span>{" "}“
+        {errorMessageParts(error.message).map((p, i) => ("text" in p
+          ? <span key={i}>{p.text}</span>
+          : <span key={i}><span aria-hidden="true">…</span><span className="sr-only">details</span></span>))}”
+      </p>
       <p><span className="font-medium">It means:</span> {error.meaning}</p>
       <p><span className="font-medium">What to do:</span> {error.fix}</p>
-    </div>
+    </>
   );
 }
+
+/** "The message you saw" only when the question contains it word for word; otherwise it is only likely. */
+const leadLabel = (lead: HelpErrorLead) => (lead.verbatim ? "The message you saw" : "If you saw this message");
 
 export function GuideCard({ guide, question, collapsed = false, onNavigate }: {
   guide: HelpGuide; question?: string; collapsed?: boolean; onNavigate?: () => void;
@@ -1110,9 +1140,10 @@ export function GuideCard({ guide, question, collapsed = false, onNavigate }: {
   const [saving, setSaving] = useState(false);
   const [voteError, setVoteError] = useState<string | null>(null);
   const headingId = `help-guide-${guide.id}`;
-  // The question quotes one of this guide's error messages: lead with what it means and what to do.
-  const quoted = question ? quotedGuideError(question, guide) : null;
-  const otherErrors = (guide.errors ?? []).filter((e) => e !== quoted);
+  // The match came from one of this guide's error messages (or the question quotes one): lead with what it
+  // means and what to do (search.ts guideErrorLead).
+  const lead = question ? guideErrorLead(question, guide) : null;
+  const otherErrors = (guide.errors ?? []).filter((e) => e !== lead?.error);
 
   const send = async (helpful: boolean) => {
     setSaving(true); setVoteError(null);
@@ -1136,11 +1167,15 @@ export function GuideCard({ guide, question, collapsed = false, onNavigate }: {
       </button>
       {expanded && (
         <div className="space-y-3 border-t px-3 py-2">
-          {quoted && <GuideError error={quoted} label="The message you saw" />}
+          {lead && (
+            <div role="note" aria-label={leadLabel(lead)} className="space-y-0.5 rounded border border-border bg-muted/50 px-2 py-1.5 text-sm">
+              <GuideError error={lead.error} label={leadLabel(lead)} />
+            </div>
+          )}
           {guide.lead && <p className="rounded bg-muted px-2 py-1.5 text-sm">{guide.lead}</p>}
           {guide.when && guide.when.length > 0 && (
-            <div className="text-sm">
-              <p className="font-medium">Before you start</p>
+            <div role="group" aria-labelledby={`${headingId}-when`} className="text-sm">
+              <p id={`${headingId}-when`} className="font-medium">Before you start</p>
               <ul className="mt-1 list-disc space-y-1 pl-5">{guide.when.map((w, i) => <li key={i}>{w}</li>)}</ul>
             </div>
           )}
@@ -1172,9 +1207,15 @@ export function GuideCard({ guide, question, collapsed = false, onNavigate }: {
             <ul className="space-y-1 text-xs text-muted-foreground">{guide.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
           )}
           {otherErrors.length > 0 && (
-            <div className="space-y-1.5">
-              <p className="text-xs font-medium">If something goes wrong</p>
-              {otherErrors.map((e, i) => <GuideError key={i} error={e} label="You see" />)}
+            <div role="group" aria-labelledby={`${headingId}-errors`} className="space-y-1.5">
+              <p id={`${headingId}-errors`} className="text-xs font-medium">If something goes wrong</p>
+              <ul className="space-y-1.5">
+                {otherErrors.map((e, i) => (
+                  <li key={i} className="space-y-0.5 rounded border border-border bg-muted/50 px-2 py-1.5 text-sm">
+                    <GuideError error={e} label="You see" />
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
           <div className="flex flex-wrap items-center justify-between gap-2">

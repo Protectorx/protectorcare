@@ -44,6 +44,8 @@ import { HelpAssistant } from "@/components/help/HelpAssistant";
 
 const renderAt = (path = "/dashboard") => render(<MemoryRouter initialEntries={[path]}><HelpAssistant /></MemoryRouter>);
 const openPanel = () => fireEvent.click(screen.getByRole("button", { name: "Open the help assistant" }));
+/** On /provider-portal the button appears once get_my_subcontractor_context has answered. */
+const openPanelWhenReady = async () => fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
 const ask = (text: string) => {
   fireEvent.change(screen.getByLabelText("Your question"), { target: { value: text } });
   fireEvent.click(screen.getByRole("button", { name: "Ask" }));
@@ -329,10 +331,10 @@ describe("HelpAssistant — written answers", () => {
     expect(opts.body.screens.map((s) => s.id)).toEqual(["pm-claims"]);
   });
 
-  it("is offered to a provider on the provider portal, with no organisation", () => {
+  it("is offered to a provider on the provider portal, with no organisation", async () => {
     auth = { user: { id: "u3" }, roles: ["provider"], isReadOnly: false, tenant: null };
     renderAt("/provider-portal/shifts");
-    expect(screen.getByRole("button", { name: "Open the help assistant" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Open the help assistant" })).toBeTruthy();
   });
 });
 
@@ -398,7 +400,7 @@ describe("HelpAssistant — written answers that can't work this session (decisi
       fn === "help_handover_route" ? { data: { to: "protectorcare" }, error: null } : defaultRpc(fn));
     invoke.mockResolvedValueOnce(aiError(503, { error: "platform_ai_unavailable" }));
     renderAt("/provider-portal/shifts");
-    openPanel();
+    await openPanelWhenReady(); // the provider workspace lookup answers first
     expect(description()).toMatch(/Answers come from screenshots of this app/);
     ask("how do I accept a shift");
     expect(await screen.findByText("I couldn't get an answer from the AI.")).toBeTruthy();
@@ -428,7 +430,7 @@ describe("HelpAssistant — written answers that can't work this session (decisi
       : defaultRpc(fn));
     invoke.mockResolvedValueOnce(aiError(503, { error: "ai_not_configured" }));
     renderAt("/provider-portal/shifts");
-    openPanel();
+    await openPanelWhenReady(); // the provider workspace lookup answers first
     ask("how do I accept a shift");
     expect(await screen.findByText("AI answers aren't set up yet, so the AI wasn't asked.")).toBeTruthy();
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Your questions" }));
@@ -1032,7 +1034,7 @@ describe("HelpAssistant — learning and reopened answers", () => {
     auth = { user: { id: "u3" }, roles: ["provider"], isReadOnly: false, tenant: null };
     answer("provider-shifts", [["Accept shift", "click"]]);
     renderAt("/provider-portal/shifts");
-    openPanel();
+    await openPanelWhenReady(); // the provider workspace lookup answers first
     ask("how do I accept a shift");
     await screen.findByText(/chosen by AI/);
     fireEvent.click(screen.getByRole("button", { name: "No" }));

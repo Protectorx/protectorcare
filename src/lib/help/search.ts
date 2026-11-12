@@ -201,26 +201,74 @@ export function pickerCatalogue(query: string, guides: readonly HelpGuide[], lim
     .map((s) => s.guide);
 }
 
+/** A message's fixed text in comparable form: lower case, punctuation as spaces, single spaces. */
+const comparable = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
 /**
- * The error message a question quotes, when it quotes one of the guide's errors (someone pasted what
- * they saw): most of the message's own words (its fixed text, placeholders left out) are in the question —
- * at least two of them, and at least 60%. Sharing a word or two with a long message is not quoting it, so
- * "how do I roster a worker" never leads with "Cannot roster this worker …". The best-covered error wins;
- * null when none is quoted.
+ * The question contains the error message word for word: every fixed fragment between its {placeholders}
+ * appears in the question, and those fragments hold at least two words between them (so a one-word
+ * message such as "Error" is never "quoted").
  */
-export function quotedGuideError(query: string, guide: HelpGuide): HelpGuideError | null {
+function quotesVerbatim(query: string, e: HelpGuideError): boolean {
+  const fragments = e.message.split(/\{[^}]*\}/).map(comparable).filter(Boolean);
+  if (fragments.join(" ").split(" ").length < 2) return false;
+  const q = ` ${comparable(query)} `;
+  return fragments.every((f) => q.includes(` ${f} `));
+}
+
+/** An error a guide card leads with, and whether the question quoted it word for word. */
+export type HelpErrorLead = { error: HelpGuideError; verbatim: boolean };
+
+/**
+ * Which of the guide's errors its card should lead with for this question (design §3.3: "when the match came
+ * from an error, lead with that error's meaning and fix"), or null:
+ *  - the question contains an error message word for word (someone pasted what they saw): lead with it,
+ *    as "the message you saw";
+ *  - the guide matches the question only because of an error message — its own title, keywords and summary
+ *    would not pass searchGuides' test — lead with the error that shares most words with the question, but
+ *    never claim the person saw it (verbatim: false: "if you saw this message").
+ * When the guide's own words match ("how do I roster a worker" → "Roster a shift"), the card leads with the
+ * steps and lists the errors after them. Ties go to the error sharing more words with the question, so the
+ * longer message that was pasted beats a shorter one contained in it.
+ */
+export function guideErrorLead(query: string, guide: HelpGuide): HelpErrorLead | null {
   const errors = guide.errors ?? [];
-  if (errors.length === 0) return null;
-  const q = new Set(tokenize(query));
-  let best: { error: HelpGuideError; coverage: number } | null = null;
+  const q = Array.from(new Set(tokenize(query)));
+  if (errors.length === 0 || q.length === 0) return null;
+  const qs = new Set(q);
+  let best: { error: HelpGuideError; verbatim: boolean; shared: number; topical: boolean } | null = null;
   for (const e of errors) {
-    const words = Array.from(new Set(errorWords(e)));
-    if (words.length === 0) continue;
-    const shared = words.filter((w) => q.has(w)).length;
-    const coverage = shared / words.length;
-    if (shared >= 2 && coverage >= 0.6 && (!best || coverage > best.coverage)) best = { error: e, coverage };
+    const words = new Set(errorWords(e));
+    const sharedWords = [...words].filter((w) => qs.has(w));
+    const cand = { error: e, verbatim: quotesVerbatim(query, e), shared: sharedWords.length, topical: sharedWords.some((w) => !GENERIC.has(w)) };
+    if (cand.shared === 0 && !cand.verbatim) continue;
+    if (!best || (cand.verbatim && !best.verbatim) || (cand.verbatim === best.verbatim && cand.shared > best.shared)) best = cand;
   }
-  return best?.error ?? null;
+  if (!best) return null;
+  if (best.verbatim) return { error: best.error, verbatim: true };
+  // Would the guide match on its own words? (searchGuides' test, without the error messages.)
+  const own = new Set([...tokenize(guide.title), ...guide.keywords.flatMap((k) => tokenize(k)), ...tokenize(guide.summary)]);
+  const ownHits = q.filter((w) => own.has(w));
+  const ownMatch = ownHits.some((w) => !GENERIC.has(w)) && ownHits.length / q.length >= 0.34;
+  return !ownMatch && best.topical ? { error: best.error, verbatim: false } : null;
+}
+
+/**
+ * A message as a reader sees it: a run of {placeholders} and the separators between them ("{start}–{end}")
+ * becomes one "…", and a full stop straight after one is dropped. Returned as parts so the "…" can be
+ * announced ("details") rather than skipped by screen readers.
+ */
+export function errorMessageParts(message: string): Array<{ text: string } | { placeholder: true }> {
+  const parts: Array<{ text: string } | { placeholder: true }> = [];
+  const re = /\{[^}]*\}(?:[\s–—-]*\{[^}]*\})*\.?/g;
+  let last = 0;
+  for (const m of message.matchAll(re)) {
+    if (m.index! > last) parts.push({ text: message.slice(last, m.index) });
+    parts.push({ placeholder: true });
+    last = m.index! + m[0].length;
+  }
+  if (last < message.length) parts.push({ text: message.slice(last) });
+  return parts;
 }
 
 export type ScreenMatch = { screen: HelpScreen; score: number };

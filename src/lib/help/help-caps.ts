@@ -5,8 +5,10 @@
 //   - /entity: EntityPortal (and AppSidebar for partners with their own tenant) — hasPM/hasSC from any
 //     membership, pmAdmin = owner/admin of an active plan-management firm, owner = owner/admin of any
 //     active firm;
-//   - /provider-portal: owner = owner/admin of the provider's PRTCAS space. get_my_space returns a row only
-//     for them (_my_space_entity), the same RPC SubcontractorSpacePanel renders the space from.
+//   - /provider-portal: owner = someone who runs the provider's workspace. get_my_subcontractor_context
+//     returns a row only for them (_my_subcontractor_entity: owners and admins of a PRTCAS space, or of a
+//     legacy workspace with its own tenant, and that tenant's managers and company admins) — the same check
+//     the /provider-portal/* workspace opens on (useSubContext). get_my_space would miss legacy workspaces.
 // Pure functions; the panel does the fetching.
 
 import { entitySections, type EntityCaps } from "../entity-sections";
@@ -24,7 +26,7 @@ const administers = (m: HelpCapsMembership) =>
 export function helpEntityCaps(
   memberships: readonly HelpCapsMembership[],
   opts: {
-    /** get_my_space returned a row: the person owns or administers their provider space. */
+    /** get_my_subcontractor_context returned a row: the person runs their provider's workspace. */
     spaceOwner?: boolean;
   } = {},
 ): EntityCaps {

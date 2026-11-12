@@ -136,29 +136,103 @@ describe("plan managers and support coordinators on /entity: firm caps from memb
   });
 });
 
-describe("providers on /provider-portal: the space owner from get_my_space", () => {
+describe("providers on /provider-portal: who runs the workspace, from get_my_subcontractor_context", () => {
   beforeEach(() => { auth = { user: { id: "p1" }, roles: [], isReadOnly: false, tenant: null }; });
 
-  it("someone who isn't a space owner or admin (get_my_space: null) sees no owner guides", async () => {
-    rpcAnswers.get_my_space = { data: null, error: null };
+  it("someone who doesn't run the workspace (a field worker: no context row) sees no owner guides", async () => {
+    rpcAnswers.get_my_subcontractor_context = { data: null, error: null };
     const dialog = await openAt("/provider-portal");
-    await waitFor(() => expect(rpc.mock.calls.some((c) => c[0] === "get_my_space")).toBe(true));
+    expect(rpc.mock.calls.some((c) => c[0] === "get_my_subcontractor_context")).toBe(true);
     expect(listed(dialog)).toEqual(["See your upcoming visits"]);
   });
 
-  it("a space owner sees them", async () => {
-    rpcAnswers.get_my_space = { data: { entity_id: "e1", name: "Acme Care", status: "active" }, error: null };
+  it("an owner or admin of a PRTCAS space sees them", async () => {
+    rpcAnswers.get_my_subcontractor_context = { data: { entity_id: "e1", name: "Acme Care", mode: "space", status: "active" }, error: null };
     const dialog = await openAt("/provider-portal");
-    await waitFor(() => expect(listed(dialog).sort()).toEqual(["Add a worker to your space", "See your upcoming visits"]));
+    expect(listed(dialog).sort()).toEqual(["Add a worker to your space", "See your upcoming visits"]);
   });
 
-  it("a failed lookup is said, never shown as 'not an owner' in silence; the other guides stay", async () => {
-    rpcAnswers.get_my_space = { data: null, error: { message: "canceling statement due to statement timeout" } };
+  it("so does the company admin of a legacy workspace with its own tenant (get_my_space would say no)", async () => {
+    auth = { user: { id: "p2" }, roles: ["company_admin"], isReadOnly: false, tenant: { id: "sub-tenant" } };
+    rpcAnswers.get_my_subcontractor_context = { data: { entity_id: "e2", name: "Legacy Care", mode: "tenant", status: "active" }, error: null };
+    rpcAnswers.get_my_space = { data: null, error: null };
+    const dialog = await openAt("/provider-portal/clients");
+    expect(listed(dialog).sort()).toEqual(["Add a worker to your space", "See your upcoming visits"]);
+    expect(rpc.mock.calls.some((c) => c[0] === "get_my_space")).toBe(false);
+  });
+
+  it("while the lookup is pending there is no panel — never 'nothing has been written'", async () => {
+    let answer: (v: unknown) => void = () => {};
+    rpcAnswers.get_my_subcontractor_context = new Promise((r) => { answer = r; });
+    render(<MemoryRouter initialEntries={["/provider-portal"]}><HelpAssistant /></MemoryRouter>);
+    await waitFor(() => expect(rpc.mock.calls.some((c) => c[0] === "get_my_subcontractor_context")).toBe(true));
+    expect(screen.queryByRole("button", { name: "Open the help assistant" })).toBeNull();
+    answer({ data: { entity_id: "e1", mode: "space" }, error: null });
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    expect(listed(screen.getByRole("dialog")).sort()).toEqual(["Add a worker to your space", "See your upcoming visits"]);
+  });
+
+  it("a failed lookup says so with a retry, never 'nothing has been written'; no question is logged as a missing guide", async () => {
+    let calls = 0;
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "get_my_subcontractor_context"
+        ? (++calls === 1 ? { data: null, error: { message: "canceling statement due to statement timeout" } } : { data: { entity_id: "e1", mode: "space" }, error: null })
+        : { data: null, error: null });
     const dialog = await openAt("/provider-portal");
     expect((await within(dialog).findByRole("alert")).textContent).toBe(
-      "Couldn't check whether you run this provider space (canceling statement due to statement timeout), so guides for space owners are hidden. Reload to try again.",
+      "Couldn't check whether you run this provider's workspace (canceling statement due to statement timeout), so the help assistant can't tell which guides are yours.",
     );
-    expect(listed(dialog)).toEqual(["See your upcoming visits"]);
+    expect(within(dialog).queryByText(/Nothing has been written/)).toBeNull();
+    expect(within(dialog).queryByLabelText("Your question")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(calls).toBe(2));
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    expect(listed(screen.getByRole("dialog")).sort()).toEqual(["Add a worker to your space", "See your upcoming visits"]);
+    expect(rpc.mock.calls.filter((c) => c[0] === "submit_help_guide_miss")).toHaveLength(0);
+  });
+});
+
+describe("questions too short to answer, and a request the server can't read", () => {
+  const PICKER_ON = { configured: true, provider: "anthropic", model: "m", written_answers_available: false, guide_picker_available: true, reason: null };
+  const invalid = () => ({
+    data: null,
+    error: Object.assign(new Error("Edge Function returned a non-2xx status code"), {
+      name: "FunctionsHttpError", context: new Response(JSON.stringify({ error: "invalid_help_request" }), { status: 400, headers: { "Content-Type": "application/json" } }),
+    }),
+  });
+  beforeEach(() => {
+    auth = { user: { id: "m1" }, roles: ["manager"], isReadOnly: false, tenant: { id: "t1" } };
+    enabled = ["ai"];
+  });
+  const guideCalls = () => invoke.mock.calls.filter((c) => (c[1] as { body?: { mode?: string } })?.body?.mode === "help_guide");
+
+  it("a one-character question never reaches the AI, isn't counted as a missing guide, and leaves AI search on", async () => {
+    invoke.mockImplementation(async (_fn: string, opts: { body?: { mode?: string } }) =>
+      opts?.body?.mode === "help_status" ? { data: PICKER_ON, error: null } : { data: { guide_ids: ["staff-task"] }, error: null });
+    await openAt("/dashboard");
+    await waitFor(() => expect(screen.getByRole("dialog").textContent).toMatch(/AI looks for the closest guide/));
+    ask("?");
+    expect(await screen.findByText(/Type a few words about what you're trying to do/)).toBeTruthy();
+    expect(guideCalls()).toHaveLength(0);
+    expect(rpc.mock.calls.filter((c) => c[0] === "submit_help_guide_miss")).toHaveLength(0);
+    ask("zebra stripes paperwork elephants");
+    expect(await screen.findByRole("region", { name: "Fixture staff task" })).toBeTruthy();
+    expect(guideCalls()).toHaveLength(1);
+  });
+
+  it("the server refusing a request as unreadable doesn't switch AI search off for the session", async () => {
+    let n = 0;
+    invoke.mockImplementation(async (_fn: string, opts: { body?: { mode?: string } }) =>
+      opts?.body?.mode === "help_status" ? { data: PICKER_ON, error: null }
+      : ++n === 1 ? invalid() : { data: { guide_ids: ["staff-task"] }, error: null });
+    await openAt("/dashboard");
+    await waitFor(() => expect(screen.getByRole("dialog").textContent).toMatch(/AI looks for the closest guide/));
+    ask("zebra stripes paperwork elephants");
+    expect(await screen.findByText(/The AI service couldn't read this request, so the AI wasn't asked\. Try other words; if this keeps happening, reload the page\./)).toBeTruthy();
+    expect(screen.getByRole("dialog").textContent).toMatch(/AI looks for the closest guide/);
+    ask("zebra stripes paperwork giraffes");
+    expect(await screen.findByRole("region", { name: "Fixture staff task" })).toBeTruthy();
+    expect(guideCalls()).toHaveLength(2);
   });
 });
 
@@ -182,12 +256,12 @@ describe("the AI picker's catalogue", () => {
     enabled = ["ai"];
     const PICKER_ON = { configured: true, provider: "anthropic", model: "m", written_answers_available: false, guide_picker_available: true, reason: null };
     invoke.mockImplementation(async (_fn: string, opts: { body?: { mode?: string } }) =>
-      opts?.body?.mode === "help_status" ? { data: PICKER_ON, error: null } : { data: { guide_ids: ["zz-roster"] }, error: null });
+      opts?.body?.mode === "help_status" ? { data: PICKER_ON, error: null } : { data: { guide_ids: ["staff-task"] }, error: null });
     const dialog = await openAt("/dashboard");
     expect(listed(dialog).length).toBe(53); // staff task, the PRTCAS guide (platform admins are operators), Zebra, 50 bulk
     // One word in common with one guide: below keyword search's threshold, so the picker is asked.
     ask("zebra stripes paperwork elephants");
-    expect(await screen.findByRole("region", { name: "Zebra roster swap" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "Fixture staff task" })).toBeTruthy();
     const call = invoke.mock.calls.find((c) => (c[1] as { body?: { mode?: string } })?.body?.mode === "help_guide");
     const catalogue = (call?.[1] as { body: { catalogue: Array<{ id: string }> } }).body.catalogue;
     expect(HELP_PICKER_CATALOGUE_MAX).toBe(40);
@@ -204,36 +278,47 @@ describe("a worker's guide cards", () => {
     await openAt("/worker");
     ask("it says Timesheet for week 12 is already submitted");
     const card = await screen.findByRole("region", { name: "Submit your timesheet" });
-    expect(within(card).getByText(/The message you saw:/).closest("div")?.textContent).toBe(
-      "The message you saw: “Timesheet for … is already submitted”It means: You sent this week already.What to do: Ask your manager to reopen it.",
+    // The changing part reads "…" on screen and "details" to a screen reader.
+    expect(within(card).getByRole("note", { name: "The message you saw" }).textContent).toBe(
+      "The message you saw: “Timesheet for …details is already submitted”It means: You sent this week already.What to do: Ask your manager to reopen it.",
     );
-    expect(within(card).getByText("Before you start")).toBeTruthy();
+    expect(within(card).getByRole("group", { name: "Before you start" })).toBeTruthy();
     expect(within(card).getByText("Every shift in the week has finished.")).toBeTruthy();
     expect(within(card).getAllByRole("listitem").map((li) => li.textContent)).toContain("Press Submit week.");
-    // The other error is still there, under "If something goes wrong"; the quoted one isn't repeated.
-    expect(within(card).getByText("If something goes wrong")).toBeTruthy();
-    expect(within(card).getAllByText(/Timesheet for … is already submitted/)).toHaveLength(1);
-    expect(within(card).getByText(/Shift times overlap with another shift/)).toBeTruthy();
+    // The other error is still there, as a list under "If something goes wrong"; the quoted one isn't repeated.
+    const errors = within(card).getByRole("group", { name: "If something goes wrong" });
+    expect(within(errors).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "You see: “Shift times overlap with another shift booked for this worker”It means: Two shifts cover the same time.What to do: Fix the times, then submit.",
+    ]);
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it("a question that only shares words with an error doesn't lead with it", async () => {
+  it("when the guide's own words match, the steps lead and the errors follow", async () => {
     await openAt("/worker");
     ask("how do I submit my timesheet");
     const card = await screen.findByRole("region", { name: "Submit your timesheet" });
-    expect(within(card).queryByText(/The message you saw/)).toBeNull();
-    expect(within(card).getByText("If something goes wrong")).toBeTruthy();
+    expect(within(card).queryByRole("note")).toBeNull();
+    expect(within(within(card).getByRole("group", { name: "If something goes wrong" })).getAllByRole("listitem")).toHaveLength(2);
   });
 
-  it("two words in common with a long message isn't quoting it (most of the message's words are needed)", async () => {
+  it("matched only through an error: it leads, but never claims the person saw it; pasting it word for word does", async () => {
     await openAt("/worker");
-    // "shift" and "time" are in "Shift times overlap with another shift booked for this worker" — a third of its words.
+    // "shift" and "time" are only in "Shift times overlap …": without its errors the guide wouldn't match.
     ask("timesheet shift times");
     const card = await screen.findByRole("region", { name: "Submit your timesheet" });
+    expect(within(card).getByRole("note", { name: "If you saw this message" }).textContent).toMatch(/^If you saw this message: “Shift times overlap/);
     expect(within(card).queryByText(/The message you saw/)).toBeNull();
-    // Pasting the message itself does lead with it.
     ask("Shift times overlap with another shift booked for this worker");
-    await waitFor(() => expect(screen.getAllByText(/The message you saw:/)).toHaveLength(1));
+    await waitFor(() => expect(screen.getAllByRole("note", { name: "The message you saw" })).toHaveLength(1));
+  });
+
+  it("feedback on a guide is sent with the whole library's version (library.ts)", async () => {
+    await openAt("/worker");
+    ask("how do I submit my timesheet");
+    fireEvent.click(await screen.findByRole("button", { name: "Helpful: Submit your timesheet" }));
+    await waitFor(() => expect(rpc.mock.calls.find((c) => c[0] === "submit_help_guide_feedback")?.[1]).toMatchObject({
+      _guide_id: "worker-submit-timesheet", _library_version: 7, _helpful: true,
+    }));
   });
 
   it("an explainer reads as paragraphs, not numbered steps; worker starter chips are the worker's", async () => {
