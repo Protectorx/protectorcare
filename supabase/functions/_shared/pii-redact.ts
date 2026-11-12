@@ -84,7 +84,8 @@ function digits(): Map<string, string> {
 
 /** What the rules see: NFKC, then every decimal digit as ASCII 0-9 (see the header). Pure ASCII is returned as is. */
 export function normalisePii(text: string): string {
-  if (!/[\u0080-\uFFFF]/.test(text)) return text; // ASCII is already NFKC and has only 0-9
+  // eslint-disable-next-line no-control-regex -- the ASCII range, U+0000 included, written as hex escapes
+  if (!/[^\x00-\x7F]/.test(text)) return text; // ASCII is already NFKC and has only 0-9
   const map = digits();
   let out = "";
   for (const ch of text.normalize("NFKC")) out += map.get(ch) ?? ch;
