@@ -32,7 +32,7 @@ sources:
   - supabase/migrations/20260807103000_fix_rate_watch_and_proda_crons.sql
   - docs/business-rules.md
 covers: [declare-registration, add-subcontractor, SUB-01]
-gaps: [GAP-016, GAP-027, GAP-029]
+gaps: [GAP-016, GAP-027, GAP-029, NEW-staff-admin-setup-101, NEW-staff-admin-setup-102, NEW-staff-admin-setup-103, NEW-staff-admin-setup-104]
 status: current
 last_verified: 444becf
 ---
@@ -102,7 +102,7 @@ The Admin page has no sidebar link, and its heading reads **Platform Admin** eve
 - A registered declaration needs a number. **Save** stays greyed out until the box has text, and the server refuses a blank number. — *Source:* `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"a registration number is required for a registered provider"`
 - A company admin's registered declaration is verified at once only when the number matches a currently registered provider in the register ProtectorCare holds. Otherwise it waits for Protector & Care, and you stay under the umbrella meanwhile. — *Source:* `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"v_method := 'register_auto';"`
 - A platform admin's declaration is trusted and verified immediately. — *Source:* `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"v_method := 'platform_admin';"`
-- Every save replaces the whole declaration, including whether it is verified. Saving a verified registration again, even unchanged, makes it pending again unless the register matches it. — *Source:* `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"verified_at = EXCLUDED.verified_at"`
+- Every save replaces the whole declaration, including whether it is verified. Saving a verified registration again, even unchanged, makes it pending again unless the register matches it (NEW-staff-admin-setup-101). — *Source:* `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"verified_at = EXCLUDED.verified_at"`
 - A pending declaration notifies your company admins and Protector & Care's platform admins. Saving the same status and number again notifies no one. — *Source:* `supabase/migrations/20260814120000_registration_workflow_operability.sql` · `"registration submitted for verification"` ; `supabase/migrations/20260814120000_registration_workflow_operability.sql` · `"and NEW.registration_number is not distinct from OLD.registration_number then"`
 - When Protector & Care rejects a declaration, the program is set to not registered and the number is removed. — *Source:* `supabase/migrations/20260802100000_provider_register_lookup.sql` · `"SET status = 'unregistered', registration_number = NULL"`
 - Each declaration is logged with who made it, the program and the number. — *Source:* `src/components/admin/TenantRegistrationPanel.tsx` · `"declared_under_umbrella"`
@@ -167,7 +167,7 @@ Page: `/admin?tab=registration` · Tab: **Registration** (`?tab=registration`)
 | You see | What it means | What to do |
 |---|---|---|
 | "This organisation is not a verified {program} provider — {program} claims must be lodged through your umbrella provider, not directly." | A claim was created (for example with **New Claim**) before your registration was verified, and the database refused it. The program shows as `ndis` or `aged_care`. | Check your declaration on the **Registration** tab and wait until it reads **Registered & verified**. |
-| "{PROGRAM} registration needs review" | A notification: the daily register check could no longer match your verified number to an active entry in the official register. The program is back to **Registered — pending verification**, so you can't claim it directly. | Open the **Registration** tab with Ctrl/Cmd+K → **Admin** (the notification's link opens Settings). If the number is wrong, click **Update** and save the right one. If it is right, contact ProtectorCare support. |
+| "{PROGRAM} registration needs review" | A notification: the daily register check could no longer match your verified number to an active entry in the official register. The program is back to **Registered — pending verification**, so you can't claim it directly. | Open the **Registration** tab with Ctrl/Cmd+K → **Admin**; the notification's link opens Settings instead (NEW-staff-admin-setup-102). If the number is wrong, click **Update** and save the right one. If it is right, contact ProtectorCare support. |
 
 ### Rules behind it
 - Only a registered declaration that has been verified lets an organisation claim directly. — *Source:* `supabase/migrations/20260802090000_registration_verification_and_claim_gate.sql` · `"AND status = 'registered' AND verified_at IS NOT NULL"`
@@ -217,7 +217,7 @@ Page: `/admin?tab=registration` · Tab: **Registration** (`?tab=registration`)
 - "Added. PRTCAS will onboard them — they've been sent an invite, and you'll hear when PRTCAS approves them." — the form clears. The business is recorded under PRTCAS, with your organisation as the one that added it, and PRTCAS staff are notified.
 - When PRTCAS approves or turns down the business, your organisation's managers and admins get a "Subcontractor approved by PRTCAS" or "Subcontractor not approved by PRTCAS" notification. That outcome is all your organisation is told.
 - The message appears even if the invite couldn't be sent. If the contact says nothing arrived, ask ProtectorCare support: the business is still recorded, so PRTCAS can follow it up.
-- When someone in PRTCAS's own organisation adds the business (a platform admin, for example), no referring organisation is recorded and neither notification is sent.
+- When someone in PRTCAS's own organisation adds the business (a platform admin, for example), no referring organisation is recorded and neither notification is sent (NEW-staff-admin-setup-104).
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -228,7 +228,8 @@ Page: `/admin?tab=registration` · Tab: **Registration** (`?tab=registration`)
 | "Only an organisation admin or manager can add a subcontractor." | Your login no longer holds an admin or manager role in an organisation. | Ask a company admin to add the business. |
 | "PRTCAS isn't configured on this platform yet." | The platform has no PRTCAS organisation set up to hold subcontractors. | Contact ProtectorCare support. |
 | "Your session has expired — sign in again." | Your sign-in timed out. | Sign in again and re-enter the details. |
-| `could_not_refer` or `internal_error` | The server couldn't record the business and didn't give a reason. | Try again. If it keeps happening, contact ProtectorCare support. |
+| `could_not_refer` | The server couldn't record the business and didn't give a reason. | Try again. If it keeps happening, contact ProtectorCare support. |
+| `internal_error` | Something failed on the server, and the business may not have been added. | Try again. If it keeps happening, contact ProtectorCare support. |
 
 ### Rules behind it
 - Company admins, managers and platform admins of an organisation may add a subcontractor; auditor logins are refused. — *Source:* `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"if public.current_user_is_auditor() then raise exception 'read_only'; end if;"`
@@ -305,7 +306,7 @@ Page: `/admin?tab=proda` · Tab: **PRODA** (`?tab=proda`)
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "Edge Function returned a non-2xx status code" | The activation was refused or failed. This screen doesn't show the reason. After you refresh the page, the device is listed as **Pending**, **Expired** or **Locked**. | Look in **Recent PRODA activity** for an *activate failed* row and its PRODA code. A code works only once, so get a new one in the PRODA web app before you try again. |
+| "Edge Function returned a non-2xx status code" | The activation was refused or failed. This screen doesn't show the reason (NEW-staff-admin-setup-103). After you refresh the page, the device is listed as **Pending**, **Expired** or **Locked**. | Look in **Recent PRODA activity** for an *activate failed* row and its PRODA code. A code works only once, so get a new one in the PRODA web app before you try again. |
 | `device_expired` or `key_already_expired` | **Rotate now** found that the device or its signing key had already expired, so it can't be rotated. After you refresh the page, the device shows **Expired**. | Request a new **Device Activation Code** in the PRODA web app, then activate again with the same device name. |
 | `token_exchange`, `refresh_call`, `no_old_key` or `store_new_key`, sometimes after a PRODA code | **Rotate now** failed at that step. | Look in **Recent PRODA activity** for the *refresh failed* row. Try again later, and contact ProtectorCare support if it keeps failing. |
 

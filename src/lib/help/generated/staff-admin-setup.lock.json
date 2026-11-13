@@ -1,0 +1,114 @@
+{
+  "add-site": {
+    "version": 1,
+    "hash": "c179c895f3c473ed"
+  },
+  "add-subcontractor": {
+    "version": 1,
+    "hash": "8c53c9425735fcc1"
+  },
+  "api-client-create": {
+    "version": 1,
+    "hash": "91c2915c33ecea4b"
+  },
+  "approval-response-time": {
+    "version": 1,
+    "hash": "2273c1b5dd6e8c54"
+  },
+  "bulk-import-csv": {
+    "version": 1,
+    "hash": "696509ea152f00f9"
+  },
+  "care-segment-add": {
+    "version": 1,
+    "hash": "b617995ffc40cc56"
+  },
+  "change-user-role": {
+    "version": 1,
+    "hash": "e506c549f4cb47f9"
+  },
+  "compare-plans": {
+    "version": 1,
+    "hash": "3fc59ff18d875eee"
+  },
+  "configure-sso": {
+    "version": 1,
+    "hash": "af9798e623587f08"
+  },
+  "connect-own-ai": {
+    "version": 1,
+    "hash": "f21737a969c37e89"
+  },
+  "customise-prefixes-tax": {
+    "version": 1,
+    "hash": "50aa4aa32a5a29b3"
+  },
+  "declare-registration": {
+    "version": 1,
+    "hash": "fd85f443f43126fe"
+  },
+  "delete-organisation": {
+    "version": 1,
+    "hash": "cf762489aee1f5b1"
+  },
+  "email-domain-add": {
+    "version": 1,
+    "hash": "5bd8e9ebfa5ceef7"
+  },
+  "email-domain-remove": {
+    "version": 1,
+    "hash": "ef722a7aa24feee2"
+  },
+  "export-import-data": {
+    "version": 1,
+    "hash": "f45322b84ea778fe"
+  },
+  "install-app": {
+    "version": 1,
+    "hash": "207853b269482ee9"
+  },
+  "integration-status-check": {
+    "version": 1,
+    "hash": "12bf51c692a7477f"
+  },
+  "laya-decisions": {
+    "version": 1,
+    "hash": "c14e8ae1d30e6591"
+  },
+  "own-audit-log": {
+    "version": 1,
+    "hash": "e53204653c4b4f11"
+  },
+  "qualification-expiry-emails": {
+    "version": 1,
+    "hash": "c71a7d59cc17aa54"
+  },
+  "restore-deleted-record": {
+    "version": 1,
+    "hash": "03409fc8e5dd88c3"
+  },
+  "subscription-change-plan": {
+    "version": 1,
+    "hash": "5a61066e90ae407b"
+  },
+  "subscription-update-card-cancel": {
+    "version": 1,
+    "hash": "bc23aa1f4b482d61"
+  },
+  "sync-billable-workers": {
+    "version": 1,
+    "hash": "f6b9297bf469e098"
+  },
+  "trial-activate": {
+    "version": 1,
+    "hash": "e822abf88ba2f49a"
+  },
+  "webhook-endpoint-add": {
+    "version": 1,
+    "hash": "57222c5c425bec70"
+  },
+  "white-label-logo": {
+    "version": 1,
+    "hash": "758a3bf87fe09c9e"
+  }
+}

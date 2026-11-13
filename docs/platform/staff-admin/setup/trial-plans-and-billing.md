@@ -39,7 +39,7 @@ sources:
   - supabase/migrations/20260929090400_billing_grace_all_failures.sql
   - supabase/migrations/20261017090000_billing_grace_sms_route.sql
 covers: [trial-and-activation, change-plan-subscription-page, change-plan-apps-modules, manage-billing-cancel, sync-billable-workers]
-gaps: [GAP-004, GAP-005, GAP-010, GAP-011, GAP-015]
+gaps: [GAP-004, GAP-005, GAP-010, GAP-011, GAP-015, NEW-staff-admin-setup-21, NEW-staff-admin-setup-22]
 status: current
 last_verified: 444becf
 ---
@@ -431,12 +431,12 @@ Page: `/settings/subscription`
 - "Cancelling keeps access until the end of your current period." — the **Manage your subscription** box says this before you open the portal.
 - Changes you make in Stripe's portal reach ProtectorCare automatically, and the portal links you back to the Subscription page.
 - "Showing the latest 36 — older invoices are in the Stripe billing portal." appears when you have more invoices than the list shows.
-- When a cancelled subscription ends, the plan drops to free and back-office pages show **Activate your subscription**, as after an expired trial. On a workspace that started with a free trial, the screen says the 30-day free trial ended, even though you cancelled.
+- When a cancelled subscription ends, the plan drops to free and back-office pages show **Activate your subscription**, as after an expired trial. On a workspace that started with a free trial, the screen says the 30-day free trial ended, even though you cancelled (NEW-staff-admin-setup-22).
 
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "Edge Function returned a non-2xx status code" | ProtectorCare couldn't open Stripe's billing portal. The message is the same whatever the reason. | Try again. If it keeps happening, contact ProtectorCare support. |
+| "Edge Function returned a non-2xx status code" | ProtectorCare couldn't open Stripe's billing portal. The message is the same whatever the reason (NEW-staff-admin-setup-21). | Try again. If it keeps happening, contact ProtectorCare support. |
 | "Couldn't load {what}" | The invoice list couldn't be read from Stripe. | Click **Try again**. |
 | "Stripe has no invoices for this workspace yet." | Stripe hasn't raised an invoice yet, for example during the trial. | Nothing to do. Invoices appear after the first charge. |
 | "Nothing has been invoiced yet — invoices appear here once payment details are added." | No Stripe customer is on file for this workspace. | Add payment details first. |
@@ -546,7 +546,7 @@ Page: `/settings/subscription`
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "Edge Function returned a non-2xx status code" | The count couldn't be sent to Stripe. | Try again later. Stripe also gets the count before each renewal. If it keeps happening, contact ProtectorCare support. |
+| "Edge Function returned a non-2xx status code" | The count couldn't be sent to Stripe. The message is the same whatever the reason (NEW-staff-admin-setup-21). | Try again later. Stripe also gets the count before each renewal. If it keeps happening, contact ProtectorCare support. |
 
 ### Rules behind it
 - Stripe bills the larger of the plan minimum and your billable workers. — *Source:* `supabase/functions/_shared/billing-seats.ts` · `"quantity = max(plan.min_seats, tenant_billable_seats(tenant))"`

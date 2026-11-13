@@ -35,7 +35,7 @@ sources:
   - src/components/CommandPalette.tsx
   - src/App.tsx
 covers: [integration-status, connect-ai, disconnect-ai, add-email-domain, remove-email-domain, api-client, webhook-endpoint]
-gaps: []
+gaps: [NEW-staff-admin-setup-71, NEW-staff-admin-setup-72, NEW-staff-admin-setup-73, NEW-staff-admin-setup-74, NEW-staff-admin-setup-75]
 status: current
 last_verified: 444becf
 ---
@@ -142,7 +142,7 @@ Page: `/settings/ai-connection`
 ### What you see after
 - "Connection saved — it will be verified on first use" — the connection is saved, and **Status** shows **connected, not yet verified**.
 - **Status** changes to **connected & verified** only after a real AI call through your connection succeeds. If a call fails, **Status** goes back to **connected, not yet verified** and shows "Last attempt failed: {error}". The call is not re-run on ProtectorCare's AI.
-- To change the connection later, use **Update connection** and click **Save changes**. The form doesn't load your current settings: **Provider** starts at **Anthropic (Claude)** and the other boxes start empty, and saving replaces the provider, model and endpoint with what the form holds. Choose the provider again and re-type the model and endpoint each time. Leave **API key** blank to keep the stored key.
+- To change the connection later, use **Update connection** and click **Save changes**. The form doesn't load your current settings: **Provider** starts at **Anthropic (Claude)** and the other boxes start empty, and saving replaces the provider, model and endpoint with what the form holds. Choose the provider again and re-type the model and endpoint each time (NEW-staff-admin-setup-71). Leave **API key** blank to keep the stored key.
 - To stop using your own AI, click **Disconnect and delete credential**.
 - Saving any change clears the verification until the next successful call.
 - **Status** also says whether the help assistant runs on this connection: "The help assistant's AI uses this connection · model {model}" when it does.
@@ -217,6 +217,9 @@ Page: `/settings/ai-connection`
 ### Rules behind it
 - Disconnecting deletes the connection and its key rather than switching it off. — *Source:* `supabase/migrations/20260815110000_mcp_ai_connection.sql` · `"delete from public.tenant_ai_connections where tenant_id = v_tenant;"`
 - With no connection of your own, AI features use ProtectorCare's key when one is set up. — *Source:* `supabase/functions/_shared/tenant-ai.ts` · `"and through the platform's key only when they have not."`
+
+### Not available
+> After you disconnect, the page says AI-assisted onboarding uses a monthly fair-use allowance, and the add-on card on Apps & modules says the same. Nothing measures or limits AI use against such an allowance today. (NEW-staff-admin-setup-72)
 
 ### Related
 - [Connect your own AI (Anthropic, OpenAI, MCP or Ollama)](#connect-your-own-ai-anthropic-openai-mcp-or-ollama)
@@ -481,7 +484,7 @@ Page: `/api-integrations`
 
 ### What you see after
 - The new client is listed with its client ID and scopes, a **sandbox** badge if it is a sandbox client, and **never used** until the other system first asks for a token.
-- After **Revoke client**: "Client revoked — existing tokens die within the hour." In fact the API refuses that client's tokens straight away. The row shows **revoked**, and this can't be undone: create a new client to reconnect.
+- After **Revoke client**: "Client revoked — existing tokens die within the hour." In fact the API refuses that client's tokens straight away (NEW-staff-admin-setup-73). The row shows **revoked**, and this can't be undone: create a new client to reconnect.
 - The API address is shown under the page title. The other system swaps its client ID and secret for a token that lasts one hour.
 
 ### If something goes wrong
@@ -518,7 +521,7 @@ route: /api-integrations
 ## Add, disable or redeliver a webhook
 
 ### What it's for
-Send signed event notifications to another system's web address, and turn them off or resend them when needed. The events are `shift.completed`, `timesheet.approved`, `claim.rejected`, `booking.confirmed`, `screening.expiring` and `incident.reported`. `incident.reported` means a regulator notification is falling due, not that an incident has just been reported: see Rules behind it.
+Send signed event notifications to another system's web address, and turn them off or resend them when needed. The events are `shift.completed`, `timesheet.approved`, `claim.rejected`, `booking.confirmed`, `screening.expiring` and `incident.reported`. `incident.reported` means a regulator notification is falling due, not that an incident has just been reported (NEW-staff-admin-setup-75): see Rules behind it.
 
 ### Who can do this
 - Company admins and platform admins. The route admits only these roles, and only they can add or change an endpoint.
@@ -566,7 +569,7 @@ Page: `/api-integrations`
 - Each delivery is signed with HMAC-SHA256 in an X-Signature header, and receivers should reject anything older than 5 minutes. — *Source:* `src/pages/ApiIntegrations.tsx` · `"reject anything older than 5 minutes"` ; `supabase/functions/deliver-webhooks/index.ts` · `"hmacSha256Hex(ep.secret"`
 - The delivery worker runs every 5 minutes. A failed delivery is retried with growing waits of up to 24 hours, and gives up after 12 attempts. — *Source:* `supabase/functions/deliver-webhooks/index.ts` · `"const MAX_ATTEMPTS = 12;"` ; `supabase/functions/deliver-webhooks/index.ts` · `"Math.min(2 ** attempts, 1440)"` ; `supabase/migrations/20260909150000_phaseH1_public_api_webhooks_adm.sql` · `"select cron.schedule('deliver-webhooks', '*/5 * * * *', $$"`
 - Ten failures in a row disable the endpoint and notify the organisation's managers and admins. — *Source:* `supabase/functions/deliver-webhooks/index.ts` · `"const BREAKER_THRESHOLD = 10;"`
-- **Redeliver** also turns a disabled endpoint back on, even one you disabled yourself. Don't redeliver to an endpoint you switched off on purpose. — *Source:* `supabase/migrations/20260909150000_phaseH1_public_api_webhooks_adm.sql` · `"Re-arm the endpoint if the breaker tripped."` ; `supabase/migrations/20260909150000_phaseH1_public_api_webhooks_adm.sql` · `"where id = d.endpoint_id and is_active = false;"`
+- **Redeliver** also turns a disabled endpoint back on, even one you disabled yourself. Don't redeliver to an endpoint you switched off on purpose (NEW-staff-admin-setup-74). — *Source:* `supabase/migrations/20260909150000_phaseH1_public_api_webhooks_adm.sql` · `"Re-arm the endpoint if the breaker tripped."` ; `supabase/migrations/20260909150000_phaseH1_public_api_webhooks_adm.sql` · `"where id = d.endpoint_id and is_active = false;"`
 - A delivery is marked `dead` after its last retry, or straight away when its endpoint was already disabled. **Redeliver** shows only on deliveries that are no longer being retried. — *Source:* `supabase/functions/deliver-webhooks/index.ts` · `"status: isDead ? "dead" : "pending","` ; `src/pages/ApiIntegrations.tsx` · `"(d.status === "failed" || d.status === "dead") &&"`
 - `incident.reported` is not sent when an incident is reported. An hourly check sends it when a regulator notification for an incident is due within 48 hours, or overdue, and hasn't been submitted. `screening.expiring` is sent when a worker's cleared screening check expires within 14 days, or their screening is in a blocking state. Each is sent once per situation. — *Source:* `supabase/migrations/20260909150000_phaseH1_public_api_webhooks_adm.sql` · `"screening.expiring + incident.reported ride the ops-exception inserts"` ; `supabase/migrations/20260909150000_phaseH1_public_api_webhooks_adm.sql` · `"the sweep already dedupes, so the webhook fires once per situation."` ; `supabase/migrations/20260911090000_phaseL_ops_actions_act.sql` · `"incident_clock: a regulator notification due within 48h (or overdue) and"` ; `supabase/migrations/20260911090000_phaseL_ops_actions_act.sql` · `"screening_block: a cleared check expiring within 14 days, or a worker in a"` ; `supabase/migrations/20260908150000_phaseF1_ops_inbox.sql` · `"select cron.schedule('ops-inbox-sweep', '17 * * * *',"`
 - **Events** starts with `claim.rejected` ticked. — *Source:* `src/pages/ApiIntegrations.tsx` · `"events: ["claim.rejected"] as string[]"`

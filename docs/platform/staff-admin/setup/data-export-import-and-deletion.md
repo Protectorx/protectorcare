@@ -39,7 +39,7 @@ sources:
   - supabase/migrations/20260414151327_0ab50017-1419-416b-b59b-0f202e2fed59.sql
   - supabase/migrations/20260308125952_e14d4e49-499f-4b60-b8c7-f7a43429924c.sql
 covers: [export-import-data, restore-deleted-record, bulk-migration, delete-organisation]
-gaps: [GAP-007, GAP-011, GAP-013, NEW-staff-admin-setup-91, NEW-staff-admin-setup-92, NEW-staff-admin-setup-93, NEW-staff-admin-setup-94]
+gaps: [GAP-007, GAP-011, GAP-013, NEW-staff-admin-setup-91, NEW-staff-admin-setup-92, NEW-staff-admin-setup-93, NEW-staff-admin-setup-94, NEW-staff-admin-setup-96]
 status: current
 last_verified: 444becf
 ---
@@ -228,7 +228,7 @@ Page: `/data-recycle`
 5. In **Permanently delete this record?**, click **Purge**.
 
 ### What you see after
-- "Record permanently deleted" — the list refreshes without the record. If the record is still listed after the refresh, it wasn't removed.
+- "Record permanently deleted" — the list refreshes without the record. If the record is still listed after the refresh, it wasn't removed (NEW-staff-admin-setup-96).
 
 ### If something goes wrong
 | You see | What it means | What to do |

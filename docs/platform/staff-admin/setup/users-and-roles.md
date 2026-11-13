@@ -27,7 +27,7 @@ sources:
   - src/contexts/AuthContext.tsx
   - supabase/functions/atomic-onboard/index.ts
 covers: [invite-team-member, assign-remove-role, audit-log]
-gaps: [GAP-001, GAP-006, GAP-012, GAP-016, GAP-020]
+gaps: [GAP-001, GAP-006, GAP-012, GAP-016, GAP-020, NEW-staff-admin-setup-51, NEW-staff-admin-setup-52, NEW-staff-admin-setup-53, NEW-staff-admin-setup-54]
 status: current
 last_verified: 444becf
 ---
@@ -136,7 +136,7 @@ admin. Ask a company admin in your organisation to give you the role.
 - Only company admins and platform admins can open the Admin page. Anyone else is sent to their own home page, without a message. — *Source:* `src/App.tsx` · `"<ModuleRoute moduleId="admin" roles={["platform_admin", "company_admin"]}><Admin />"` ; `src/components/ProtectedRoute.tsx` · `"Send them to their own home instead."`
 - The Admin page can't be switched off: it is one of the platform modules that are always on. — *Source:* `src/lib/module-tiers.ts` · `"export const PLATFORM_MODULES = ["dashboard", "settings", "app-store", "admin", "install"];"`
 - The search box at the top of the page doesn't offer **Admin** to managers, employees or viewers. — *Source:* `src/lib/search/module-search.ts` · `"const ADMIN_ONLY_IDS = new Set(["install", "monitoring", "enterprise", "data-migration", "admin", "webhooks"]);"`
-- The Ctrl/Cmd+K box lists every module under **Navigation**, whatever your role, so a manager can choose **Admin** there and is then sent back to their home page. — *Source:* `src/components/CommandPalette.tsx` · `"const modules = useMemo(() => getInstalledModules(), []);"`
+- The Ctrl/Cmd+K box lists every module under **Navigation**, whatever your role, so a manager can choose **Admin** there and is then sent back to their home page (NEW-staff-admin-setup-52). — *Source:* `src/components/CommandPalette.tsx` · `"const modules = useMemo(() => getInstalledModules(), []);"`
 - The Ctrl/Cmd+K box shows the **Navigation** list only while fewer than 2 characters are typed. — *Source:* `src/components/CommandPalette.tsx` · `"{debouncedQuery.length < 2 && ("`
 - The page opens on the Users & Roles tab unless the link names another tab. — *Source:* `src/pages/Admin.tsx` · `"const initialTab = searchParams.get("tab") || "users";"`
 - The Tenants and Launch Checklist tabs are shown only to platform admins. — *Source:* `src/pages/Admin.tsx` · `"{isPlatformAdmin && <TabsTrigger value="tenants">Tenants</TabsTrigger>}"` ; `src/pages/Admin.tsx` · `"{isPlatformAdmin && <TabsTrigger value="launch">Launch Checklist</TabsTrigger>}"`
@@ -181,7 +181,7 @@ Page: `/admin?tab=users` · Tab: **Users & Roles** (`?tab=users`)
 ### What you see after
 - "Role added" or "Role removed" — their row changes straight away. If they are signed in, their own screens catch up when their app next loads their account, for example when they reload the page or sign in again.
 - "They already have the {role} role." or "They no longer had the {role} role." — someone else made the same change first, so nothing more changed.
-- If you remove your own **company_admin** role, the confirmation box warns "You will lose access to this Admin page immediately." Unless you are also a platform admin, the server refuses any role change you try from then on, and the Admin page closes for you when your account next loads.
+- If you remove your own **company_admin** role, the confirmation box warns "You will lose access to this Admin page immediately." Unless you are also a platform admin, the server refuses any role change you try from then on, and the Admin page closes for you when your account next loads (NEW-staff-admin-setup-51).
 - Someone who holds no role shows **No roles** under **Current Roles**.
 - A row that reads **Auditor login — can't hold other roles** has no **Add role...** list. Auditor logins stay read-only.
 
@@ -262,10 +262,10 @@ Page: `/admin?tab=audit` · Tab: **Audit Log** (`?tab=audit`)
 5. Click **Next** for older entries, and **Previous** to go back.
 
 ### What you see after
-- The **All entities** list offers only the kinds of record on the page you are looking at. The kind you chose stays chosen when you click **Next** or **Previous**, so a page with none of that kind shows "No audit entries found."
+- The **All entities** list offers only the kinds of record on the page you are looking at. The kind you chose stays chosen when you click **Next** or **Previous**, so a page with none of that kind shows "No audit entries found." (NEW-staff-admin-setup-54)
 - A role change shows the action `user_role_granted` or `user_role_revoked`, with the entity `user_roles`.
-- The trail doesn't show who made a change, which person a role change was for, or the values before and after.
-- **Next** is greyed out when a page holds fewer than 15 entries. If the last page holds exactly 15, **Next** opens an empty page.
+- The trail doesn't show who made a change, which person a role change was for, or the values before and after (NEW-staff-admin-setup-53).
+- **Next** is greyed out when a page holds fewer than 15 entries. If the last page holds exactly 15, **Next** opens an empty page (NEW-staff-admin-setup-54).
 
 ### If something goes wrong
 | You see | What it means | What to do |

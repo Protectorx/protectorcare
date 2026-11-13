@@ -25,7 +25,7 @@ sources:
   - src/lib/module-tiers.ts
   - src/hooks/use-tenant-modules.ts
 covers: [require-mfa-org, configure-sso]
-gaps: [GAP-004, GAP-005, GAP-007, GAP-009]
+gaps: [GAP-004, GAP-005, GAP-007, GAP-009, NEW-staff-admin-setup-61, NEW-staff-admin-setup-63]
 status: current
 last_verified: 444becf
 ---
@@ -135,7 +135,7 @@ Page: `/settings?tab=sso` · Tab: **SSO** (`?tab=sso`)
 ### What you see after
 - "SSO configuration saved" — the configuration is listed under its domain with an **Active** badge, and a **Google Workspace** or **SAML** badge.
 - On the sign-in page, people click **Sign in with SSO**, type their **Work email** and click **Continue with SSO**. ProtectorCare looks up their email domain and, for **Google Workspace**, sends them to Google to sign in. **SAML 2.0** sign-in may not start yet (GAP-005).
-- To turn a configuration off without deleting it, use the switch on its row ("SSO {enabled or disabled} for @{domain}"); the badge changes to **Disabled**. The bin removes it straight away, with no confirmation ("SSO config for @{domain} removed").
+- To turn a configuration off without deleting it, use the switch on its row ("SSO {enabled or disabled} for @{domain}"); the badge changes to **Disabled**. The bin removes it straight away, with no confirmation ("SSO config for @{domain} removed") (NEW-staff-admin-setup-63).
 - There is no way to edit a saved configuration. To change one, remove it and add it again.
 
 ### If something goes wrong
@@ -163,6 +163,8 @@ Page: `/settings?tab=sso` · Tab: **SSO** (`?tab=sso`)
 
 ### Not available
 > **Enforce SSO (block password login for this domain)** does nothing yet: nothing checks it at sign-in, so people on the domain can still sign in with their password. The **Enforced** badge, and the line above the list ("When enforced, users with matching email domains must use SSO to sign in."), describe a rule that isn't in force. Nothing in ProtectorCare registers a SAML identity provider with the sign-in service, so **SAML 2.0** sign-in may not start at all. Contact ProtectorCare support before you rely on single sign-on. (GAP-005)
+
+> **Google Workspace** sign-in starts only if Google sign-in is switched on for ProtectorCare's sign-in service, which nothing on this page can check. Your domain is passed to Google only as a hint, so Google doesn't stop someone finishing the sign-in with an account outside your domain. Test with one person before anyone relies on it. (NEW-staff-admin-setup-61)
 
 ### Related
 - [Require MFA for company admins or everyone](#require-mfa-for-company-admins-or-everyone)

@@ -23,7 +23,7 @@ sources:
   - supabase/migrations/20260815130000_franchise_groups.sql
   - supabase/migrations/20261029130000_two_person_identity.sql
 covers: [add-site]
-gaps: [NEW-staff-admin-setup-111, NEW-staff-admin-setup-112, NEW-staff-admin-setup-113, NEW-staff-admin-setup-114]
+gaps: [NEW-staff-admin-setup-111, NEW-staff-admin-setup-112, NEW-staff-admin-setup-113, NEW-staff-admin-setup-114, NEW-staff-admin-setup-115, NEW-staff-admin-setup-116]
 status: current
 last_verified: 444becf
 ---
@@ -140,7 +140,8 @@ agree to join. Nothing is shared until each organisation accepts.
   Group module is switched on. Inviting also needs the company admin role in the organisation that owns
   the group, so a platform admin without that role can create a group but can't invite anyone.
 - Managers can't open this page: it sends them back to their home page. The Provider Operations
-  sidebar that managers see has no link to it.
+  sidebar that managers see has no link to it. A manager who gets the main sidebar instead (for example
+  an entity member) can still see a Franchise & Group tile, which sends them back the same way (NEW-staff-admin-setup-116).
 
 ### Before you start
 - **Franchise & Group** must be switched on for your organisation.
@@ -192,6 +193,8 @@ Page: `/group-reporting`
 
 ### Not available
 > Nothing tells the other organisation it has been invited. No email or notification goes out, although the message says "Invitation sent". Tell their company admin yourself and ask them to open **Franchise & Group**. (NEW-staff-admin-setup-114)
+
+> Your page doesn't list the organisations you've invited, so you can't see who hasn't answered yet or who declined. Only organisations that have accepted appear in the report. (NEW-staff-admin-setup-115)
 
 ### Related
 - [Accept, decline or leave a group](#accept-decline-or-leave-a-group)

@@ -24,7 +24,7 @@ sources:
   - src/lib/modules.ts
   - supabase/migrations/20261028150000_resync_function_text_to_repo.sql
 covers: [signup-create-workspace]
-gaps: [GAP-001]
+gaps: [GAP-001, NEW-staff-admin-setup-11, NEW-staff-admin-setup-12, NEW-staff-admin-setup-13, NEW-staff-admin-setup-14]
 status: current
 last_verified: 444becf
 ---
@@ -92,7 +92,7 @@ Page: `/signup`
 | "The verification check couldn't load. Check your connection or content blocker, then reload the page." | Your browser couldn't load the verification check, often because of a content blocker. | Allow the check, reload the page, and fill in the form again. |
 | "The verification check hit an error. Reload the page and try again." | The verification check stopped working on the page. | Reload the page and fill in the form again. |
 | "We couldn't verify the spam check just now. Please try again in a minute." | The verification service didn't answer. | Wait a minute and try again. If it keeps happening, email hello@prtcas.com.au. |
-| "Signup failed. Please try again." | Sign-up failed without giving a reason. Any other message in the same place comes from the sign-up service and is shown as it is. | Try again. If it keeps failing, email hello@prtcas.com.au. |
+| "Signup failed. Please try again." | Sign-up failed without giving a reason. Any other message in the same place comes from the sign-up service and is shown as it is (NEW-staff-admin-setup-14). | Try again. If it keeps failing, email hello@prtcas.com.au. |
 
 ### Rules behind it
 - Sign-up creates only your login. The organisation, your admin role and its modules are created when you finish the set-up wizard after confirming your email. — *Source:* `src/pages/Signup.tsx` · `"Tenant, profile link, roles, and modules are created AFTER email"`
@@ -117,7 +117,7 @@ Prove the email address is yours, then sign in so ProtectorCare can take you to 
 
 ### Before you start
 - You've clicked **Create account** and seen **Check your email**.
-- If you chose a plan with **Start free trial** on the pricing page, keep the tab you signed up in open. After you click the link in the email, go back to that tab, click **Back to login** and finish there. A workspace set up in another tab or browser starts as a free workspace.
+- If you chose a plan with **Start free trial** on the pricing page, keep the tab you signed up in open. After you click the link in the email, go back to that tab, click **Back to login** and finish there. A workspace set up in another tab or browser starts as a free workspace (NEW-staff-admin-setup-12).
 
 ### Where
 | You are | How to get there |
@@ -137,7 +137,7 @@ Page: `/login`
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "We've sent you a confirmation link. Please check your email to verify your account." | You're still waiting for the confirmation email. You can't sign in until you've clicked the link in it; until then the sign-in page shows the sign-in service's own message. | Check your junk or spam folder. There's no button to send the email again, and signing up again with the same address doesn't send another one. If it still hasn't arrived after a few minutes, email hello@prtcas.com.au. |
+| "We've sent you a confirmation link. Please check your email to verify your account." | You're still waiting for the confirmation email. You can't sign in until you've clicked the link in it; until then the sign-in page shows the sign-in service's own message. | Check your junk or spam folder. There's no button to send the email again, and signing up again with the same address doesn't send another one (NEW-staff-admin-setup-13). If it still hasn't arrived after a few minutes, email hello@prtcas.com.au. |
 | "Too many login attempts. Please wait a minute and try again." | There have been too many sign-in attempts in a short time. | Wait a minute, then sign in again. |
 | "We couldn't load your account" | You're signed in, but ProtectorCare couldn't read your account details. | Click **Try again**. If it keeps happening, click **Sign out**, then sign in again. |
 
@@ -207,7 +207,7 @@ Page: `/dashboard`
 - Every workspace created this way starts a 30-day trial. — *Source:* `supabase/functions/atomic-onboard/index.ts` · `"is a 30-day trial of whichever plan it picked"`
 - The plan you picked on the pricing page is kept only in that browser tab. If you finish the wizard in another tab or browser, for example the one the confirmation link opened, the workspace starts on the free plan with no paid plan on file. The same happens if you opened `/signup` without using **Start free trial** under a plan. A company admin can choose a plan later on the Subscription page (`/settings/subscription`). — *Source:* `src/pages/Pricing.tsx` · `"sessionStorage.setItem("protectorcare:pending_plan", code);"` ; `src/components/OnboardingWizard.tsx` · `"plan: pendingPlan || "free""` ; `supabase/functions/atomic-onboard/index.ts` · `"plan_code: validPlan === "free" ? null : effectivePlanCode"`
 - Enterprise can't be set up from sign-up: on the pricing page Enterprise has **Contact sales** instead of a free trial, and the server never creates an Enterprise workspace from sign-up. — *Source:* `src/pages/Pricing.tsx` · `"if (code === "enterprise") {"` ; `supabase/functions/atomic-onboard/index.ts` · `"const effectivePlanCode = enterpriseBlocked ? "professional" : plan;"`
-- The wizard sets up exactly one care segment, whichever plan you picked: picking a segment replaces the one already chosen. A company admin turns on another segment later in Care Services (`/settings/care-services`). — *Source:* `src/components/OnboardingWizard.tsx` · `"setSelectedCaps([cap]);"` ; `src/components/OnboardingWizard.tsx` · `"selected_capabilities: selectedCaps"`
+- The wizard sets up exactly one care segment, whichever plan you picked: picking a segment replaces the one already chosen. A company admin turns on another segment later in Care Services (`/settings/care-services`). The wizard's own text says more segments come after upgrading, but Care Services lets a free workspace have two (NEW-staff-admin-setup-11). — *Source:* `src/components/OnboardingWizard.tsx` · `"setSelectedCaps([cap]);"` ; `src/components/OnboardingWizard.tsx` · `"selected_capabilities: selectedCaps"` ; `src/pages/CareServices.tsx` · `"free: "starter","` ; `src/lib/plan-schemas.ts` · `"starter: 2,"`
 - Residential aged care is always switched off at sign-up, even if you pick Aged Care. A company admin turns it on in Care Services. — *Source:* `supabase/functions/atomic-onboard/index.ts` · `"DEFAULT_DISABLED_CAPS: readonly string[] = ["care.aged_care_residential"]"`
 - An ABN is checked against the ATO checksum in your browser and again on the server, and is saved on the new organisation. — *Source:* `supabase/functions/_shared/abn.ts` · `"That ABN fails the ATO checksum — check for a mistyped or swapped digit."` ; `supabase/functions/atomic-onboard/index.ts` · `"abn: abnDigits || null"`
 - The ABN of Protector & Care never creates a second organisation: it is treated as a request by Protector & Care's own support login to join its existing organisation, and anyone else is refused. — *Source:* `supabase/functions/atomic-onboard/index.ts` · `"PRTCAS's own ABN is a claim on the existing PRTCAS organisation"`
