@@ -1,0 +1,162 @@
+{
+  "mobile-accept-offer": {
+    "version": 1,
+    "hash": "1cc6bf5684c17400"
+  },
+  "mobile-acknowledge-article": {
+    "version": 1,
+    "hash": "0def279451e5d12d"
+  },
+  "mobile-answer-swap": {
+    "version": 1,
+    "hash": "ee496a0f3d4ed1ea"
+  },
+  "mobile-cant-start-shifts": {
+    "version": 1,
+    "hash": "74903c847a46a1d6"
+  },
+  "mobile-change-pin": {
+    "version": 1,
+    "hash": "32c9be380b8b27a3"
+  },
+  "mobile-check-in": {
+    "version": 1,
+    "hash": "bba917a76b49b110"
+  },
+  "mobile-complete-shift": {
+    "version": 1,
+    "hash": "0aeb8fee944db34a"
+  },
+  "mobile-emergency-contact": {
+    "version": 1,
+    "hash": "3245ccf1779f1a2a"
+  },
+  "mobile-extra-super": {
+    "version": 1,
+    "hash": "3632965b00b337e0"
+  },
+  "mobile-finish-onboarding": {
+    "version": 1,
+    "hash": "2df5b34164e34eeb"
+  },
+  "mobile-manual-timesheet": {
+    "version": 1,
+    "hash": "cf5d12035c3bb580"
+  },
+  "mobile-message-office": {
+    "version": 1,
+    "hash": "15f82bc5f19cfef1"
+  },
+  "mobile-offline": {
+    "version": 1,
+    "hash": "7a47f922c9c4dc5e"
+  },
+  "mobile-pay-slips": {
+    "version": 1,
+    "hash": "967a075d5b2e9e9f"
+  },
+  "mobile-roster-next-week": {
+    "version": 1,
+    "hash": "7616ebc9e956b691"
+  },
+  "mobile-sign-out": {
+    "version": 1,
+    "hash": "17613389f4728366"
+  },
+  "mobile-swap-shift": {
+    "version": 1,
+    "hash": "caea3f80313e7b07"
+  },
+  "mobile-tax-declaration": {
+    "version": 1,
+    "hash": "0930e0a05982ee0f"
+  },
+  "mobile-unavailability": {
+    "version": 1,
+    "hash": "7edda792ebfdda6e"
+  },
+  "mobile-upload-document": {
+    "version": 1,
+    "hash": "272c926b2d19a286"
+  },
+  "worker-accept-offer-web": {
+    "version": 1,
+    "hash": "0166a7aa3a028d1c"
+  },
+  "worker-add-unavailability-web": {
+    "version": 1,
+    "hash": "7ea5009673bf62cc"
+  },
+  "worker-change-bank-web": {
+    "version": 1,
+    "hash": "134c5642401683be"
+  },
+  "worker-check-in-web": {
+    "version": 1,
+    "hash": "ffbf33f89dec05cb"
+  },
+  "worker-claim-expense-web": {
+    "version": 1,
+    "hash": "53ecda393e8277bc"
+  },
+  "worker-complete-shift-web": {
+    "version": 1,
+    "hash": "2fe4cb26b7155799"
+  },
+  "worker-edit-contact-web": {
+    "version": 1,
+    "hash": "017996f72b2f9572"
+  },
+  "worker-extra-super-web": {
+    "version": 1,
+    "hash": "df6e317d1691ed45"
+  },
+  "worker-finish-onboarding-web": {
+    "version": 1,
+    "hash": "c73b36409019d45c"
+  },
+  "worker-link-account": {
+    "version": 1,
+    "hash": "503b42eab3d3d448"
+  },
+  "worker-payslip-download": {
+    "version": 1,
+    "hash": "1a579eba592b0c2b"
+  },
+  "worker-raise-support-request": {
+    "version": 1,
+    "hash": "0732d235e9509635"
+  },
+  "worker-refer": {
+    "version": 1,
+    "hash": "2f6bfe7e69d822b9"
+  },
+  "worker-report-pay-problem": {
+    "version": 1,
+    "hash": "a5a58777ed04120a"
+  },
+  "worker-request-leave-web": {
+    "version": 1,
+    "hash": "507b71c8b5dc131f"
+  },
+  "worker-sleepover-active-time": {
+    "version": 1,
+    "hash": "6f209233e97044a3"
+  },
+  "worker-submit-timesheet": {
+    "version": 1,
+    "hash": "f09e3762e39db3c3"
+  },
+  "worker-tax-declaration-web": {
+    "version": 1,
+    "hash": "2c6e0a62c085aeed"
+  },
+  "worker-team-chat-knowledge": {
+    "version": 1,
+    "hash": "c2565cf1750cd48f"
+  },
+  "worker-upload-document-web": {
+    "version": 1,
+    "hash": "29e197e162aea2bb"
+  }
+}
