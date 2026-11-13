@@ -310,11 +310,16 @@ describe("a worker's guide cards", () => {
     expect(within(within(card).getByRole("group", { name: "If something goes wrong" })).getAllByRole("listitem")).toHaveLength(2);
   });
 
-  it("matched only through an error: it leads, but never claims the person saw it; pasting it word for word does", async () => {
+  it("a piece of a message leads without claiming the person saw it; sharing words doesn't lead; pasting it all does", async () => {
     await openAt("/worker");
-    // "shift" and "time" are only in "Shift times overlap …": without its errors the guide wouldn't match.
+    // Shares "shift" and "time" with "Shift times overlap …" but is no piece of it: the steps lead.
     ask("timesheet shift times");
-    const card = await screen.findByRole("region", { name: "Submit your timesheet" });
+    const plain = await screen.findByRole("region", { name: "Submit your timesheet" });
+    expect(within(plain).queryByRole("note")).toBeNull();
+    // A piece of the message: it leads, hedged.
+    ask("shift times overlap");
+    await waitFor(() => expect(screen.getAllByRole("region", { name: "Submit your timesheet" })).toHaveLength(2));
+    const card = screen.getAllByRole("region", { name: "Submit your timesheet" })[1];
     expect(within(card).getByRole("note", { name: "If you saw this message" }).textContent).toMatch(/^If you saw this message: “Shift times overlap/);
     expect(within(card).queryByText(/The message you saw/)).toBeNull();
     ask("Shift times overlap with another shift booked for this worker");

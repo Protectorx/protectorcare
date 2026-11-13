@@ -242,14 +242,22 @@ function quotesVerbatim(query: string, e: HelpGuideError): boolean {
 }
 
 /**
- * A truncated paste: what was typed (after any lead-in) is the opening of the message, at least three words
- * ("Cannot roster this worker" for "Cannot roster this worker on that date: {reason}.").
+ * Words too common in messages to show that a question is about one ("cannot", "this", "not" …): a typed piece
+ * of a message must hold at least one word that isn't one of these (or a GENERIC verb).
  */
-function quotesStart(query: string, e: HelpGuideError): boolean {
+const STOCK = new Set(["cannot", "not", "thi", "that", "these", "those", "already", "been", "ha", "any", "all", "no", "yet", "only", "when", "then"]);
+
+/**
+ * A piece of the message: everything typed (after any lead-in) is one contiguous run of one of the message's
+ * fixed fragments — at least two words, at least one of them meaningful. "Cannot roster this worker",
+ * "Insufficient funding", "the hours overlap" are pieces of their messages; "what time does a shift start"
+ * shares words with a message but is no piece of it.
+ */
+function quotesPiece(query: string, e: HelpGuideError): boolean {
   const typed = typedText(query);
-  if (wordCount(typed) < 3) return false;
-  const first = fixedFragments(e)[0] ?? "";
-  return first === typed || first.startsWith(`${typed} `);
+  if (wordCount(typed) < 2) return false;
+  if (!tokenize(typed).some((w) => !GENERIC.has(w) && !STOCK.has(w))) return false;
+  return fixedFragments(e).some((f) => ` ${f} `.includes(` ${typed} `));
 }
 
 /**
@@ -259,42 +267,26 @@ function quotesStart(query: string, e: HelpGuideError): boolean {
 export type HelpErrorLead = { error: HelpGuideError; verbatim: boolean };
 
 /**
- * Which of the guide's errors its card should lead with for this question (design §3.3: "when the match came
- * from an error, lead with that error's meaning and fix"), or null. In order:
- *  1. the question is an error message word for word (quotesVerbatim) — "the message you saw";
- *  2. the question is the opening of one (quotesStart, a truncated paste) — "if you saw this message";
- *  3. unless `quoteOnly`: the guide matches only because of an error — its own title, keywords and summary
- *     fail searchGuides' test — and that error's words cover at least half the question (one common word
- *     shared with a long message is not "the match came from an error") — "if you saw this message".
- * `quoteOnly` is for cards found another way (the AI picked them by meaning, or the person opened them): only
- * a quote can say the person is looking at an error. Words are typo-corrected against the guide's own words,
- * as searchGuides corrects them. Ties go to the error sharing more words with the question.
+ * Which of the guide's errors its card should lead with for this question, or null. Design §3.3 says to lead
+ * "when the match came from an error"; the one sure sign of that is the person typing the message itself:
+ *  1. the question is the whole message, word for word (quotesVerbatim) — "the message you saw";
+ *  2. everything typed is a piece of one message (quotesPiece) — "if you saw this message".
+ * Sharing words with a message is not enough: "what time does a shift start" shares words with "The worker
+ * already has … on … — the hours overlap" and is no question about it. So a card found by its own words, or
+ * picked by the AI, opens with its steps and lists its errors after them, and a mistyped or paraphrased
+ * message doesn't lead either (the error is still listed). Ties go to the longer message, so the message that
+ * was pasted beats a shorter one contained in it.
  */
-export function guideErrorLead(query: string, guide: HelpGuide, opts: { quoteOnly?: boolean } = {}): HelpErrorLead | null {
+export function guideErrorLead(query: string, guide: HelpGuide): HelpErrorLead | null {
   const errors = guide.errors ?? [];
   if (errors.length === 0 || !query.trim()) return null;
+  const longest = (list: HelpGuideError[]) =>
+    [...list].sort((a, b) => fixedFragments(b).join(" ").length - fixedFragments(a).join(" ").length)[0];
   const verbatim = errors.filter((e) => quotesVerbatim(query, e));
-  const pick = (list: HelpGuideError[], words: Set<string>) =>
-    list.map((e) => ({ e, shared: new Set(errorWords(e).filter((w) => words.has(w))).size }))
-      .sort((a, b) => b.shared - a.shared)[0]?.e;
-  const own = new Set([...tokenize(guide.title), ...guide.keywords.flatMap((k) => tokenize(k)), ...tokenize(guide.summary)]);
-  const vocab = new Set([...own, ...errors.flatMap(errorWords)]);
-  const q = Array.from(new Set(correctTypos(tokenize(query), vocab)));
-  const qs = new Set(q);
-  if (verbatim.length) return { error: pick(verbatim, qs)!, verbatim: true };
-  const starts = errors.filter((e) => quotesStart(query, e));
-  if (starts.length) return { error: pick(starts, qs)!, verbatim: false };
-  if (opts.quoteOnly || q.length === 0) return null;
-  // Would the guide match on its own words? (searchGuides' test, without the error messages.)
-  const ownHits = q.filter((w) => own.has(w));
-  if (ownHits.some((w) => !GENERIC.has(w)) && ownHits.length / q.length >= 0.34) return null;
-  let best: { error: HelpGuideError; shared: string[] } | null = null;
-  for (const e of errors) {
-    const shared = [...new Set(errorWords(e))].filter((w) => qs.has(w));
-    if (!best || shared.length > best.shared.length) best = { error: e, shared };
-  }
-  if (!best || !best.shared.some((w) => !GENERIC.has(w)) || best.shared.length / q.length < 0.5) return null;
-  return { error: best.error, verbatim: false };
+  if (verbatim.length) return { error: longest(verbatim), verbatim: true };
+  const pieces = errors.filter((e) => quotesPiece(query, e));
+  if (pieces.length) return { error: longest(pieces), verbatim: false };
+  return null;
 }
 
 /**

@@ -44,7 +44,7 @@ describe("guideErrorLead", () => {
 
   it("a one-word message is never quoted, and words that are only filler never lead", () => {
     const g = guide({ title: "Upload a file", keywords: ["upload"], summary: "Add a document.", errors: [{ message: "Error", meaning: "m", fix: "x" }, { message: "Turn it on first", meaning: "n", fix: "x" }] });
-    expect(guideErrorLead("error", g)).toEqual({ error: g.errors![0], verbatim: false });
+    expect(guideErrorLead("error", g)).toBeNull(); // one word is neither the message nor a piece of it
     expect(guideErrorLead("turn on", g)).toBeNull(); // only generic verbs in common
     expect(guideErrorLead("", g)).toBeNull();
     expect(guideErrorLead("anything", guide({}))).toBeNull(); // no errors
@@ -62,13 +62,25 @@ describe("errorMessageParts", () => {
   });
 });
 
-describe("fix round 2: quotes, truncated pastes and how much of the question an error must cover", () => {
+describe("fix round 2: only a quote leads — the whole message, or a piece of it", () => {
   const long = guide({ errors: [{ message: "Cannot roster this worker on that date: {reason}.", meaning: "long", fix: "x" }] });
 
-  it("a truncated paste (the opening words) leads, without claiming the whole message was seen", () => {
+  it("a piece of the message (a truncated paste, or words from its middle) leads, without claiming the whole message was seen", () => {
     expect(guideErrorLead("Cannot roster this worker", long)).toEqual({ error: long.errors![0], verbatim: false });
     expect(guideErrorLead("I get the error cannot roster this worker on", long)).toEqual({ error: long.errors![0], verbatim: false });
-    expect(guideErrorLead("cannot roster", long)).toBeNull(); // two words is not a paste; and the title matches
+    expect(guideErrorLead("this worker on that date", long)).toEqual({ error: long.errors![0], verbatim: false });
+    // A piece needs a meaningful word: stock words alone ("cannot", "this") are in every other message.
+    expect(guideErrorLead("cannot this", long)).toBeNull();
+  });
+
+  it("sharing words with a message is not quoting it: plain how-to questions never lead", () => {
+    const shift = guide({ errors: [{ message: "The worker already has {shift} {start}–{end} on {date} — the hours overlap", meaning: "o", fix: "x" },
+      { message: "Cannot roster this worker on that date: {reason}.", meaning: "r", fix: "x" }] });
+    for (const q of ["what time does a shift start", "move a shift to another date on the calendar", "how do I change the date on the calendar",
+                     "schedule a booking at a time when both workers are free", "how do I roster a worker"]) {
+      expect(guideErrorLead(q, shift), q).toBeNull();
+    }
+    expect(guideErrorLead("the hours overlap", shift)).toEqual({ error: shift.errors![0], verbatim: false });
   });
 
   it("word for word means in order, and the message is most of what was typed", () => {
@@ -80,20 +92,13 @@ describe("fix round 2: quotes, truncated pastes and how much of the question an 
     expect(guideErrorLead("my manager says that when I try it the file x is too large for upload so what can we do today", msg)?.verbatim ?? false).toBe(false);
   });
 
-  it("matched only through an error: its words must cover at least half the question", () => {
-    const g = guide({ title: "Upload a file", keywords: ["upload"], summary: "Add a document.",
-      errors: [{ message: "Insufficient funding: this shift exceeds the remaining budget", meaning: "m", fix: "x" }] });
-    expect(guideErrorLead("insufficient funding", g)?.verbatim).toBe(false);
-    expect(guideErrorLead("budget question about a participant next month", g)).toBeNull(); // 1 word of 6
+  it("the longer message wins when a pasted message contains a shorter one", () => {
+    expect(guideErrorLead("Cannot roster this worker on that date: screening", roster)?.error).toBe(roster.errors![1]);
   });
 
-  it("quoteOnly: a card found another way leads only with a quote", () => {
-    expect(guideErrorLead("insufficient funding", roster, { quoteOnly: true })).toBeNull();
-    expect(guideErrorLead("Cannot roster this worker on that date: screening", roster, { quoteOnly: true })?.verbatim).toBe(true);
-  });
-
-  it("typos are corrected against the guide's own words, as searchGuides corrects them", () => {
-    expect(guideErrorLead("insuficient fundng", roster)).toEqual({ error: roster.errors![2], verbatim: false });
+  it("a mistyped or paraphrased message doesn't lead (it is still listed on the card) — typos never flip it", () => {
+    expect(guideErrorLead("insuficient fundng", roster)).toBeNull();
+    expect(guideErrorLead("it says not enough funding", roster)).toBeNull();
   });
 
   it("a full stop after a placeholder is dropped only when it ends the message", () => {

@@ -843,7 +843,7 @@ function HelpAssistantPanel({ personas, answerPersonas = personas, entities = []
                       </div>
                     );
                   }
-                  if (t.kind === "guide") return <GuideCard key={t.id} guide={t.guide} question={t.question} quoteOnly onNavigate={() => setOpen(false)} />;
+                  if (t.kind === "guide") return <GuideCard key={t.id} guide={t.guide} question={t.question} onNavigate={() => setOpen(false)} />;
                   if (t.kind === "written") {
                     return (
                       <div key={t.id} className="space-y-2">
@@ -859,8 +859,7 @@ function HelpAssistantPanel({ personas, answerPersonas = personas, entities = []
                           ? <span className="inline-flex items-center gap-1"><Sparkles className="h-3.5 w-3.5" /> AI picked {t.guides.length === 1 ? "this guide" : "these guides"} for your question:</span>
                           : t.guides.length === 1 ? "Here's the guide:" : "These guides match — the best match is first:"}
                       </Bubble>
-                      {/* AI-picked cards were chosen by meaning, not by an error's words: only a quote leads them. */}
-                      {t.guides.map((g, i) => <GuideCard key={g.id} guide={g} question={t.question} quoteOnly={t.via !== "search"} collapsed={i > 0} onNavigate={() => setOpen(false)} />)}
+                      {t.guides.map((g, i) => <GuideCard key={g.id} guide={g} question={t.question} collapsed={i > 0} onNavigate={() => setOpen(false)} />)}
                       <DidItAnswer initial={t.verdict ?? null} onAnswer={(yes) => onVerdict(t, yes)} onPerson={canHandOver && !handover ? startHandover : undefined} />
                     </div>
                   );
@@ -1187,12 +1186,8 @@ function GuideError({ error, label }: { error: HelpGuideError; label: string }) 
 /** "The message you saw" only when the question is the message word for word; otherwise it is only likely. */
 const leadLabel = (lead: HelpErrorLead) => (lead.verbatim ? "The message you saw" : "If you saw this message");
 
-/**
- * `quoteOnly`: the card wasn't found by its words (the AI picked it, or the person opened it), so it leads with
- * an error only when the question quotes one.
- */
-export function GuideCard({ guide, question, collapsed = false, quoteOnly = false, onNavigate }: {
-  guide: HelpGuide; question?: string; collapsed?: boolean; quoteOnly?: boolean; onNavigate?: () => void;
+export function GuideCard({ guide, question, collapsed = false, onNavigate }: {
+  guide: HelpGuide; question?: string; collapsed?: boolean; onNavigate?: () => void;
 }) {
   const [expanded, setExpanded] = useState(!collapsed);
   const [vote, setVote] = useState<null | boolean>(null);
@@ -1200,9 +1195,9 @@ export function GuideCard({ guide, question, collapsed = false, quoteOnly = fals
   const [voteError, setVoteError] = useState<string | null>(null);
   // Unique per card: the same guide can be shown twice in one conversation.
   const headingId = `help-guide-${guide.id}-${useId().replace(/:/g, "")}`;
-  // The match came from one of this guide's error messages (or the question quotes one): lead with what it
-  // means and what to do (search.ts guideErrorLead).
-  const lead = question ? guideErrorLead(question, guide, { quoteOnly }) : null;
+  // The question quotes one of this guide's error messages (all of it, or a piece): lead with what it means
+  // and what to do (search.ts guideErrorLead).
+  const lead = question ? guideErrorLead(question, guide) : null;
   const otherErrors = (guide.errors ?? []).filter((e) => e !== lead?.error);
 
   const send = async (helpful: boolean) => {
