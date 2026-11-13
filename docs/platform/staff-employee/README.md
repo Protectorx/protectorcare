@@ -27,8 +27,9 @@ id. They go to the owner for the register (decision D9). Ids are numbered by pag
   approve or reject any pending leave request on Time Off, and can check out (and, under the database rules,
   delete) any open attendance on Attendances. The restrictive worker policies exempt callers with no linked
   staff record, so the organisation-wide policy lets them write. The batch C fix closed this only for the
-  employees table, and the screen shows the tick, cross and **Check Out** buttons to every role. Not
-  described on a page. Evidence: `supabase/migrations/20260723070000_worker_scoped_rls_sweep.sql`
+  employees table, and the screen shows the tick, cross and **Check Out** buttons to every role. Cited in the
+  page-level callout at the top of what-you-can-open.md, which the in-app guides don't carry; the Time Off
+  and Attendances tasks limit their own-records claims to logins linked to a staff record. Evidence: `supabase/migrations/20260723070000_worker_scoped_rls_sweep.sql`
   `public.is_tenant_staff(auth.uid()) OR public.my_employee_id() IS NULL OR employee_id = public.my_employee_id()`
   (applied to `leave_requests` and `attendances`); `supabase/migrations/20260723140000_module3b_leave_rpcs.sql`
   `OR public.my_employee_id() IS NULL OR status <> 'approved'`; `src/pages/TimeOff.tsx`
@@ -55,20 +56,23 @@ id. They go to the owner for the register (decision D9). Ids are numbered by pag
   `show: umbrella`); `src/pages/Coordination.tsx` has no link to `/job-board-approvals`.
 - NEW-staff-employee-22: The source label "Raised by PRTCAS" is shown for every listing raised by a manager or
   company admin of the participant's organisation who isn't the coordinator, even when that organisation
-  isn't PRTCAS. The page explains what the label means without calling the raiser PRTCAS. Evidence:
+  isn't PRTCAS. The page cites it in the job board task's Not available section. Evidence:
   `src/hooks/use-job-board.ts` `staff: "Raised by PRTCAS",`;
   `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` `raise_job_listing`
   `v_source := coalesce(_source, 'staff');`.
 - NEW-staff-employee-23 (to confirm against real data): Approving a listing makes offers only to active
   provider firms held in the listing's own organisation, and only at the moment of approval. Under BR-1
   subcontractors exist only under PRTCAS, so an in-house coordinator in another organisation would likely see
-  "0 eligible subcontractors notified", and nothing is offered later. Evidence:
+  "0 eligible subcontractors notified", and nothing is offered later. The page cites it in the job board
+  task's Not available section, and its Rules bullet no longer repeats the panel's "every eligible PRTCAS
+  subcontractor" as fact. Evidence:
   `supabase/migrations/20261002020800_subcontractor_space_workspace.sql` `decide_job_listing`
   `WHERE b.tenant_id = l.tenant_id AND b.entity_type = 'provider' AND b.status = 'active'`; offers are
   inserted only in `decide_job_listing`.
 - NEW-staff-employee-24: The "Participant added to your caseload" notification for a future-dated assignment
   links to `/coordination?client=…`. Until the start date, that link shows "That participant isn't on your
-  current caseload (the assignment may have ended or not started yet)." Evidence:
+  current caseload (the assignment may have ended or not started yet)." The page tells the coordinator to
+  open the participant from the start date rather than ask a manager. Evidence:
   `supabase/migrations/20260929100000_coordinator_workspace.sql` `assign_coordinator`
   `'/coordination?client=' || _client_id::text`; `src/pages/Coordination.tsx`
   `assignment_status === "current"`.

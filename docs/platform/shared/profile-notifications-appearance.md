@@ -191,7 +191,7 @@ Page: `/settings?tab=notifications` · Tab: **Notifications** (`?tab=notificatio
 > Turning a switch off doesn't stop anything yet. ProtectorCare saves your choice, but nothing that sends notifications or emails reads it, so whatever you were already being sent, in the app or by email, keeps coming. (NEW-shared-31)
 
 ### Related
-- Guide `notification-preferences` (the hand-written in-app guide for this screen)
+- Guide `notification-preferences` (the hand-written in-app guide for this screen). It overstates what the switches do: it says they turn each notification on or off, which they don't yet (NEW-shared-31).
 - [Messages and notifications](messages-and-notifications.md): reading and clearing what the bell shows
 - [Switch between light and dark mode](#switch-between-light-and-dark-mode)
 

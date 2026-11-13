@@ -6,6 +6,7 @@ modules: []
 routes: [/login, /forgot-password, /reset-password, /mfa, /settings?tab=security]
 sources:
   - src/pages/Login.tsx
+  - src/components/help/HelpAssistant.tsx
   - src/components/auth/SsoSignIn.tsx
   - src/pages/ForgotPassword.tsx
   - src/pages/ResetPassword.tsx
@@ -25,7 +26,7 @@ sources:
   - supabase/functions/sso-lookup/index.ts
   - supabase/config.toml
 covers: [turn-on-mfa, turn-off-mfa, mfa-at-signin, change-password]
-gaps: [GAP-001, GAP-005, GAP-067, NEW-shared-21, NEW-shared-22]
+gaps: [GAP-001, GAP-005, GAP-067, NEW-shared-21, NEW-shared-22, NEW-shared-24]
 status: current
 last_verified: 444becf
 ---
@@ -564,6 +565,8 @@ Page: `/login` (after support has removed the authenticator)
 
 ### Not available
 > A backup authenticator may not get you in: the code page at sign-in checks your code against only one of your authenticators. If its codes are refused, you need ProtectorCare support as above. (NEW-shared-21)
+>
+> The help assistant isn't available on the code page, so **Talk to a person** can't be used from there, and ProtectorCare hasn't yet named a support channel for an administrator who is locked out. Until it does, the app gives a locked-out administrator no way to reach support (NEW-shared-24).
 
 ### Related
 - [Add a backup authenticator](#add-a-backup-authenticator)

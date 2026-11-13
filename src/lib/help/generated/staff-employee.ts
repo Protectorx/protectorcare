@@ -65,8 +65,8 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "A message confirms that the leave request was created, and the form closes.",
       "The request is at the top of the list with the status pending. A manager, company admin or platform admin approves or rejects it.",
-      "The tick and cross beside a pending request are for those reviewers. If you click the tick on your own request, it's refused. If you click the cross, your request is marked rejected straight away and can't be reopened, so you would need to make a new request.",
-      "The Time Off page has no family and domestic violence leave type. Employees can choose it on the Worker Portal's Leave tab, whose list of leave types differs from this page's. The sidebar link is named Leave Management but opens a page titled Time Off, and employees and viewers have no sidebar link to it. There is no way to withdraw a request."
+      "The tick and cross beside a pending request are for those reviewers. With a linked staff record, clicking the tick on your own request is refused. If you click the cross, your request is marked rejected straight away and can't be reopened, so you would need to make a new request.",
+      "The Time Off page has no family and domestic violence leave type. Employees can choose it on the Worker Portal's Leave tab, whose list of leave types differs from this page's. The sidebar link is named Leave Management but opens a page titled Time Off, and employees and viewers have no sidebar link to it. There is no way to withdraw a request. When your login isn't linked to a staff record, the empty Employee list says \"No employees yet — add one in HR first\", which reads as if your organisation has no staff. The real cause is the missing link to your staff record."
     ],
     "errors": [
       {
@@ -96,7 +96,7 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "message": "You don't have permission to {action} this {item}. Ask an administrator for access.",
-        "meaning": "You clicked the tick on a request. Only managers, company admins and platform admins can approve leave.",
+        "meaning": "You clicked the tick on your own request. A login linked to a staff record can't approve leave unless it is a manager, company admin or platform admin.",
         "fix": "Leave the request for a reviewer."
       }
     ],
@@ -164,11 +164,11 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "file": "src/pages/TimeOff.tsx",
-        "text": "Select an employee"
+        "text": "No employees yet — add one in HR first"
       },
       {
         "file": "src/pages/TimeOff.tsx",
-        "text": "No employees yet — add one in HR first"
+        "text": "Select an employee"
       },
       {
         "file": "src/pages/TimeOff.tsx",
@@ -224,7 +224,8 @@ export const GUIDES: HelpGuide[] = [
     "route": "/attendances",
     "when": [
       "Your organisation has the Attendances module switched on.",
-      "Your login is linked to your staff record. This happens when you sign in, if your organisation has a staff record for you in HR with the email address you sign in with."
+      "Your login is linked to your staff record. This happens when you sign in, if your organisation has a staff record for you in HR with the email address you sign in with.",
+      "The time isn't a client shift that you also check in to on the Worker Portal or the worker phone app. Payroll counts both, so the same work recorded in both places is paid twice."
     ],
     "steps": [
       {
@@ -247,7 +248,8 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "\"Checked in\" — a row appears at the top of the list with your check-in time and Active in the Check Out column.",
       "\"Checked out\" — the row shows your check-out time and the hours between check-in and check-out, to two decimal places.",
-      "If you have a staff record, the list and the counts above it (Today, Open Check-ins, Total Records and Total Hours) show only your own records. The list shows the latest 200."
+      "If you have a staff record, the list and the counts above it (Today, Open Check-ins, Total Records and Total Hours) show only your own records. The list shows the latest 200.",
+      "When your login isn't linked to a staff record, the empty Select employee list says \"No options yet\", which doesn't tell you why. The real cause is the missing link to your staff record."
     ],
     "errors": [
       {
@@ -313,12 +315,12 @@ export const GUIDES: HelpGuide[] = [
         "text": "Total Hours"
       },
       {
-        "file": "supabase/migrations/20260505144728_1db741bf-a7ac-49ab-8fc7-a53b4426f4d2.sql",
-        "text": "Duplicate attendance: a check-in already exists for this employee within 60 seconds"
-      },
-      {
         "file": "src/components/ui/select.tsx",
         "text": "No options yet"
+      },
+      {
+        "file": "supabase/migrations/20260505144728_1db741bf-a7ac-49ab-8fc7-a53b4426f4d2.sql",
+        "text": "Duplicate attendance: a check-in already exists for this employee within 60 seconds"
       },
       {
         "file": "src/components/ProtectedRoute.tsx",

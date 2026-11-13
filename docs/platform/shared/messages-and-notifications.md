@@ -33,7 +33,7 @@ sources:
   - supabase/functions/send-transactional-email/index.ts
   - supabase/functions/_shared/transactional-email-templates/staff-message.tsx
 covers: [MSG-01, MSG-02, MSG-03]
-gaps: [GAP-001, GAP-015, GAP-024, GAP-037, GAP-055, NEW-shared-41]
+gaps: [GAP-001, GAP-015, GAP-024, GAP-037, GAP-055, NEW-shared-31, NEW-shared-41, NEW-shared-42, NEW-shared-43, NEW-shared-45, NEW-shared-46]
 status: current
 last_verified: 444becf
 ---
@@ -44,7 +44,7 @@ This page covers the ways people in your organisation reach each other inside Pr
 Messages (the round button in the corner of every back-office page), the notification bell in the top
 bar, Team Chat channels and direct messages, and the Communications log of emails. Messages and the bell
 are on every back-office page; Team Chat and the Communications log are modules your organisation
-switches on. Three things people often assume and that are not so: a message you send from the back
+switches on. Three things people often assume and that are not so (each task's Not available section has the details): a message you send from the back
 office does not notify the other person, Team Chat does not include participants or families, and the
 Communications log records that an email was queued, not that it was delivered.
 
@@ -78,7 +78,7 @@ Page: any back-office page, for example `/dashboard`. Company admins and manager
 
 ### What you see after
 - The new conversation opens on the right and is listed on the left, with the most recently active conversation at the top.
-- The other people aren't sent a bell notification, and the **Messages** button shows no unread count. They see the conversation the next time they open **Messages**.
+- The other people see the conversation the next time they open **Messages**.
 - Your messages show on the right with the time. "✓✓" appears on a message once someone else in the conversation has opened it.
 - A conversation without a title is listed as **Direct Message**, even when it is a group.
 
@@ -100,6 +100,8 @@ Page: any back-office page, for example `/dashboard`. Company admins and manager
 
 ### Not available
 > If a colleague isn't in the **Participants** list, they have no login in your organisation. There is no in-app way to add a new office login: a company admin asks ProtectorCare support to add one. (GAP-001)
+>
+> The people you message aren't sent a bell notification, and the **Messages** button shows no unread count, so they find your message only when they next open **Messages** (NEW-shared-42).
 
 ### Related
 - [Read and reply to your conversations](#read-and-reply-to-your-conversations)
@@ -144,8 +146,7 @@ Page: any back-office page, for example `/dashboard`.
 
 ### What you see after
 - Opening a conversation marks the messages other people sent you as read.
-- A message a participant or family member sends from their app gives everyone else in the conversation a bell notification "New message from {name}". Clicking it opens the coordinator screen of the phone app, not the conversation, so open **Messages** to reply here.
-- Messages from colleagues, and from support workers in the worker app, come with no notification. Open **Messages** to check for them.
+- A message a participant or family member sends from their app gives everyone else in the conversation a bell notification "New message from {name}" (see Not available).
 - "No conversations yet" — you haven't been added to any conversation.
 - "Select a conversation or start a new one" — shown until you click a conversation.
 
@@ -160,8 +161,15 @@ Page: any back-office page, for example `/dashboard`.
 - A support worker's first message from the worker app starts a conversation named after them with the organisation's managers and company admins. — *Source:* `supabase/migrations/20261002021200_subcontractor_space_messages.sql` · `"coalesce(v_name, 'Worker') || ' — managers', w.user_id)"`
 - The list shows the conversations you are a participant in, most recently active first. — *Source:* `src/hooks/use-secure-messaging.ts` · `".order("updated_at", { ascending: false })"`
 - New messages in the open conversation appear without refreshing; the panel also checks every 5 seconds. — *Source:* `src/hooks/use-secure-messaging.ts` · `"refetchInterval: 5000"`
-- Only the first 200 messages of a conversation (the oldest) are loaded. In a longer conversation, newer messages don't appear here, so start a new conversation instead. — *Source:* `src/hooks/use-secure-messaging.ts` · `".order("created_at", { ascending: true })"` ; `src/hooks/use-secure-messaging.ts` · `".limit(200)"`
+- The panel loads the first 200 messages of a conversation, oldest first. — *Source:* `src/hooks/use-secure-messaging.ts` · `".order("created_at", { ascending: true })"` ; `src/hooks/use-secure-messaging.ts` · `".limit(200)"`
 - Opening a conversation marks as read only the messages other people sent. — *Source:* `src/hooks/use-secure-messaging.ts` · `".neq("sender_id", user.id)"`
+
+### Not available
+> Clicking the "New message from {name}" notification opens the coordinator screen of the phone app, not the conversation. Open **Messages** to reply here instead (NEW-shared-43).
+>
+> Messages from colleagues, and from support workers in the worker app, come with no notification. Open **Messages** to check for them (NEW-shared-42).
+>
+> Once a conversation passes 200 messages, the newer ones never appear in the back office. Start a new conversation instead (NEW-shared-45).
 
 ### Related
 - [Send a secure message](#send-a-secure-message)
@@ -173,7 +181,7 @@ Page: any back-office page, for example `/dashboard`.
 See the alerts ProtectorCare sends you, open the page each one points to, and mark them read or clear them.
 
 ### Who can do this
-- Every back-office login. The bell is in the top bar of every page that has the sidebar, and it lists only your own notifications. The Worker Portal has no bell.
+- Every back-office login. The bell is in the top bar of every page that has the sidebar, and it lists only your own notifications.
 
 ### Before you start
 Nothing to set up. A number on the bell shows how many unread notifications you have.
@@ -182,7 +190,7 @@ Nothing to set up. A number on the bell shows how many unread notifications you 
 | You are | How to get there |
 |---|---|
 | Company admin, manager or viewer | Top bar → the bell (**Notifications**), just left of your avatar |
-| Employee | The same bell, on back-office pages such as Team Chat and Settings. The Worker Portal has no bell: open its **Help** tab and click **Team Chat** or **Knowledge Base** to reach a page that has it. |
+| Employee | The same bell, on back-office pages such as Team Chat and Settings. From the Worker Portal, open its **Help** tab and click **Team Chat** or **Knowledge Base** to reach a page that has the bell (see Not available). |
 
 Page: any back-office page, for example `/settings`.
 
@@ -212,8 +220,11 @@ Page: any back-office page, for example `/settings`.
 - **Read all** and **Clear** act only on the notifications in the list. — *Source:* `src/components/NotificationCenter.tsx` · `"const unreadIds = notifications.filter((n) => !n.is_read).map((n) => n.id);"`
 - **Clear** deletes the notifications. They can't be brought back. — *Source:* `src/components/NotificationCenter.tsx` · `"has no soft-delete column, so delete the rows (RLS scopes to this user)."` ; `supabase/migrations/20260308132144_ff764490-17fe-427f-9364-6c29f5093a54.sql` · `"Users can delete own notifications"`
 
+### Not available
+> The Worker Portal has no bell, so an employee sees notifications, such as requests to read a Knowledge Base article and Team Chat direct messages, only after opening a back-office page (NEW-shared-46).
+
 ### Related
-- Guide `notification-preferences`
+- [Set your notification preferences](profile-notifications-appearance.md#set-your-notification-preferences). The switches there don't stop any notification yet, although the hand-written guide `notification-preferences` says they do (NEW-shared-31).
 - [Use Team Chat channels and direct messages](#use-team-chat-channels-and-direct-messages) (Team Chat sends some of these notifications)
 - [Read and reply to your conversations](#read-and-reply-to-your-conversations) (messages from participants and families send some of them too)
 

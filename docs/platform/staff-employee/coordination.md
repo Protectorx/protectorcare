@@ -29,7 +29,7 @@ sources:
   - supabase/migrations/20261002020800_subcontractor_space_workspace.sql
   - supabase/migrations/20261028150000_resync_function_text_to_repo.sql
 covers: []
-gaps: [GAP-016, GAP-074, NEW-staff-employee-21]
+gaps: [GAP-016, GAP-074, NEW-staff-employee-21, NEW-staff-employee-22, NEW-staff-employee-23, NEW-staff-employee-24]
 status: reference
 last_verified: 444becf
 ---
@@ -123,7 +123,7 @@ You amend the plan, its goals and supports, and the medication chart. A manager 
 ### Where
 | You are | How to get there |
 |---|---|
-| Any coordinator | Open Coordination and choose the participant in your caseload. A **Participant added to your caseload** notification opens that participant directly. |
+| Any coordinator | Open Coordination and choose the participant in your caseload. Once the assignment has started, a **Participant added to your caseload** notification opens that participant directly. |
 
 Page: `/coordination` · the open participant is kept in the address as `?client=`
 
@@ -142,7 +142,7 @@ Page: `/coordination` · the open participant is kept in the address as `?client
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "That participant isn't on your current caseload (the assignment may have ended or not started yet)." | The link or address names a participant whose assignment has ended or hasn't started. | Ask a manager to check your assignment. |
+| "That participant isn't on your current caseload (the assignment may have ended or not started yet)." | The link or address names a participant whose assignment has ended or hasn't started. Most often it is the **Participant added to your caseload** notification for an assignment that starts later. | If the participant is greyed out in your caseload with a start date, open them from that date. Otherwise ask a manager to check your assignment. |
 | "You don't have access to this data {detail}" | The server refused the read, usually with `not_your_participant`: your assignment ended while the page was open. | Reload the page. If the participant is gone from your caseload, ask a manager. |
 | "Couldn't load {what}" | The participant's details, timeline or funding failed to load. | Click **Try again**. |
 | "The care plan was not updated — you don't have permission to change this client's plan." | The plan change was refused, because you are no longer the participant's current coordinator. | Ask a manager to check your assignment. |
@@ -162,6 +162,10 @@ Page: `/coordination` · the open participant is kept in the address as `?client
 - The medication chart here has no administration history. Recording doses stays with the people who deliver care. — *Source:* `src/components/client-management/EMARTab.tsx` · `"{!chartOnly && <TabsTrigger value="history">"`
 - A coordinator can read the participant's allergies, so the medication chart's allergy check works. — *Source:* `supabase/migrations/20260929100000_coordinator_workspace.sql` · `"or public._is_client_coordinator(client_id)));"`
 - The timeline shows the latest 100 entries: notes, visits up to today, and incidents. — *Source:* `src/hooks/use-coordination.ts` · `"useClientTimeline(clientId: string | null, limit = 100)"` ; `supabase/migrations/20260929100000_coordinator_workspace.sql` · `"and s.shift_date <= (now() at time zone public.tenant_tz(v_tenant))::date"`
+- The record opens only for a current assignment, and the assignment notification links straight to the participant. — *Source:* `src/pages/Coordination.tsx` · `"r.client_id === clientId && r.assignment_status === "current""` ; `supabase/migrations/20260929100000_coordinator_workspace.sql` · `"'info', '/coordination?client=' || _client_id::text);"`
+
+### Not available
+> The **Participant added to your caseload** notification links straight to the participant even when the assignment starts later. Until the start date, that link shows "That participant isn't on your current caseload (the assignment may have ended or not started yet)." Nothing is wrong with the assignment: open the participant from your caseload once the start date arrives (NEW-staff-employee-24).
 
 ### Related
 - [Check your coordination caseload](#check-your-coordination-caseload)
@@ -191,7 +195,7 @@ Page: `/job-board-approvals`
 
 ### What you see after
 - A table with **Request**, **Client**, **Source** and **Status**. Listings waiting for you come first, marked "Awaiting your approval", with **Approve & list** and **Decline**.
-- **Source** says who raised it: **Client request**, **Family request**, **Provider can't deliver**, **Raised by coordinator** or **Raised by PRTCAS**. **Raised by PRTCAS** is shown for any listing a manager or company admin of the participant's organisation raised without being their coordinator.
+- **Source** says who raised it: **Client request**, **Family request**, **Provider can't deliver**, **Raised by coordinator** or **Raised by PRTCAS** (see Not available).
 - To approve, you tick "The participant (or their nominee) consented to this service being offered to a different subcontractor." and can add a **Note (optional)**. **Approve & list** stays greyed out until you tick it.
 - After approving: "Approved — listed on the job board; {n} eligible subcontractor{s} notified". The row then reads "Approved {date} — live on job board", followed by the number of subcontractors offered it.
 - To decline, you give a **Reason**. **Decline listing** stays greyed out until you do.
@@ -213,7 +217,7 @@ Page: `/job-board-approvals`
 - Only the participant's coordinator decides a listing: someone with a current in-house assignment, or an active member of a support-coordination firm engaged with the participant. — *Source:* `supabase/migrations/20260925100000_job_board.sql` · `"RAISE EXCEPTION 'not_coordinator'"` ; `supabase/migrations/20260925100000_job_board.sql` · `"WHERE ca.client_id = _participant_id AND ca.user_id = _uid AND ca.is_active"`
 - Approving needs the consent box. Declining needs a reason. — *Source:* `supabase/migrations/20261002020800_subcontractor_space_workspace.sql` · `"IF NOT coalesce(_consent_confirmed, false) THEN RAISE EXCEPTION 'consent_required'"` ; `supabase/migrations/20261002020800_subcontractor_space_workspace.sql` · `"IF coalesce(btrim(_notes), '') = '' THEN RAISE EXCEPTION 'reason_required'"`
 - Only a listing that is still waiting can be decided. — *Source:* `supabase/migrations/20261002020800_subcontractor_space_workspace.sql` · `"IF l.status <> 'pending_approval' THEN RAISE EXCEPTION 'already_decided'"`
-- Approving offers the listing at once to every eligible PRTCAS subcontractor: each active, set-up subcontractor held under the participant's organisation, except the one the participant is moving from and any already serving the participant. — *Source:* `src/components/job-board/JobBoardApprovalsPanel.tsx` · `"Approving offers the listing to every eligible PRTCAS subcontractor."` ; `supabase/migrations/20261002020800_subcontractor_space_workspace.sql` · `"WHERE b.tenant_id = l.tenant_id AND b.entity_type = 'provider' AND b.status = 'active'"` ; `supabase/migrations/20261002020800_subcontractor_space_workspace.sql` · `"AND b.id IS DISTINCT FROM l.exclude_entity_id"`
+- Approving makes offers at once, and only then, to each active, set-up subcontractor firm held under the participant's own organisation, except the one the participant is moving from and any already serving the participant. The panel describes this as offering the listing to every eligible PRTCAS subcontractor (see Not available). — *Source:* `src/components/job-board/JobBoardApprovalsPanel.tsx` · `"Approving offers the listing to every eligible PRTCAS subcontractor."` ; `supabase/migrations/20261002020800_subcontractor_space_workspace.sql` · `"WHERE b.tenant_id = l.tenant_id AND b.entity_type = 'provider' AND b.status = 'active'"` ; `supabase/migrations/20261002020800_subcontractor_space_workspace.sql` · `"AND b.id IS DISTINCT FROM l.exclude_entity_id"`
 - Subcontractors who are offered the listing have 3 days to respond, and the first to accept takes the participant on. — *Source:* `supabase/migrations/20261002020800_subcontractor_space_workspace.sql` · `"_notes text DEFAULT NULL, _respond_days integer DEFAULT 3"` ; `src/components/job-board/JobBoardApprovalsPanel.tsx` · `"the first to accept takes the participant on."`
 - Before they accept, subcontractors see the service and the suburb, not the participant's name or address. — *Source:* `supabase/migrations/20260925100000_job_board.sql` · `"the only location a subcontractor sees pre-accept"`
 - The table shows every listing still waiting, plus anything raised in the last 90 days, up to 200 rows. — *Source:* `supabase/migrations/20260925100000_job_board.sql` · `"l.raised_at > now() - interval '90 days'"` ; `supabase/migrations/20260925100000_job_board.sql` · `"LIMIT 200;"`
@@ -221,6 +225,10 @@ Page: `/job-board-approvals`
 
 ### Not available
 > Managers have no sidebar link to Job board approvals, and Ctrl/Cmd+K doesn't list it (GAP-016). Employee coordinators have no sidebar link either, and the Coordination page doesn't link to it (NEW-staff-employee-21). Use the **Job board approval needed** notification to get there.
+>
+> Offers go only to subcontractor firms held by the participant's own organisation, and only at the moment you approve. Subcontractors work under PRTCAS, so in any other organisation an approval can offer the listing to no one (the approval message reports 0 subcontractors notified), and nothing is offered later (NEW-staff-employee-23).
+>
+> **Raised by PRTCAS** is shown for any listing that a manager or company admin of the participant's organisation raised without being its coordinator, even when that organisation isn't PRTCAS (NEW-staff-employee-22).
 
 ### Related
 - [Raise a job board listing for a participant you coordinate](#raise-a-job-board-listing-for-a-participant-you-coordinate)

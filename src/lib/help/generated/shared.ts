@@ -10,7 +10,7 @@ export const GUIDES: HelpGuide[] = [
     "id": "find-page-not-in-sidebar",
     "version": 1,
     "title": "Find a page that isn't in your sidebar",
-    "summary": "Open a page that your sidebar doesn't list, using the search box, Ctrl/Cmd+K, a notification or a help guide.",
+    "summary": "Open a page that your sidebar doesn't list, using the search box, Ctrl/Cmd+K, a notification or the page's address.",
     "keywords": [
       "can't find",
       "missing",
@@ -28,7 +28,7 @@ export const GUIDES: HelpGuide[] = [
     "modules": [],
     "surface": "desktop",
     "route": "/dashboard",
-    "lead": "The sidebar doesn't list every page you can open, so use search or a link to reach the rest.",
+    "lead": "The sidebar doesn't list every page you can open, so use search, a notification link or the page's address to reach the rest.",
     "when": [
       "The page must be open to your role. If it isn't, choosing it returns you to your home page with no message.",
       "A module's page opens only when your organisation has switched that module on."
@@ -44,14 +44,17 @@ export const GUIDES: HelpGuide[] = [
         "text": "If it isn't listed, press Ctrl+K (⌘K on a Mac) and, without typing anything, choose the page from the Navigation list."
       },
       {
-        "text": "For a page that isn't a module, such as Billing Ops or Subcontractor Claims, click a link to it in a notification, or ask the help assistant and click Take me there in its guide."
+        "text": "For a page that isn't a module, such as Subcontractor Claims or Ops Inbox, click the link in a notification about it."
+      },
+      {
+        "text": "If nothing links to the page, type its address in your browser's address bar, for example /admin/restricted-payments, and press Enter."
       }
     ],
     "notes": [
       "The page opens if your role and your organisation's modules allow it.",
       "If its module is switched off, you see \"{module} is not switched on\" in place of the page.",
       "If the page isn't open to your role, you are returned to your home page with no message: the Dashboard for company admins, managers and viewers, or the Worker Portal (or Coordination) for employees.",
-      "The sidebar leaves out pages your role can open. Managers have no link to Client Management, Rostering, Helpdesk, Timesheets, Audit Reports, Billing Ops, Subcontractor Claims, Restricted payments, Reportable incidents, Ops Inbox, Worker support, Job board approvals, Form Submissions or Coordination, and company admins have none to Compliance register or Audit Reports. Employees and viewers can open Leave Management and Attendances, but neither is in their sidebar."
+      "The sidebar leaves out pages your role can open. Managers have no link to Client Management, Rostering, Helpdesk, Timesheets, Audit Reports, Billing Ops, Subcontractor Claims, Restricted payments, Reportable incidents, Ops Inbox, Worker support, Job board approvals, Form Submissions or Coordination. Company admins have none to Intake pipeline, Care plan intake, Service agreements, Roster builder, Compliance register, Costing & invoicing, Capacity, Plan reviews or Audit Reports. Employees and viewers can open Leave Management and Attendances, but neither is in their sidebar. Nothing in the app links to Restricted payments or Reportable incidents. Type the address instead: /admin/restricted-payments, /admin/reportable-incidents, or /admin/billing-ops when Subcontractor Claims shows no Billing Ops button. The Provider Operations pages are at /ops/pipeline, /ops/care-plan, /ops/agreements, /ops/roster, /ops/compliance, /ops/costing, /ops/capacity and /ops/reviews."
     ],
     "errors": [
       {
@@ -81,15 +84,11 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "file": "src/components/AppSidebar.tsx",
-        "text": "Billing Ops"
-      },
-      {
-        "file": "src/components/AppSidebar.tsx",
         "text": "Subcontractor Claims"
       },
       {
-        "file": "src/components/help/HelpAssistant.tsx",
-        "text": "Take me there"
+        "file": "src/components/AppSidebar.tsx",
+        "text": "Ops Inbox"
       },
       {
         "file": "src/components/ProtectedRoute.tsx",
@@ -117,15 +116,15 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "file": "src/components/AppSidebar.tsx",
+        "text": "Billing Ops"
+      },
+      {
+        "file": "src/components/AppSidebar.tsx",
         "text": "Restricted payments"
       },
       {
         "file": "src/components/AppSidebar.tsx",
         "text": "Reportable incidents"
-      },
-      {
-        "file": "src/components/AppSidebar.tsx",
-        "text": "Ops Inbox"
       },
       {
         "file": "src/components/AppSidebar.tsx",
@@ -145,7 +144,35 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "file": "src/lib/provider-workspace.ts",
+        "text": "Intake pipeline"
+      },
+      {
+        "file": "src/lib/provider-workspace.ts",
+        "text": "Care plan intake"
+      },
+      {
+        "file": "src/lib/provider-workspace.ts",
+        "text": "Service agreements"
+      },
+      {
+        "file": "src/lib/provider-workspace.ts",
+        "text": "Roster builder"
+      },
+      {
+        "file": "src/lib/provider-workspace.ts",
         "text": "Compliance register"
+      },
+      {
+        "file": "src/lib/provider-workspace.ts",
+        "text": "Costing & invoicing"
+      },
+      {
+        "file": "src/lib/provider-workspace.ts",
+        "text": "Capacity"
+      },
+      {
+        "file": "src/lib/provider-workspace.ts",
+        "text": "Plan reviews"
       },
       {
         "file": "src/lib/modules.ts",
@@ -744,9 +771,9 @@ export const GUIDES: HelpGuide[] = [
     ],
     "notes": [
       "The new conversation opens on the right and is listed on the left, with the most recently active conversation at the top.",
-      "The other people aren't sent a bell notification, and the Messages button shows no unread count. They see the conversation the next time they open Messages.",
+      "The other people see the conversation the next time they open Messages.",
       "Your messages show on the right with the time. \"✓✓\" appears on a message once someone else in the conversation has opened it.",
-      "If a colleague isn't in the Participants list, they have no login in your organisation. There is no in-app way to add a new office login: a company admin asks ProtectorCare support to add one."
+      "If a colleague isn't in the Participants list, they have no login in your organisation. There is no in-app way to add a new office login: a company admin asks ProtectorCare support to add one. The people you message aren't sent a bell notification, and the Messages button shows no unread count, so they find your message only when they next open Messages."
     ],
     "errors": [
       {
@@ -854,7 +881,8 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "Unread notifications have a dot and a tinted background. A small arrow icon means the notification opens a page.",
       "The number on the bell counts the unread notifications in the list, and shows \"9+\" above nine.",
-      "\"No notifications yet\" — your list is empty, for example after Clear."
+      "\"No notifications yet\" — your list is empty, for example after Clear.",
+      "The Worker Portal has no bell, so an employee sees notifications, such as requests to read a Knowledge Base article and Team Chat direct messages, only after opening a back-office page."
     ],
     "errors": [
       {

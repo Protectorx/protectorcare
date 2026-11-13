@@ -21,7 +21,7 @@ sources:
   - src/components/ProtectedRoute.tsx
   - src/components/QueryError.tsx
 covers: [KB-01]
-gaps: [GAP-015, GAP-055, NEW-shared-51, NEW-shared-52]
+gaps: [GAP-015, GAP-055, NEW-shared-51, NEW-shared-52, NEW-shared-54]
 status: current
 last_verified: 444becf
 ---
@@ -272,7 +272,7 @@ Page: `/knowledge-base`
 ### What you see after
 - "Moved back to draft." — the article is a draft again, and only managers and admins can see it.
 - "Archived." — the article is retired, with the tag "Archived — only managers can see it".
-- "Published." or "Published — {n} {people} asked to read and confirm." — the article is live again. If it asks for confirmation, everyone in its audience is notified again, including people who already confirmed this version; their earlier confirmation still counts.
+- "Published." or "Published — {n} {people} asked to read and confirm." — the article is live again. If it asks for confirmation, everyone in its audience is notified again (see Not available).
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -286,6 +286,9 @@ Page: `/knowledge-base`
 - Publishing again notifies readers again when the article asks for confirmation. The version doesn't change, so confirmations already given for it still count. — *Source:* `supabase/migrations/20260930050200_knowledge_base.sql` · `"if _status = 'published' and a.status <> 'published' and n.requires_ack then"` ; `supabase/migrations/20260930050200_knowledge_base.sql` · `"on conflict (article_id, version, user_id) do nothing"`
 - Nobody can delete an article or a confirmation from the app. — *Source:* `supabase/migrations/20260930050200_knowledge_base.sql` · `"revoke insert, update, delete on public.kb_articles, public.kb_acknowledgements from anon, authenticated"`
 - Each status change is written to the audit log. — *Source:* `supabase/migrations/20260930050200_knowledge_base.sql` · `"'kb_article_' || _status"`
+
+### Not available
+> Publishing an article again sends "Please read: {title}" to everyone in its audience, including people who already confirmed this version. Their earlier confirmation still counts, so for them the notification asks for nothing (NEW-shared-54).
 
 ### Related
 - [Change a Knowledge Base article](#change-a-knowledge-base-article)

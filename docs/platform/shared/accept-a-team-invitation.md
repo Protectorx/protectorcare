@@ -18,7 +18,7 @@ sources:
   - supabase/migrations/20261002020900_subcontractor_space_workers.sql
   - supabase/migrations/20261029130000_two_person_identity.sql
 covers: [EO-09]
-gaps: [GAP-001, NEW-shared-72]
+gaps: [GAP-001, NEW-shared-71, NEW-shared-72, NEW-shared-73, NEW-shared-74]
 status: current
 last_verified: 444becf
 ---
@@ -60,7 +60,7 @@ Page: `/accept-invite/:id` (each invitation has its own link)
 ### Steps
 1. In the invitation email, click **Review invitation**.
 2. If the sign-in page opens, type the invited email address in **Email** and your password in **Password**.
-3. Click **Sign in**. You come straight back to the invitation. If your login uses two-factor authentication, you aren't asked for your code yet: that comes when you go on to your home page.
+3. Click **Sign in**. You come straight back to the invitation.
 4. On **Team invitation**, read which firm invited you and the role it is inviting you as.
 5. Click **Accept** to join the team, or **Decline** to turn it down.
 
@@ -83,7 +83,6 @@ Page: `/accept-invite/:id` (each invitation has its own link)
 - The invitation is listed only for the login it was sent to, and only while it is pending and in date. — *Source:* `supabase/migrations/20260723050000_entity_worker_invitation_handshake.sql` · `"WHERE e.invitee_user_id=v_uid AND e.status='pending' AND e.expires_at>now()"`
 - An invitation expires 14 days after it is sent. — *Source:* `supabase/migrations/20260723050000_entity_worker_invitation_handshake.sql` · `"expires_at timestamptz NOT NULL DEFAULT (now() + interval '14 days')"`
 - If you aren't signed in, the invitation link sends you to the sign-in page and brings you back afterwards. — *Source:* `src/pages/AcceptInvite.tsx` · `"Must be signed in as the invited account"`
-- The invitation page sits outside the two-factor check that guards the app's pages, so your code is asked for when you move on to your home page, not before you answer. — *Source:* `src/App.tsx` · `"<Route path="/accept-invite/:id" element={<LP><AcceptInvite /></LP>} />"` ; `src/components/ProtectedRoute.tsx` · `"if (mfaRequired && location.pathname !== "/mfa")"`
 - For a login that already exists, the firm's invite only records a pending invitation. No role, team membership or organisation changes until you accept. — *Source:* `supabase/functions/invite-entity-worker/index.ts` · `"never grafted: it gets a pending invitation and must accept before any role/membership/tenant change."`
 - An email address with no login is added to the firm's team at once, with no invitation to accept. — *Source:* `supabase/functions/invite-entity-worker/index.ts` · `"A brand-new account (invited=true) was created"`
 - Accepting is refused unless the invitation is still pending and in date, and the firm is active. — *Source:* `supabase/migrations/20260723050000_entity_worker_invitation_handshake.sql` · `"RAISE EXCEPTION 'invitation_not_pending'"` ; `supabase/migrations/20260723050000_entity_worker_invitation_handshake.sql` · `"RAISE EXCEPTION 'entity_inactive'"`
@@ -92,9 +91,16 @@ Page: `/accept-invite/:id` (each invitation has its own link)
 - Accepting doesn't move a login that already belongs to an organisation: the login is placed in the firm's workspace only when it has no organisation. — *Source:* `supabase/migrations/20261002020900_subcontractor_space_workers.sql` · `"WHERE id=_user_id AND tenant_id IS NULL"`
 - After you accept, the sign-in page chooses your home page from all your roles. Company admins, managers and platform admins still go to the dashboard. For anyone else the provider role goes to the provider portal and the partner role to the firm workspace, ahead of the employee home, so accepting can change where you land after signing in. — *Source:* `src/pages/Login.tsx` · `"if (roles.includes("provider")) return "/provider-portal";"` ; `src/pages/Login.tsx` · `"if (roles.includes("partner")) return "/entity";"`
 - Declining only records your answer. — *Source:* `supabase/migrations/20260723050000_entity_worker_invitation_handshake.sql` · `"SET status='declined', responded_at=now()"`
-- Declining changes only an invitation that is still pending. It doesn't take away access you have already accepted, even though "Invitation declined." still shows. To leave a firm's team after accepting, ask the firm. — *Source:* `supabase/migrations/20260723050000_entity_worker_invitation_handshake.sql` · `"WHERE id=_invitation_id AND invitee_user_id=v_uid AND status='pending'"`
+- Declining changes only an invitation that is still pending. It doesn't take away access you have already accepted. To leave a firm's team after accepting, ask the firm. — *Source:* `supabase/migrations/20260723050000_entity_worker_invitation_handshake.sql` · `"WHERE id=_invitation_id AND invitee_user_id=v_uid AND status='pending'"`
 - An external auditor login can't be made a member of a firm's team. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"An auditor login cannot be a member of a business entity"`
-- Inviting the same email address again while the old invitation is still pending reuses it, link and all, even when it has expired. That is why the firm revokes the old invitation before inviting you again. — *Source:* `supabase/functions/invite-entity-worker/index.ts` · `".eq("status", "pending").maybeSingle()"` ; `supabase/functions/invite-entity-worker/index.ts` · `"Re-inviting reuses the invitation id (same idempotency key)"`
+- Inviting the same email address again while the old invitation is still pending reuses it, link and all. — *Source:* `supabase/functions/invite-entity-worker/index.ts` · `".eq("status", "pending").maybeSingle()"` ; `supabase/functions/invite-entity-worker/index.ts` · `"Re-inviting reuses the invitation id (same idempotency key)"`
+
+### Not available
+> The invitation page sits outside the two-factor check that guards the app's pages, so accepting works before you have entered your two-factor code, if your login uses one. The code is asked for only when you go on to your home page (NEW-shared-71).
+>
+> If the invitation was already answered, for example accepted in another tab, **Decline** changes nothing, but the screen still says "Invitation declined." (NEW-shared-73).
+>
+> An expired invitation stays pending, so inviting you again reuses the same expired invitation and sends no new email. Ask the firm to revoke the old invitation first, then invite you again (NEW-shared-74).
 
 ### Related
 - [Accept or decline a team invitation from the banner](#accept-or-decline-a-team-invitation-from-the-banner)

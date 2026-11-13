@@ -26,7 +26,7 @@ sources:
   - supabase/migrations/20260930050000_helpdesk.sql
   - supabase/migrations/20260723060000_worker_scoped_rls_foundation.sql
 covers: [HELP-01]
-gaps: []
+gaps: [NEW-shared-62]
 status: current
 last_verified: 444becf
 ---
@@ -105,7 +105,6 @@ Page: any back-office page, for example `/dashboard` · Panel: **Help assistant*
 - AI search is sent your question and the 40 guides closest to its words, never your whole guide list. — *Source:* `src/components/help/HelpAssistant.tsx` · `"never the whole visible library"` ; `src/lib/help/search.ts` · `"export const HELP_PICKER_CATALOGUE_MAX = 40;"`
 - AI search runs only while your organisation has monthly AI allowance left. Each organisation can ask the AI 30 questions a minute, counting AI search and its other AI Assistant requests together. — *Source:* `supabase/functions/ai-assistant/help.ts` · `"Your organisation's monthly AI allowance is used up."` ; `supabase/functions/ai-assistant/help.ts` · `"export const HELP_GUIDE_RATE = { key: "ai-assistant", max: 30, windowSeconds: 60 };"` ; `supabase/functions/ai-assistant/help.ts` · `"the same counter the generic ai-assistant modes use"`
 - After an AI search failure that asking again can't fix, AI search isn't tried again until you reload the page. — *Source:* `src/components/help/HelpAssistant.tsx` · `"after a picker failure asking again can't fix, it is dropped for"`
-- Answers written by AI from screenshots of the app are offered only when screenshots have been captured. None have been captured in this version, so every answer is a guide. — *Source:* `src/lib/help/capabilities.ts` · `"written answers are only ever advertised to a persona that has"` ; `supabase/functions/ai-assistant/help.ts` · `"empty until the screens are captured, so today every"`
 - A question can be up to 300 characters. Email addresses, dates, phone and ID numbers, BSBs and account numbers are taken out before it is saved or sent anywhere. Names and street addresses can't be caught, which is why you are asked not to type them. — *Source:* `src/components/help/HelpAssistant.tsx` · `"maxLength={300}"` ; `supabase/functions/_shared/pii-redact.ts` · `"What it can NOT catch, by design: people's names and street addresses."`
 
 ### Related
@@ -238,7 +237,7 @@ under **Your questions** for you to come back to.
 |---|---|
 | Any back-office role | **Open the help assistant** → **Your questions** tab |
 | After ProtectorCare replies | The bell notification "ProtectorCare replied to your question" opens the help assistant on that conversation |
-| After your organisation replies | The bell notification "Reply to your request {ref}" doesn't open the help assistant. Open **Your questions** to read the reply here |
+| After your organisation replies | Open **Your questions** to read the reply (see Not available) |
 
 Page: any back-office page; the ProtectorCare reply notification opens `/dashboard` · Panel: **Help assistant** · Tab: **Your questions**
 
@@ -274,8 +273,11 @@ Page: any back-office page; the ProtectorCare reply notification opens `/dashboa
 - The tab lists your 30 most recent conversations. — *Source:* `src/components/help/HelpAssistant.tsx` · `"myConversations(30)"`
 - A reopened conversation is checked against today's guides, so it never shows a guide you can no longer open. — *Source:* `src/components/help/HelpAssistant.tsx` · `"re-validated against today's screens and guides"`
 - A ProtectorCare reply sends a notification that opens the help assistant on your conversation. — *Source:* `supabase/migrations/20261028190000_help_handover.sql` · `"'ProtectorCare replied to your question'"` ; `supabase/migrations/20261028190000_help_handover.sql` · `"coalesce('?help=' || _conversation_id::text, '')"`
-- A reply from your organisation's desk sends the notification it sends for any support request, which links to the worker portal's support list rather than the help assistant. The reply still shows in your conversation. — *Source:* `supabase/migrations/20261001010000_owner_decisions_careers_chat_support.sql` · `"else 'Reply to your request ' || public._helpdesk_ref(t.ticket_no) end,"` ; `supabase/migrations/20260930050000_helpdesk.sql` · `"select case _kind when 'worker' then '/worker?tab=tickets'"`
+- A reply from your organisation's desk sends the notification it sends for any support request, with that request's link. The reply also shows in your conversation. — *Source:* `supabase/migrations/20261001010000_owner_decisions_careers_chat_support.sql` · `"else 'Reply to your request ' || public._helpdesk_ref(t.ticket_no) end,"` ; `supabase/migrations/20260930050000_helpdesk.sql` · `"select case _kind when 'worker' then '/worker?tab=tickets'"`
 - Replying to a resolved request opens it again, whether it went to ProtectorCare or to your organisation. A closed request takes no more replies. — *Source:* `supabase/migrations/20261028190000_help_handover.sql` · `"set status = case when status = 'resolved' then 'open' else status end,"` ; `supabase/migrations/20261028190000_help_handover.sql` · `"raise exception 'ticket_closed'"` ; `supabase/migrations/20261001010000_owner_decisions_careers_chat_support.sql` · `"set status = case when status in ('resolved','waiting') then 'open' else status end,"`
+
+### Not available
+> When your organisation's own desk replies, the bell notification "Reply to your request {ref}" doesn't open the help assistant. If your login is linked to a staff record, it links to the Worker Portal's support list, which managers and viewers can't open. Open **Your questions** to read the reply instead (NEW-shared-62).
 
 ### Related
 - [Talk to a person](#talk-to-a-person)

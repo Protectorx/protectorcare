@@ -9,6 +9,7 @@ sources:
   - src/lib/modules.ts
   - src/lib/provider-workspace.ts
   - src/components/CommandPalette.tsx
+  - src/components/AppLayout.tsx
   - src/components/AccountMenu.tsx
   - src/components/ProtectedRoute.tsx
   - src/App.tsx
@@ -19,6 +20,7 @@ sources:
   - src/pages/TimeOff.tsx
   - src/lib/form-feedback.ts
   - src/pages/Attendances.tsx
+  - src/lib/payroll-engine.ts
   - src/components/ui/select.tsx
   - src/pages/Settings.tsx
   - src/components/NotificationPreferences.tsx
@@ -31,7 +33,7 @@ sources:
   - supabase/migrations/20261029152000_external_ids_and_audit_ties.sql
   - supabase/migrations/20260505144728_1db741bf-a7ac-49ab-8fc7-a53b4426f4d2.sql
 covers: []
-gaps: [GAP-024, GAP-026, GAP-047, GAP-055, GAP-056, NEW-staff-employee-12]
+gaps: [GAP-024, GAP-026, GAP-047, GAP-055, GAP-056, NEW-staff-employee-11, NEW-staff-employee-12, NEW-staff-employee-13]
 status: current
 last_verified: 444becf
 ---
@@ -58,6 +60,11 @@ Employees who coordinate participants also get Coordination: see [In-house coord
 Almost every other back-office page is for managers and admins, and returns you to your home page with no
 message.
 
+> Not available: Time Off and Attendances keep you to your own records only when your login is linked to a
+> staff record. A login with no linked staff record, which is usual for a viewer, sees every leave request
+> and every attendance in the organisation, and the tick, the cross and **Check Out** go through on other
+> people's records. Leave those to a manager. (NEW-staff-employee-11)
+
 ## Find the back-office pages you can open
 
 ### What it's for
@@ -74,7 +81,7 @@ you. Employees start on the Worker Portal, which has no sidebar; viewers start o
 ### Where
 | You are | How to get there |
 |---|---|
-| Employee | Worker Portal → **Help** tab → **Knowledge Base** or **Team Chat**. Both open in the back office, with the sidebar. |
+| Employee | Worker Portal → **Help** tab → **Knowledge Base** or **Team Chat**. Both open in the back office, with the sidebar. If your organisation has neither switched on, the Help tab shows neither card: type a page's address instead, for example `/time-off`. |
 | Viewer | Your home page, the Dashboard, already has the sidebar. |
 
 Page: `/dashboard` (viewers), `/time-off`, `/attendances` and `/settings`, among others
@@ -107,6 +114,8 @@ Page: `/dashboard` (viewers), `/time-off`, `/attendances` and `/settings`, among
 - Most pages in a viewer's sidebar are for managers and admins only; Team Chat admits employees but not viewers. — *Source:* `src/App.tsx` · `"<Route path="/client-management" element={<ModuleRoute moduleId="client-management" roles={MANAGER_ROLES}>"` ; `src/App.tsx` · `"roles={["platform_admin", "company_admin", "manager", "employee"]}><TeamChat />"`
 - The Ctrl+K Navigation list is every installed module, whatever your role. — *Source:* `src/components/CommandPalette.tsx` · `"const modules = useMemo(() => getInstalledModules(), []);"`
 - The Worker Portal's Help tab links to Team Chat and Knowledge Base when those modules are switched on, because the Worker Portal has no sidebar. — *Source:* `src/components/worker/WorkerTeamLinks.tsx` · `"/worker has no app sidebar"` ; `src/components/worker/WorkerTeamLinks.tsx` · `"isModuleEnabled("knowledge") && { to: "/knowledge-base""`
+- When neither Team Chat nor Knowledge Base is switched on, the Help tab shows neither card. — *Source:* `src/components/worker/WorkerTeamLinks.tsx` · `"if (links.length === 0) return null;"`
+- Ctrl/Cmd+K works only on pages with the back-office sidebar and top bar, not on the Worker Portal. — *Source:* `src/components/AppLayout.tsx` · `"<CommandPalette />"`
 
 ### Not available
 > A viewer's sidebar lists pages that don't open for viewers: everything under **Care Operations**, **Sales & CRM**, **Operations** and **AI & Automation**, and **Team Chat** under **Communications**. Choosing one returns you to the Dashboard with no message. **Leave Management** and **Attendances** are open to employees and viewers, but they sit in the **Human Resources** group, which neither role's sidebar shows (GAP-024).
@@ -137,7 +146,7 @@ ask for leave on the Worker Portal's Leave tab, which is the usual way.
 |---|---|
 | Company admin | Sidebar → **Human Resources** → **Leave Management** |
 | Manager | Sidebar → **Human Resources** → **Leave Management** |
-| Employee | Worker Portal → **Help** tab → **Knowledge Base**, then Ctrl/Cmd+K → **Navigation** → **Leave Management** |
+| Employee | Worker Portal → **Help** tab → **Knowledge Base** or **Team Chat** (whichever is shown), then Ctrl/Cmd+K → **Navigation** → **Leave Management**. Ctrl/Cmd+K doesn't work on the Worker Portal itself. If neither card shows, type the address `/time-off` instead. |
 | Viewer | Ctrl/Cmd+K → **Navigation** → **Leave Management** |
 
 Page: `/time-off` (the page is titled Time Off)
@@ -154,7 +163,7 @@ Page: `/time-off` (the page is titled Time Off)
 ### What you see after
 - A message confirms that the leave request was created, and the form closes.
 - The request is at the top of the list with the status **pending**. A manager, company admin or platform admin approves or rejects it.
-- The tick and cross beside a pending request are for those reviewers. If you click the tick on your own request, it's refused. If you click the cross, your request is marked **rejected** straight away and can't be reopened, so you would need to make a new request.
+- The tick and cross beside a pending request are for those reviewers. With a linked staff record, clicking the tick on your own request is refused. If you click the cross, your request is marked **rejected** straight away and can't be reopened, so you would need to make a new request.
 - If you have a staff record, the list and the counts above it show only your own requests.
 
 ### If something goes wrong
@@ -165,7 +174,7 @@ Page: `/time-off` (the page is titled Time Off)
 | "Start date is required" | **Start Date** is empty. | Choose a start date. |
 | "End date is required" | **End Date** is empty. | Choose an end date. |
 | "End date must be on or after start date" | The end date is before the start date. | Choose an end date on or after the start date. |
-| "You don't have permission to {action} this {item}. Ask an administrator for access." | You clicked the tick on a request. Only managers, company admins and platform admins can approve leave. | Leave the request for a reviewer. |
+| "You don't have permission to {action} this {item}. Ask an administrator for access." | You clicked the tick on your own request. A login linked to a staff record can't approve leave unless it is a manager, company admin or platform admin. | Leave the request for a reviewer. |
 
 ### Rules behind it
 - The form checks in your browser that a person and both dates are chosen, and that the end date isn't before the start date. — *Source:* `src/pages/TimeOff.tsx` · `"path: ["end_date"], message: "End date must be on or after start date""`
@@ -173,12 +182,14 @@ Page: `/time-off` (the page is titled Time Off)
 - Your login is linked, when you sign in, to the one unlinked staff record in your organisation with the same email address. — *Source:* `src/contexts/AuthContext.tsx` · `"dbUntyped.rpc("link_my_employee_record")"` ; `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"and lower(e2.email) = v_email"`
 - With a staff record, you see and write only your own leave requests. — *Source:* `supabase/migrations/20260723070000_worker_scoped_rls_sweep.sql` · `"'leave_requests','payslips','shift_pay'"` ; `supabase/migrations/20260723070000_worker_scoped_rls_sweep.sql` · `"employee_id = public.my_employee_id()"`
 - A new request is saved as pending, newest first in the list. — *Source:* `supabase/migrations/20260308130714_ee9c20cc-7c48-4fda-a889-76f4c259a42e.sql` · `"status leave_status NOT NULL DEFAULT 'pending',"` ; `src/pages/TimeOff.tsx` · `".order("created_at", { ascending: false })"`
-- A worker can't set a request to approved; only managers, company admins and platform admins can. — *Source:* `supabase/migrations/20260723140000_module3b_leave_rpcs.sql` · `"OR status <> 'approved'"`
+- A login linked to a staff record can't set a request to approved unless it is a manager, company admin or platform admin. The block doesn't apply to a login with no linked staff record (see the callout at the top of this page). — *Source:* `supabase/migrations/20260723140000_module3b_leave_rpcs.sql` · `"OR public.my_employee_id() IS NULL OR status <> 'approved'"`
 - The tick and cross show only on pending requests, so a rejected request can't be reopened from this page. — *Source:* `src/pages/TimeOff.tsx` · `"{l.status === "pending" && ("`
 - If your organisation has an active approval flow for leave, the new request also starts it, with its length in business days; with no flow, nothing else happens. — *Source:* `src/pages/TimeOff.tsx` · `"business days is passed as the amount so duration-gated steps"` ; `supabase/migrations/20261029152000_external_ids_and_audit_ties.sql` · `"IF v_wf.id IS NULL THEN RETURN NULL; END IF;"`
 
 ### Not available
 > The Time Off page has no family and domestic violence leave type. Employees can choose it on the Worker Portal's **Leave** tab, whose list of leave types differs from this page's (GAP-047). The sidebar link is named **Leave Management** but opens a page titled Time Off (GAP-026), and employees and viewers have no sidebar link to it (GAP-024). There is no way to withdraw a request (NEW-staff-employee-12).
+>
+> When your login isn't linked to a staff record, the empty **Employee** list says "No employees yet — add one in HR first", which reads as if your organisation has no staff. The real cause is the missing link to your staff record (NEW-staff-employee-13).
 
 ### Related
 - [Check in and out on Attendances](#check-in-and-out-on-attendances)
@@ -199,22 +210,24 @@ route: /time-off
 
 ### What it's for
 Record when you start and finish work on the Attendances page, a simple check-in and check-out log. It
-isn't how you check in to a client's shift: do that on the Worker Portal.
+isn't how you check in to a client's shift: do that on the Worker Portal or the worker phone app, and
+don't record the same time here as well. Payroll pays the hours recorded on this page.
 
 ### Who can do this
 - Every back-office role, when your organisation has the Attendances module switched on. The page has no role limit.
-- Employees and viewers can check in and out only themselves, and only when their login is linked to a staff record. Managers, company admins and platform admins can check in anyone.
+- Employees and viewers need their login linked to a staff record to check in, and then they can check in and out only themselves. Managers, company admins and platform admins can check in anyone.
 
 ### Before you start
 - Your organisation has the **Attendances** module switched on.
 - Your login is linked to your staff record. This happens when you sign in, if your organisation has a staff record for you in HR with the email address you sign in with.
+- The time isn't a client shift that you also check in to on the Worker Portal or the worker phone app. Payroll counts both, so the same work recorded in both places is paid twice.
 
 ### Where
 | You are | How to get there |
 |---|---|
 | Company admin | Sidebar → **Human Resources** → **Attendances** |
 | Manager | Sidebar → **Human Resources** → **Attendances** |
-| Employee | Worker Portal → **Help** tab → **Knowledge Base**, then Ctrl/Cmd+K → **Navigation** → **Attendances** |
+| Employee | Worker Portal → **Help** tab → **Knowledge Base** or **Team Chat** (whichever is shown), then Ctrl/Cmd+K → **Navigation** → **Attendances**. Ctrl/Cmd+K doesn't work on the Worker Portal itself. If neither card shows, type the address `/attendances` instead. |
 | Viewer | Ctrl/Cmd+K → **Navigation** → **Attendances** |
 
 Page: `/attendances`
@@ -244,6 +257,10 @@ Page: `/attendances`
 - A second check-in for the same person within 60 seconds of another is refused. — *Source:* `supabase/migrations/20260505144728_1db741bf-a7ac-49ab-8fc7-a53b4426f4d2.sql` · `"AND check_in > NEW.check_in - interval '60 seconds'"`
 - With a staff record, you see and write only your own attendance records. — *Source:* `supabase/migrations/20260723070000_worker_scoped_rls_sweep.sql` · `"'geofence_violations','attendances',"` ; `supabase/migrations/20260723070000_worker_scoped_rls_sweep.sql` · `"employee_id = public.my_employee_id()"`
 - A row that already has a check-out time has no Check Out button, and the list shows the latest 200 records. — *Source:* `src/pages/Attendances.tsx` · `"{!(a as any).check_out && ("` ; `src/pages/Attendances.tsx` · `".limit(200)"`
+- Payroll counts every checked-out Attendances record in the pay period alongside client shift check-ins. It leaves out an Attendances record only when it has the same check-in moment as a shift check-in for the same person, so the same work recorded at different times in both places is paid twice. — *Source:* `src/lib/payroll-engine.ts` · `".from("attendances")"` ; `src/lib/payroll-engine.ts` · `"const hrDeduped = hrRows.filter((r) => !careKeys.has(key(r)));"` ; `src/lib/payroll-engine.ts` · `"same check-in instant."`
+
+### Not available
+> When your login isn't linked to a staff record, the empty **Select employee** list says "No options yet", which doesn't tell you why. The real cause is the missing link to your staff record (NEW-staff-employee-13).
 
 ### Related
 - [Request leave from the back office](#request-leave-from-the-back-office)

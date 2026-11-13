@@ -37,8 +37,11 @@ sources:
   - src/lib/module-tiers.ts
   - src/pages/AuditReports.tsx
   - src/components/ui/sidebar.tsx
+  - src/pages/SubcontractorClaims.tsx
+  - src/components/worker/WorkerTeamLinks.tsx
+  - src/pages/WorkerPortal.tsx
 covers: [NAV-01]
-gaps: [GAP-006, GAP-011, GAP-012, GAP-015, GAP-016, GAP-020, GAP-024, GAP-026, GAP-055, NEW-shared-11, NEW-shared-12, NEW-shared-13]
+gaps: [GAP-006, GAP-011, GAP-012, GAP-015, GAP-016, GAP-020, GAP-024, GAP-026, GAP-055, NEW-shared-11, NEW-shared-12, NEW-shared-13, NEW-shared-14, NEW-shared-15, NEW-shared-16, NEW-shared-31]
 status: current
 last_verified: 444becf
 ---
@@ -104,7 +107,7 @@ Page: `/dashboard` and every other back-office page
 - [Read and clear notifications](messages-and-notifications.md#read-and-clear-notifications)
 - [Send a secure message](messages-and-notifications.md#send-a-secure-message)
 - [Ask the help assistant how to do something](help-assistant.md#ask-the-help-assistant-how-to-do-something)
-- Guide `notification-preferences`
+- [Set your notification preferences](profile-notifications-appearance.md#set-your-notification-preferences). The switches don't stop any notification yet, although the hand-written guide `notification-preferences` says they do (NEW-shared-31).
 
 ## Find your way around the sidebar
 
@@ -200,7 +203,7 @@ If **App Store** takes you back to your home page, it isn't open to your role. S
 - Opening the menu from the icon rail opens the sidebar too. — *Source:* `src/components/AppSidebar.tsx` · `"if (tenantMenuOpen && collapsed) {"`
 
 ### Not available
-> Managers, employees and viewers see **App Store** in this menu, but it returns them to their home page with no message. Ask a company admin to switch a module on (GAP-015).
+> Managers, employees and viewers outside the PRTCAS organisation see **App Store** in this menu, but it returns them to their home page with no message. Ask a company admin to switch a module on (GAP-015).
 
 ### Related
 - Guide `enable-module`
@@ -238,7 +241,7 @@ Page: `/dashboard` and every other back-office page
 ### What you see after
 - The search box lists up to 6 matching pages, then the matching records. It lists only modules your organisation has switched on, and leaves out pages kept from your role, such as **Admin** for anyone who isn't a company admin.
 - With the employee role and no manager or admin role, the search box offers only **Worker Portal** and **Settings** from the pages. Use the Ctrl+K window for the rest.
-- Choosing a staff member opens their employee page. Choosing a client or a care plan opens Client Management, and an invoice opens Finance; find the record on that page.
+- For company admins, managers and platform admins, choosing a staff member opens their employee page. Choosing a client or a care plan opens Client Management, and an invoice opens Finance; find the record on that page. For employees and viewers, see Not available.
 - The **Navigation** list in the Ctrl+K window is the same for everyone: it shows every module in ProtectorCare, including modules your organisation hasn't switched on and pages your role can't open.
 
 ### If something goes wrong
@@ -255,10 +258,12 @@ Page: `/dashboard` and every other back-office page
 - The Ctrl+K window lists every installed module, without checking your organisation's modules or your role. — *Source:* `src/components/CommandPalette.tsx` · `"const modules = useMemo(() => getInstalledModules(), []);"` ; `src/lib/modules.ts` · `"return MODULE_REGISTRY.filter((m) => m.status === "installed");"`
 - The Navigation list shows only while fewer than 2 characters are typed. — *Source:* `src/components/CommandPalette.tsx` · `"{debouncedQuery.length < 2 && ("`
 - Record search runs with your own access and needs at least 2 characters. — *Source:* `supabase/migrations/20260923120000_global_search.sql` · `"security invoker"` ; `src/lib/search/record-search.ts` · `"export const MIN_RECORD_QUERY = 2;"`
-- A client or care plan result links to Client Management, a staff result to that person's employee page, and an invoice to Finance. — *Source:* `supabase/migrations/20260923120000_global_search.sql` · `"'/client-management'::text as route"` ; `supabase/migrations/20260923120000_global_search.sql` · `"'/hr/employees/' || e.id::text"`
+- A client or care plan result links to Client Management, a staff result to that person's employee page, and an invoice to Finance. All three pages admit only managers, company admins and platform admins, but the record search runs for every role. — *Source:* `supabase/migrations/20260923120000_global_search.sql` · `"'/client-management'::text as route"` ; `supabase/migrations/20260923120000_global_search.sql` · `"'/hr/employees/' || e.id::text"` ; `src/App.tsx` · `"<Route path="/finance" element={<ModuleRoute moduleId="finance" roles={MANAGER_ROLES}>"` ; `src/App.tsx` · `"<Route path="/hr/employees/:id" element={<ModuleRoute moduleId="hr" roles={MANAGER_ROLES}>"`
 
 ### Not available
 > Viewers can see pages in the search box, such as **Client Management**, that send them back to the Dashboard, because those pages are for managers and admins (GAP-024). With the employee role only, the search box leaves out Team Chat and the Knowledge Base, although your sidebar shows both: use the sidebar or the Ctrl+K window (NEW-shared-12). Company admins outside PRTCAS don't get **App Store** in the search box, although the menu at the bottom of the sidebar opens it (NEW-shared-11).
+>
+> Employees and viewers get record results too, under **Clients**, **Staff**, **Care plans** and **Invoices**, but every one of them opens a page for managers and admins. Choosing a record result returns you to your home page with no message (NEW-shared-16).
 
 ### Related
 - [Find a page that isn't in your sidebar](#find-a-page-that-isnt-in-your-sidebar)
@@ -267,9 +272,10 @@ Page: `/dashboard` and every other back-office page
 ## Find a page that isn't in your sidebar
 
 ### What it's for
-Open a page that your sidebar doesn't list, using the search box, Ctrl/Cmd+K, a notification or a help
-guide. Managers need this most: their sidebar leaves out Client Management, Rostering, Helpdesk and
-several finance and compliance pages that they can still open.
+Open a page that your sidebar doesn't list, using the search box, Ctrl/Cmd+K, a notification or the
+page's address. Managers need this most: their sidebar leaves out Client Management, Rostering, Helpdesk
+and several finance and compliance pages that they can still open. Company admins' sidebar leaves out the
+Provider Operations pages, such as Roster builder and Plan reviews.
 
 ### Who can do this
 - Everyone with a back-office login. Whether the page then opens depends on the roles it admits and,
@@ -283,9 +289,9 @@ several finance and compliance pages that they can still open.
 ### Where
 | You are | How to get there |
 |---|---|
-| Manager | The search box, or Ctrl/Cmd+K → **Navigation**, for **Client Management**, **Rostering**, **Helpdesk** and **Timesheets**. Neither search lists **Audit Reports**, **Billing Ops**, **Subcontractor Claims**, **Restricted payments**, **Reportable incidents**, **Ops Inbox**, **Worker support**, **Job board approvals**, **Form Submissions** or **Coordination**: open those from a link to them in a notification, or from **Take me there** in a help guide. |
-| Company admin | Almost everything is in the sidebar. **Compliance register** and **Audit Reports** are not: open them from a link to them in a notification, or from **Take me there** in a help guide. |
-| Employee or viewer | Ctrl/Cmd+K → **Navigation** → **Leave Management** (the Time Off page) or **Attendances**. The search box doesn't list these for you. |
+| Manager | The search box, or Ctrl/Cmd+K → **Navigation**, for **Client Management**, **Rostering**, **Helpdesk** and **Timesheets**. Neither search lists the other pages your sidebar leaves out. Open **Ops Inbox**, **Form Submissions**, **Audit Reports**, **Subcontractor Claims** and **Worker support** from a notification about them. **Billing Ops** opens from **Pay in Billing Ops (2 approvers)** on **Subcontractor Claims**, shown when a payment needs two approvers. If you coordinate participants, **Coordination** and **Job board approvals** open from your coordination notifications. **Restricted payments** and **Reportable incidents** have no link anywhere: type the address (see Not available). |
+| Company admin | **Intake pipeline**, **Care plan intake**, **Service agreements**, **Roster builder**, **Compliance register**, **Costing & invoicing**, **Capacity**, **Plan reviews** and **Audit Reports** aren't in your sidebar, and neither search lists them. Open one from a notification about it, or type its address (see Not available). The Admin page opens from Ctrl/Cmd+K: see [Open the Admin page](#open-the-admin-page). |
+| Employee or viewer | Ctrl/Cmd+K → **Navigation** → **Leave Management** (the Time Off page) or **Attendances**. The search box doesn't list these for you. Ctrl/Cmd+K doesn't work on the Worker Portal, so an employee first opens **Knowledge Base** or **Team Chat** from the Worker Portal's **Help** tab. |
 
 Page: `/dashboard` and every other back-office page
 
@@ -293,7 +299,8 @@ Page: `/dashboard` and every other back-office page
 1. Click the search box at the top of the page (**Search modules, records...**) and type part of the page's name.
 2. Choose the page under **Modules**.
 3. If it isn't listed, press Ctrl+K (⌘K on a Mac) and, without typing anything, choose the page from the **Navigation** list.
-4. For a page that isn't a module, such as **Billing Ops** or **Subcontractor Claims**, click a link to it in a notification, or ask the help assistant and click **Take me there** in its guide.
+4. For a page that isn't a module, such as **Subcontractor Claims** or **Ops Inbox**, click the link in a notification about it.
+5. If nothing links to the page, type its address in your browser's address bar, for example `/admin/restricted-payments`, and press Enter.
 
 ### What you see after
 - The page opens if your role and your organisation's modules allow it.
@@ -311,11 +318,15 @@ Page: `/dashboard` and every other back-office page
 - The Ctrl+K Navigation list is every installed module, whatever your role. — *Source:* `src/components/CommandPalette.tsx` · `"const modules = useMemo(() => getInstalledModules(), []);"`
 - A manager's sidebar is built from a fixed list whose module groups leave out Client Management, Rostering, Helpdesk and Timesheets. — *Source:* `src/lib/provider-workspace.ts` · `"label: "Care modules", moduleIds: ["manager-dashboard", "sil-homes", "auditor-portal", "field-service", "appointments"]"`
 - Pages such as Billing Ops are fixed sidebar links, not modules, so neither search lists them; managers don't get those links because they have the Provider Operations sidebar. — *Source:* `src/components/AppSidebar.tsx` · `"{ id: "billing-ops", label: "Billing Ops", icon: Banknote, route: "/admin/billing-ops", group: "finance", lead: true, show: umbrella },"`
+- The Provider Operations pages (Intake pipeline to Plan reviews) are linked only from the Provider Operations sidebar, which company admins never get, although their routes admit company admins. — *Source:* `src/components/AppSidebar.tsx` · `"const isProviderOps = !devBypass && !isReadOnly && !isWorkerOnly && roles.includes("manager") && !isAdmin"` ; `src/lib/provider-workspace.ts` · `"{ id: "roster", label: "Roster builder", route: "/ops/roster", moduleId: "planning", badge: "roster" },"` ; `src/App.tsx` · `"<Route path="/ops/roster" element={<ModuleRoute moduleId="planning" roles={MANAGER_ROLES}>"`
+- Outside the sidebar, the only link to Billing Ops is the button on Subcontractor Claims for a payment that needs two approvers. — *Source:* `src/pages/SubcontractorClaims.tsx` · `"<Link to="/admin/billing-ops">Pay in Billing Ops (2 approvers)</Link>"`
 - A role a page doesn't admit is sent to its home page, without a message. — *Source:* `src/components/ProtectedRoute.tsx` · `"return <Navigate to={landingRouteForRoles(roles)} replace />;"` ; `src/pages/Login.tsx` · `"if (roles.includes("employee")) return employeeHomeRoute(coordination);"`
 - Your organisation's Audit Reports page is not a module, and the sidebar link named Audit Reports is a PRTCAS-only page, so neither search nor the sidebar lists it. — *Source:* `src/App.tsx` · `"<Route path="/audit-reports" element={<ModuleRoute moduleId="manager-dashboard""` ; `src/components/AppSidebar.tsx` · `"route: "/admin/audit-reports", group: "platform", lead: true, prtcasOnly: true"`
 
 ### Not available
-> The sidebar leaves out pages your role can open. Managers have no link to **Client Management**, **Rostering**, **Helpdesk**, **Timesheets**, **Audit Reports**, **Billing Ops**, **Subcontractor Claims**, **Restricted payments**, **Reportable incidents**, **Ops Inbox**, **Worker support**, **Job board approvals**, **Form Submissions** or **Coordination**, and company admins have none to **Compliance register** or **Audit Reports** (GAP-016). Employees and viewers can open **Leave Management** and **Attendances**, but neither is in their sidebar (GAP-024).
+> The sidebar leaves out pages your role can open. Managers have no link to **Client Management**, **Rostering**, **Helpdesk**, **Timesheets**, **Audit Reports**, **Billing Ops**, **Subcontractor Claims**, **Restricted payments**, **Reportable incidents**, **Ops Inbox**, **Worker support**, **Job board approvals**, **Form Submissions** or **Coordination** (GAP-016). Company admins have none to **Intake pipeline**, **Care plan intake**, **Service agreements**, **Roster builder**, **Compliance register**, **Costing & invoicing**, **Capacity**, **Plan reviews** or **Audit Reports** (GAP-016, NEW-shared-14). Employees and viewers can open **Leave Management** and **Attendances**, but neither is in their sidebar (GAP-024).
+>
+> Nothing in the app links to **Restricted payments** or **Reportable incidents**. Type the address instead: `/admin/restricted-payments`, `/admin/reportable-incidents`, or `/admin/billing-ops` when Subcontractor Claims shows no Billing Ops button (NEW-shared-15). The Provider Operations pages are at `/ops/pipeline`, `/ops/care-plan`, `/ops/agreements`, `/ops/roster`, `/ops/compliance`, `/ops/costing`, `/ops/capacity` and `/ops/reviews`.
 
 ### Related
 - [Search for a page or a record](#search-for-a-page-or-a-record)
@@ -330,7 +341,7 @@ roles: [platform_admin, company_admin, manager]
 modules: []
 surface: desktop
 route: /dashboard
-lead: The sidebar doesn't list every page you can open, so use search or a link to reach the rest.
+lead: The sidebar doesn't list every page you can open, so use search, a notification link or the page's address to reach the rest.
 ```
 
 ## Open the Admin page

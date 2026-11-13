@@ -42,6 +42,31 @@ id. They go to the owner for the register (decision D9). Ids are numbered by pag
   tab. GAP-012 lists only Create Organisation and Users & Permissions. Evidence:
   `src/components/admin/GlobalControlWizard.tsx` `{ label: "Delete Organisation", route: "/settings", description: "Admin-only, strict verification", adminOnly: true }`
   (the deletion banner links `/settings?tab=danger`).
+- NEW-shared-14: GAP-016 is incomplete for company admins. They have no sidebar link to any of the eight
+  Provider Operations pages (Intake pipeline, Care plan intake, Service agreements, Roster builder,
+  Compliance register, Costing & invoicing, Capacity, Plan reviews), not only Compliance register, although
+  every `/ops/*` route admits them. Neither search lists them, because they aren't modules. Evidence:
+  `src/components/AppSidebar.tsx`
+  `const isProviderOps = !devBypass && !isReadOnly && !isWorkerOnly && roles.includes("manager") && !isAdmin`
+  (only that sidebar body renders `PROVIDER_CARE_OPS`, `src/lib/provider-workspace.ts`); `SIDEBAR_GROUPS` and
+  `FIXED_LINKS` hold no `/ops/*` route; `src/App.tsx` `/ops/*` routes use `roles={MANAGER_ROLES}`.
+- NEW-shared-15: Managers have no way in to **Restricted payments** or **Reportable incidents** other than
+  typing the address: no sidebar link, no search result, no notification and no in-app link. **Billing Ops**
+  is linked only from **Pay in Billing Ops (2 approvers)** on Subcontractor Claims, shown when a payment
+  needs two approvers. At 444becf no help guide (hand-written or generated) has a route to
+  `/admin/billing-ops`, `/admin/restricted-payments`, `/admin/reportable-incidents`, `/ops-inbox`,
+  `/job-board-approvals`, `/admin/submissions` or `/coordination`, and design §3.6 plans none for the last
+  four, so "Take me there" is not a way in. The getting-around page gives the addresses. Evidence:
+  `src/App.tsx` (routes at `/admin/restricted-payments`, `/admin/reportable-incidents`, `/admin/billing-ops`
+  admit managers); no `supabase/migrations` or `supabase/functions` file links any of the three;
+  `src/pages/SubcontractorClaims.tsx` `<Link to="/admin/billing-ops">Pay in Billing Ops (2 approvers)</Link>`.
+- NEW-shared-16: Record search runs for every role, but every record result routes to a page that admits only
+  managers, company admins and platform admins. An employee or viewer who chooses a client, staff, care plan
+  or invoice result is returned to their home page with no message. Evidence:
+  `supabase/migrations/20260923120000_global_search.sql` (routes `/client-management`, `/hr/employees/<id>`,
+  `/finance`); `src/components/GlobalSearch.tsx` and `src/components/CommandPalette.tsx` call `searchRecords`
+  for any tenant user; `src/App.tsx` `/client-management`, `/hr/employees/:id` and `/finance` use
+  `roles={MANAGER_ROLES}`.
 
 ### Sign-in and two-factor authentication
 
@@ -81,7 +106,11 @@ id. They go to the owner for the register (decision D9). Ids are numbered by pag
   events to every care organisation. Evidence: `src/components/NotificationPreferences.tsx` writes
   `notification_preferences` (`CHANNELS = ["in_app", "email"]`), and no edge function or other `src/` file
   reads it; the only SQL reader is `supabase/migrations/20261002040400_shift_swap_colleague_accept.sql`
-  `select 1 from public.notification_preferences p where p.user_id = e.user_id`.
+  `select 1 from public.notification_preferences p where p.user_id = e.user_id`. The hand-written guide
+  `notification-preferences` (`src/lib/help/guides.ts`, summary "Switch individual notifications on or
+  off.", keywords include "stop emails") still promises the switches work and is the in-app answer for
+  "stop emails". It needs correcting, for example by generating it from the profile page's task; the pages
+  that link it say it overstates the switches.
 - NEW-shared-32: The Language box in Appearance → Language & Region translates nothing, because no screen
   calls the translation function. Picking Arabic sets right-to-left only at the moment you choose it: after a
   reload the page is left-to-right again while the box still shows Arabic. Evidence: `src/lib/i18n.tsx`
@@ -156,9 +185,9 @@ id. They go to the owner for the register (decision D9). Ids are numbered by pag
   `src/lib/help/capabilities.ts` (`writtenAnswers` needs captured screens).
 - NEW-shared-62: When an organisation's own desk (its Helpdesk, or its admins and managers) replies to a
   help-assistant question, the notification "Reply to your request {ref}" links to `/worker?tab=tickets`, not
-  to the help-assistant conversation (ProtectorCare replies link to `/dashboard?help=…`). `/worker` doesn't
-  admit viewers, so a viewer gets a link to a page they can't open. The reply still shows under Your
-  questions. Evidence: `supabase/migrations/20260930050000_helpdesk.sql` `_helpdesk_requester_link`
+  to the help-assistant conversation (ProtectorCare replies link to `/dashboard?help=…`) when the requester's
+  login is linked to a staff record. `/worker` admits neither managers nor viewers, so they get a link to a
+  page they can't open. The reply still shows under Your questions. Evidence: `supabase/migrations/20260930050000_helpdesk.sql` `_helpdesk_requester_link`
   (`when 'worker' then '/worker?tab=tickets'`); `supabase/migrations/20261028190000_help_handover.sql`
   `_help_conversation_link`; `src/App.tsx` `/worker` roles `employee`, `company_admin`, `platform_admin`.
 
@@ -166,8 +195,8 @@ id. They go to the owner for the register (decision D9). Ids are numbered by pag
 
 - NEW-shared-71 (*Security*, owner to decide): Accepting a team invitation, which grants roles and team
   membership, works on a password-only session. `/accept-invite/:id` is outside the MFA redirect, and the
-  accept function does not check the session's assurance level. The page says the code is asked for on the
-  way to the home page, without calling it a gap. Evidence: `src/App.tsx`
+  accept function does not check the session's assurance level. The page cites it in the email task's Not
+  available section. Evidence: `src/App.tsx`
   `<Route path="/accept-invite/:id" element={<LP><AcceptInvite /></LP>} />`;
   `supabase/migrations/20260723050000_entity_worker_invitation_handshake.sql` `accept_entity_worker_invitation`
   (no `aal` check); `src/components/ProtectedRoute.tsx` `if (mfaRequired && location.pathname !== "/mfa")`.
