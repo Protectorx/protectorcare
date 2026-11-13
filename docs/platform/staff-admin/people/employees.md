@@ -33,7 +33,7 @@ sources:
   - supabase/migrations/20261002020400_portal_access_suspend_remove.sql
   - supabase/migrations/20261019101000_schads_mapping_for_new_workers_and_award_rates.sql
 covers: [add-employee, edit-remove-employee, employee-profile-schads, invite-worker-mobile]
-gaps: [GAP-001, GAP-044, GAP-045]
+gaps: [GAP-001, GAP-044, GAP-045, NEW-staff-admin-people-11, NEW-staff-admin-people-12, NEW-staff-admin-people-13, NEW-staff-admin-people-61]
 status: current
 last_verified: 444becf
 ---
@@ -76,7 +76,7 @@ Page: `/hr` · Tab: **Employees**
 5. Click **Add**.
 
 ### What you see after
-- A confirmation that the employee was added appears, the box closes, and the person is in the list as **Active**. The list shows the first 50 employees in name order.
+- A confirmation that the employee was added appears, the box closes, and the person is in the list as **Active**.
 - They have no login yet. To give them the phone app, click **Invite to mobile** on their row.
 - Before you roster them, record their qualifications on the **Qualifications** tab of their profile.
 
@@ -99,6 +99,8 @@ Page: `/hr` · Tab: **Employees**
 ### Not available
 > Adding an employee doesn't create a back-office login, and there's no in-app way to add a new office login to your organisation (GAP-001). For a new office staff member who needs to sign in to the back office, contact ProtectorCare support.
 
+> The list shows only the first 50 employees in name order. Once you have more than 50, someone whose name sorts after the 50th isn't shown after you add them (NEW-staff-admin-people-12).
+
 ### Related
 - Guide `add-employee`
 - [Invite a worker to the phone app](#invite-a-worker-to-the-phone-app)
@@ -115,7 +117,7 @@ Removing doesn't erase the record: a company admin can restore it from the **Dat
 - Only company admins and platform admins can restore a removed employee. The Data Recycle Bin admits only them.
 
 ### Before you start
-- If the worker uses the phone app, remove their app access on **Portals** → **Worker portal** before you remove them. Once the record is removed, Portals can't change their app access.
+- If the worker uses the phone app and their row on **Portals** → **Worker portal** offers **Remove**, remove their app access there first. Once the record is removed, Portals can't change their app access.
 
 ### Where
 | You are | How to get there |
@@ -137,7 +139,6 @@ Page: `/hr` · Tab: **Employees**
 ### What you see after
 - A confirmation that the employee was updated or removed appears. A removed employee disappears from the list and from **Total Employees**.
 - **Export** downloads a CSV file with the date in its name, holding each employee's name, department, position, email and status. It holds everyone on the list, whatever you have typed in the search box.
-- The list loads at most 50 employees, in name order. With more than 50, the search, the filter, the counts and **Export** cover only those first 50.
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -154,9 +155,14 @@ Page: `/hr` · Tab: **Employees**
 - The export file is named employees with today's date, and has the columns Name, Department, Position, Email and Status. — *Source:* `src/pages/HR.tsx` · `"exportToCsv("employees", ["Name", "Department", "Position", "Email", "Status"],"` ; `src/lib/export-csv.ts` · `"new Date().toISOString().slice(0, 10)}.csv"`
 - Each add, change and removal is also written to your organisation's audit log. — *Source:* `src/lib/module-action.ts` · `"logAuditAction(tenantId, userId, action, entityType, entityId, null, ctx?.entityData);"`
 
+### Not available
+> Removing an employee doesn't sign them out of the phone app: their phone sessions keep working until they expire, and an unused set-up link still works (NEW-staff-admin-people-11). **Portals** can remove app access only for a worker whose web login is linked to their record (NEW-staff-admin-people-61). For any other worker who uses the phone app, contact ProtectorCare support before you remove them.
+
+> The list loads at most 50 employees, in name order. With more than 50, the search, the **Department** filter, the counts and **Export** cover only those first 50 (NEW-staff-admin-people-12).
+
 ### Related
 - [Add an employee](#add-an-employee)
-- [Set a worker's SCHADS level and employment type](#set-a-workers-schads-level-and-employment-type): the SCHADS level and employment type are on the profile, not in the Edit Employee box.
+- [Set a worker's SCHADS level and employment type](#set-a-workers-schads-level-and-employment-type): the SCHADS level and employment type are on the profile, not in the Edit Employee box. The profile's Overview tab also holds the name, email, phone, department, position and salary, saved with Save changes.
 
 ### Help guide
 ```help-guide
@@ -223,6 +229,8 @@ Page: `/hr` · Tab: **Employees**
 ### Not available
 > The phone app opens only on a phone: on an iPad or a computer it sends the worker to the staff sign-in page (GAP-045). The phone app has no way to reset a forgotten PIN, so a worker who has forgotten theirs needs a new link from you (GAP-044).
 
+> If copying fails, the message tells you to select the link from the console, but the link isn't written there. If **Copy link** does nothing at all, your browser isn't letting ProtectorCare copy: allow clipboard access and send a new invite (NEW-staff-admin-people-13).
+
 ### Related
 - [Add an employee](#add-an-employee)
 - [Approve a worker's onboarding or ask for changes](onboarding-and-profile-changes.md#approve-a-workers-onboarding-or-ask-for-changes)
@@ -283,6 +291,7 @@ Page: `/hr/employees/:id` · Tab: **Overview** (`?tab=overview`)
 - An active worker gets an unconfirmed classification automatically, copied from the employee record where it has a level and employment type. The award stream is never copied, because the record doesn't hold one. — *Source:* `supabase/migrations/20261019101000_schads_mapping_for_new_workers_and_award_rates.sql` · `"The award stream is never on the employee record, so it is left empty"`
 - Payroll reads the confirmed classification first and falls back to the employee record. — *Source:* `src/lib/payroll-engine.ts` · `"to the employee record when no confirmed mapping exists (pre-cutover / legacy resolution)."` ; `src/lib/payroll-engine.ts` · `"schadsLevel: map?.classification_level ?? emp?.schads_level ?? 0,"`
 - If a worker has no level in either place, payroll doesn't price their hours and marks them as needing review. — *Source:* `src/lib/payroll-engine.ts` · `"reason: emp.schadsLevel > 0 ? "no_award_rate" : "no_schads_level","` ; `src/pages/Payroll.tsx` · `"no SCHADS classification"`
+- If a worker has no confirmed classification and no employment type on their profile, payroll treats them as full-time or part-time, not casual. — *Source:* `src/lib/payroll-engine.ts` · `"casual" ? "casual" : "full_time_part_time"`
 
 ### Related
 - [Add an employee](#add-an-employee)

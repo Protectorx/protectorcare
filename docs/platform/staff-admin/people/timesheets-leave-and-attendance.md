@@ -40,7 +40,7 @@ sources:
   - supabase/migrations/20261028120000_worker_shift_guards_review_fixes.sql
   - supabase/migrations/20260927110000_roster_flags_publish.sql
 covers: [approve-timesheets, approve-leave, TS-01, TS-02]
-gaps: [GAP-016, GAP-025, GAP-026, GAP-040, GAP-053]
+gaps: [GAP-016, GAP-025, GAP-026, GAP-040, GAP-053, NEW-staff-admin-people-41, NEW-staff-admin-people-42, NEW-staff-admin-people-43, NEW-staff-admin-people-44, NEW-staff-admin-people-45, NEW-staff-admin-people-46]
 status: current
 last_verified: 444becf
 ---
@@ -120,6 +120,8 @@ Page: `/admin/timesheet-approvals`
 >
 > The daily "Timesheet outstanding" notification, sent to managers and company admins when a worker with completed shifts last week hasn't submitted, opens the Timesheets page. That page logs project time, not care-shift timesheets. Open **Timesheet Approvals** from the sidebar instead. (GAP-025)
 
+> The server doesn't stop a manager or admin deciding their own weekly timesheet, as it does for manual entries. If you also work shifts, ask someone else to decide your week (NEW-staff-admin-people-42).
+
 ### Related
 - Guide `approve-timesheets` (the hand-written in-app guide for this task)
 - [Approve or decline a worker's manual hours entry](#approve-or-decline-a-workers-manual-hours-entry)
@@ -177,6 +179,9 @@ Page: `/admin/timesheet-approvals`
 - An entry is linked to the worker's rostered shift that day when its start time falls between 2 hours before the shift starts and 2 hours after it ends. — *Source:* `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"and _start between s.start_time - interval '2 hours' and s.end_time + interval '2 hours'"`
 - Each decision is written to the audit log. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"case when _approve then 'manual_timesheet_approved' else 'manual_timesheet_declined' end"`
 
+### Not available
+> A new entry also sends managers and admins a "Timesheet correction" notification, but its link leads to a page that doesn't exist. Open **Timesheet Approvals** from the sidebar instead (NEW-staff-admin-people-41).
+
 ### Related
 - Guide `approve-timesheets` (its notes mention the Manual entries card)
 - [Approve or reject a worker's weekly timesheet](#approve-or-reject-a-workers-weekly-timesheet)
@@ -199,12 +204,12 @@ Let a daily job approve submitted weekly timesheets whose hours match the worker
 This is rule TS-01. Weeks that don't match become cards in the Ops Inbox for someone to decide.
 
 ### Who can do this
-- Company admins and platform admins. Managers can open the Ops Inbox, but the server saves the rule only for company admins and platform admins.
+- Company admins and platform admins. Managers can open the Ops Inbox and the policy box, but the server refuses their save.
 - The Ops Inbox needs the Manager Dashboard module to be switched on.
 
 ### Before you start
 - Workers submit their weeks from the web Worker Portal, and their shifts are rostered and completed. The job compares the hours submitted with completed rostered shifts only.
-- The rule is off until you turn it on, and its tolerance starts at 15 minutes.
+- The rule is off until someone turns it on, and its tolerance starts at 15 minutes. Organisations that had turned on the earlier automatic approval setting start with the rule on.
 
 ### Where
 | You are | How to get there |
@@ -222,7 +227,7 @@ Page: `/ops-inbox`
 6. Click **Save**.
 
 ### What you see after
-- "Policy updated — applies prospectively only" — the rule is saved and its version goes up by one. From the next daily run, each matching week is approved with the note "Auto-approved by rule TS-01 v{version}: attendance matched roster within {minutes} min", and its check-in records are locked as if you had approved it.
+- "Policy updated — applies prospectively only" — the rule is saved. A save that changes the tick or the tolerance raises the rule's version by one. From the next daily run, each matching week is approved with the note "Auto-approved by rule TS-01 v{version}: attendance matched roster within {minutes} min", and its check-in records are locked as if you had approved it.
 - The **Auto-approved (7d)** tile counts the weeks approved this way in the last 7 days.
 - To turn the rule off, open **Auto-approve policy** again, untick the box and click **Save**.
 
@@ -232,12 +237,17 @@ Page: `/ops-inbox`
 | "No submitted timesheets in the last 4 weeks — nothing to preview yet." | There is nothing to work out the preview from. | You can still save the rule. |
 
 ### Rules behind it
-- The rule is off unless you turn it on, with a tolerance of 15 minutes until you change it. While it is off, the job approves nothing and raises no cards. — *Source:* `supabase/migrations/20260908150000_phaseF1_ops_inbox.sql` · `"when 'TS-01' then '{"tolerance_minutes": 15, "geofence_required": false}'::jsonb"` ; `supabase/migrations/20260908150000_phaseF1_ops_inbox.sql` · `"if not v_rule.enabled then continue; end if;"`
+- For a new organisation the rule is off until someone turns it on, with a tolerance of 15 minutes until it is changed. While it is off, the job approves nothing and raises no cards. — *Source:* `supabase/migrations/20260908150000_phaseF1_ops_inbox.sql` · `"when 'TS-01' then '{"tolerance_minutes": 15, "geofence_required": false}'::jsonb"` ; `supabase/migrations/20260908150000_phaseF1_ops_inbox.sql` · `"if not v_rule.enabled then continue; end if;"`
 - The job runs once a day at 07:00 UTC (5 pm AEST, 6 pm AEDT). — *Source:* `supabase/migrations/20260803120000_timesheet_automation.sql` · `"SELECT cron.schedule('run-timesheet-automation', '0 7 * * *', 'SELECT public.run_timesheet_automation();');"`
 - A submitted week is approved when the worker has completed rostered shifts that week, and their hours are within the tolerance (or 2% of the rostered hours, if that is more) of the hours submitted. — *Source:* `supabase/migrations/20260908150000_phaseF1_ops_inbox.sql` · `"if v_rostered > 0 and abs(coalesce(rec.total_hours,0) - v_rostered) <= greatest(v_tol_hours, v_rostered*0.02) then"`
 - Every other submitted week becomes a **Timesheet variance** card in the Ops Inbox. — *Source:* `supabase/migrations/20260908150000_phaseF1_ops_inbox.sql` · `"rec.tenant_id, 'timesheet_delta', 'money',"`
 - Each change to the rule raises its version, and each automatic approval records the version that made it. — *Source:* `supabase/migrations/20260908150000_phaseF1_ops_inbox.sql` · `"new.version := old.version + 1;"`
 - Only company admins and platform admins can save the rule. — *Source:* `supabase/migrations/20260908150000_phaseF1_ops_inbox.sql` · `"and (public.has_role(auth.uid(), 'company_admin'::public.app_role)"`
+- If the **Tolerance (minutes)** box is empty or 0 when you save, 15 minutes is saved. — *Source:* `src/pages/OpsInbox.tsx` · `"Math.max(0, Number(ruleForm.tolerance_minutes) || 15)"`
+- Organisations that had turned on the earlier automatic approval setting were moved to this rule with it switched on and their earlier tolerance. — *Source:* `supabase/migrations/20260908150000_phaseF1_ops_inbox.sql` · `"Carry the legacy opt-in forward"`
+
+### Not available
+> A tolerance of 0 minutes can't be saved: 0, like an empty **Tolerance (minutes)** box, is saved as 15 minutes (NEW-staff-admin-people-43).
 
 ### Related
 - [Settle a timesheet variance in the Ops Inbox](#settle-a-timesheet-variance-in-the-ops-inbox)
@@ -263,7 +273,7 @@ Decide what happens to a submitted week whose hours don't match the roster: appr
 Page: `/ops-inbox`
 
 ### Steps
-1. In the sidebar, under **Care Operations**, open **Ops Inbox**. `→ /ops-inbox`
+1. Open the **Ops Inbox** the way the Where table shows for your role. `→ /ops-inbox`
 2. Find a card marked **Timesheet variance**. It names the worker, the hours submitted and rostered, and the week.
 3. Click the action you want: **Approve the submitted hours**, **Trim to the rostered hours** or **Reject back to the worker**. The suggested one is highlighted.
 
@@ -301,6 +311,7 @@ Approved leave blocks the worker's shifts on those days from being published on 
 ### Before you start
 - The worker has asked for leave in the phone app or the web Worker Portal, or someone in the office added it on the Time Off page.
 - A request from the phone app also sends managers and admins a "Leave request" notification. It opens the Time Off page, which has the same approve and reject buttons.
+- Each request shows the type the worker chose. Family and domestic violence leave shows as fdv.
 
 ### Where
 | You are | How to get there |
@@ -318,7 +329,7 @@ Page: `/hr` · Tab: **Leave Requests**
 ### What you see after
 - A message confirms the leave request was updated. Its status changes to approved or rejected, and the two buttons disappear.
 - The **Pending Leaves** count at the top goes down.
-- On the roster, any shift of that worker on a day of approved leave is flagged "Worker has approved leave this day.", and that week can't be published until the shift is moved.
+- On the roster, any shift of that worker on a day of approved leave is flagged "Worker has approved leave this day.", and that week can't be published until the shift is given to another worker or moved off that day.
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -334,6 +345,9 @@ Page: `/hr` · Tab: **Leave Requests**
 - Deciding on this tab saves only the new status and who decided. Deciding on the Time Off page also closes any matching request in the approvals engine, and approving there adds a note to the worker's activity and starts any "leave approved" workflow. — *Source:* `src/pages/HR.tsx` · `"updateMut("leave_requests", id, { status: status as any, reviewed_by: user.id }"` ; `src/pages/TimeOff.tsx` · `"dbRpc("close_approval_for_entity", { _entity_type: "leave", _entity_id: id, _status: status })"` ; `src/lib/automations/timeoff-attendance.ts` · `"triggerWorkflow("leave_approved", tenantId, {"`
 - A request from the phone app can't overlap the worker's other pending or approved leave. — *Source:* `supabase/migrations/20260927100000_fix_first_hardening.sql` · `"raise exception 'overlapping_leave';"`
 
+### Not available
+> Family and domestic violence leave shows as its raw type, fdv, to every manager on the leave lists, although the audit log records it only as confidential (NEW-staff-admin-people-46).
+
 ### Related
 - Guide `approve-leave` (the hand-written in-app guide for this task)
 - [Add a leave request for a worker on the Time Off page](#add-a-leave-request-for-a-worker-on-the-time-off-page)
@@ -345,7 +359,8 @@ Record leave for a worker from the office.
 The same page lists every leave request and shows each worker's leave balance.
 
 ### Who can do this
-- Managers, company admins and platform admins. The page needs the Leave Management module to be switched on.
+- Managers, company admins and platform admins, from the sidebar. The page needs the Leave Management module to be switched on.
+- The page address itself isn't limited to these roles, but employees and viewers have no sidebar link to it. A login linked to a worker record sees only that worker's own requests and can't approve any.
 
 ### Before you start
 - The worker is on the Employees list. Removed employees aren't offered.
@@ -385,11 +400,17 @@ Page: `/time-off`
 
 ### Rules behind it
 - If your organisation has a leave approval workflow set up, a request added here also starts it, sized by the number of business days. Without one, nothing extra happens. — *Source:* `src/pages/TimeOff.tsx` · `"business days is passed as the amount so duration-gated steps (e.g. long leave → higher"`
+- A worker's own login sees and changes only their own leave requests, and can't save an approved status. — *Source:* `supabase/migrations/20260723070000_worker_scoped_rls_sweep.sql` · `"'leave_requests','payslips','shift_pay','payroll_entries','super_records','appraisals',"` ; `supabase/migrations/20260723140000_module3b_leave_rpcs.sql` · `"OR public.my_employee_id() IS NULL OR status <> 'approved');"`
 - Requests added here aren't checked against the worker's other leave. Only requests from the phone app are. — *Source:* `src/pages/TimeOff.tsx` · `"const created = await insertMutation<{ id: string }>("leave_requests", {"` ; `supabase/migrations/20260927100000_fix_first_hardening.sql` · `"raise exception 'overlapping_leave';"`
 - Balances are worked out each time the page opens, from the hire date, the employment type and approved leave. A worker with no hire date accrues nothing. — *Source:* `src/components/LeaveBalances.tsx` · `"select("id, full_name, hire_date, schads_employment_type")"` ; `src/lib/leave-engine.ts` · `"if (!hire || !asOf || asOf < hire) return 0;"`
 - Casual workers accrue no paid leave. Part-time workers are treated as working half of full-time hours, whatever their contract says. — *Source:* `src/lib/leave-engine.ts` · `"case "casual": return 0;"` ; `src/lib/leave-engine.ts` · `"return 0.5; // FLAG: proxy until contracted ordinary hours are tracked"`
 - Sick and personal leave both count against the personal/carer's balance. Unpaid leave counts against none. — *Source:* `src/lib/leave-engine.ts` · `"default: return null; // unpaid / other"`
 - The entitlements used are the ones in the note under the table. — *Source:* `src/components/LeaveBalances.tsx` · `"NES minimums: annual 4 wks/yr, personal/carer's 10 days/yr. Long service default 13 wks after 10 yrs"`
+
+### Not available
+> **New Request** offers only **Annual**, **Sick**, **Personal** and **Unpaid**, so family and domestic violence leave can't be recorded from the office (NEW-staff-admin-people-46).
+
+> The page's address isn't limited to managers and admins: a viewer, or any login without a worker record, who types it can add, approve or reject leave (NEW-staff-admin-people-45).
 
 ### Related
 - [Approve or reject a leave request](#approve-or-reject-a-leave-request)
@@ -401,7 +422,8 @@ Check a worker in when they start work and out when they finish, from the office
 These records aren't linked to a shift or a client.
 
 ### Who can do this
-- Managers, company admins and platform admins. The page needs the Attendances module to be switched on.
+- Managers, company admins and platform admins, from the sidebar. The page needs the Attendances module to be switched on.
+- The page address itself isn't limited to these roles, but employees and viewers have no sidebar link to it. A login linked to a worker record sees and changes only that worker's own records.
 
 ### Before you start
 - The worker is on the Employees list.
@@ -434,6 +456,9 @@ Page: `/attendances`
 - The list shows the 200 most recent records. — *Source:* `src/pages/Attendances.tsx` · `"order("check_in", { ascending: false }).limit(200)"`
 - A worker's own login sees and changes only their own records, and can't delete any. — *Source:* `supabase/migrations/20260723070000_worker_scoped_rls_sweep.sql` · `"'document_compliance','shift_alerts','shift_compliance_records','geofence_violations','attendances',"`
 - A payroll run counts closed check-ins from this page as well as shift check-ins. When both have the same worker and check-in time, only the shift record counts. — *Source:* `src/lib/payroll-engine.ts` · `"Payroll must aggregate BOTH, or a"` ; `src/lib/payroll-engine.ts` · `"const hrDeduped = hrRows.filter((r) => !careKeys.has(key(r)));"`
+
+### Not available
+> The page's address isn't limited to managers and admins: a viewer, or any login without a worker record, who types it can check workers in and out (NEW-staff-admin-people-45).
 
 ### Related
 - [Approve or decline a worker's manual hours entry](#approve-or-decline-a-workers-manual-hours-entry)
@@ -479,11 +504,14 @@ Page: `/expenses`
 - When a claim is added on this page, its amount sets its tier: under $50 is approved straight away, $50 to $500 is marked for coordinator approval and over $500 for finance. — *Source:* `src/pages/Expenses.tsx` · `"if (amount < 50) return { tier: "auto", status: "approved" };"`
 - The tier isn't checked when a claim is approved: anyone who can open this page can approve a claim of any amount. — *Source:* `src/pages/Expenses.tsx` · `"onClick={() => updateStatus.mutate({ id: r.id, status: "approved" })}"`
 - A bill is created only when a claim is approved from the list, and only one per claim. A claim approved automatically under $50 gets none. — *Source:* `src/pages/Expenses.tsx` · `"if (result.status === "approved" && tenant && user) {"` ; `src/lib/automations/expenses-finance.ts` · `"if (existing && existing.length > 0) return;"`
+- **Post to Accounting** only changes the claim's status to posted. Nothing is sent to an accounting system. — *Source:* `src/pages/Expenses.tsx` · `"updateStatus.mutate({ id: r.id, status: "posted" })"`
 - Approving or rejecting from the list keeps the approvals engine in step. — *Source:* `src/pages/Expenses.tsx` · `"dbRpc("close_approval_for_entity", { _entity_type: "expense", _entity_id: id, _status: status })"`
 - The list shows the 50 most recent claims by date. — *Source:* `src/pages/Expenses.tsx` · `".order("expense_date", { ascending: false })"`
 
 ### Not available
 > A claim from the phone app has no receipt attached, and its date is the day it was sent. (GAP-040)
+
+> **Post to Accounting** only marks the claim as posted. Nothing is sent to an accounting system (NEW-staff-admin-people-44).
 
 ### Related
 - [Approve or reject a leave request](#approve-or-reject-a-leave-request)

@@ -15,15 +15,25 @@ sources:
   - src/lib/admin-design.ts
   - src/components/QueryError.tsx
   - src/components/AppSidebar.tsx
+  - src/components/provider/ProviderSidebarBody.tsx
   - src/lib/provider-workspace.ts
   - src/lib/modules.ts
+  - src/App.tsx
+  - src/pages/Admin.tsx
   - src/components/security/MfaSettingsCard.tsx
+  - src/lib/payg-tax.ts
+  - src/lib/payroll-engine.ts
   - supabase/migrations/20260930030000_worker_onboarding_readiness.sql
+  - supabase/migrations/20260723060000_worker_scoped_rls_foundation.sql
+  - supabase/migrations/20260807104000_shift_not_taken_path.sql
+  - supabase/migrations/20260722070000_employees_bank_cutover.sql
+  - supabase/migrations/20261028100000_worker_shift_guards.sql
+  - supabase/migrations/20260928130000_admin_prtcas_design.sql
   - supabase/migrations/20261002050200_tier2_mfa_bank_super.sql
   - supabase/migrations/20260724010000_module6b_profile_change_review_cooling_off.sql
   - supabase/migrations/20261029130000_two_person_identity.sql
 covers: [review-onboarding, approve-profile-change]
-gaps: [GAP-001, GAP-049, GAP-052]
+gaps: [GAP-001, GAP-049, GAP-052, NEW-staff-admin-people-31, NEW-staff-admin-people-32]
 status: current
 last_verified: 444becf
 ---
@@ -36,7 +46,8 @@ their first-shift checklist and their tax file number (TFN) declaration, then ap
 send the onboarding back with a note. **Profile Change Approvals** is where a worker's later changes to
 their bank, super or emergency-contact details wait for a company admin. Emergency-contact changes apply
 as soon as they are approved. Bank and super changes need an approver whose session is verified with
-MFA, can need a second approver, and apply only after a 24-hour cooling-off that either side can stop.
+MFA, can need a second approver, and apply only after a 24-hour cooling-off. During it, an admin can
+cancel the change, and so can the worker from the web Worker Portal.
 
 ## Approve a worker's onboarding or ask for changes
 
@@ -87,7 +98,7 @@ Page: `/hr/onboarding-approvals` · Tab: **Pending**
 | "You don't have permission to do that." | The server refused the decision: your login isn't a manager or admin of the worker's organisation, or the worker's record has been removed. | Reload the page. If it happens again, ask a company admin. |
 
 ### Rules behind it
-- Only a manager, company admin or platform admin of the worker's own organisation can approve or send back onboarding. — *Source:* `supabase/migrations/20260930030000_worker_onboarding_readiness.sql` · `"if e.id is null or not public.is_tenant_staff(v_uid) or e.tenant_id is distinct from public.get_user_tenant_id(v_uid) then"`
+- Only a manager, company admin or platform admin of the worker's own organisation can approve or send back onboarding. — *Source:* `supabase/migrations/20260930030000_worker_onboarding_readiness.sql` · `"if e.id is null or not public.is_tenant_staff(v_uid) or e.tenant_id is distinct from public.get_user_tenant_id(v_uid) then"` ; `supabase/migrations/20260723060000_worker_scoped_rls_foundation.sql` · `"OR public.has_role(_uid,'company_admin'::app_role)"`
 - Sending the onboarding back needs at least 10 characters of feedback. The server checks this too, not just the panel. — *Source:* `supabase/migrations/20260930030000_worker_onboarding_readiness.sql` · `"length(btrim(coalesce(_reason, ''))) < 10"`
 - Approving marks the worker approved and active, and clears any earlier feedback. — *Source:* `supabase/migrations/20260930030000_worker_onboarding_readiness.sql` · `"onboarding_rejection_reason = null, is_active = true"`
 - **Approve anyway** appears when a required checklist item, other than the approval itself, is still missing. It is a warning only: you can still approve. — *Source:* `src/components/hr/OnboardingReviewDrawer.tsx` · `"r.items.filter((i) => i.required && !i.done && i.key !== "approval")"`
@@ -174,6 +185,9 @@ Page: `/hr/onboarding-approvals`
 - The declaration is recorded as a paper form entered by you, and the audit log records it without the number. — *Source:* `supabase/migrations/20260930030000_worker_onboarding_readiness.sql` · `"_study_loan, _signed_name, 'staff_paper', auth.uid());"` ; `supabase/migrations/20260930030000_worker_onboarding_readiness.sql` · `"-- Audit without the number."`
 - Payroll uses each worker's current declaration to work out the tax withheld. — *Source:* `src/lib/payroll-engine.ts` · `"Each worker's current TFN declaration decides how their pay is withheld."`
 
+### Not available
+> A worker who hasn't sent their onboarding yet isn't listed on **Pending**, **Approved** or **Changes requested**, so you can't record their paper declaration until they send it. The employee profile has no place to record one either (NEW-staff-admin-people-32).
+
 ### Related
 - [Approve a worker's onboarding or ask for changes](#approve-a-workers-onboarding-or-ask-for-changes)
 
@@ -238,7 +252,9 @@ Page: `/admin/profile-change-approvals`
 - Company admins and platform admins of the organisation are notified when a worker raises a request. — *Source:* `supabase/migrations/20260724010000_module6b_profile_change_review_cooling_off.sql` · `"AND ur.role IN ('company_admin','platform_admin')"`
 
 ### Not available
-> There's no in-app way to add a new office login to your organisation (GAP-001). If dual approval is on and you are the only company admin, give the company admin role to another existing login in your organisation on the Admin page, or contact ProtectorCare support for a new login.
+> There's no in-app way to add a new office login to your organisation (GAP-001). If dual approval is on and you are the only company admin, give the company admin role to another existing login in your organisation on the **Users & Roles** tab of the Admin page, or contact ProtectorCare support for a new login.
+
+> The "Profile change request" notification opens the Worker Portal, not this page. Open **Profile Change Approvals** from the sidebar instead (NEW-staff-admin-people-31).
 
 ### Related
 - [Cancel a bank or super change during its cooling-off](#cancel-a-bank-or-super-change-during-its-cooling-off)

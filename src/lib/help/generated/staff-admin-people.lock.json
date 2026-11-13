@@ -1,0 +1,58 @@
+{
+  "add-qualification": {
+    "version": 1,
+    "hash": "34605a83d0940869"
+  },
+  "approve-bank-change": {
+    "version": 1,
+    "hash": "1b72e0edf2059ab5"
+  },
+  "approve-manual-hours": {
+    "version": 1,
+    "hash": "e12bceb5a5753086"
+  },
+  "approve-onboarding": {
+    "version": 1,
+    "hash": "e41bcbd2fc1fb19e"
+  },
+  "award-cutover": {
+    "version": 1,
+    "hash": "d990cb6884b16f8a"
+  },
+  "chase-compliance": {
+    "version": 1,
+    "hash": "39ca9e614a596547"
+  },
+  "edit-remove-employee": {
+    "version": 1,
+    "hash": "3d779e1b10941034"
+  },
+  "fix-cannot-roster": {
+    "version": 1,
+    "hash": "19fca28a4d8d3ce1"
+  },
+  "invite-worker-mobile": {
+    "version": 1,
+    "hash": "2036420cb917e338"
+  },
+  "portal-access-manage": {
+    "version": 1,
+    "hash": "e110d8b25ca49e18"
+  },
+  "portal-request-review": {
+    "version": 1,
+    "hash": "0a8e52c774e69b57"
+  },
+  "record-screening": {
+    "version": 1,
+    "hash": "c899704b845985b6"
+  },
+  "run-payroll": {
+    "version": 1,
+    "hash": "59c3b2f4ed12b1dd"
+  },
+  "set-schads-level": {
+    "version": 1,
+    "hash": "24dbee51261b9858"
+  }
+}

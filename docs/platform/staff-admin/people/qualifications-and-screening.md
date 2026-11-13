@@ -44,7 +44,7 @@ sources:
   - supabase/migrations/20260308160316_c25f19a9-5894-4270-91e5-99b006f0592b.sql
   - supabase/functions/compliance-expiry-reminders/index.ts
 covers: [add-qualification, record-screening, chase-compliance]
-gaps: [GAP-016, GAP-017, GAP-019, GAP-049, GAP-050]
+gaps: [GAP-016, GAP-017, GAP-019, GAP-049, GAP-050, NEW-staff-admin-people-21, NEW-staff-admin-people-22, NEW-staff-admin-people-23, NEW-staff-admin-people-24, NEW-staff-admin-people-25]
 status: current
 last_verified: 444becf
 ---
@@ -95,12 +95,12 @@ Page: `/hr/employees/:id` · Tab: **Qualifications** (`?tab=qualifications`)
 6. Enter the **Expiry date**.
 7. If **Issuing state** is marked with an asterisk, choose the state that issued it.
 8. Fill in **Qualification number**, **Issue date** and **Notes** if you have them.
-9. To attach the certificate, choose the file under **Document (PDF, JPG, PNG, HEIC — max 10MB)**.
+9. To attach the certificate, choose the file under **Document (PDF, JPG, PNG, HEIC — max 10MB)**. When you renew, choose the file again even if **Existing document attached** is shown.
 10. Click **Save**.
 
 ### What you see after
 - "Qualification saved" — the dialog closes and the qualification is listed with its expiry date and a status: **Valid**, **Expires soon** (30 days or less), **Expires this week** or **Expired**.
-- If you attached a certificate, **View** on its row opens it.
+- If you chose a file, **View** on its row opens it. If you didn't, the row shows **No document**, even when the record you renewed had a certificate.
 - The qualification now counts for the roster check, and it appears in the **Compliance register** with its expiry date.
 
 ### If something goes wrong
@@ -117,6 +117,7 @@ Page: `/hr/employees/:id` · Tab: **Qualifications** (`?tab=qualifications`)
 - **Save** stays greyed out until you have chosen a type and an expiry date, and the issuing state when the type needs one (Police Check and the state working-with-children and vulnerable-people checks). — *Source:* `src/components/employees/QualificationDialog.tsx` · `"disabled={!type || !expiryDate || (stateRequired && !state)"`
 - The server refuses a qualification with no expiry date. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"IF _expiry_date IS NULL THEN RAISE EXCEPTION 'Expiry date is required'; END IF;"`
 - A worker has one current qualification of each type. Saving one marks the earlier record of that type as deleted, so a renewal replaces the old expiry date. — *Source:* `src/components/employees/QualificationDialog.tsx` · `"Saving replaces any existing qualification of the same type for this employee."` ; `supabase/migrations/20261029130000_two_person_identity.sql` · `"UPDATE public.employee_qualifications SET deleted_at = now()"`
+- A renewal is saved as a new record, and the certificate on the old record isn't copied to it. Only a file you choose in the dialog is attached. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"issuing_state, issue_date, expiry_date, notes, created_by"` ; `src/components/employees/QualificationDialog.tsx` · `"if (file && qualId) {"`
 - Only managers, company admins and platform admins of the worker's organisation can add, renew or remove a qualification. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"RAISE EXCEPTION 'Only managers or admins may modify employee qualifications';"`
 - The type list shows the types for your organisation's care services. **Show all types** lists every type. — *Source:* `src/components/employees/QualificationDialog.tsx` · `"if (showAll || typeSegmentMap.length === 0) return ALL_QUALIFICATION_TYPES;"`
 - Certificates are stored privately. **View** opens a link that works for 15 minutes. — *Source:* `src/pages/EmployeeProfile.tsx` · `"createSignedUrl(q.document_url!, 900)"`
@@ -125,6 +126,8 @@ Page: `/hr/employees/:id` · Tab: **Qualifications** (`?tab=qualifications`)
 
 ### Not available
 > Workers can't add a qualification from the web Worker Portal. They upload it from the phone app, or you add it here. (GAP-050)
+
+> Renewing doesn't keep the old certificate. The dialog shows **Existing document attached**, but the renewed record has no document unless you choose the file again (NEW-staff-admin-people-21).
 
 ### Related
 - Guide `mobile-upload-qualification` (how a worker uploads a certificate from the phone)
@@ -154,7 +157,7 @@ The record is marked as deleted rather than erased, and you can add the qualific
 - The server accepts the removal only from a manager, company admin or platform admin of the worker's own organisation.
 
 ### Before you start
-- If you remove a First Aid, Police Check or (in an NDIS organisation) NDIS Worker Screening qualification, the worker can't be given new shifts until a current one is back on file.
+- In an NDIS or aged-care organisation, removing a First Aid or Police Check (or, in an NDIS organisation, NDIS Worker Screening) means the worker can't be given new shifts until a current one is back on file.
 
 ### Where
 | You are | How to get there |
@@ -234,13 +237,15 @@ Page: `/hr/employees/:id` · Tab: **Qualifications** (`?tab=qualifications`), an
 - A qualification counts as expired once its expiry date is before today. — *Source:* `supabase/migrations/20260505132341_e5fd942e-cb8e-473d-b9b0-9dc79861b366.sql` · `"FILTER (WHERE eq.qualification_type IS NOT NULL AND eq.expiry_date < CURRENT_DATE)"`
 - The qualification check runs when a shift is saved with a worker, or when its worker, date or start time changes. — *Source:* `supabase/migrations/20260502023241_5ccce70f-f053-4b46-bd3c-74cfc4967c17.sql` · `"BEFORE INSERT OR UPDATE OF employee_id, shift_date, start_time, regulatory_override"`
 - Only the message is shown on screen. Adding or renewing the qualification is the way to clear it from the Schedule. — *Source:* `src/components/schedule/ShiftFormDialog.tsx` · `"toast.error(msg);"`
-- The screening gate blocks a worker whose screening record is barred, suspended, excluded or expired, or cleared with an expiry date that has passed. It applies on every way a shift can be assigned. — *Source:* `supabase/migrations/20260907120000_phaseC4_screening_state_machine.sql` · `"s.state in ('interim_bar', 'suspended', 'excluded', 'expired')"`
+- The screening gate blocks a worker whose screening record is barred, suspended, excluded or expired, or cleared with an expiry date that has passed. It applies on every way a shift can be assigned, and no role can override it. — *Source:* `supabase/migrations/20260907120000_phaseC4_screening_state_machine.sql` · `"s.state in ('interim_bar', 'suspended', 'excluded', 'expired')"` ; `supabase/migrations/20261028120000_worker_shift_guards_review_fixes.sql` · `"(screening gate — no role may override; renew the document or choose another worker)"`
 - It also blocks a worker with a compliance document that blocks shifts and isn't valid, verified or approved, or has expired. — *Source:* `supabase/migrations/20260907120000_phaseC4_screening_state_machine.sql` · `"d.status not in ('valid', 'verified', 'approved')"`
 - Ticking off a worker's uploaded document on their **Documents** tab marks it valid. — *Source:* `supabase/migrations/20261002040000_worker_phone_documents.sql` · `"status = case when status = 'pending_review' then 'valid' else status end,"`
 - An employee with a grace date in the future can be rostered without these qualifications until that date. — *Source:* `supabase/migrations/20260505132341_e5fd942e-cb8e-473d-b9b0-9dc79861b366.sql` · `"IF _employee.compliance_grace_until IS NOT NULL"`
 
 ### Not available
 > Only employees already on file when qualification tracking began had a 14-day grace period, shown as **Add qualifications before** a date on their profile. New employees have no grace period, so add their First Aid, Police Check and, in an NDIS organisation, NDIS Worker Screening before you roster them. (GAP-019)
+
+> The screening gate's reason always says the worker's "NDIS screening clearance is barred, suspended, excluded or expired", even in an aged-care organisation where the record is a police certificate (NEW-staff-admin-people-24).
 
 ### Related
 - [Add or renew a worker's qualification](#add-or-renew-a-workers-qualification)
@@ -256,6 +261,7 @@ roles: [platform_admin, company_admin, manager]
 modules: [hr]
 surface: desktop
 route: /hr
+lead: There is no override for these checks in the Schedule. Add or renew what is missing, fix the screening, or choose another worker.
 ```
 
 ## Record an NDIS Worker Screening result
@@ -309,7 +315,7 @@ Page: `/client-management?tab=doc_compliance` · Tab: **Worker Docs** (`?tab=doc
 - **Cleared** needs the check number and expiry date. The server checks this too, so nobody can mark a worker cleared without them. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"a CLEARED verification requires the NDISWSD check number and its expiry date"`
 - If you leave the check number or application number blank, the number already on file is kept. The expiry date and notes are replaced with what you enter, even when blank. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"check_number = coalesce(excluded.check_number, public.screening_records.check_number),"` ; `supabase/migrations/20261029130000_two_person_identity.sql` · `"expiry_date = excluded.expiry_date,"`
 - Interim bar, suspended, excluded and expired block rostering at once, and so does a clearance whose expiry date has passed. In process (s14 exception) doesn't block. — *Source:* `supabase/migrations/20260907120000_phaseC4_screening_state_machine.sql` · `"s.state in ('interim_bar', 'suspended', 'excluded', 'expired')"`
-- A worker with no screening record isn't blocked by the screening gate. — *Source:* `supabase/migrations/20260907120000_phaseC4_screening_state_machine.sql` · `"Absence still passes by default"`
+- By default, a worker with no screening record isn't blocked by the screening gate. — *Source:* `supabase/migrations/20260907120000_phaseC4_screening_state_machine.sql` · `"Absence still passes by default"`
 - The roster check for qualifications reads the Qualifications tab, not this record, so in an NDIS organisation both are needed. — *Source:* `supabase/migrations/20260505132341_e5fd942e-cb8e-473d-b9b0-9dc79861b366.sql` · `"SELECT qualification_type, expiry_date FROM public.employee_qualifications"`
 - Screening records can't be deleted from the app, and their history can't be changed. — *Source:* `supabase/migrations/20260907120000_phaseC4_screening_state_machine.sql` · `"screening records are retained for 7 years — they are never deleted from a client session"` ; `supabase/migrations/20260907120000_phaseC4_screening_state_machine.sql` · `"screening history is append-only"`
 - Each verification is written to the audit log with the state, check number and expiry date. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"'screening_verification_recorded'"`
@@ -380,6 +386,9 @@ Page: `/client-management?tab=doc_compliance` · Tab: **Worker Docs** (`?tab=doc
 - A worker's phone upload counts only once a manager ticks it off on the worker's **Documents** tab. — *Source:* `src/components/DocumentComplianceManager.tsx` · `"A worker's phone upload counts only once a manager ticks it off on the employee file."`
 - With no workers on file, the compliance rate shows a dash rather than 100%. — *Source:* `src/components/WorkerComplianceHub.tsx` · `"Zero workers is NOT 100% compliant"`
 
+### Not available
+> **Shift-blocked** here can say more than the roster enforces: a missing required document marks the worker **Shift-blocked**, but a missing document doesn't stop rostering on its own (NEW-staff-admin-people-23).
+
 ### Related
 - [Record an NDIS Worker Screening result](#record-an-ndis-worker-screening-result)
 - [Chase an expiring qualification or escalate a blocked worker](#chase-an-expiring-qualification-or-escalate-a-blocked-worker)
@@ -437,6 +446,9 @@ Page: `/ops/compliance`
 - The number beside **Compliance register** in a manager's sidebar counts rows that block rostering or expire within 30 days. — *Source:* `supabase/migrations/20260928120000_provider_workspace.sql` · `"r.blocks_roster or r.days_left <= 30"`
 - Read-only logins see the register without buttons. — *Source:* `src/pages/provider/ComplianceRegister.tsx` · `"{st.action && !isReadOnly && ("`
 
+### Not available
+> The register never marks a qualification **Blocked from roster**, even an expired First Aid, Police Check or NDIS Worker Screening that stops rostering. Its row shows **Expired** with **Chase renewal**, so **Escalate** isn't offered for it (NEW-staff-admin-people-22).
+
 ### Related
 - [Add or renew a worker's qualification](#add-or-renew-a-workers-qualification)
 - [Turn on qualification expiry emails](#turn-on-qualification-expiry-emails)
@@ -456,7 +468,7 @@ route: /ops/compliance
 
 ### What it's for
 Choose whether workers are also emailed when a qualification is about to expire, on top of the reminders in the app.
-Every day, workers get an in-app reminder 90, 30 and 7 days before a qualification expires and on the day, and managers are told in the app from 30 days.
+Every day, workers with an app login get an in-app reminder 90, 30 and 7 days before a qualification expires and on the day, and managers are told in the app from 30 days.
 
 ### Who can do this
 - Company admins and platform admins. The **Customize** tab is shown only to them, and only they can change the organisation's settings.
@@ -491,10 +503,14 @@ Page: `/settings?tab=customize` · Tab: **Customize** (`?tab=customize`)
 ### Rules behind it
 - The reminder run covers every current qualification that expires within 90 days, or expired up to 7 days ago. — *Source:* `supabase/migrations/20260929020200_qualification_expiry_reminders.sql` · `"and eq.expiry_date between p_today - 7 and p_today + 90"`
 - Each reminder (90 days, 30 days, 7 days, and on or after the day) goes out once for each expiry date. A missed day catches up on the next run, and a renewal with a new expiry date starts again. — *Source:* `supabase/migrations/20260929020200_qualification_expiry_reminders.sql` · `"v_tier := case when v_days <= 0 then 0 when v_days <= 7 then 7 when v_days <= 30 then 30 else 90 end;"`
+- A worker gets the in-app reminder only if they have an app login. — *Source:* `supabase/migrations/20260929020200_qualification_expiry_reminders.sql` · `"v_worker := q.user_id is not null;"`
 - Managers, company admins and platform admins are notified in the app from the 30-day reminder on. — *Source:* `supabase/migrations/20260929020200_qualification_expiry_reminders.sql` · `"if v_tier <= 30 then"`
 - A worker is emailed only when this switch is on and they have a valid email address. Otherwise the run records why no email was sent. — *Source:* `supabase/migrations/20260929020200_qualification_expiry_reminders.sql` · `"coalesce((ts.settings->>'expiry_reminders_enabled')::boolean, false)"`
 - Only company admins and platform admins can change the organisation's settings. — *Source:* `supabase/migrations/20260308160316_c25f19a9-5894-4270-91e5-99b006f0592b.sql` · `"Company admins can manage tenant settings"`
 - Compliance documents have their own daily reminder: the worker is emailed 90, 60 and 30 days before expiry and on the day. This switch doesn't change it. — *Source:* `supabase/functions/compliance-expiry-reminders/index.ts` · `"Fires at 90 / 60 / 30 days before expiry, and on the expiry day itself."`
+
+### Not available
+> Compliance-document reminders go out only on the exact day 90, 60 or 30 days before expiry, or on the day itself. If the daily run is missed, that reminder isn't sent later (NEW-staff-admin-people-25).
 
 ### Related
 - [Chase an expiring qualification or escalate a blocked worker](#chase-an-expiring-qualification-or-escalate-a-blocked-worker)
