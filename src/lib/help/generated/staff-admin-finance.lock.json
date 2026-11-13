@@ -1,0 +1,66 @@
+{
+  "approve-coordination-billing": {
+    "version": 1,
+    "hash": "c8be079a2b9132cc"
+  },
+  "authorise-subcontractor-shift": {
+    "version": 1,
+    "hash": "c445ce454512e0a4"
+  },
+  "billing-run": {
+    "version": 1,
+    "hash": "d6633b674775e130"
+  },
+  "build-schedule-report": {
+    "version": 1,
+    "hash": "1e65f75a9a033f90"
+  },
+  "hcp-price-upload": {
+    "version": 1,
+    "hash": "87f54996ff029c2f"
+  },
+  "invoice-completed-shifts": {
+    "version": 1,
+    "hash": "c3107ee360af78c5"
+  },
+  "issue-weekly-invoices": {
+    "version": 1,
+    "hash": "4cb36776fdd2e04a"
+  },
+  "manage-invoice": {
+    "version": 1,
+    "hash": "751a9219bfe45547"
+  },
+  "ndis-bulk-claim": {
+    "version": 1,
+    "hash": "3bc64a49b23271ff"
+  },
+  "ndis-funding-periods": {
+    "version": 1,
+    "hash": "88ce52a755e1c670"
+  },
+  "pay-subcontractor-remittance": {
+    "version": 1,
+    "hash": "4ee82213e7006331"
+  },
+  "record-payment": {
+    "version": 1,
+    "hash": "58678fedab675463"
+  },
+  "restrict-payee": {
+    "version": 1,
+    "hash": "aadc6ad7a3452603"
+  },
+  "sah-claims": {
+    "version": 1,
+    "hash": "b03228a182225885"
+  },
+  "sah-quarter-budget": {
+    "version": 1,
+    "hash": "17d514173b9f3534"
+  },
+  "sign-subcontractor-claim": {
+    "version": 1,
+    "hash": "4b080a0377b88fa6"
+  }
+}
