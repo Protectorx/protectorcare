@@ -217,47 +217,113 @@ const typedText = (query: string) => {
   return q;
 };
 
-const fixedFragments = (e: HelpGuideError) => e.message.split(/\{[^}]*\}/).map(comparable).filter(Boolean);
+const fixedFragments = (e: HelpGuideError) => e.message.split(/{[^}]*}/).map(comparable).filter(Boolean);
 const wordCount = (s: string) => (s ? s.split(" ").length : 0);
 
 /**
- * The question IS the message, word for word: its fixed fragments (the text between {placeholders}) all
- * appear, in order; they hold at least three words, so a short message such as "Not allowed" is never
- * "quoted"; and they make up most (60%) of what was typed after any lead-in, so a sentence that merely
- * contains "is not switched on" is a description, not a quote.
+ * Words too common in messages to show that a question is about one ("cannot", "this", "not" …): a typed piece
+ * of a message must hold meaningful words, not just these (or GENERIC verbs). Stems as tokenize leaves them:
+ * "this" → "thi"; "has" is too short to be stemmed.
+ */
+const STOCK = new Set(["cannot", "not", "thi", "that", "these", "those", "already", "been", "has", "any", "all", "no", "yet", "only", "when", "then"]);
+const meaningfulWords = (text: string) => tokenize(text).filter((w) => !GENERIC.has(w) && !STOCK.has(w)).length;
+
+/**
+ * The words a pasted message has where its {placeholders} were — a worker's name and times, the reason the app
+ * gave ("the worker's NDIS screening clearance is barred, suspended, excluded or expired"), module names. They
+ * are part of the message the person saw, so up to this many per placeholder never count against the quote.
+ */
+const FILL_MAX = 16;
+
+/**
+ * How the question lines up with the message, after any lead-in: the message's fixed fragments (the text
+ * between {placeholders}) found in order, each placeholder's words in between. `fixed`: the message's own
+ * words typed. `outside`: typed words that are not the message — before its first fragment (unless the
+ * message starts with a placeholder), after its last (unless it ends with one), and any placeholder's words
+ * beyond FILL_MAX. `complete`: every fragment was found. A paste that stops early (`complete` false) still
+ * holds the first fragment whole, then a placeholder's words and perhaps the start of the next fragment;
+ * `crossed`: it went on past that first fragment.
+ */
+type QuoteMatch = { fixed: number; meaningful: boolean; outside: number; complete: boolean; crossed: boolean };
+
+function matchQuote(query: string, e: HelpGuideError): QuoteMatch | null {
+  const parts = e.message.split(/{[^}]*}/).map(comparable);
+  const frags = parts.filter(Boolean).map((f) => f.split(" "));
+  if (frags.length === 0) return null;
+  const startsOpen = parts.length > 1 && !parts[0];
+  const endsOpen = parts.length > 1 && !parts[parts.length - 1];
+  const typed = typedText(query);
+  const words = typed ? typed.split(" ") : [];
+  const find = (frag: string[], from: number) => {
+    for (let i = from; i + frag.length <= words.length; i++) if (frag.every((w, k) => words[i + k] === w)) return i;
+    return -1;
+  };
+  const first = find(frags[0], 0);
+  if (first < 0) return null;
+  let outside = startsOpen ? Math.max(0, first - FILL_MAX) : first;
+  const fill = (n: number) => { outside += Math.max(0, n - FILL_MAX); };
+  const fixedWords = [...frags[0]];
+  const result = (complete: boolean, crossed: boolean): QuoteMatch => ({
+    fixed: fixedWords.length, meaningful: meaningfulWords(fixedWords.join(" ")) > 0, outside, complete, crossed,
+  });
+  let pos = first + frags[0].length;
+  for (let i = 1; i < frags.length; i++) {
+    const at = find(frags[i], pos);
+    if (at >= 0) { fill(at - pos); fixedWords.push(...frags[i]); pos = at + frags[i].length; continue; }
+    // The paste stops early: what is left is this placeholder's words, perhaps then the start of the next fragment.
+    const tail = words.slice(pos);
+    let cut = tail.length;
+    for (let s = 0; s < tail.length; s++) {
+      const rest = tail.slice(s);
+      if (rest.length <= frags[i].length && rest.every((w, k) => frags[i][k] === w)) { cut = s; break; }
+    }
+    fill(cut);
+    fixedWords.push(...tail.slice(cut));
+    return result(false, tail.length > 0);
+  }
+  const after = words.length - pos;
+  if (endsOpen) fill(after); else outside += after;
+  return result(true, true);
+}
+
+/** The message's own words are most (60%) of what was typed — the rest is no description wrapped around it. */
+const mostlyMessage = (m: QuoteMatch) => m.fixed / (m.fixed + m.outside) >= 0.6;
+
+/**
+ * The question IS the message, word for word: all its fixed fragments, in order, with whatever the app put in
+ * its placeholders between them; at least three fixed words, so a short message such as "Not allowed" is never
+ * "quoted"; and mostly the message (mostlyMessage), so a sentence that merely contains "the file … is too large
+ * for upload" is a description, not a quote.
  */
 function quotesVerbatim(query: string, e: HelpGuideError): boolean {
-  const fragments = fixedFragments(e);
-  const fixed = fragments.reduce((n, f) => n + wordCount(f), 0);
-  if (fixed < 3) return false;
-  const typed = typedText(query);
-  const padded = ` ${typed} `;
-  let from = 0;
-  for (const f of fragments) {
-    const at = padded.indexOf(` ${f} `, from);
-    if (at < 0) return false;
-    from = at + f.length + 1;
-  }
-  return fixed / wordCount(typed) >= 0.6;
+  const m = matchQuote(query, e);
+  return !!m && m.complete && m.fixed >= 3 && mostlyMessage(m);
 }
 
 /**
- * Words too common in messages to show that a question is about one ("cannot", "this", "not" …): a typed piece
- * of a message must hold at least one word that isn't one of these (or a GENERIC verb).
+ * The start of the message, cut off: its first fragment whole, then on into a placeholder's words and perhaps
+ * part of the next fragment — "The worker already has Jane Smith 9:00 AM–5:00 PM on Mon 12 Nov — the hours
+ * overlap" (the first sentence of a longer message). At least three fixed words, one of them meaningful.
  */
-const STOCK = new Set(["cannot", "not", "thi", "that", "these", "those", "already", "been", "ha", "any", "all", "no", "yet", "only", "when", "then"]);
+function quotesStart(query: string, e: HelpGuideError): boolean {
+  const m = matchQuote(query, e);
+  return !!m && !m.complete && m.crossed && m.fixed >= 3 && m.meaningful && mostlyMessage(m);
+}
 
 /**
  * A piece of the message: everything typed (after any lead-in) is one contiguous run of one of the message's
- * fixed fragments — at least two words, at least one of them meaningful. "Cannot roster this worker",
- * "Insufficient funding", "the hours overlap" are pieces of their messages; "what time does a shift start"
- * shares words with a message but is no piece of it.
+ * fixed fragments, of at least two words — two of them meaningful, or one when the run is three words or more
+ * or is the whole fragment. "Cannot roster this worker", "Insufficient funding", "the hours overlap" and the
+ * whole of "Not allowed" are pieces of their messages; "a worker" is not, and neither is "what time does a
+ * shift start", which shares words with a message but is no run of it.
  */
 function quotesPiece(query: string, e: HelpGuideError): boolean {
   const typed = typedText(query);
-  if (wordCount(typed) < 2) return false;
-  if (!tokenize(typed).some((w) => !GENERIC.has(w) && !STOCK.has(w))) return false;
-  return fixedFragments(e).some((f) => ` ${f} `.includes(` ${typed} `));
+  const n = wordCount(typed);
+  if (n < 2) return false;
+  const meaningful = meaningfulWords(typed);
+  if (meaningful === 0) return false;
+  return fixedFragments(e).some((f) => ` ${f} `.includes(` ${typed} `) && (meaningful >= 2 || n >= 3 || typed === f));
 }
 
 /**
@@ -270,7 +336,8 @@ export type HelpErrorLead = { error: HelpGuideError; verbatim: boolean };
  * Which of the guide's errors its card should lead with for this question, or null. Design §3.3 says to lead
  * "when the match came from an error"; the one sure sign of that is the person typing the message itself:
  *  1. the question is the whole message, word for word (quotesVerbatim) — "the message you saw";
- *  2. everything typed is a piece of one message (quotesPiece) — "if you saw this message".
+ *  2. the message's start, cut off (quotesStart), or everything typed is a piece of one message (quotesPiece)
+ *     — "if you saw this message".
  * Sharing words with a message is not enough: "what time does a shift start" shares words with "The worker
  * already has … on … — the hours overlap" and is no question about it. So a card found by its own words, or
  * picked by the AI, opens with its steps and lists its errors after them, and a mistyped or paraphrased
@@ -284,7 +351,7 @@ export function guideErrorLead(query: string, guide: HelpGuide): HelpErrorLead |
     [...list].sort((a, b) => fixedFragments(b).join(" ").length - fixedFragments(a).join(" ").length)[0];
   const verbatim = errors.filter((e) => quotesVerbatim(query, e));
   if (verbatim.length) return { error: longest(verbatim), verbatim: true };
-  const pieces = errors.filter((e) => quotesPiece(query, e));
+  const pieces = errors.filter((e) => quotesStart(query, e) || quotesPiece(query, e));
   if (pieces.length) return { error: longest(pieces), verbatim: false };
   return null;
 }

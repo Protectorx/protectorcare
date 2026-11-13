@@ -112,3 +112,62 @@ describe("one-character questions where nothing can be answered", () => {
     expect(screen.queryByRole("region", { name: "Talk to a person" })).toBeNull();
   });
 });
+
+describe("fix round 3: the in-panel Try again, and what earlier answers say once it works", () => {
+  it("keeps the Try again button while it checks (focus stays), says a repeat failure, and leaves earlier answers' words alone", async () => {
+    let calls = 0;
+    let release: (v: unknown) => void = () => {};
+    rpc.mockImplementation(async (fn: string) => {
+      if (fn === "get_my_subcontractor_context") {
+        calls++;
+        if (calls === 2) return new Promise((r) => { release = r; });
+        return calls === 1 ? { data: null, error: { message: "timeout" } } : { data: { entity_id: "e1", mode: "space" }, error: null };
+      }
+      return fn === "help_conversation_start" ? { data: "conv-1", error: null }
+        : fn === "help_conversation_add_turn" ? { data: { id: "turn-1", seq: 1 }, error: null }
+        : { data: null, error: null };
+    });
+    render(<MemoryRouter initialEntries={["/provider-portal"]}><HelpAssistant /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    ask("how do I book a visit");
+    expect(await screen.findByText("I can't answer questions on this page right now.")).toBeTruthy();
+    const dialog = screen.getByRole("dialog");
+    const retry = within(dialog).getByRole("button", { name: "Try again" });
+    fireEvent.click(retry);
+    await waitFor(() => expect(within(dialog).getByText("Checking again…")).toBeTruthy());
+    // The same button stays (aria-disabled, so it keeps focus); pressing it while checking does nothing.
+    expect(within(dialog).getByRole("button", { name: "Try again" })).toBe(retry);
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(retry);
+    expect(calls).toBe(2);
+    release({ data: null, error: { message: "timeout" } });
+    const lookupAlert = () => within(screen.getByRole("dialog")).queryAllByRole("alert")
+      .find((a) => /whether you run this provider/.test(a.textContent ?? "")) ?? null;
+    await waitFor(() => expect(lookupAlert()?.textContent).toMatch(/Tried again once — it still didn't work\.$/));
+    expect(retry.getAttribute("aria-disabled")).toBe("false");
+    // Now it works: the alert goes, the guides appear — and the earlier unanswered question keeps its words.
+    fireEvent.click(retry);
+    await waitFor(() => expect(lookupAlert()).toBeNull());
+    expect(screen.getByText("I can't answer questions on this page right now.")).toBeTruthy();
+    expect(screen.getByRole("dialog").textContent).not.toMatch(/Nothing has been written/);
+  });
+});
+
+describe("fix round 3: a failed lookup that hides some guides while others can answer", () => {
+  const extra: HelpGuide = { ...FIXTURES[0], id: "provider-send-message", title: "Send a message to a coordinator", summary: "Message a coordinator.", entityCap: undefined };
+  beforeEach(() => { FIXTURES.push(extra); return () => { FIXTURES.splice(FIXTURES.indexOf(extra), 1); }; });
+
+  it("a question for a hidden guide says it is hidden until the check works, and is not counted as missing", async () => {
+    context = { data: null, error: { message: "timeout" } };
+    render(<MemoryRouter initialEntries={["/provider-portal"]}><HelpAssistant /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    ask("book a visit");
+    expect(await screen.findByText("There's a guide for this, but it's hidden right now.")).toBeTruthy();
+    expect(screen.getByText("It shows once the check at the top works. Press Try again there, or talk to a person.")).toBeTruthy();
+    expect(misses()).toHaveLength(0);
+    // A question no guide answers, hidden or not, is still counted.
+    ask("quantum flux capacitor");
+    expect(await screen.findByText("I don't have a guide for that.")).toBeTruthy();
+    await waitFor(() => expect(misses()).toHaveLength(1));
+  });
+});

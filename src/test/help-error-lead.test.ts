@@ -3,6 +3,7 @@
 // error's meaning and fix" — but never claim the person saw a message they only described.
 import { describe, expect, it } from "vitest";
 import { errorMessageParts, guideErrorLead, searchGuides } from "@/lib/help/search";
+import { HELP_GUIDES } from "@/lib/help/guides";
 import type { HelpGuide } from "@/lib/help/guide-types";
 
 const guide = (o: Partial<HelpGuide>): HelpGuide => ({
@@ -121,5 +122,82 @@ describe("fix round 2: only a quote leads — the whole message, or a piece of i
     const read = (m: string) => errorMessageParts(m).map((p) => ("text" in p ? p.text : "…")).join("");
     expect(read("Paid on {date}. Check the remittance.")).toBe("Paid on …. Check the remittance.");
     expect(read("Paid on {date}.")).toBe("Paid on …");
+  });
+});
+
+describe("fix round 3: what the app really shows, pasted whole, leads its card", () => {
+  const real = (id: string) => HELP_GUIDES.find((g) => g.id === id)!;
+  const createShift = real("create-shift");
+  const enableModule = real("enable-module");
+  const msg = (g: HelpGuide, start: string) => g.errors!.find((e) => e.message.startsWith(start))!;
+  // The three reasons worker_compliance_gap gives (20260907120000_phaseC4_screening_state_machine.sql), as
+  // ShiftFormDialog shows them: "Cannot roster this worker on that date: {reason}."
+  const REASONS = [
+    "the worker's NDIS screening clearance is barred, suspended, excluded or expired",
+    "a required screening/compliance document is missing, invalid or expired",
+    "no verified NDIS worker-screening record on file (this organisation requires one before rostering)",
+  ];
+
+  it("the full roster message, with each real reason, is the message you saw — with or without a lead-in", () => {
+    for (const reason of REASONS) {
+      const shown = `Cannot roster this worker on that date: ${reason}.`;
+      expect(guideErrorLead(shown, createShift), shown).toEqual({ error: msg(createShift, "Cannot roster"), verbatim: true });
+      expect(guideErrorLead(`I get the error ${shown}`, createShift)?.verbatim, reason).toBe(true);
+    }
+  });
+
+  it("a module-off page title with a three- to five-word module name is the message you saw", () => {
+    for (const name of ["NDIS Funding Periods", "AI Form Generation", "MCP / AI Connection", "SIL Homes & Roster of Care"]) {
+      expect(guideErrorLead(`${name} is not switched on`, enableModule), name).toEqual({ error: msg(enableModule, "{Module}"), verbatim: true });
+    }
+  });
+
+  it("'Cannot uninstall' naming several modules is the message you saw", () => {
+    const shown = "Cannot uninstall: NDIS Funding Periods, AI Form Generation, SIL Homes & Roster of Care depend on this module";
+    expect(guideErrorLead(shown, enableModule)).toEqual({ error: msg(enableModule, "Cannot uninstall"), verbatim: true });
+  });
+
+  it("the first sentence of the overlap message (cut off after its placeholders) leads as 'if you saw this message'", () => {
+    const overlap = msg(createShift, "The worker already has");
+    const first = "The worker already has Jane Smith 9:00 AM–5:00 PM on Mon 12 Nov — the hours overlap.";
+    expect(guideErrorLead(first, createShift)).toEqual({ error: overlap, verbatim: false });
+    expect(guideErrorLead("The worker already has Jane Smith 9:00 AM–5:00 PM", createShift)).toEqual({ error: overlap, verbatim: false });
+    // The whole message, pasted, is the message you saw.
+    const whole = `${first} A worker can only be on one shift at a time (group activities may overlap only when both shifts bill a group-activity item).`;
+    expect(guideErrorLead(whole, createShift)).toEqual({ error: overlap, verbatim: true });
+  });
+
+  it("placeholder words have a limit: a long story around a message is still a description", () => {
+    const story = "Cannot roster this worker on that date: " + "and then my manager rang me about it and we both tried again twice later and it still says the same thing so what now".repeat(1);
+    expect(guideErrorLead(story, createShift)?.verbatim ?? false).toBe(false);
+    // Text after a message that ends in fixed words still counts against it.
+    const g = guide({ errors: [{ message: "The file {name} is too large for upload", meaning: "m", fix: "x" }] });
+    expect(guideErrorLead("The file a.pdf is too large for upload and I need it done by five today please", g)?.verbatim ?? false).toBe(false);
+  });
+
+  it("a piece needs two meaningful words, or one in three words or the whole short message", () => {
+    expect(guideErrorLead("a worker", createShift)).toBeNull();
+    expect(guideErrorLead("this worker", createShift)).toBeNull();
+    expect(guideErrorLead("already has", createShift)).toBeNull(); // "has" is a stock word (it is never stemmed)
+    expect(guideErrorLead("hours overlap", createShift)?.error).toBe(msg(createShift, "The worker already has"));
+    expect(guideErrorLead("roster this worker", createShift)?.error).toBe(msg(createShift, "Cannot roster"));
+  });
+});
+
+describe("fix round 3: a cut-off start must still be the message", () => {
+  it("leads only when it starts at the message, runs past its first part, holds three fixed words and is mostly the message", () => {
+    const upload = guide({ errors: [{ message: "The file {name} is too large for upload", meaning: "m", fix: "x" }] });
+    expect(guideErrorLead("is too large for upload the file", upload)).toBeNull(); // the first part last: nothing after it
+    const paid = guide({ errors: [{ message: "Paid on {date}. Check the remittance before you reconcile.", meaning: "p", fix: "x" }] });
+    expect(guideErrorLead("paid on monday", paid)).toBeNull(); // two fixed words
+    const overlap = guide({ errors: [{ message: "The worker already has {shift} on {date} — the hours overlap", meaning: "o", fix: "x" }] });
+    expect(guideErrorLead("my manager told me yesterday afternoon in the office that the worker already has jane", overlap)).toBeNull();
+    expect(guideErrorLead("The worker already has Jane Smith", overlap)).toEqual({ error: overlap.errors![0], verbatim: false });
+  });
+
+  it("'has' is a stock word: a run of stock words alone is no piece", () => {
+    const g = guide({ errors: [{ message: "It has not been done", meaning: "d", fix: "x" }] });
+    expect(guideErrorLead("has not been", g)).toBeNull();
+    expect(guideErrorLead("not been done", g)?.error).toBe(g.errors![0]);
   });
 });

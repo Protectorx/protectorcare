@@ -2,8 +2,8 @@
 // steps and "Take me there" links, honest "no guide" answers, AI only when the AI module is on (and
 // only guide ids come back — steps are always the library's), feedback stored via the RPC.
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, useNavigate } from "react-router-dom";
 
 let auth: { user: { id: string } | null; roles: string[]; isReadOnly: boolean; tenant: { id: string } | null };
 let enabled: string[];
@@ -524,5 +524,102 @@ describe("HelpAssistant — a failed provider lookup where no guide depends on i
     const alert = await within(screen.getByRole("dialog")).findByRole("alert");
     expect(alert.textContent).toBe("Couldn't check whether you run this provider's workspace (timeout).");
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+});
+
+describe("HelpAssistant — fix round 3: 'open after Try again' is one-shot", () => {
+  let go: (to: string) => void = () => {};
+  function Nav() { const n = useNavigate(); go = n; return null; }
+  const renderNav = (path: string) => render(<MemoryRouter initialEntries={[path]}><Nav /><HelpAssistant /></MemoryRouter>);
+  const OK = { data: [{ entity_type: "plan_management", status: "active" }], error: null };
+  const entitiesRpc = (answers: Array<"fail" | "ok" | "wait">) => {
+    let calls = 0;
+    const releases: Array<(v: unknown) => void> = [];
+    rpc.mockImplementation(async (fn: string) => {
+      if (fn !== "get_my_entities") return { data: null, error: null };
+      const a = answers[Math.min(calls++, answers.length - 1)];
+      if (a === "wait") return new Promise((r) => { releases.push(r); });
+      return a === "fail" ? { data: null, error: { message: "timeout" } } : OK;
+    });
+    return { calls: () => calls, release: (v: unknown) => releases.shift()?.(v) };
+  };
+
+  it("a retry that fails, then closing the sheet: no page later opens the panel by itself", async () => {
+    auth = { user: { id: "pm1" }, roles: ["manager"], isReadOnly: false, tenant: { id: "t1" } };
+    const r = entitiesRpc(["fail", "fail"]);
+    renderNav("/entity");
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/Tried again once/));
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    act(() => go("/dashboard"));
+    expect(await screen.findByRole("button", { name: "Open the help assistant" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(r.calls()).toBe(2);
+  });
+
+  it("a retry that works opens the panel once — closing it and coming back doesn't open it again", async () => {
+    auth = { user: { id: "pm1" }, roles: [], isReadOnly: false, tenant: null };
+    entitiesRpc(["fail", "ok"]);
+    renderNav("/entity");
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(/I can't answer questions on this page yet/)).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    act(() => go("/knowledge")); // no assistant on the public hub: the panel unmounts
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Open the help assistant" })).toBeNull());
+    act(() => go("/entity"));
+    expect(await screen.findByRole("button", { name: "Open the help assistant" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("closing the sheet while it checks: when the check works, the panel waits to be opened", async () => {
+    auth = { user: { id: "pm1" }, roles: [], isReadOnly: false, tenant: null };
+    const r = entitiesRpc(["fail", "wait"]);
+    renderNav("/entity");
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(r.calls()).toBe(2));
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await act(async () => { r.release(OK); });
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByRole("button", { name: "Open the help assistant" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("'Tried again' counts only this failure's retries: after a retry worked, a later failure doesn't claim one", async () => {
+    auth = { user: { id: "pm1" }, roles: [], isReadOnly: false, tenant: null };
+    const r = entitiesRpc(["fail", "ok", "fail"]);
+    renderNav("/entity");
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(/I can't answer questions on this page yet/)).toBeTruthy();
+    act(() => go("/knowledge"));
+    act(() => go("/entity"));
+    await waitFor(() => expect(r.calls()).toBe(3));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    const alert = await screen.findByRole("alert");
+    await waitFor(() => expect(alert.textContent).toMatch(/Couldn't check which organisations you belong to \(timeout\)/));
+    expect(alert.textContent).not.toMatch(/Tried again/);
+  });
+});
+
+describe("HelpAssistant — fix round 3: a failed provider lookup that decides nothing (real library)", () => {
+  it("is not given as the reason nothing can be answered, and the question is counted", async () => {
+    auth = { user: { id: "p1" }, roles: [], isReadOnly: false, tenant: null };
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "get_my_subcontractor_context" ? { data: null, error: { message: "timeout" } } : { data: null, error: null });
+    renderAt("/provider-portal");
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).not.toMatch(/couldn't check which guides are yours/);
+    fireEvent.change(screen.getByLabelText("Your question"), { target: { value: "how do I book a visit" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+    expect(await screen.findByText("I can't answer questions on this page yet.")).toBeTruthy();
+    await waitFor(() => expect(rpc.mock.calls.some((c) => c[0] === "submit_help_guide_miss")).toBe(true));
   });
 });
