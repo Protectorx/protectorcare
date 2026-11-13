@@ -26,7 +26,7 @@ sources:
   - supabase/migrations/20260718250000_ndis_papl_catalogue.sql
   - supabase/migrations/20260722180000_provider_field_worker_portal.sql
 covers: []
-gaps: [GAP-015, GAP-016]
+gaps: [GAP-015, GAP-016, NEW-staff-admin-operations-11, NEW-staff-admin-operations-12, NEW-staff-admin-operations-13, NEW-staff-admin-operations-14, NEW-staff-admin-operations-15]
 status: current
 last_verified: 444becf
 ---
@@ -284,6 +284,9 @@ Page: `/client-management?tab=care_plans` (put any tab id in place of `care_plan
 - An unknown tab id falls back to the Compliance tab. — *Source:* `src/pages/ClientManagement.tsx` · `"default: return <ComplianceDashboard />;"`
 - A tab hidden from subcontractor logins shows the subcontractor message when a link names it. — *Source:* `src/pages/ClientManagement.tsx` · `"if (isSubcontractor && UMBRELLA_ONLY_TABS.has(activeTab)) {"`
 
+### Not available
+> Clicking a tab in the page menu doesn't change `?tab=` in the address. To share or bookmark the tab you're on, type its id yourself. A refresh returns to the tab the address names, not the one on screen. (NEW-staff-admin-operations-15)
+
 ### Related
 - [Find your way around the page menu](#find-your-way-around-the-page-menu)
 - Guide `create-client` (uses `?tab=clients&create=1`) · Guide `create-shift` · Guide `cancel-shift`
@@ -292,8 +295,8 @@ Page: `/client-management?tab=care_plans` (put any tab id in place of `care_plan
 
 ### What it's for
 Record billable NDIS support-coordination time for one participant while you work on their record, and
-time your phone calls with them. Each session becomes a draft billing entry that a manager approves on
-the Billing Ops page.
+time your phone calls with them. The time becomes draft billing entries that a manager or company admin
+approves on the Billing Ops page.
 
 ### Who can do this
 - Anyone who can open Client Management. The **Coordinating** bar appears only on the **Clients**,
@@ -303,6 +306,7 @@ the Billing Ops page.
 - Leave the box in the **Coordinating** bar empty unless you bill NDIS support coordination for that participant. Time is always recorded against NDIS item 07_002_0106_8_3, even in the Aged Care view.
 - Recording of time on the record starts as soon as you choose a participant. There is no separate start button for it.
 - Choosing a participant here doesn't filter the tab below. It only says who the time is for.
+- Choose one participant each time you open Client Management. Before you choose the next participant, leave Client Management and come back, or the next participant's time on the record is usually lost (see Not available).
 
 ### Where
 | You are | How to get there |
@@ -320,7 +324,7 @@ Page: `/client-management?tab=clients`
 ### What you see after
 - Before you choose anyone, the bar says "Select a {person} to log billable coordination time + calls."
 - While a call runs, the button reads **End call** with the call's length in minutes and seconds. After you click it, **Start call** comes back. No message confirms the call was recorded.
-- Time on the record stops when you choose another participant, open a tab without the bar, or leave Client Management. Each session or call with at least 10 seconds of counted time becomes a draft entry under **Coordination billing** on the Billing Ops page (`/admin/billing-ops`). A manager or company admin bills it there with **Approve & bill**. An entry with no price shows **No rate** and can't be billed.
+- Time on the record stops when you choose another participant, open a tab without the bar, or leave Client Management. It becomes a draft entry under **Coordination billing** on the Billing Ops page (`/admin/billing-ops`) once at least one 30-second block has counted. A call becomes one once it has lasted 10 seconds. A manager or company admin bills the entry there with **Approve & bill**. An entry with no price shows **No rate** and can't be billed.
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -331,11 +335,21 @@ Page: `/client-management?tab=clients`
 - The bar shows only on the five client tabs. If you open another tab during a call, the **End call** button disappears with the bar; the call keeps running, and the button comes back when you return to one of the five tabs. — *Source:* `src/pages/ClientManagement.tsx` · `"const clientContextTabs = ["clients", "care_plans", "incidents", "emar", "notes"];"` ; `src/pages/ClientManagement.tsx` · `"{isClientContext && ("`
 - The participant list holds your organisation's clients that haven't been deleted, in name order, up to 500. — *Source:* `src/pages/ClientManagement.tsx` · `".is("deleted_at", null).order("name").limit(500)"`
 - Time on the record is counted in 30-second blocks, and a block counts only if you clicked or typed in the content area in the last 2 minutes. — *Source:* `src/hooks/use-coordinator-session.ts` · `"const IDLE_TIMEOUT_MS = 120000;"` ; `src/hooks/use-coordinator-session.ts` · `"const HEARTBEAT_INTERVAL_MS = 30000;"` ; `src/pages/ClientManagement.tsx` · `"onClick={reportActivity} onKeyDown={reportActivity}"`
-- Sessions and calls with less than 10 seconds of counted time are not billed. — *Source:* `src/hooks/use-coordinator-session.ts` · `"const MIN_SESSION_SECONDS = 10;"`
+- Sessions and calls with less than 10 seconds of counted time are not billed. Time on the record grows only in whole 30-second blocks, so it needs one full block before it can be billed. — *Source:* `src/hooks/use-coordinator-session.ts` · `"const MIN_SESSION_SECONDS = 10;"` ; `src/hooks/use-coordinator-session.ts` · `"s.activeSeconds += HEARTBEAT_INTERVAL_MS / 1000;"`
 - Every entry is a draft for NDIS item 07_002_0106_8_3, recorded as NDIS whatever view you're in. It is priced at the national price for that item on the day; if the price catalogue has none, it is priced at $0. — *Source:* `src/hooks/use-coordinator-session.ts` · `"const COORD_ITEM = "07_002_0106_8_3";"` ; `src/hooks/use-coordinator-session.ts` · `"segment: "ndis","` ; `src/hooks/use-coordinator-session.ts` · `"_geography: "national","` ; `supabase/migrations/20260718250000_ndis_papl_catalogue.sql` · `"Point-in-time cap lookup"`
 - A call is billed to whichever participant is selected when you click **End call**, so end the call before you choose someone else. — *Source:* `src/hooks/use-coordinator-session.ts` · `"await createDraftCoordinationEntry(tenantId, userId, clientId, c.sessionId, "phone_call", seconds);"`
-- Leaving Client Management ends the time on the record but not a running call, so a call you haven't ended when you leave is never billed. — *Source:* `src/hooks/use-coordinator-session.ts` · `"return () => { endSession(); };"`
+- Time on the record is closed and billed only when the page closes it: when you choose another participant, open a tab without the bar, or leave Client Management. Closing the browser tab or reloading the page doesn't close it, so that time isn't billed. Leaving Client Management doesn't end a running call either, so a call you haven't ended when you leave is never billed. — *Source:* `src/hooks/use-coordinator-session.ts` · `"return () => { endSession(); };"`
+- Choosing a different participant ends the old session in the background. When that finishes, it clears the session it finds open, which by then is usually the one just started for the new participant, so the new participant's time on the record is never closed or billed. — *Source:* `src/hooks/use-coordinator-session.ts` · `"if (stateRef.current.sessionId) endSession();"` ; `src/hooks/use-coordinator-session.ts` · `"stateRef.current.sessionId = null;"`
 - Billing Ops lists draft entries under Coordination billing ("Coordination of Supports" time), and an unpriced entry is refused. Approving one creates an invoice. It also tries to debit the participant's Coordination budget (when they have one) and to draft an NDIS claim, but if either of those fails the invoice still stands and no message says so. — *Source:* `src/pages/BillingOps.tsx` · `".eq("status", "draft")"` ; `src/lib/coordination-billing.ts` · `"if (!(total > 0)) return { ok: false, error: "unpriced" };"` ; `src/lib/coordination-billing.ts` · `"Coordination budget debit failed (non-fatal):"` ; `src/lib/coordination-billing.ts` · `"notes: "Auto-generated from approved coordination time.","`
+
+### Not available
+> If you choose a second participant while the first is still chosen, the first participant's time is billed, but the second participant's time on the record is usually lost. Calls aren't affected. To log time for the next participant, leave Client Management, come back, then choose them. (NEW-staff-admin-operations-11)
+
+> Closing the browser tab or reloading the page while a participant is chosen loses the time on their record so far. Leaving Client Management, closing the tab or reloading during a call loses the call too, so click **End call** first. (NEW-staff-admin-operations-12)
+
+> If **Start call** couldn't record the call, the **End call** timer still runs, but the call is never billed and no message says so. (NEW-staff-admin-operations-14)
+
+> On Billing Ops, **Approve & bill** shows "Coordination time billed" even when the participant's Coordination budget couldn't be debited or the NDIS claim couldn't be drafted. Check the participant's budget and claims after you approve. (NEW-staff-admin-operations-13)
 
 ### Related
 - [Find your way around the page menu](#find-your-way-around-the-page-menu)
