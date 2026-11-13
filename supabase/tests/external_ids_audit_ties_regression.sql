@@ -31,9 +31,10 @@
 --       rows (under the offline queue's real names) still insert; a replay batch carrying another login's row is
 --       refused whole; the constant holds no insert_ / update_<table> name (A11); the service role and
 --       SECURITY DEFINER code still write server-only actions; every literal action a definer function inserts is
---       server-only or one of the shared names, and so are the names definer writers build with CASE or a prefix and
---       the edge writers' names; no client-written name is server-only; the policy depends on auth.uid() and the
---       constant
+--       server-only or one of the shared names, and so are the names definer writers build with CASE or a prefix,
+--       insert in a shape that scan cannot parse, or no longer write, and the edge writers' names (A10); every name
+--       in the constant is pinned by the scan or by A10 (A12); no client-written name is server-only; the policy
+--       depends on auth.uid() and the constant
 --   S   start_approval_workflow (abuse F2): manager A cannot start an approval on tenant B's client, invoice, shift,
 --       care plan, incident, expense, leave request, restrictive practice or change request, nor can any persona on
 --       B's client; an unmapped type, a NULL or unknown id is refused; manager A still starts each type the app
@@ -514,6 +515,7 @@ drop function public.ex_definer_audit(uuid, uuid);
 do $$
 declare
   v_txt text;
+  v_a10 text[];
 begin
   -- A8 every literal action a SECURITY DEFINER function inserts (the common column order tenant_id, user_id, action)
   -- is server-only or a shared name: a new definer writer with a new name must add it to the constant
@@ -532,11 +534,15 @@ begin
             'gi'))[1] a from pg_proc p where p.prosecdef and p.prosrc ~* 'audit_logs') x) < 50 then
     insert into ex_fail values ('[A8 the definer-writer scan found fewer than 50 literal actions (the pattern no longer matches)]');
   end if;
-  -- A10 the names the A8 scan cannot see - built by a definer writer with CASE or a prefix ('timesheet_' || v_new),
-  -- written by _coordination_audit's callers or by an edge function (service role), and task #5's role grants - are
-  -- in the constant too (merge step: #4's funder_payment_recorded and subcontractor_claim_reopened, #7's edge name)
-  select string_agg(x, ', ') into v_txt
-    from unnest(array[
+  -- A10 the names the A8 scan cannot see are in the constant too: those a definer writer builds with CASE or a prefix
+  -- ('timesheet_' || v_new), those _coordination_audit's callers write, the edge writers' names (service role),
+  -- task #5's role grants, the merge step's (#4's funder_payment_recorded and subcontractor_claim_reopened, #7's edge
+  -- name), and (task #23) every literal a definer writer inserts in a shape the A8 pattern does not parse (tenant_id
+  -- or user_id given as a function call such as auth.uid() or as a subquery, no user_id column, INSERT ... SELECT, a
+  -- CTE insert), plus three names nothing writes any more. A name dropped from the constant fails here (or in A8), so
+  -- a client can never start forging it unnoticed; A12 below fails on a name in the constant that neither A8 nor this
+  -- list pins
+  v_a10 := array[
       'approve', 'audit_export_approved', 'audit_export_declined', 'auditor_export', 'billing_resync',
       'billing_resync_dry_run', 'br1_transition_rejected', 'br1_transition_verified',
       'ccs_enqueue_single_booking', 'cleared', 'client_document_shared', 'client_document_unshared',
@@ -556,10 +562,78 @@ begin
       'space_coordinator_plan_amended', 'space_coordinator_support_added', 'space_coordinator_support_amended',
       'sub_space_shift_cancelled', 'sub_space_shift_changed', 'subcontractor_participant_report',
       'timesheet_approved', 'timesheet_rejected', 'user_mfa_disabled', 'user_mfa_enabled', 'user_role_granted',
-      'user_role_revoked', 'worker_onboarding_approved', 'worker_onboarding_changes_requested', 'funder_payment_recorded', 'subcontractor_claim_reopened', 'ai_connection_unreadable']) x
+      'user_role_revoked', 'worker_onboarding_approved', 'worker_onboarding_changes_requested', 'funder_payment_recorded', 'subcontractor_claim_reopened', 'ai_connection_unreadable',
+      -- task #23: the literals of definer writers A8 cannot parse, each with its SECURITY DEFINER writer
+      'ai_auto_act_mistake',                 -- prtcas_ai_record_mistake
+      'auditor_consent_bypass',              -- auditor_open_participant
+      'auditor_document_opened',             -- auditor_open_worker_document
+      'billing_run_created',                 -- create_billing_run
+      'billing_run_status',                  -- set_billing_run_status
+      'br1_transition_cancelled',            -- cancel_subcontractor_transition
+      'br1_transition_completed',            -- complete_due_subcontractor_transitions
+      'br1_transition_notice_started',       -- subcontractor_choose_plan
+      'cancellation_pay_superseded',         -- tg_supersede_cancellation_pay
+      'care_plan_approved',                  -- approve_pending_care_plan
+      'care_plan_rejected',                  -- reject_pending_care_plan
+      'chat_channel_archived',               -- chat_archive_channel
+      'claim_ndis_decrypt',                  -- svc_proda_claim_ndis
+      'client_document_opened_in_app',       -- mportal_document_access
+      'client_pii_match',                    -- match_clients_by_pii
+      'email_campaign_scheduled',            -- email_campaign_schedule
+      'email_campaign_unscheduled',          -- email_campaign_unschedule
+      'employee_details_updated',            -- employees_audit_contact_change
+      'family_contact_nominated',            -- mportal_nominate_family
+      'hcp_prices_approved',                 -- approve_pending_hcp_prices
+      'hcp_prices_rejected',                 -- reject_pending_hcp_prices
+      'helpdesk_ticket_logged',              -- helpdesk_log
+      'helpdesk_ticket_updated',             -- helpdesk_update
+      'integration_status_updated',          -- prtcas_set_integration_status
+      'job_position_deleted',                -- recruitment_delete_position
+      'kb_article_created',                  -- kb_save
+      'kb_article_updated',                  -- kb_save
+      'laya_decision_reviewed',              -- laya_review_decision
+      'laya_settings_updated',               -- laya_update_settings
+      'mportal_caseload_imported',           -- mportal_coord_import
+      'mportal_client_onboarded',            -- mportal_coord_onboard
+      'mportal_invoice_resolved',            -- mportal_coord_resolve_invoice
+      'profile_change_applied',              -- _pcr_apply
+      'qualification_added',                 -- add_employee_qualification
+      'qualification_verified',              -- verify_employee_qualification
+      'regulatory_notice_acknowledged',      -- prtcas_set_regulatory_notice_status
+      'service_agreement_accepted_in_app',   -- mportal_accept_agreement
+      'shift_authorization_reset',           -- _reset_shift_legs, tg_client_shift_authorization_scope
+      'shift_swap_cancelled',                -- worker_mobile_cancel_swap
+      'shift_swap_requested',                -- worker_mobile_request_swap
+      'timesheet_submitted',                 -- submit_timesheet
+      'voluntary_super_changed',             -- set_my_voluntary_super, worker_mobile_set_voluntary_super__pre_br1
+      'weekly_invoice_disputed',             -- dispute_weekly_invoice
+      'weekly_invoice_line_corrected',       -- correct_weekly_invoice_line
+      'weekly_invoice_line_removed',         -- remove_weekly_invoice_line
+      'weekly_invoice_reissued',             -- reissue_weekly_invoice
+      'weekly_invoice_reopened',             -- reopen_weekly_invoice
+      'worker_document_uploaded',            -- worker_mobile_add_document
+      'worker_mobile_pin_set',               -- worker_mobile_set_pin
+      'worker_qualification_added',          -- worker_mobile_add_qualification
+      -- task #23: no writer left. review_subcontractor_claim raised its own umbrella invoice and NDIS claim draft and
+      -- logged these until #4 (20261029120000) made bill_completed_shift the only money path; nothing in
+      -- supabase/migrations, supabase/functions or src/ writes them now. Rows under these names are server events (the
+      -- older ones are real), so they stay blocked: a client must never forge one
+      'claim_ndis_draft_failed', 'umbrella_invoice_from_claim', 'umbrella_invoice_from_claim_failed'];
+  select string_agg(x, ', ') into v_txt
+    from unnest(v_a10) x
    where not (x = any (public.audit_server_only_actions()));
   if v_txt is not null then
     insert into ex_fail values ('[A10 the constant misses server-only names: ' || v_txt || ']');
+  end if;
+  -- A12 every name in the constant is pinned: the A8 scan sees a definer function insert it, or A10 lists it
+  select string_agg(c.x, ', ' order by c.x) into v_txt
+    from unnest(public.audit_server_only_actions()) c(x)
+   where not (c.x = any (v_a10))
+     and not exists (select 1 from (select (regexp_matches(p.prosrc,
+            'insert\s+into\s+(?:public\.)?audit_logs\s*\(\s*tenant_id\s*,\s*user_id\s*,\s*action\M[^)]*\)\s*values\s*\(\s*[^,()]+,\s*[^,()]+,\s*''([a-z0-9_]+)''\s*[,)]',
+            'gi'))[1] a from pg_proc p where p.prosecdef and p.prosrc ~* 'audit_logs') s where s.a = c.x);
+  if v_txt is not null then
+    insert into ex_fail values ('[A12 server-only names no test pins (neither the A8 scan nor A10 sees them; add each to A10): ' || v_txt || ']');
   end if;
   -- A9 no name a src/ client writer writes is in the constant (the client call sites' literal actions)
   select string_agg(x, ', ') into v_txt
@@ -755,10 +829,10 @@ declare
 begin
   select count(*) into v_n from ex_res;
   for r in select msg from ex_fail order by msg loop
-    fails := fails || coalesce(r.msg || ' ', '[external_ids_audit_ties_regression.sql:758 failure (message had a NULL part)]');
+    fails := fails || coalesce(r.msg || ' ', '[external_ids_audit_ties_regression.sql:832 failure (message had a NULL part)]');
   end loop;
   if v_n is null or v_n < 1143 then
-    fails := fails || coalesce(format('[only %s probes ran] ', v_n), '[external_ids_audit_ties_regression.sql:761 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[only %s probes ran] ', v_n), '[external_ids_audit_ties_regression.sql:835 failure (message had a NULL part)]');
   end if;
   if fails is distinct from '' then
     raise exception 'external ids audit ties regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
