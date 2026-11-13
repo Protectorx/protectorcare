@@ -1,0 +1,58 @@
+{
+  "provider-accept-job": {
+    "version": 1,
+    "hash": "17d0332b13ef52bf"
+  },
+  "provider-add-worker": {
+    "version": 1,
+    "hash": "0ad0a61b6b552b74"
+  },
+  "provider-assign-coordinator": {
+    "version": 1,
+    "hash": "1cb697b01c1c866b"
+  },
+  "provider-book-visit": {
+    "version": 1,
+    "hash": "d67dc12be4d4b7c1"
+  },
+  "provider-cancel-visit": {
+    "version": 1,
+    "hash": "d4d1a844c33a9963"
+  },
+  "provider-care-notes": {
+    "version": 1,
+    "hash": "69a7c2c259d5e500"
+  },
+  "provider-connect-accounting": {
+    "version": 1,
+    "hash": "9fe368613b239fc1"
+  },
+  "provider-family-portal-access": {
+    "version": 1,
+    "hash": "5225ecafb0651f8d"
+  },
+  "provider-leave-prtcas": {
+    "version": 1,
+    "hash": "85233a02f6e803c8"
+  },
+  "provider-message": {
+    "version": 1,
+    "hash": "82cd2ed4e7630bf1"
+  },
+  "provider-onboard-client": {
+    "version": 1,
+    "hash": "88eaf337c586c8ee"
+  },
+  "provider-remittance": {
+    "version": 1,
+    "hash": "db78cb37c3d1a8a5"
+  },
+  "provider-submit-invoice": {
+    "version": 1,
+    "hash": "910cdefa8804c857"
+  },
+  "provider-upload-renewal": {
+    "version": 1,
+    "hash": "c1abe056d56a1e2d"
+  }
+}
