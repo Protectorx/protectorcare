@@ -101,6 +101,22 @@ describe("fix round 2: only a quote leads — the whole message, or a piece of i
     expect(guideErrorLead("it says not enough funding", roster)).toBeNull();
   });
 
+  it("a piece made only of stock words ('on this', 'cannot') is no sign of a message", () => {
+    const g = guide({ errors: [{ message: "Cannot uninstall: {modules} depend on this module", meaning: "u", fix: "x" }] });
+    expect(guideErrorLead("on this", g)).toBeNull();
+    expect(guideErrorLead("depend on this module", g)).toEqual({ error: g.errors![0], verbatim: false });
+  });
+
+  it("when two messages are both quoted word for word, the longer one (the one pasted) leads", () => {
+    const g = guide({ errors: [{ message: "Cannot roster this worker", meaning: "short", fix: "x" }, { message: "Cannot roster this worker today", meaning: "long", fix: "x" }] });
+    expect(guideErrorLead("Cannot roster this worker today", g)).toEqual({ error: g.errors![1], verbatim: true });
+  });
+
+  it("a two-word message typed exactly leads, but is never claimed as 'the message you saw' (3 words needed)", () => {
+    const g = guide({ errors: [{ message: "Not allowed", meaning: "n", fix: "x" }] });
+    expect(guideErrorLead("Not allowed", g)).toEqual({ error: g.errors![0], verbatim: false });
+  });
+
   it("a full stop after a placeholder is dropped only when it ends the message", () => {
     const read = (m: string) => errorMessageParts(m).map((p) => ("text" in p ? p.text : "…")).join("");
     expect(read("Paid on {date}. Check the remittance.")).toBe("Paid on …. Check the remittance.");
