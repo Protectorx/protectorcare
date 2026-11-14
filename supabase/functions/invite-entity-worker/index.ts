@@ -1,9 +1,12 @@
 // Delegated worker invite — a subcontractor's OWNER invites their own workers, no PRTCAS approval.
 // Provider owners add support workers (employees linked to the provider); PM/SC owners add scoped
 // portal workers (business_entity_members). Caller must be an active owner/admin of an ACTIVE entity.
+// An invite only ever adds a worker: an optional `role` must be the entity type's worker role; 'owner' and
+// 'admin' are refused with 403 (_shared/entity-worker-role.ts, gap NEW-firms-25).
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { invokeInternalFunction } from "../_shared/service-auth.ts";
+import { checkWorkerInviteRole } from "../_shared/entity-worker-role.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -32,7 +35,6 @@ Deno.serve(async (req) => {
     const entityId = body?.entity_id as string | undefined;
     const email = String(body?.email || "").trim().toLowerCase();
     const fullName = body?.full_name ? String(body.full_name).trim() : null;
-    const workerRole = body?.role ? String(body.role).trim().slice(0, 40) : null;
     if (!entityId) return json(400, { error: "entity_id required" });
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json(400, { error: "valid email required" });
 
@@ -44,6 +46,11 @@ Deno.serve(async (req) => {
       .select("id, tenant_id, entity_type, onboarding_status, provider_id, own_tenant_id, space_activated_at, exited_at, trading_name, legal_name").eq("id", entityId).maybeSingle();
     if (!entity) return json(404, { error: "Entity not found" });
     if (entity.onboarding_status !== "active") return json(400, { error: "Your business must be approved before adding workers" });
+    // NEW-firms-25: the caller's `role` is allow-listed (_shared/entity-worker-role.ts). An invite adds a worker,
+    // never an owner or admin. Checked before any account is created or any email is sent.
+    const roleCheck = checkWorkerInviteRole(body?.role, entity.entity_type as string);
+    if (roleCheck.ok === false) return json(roleCheck.status, { error: roleCheck.error });
+    const workerRole = roleCheck.role;
     // Legacy: workers belong to the subcontractor's OWN workspace tenant. BR-1 space (owner decision 2): no tenant —
     // the worker is a PRTCAS-held employee partitioned to this subcontractor (_provision_entity_worker space branch).
     const workspaceTenant = entity.own_tenant_id as string | null;
@@ -104,8 +111,9 @@ Deno.serve(async (req) => {
     if (invId) {
       const appUrl = Deno.env.get("APP_URL") ?? "https://prtcas.com.au";
       const bizName = (entity.trading_name || entity.legal_name || "A business") as string;
-      const roleLabel = workerRole || (entity.entity_type === "provider" ? "support worker"
-        : entity.entity_type === "plan_management" ? "plan-management worker" : "support-coordination worker");
+      // The only role an invite can carry is the entity type's worker role, so the label follows the type.
+      const roleLabel = entity.entity_type === "provider" ? "support worker"
+        : entity.entity_type === "plan_management" ? "plan-management worker" : "support-coordination worker";
       const res = await invokeInternalFunction<{ queued?: boolean; already_sent?: boolean; reason?: string }>(admin, "send-transactional-email", {
         templateName: "entity-worker-invitation", recipientEmail: email,
         idempotencyKey: `entity-worker-invite-${invId}`,

@@ -99,6 +99,13 @@ project_id = "vdvjthiuabourrnhmgjr"
     verify_jwt = false
   [functions.public-signup]
     verify_jwt = false
+  # Pinned false: the login form calls rate-limit BEFORE anyone is signed in, so supabase-js sends the
+  # publishable key (sb_publishable_…) as the bearer token. That key is not a JWT, so a verify_jwt gateway
+  # answers 401 before the function runs, the browser treats that as "no verdict" and fails open, and the
+  # login limit never blocks (NEW-shared-23). The function reads no data and trusts no caller claims: it
+  # only counts attempts in memory per action + identifier.
+  [functions.rate-limit]
+    verify_jwt = false
   # ── pinned true: these trust gateway-verified service_role claims (isServiceRoleAuth) for internal
   #    callers, which is only safe while the gateway verifies the JWT. Do not flip these off.
   [functions.agent-engine]
