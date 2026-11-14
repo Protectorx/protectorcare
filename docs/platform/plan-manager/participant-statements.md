@@ -24,8 +24,9 @@ This page is for plan-management firms. The **Statements** section builds a plai
 statement of a participant's plan for this quarter, last quarter or the whole plan so far. You check it
 on screen, then email it to the participant, print it, save it as a PDF or download it as a CSV file.
 Statements are never sent automatically or on a schedule: someone in your firm sends each one. The
-email always goes to the address on the participant's record, which their care provider keeps, so you
-can't type a different address here. The participant app doesn't show these statements.
+email always goes to the address on the participant's record, which the provider that holds your
+participants' records (Protector & Care) keeps, so you can't type a different address here. The
+participant app doesn't show these statements.
 
 ## Build a participant statement
 
@@ -39,7 +40,7 @@ You check it on screen before you email, print or download it.
 - You see only the participants who have engaged your firm for plan management.
 
 ### Before you start
-- The participant has engaged your firm for plan management, for example once their care provider confirms your [onboarding request](onboard-clients.md#onboard-a-plan-managed-client).
+- The participant has engaged your firm for plan management, for example once Protector & Care confirms your [onboarding request](onboard-clients.md#onboard-a-plan-managed-client).
 
 ### Where
 | You are | How to get there |
@@ -69,7 +70,7 @@ Page: `/entity?s=statements`
 |---|---|---|
 | "No plan-managed participants yet." | No participant has engaged your firm for plan management yet. | Onboard the client first. They appear here once the engagement is active. |
 | "Couldn’t load your participants: {message}" | The list of participants couldn't be loaded. | Refresh the page. If it keeps happening, contact ProtectorCare. |
-| "Participant not found" | The participant's record has been removed by their care provider. | Refresh the page. Contact the provider if you think the record should still be there. |
+| "Participant not found" | The participant's record has been removed by Protector & Care, which holds it. | Refresh the page. Contact Protector & Care if you think the record should still be there. |
 | "Couldn't load your firm's logo ({message}) — the statement prints under the firm's name only." | The logo couldn't be loaded. The figures are still correct. | Carry on without the logo, or refresh the page to try again. |
 
 ### Rules behind it
@@ -101,7 +102,7 @@ Any member of your firm can send it.
   your firm for plan management.
 
 ### Before you start
-- The participant's record needs an email address. Their care provider keeps the record, so ask the provider to add or correct it.
+- The participant's record needs an email address. The provider that holds your participants' records (Protector & Care) keeps it, so ask Protector & Care to add or correct it.
 - Build the statement first. **Email to participant** is under the statement.
 - Early in the day, a period that ends today (this quarter, or **Full plan to date**) can't be emailed yet: until 10 am AEST (11 am AEDT, earlier in Adelaide and Perth) the server's date is still yesterday's (NEW-plan-manager-61). Last quarter can be emailed at any time.
 
@@ -131,8 +132,8 @@ Page: `/entity?s=statements`
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "There’s no email address on file for this participant. Ask the provider to add it to their record." | The participant's record has no email address, or what's there isn't a valid address. | Ask the participant's care provider to add the address to their record, then send again. Meanwhile you can print the statement. |
-| "Email to this participant’s address has bounced or been unsubscribed, so nothing was sent." | Email to this address bounced before, or the address was unsubscribed, so ProtectorCare won't send to it. | Ask the participant for another address and ask their provider to update the record. Meanwhile, print the statement or save it as a PDF and give them that. |
+| "There’s no email address on file for this participant. Ask the provider to add it to their record." | The participant's record has no email address, or what's there isn't a valid address. The provider that keeps the record is Protector & Care. | Ask Protector & Care to add the address to the participant's record, then send again. Meanwhile you can print the statement. |
+| "Email to this participant’s address has bounced or been unsubscribed, so nothing was sent." | Email to this address bounced before, or the address was unsubscribed, so ProtectorCare won't send to it. | Ask the participant for another address and ask Protector & Care to update the record. Meanwhile, print the statement or save it as a PDF and give them that. |
 | "This statement was emailed to the participant in the last 10 minutes — check “Sent to” before sending it again." | Someone in your firm emailed this participant the statement for the same dates less than 10 minutes ago. | Check **Sent to**. If it really needs to go again, wait 10 minutes. |
 | "The statement period can’t end in the future." | The period ends today, but the server's date is still yesterday's. This happens until 10 am AEST (11 am AEDT, earlier in Adelaide and Perth) (NEW-plan-manager-61). | Send it later in the day, or send last quarter instead. |
 | "The statement period isn’t valid." | The period starts after it ends. This happens with **Full plan to date** when all of the participant's budgets start after today. | Pick this quarter or last quarter instead. |
@@ -144,18 +145,19 @@ Page: `/entity?s=statements`
 - Any active member of the plan-management firm can send a statement, not only owners and admins, and only for a participant actively engaged with the firm for plan management. — *Source:* `supabase/migrations/20260930010000_pm_gaps.sql` · `"if not public._pm_is_member(_entity_id, v_uid) then raise exception 'not_authorised'; end if;"` ; `supabase/migrations/20260930010000_pm_gaps.sql` · `"and pe.service_kind = 'pm' and pe.status = 'active') then"`
 - **Email to participant** is greyed out unless your firm's status is active. — *Source:* `src/pages/EntityPortal.tsx` · `"const pmMemberEntity = entities.find((e) => e.entity_type === "plan_management" && e.status === "active");"` ; `src/components/entities/pm/PmStatementsSection.tsx` · `"disabled={!entityId || send.isPending}"`
 - The statement goes only to the email address on the participant's record. — *Source:* `supabase/migrations/20260930010000_pm_gaps.sql` · `"select cl.id, cl.name, cl.email, cl.tenant_id into v_client from public.clients cl"` ; `supabase/migrations/20260930010000_pm_gaps.sql` · `"then raise exception 'no_email_on_file'"`
-- When the provider confirms your onboarding request by creating a new record, the email address from your request is saved on that record. — *Source:* `supabase/migrations/20260926120000_pm_workspace.sql` · `"values (r.tenant_id, r.participant_name, r.email, r.phone, r.date_of_birth, 'ndis', 'active', 'plan_managed')"`
+- When Protector & Care confirms your onboarding request by creating a new record, the email address from your request is saved on that record. — *Source:* `supabase/migrations/20260926120000_pm_workspace.sql` · `"values (r.tenant_id, r.participant_name, r.email, r.phone, r.date_of_birth, 'ndis', 'active', 'plan_managed')"`
 - An address on the suppression list (after a bounce or an unsubscribe) is refused before anything is queued. — *Source:* `supabase/migrations/20260930010000_pm_gaps.sql` · `"if exists (select 1 from public.suppressed_emails se where lower(se.email) = v_email) then raise exception 'email_suppressed'; end if;"`
 - The 10-minute guard: your firm can't email the same participant a statement for the same start and end dates twice within 10 minutes, whoever sends it. A statement for different dates isn't blocked. — *Source:* `supabase/migrations/20260930010000_pm_gaps.sql` · `"and ss.period_from = _from and ss.period_to = _to and ss.sent_at > now() - interval '10 minutes') then"`
 - The period must not end after the server's date, and the server's date is in UTC. This quarter and **Full plan to date** end on your own date, which is a day ahead of UTC early in the day. — *Source:* `supabase/migrations/20260930010000_pm_gaps.sql` · `"if _to > current_date then raise exception 'period_in_future'; end if;"` ; `src/lib/pm-statement.ts` · `"{ key: "plan", label: "Full plan to date", from: null, to: iso(now) },"` ; `supabase/migrations/20260809120000_timezone_and_shift_span_fixes.sql` · `"leaning on the DB session zone (UTC)"`
 - The email is queued for ProtectorCare's email service, not sent straight away. Each send is saved with the address, who sent it and a copy of the statement's figures at that moment. — *Source:* `supabase/migrations/20260930010000_pm_gaps.sql` · `"perform public.enqueue_email('transactional_emails', jsonb_build_object("` ; `supabase/migrations/20260930010000_pm_gaps.sql` · `"insert into public.pm_statement_sends (id, entity_id, participant_id, tenant_id, period_from, period_to, sent_to_email, email_message_id, snapshot, sent_by)"`
-- The email comes from your firm's name at a ProtectorCare no-reply address. It is filed under the participant's care provider, so when that provider sends email from its own verified domain, the statement goes out from the provider's domain under the provider's name instead (NEW-plan-manager-62). — *Source:* `supabase/migrations/20260930010000_pm_gaps.sql` · `"'from', coalesce(v_firm, 'Plan management') || ' <noreply@' || c_domain || '>',"` ; `supabase/migrations/20260930010000_pm_gaps.sql` · `"'tenant_id', v_client.tenant_id, 'queued_at', now()));"` ; `supabase/functions/process-email-queue/index.ts` · `"if (sender.mode === 'tenant' && sender.from_address) {"` ; `supabase/migrations/20261001030000_tenant_email_domains.sql` · `"select coalesce(nullif(trim(d.from_name), ''), t.name) into v_name from public.tenants t where t.id = p_tenant_id;"`
+- The email comes from your firm's name at a ProtectorCare no-reply address. It is filed under the organisation that holds the participant's record (Protector & Care), so when Protector & Care sends email from its own verified domain, the statement goes out from that domain under Protector & Care's name instead (NEW-plan-manager-62). — *Source:* `supabase/migrations/20260930010000_pm_gaps.sql` · `"'from', coalesce(v_firm, 'Plan management') || ' <noreply@' || c_domain || '>',"` ; `supabase/migrations/20260930010000_pm_gaps.sql` · `"'tenant_id', v_client.tenant_id, 'queued_at', now()));"` ; `supabase/functions/process-email-queue/index.ts` · `"if (sender.mode === 'tenant' && sender.from_address) {"` ; `supabase/migrations/20261001030000_tenant_email_domains.sql` · `"select coalesce(nullif(trim(d.from_name), ''), t.name) into v_name from public.tenants t where t.id = p_tenant_id;"`
 - The email is built on the server when you send it: totals, what is left in each budget, and the invoices. — *Source:* `supabase/migrations/20260930010000_pm_gaps.sql` · `"is left across your plan budgets."` ; `supabase/migrations/20260930010000_pm_gaps.sql` · `"<h3>Invoices handled for you</h3>"`
 
 ### Not available
-> The statement email doesn't always come from your firm. When the participant's care provider sends email
-> from its own verified domain, the statement goes out under the provider's name and address. Otherwise it
-> comes from a no-reply address under your firm's name. Either way, replies don't reach your firm, although
+> The statement email doesn't always come from your firm. It is filed under the organisation that holds
+> the participant's record (Protector & Care). When Protector & Care sends email from its own verified
+> domain, the statement goes out under Protector & Care's name and address. Otherwise it comes from a
+> no-reply address under your firm's name. Either way, replies don't reach your firm, although
 > the email says "If anything here looks wrong, reply to your plan manager." Tell the participant how to
 > reach you. (NEW-plan-manager-62)
 
@@ -263,7 +265,7 @@ Page: `/entity?s=statements`
 | "Queued — retrying" | The email service is sending too much at once and will try again shortly. |
 | "Sent" | The email service has sent it. This is the last status a successful email gets. |
 | "Not sent — address suppressed" | The address went on the suppression list after the statement was queued, so it wasn't sent. |
-| "Failed to send" | The last attempt failed. The email service tries again a few times, so this can still change to "Sent". |
+| "Failed to send" | The email service is retrying, or has given up. It tries up to 5 times, so this can still change to "Sent". After that, or once the email has waited too long in the queue, it stays "Failed to send": print the statement, or send it again. |
 
 - "Sent" doesn't mean the email reached the participant's inbox. If it bounces later, the status here doesn't change, but the address goes on the suppression list and the next send is refused (NEW-plan-manager-63).
 
@@ -277,6 +279,7 @@ Page: `/entity?s=statements`
 - The list shows only your firm's sends for the participant, newest first, up to 50. — *Source:* `supabase/migrations/20260930010000_pm_gaps.sql` · `"where s.entity_id = _entity_id and s.participant_id = _participant_id"` ; `supabase/migrations/20260930010000_pm_gaps.sql` · `"order by s.sent_at desc"` ; `supabase/migrations/20260930010000_pm_gaps.sql` · `"limit 50;"`
 - The list appears only when a participant is selected and your firm is active. — *Source:* `src/components/entities/pm/PmStatementsSection.tsx` · `"{selected && entityId && ("`
 - A failed attempt is tried again, up to 5 times. — *Source:* `supabase/functions/process-email-queue/index.ts` · `"// Non-429 errors: message stays invisible until VT expires, then retried"` ; `supabase/functions/process-email-queue/index.ts` · `"const MAX_RETRIES = 5"`
+- After the last retry, or once the email has been queued too long, the email service gives up and logs it as dead-lettered, which also shows as "Failed to send" and never changes. — *Source:* `supabase/functions/process-email-queue/index.ts` · `"if (failedAttempts >= MAX_RETRIES) {"` ; `supabase/functions/process-email-queue/index.ts` · `"status: 'dlq',"` ; `src/hooks/use-pm-gaps.ts` · `"case "failed": case "dlq": return "Failed to send";"`
 - A later bounce or spam complaint is logged under the email service's own message id, so it never changes the status shown here (NEW-plan-manager-63). It does put the address on the suppression list. — *Source:* `supabase/migrations/20261001030000_tenant_email_domains.sql` · `"values (p_ses_message_id, p_ses_message_id, 'ses-feedback', v_email, v_status, coalesce(p_metadata, '{}'::jsonb), v_tenant);"` ; `supabase/functions/ses-sns-events/index.ts` · `"a permanent bounce or a complaint adds each recipient to"`
 
 ### Related

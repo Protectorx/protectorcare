@@ -197,12 +197,13 @@ database. Entries marked *Not cited* are recorded here only.
   `supabase/migrations/20260930010000_pm_gaps.sql` (`if _to > current_date then raise exception
   'period_in_future'`); `supabase/migrations/20260809120000_timezone_and_shift_span_fixes.sql` (the database
   session zone is UTC).
-- NEW-plan-manager-62: A statement email can go out under the care provider's identity. The queued email
-  carries the participant's (provider's) organisation, so when that provider sends from its own verified
-  domain, the statement is sent from the provider's domain and name. Otherwise it comes from
-  "{firm} <noreply@…>". Any reply-to comes from the provider's sender settings, so a reply never reaches the
-  firm, while the email tells the participant "If anything here looks wrong, reply to your plan manager."
-  (A paused provider domain also holds the statement.) Evidence: pm_send_participant_statement in
+- NEW-plan-manager-62: A statement email can go out under the identity of the organisation that holds the
+  participant's record (Protector & Care, the tenant every self-registered firm is attached to). The queued
+  email carries that organisation's tenant, so when it sends from its own verified domain, the statement is
+  sent from its domain and name. Otherwise it comes from "{firm} <noreply@…>". Any reply-to comes from that
+  organisation's sender settings, so a reply never reaches the firm, while the email tells the participant
+  "If anything here looks wrong, reply to your plan manager." (A paused domain of that organisation also
+  holds the statement.) Evidence: pm_send_participant_statement in
   `supabase/migrations/20260930010000_pm_gaps.sql` (`'tenant_id', v_client.tenant_id`);
   `supabase/functions/process-email-queue/index.ts` (`if (sender.mode === 'tenant' && sender.from_address)`);
   resolve_email_sender in `supabase/migrations/20261001030000_tenant_email_domains.sql`.

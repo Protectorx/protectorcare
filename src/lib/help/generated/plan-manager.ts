@@ -17,7 +17,11 @@ export const GUIDES: HelpGuide[] = [
       "reject",
       "affiliated",
       "disclosure",
-      "claims board"
+      "claims board",
+      "subcontractor",
+      "prtcas",
+      "send back",
+      "bill via prtcas"
     ],
     "roles": [],
     "personas": [
@@ -51,13 +55,16 @@ export const GUIDES: HelpGuide[] = [
         "text": "To query it instead, click Query, type what needs checking in Reason, then click Query invoice."
       },
       {
-        "text": "To reject it, click Reject, type why in Reason, then click Reject invoice."
+        "text": "To reject it, click Reject. The box says \"The invoice won’t be paid or claimed. Say why — the reason is kept on the record.\" Type why in Reason, then click Reject invoice."
+      },
+      {
+        "text": "If the card carries the tag \"PRTCAS subcontractor — must bill through PRTCAS\", it can't be approved: click Send back — bill via PRTCAS instead."
       }
     ],
     "notes": [
       "\"Decision recorded\" — an approved invoice moves to Ready for Claim with the tag \"Approved — draft claim\" (or \"Provider paid — claim NDIA\"), ready for Draft claim.",
       "A queried invoice moves to Exceptions with the tag \"Queried with provider\". ProtectorCare doesn't send your reason to the provider, so contact them yourself. You can approve or reject the invoice later from the same card.",
-      "A rejected invoice moves to Exceptions with the tag \"Rejected\": \"The invoice won’t be paid or claimed. Say why — the reason is kept on the record.\" There is no button to undo a rejection.",
+      "\"Decision recorded\" — a rejected invoice moves to Exceptions with the tag \"Rejected\". The card has no button, so a rejection can't be undone.",
       "ProtectorCare doesn't tell the provider about a query, although the card's tag reads \"Queried with provider\" and the Query box says the invoice waits \"until the provider answers\". Contact the provider yourself.",
       "The Affiliated provider — disclosure required box says your reason \"is logged as a conflict-of-interest disclosure\". It is saved only as the reason on the decision, with your login and the time.",
       "Invoices entered through Invoice intake are never linked to a provider record, so they never ask for the affiliated-provider disclosure, even when the provider is affiliated with the umbrella. Check the provider yourself before you approve."
@@ -131,6 +138,10 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "file": "src/components/entities/pm/PmClaimsBoard.tsx",
+        "text": "Send back — bill via PRTCAS"
+      },
+      {
+        "file": "src/components/entities/pm/PmClaimsBoard.tsx",
         "text": "Ready for Claim"
       },
       {
@@ -159,10 +170,6 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "file": "src/components/entities/pm/PmClaimsBoard.tsx",
-        "text": "The invoice won’t be paid or claimed. Say why — the reason is kept on the record."
-      },
-      {
-        "file": "src/components/entities/pm/PmClaimsBoard.tsx",
         "text": "until the provider answers"
       },
       {
@@ -180,10 +187,6 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/hooks/use-pm-ndia.ts",
         "text": "This provider is a PRTCAS subcontractor — it must bill through PRTCAS, so this invoice can’t be approved, paid or claimed. Send it back."
-      },
-      {
-        "file": "src/components/entities/pm/PmClaimsBoard.tsx",
-        "text": "Send back — bill via PRTCAS"
       },
       {
         "file": "src/components/entities/pm/PmClaimsBoard.tsx",
@@ -469,7 +472,8 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "\"Invoice received\" — a new card for the invoice appears at the top of the list, tagged Received.",
       "\"Details read from the document — please check them.\" — the reader filled in what it could and the card is tagged Extracted — review. The card's last line lists what was found: the line items against their price limits, the ABN, the invoice number and the total, each marked ✓ or missing.",
-      "\"Automatic reading isn’t set up — enter the invoice details yourself.\" or \"The document couldn’t be read automatically. Enter the details yourself.\" — the invoice was still added. The card stays Received and you type the details when you check it."
+      "\"Automatic reading isn’t set up — enter the invoice details yourself.\" or \"The document couldn’t be read automatically. Enter the details yourself.\" — the invoice was still added. The card stays Received and you type the details when you check it.",
+      "An emailed invoice can be opened or read only after malware scanning has passed it. If no malware scanner is set up for the platform, the scan never passes and emailed documents stay closed. Until you know emailed invoices open, keep uploading invoices with Add invoice, and tell Protector & Care if an emailed one keeps waiting."
     ],
     "errors": [
       {
@@ -1661,7 +1665,8 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "\"Sent to the provider — you’ll be notified when they confirm\" — the form closes and the request appears at the top of Requests as Awaiting provider.",
       "\"{budgets} staged — loaded when the provider confirms\" — shown under the request when you staged budgets.",
-      "When the provider decides, your firm's owners and admins get a notification: \"Client onboarded\" (\"{name} is now on your caseload.\") or \"Onboarding declined\" with the provider's reason. The request then shows Onboarded or Declined, and a decline reason appears after the date it was sent."
+      "When the provider decides, your firm's owners and admins get a notification: \"Client onboarded\" (\"{name} is now on your caseload.\") or \"Onboarding declined\" with the provider's reason. The request then shows Onboarded or Declined, and a decline reason appears after the date it was sent.",
+      "The Read from the plan — check before using box says \"NDIS number on the plan: {number} (the provider records it when they confirm).\" The NDIS number isn't sent with your request, and confirming doesn't save it, so a new client record has no NDIS number until Protector & Care adds it. Put the number in Notes for the provider and ask Protector & Care to record it. Until it is recorded, the NDIA claim export refuses that participant's lines with \"A participant on these lines has no NDIS number on record.\""
     ],
     "errors": [
       {
@@ -1883,6 +1888,18 @@ export const GUIDES: HelpGuide[] = [
         "text": "Onboarding declined"
       },
       {
+        "file": "src/components/entities/pm/PlanExtractionReview.tsx",
+        "text": "NDIS number on the plan:"
+      },
+      {
+        "file": "src/components/entities/pm/PlanExtractionReview.tsx",
+        "text": "(the provider records it when they confirm)."
+      },
+      {
+        "file": "src/hooks/use-pm-ndia.ts",
+        "text": "A participant on these lines has no NDIS number on record."
+      },
+      {
         "file": "src/lib/pm-workspace.ts",
         "text": "Enter the person’s name."
       },
@@ -2090,7 +2107,7 @@ export const GUIDES: HelpGuide[] = [
     "surface": "desktop",
     "route": "/entity?s=statements",
     "when": [
-      "The participant's record needs an email address. Their care provider keeps the record, so ask the provider to add or correct it.",
+      "The participant's record needs an email address. The provider that holds your participants' records (Protector & Care) keeps it, so ask Protector & Care to add or correct it.",
       "Build the statement first. Email to participant is under the statement.",
       "Early in the day, a period that ends today (this quarter, or Full plan to date) can't be emailed yet: until 10 am AEST (11 am AEDT, earlier in Adelaide and Perth) the server's date is still yesterday's. Last quarter can be emailed at any time."
     ],
@@ -2119,18 +2136,18 @@ export const GUIDES: HelpGuide[] = [
       "\"Statement queued for email to {address}\" — the statement is queued to the address on the participant's record. The button reads Sending… while that happens.",
       "A new line appears at the top of Sent to, with the period, the address, when it was sent, who sent it and \"Queued\". The status changes once the email service has sent it (see Check what was sent to a participant).",
       "The participant gets an email with the subject \"Your plan statement — {from} to {to}\". It has the totals invoiced and paid in the period, what is left in each budget and the list of invoices, but no logo and no Charged to column.",
-      "The statement email doesn't always come from your firm. When the participant's care provider sends email from its own verified domain, the statement goes out under the provider's name and address. Otherwise it comes from a no-reply address under your firm's name. Either way, replies don't reach your firm, although the email says \"If anything here looks wrong, reply to your plan manager.\" Tell the participant how to reach you."
+      "The statement email doesn't always come from your firm. It is filed under the organisation that holds the participant's record (Protector & Care). When Protector & Care sends email from its own verified domain, the statement goes out under Protector & Care's name and address. Otherwise it comes from a no-reply address under your firm's name. Either way, replies don't reach your firm, although the email says \"If anything here looks wrong, reply to your plan manager.\" Tell the participant how to reach you."
     ],
     "errors": [
       {
         "message": "There’s no email address on file for this participant. Ask the provider to add it to their record.",
-        "meaning": "The participant's record has no email address, or what's there isn't a valid address.",
-        "fix": "Ask the participant's care provider to add the address to their record, then send again. Meanwhile you can print the statement."
+        "meaning": "The participant's record has no email address, or what's there isn't a valid address. The provider that keeps the record is Protector & Care.",
+        "fix": "Ask Protector & Care to add the address to the participant's record, then send again. Meanwhile you can print the statement."
       },
       {
         "message": "Email to this participant’s address has bounced or been unsubscribed, so nothing was sent.",
         "meaning": "Email to this address bounced before, or the address was unsubscribed, so ProtectorCare won't send to it.",
-        "fix": "Ask the participant for another address and ask their provider to update the record. Meanwhile, print the statement or save it as a PDF and give them that."
+        "fix": "Ask the participant for another address and ask Protector & Care to update the record. Meanwhile, print the statement or save it as a PDF and give them that."
       },
       {
         "message": "This statement was emailed to the participant in the last 10 minutes — check “Sent to” before sending it again.",
@@ -2432,7 +2449,8 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "\"Payment run {number} created with {invoices}\" — the run appears under Payment runs as Awaiting payment, and its invoices leave Ready to pay. The amounts are set aside (committed) on the participants' budgets.",
       "\"{invoices} marked paid\" — after Confirm paid, the run shows Paid with the date and your reference. Each invoice is marked paid, and its amount moves from committed to spent on the participant's budget.",
-      "Providers whose invoices were raised in ProtectorCare get a notification in ProtectorCare, \"Plan manager paid your invoices\", with the transfer reference. Providers whose invoices came in through your invoice intake aren't told, so send them the remittance advice (see Download a payment run's remittance advice)."
+      "Providers whose invoices were raised in ProtectorCare get a notification in ProtectorCare, \"Plan manager paid your invoices\", with the transfer reference. Providers whose invoices came in through your invoice intake aren't told, so send them the remittance advice (see Download a payment run's remittance advice).",
+      "A payment run always pays the provider the full invoice total, and charges that total to the budget chosen in Charge to, even when the NDIA paid less on the claim (a Short line under Remittance). Ready to pay doesn't show what the NDIA paid. Check Remittance for Short lines and sort them out with the provider before you tick those invoices."
     ],
     "errors": [
       {
@@ -2560,6 +2578,10 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "supabase/migrations/20260930010000_pm_gaps.sql",
         "text": "Plan manager paid your invoices"
+      },
+      {
+        "file": "src/components/entities/pm/PmNdiaSections.tsx",
+        "text": "Short"
       },
       {
         "file": "src/components/entities/PmPaymentRunPanel.tsx",

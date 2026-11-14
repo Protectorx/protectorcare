@@ -1,7 +1,7 @@
 {
   "pm-approve-invoice": {
     "version": 1,
-    "hash": "8d91b3d1b6ba3842"
+    "hash": "3e12eebde333aba3"
   },
   "pm-draft-ndia-claim": {
     "version": 1,
@@ -29,11 +29,11 @@
   },
   "pm-onboard-client": {
     "version": 1,
-    "hash": "15ae438507766f8b"
+    "hash": "2c7de875ae925805"
   },
   "pm-pay-providers": {
     "version": 1,
-    "hash": "6565d9f7959f42b4"
+    "hash": "f39f29a1d95168dc"
   },
   "pm-risk-review": {
     "version": 1,
@@ -41,11 +41,11 @@
   },
   "pm-send-statement": {
     "version": 1,
-    "hash": "3629a3712a5d8c70"
+    "hash": "f2df9d73697b54e0"
   },
   "pm-upload-invoice": {
     "version": 1,
-    "hash": "3cb1cdbd613c0563"
+    "hash": "ece6692862716c8c"
   },
   "pm-validation-results": {
     "version": 1,

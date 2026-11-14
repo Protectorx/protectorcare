@@ -92,6 +92,13 @@ Page: `/entity?s=remittance`
 - **Pay provider** on a **Claims board** card only opens this section. It doesn't tick the invoice. The **Pay provider** button on a line in this table does. — *Source:* `src/components/entities/pm/PmClaimsBoard.tsx` · `"onClick={() => onGo("remittance")}>Pay provider"` ; `src/components/entities/pm/PmNdiaSections.tsx` · `"onClick={() => pay(c.invoice_id)}>Pay provider"`
 - Only owners and admins of an active plan-management firm see the section. — *Source:* `src/lib/entity-sections.ts` · `"description: "NDIA remittance matched to claims and provider payments.", when: (c) => c.pmAdmin"` ; `src/pages/EntityPortal.tsx` · `"e.entity_type === "plan_management" && e.status === "active" && ["owner", "admin"].includes(e.member_role)"`
 
+### Not available
+> **Pay provider** is offered on a **Short** line too, but a payment run always pays the provider the
+> full invoice total, and charges that total to the budget chosen in **Charge to**, whatever the NDIA paid.
+> ProtectorCare has no follow-up for a short payment, and the **Short** tag is replaced by
+> **Provider paid** once the provider is paid. Sort out a short payment with the provider before you put
+> that invoice in a run. (NEW-plan-manager-56)
+
 ### Related
 - Guide `pm-import-ndia-results` (import the NDIA results that fill this table)
 - [Investigate an unmatched remittance line](#investigate-an-unmatched-remittance-line)
@@ -236,6 +243,12 @@ Page: `/entity?s=remittance`
 - An invoice a PRTCAS subcontractor sent you directly can never go into a payment run. — *Source:* `supabase/migrations/20260925120000_pm_subcontractor_redirect.sql` · `"-- ── 3. payment: never into a payment run (covers anything approved before this rule)"`
 - When a run is marked paid, the managers of each provider whose invoices were raised in ProtectorCare are notified. Invoices that came through intake are skipped. — *Source:* `supabase/migrations/20260930010000_pm_gaps.sql` · `"'Plan manager paid your invoices'"` ; `supabase/migrations/20260930010000_pm_gaps.sql` · `"i.source_type is distinct from 'pm_intake'"`
 - Old links to the payments section open **Remittance**. — *Source:* `src/lib/entity-sections.ts` · `"const MOVED: Record<string, EntitySectionId> = { ndia: "submissions", payments: "remittance" };"`
+
+### Not available
+> A payment run always pays the provider the full invoice total, and charges that total to the budget
+> chosen in **Charge to**, even when the NDIA paid less on the claim (a **Short** line under **Remittance**).
+> **Ready to pay** doesn't show what the NDIA paid. Check **Remittance** for **Short** lines and sort
+> them out with the provider before you tick those invoices. (NEW-plan-manager-56)
 
 ### Related
 - Guide `pm-approve-invoice` (approve the invoices first)

@@ -17,6 +17,7 @@ sources:
   - src/components/portals/PmOnboardingInbox.tsx
   - supabase/functions/ai-assistant/index.ts
   - supabase/migrations/20261019110000_pm_onboarding_upload_policy.sql
+  - src/hooks/use-pm-ndia.ts
 covers: [PM-01, PM-02]
 gaps: [NEW-plan-manager-11, NEW-plan-manager-12, NEW-plan-manager-13, NEW-plan-manager-14, NEW-plan-manager-15]
 status: current
@@ -27,10 +28,10 @@ last_verified: 444becf
 
 When a participant chooses your firm for plan management, you bring them on by sending a request. The
 request carries their details, their NDIS plan and the plan's budgets by support category, and goes to
-the provider your firm works under (Protector & Care), which holds participant records. When the
-provider confirms it, the client record is created (or an existing one is linked), your firm is linked
-to the participant, and the budgets you staged are loaded for the plan period. You don't create the
-client record yourself, and nothing on this page is sent to the NDIA.
+the provider that holds your participants' records (Protector & Care). When the provider confirms it,
+the client record is created (or an existing one is linked), your firm is linked to the participant,
+and the budgets you staged are loaded for the plan period. You don't create the client record yourself,
+and nothing on this page is sent to the NDIA.
 
 ## Onboard a plan-managed client
 
@@ -119,6 +120,14 @@ Page: `/entity?s=pmonboard`
 - When the provider confirms, their screen tries to send the participant a portal invite to the email on the client record (the email you gave, when a new record is created), and shows the provider whether it went. — *Source:* `src/components/portals/PmOnboardingInbox.tsx` · `"void sendInvites(outcome?.clientId ?? null)"`
 - Decision notifications go to your firm's owners and admins only. — *Source:* `supabase/migrations/20260926120000_pm_workspace.sql` · `"'/entity?s=pmonboard', true);"`
 
+### Not available
+> The **Read from the plan — check before using** box says
+> "NDIS number on the plan: {number} (the provider records it when they confirm)."
+> The NDIS number isn't sent with your request, and confirming doesn't save it, so a new client record
+> has no NDIS number until Protector & Care adds it. Put the number in **Notes for the provider** and ask
+> Protector & Care to record it. Until it is recorded, the NDIA claim export refuses that participant's
+> lines with "A participant on these lines has no NDIS number on record." (NEW-plan-manager-12)
+
 ### Related
 - [Withdraw an onboarding request](#withdraw-an-onboarding-request)
 - Guide `pm-withdraw-onboarding`
@@ -144,8 +153,8 @@ route: /entity?s=pmonboard
 Cancel an onboarding request you sent, while the provider hasn't confirmed or declined it yet.
 
 ### Who can do this
-- Owners and admins of an approved (active) plan-management firm. The server checks this again when
-  you withdraw.
+- Owners and admins of an approved (active) plan-management firm. When you withdraw, the server checks
+  again that you are an active owner or admin of the firm.
 
 ### Before you start
 - The request must still show **Awaiting provider**. **Withdraw** appears only on those requests.

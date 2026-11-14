@@ -107,6 +107,12 @@ Page: `/entity?s=invoices`
 - Every document is queued for malware scanning. A document flagged as infected is never opened or read. — *Source:* `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"values ('pm-invoices', _file_path, v_tenant, _file_mime, _file_size_bytes, 'pending')"` ; `supabase/functions/extract-provider-invoice/index.ts` · `"A confirmed-infected file is never opened, by anything."`
 - **Invoice intake** is shown only to owners and admins of an active plan-management firm. — *Source:* `src/lib/entity-sections.ts` · `"label: "Invoice intake""` ; `src/pages/EntityPortal.tsx` · `"e.status === "active" && ["owner", "admin"].includes(e.member_role)"`
 
+### Not available
+> An emailed invoice can be opened or read only after malware scanning has passed it. If no malware
+> scanner is set up for the platform, the scan never passes and emailed documents stay closed. Until you
+> know emailed invoices open, keep uploading invoices with **Add invoice**, and tell Protector & Care if
+> an emailed one keeps waiting. (NEW-plan-manager-23)
+
 ### Related
 - [Give providers your intake email address](#give-providers-your-intake-email-address)
 - [Check and enter a provider invoice](#check-and-enter-a-provider-invoice)

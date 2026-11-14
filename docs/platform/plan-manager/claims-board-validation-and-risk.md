@@ -156,12 +156,13 @@ Page: `/entity?s=claims`
 3. To approve it, click **Approve**.
 4. If **Affiliated provider — disclosure required** opens, type why this provider is in the participant's interest (at least 20 characters), then click **Approve with disclosure**.
 5. To query it instead, click **Query**, type what needs checking in **Reason**, then click **Query invoice**.
-6. To reject it, click **Reject**, type why in **Reason**, then click **Reject invoice**.
+6. To reject it, click **Reject**. The box says "The invoice won’t be paid or claimed. Say why — the reason is kept on the record." Type why in **Reason**, then click **Reject invoice**.
+7. If the card carries the tag "PRTCAS subcontractor — must bill through PRTCAS", it can't be approved: click **Send back — bill via PRTCAS** instead.
 
 ### What you see after
 - "Decision recorded" — an approved invoice moves to **Ready for Claim** with the tag "Approved — draft claim" (or "Provider paid — claim NDIA"), ready for **Draft claim**.
 - A queried invoice moves to **Exceptions** with the tag "Queried with provider". ProtectorCare doesn't send your reason to the provider, so contact them yourself (NEW-plan-manager-31). You can approve or reject the invoice later from the same card.
-- A rejected invoice moves to **Exceptions** with the tag "Rejected": "The invoice won’t be paid or claimed. Say why — the reason is kept on the record." There is no button to undo a rejection.
+- "Decision recorded" — a rejected invoice moves to **Exceptions** with the tag "Rejected". The card has no button, so a rejection can't be undone.
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -177,7 +178,7 @@ Page: `/entity?s=claims`
 - Your reason (the disclosure, the query or the rejection) is saved with the decision, your login and the time. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"SET decision = _decision, reasoning = _reasoning, reviewer_id = v_uid, decided_at = now()"`
 - **Query** is offered only in **Awaiting Approval**. A queried card offers **Approve** and **Reject**. — *Source:* `src/components/entities/pm/PmClaimsBoard.tsx` · `"laneId === "awaiting_approval" && <Button"` ; `src/lib/pm-claims-board.ts` · `"Queried with provider", tone: "outline", action: "decide""`
 - **Query invoice** and **Reject invoice** stay greyed out until **Reason** has text in it. — *Source:* `src/components/entities/pm/PmClaimsBoard.tsx` · `"disabled={!why.trim() || deciding}"`
-- Only approved invoices can be drafted as an NDIA claim or put in a payment run. — *Source:* `src/hooks/use-pm-ndia.ts` · `"Approve the invoice before claiming it."`
+- Only approved invoices can be drafted as an NDIA claim or put in a payment run. — *Source:* `src/hooks/use-pm-ndia.ts` · `"Approve the invoice before claiming it."` ; `supabase/migrations/20260806107000_pm_payments_write_through_budget_ledger.sql` · `"has not been approved (currently %)"`
 - The server refuses to approve an invoice that a PRTCAS subcontractor sent you directly. — *Source:* `supabase/migrations/20260927100000_fix_first_hardening.sql` · `"raise exception 'subcontractor_must_bill_via_prtcas'"`
 
 ### Not available
@@ -203,7 +204,7 @@ Page: `/entity?s=claims`
 ```help-guide
 id: pm-approve-invoice
 version: 1
-keywords: [approve invoice, query, reject, affiliated, disclosure, claims board]
+keywords: [approve invoice, query, reject, affiliated, disclosure, claims board, subcontractor, prtcas, send back, bill via prtcas]
 personas: [plan_manager]
 entitySection: claims
 entityCap: pmAdmin
@@ -291,7 +292,7 @@ Page: `/entity?s=validation`
 - "Fail — unknown item" — the support item number isn't in the catalogue on the service date. The hint says "The support item isn’t in the NDIS catalogue for that date — check the number and service date."
 - "Fail — no support item" — the line has no support item number. The hint says "Add the NDIS support item number before claiming."
 - "Pass" — the item is in the catalogue and the price is at or under the limit. "Pass — no cap (quotable)" — the item is in the catalogue but has no price limit.
-- Each row shows **Invoice** (with the participant and provider, and the decision once one is made), **Support item** (with the service date), **Claimed** (the unit price, and the quantity when it isn't 1), **Price cap** and **Result**.
+- Each row shows **Invoice** (with the participant, the provider, and the decision once one is made), **Support item** (with the service date), **Claimed** (the unit price, and the quantity when it isn't 1), **Price cap** and **Result**. The provider is shown only for an invoice linked to a provider record, so invoices entered through **Invoice intake** show no provider here (NEW-plan-manager-21).
 - Under the table: "Checked against the NDIS Pricing Arrangements in force on each service date (national limits). Over-cap lines are refused when an NDIA claim is drafted."
 - When nothing needs checking: "No invoice lines are under review."
 
