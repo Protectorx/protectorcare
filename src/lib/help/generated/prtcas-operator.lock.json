@@ -1,0 +1,90 @@
+{
+  "op-allocate-participant": {
+    "version": 1,
+    "hash": "55a1ef4f356a44df"
+  },
+  "op-approve-audit-export": {
+    "version": 1,
+    "hash": "748300d5433c1dc9"
+  },
+  "op-dual-factor": {
+    "version": 1,
+    "hash": "db83f1b1ef7c3761"
+  },
+  "op-email-domain-pause": {
+    "version": 1,
+    "hash": "801d46f7eb86133d"
+  },
+  "op-evidence-pack": {
+    "version": 1,
+    "hash": "1ccae2a659b0a72a"
+  },
+  "op-export-audit-log": {
+    "version": 1,
+    "hash": "bac186247aa63125"
+  },
+  "op-internal-note": {
+    "version": 1,
+    "hash": "fec38a5062a0c425"
+  },
+  "op-knowledge-hub-publish": {
+    "version": 1,
+    "hash": "36b5ec716fe959de"
+  },
+  "op-log-ai-hours": {
+    "version": 1,
+    "hash": "597ef6b5e86a1e8d"
+  },
+  "op-monitoring": {
+    "version": 1,
+    "hash": "062bc1b568230e7d"
+  },
+  "op-prtcas-signoff": {
+    "version": 1,
+    "hash": "508a60c2b8e2804b"
+  },
+  "op-register-sources": {
+    "version": 1,
+    "hash": "51a71f2914cc803f"
+  },
+  "op-regulatory-notice": {
+    "version": 1,
+    "hash": "47ebed5dc66b35c1"
+  },
+  "op-reply-support-question": {
+    "version": 1,
+    "hash": "42977b036fc2305a"
+  },
+  "op-resolve-support": {
+    "version": 1,
+    "hash": "20f81b515eb83e06"
+  },
+  "op-review-subcontractor-application": {
+    "version": 1,
+    "hash": "1967aa8c3253c1b8"
+  },
+  "op-sales-enquiry": {
+    "version": 1,
+    "hash": "5b1a7c8c388796f9"
+  },
+  "op-stripe-resync": {
+    "version": 1,
+    "hash": "ebe189fcc9dd01f9"
+  },
+  "op-switch-view": {
+    "version": 1,
+    "hash": "4d2efca3714ecb1f"
+  },
+  "op-tenant-billing": {
+    "version": 1,
+    "hash": "d041c93a5708a62e"
+  },
+  "op-unanswered-questions": {
+    "version": 1,
+    "hash": "3eab1be14e5b14b6"
+  },
+  "op-verify-registration": {
+    "version": 1,
+    "hash": "63089eda28aafd61"
+  }
+}
