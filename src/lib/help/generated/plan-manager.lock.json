@@ -1,0 +1,58 @@
+{
+  "pm-approve-invoice": {
+    "version": 1,
+    "hash": "3e12eebde333aba3"
+  },
+  "pm-draft-ndia-claim": {
+    "version": 1,
+    "hash": "288e2c7271cba7df"
+  },
+  "pm-enter-invoice": {
+    "version": 1,
+    "hash": "14002f87eee0f1a5"
+  },
+  "pm-export-bulk-claim": {
+    "version": 1,
+    "hash": "ee37a9e3e1c2c2e0"
+  },
+  "pm-fix-rejection": {
+    "version": 1,
+    "hash": "70c955e9d477edc0"
+  },
+  "pm-import-ndia-results": {
+    "version": 1,
+    "hash": "c17bb6724a7a6053"
+  },
+  "pm-investigate-remittance": {
+    "version": 1,
+    "hash": "68b9a3ff059a521b"
+  },
+  "pm-onboard-client": {
+    "version": 1,
+    "hash": "2c7de875ae925805"
+  },
+  "pm-pay-providers": {
+    "version": 1,
+    "hash": "f39f29a1d95168dc"
+  },
+  "pm-risk-review": {
+    "version": 1,
+    "hash": "bc28d2b1a99097b4"
+  },
+  "pm-send-statement": {
+    "version": 1,
+    "hash": "f2df9d73697b54e0"
+  },
+  "pm-upload-invoice": {
+    "version": 1,
+    "hash": "ece6692862716c8c"
+  },
+  "pm-validation-results": {
+    "version": 1,
+    "hash": "65acccf1b25487b0"
+  },
+  "pm-withdraw-onboarding": {
+    "version": 1,
+    "hash": "10aacfc6231cfb4b"
+  }
+}
