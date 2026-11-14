@@ -24,8 +24,9 @@ sources:
   - supabase/migrations/20261028150000_resync_function_text_to_repo.sql
   - supabase/migrations/20260930010000_pm_gaps.sql
   - supabase/migrations/20260807104000_shift_not_taken_path.sql
+  - src/lib/query-errors.ts
 covers: [SC-13, SC-14, SC-15, SC-16]
-gaps: [NEW-support-coordinator-11, NEW-support-coordinator-61, NEW-support-coordinator-62, NEW-support-coordinator-64]
+gaps: [NEW-support-coordinator-11, NEW-support-coordinator-21, NEW-support-coordinator-61, NEW-support-coordinator-62, NEW-support-coordinator-64]
 status: current
 last_verified: 444becf
 ---
@@ -68,7 +69,7 @@ Page: `/entity?s=agreements`
 
 ### Steps
 1. Open **Agreements & consents**. `→ /entity?s=agreements`
-2. Find the participant's row. Rows that need action are listed first, for example **Not yet given**, **Expiring**, **Expired**, **Revoked** and **Signature awaited**.
+2. Find the participant's row. Rows tagged **Not yet given**, **Revoked**, **Expired**, **Expiring**, **Signature awaited** or **Variation pending** are listed first. The rest follow by participant name, including **Draft** agreements, which still have **Chase**.
 3. Read the **Instrument**, **Status** and **Expiry / review** columns for that row.
 4. Click **Chase** on an agreement row, or **Request** on a consent row.
 
@@ -85,17 +86,21 @@ Page: `/entity?s=agreements`
 | "Already sent in the last 24 hours." | Someone in your firm already chased this participant's agreement, or requested their consent, in the last 24 hours. | Wait until the 24 hours have passed, or contact the provider directly. |
 | "You don't have access to this request." | Your firm is no longer actively engaged to coordinate this participant, or your membership of the firm is no longer active. | Refresh the page. If the participant should still be on your caseload, contact Protector & Care support. |
 | "Couldn't load instruments: {message}" | The list could not be read. | Refresh the page. If it keeps happening, contact Protector & Care support and quote the message. |
-| "No participants on your caseload yet." | No participant has an active coordination engagement with your firm. | Accept a request for service or onboard a client first. |
+| "No participants on your caseload yet." | No participant has an active coordination engagement with your firm. | Accept a provider's referral in **RFS inbox**, or, once a participant has chosen your firm, ask Protector & Care to record your firm as their support coordinator. |
 
 ### Rules behind it
 - The list covers every participant your firm actively coordinates: their consents on record, their service agreements (drafts, sent and signed), agreements filed only as a document, and a "Consent — data sharing" row marked Not yet given when no consent to share is on record. — *Source:* `supabase/migrations/20260928100000_sc_design.sql` · `"'Consent — data sharing', 'Not yet given'"`
 - A revoked consent stays on the list for 90 days after it was revoked. A consent is marked Expiring from 30 days before its expiry date. — *Source:* `supabase/migrations/20260928100000_sc_design.sql` · `"where (cc.revoked_at is null or cc.revoked_at > now() - interval '90 days')"` ; `supabase/migrations/20260928100000_sc_design.sql` · `"when cc.expires_at is not null and cc.expires_at <= now() + interval '30 days' then 'Expiring'"`
 - Chase appears on every agreement that is not Active, drafts included. Request appears on consents that are Not yet given, Expiring, Expired or Revoked. Every other row has View. — *Source:* `src/lib/sc-workspace.ts` · `"if (r.kind === "agreement" && r.status !== "Active") return "Chase";"` ; `src/lib/sc-workspace.ts` · `"["Not yet given", "Expired", "Revoked", "Expiring"].includes(r.status)) return "Request";"`
-- Rows that need action come first, then the rest by participant name. — *Source:* `src/lib/sc-workspace.ts` · `"Rows needing action first (gaps, expiring, awaited), then by participant."`
+- Rows tagged Not yet given, Revoked, Expired, Expiring, Signature awaited or a status containing "pending" (such as Variation pending) come first, then the rest by participant name. A Draft agreement, or an uploaded agreement with any other status, sorts with the rest although it has Chase. — *Source:* `src/lib/sc-workspace.ts` · `"if (status === "Not yet given" || status === "Revoked" || status === "Expired") return "outline";"` ; `src/lib/sc-workspace.ts` · `"if (status === "Expiring" || status === "Signature awaited" || status.toLowerCase().includes("pending")) return "accent";"` ; `src/lib/sc-workspace.ts` · `"const rank = (s: string) => (instrumentTone(s) === "neutral" ? 1 : 0);"`
+- Only participants with an active support-coordination engagement are listed. Accepting a provider's referral creates one; accepting a request you logged or imported, or onboarding a client yourself, doesn't. — *Source:* `supabase/migrations/20260928100000_sc_design.sql` · `"where pe.service_kind = 'sc' and pe.status = 'active'"` ; `supabase/migrations/20260928100000_sc_design.sql` · `"if r.source = 'tenant_referral' and r.participant_id is not null then"`
 - The server refuses a second chase, or a second consent request, for the same participant from your firm within 24 hours. — *Source:* `supabase/migrations/20260928100000_sc_design.sql` · `"r.created_at > now() - interval '24 hours'"` ; `supabase/migrations/20260928100000_sc_design.sql` · `"raise exception 'recently_requested';"`
 - The notification goes to every manager, company admin and platform admin of the organisation that holds the participant's record, and links to its client list. — *Source:* `supabase/migrations/20260807104000_shift_not_taken_path.sql` · `"ur.role in ('manager'::app_role, 'company_admin'::app_role, 'platform_admin'::app_role)"` ; `supabase/migrations/20260928100000_sc_design.sql` · `"'info', '/clients'), 0);"`
 - You can't record a consent or sign an agreement here. The participant or their provider records them. — *Source:* `src/components/entities/sc/ScWorkspaceSections.tsx` · `"Consents are recorded by the participant or their provider."`
 - Members whose firm has its own workspace see these sections in the full app's sidebar; other members get the standalone workspace with its own rail. — *Source:* `src/pages/EntityPortal.tsx` · `"Members whose entity has its own tenant work inside the full app (AppSidebar lists these same"`
+
+### Not available
+> Accepting a request you logged or imported in **RFS inbox**, or onboarding a client with **+ Onboard client**, doesn't add the person to this list: it links nobody to your firm. Only accepting a provider's referral, or Protector & Care recording your firm as the participant's support coordinator, does. (NEW-support-coordinator-21)
 
 ### Related
 - [Move a client along the onboarding board](requests-and-onboarding.md#move-a-client-along-the-onboarding-board) (guide `sc-onboarding-board`), including the consent and agreement stages.
@@ -157,7 +162,8 @@ Page: `/entity?s=approvals` · Tab: **Approvals**
 | "This shift was already released." | Someone in your firm released it while your list was open. | Refresh the page. The shift is on the **Approved** tab. |
 | "Only completed shifts can be released." | The provider has changed the shift, and it is no longer marked completed. | Refresh the page. If you think the shift was delivered, contact the provider. |
 | "You don't have access to this request." | Your firm is no longer actively engaged to coordinate this participant. | Refresh the page. If the participant should still be on your caseload, contact Protector & Care support. |
-| "No delivered shifts waiting for your review." | Nothing is waiting, the shift is older than 45 days or isn't marked completed, or the list could not be read: a failed read shows the same message. | Refresh the page. If the shift still doesn't appear, ask the provider whether it is marked completed. |
+| "No delivered shifts waiting for your review." | Nothing is waiting, or the shift is older than 45 days or isn't marked completed. The list also shows this message when the shifts could not be read; then the pop-up "Couldn't load some data on this page" appears as well. | Refresh the page. If the shift still doesn't appear, ask the provider whether it is marked completed. |
+| "Couldn't load some data on this page" | A list on the page could not be read, so it may look empty when it isn't. The line under the message gives the reason and warns that what you see may be incomplete. | Refresh the page before you rely on an empty list. If it keeps happening, contact Protector & Care support and quote the message. |
 
 ### Rules behind it
 - Only completed shifts from the last 45 days, for participants your firm actively coordinates, are listed. — *Source:* `supabase/migrations/20260928100000_sc_design.sql` · `"where s.status = 'completed' and s.shift_date >= current_date - 45"`
@@ -171,7 +177,7 @@ Page: `/entity?s=approvals` · Tab: **Approvals**
 ### Not available
 > The release message says the shift is "routed to the plan manager", "routed to the provider’s NDIA claim" and so on, and the **Approved** tab says "Queued for the provider’s NDIA claim batch (bulk claim)." Releasing doesn't route or queue anything: it records your sign-off and sends the notifications. The provider still bills the shift, and the plan manager still decides whether to pay. (NEW-support-coordinator-61)
 >
-> When the shifts can't be loaded, the list shows "No delivered shifts waiting for your review." instead of an error. Refresh the page before you rely on an empty list. (NEW-support-coordinator-11)
+> When the shifts can't be loaded, the list still shows "No delivered shifts waiting for your review.", and the only sign of the failure is the pop-up "Couldn't load some data on this page". Refresh the page before you rely on an empty list. (NEW-support-coordinator-11)
 
 ### Related
 - [Approve or decline a client or family service request](#approve-or-decline-a-client-or-family-service-request)
@@ -233,7 +239,8 @@ Page: `/entity?s=approvals` · Tab: **Approvals**
 |---|---|---|
 | "Someone in your team has already decided this request." | The request was decided while your list was open: by someone in your firm, by a coordinator at the provider, or the provider sent it to the job board. | Refresh the page and check the **Approved** tab. |
 | "You don't have access to this request." | Your firm is no longer actively engaged to coordinate this participant. | Refresh the page. If the participant should still be on your caseload, contact Protector & Care support. |
-| "No service requests waiting for you." | Nothing is waiting, or the list could not be read: a failed read shows the same message. | Refresh the page. |
+| "No service requests waiting for you." | Nothing is waiting. The list also shows this message when the requests could not be read; then the pop-up "Couldn't load some data on this page" appears as well. | Refresh the page. |
+| "Couldn't load some data on this page" | A list on the page could not be read, so it may look empty when it isn't. The line under the message gives the reason and warns that what you see may be incomplete. | Refresh the page before you rely on an empty list. If it keeps happening, contact Protector & Care support and quote the message. |
 
 ### Rules behind it
 - Only extra service and extra hours requests for participants your firm coordinates come here. Waiting requests always show; decided ones show for 60 days. — *Source:* `supabase/migrations/20260928100000_sc_design.sql` · `"where r.request_type in ('service','additional_hours')"` ; `supabase/migrations/20260928100000_sc_design.sql` · `"and (r.status = 'pending' or r.reviewed_at > now() - interval '60 days')"`
@@ -246,7 +253,7 @@ Page: `/entity?s=approvals` · Tab: **Approvals**
 ### Not available
 > "Approved — the provider is notified to match a suitable worker" appears even when the provider has no manager or admin on ProtectorCare to notify. If nothing happens after you approve, contact the provider directly. (NEW-support-coordinator-64)
 >
-> When the requests can't be loaded, the list shows "No service requests waiting for you." instead of an error. Refresh the page before you rely on an empty list. (NEW-support-coordinator-11)
+> When the requests can't be loaded, the list still shows "No service requests waiting for you.", and the only sign of the failure is the pop-up "Couldn't load some data on this page". Refresh the page before you rely on an empty list. (NEW-support-coordinator-11)
 
 ### Related
 - [Approve or decline a job board listing](#approve-or-decline-a-job-board-listing)

@@ -20,8 +20,9 @@ sources:
   - supabase/migrations/20261028150000_resync_function_text_to_repo.sql
   - src/components/entities/ParticipantEngagementsTab.tsx
   - supabase/migrations/20260720030000_entity_portal_firewall.sql
+  - src/lib/query-errors.ts
 covers: [SC-02, SC-03, SC-04, SC-05]
-gaps: [NEW-support-coordinator-21, NEW-support-coordinator-22, NEW-support-coordinator-23]
+gaps: [NEW-support-coordinator-11, NEW-support-coordinator-21, NEW-support-coordinator-22, NEW-support-coordinator-23]
 status: current
 last_verified: 444becf
 ---
@@ -381,7 +382,8 @@ Page: `/entity?s=onboarding`
 | You see | What it means | What to do |
 |---|---|---|
 | "You don’t have access to this request." | The server refused the move: your membership of the firm, or the firm itself, is no longer active. The card goes back to its column. | Ask your firm's owner to check your membership, or contact Protector & Care. |
-| "Nothing is onboarding. Accept a request in the RFS inbox, or onboard a client from Participants." | No one is on the board yet. | Accept a request in the **RFS inbox**, or use **+ Onboard client** on **Participants**. |
+| "Nothing is onboarding. Accept a request in the RFS inbox, or onboard a client from Participants." | No one is on the board yet, or the board couldn't be read. When it couldn't be read, the pop-up "Couldn't load some data on this page" appears as well. | Refresh the page and check the **RFS inbox** before you accept or onboard anyone again. If the board is still empty, accept a request in the **RFS inbox**, or use **+ Onboard client** on **Participants**. |
+| "Couldn't load some data on this page" | The board couldn't be read, so it may look empty when it isn't. The line under the message gives the reason and warns that what you see may be incomplete. | Refresh the page before you accept or onboard anyone again. If it keeps happening, contact Protector & Care support and quote the message. |
 
 ### Rules behind it
 - Only an accepted request can move, and it can move to any column in any order. — *Source:* `supabase/migrations/20260926110000_sc_workspace.sql` · `"if r.status <> 'accepted' then raise exception 'not_accepted'; end if;"`
@@ -390,6 +392,10 @@ Page: `/entity?s=onboarding`
 - Consent counts only when an active consent to share information is on record that isn't limited to family or a plan manager, and isn't just the referrer's word. A signed service agreement counts as the agreement, and any shift that isn't cancelled counts as a booking. — *Source:* `supabase/migrations/20260928100000_sc_design.sql` · `"and coalesce(cc.source, '') <> 'referral_attestation'"` ; `supabase/migrations/20260928100000_sc_design.sql` · `"(cc.share_with_kind is null or cc.share_with_kind in ('provider', 'other'))"` ; `supabase/migrations/20260928100000_sc_design.sql` · `"and s.status not in ('cancelled')),"`
 - The card lands in its new column straight away. If the server refuses the move, it goes back. — *Source:* `src/hooks/use-sc-workspace.ts` · `"The card lands in its new column straight away; the server confirms or the list refetches."`
 - While a card is at Referral, it is tagged **New** for 3 days after the request was accepted or the person was onboarded. — *Source:* `src/lib/sc-workspace.ts` · `"now.getTime() - since < 3 * 86400000"`
+- The board has no error message of its own: when the requests can't be read, it shows its empty message, and only the app-wide pop-up says a read failed. — *Source:* `src/components/entities/sc/ScWorkspaceSections.tsx` · `"const { data = [], isLoading } = useScRequests();"` ; `src/lib/query-errors.ts` · `"return !meta.errorInline;"`
+
+### Not available
+> When the board can't be read, it shows "Nothing is onboarding. Accept a request in the RFS inbox, or onboard a client from Participants.", just as when no one is on it. The only sign of the failure is the pop-up "Couldn't load some data on this page". Refresh the page before you accept or onboard anyone again, or you may create a second card for the same person. (NEW-support-coordinator-11)
 
 ### Related
 - [Accept or decline a request for service](#accept-or-decline-a-request-for-service)

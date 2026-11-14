@@ -33,6 +33,8 @@ workspace and its left rail. Each page's Where table has a row for each case.
   but has no help guide. Every button under **Participant chose** reads "Provider" instead of the
   provider's name (NEW-support-coordinator-41), and a recorded choice can't be changed, so "click the
   option they chose" can't be followed safely. Add the guide once the buttons show the providers' names.
+  This leaves out a guide that the design's guide list (DESIGN §3.6) planned, so the owner needs to
+  confirm the omission.
 
 ## For a domain reviewer (D8)
 
@@ -73,16 +75,27 @@ marked *Security* need a fix, not only a docs note.
 
 ### Home
 
-- NEW-support-coordinator-11: Home and Approvals hide failed reads. If `get_sc_requests`,
-  `get_sc_portal_requests`, `get_job_board_approvals` or `get_sc_shift_reviews` fails, the Home tiles show
-  0 and New requests shows "No new requests from clients, family or referrers right now.", and the
-  Approvals section shows "No delivered shifts waiting for your review.", "No service requests waiting
-  for you." or "No listings waiting for your approval.". A failed read looks the same as nothing waiting.
-  Evidence: `src/components/entities/sc/ScApprovalsSections.tsx`
+- NEW-support-coordinator-11: Home, Approvals and the Onboarding board don't show a failed read where
+  the reader looks. If `get_sc_requests`, `get_sc_portal_requests`, `get_job_board_approvals` or
+  `get_sc_shift_reviews` fails, the Home tiles show 0 and New requests shows "No new requests from
+  clients, family or referrers right now.", the Approvals section shows "No delivered shifts waiting for
+  your review.", "No service requests waiting for you." or "No listings waiting for your approval.", and
+  the Onboarding board shows "Nothing is onboarding. Accept a request in the RFS inbox, or onboard a
+  client from Participants.". If `get_entity_caseload_utilisation` fails on the first load, the Needs
+  attention card disappears, as it does for a firm with no engaged participant; "Couldn't load the work
+  queue" shows only when a later refetch fails. The only sign of any of these failures is the app-wide
+  toast "Couldn't load some data on this page", because none of these queries is marked
+  `meta.errorInline` and none has an error branch of its own. Following the board's empty-state advice
+  after a failed read can create duplicate cards. Evidence:
+  `src/components/entities/sc/ScApprovalsSections.tsx`
   `const loading = rfs.isLoading || portal.isLoading || jobs.isLoading;` and
   `const pendingShifts = (shifts.data ?? []).filter((s) => !s.reviewed_at);` (no error branch; compare
-  `FamilyRequestsPanel`, which uses `QueryError`). Cited on Home and on Agreements, approvals and the job
-  board.
+  `FamilyRequestsPanel`, which uses `QueryError`); `src/components/entities/sc/ScWorkspaceSections.tsx`
+  `const { data = [], isLoading } = useScRequests();` (the board; compare `ScRfsSection`, which shows
+  "Couldn’t load requests"); `src/components/entities/EntityWorkQueue.tsx`
+  `if (!isLoading && rows.length === 0) return null;` (runs before the error branch, with `rows`
+  defaulting to `[]`); `src/App.tsx` and `src/lib/query-errors.ts` (the toast). Cited on Home, on
+  Agreements, approvals and the job board, and on Requests for service and onboarding.
 
 ### Requests for service and onboarding
 
@@ -217,7 +230,9 @@ marked *Security* need a fix, not only a docs note.
   goals and reports.
 - NEW-support-coordinator-55: Failed reads look like empty data in Case notes ("No case notes for this
   participant yet."), Goals ("No plan goals are recorded for this participant yet.") and the report
-  builder, which still compiles, with a success toast, from whatever loaded. Evidence:
+  builder, which still compiles, with a success toast, from whatever loaded. The only sign is the
+  app-wide toast "Couldn't load some data on this page" (none of `useScCaseNotes`,
+  `useParticipantGoals` or `useParticipantDelivery` is marked `meta.errorInline`). Evidence:
   `src/components/entities/sc/ScSections.tsx` `(notes.data ?? []).length === 0`;
   `src/components/entities/sc/ScWorkspaceSections.tsx` (`build()` uses `goals.data ?? []` and
   `delivery.data ?? null`). Cited on Case notes, goals and reports.

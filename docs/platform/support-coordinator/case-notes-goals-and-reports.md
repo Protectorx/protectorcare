@@ -17,6 +17,7 @@ sources:
   - supabase/migrations/20260928100000_sc_design.sql
   - supabase/migrations/20260926110000_sc_workspace.sql
   - supabase/migrations/20261028150000_resync_function_text_to_repo.sql
+  - src/lib/query-errors.ts
 covers: [SC-10, SC-11, SC-12]
 gaps: [GAP-074, NEW-support-coordinator-51, NEW-support-coordinator-52, NEW-support-coordinator-53, NEW-support-coordinator-54, NEW-support-coordinator-55]
 status: current
@@ -81,7 +82,8 @@ Page: `/entity?s=notes`
 | "Enter the time in hours, up to 10." | The hours box is empty, zero, not a number, or more than 10. **Add** stays greyed out. | Type the time in hours, above 0 and no more than 10. |
 | "You don't have access to this request." | The note wasn't saved: your firm is no longer engaged with this participant for support coordination, or your membership or the firm isn't active. | Refresh the page. If the participant is still listed, contact your firm's owner or Protector & Care support. |
 | "That goal isn't on this participant's plan." | The goal you picked was removed from the participant's plan after the page loaded. | Refresh the page, then pick the goal again or choose **No goal**. |
-| "No case notes for this participant yet." | There are no notes yet, or the notes couldn't be read: the list shows the same message for both. | Refresh the page. |
+| "No case notes for this participant yet." | There are no notes yet, or the notes couldn't be read: the list shows the same message for both. When the notes couldn't be read, the pop-up "Couldn't load some data on this page" appears as well. | Refresh the page. |
+| "Couldn't load some data on this page" | Something on the page couldn't be read, so a list may look empty when it isn't. The line under the message gives the reason and warns that what you see may be incomplete. | Refresh the page before you rely on an empty list. If it keeps happening, contact Protector & Care support and quote the message. |
 
 ### Rules behind it
 - A note can be added only by an active member of an active support-coordination firm, for a participant with an active support-coordination engagement with that firm. — *Source:* `supabase/migrations/20260926110000_sc_workspace.sql` · `"where pe.participant_id = _participant_id and pe.service_kind = 'sc' and pe.status = 'active'"` ; `supabase/migrations/20260928100000_sc_design.sql` · `"if v_entity is null then raise exception 'not_authorised'; end if;"`
@@ -161,7 +163,7 @@ Page: `/entity?s=goals`
 | "Progress is a percentage from 0 to 100." | The progress box holds something other than a number from 0 to 100. **Save** stays greyed out. | Type a number from 0 to 100, or clear the box. |
 | "That goal isn't on this participant's plan." | The goal was removed from the plan after the page loaded. | Refresh the page. |
 | "You don't have access to this request." | Nothing was saved: your firm is no longer engaged with this participant for support coordination, or your membership or the firm isn't active. | Refresh the page. If it keeps happening, contact your firm's owner or Protector & Care support. |
-| "No plan goals are recorded for this participant yet." | The plan has no goals, or the goals couldn't be read: the section shows the same message for both. | Refresh the page. If the goals are still missing, ask the participant's provider to add them to the care plan. |
+| "No plan goals are recorded for this participant yet." | The plan has no goals, or the goals couldn't be read: the section shows the same message for both. When the goals couldn't be read, the pop-up "Couldn't load some data on this page" appears as well. | Refresh the page. If the goals are still missing, ask the participant's provider to add them to the care plan. |
 
 ### Rules behind it
 - The status and percentage are saved on the goal in the participant's care plan itself, not on a copy kept by your firm. — *Source:* `supabase/migrations/20260928100000_sc_design.sql` · `"update public.care_plan_goals g set status = coalesce(_status, g.status), progress_pct = coalesce(_progress_pct, g.progress_pct), updated_at = now()"`
@@ -234,9 +236,9 @@ Page: `/entity?s=reports`
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "No participants have chosen your service yet." | No participant is engaged with your firm for support coordination, so there is no one to report on. | Wait until a participant chooses your firm. They appear here once engaged. |
+| "No participants have chosen your service yet." | No participant is engaged with your firm for support coordination, so there is no one to report on. | Ask Protector & Care to record your firm for each participant who has chosen you. Accepting a provider's referral in **RFS inbox** also links the participant. |
 | "Loading records…" | Shown on the greyed-out button: the participant's goals, shifts and budgets are still loading. | Wait until the button reads **Compile report**. |
-| "No completed shifts are recorded in this period." | No completed shift falls inside the report period, or the shifts couldn't be read: the builder compiles from whatever it could read. | Check the report type, then refresh the page and click **Compile report** again. |
+| "No completed shifts are recorded in this period." | No completed shift falls inside the report period, or the shifts couldn't be read: the builder compiles from whatever it could read. When a read failed, the pop-up "Couldn't load some data on this page" appeared as well. | Check the report type, then refresh the page and click **Compile report** again. |
 
 ### Rules behind it
 - An 8-week progress report covers the 56 days up to today. The other types run from the plan start date to today, or cover the last 56 days when there is no plan start date. — *Source:* `src/lib/sc-workspace.ts` · `"if (type === "8-week progress" || !planStart) {"` ; `src/lib/sc-workspace.ts` · `"d.setUTCDate(d.getUTCDate() - 56);"`
@@ -250,7 +252,7 @@ Page: `/entity?s=reports`
 ### Not available
 > When incidents were recorded, **Risks & incidents** tells the reader to "see the incident register for detail and outcomes", but your workspace has no incident register. Rewrite that sentence before you print. (NEW-support-coordinator-54)
 >
-> The builder compiles, and shows "Report compiled from records — review below", even when some records couldn't be read: a section then reads as if there were nothing to report. If a section looks empty when it shouldn't be, refresh the page and compile again. (NEW-support-coordinator-55)
+> The builder compiles, and shows "Report compiled from records — review below", even when some records couldn't be read: a section then reads as if there were nothing to report. The only sign is the pop-up "Couldn't load some data on this page" when the records failed to load. If you saw it, or a section looks empty when it shouldn't be, refresh the page and compile again. (NEW-support-coordinator-55)
 
 ### Related
 - Guide `sc-goal-progress` · [Update goal progress](#update-goal-progress)

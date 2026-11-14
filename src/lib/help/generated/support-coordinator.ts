@@ -37,7 +37,7 @@ export const GUIDES: HelpGuide[] = [
         "route": "/entity?s=agreements"
       },
       {
-        "text": "Find the participant's row. Rows that need action are listed first, for example Not yet given, Expiring, Expired, Revoked and Signature awaited."
+        "text": "Find the participant's row. Rows tagged Not yet given, Revoked, Expired, Expiring, Signature awaited or Variation pending are listed first. The rest follow by participant name, including Draft agreements, which still have Chase."
       },
       {
         "text": "Read the Instrument, Status and Expiry / review columns for that row."
@@ -49,7 +49,8 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "\"{action} sent — the participant's provider is notified\" — the managers and admins of the organisation that holds the participant's record get a notification in ProtectorCare: \"Service agreement signature awaited\" for a chase, or \"Consent requested by the support coordinator\" for a request.",
       "\"Recorded — the participant's provider has no manager on the platform to notify\" — your request is logged, but nobody was told. Contact the provider directly.",
-      "The button changes to Chased ✓ or Requested ✓ and stays greyed out for 24 hours. It changes on every agreement row (or every consent row) for that participant, because the 24 hours count per participant, not per row."
+      "The button changes to Chased ✓ or Requested ✓ and stays greyed out for 24 hours. It changes on every agreement row (or every consent row) for that participant, because the 24 hours count per participant, not per row.",
+      "Accepting a request you logged or imported in RFS inbox, or onboarding a client with + Onboard client, doesn't add the person to this list: it links nobody to your firm. Only accepting a provider's referral, or Protector & Care recording your firm as the participant's support coordinator, does."
     ],
     "errors": [
       {
@@ -70,7 +71,7 @@ export const GUIDES: HelpGuide[] = [
       {
         "message": "No participants on your caseload yet.",
         "meaning": "No participant has an active coordination engagement with your firm.",
-        "fix": "Accept a request for service or onboard a client first."
+        "fix": "Accept a provider's referral in RFS inbox, or, once a participant has chosen your firm, ask Protector & Care to record your firm as their support coordinator."
       }
     ],
     "doc": "docs/platform/support-coordinator/agreements-approvals-and-job-board.md#chase-an-agreement-or-request-a-consent",
@@ -85,7 +86,7 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "file": "src/lib/sc-workspace.ts",
-        "text": "Expiring"
+        "text": "Revoked"
       },
       {
         "file": "src/lib/sc-workspace.ts",
@@ -93,11 +94,23 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "file": "src/lib/sc-workspace.ts",
-        "text": "Revoked"
+        "text": "Expiring"
       },
       {
         "file": "src/components/entities/sc/ScWorkspaceSections.tsx",
         "text": "Signature awaited"
+      },
+      {
+        "file": "supabase/migrations/20260928100000_sc_design.sql",
+        "text": "Variation pending"
+      },
+      {
+        "file": "src/lib/pm-intake-lines.ts",
+        "text": "Draft"
+      },
+      {
+        "file": "src/components/entities/sc/ScWorkspaceSections.tsx",
+        "text": "Chase"
       },
       {
         "file": "src/components/entities/sc/ScWorkspaceSections.tsx",
@@ -110,10 +123,6 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/components/entities/sc/ScWorkspaceSections.tsx",
         "text": "Expiry / review"
-      },
-      {
-        "file": "src/components/entities/sc/ScWorkspaceSections.tsx",
-        "text": "Chase"
       },
       {
         "file": "src/components/entities/sc/ScWorkspaceSections.tsx",
@@ -142,6 +151,14 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/components/entities/sc/ScWorkspaceSections.tsx",
         "text": "Requested"
+      },
+      {
+        "file": "src/components/entities/sc/ScWorkspaceSections.tsx",
+        "text": "RFS inbox"
+      },
+      {
+        "file": "src/pages/EntityPortal.tsx",
+        "text": "+ Onboard client"
       },
       {
         "file": "src/lib/sc-workspace.ts",
@@ -208,7 +225,7 @@ export const GUIDES: HelpGuide[] = [
       "\"Released for payment — {where}; {who} notified\" — the shift leaves the list. The middle part says how the provider bills it, and the end says who was told: the provider, the plan manager, or both.",
       "The provider's managers and admins get a notification, \"Coordinator released a shift for payment\", that says how to bill the shift and links to their billing page.",
       "For a plan-managed participant, the members of their plan-management firm on the platform are told \"Shift released for payment by the coordinator\" and to expect the provider's invoice. While they review that invoice, it shows \"Coordinator released ✓\" on their claims board.",
-      "The release message says the shift is \"routed to the plan manager\", \"routed to the provider’s NDIA claim\" and so on, and the Approved tab says \"Queued for the provider’s NDIA claim batch (bulk claim).\" Releasing doesn't route or queue anything: it records your sign-off and sends the notifications. The provider still bills the shift, and the plan manager still decides whether to pay. When the shifts can't be loaded, the list shows \"No delivered shifts waiting for your review.\" instead of an error. Refresh the page before you rely on an empty list."
+      "The release message says the shift is \"routed to the plan manager\", \"routed to the provider’s NDIA claim\" and so on, and the Approved tab says \"Queued for the provider’s NDIA claim batch (bulk claim).\" Releasing doesn't route or queue anything: it records your sign-off and sends the notifications. The provider still bills the shift, and the plan manager still decides whether to pay. When the shifts can't be loaded, the list still shows \"No delivered shifts waiting for your review.\", and the only sign of the failure is the pop-up \"Couldn't load some data on this page\". Refresh the page before you rely on an empty list."
     ],
     "errors": [
       {
@@ -228,8 +245,13 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "message": "No delivered shifts waiting for your review.",
-        "meaning": "Nothing is waiting, the shift is older than 45 days or isn't marked completed, or the list could not be read: a failed read shows the same message.",
+        "meaning": "Nothing is waiting, or the shift is older than 45 days or isn't marked completed. The list also shows this message when the shifts could not be read; then the pop-up \"Couldn't load some data on this page\" appears as well.",
         "fix": "Refresh the page. If the shift still doesn't appear, ask the provider whether it is marked completed."
+      },
+      {
+        "message": "Couldn't load some data on this page",
+        "meaning": "A list on the page could not be read, so it may look empty when it isn't. The line under the message gives the reason and warns that what you see may be incomplete.",
+        "fix": "Refresh the page before you rely on an empty list. If it keeps happening, contact Protector & Care support and quote the message."
       }
     ],
     "doc": "docs/platform/support-coordinator/agreements-approvals-and-job-board.md#release-a-delivered-shift-for-payment",
@@ -295,6 +317,10 @@ export const GUIDES: HelpGuide[] = [
         "text": "No delivered shifts waiting for your review."
       },
       {
+        "file": "src/lib/query-errors.ts",
+        "text": "Couldn't load some data on this page"
+      },
+      {
         "file": "src/lib/sc-workspace.ts",
         "text": "This shift was already released."
       },
@@ -358,7 +384,7 @@ export const GUIDES: HelpGuide[] = [
       "\"Approved — the provider is notified to match a suitable worker\" — the provider's managers and admins are told to match a worker or send the request to the job board. The requester is told \"Your request was approved\".",
       "\"Declined — the requester sees your reason\" — the requester is told \"Your request was not approved\", with \"Your support coordinator: {reason}\".",
       "The request moves to the Approved tab, tagged Approved with \"Approved by the support coordinator\", or tagged Declined with your reason. Decided requests stay there for 60 days.",
-      "\"Approved — the provider is notified to match a suitable worker\" appears even when the provider has no manager or admin on ProtectorCare to notify. If nothing happens after you approve, contact the provider directly. When the requests can't be loaded, the list shows \"No service requests waiting for you.\" instead of an error. Refresh the page before you rely on an empty list."
+      "\"Approved — the provider is notified to match a suitable worker\" appears even when the provider has no manager or admin on ProtectorCare to notify. If nothing happens after you approve, contact the provider directly. When the requests can't be loaded, the list still shows \"No service requests waiting for you.\", and the only sign of the failure is the pop-up \"Couldn't load some data on this page\". Refresh the page before you rely on an empty list."
     ],
     "errors": [
       {
@@ -373,8 +399,13 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "message": "No service requests waiting for you.",
-        "meaning": "Nothing is waiting, or the list could not be read: a failed read shows the same message.",
+        "meaning": "Nothing is waiting. The list also shows this message when the requests could not be read; then the pop-up \"Couldn't load some data on this page\" appears as well.",
         "fix": "Refresh the page."
+      },
+      {
+        "message": "Couldn't load some data on this page",
+        "meaning": "A list on the page could not be read, so it may look empty when it isn't. The line under the message gives the reason and warns that what you see may be incomplete.",
+        "fix": "Refresh the page before you rely on an empty list. If it keeps happening, contact Protector & Care support and quote the message."
       }
     ],
     "doc": "docs/platform/support-coordinator/agreements-approvals-and-job-board.md#approve-or-decline-a-client-or-family-service-request",
@@ -446,6 +477,10 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/components/entities/sc/ScApprovalsSections.tsx",
         "text": "No service requests waiting for you."
+      },
+      {
+        "file": "src/lib/query-errors.ts",
+        "text": "Couldn't load some data on this page"
       },
       {
         "file": "src/lib/sc-workspace.ts",
@@ -842,8 +877,13 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "message": "No case notes for this participant yet.",
-        "meaning": "There are no notes yet, or the notes couldn't be read: the list shows the same message for both.",
+        "meaning": "There are no notes yet, or the notes couldn't be read: the list shows the same message for both. When the notes couldn't be read, the pop-up \"Couldn't load some data on this page\" appears as well.",
         "fix": "Refresh the page."
+      },
+      {
+        "message": "Couldn't load some data on this page",
+        "meaning": "Something on the page couldn't be read, so a list may look empty when it isn't. The line under the message gives the reason and warns that what you see may be incomplete.",
+        "fix": "Refresh the page before you rely on an empty list. If it keeps happening, contact Protector & Care support and quote the message."
       }
     ],
     "doc": "docs/platform/support-coordinator/case-notes-goals-and-reports.md#write-a-case-note-and-bill-your-time",
@@ -915,6 +955,10 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/components/entities/sc/ScSections.tsx",
         "text": "No case notes for this participant yet."
+      },
+      {
+        "file": "src/lib/query-errors.ts",
+        "text": "Couldn't load some data on this page"
       }
     ]
   },
@@ -993,7 +1037,7 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "message": "No plan goals are recorded for this participant yet.",
-        "meaning": "The plan has no goals, or the goals couldn't be read: the section shows the same message for both.",
+        "meaning": "The plan has no goals, or the goals couldn't be read: the section shows the same message for both. When the goals couldn't be read, the pop-up \"Couldn't load some data on this page\" appears as well.",
         "fix": "Refresh the page. If the goals are still missing, ask the participant's provider to add them to the care plan."
       }
     ],
@@ -1133,13 +1177,13 @@ export const GUIDES: HelpGuide[] = [
       "\"Report compiled from records — review below\" — the draft appears below the buttons, headed with the report type and the participant's name.",
       "The line under the heading reads \"Compiled {date} · {author} · period {from} – {to} · draft for review before submission\". An 8-week progress report covers the last 8 weeks; a Mid-term review or Reassessment covers the plan start date to today.",
       "Each section is filled from the records: Goals & progress lists each goal with its status and latest note; Supports delivered counts completed shifts, their hours, the workers and any cancelled shifts in the period; Budget utilisation shows how much of the plan has elapsed and each support category's spending; Risks & incidents gives only the number of incidents recorded in the period.",
-      "When incidents were recorded, Risks & incidents tells the reader to \"see the incident register for detail and outcomes\", but your workspace has no incident register. Rewrite that sentence before you print. The builder compiles, and shows \"Report compiled from records — review below\", even when some records couldn't be read: a section then reads as if there were nothing to report. If a section looks empty when it shouldn't be, refresh the page and compile again."
+      "When incidents were recorded, Risks & incidents tells the reader to \"see the incident register for detail and outcomes\", but your workspace has no incident register. Rewrite that sentence before you print. The builder compiles, and shows \"Report compiled from records — review below\", even when some records couldn't be read: a section then reads as if there were nothing to report. The only sign is the pop-up \"Couldn't load some data on this page\" when the records failed to load. If you saw it, or a section looks empty when it shouldn't be, refresh the page and compile again."
     ],
     "errors": [
       {
         "message": "No participants have chosen your service yet.",
         "meaning": "No participant is engaged with your firm for support coordination, so there is no one to report on.",
-        "fix": "Wait until a participant chooses your firm. They appear here once engaged."
+        "fix": "Ask Protector & Care to record your firm for each participant who has chosen you. Accepting a provider's referral in RFS inbox also links the participant."
       },
       {
         "message": "Loading records…",
@@ -1148,7 +1192,7 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "message": "No completed shifts are recorded in this period.",
-        "meaning": "No completed shift falls inside the report period, or the shifts couldn't be read: the builder compiles from whatever it could read.",
+        "meaning": "No completed shift falls inside the report period, or the shifts couldn't be read: the builder compiles from whatever it could read. When a read failed, the pop-up \"Couldn't load some data on this page\" appeared as well.",
         "fix": "Check the report type, then refresh the page and click Compile report again."
       }
     ],
@@ -1223,8 +1267,16 @@ export const GUIDES: HelpGuide[] = [
         "text": "see the incident register for detail and outcomes"
       },
       {
+        "file": "src/lib/query-errors.ts",
+        "text": "Couldn't load some data on this page"
+      },
+      {
         "file": "src/components/entities/sc/ScSections.tsx",
         "text": "No participants have chosen your service yet."
+      },
+      {
+        "file": "src/components/entities/sc/ScSections.tsx",
+        "text": "RFS inbox"
       },
       {
         "file": "src/components/entities/sc/ScWorkspaceSections.tsx",
@@ -1562,7 +1614,7 @@ export const GUIDES: HelpGuide[] = [
     ],
     "notes": [
       "A CSV file named after the participant and the period downloads. It lists the participant, the period, each budget category's figures and every transaction, but not the By provider table.",
-      "\"In this period {invoiced} was invoiced and {paid} paid.\" — what was invoiced and paid between your dates. Allocated, Spent, Committed and Remaining are the plan's current balances, not figures for the period.",
+      "\"In this period {invoiced} was invoiced and {paid} paid.\" — the first figure adds up the invoices issued between your dates. The second adds up those same invoices that have a payment recorded against them, whenever it was paid, even after To; an invoice paid only in part counts in full. Allocated, Spent, Committed and Remaining are the plan's current balances, not figures for the period.",
       "In Transactions, an invoice shows \"Paid {date}\" once a payment is recorded against it, and its status until then. An invoice that isn't charged to a budget category shows Not charged.",
       "The budget category on the statement comes only from a plan manager's payment runs in ProtectorCare. For an NDIA-managed or self-managed participant, every transaction shows Not charged, and the warning that the category totals won't add up appears on every statement. Use the Transactions table for those participants."
     ],
@@ -1573,8 +1625,8 @@ export const GUIDES: HelpGuide[] = [
         "fix": "Fill in both dates."
       },
       {
-        "message": "Not authorised to view this participant{'s} statement",
-        "meaning": "Your firm's link with the participant has ended, or your membership of the firm is no longer active.",
+        "message": "Not authorised to view this participant",
+        "meaning": "The full message ends with the words participant's statement. Your firm's link with the participant has ended, or your membership of the firm is no longer active.",
         "fix": "Refresh the page. If the participant is still in your list, contact Protector & Care."
       },
       {
@@ -1662,10 +1714,6 @@ export const GUIDES: HelpGuide[] = [
         "text": "Not authorised to view this participant"
       },
       {
-        "file": "supabase/migrations/20261028150000_resync_function_text_to_repo.sql",
-        "text": "statement"
-      },
-      {
         "file": "supabase/functions/participant-reports/index.ts",
         "text": "Participant not found"
       }
@@ -1700,7 +1748,7 @@ export const GUIDES: HelpGuide[] = [
     "when": [
       "The participant must be in your Participants list.",
       "The participant's plan budgets must be loaded on their record. Protector & Care loads them; you can't add them here.",
-      "The elapsed marker and the alerts need the plan's start and end dates."
+      "The elapsed marker and the burn-rate alert need both the plan's start and end dates. A category that is fully used is flagged \"Fully used.\" either way."
     ],
     "steps": [
       {
@@ -2946,7 +2994,8 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "\"Moved to {stage}\" — the card is saved in its new column.",
       "A card for a provider-referred participant shows what their record is still missing before the next column: \"No consent is recorded for this participant yet.\", \"No signed service agreement is on file yet.\" or \"No supports are booked yet.\" You can still move it.",
-      "Card tags: New (at Referral, within 3 days), Awaiting consent, Docs complete (consent and a signed agreement are on record) and Complete (in Active)."
+      "Card tags: New (at Referral, within 3 days), Awaiting consent, Docs complete (consent and a signed agreement are on record) and Complete (in Active).",
+      "When the board can't be read, it shows \"Nothing is onboarding. Accept a request in the RFS inbox, or onboard a client from Participants.\", just as when no one is on it. The only sign of the failure is the pop-up \"Couldn't load some data on this page\". Refresh the page before you accept or onboard anyone again, or you may create a second card for the same person."
     ],
     "errors": [
       {
@@ -2956,8 +3005,13 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "message": "Nothing is onboarding. Accept a request in the RFS inbox, or onboard a client from Participants.",
-        "meaning": "No one is on the board yet.",
-        "fix": "Accept a request in the RFS inbox, or use + Onboard client on Participants."
+        "meaning": "No one is on the board yet, or the board couldn't be read. When it couldn't be read, the pop-up \"Couldn't load some data on this page\" appears as well.",
+        "fix": "Refresh the page and check the RFS inbox before you accept or onboard anyone again. If the board is still empty, accept a request in the RFS inbox, or use + Onboard client on Participants."
+      },
+      {
+        "message": "Couldn't load some data on this page",
+        "meaning": "The board couldn't be read, so it may look empty when it isn't. The line under the message gives the reason and warns that what you see may be incomplete.",
+        "fix": "Refresh the page before you accept or onboard anyone again. If it keeps happening, contact Protector & Care support and quote the message."
       }
     ],
     "doc": "docs/platform/support-coordinator/requests-and-onboarding.md#move-a-client-along-the-onboarding-board",
@@ -3019,12 +3073,16 @@ export const GUIDES: HelpGuide[] = [
         "text": "Complete"
       },
       {
-        "file": "src/lib/sc-workspace.ts",
-        "text": "You don’t have access to this request."
-      },
-      {
         "file": "src/components/entities/sc/ScWorkspaceSections.tsx",
         "text": "Nothing is onboarding. Accept a request in the RFS inbox, or onboard a client from Participants."
+      },
+      {
+        "file": "src/lib/query-errors.ts",
+        "text": "Couldn't load some data on this page"
+      },
+      {
+        "file": "src/lib/sc-workspace.ts",
+        "text": "You don’t have access to this request."
       },
       {
         "file": "src/components/entities/sc/ScWorkspaceSections.tsx",

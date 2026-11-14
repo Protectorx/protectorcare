@@ -64,7 +64,7 @@ The server keeps the options, your reasoning and whether you disclosed a related
 | You are | How to get there |
 |---|---|
 | Member of a firm without its own workspace, on a computer | Left-hand rail → **Provider directory**, or **Participants** → **Recommend providers** |
-| Member of a firm without its own workspace, on a phone | Pick **Provider directory** in the **Section** picker at the top of the screen |
+| Member of a firm without its own workspace, on a phone | Pick **Provider directory** in the section list at the top of the screen |
 | Member of a firm with its own workspace | Sidebar → **Coordination** → **Provider directory** |
 
 Page: `/entity?s=providers`
@@ -151,7 +151,7 @@ The choice is stamped as recorded by a coordinator, so it is never mistaken for 
 | You are | How to get there |
 |---|---|
 | Member of a firm without its own workspace, on a computer | Left-hand rail → **Provider directory** → **Recommendations sent**, below the provider cards |
-| Member of a firm without its own workspace, on a phone | Pick **Provider directory** in the **Section** picker, then scroll to **Recommendations sent** |
+| Member of a firm without its own workspace, on a phone | Pick **Provider directory** in the section list, then scroll to **Recommendations sent** |
 | Member of a firm with its own workspace | Sidebar → **Coordination** → **Provider directory** → **Recommendations sent** |
 
 Page: `/entity?s=providers`
@@ -211,7 +211,7 @@ A provider on ProtectorCare is notified in the app. For any other provider the r
 | You are | How to get there |
 |---|---|
 | Member of a firm without its own workspace, on a computer | Left-hand rail → **Provider directory** |
-| Member of a firm without its own workspace, on a phone | Pick **Provider directory** in the **Section** picker at the top of the screen |
+| Member of a firm without its own workspace, on a phone | Pick **Provider directory** in the section list at the top of the screen |
 | Member of a firm with its own workspace | Sidebar → **Coordination** → **Provider directory** |
 
 Page: `/entity?s=providers`

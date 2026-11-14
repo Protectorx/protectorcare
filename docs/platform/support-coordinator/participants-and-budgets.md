@@ -59,13 +59,13 @@ Use it before you contact the participant, their family or their provider.
   summary instead.
 
 ### Before you start
-- The participant must have chosen your firm as their support coordinator, and Protector & Care must have recorded that choice.
+- The participant must be linked to your firm for support coordination: either you accepted a provider's referral for them in **RFS inbox**, or Protector & Care recorded your firm as their support coordinator.
 
 ### Where
 | You are | How to get there |
 |---|---|
 | In the firm workspace on a computer | Left-hand rail → **Participants** |
-| In the firm workspace on a phone | The **Section** picker at the top of the page → **Participants** |
+| In the firm workspace on a phone | The section list at the top of the page → **Participants** |
 | In your firm's own ProtectorCare workspace | Main sidebar → **Coordination** → **Participants** |
 
 Page: `/entity?s=participants`
@@ -128,7 +128,7 @@ The report is filed with Protector & Care, so the provider has it too.
 | You are | How to get there |
 |---|---|
 | In the firm workspace on a computer | Left-hand rail → **Participants** |
-| In the firm workspace on a phone | The **Section** picker at the top of the page → **Participants** |
+| In the firm workspace on a phone | The section list at the top of the page → **Participants** |
 | In your firm's own ProtectorCare workspace | Main sidebar → **Coordination** → **Participants** |
 
 Page: `/entity?s=participants`
@@ -202,7 +202,7 @@ See where a participant's plan money has gone in a period, by budget category, p
 | You are | How to get there |
 |---|---|
 | In the firm workspace on a computer | Left-hand rail → **Participants** |
-| In the firm workspace on a phone | The **Section** picker at the top of the page → **Participants** |
+| In the firm workspace on a phone | The section list at the top of the page → **Participants** |
 | In your firm's own ProtectorCare workspace | Main sidebar → **Coordination** → **Participants** |
 
 Page: `/entity?s=participants`
@@ -217,16 +217,16 @@ Page: `/entity?s=participants`
 
 ### What you see after
 - A CSV file named after the participant and the period downloads. It lists the participant, the period, each budget category's figures and every transaction, but not the **By provider** table.
-- "In this period {invoiced} was invoiced and {paid} paid." — what was invoiced and paid between your dates. **Allocated**, **Spent**, **Committed** and **Remaining** are the plan's current balances, not figures for the period.
+- "In this period {invoiced} was invoiced and {paid} paid." — the first figure adds up the invoices issued between your dates. The second adds up those same invoices that have a payment recorded against them, whenever it was paid, even after **To**; an invoice paid only in part counts in full. **Allocated**, **Spent**, **Committed** and **Remaining** are the plan's current balances, not figures for the period.
 - In **Transactions**, an invoice shows "Paid {date}" once a payment is recorded against it, and its status until then. An invoice that isn't charged to a budget category shows **Not charged**.
-- "{n} {invoices are} not charged to a budget category, so the category totals below will not add up to the transaction total." — shown when at least one invoice in the period isn't charged to a category.
+- "{n} invoice{s} {is/are} not charged to a budget category, so the category totals below will not add up to the transaction total." — shown when at least one invoice in the period isn't charged to a category.
 - "No invoices in this period." — no invoice for the participant was issued between your dates.
 
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
 | "No statement available." | The statement couldn't be built, usually because **From** or **To** is empty. | Fill in both dates. |
-| "Not authorised to view this participant{'s} statement" | Your firm's link with the participant has ended, or your membership of the firm is no longer active. | Refresh the page. If the participant is still in your list, contact Protector & Care. |
+| "Not authorised to view this participant" | The full message ends with the words participant's statement. Your firm's link with the participant has ended, or your membership of the firm is no longer active. | Refresh the page. If the participant is still in your list, contact Protector & Care. |
 | "Participant not found" | The participant's record has been removed. | Contact Protector & Care. |
 
 ### Rules behind it
@@ -236,6 +236,7 @@ Page: `/entity?s=participants`
 - The transactions are the participant's invoices issued between your dates. Weekly invoices still in draft are left out. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"i.issued_date between v_from and v_to"` ; `supabase/migrations/20261029130000_two_person_identity.sql` · `"i.status::text <> 'draft'"`
 - An invoice is charged to a budget category only when a plan manager's payment run in ProtectorCare charged it. Invoices paid any other way show **Not charged**. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"left join public.pm_payment_batch_items bi on bi.invoice_id = i.id and not bi.cancelled"`
 - The paid date is the latest payment recorded against the invoice. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"(select max(p.paid_at) from public.payments p where p.invoice_id = i.id)"`
+- The paid figure adds up the full total of each invoice in the period that has any payment recorded, with no date limit on the payment. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"'paid_in_period', (select coalesce(sum(total), 0) from txns where paid_at is not null)"`
 - The NDIS number on the statement and in the CSV is masked. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"'ndis_number', v_client.ndis_number_mask"`
 - **Download** stays greyed out until the statement has loaded. — *Source:* `src/components/entities/ParticipantStatementDialog.tsx` · `"disabled={!data} onClick={handleDownload}"`
 
@@ -272,13 +273,13 @@ The bars compare what is used with how much of the plan has elapsed, so you can 
 ### Before you start
 - The participant must be in your **Participants** list.
 - The participant's plan budgets must be loaded on their record. Protector & Care loads them; you can't add them here.
-- The elapsed marker and the alerts need the plan's start and end dates.
+- The elapsed marker and the burn-rate alert need both the plan's start and end dates. A category that is fully used is flagged "Fully used." either way.
 
 ### Where
 | You are | How to get there |
 |---|---|
 | In the firm workspace on a computer | Left-hand rail → **Plan & budgets**. A number beside it counts the participants with at least one alert. |
-| In the firm workspace on a phone | The **Section** picker at the top of the page → **Plan & budgets** |
+| In the firm workspace on a phone | The section list at the top of the page → **Plan & budgets** |
 | In your firm's own ProtectorCare workspace | Main sidebar → **Coordination** → **Plan & budgets** |
 
 Page: `/entity?s=budgets`
@@ -306,7 +307,7 @@ Page: `/entity?s=budgets`
 
 ### Rules behind it
 - A category's used amount is what is spent plus what is committed. — *Source:* `src/lib/sc-utilisation.ts` · `"const used = round2(spent + committed);"`
-- An alert appears when a category is fully used, or when, at its average rate since the plan started, it would run out more than 14 days before the plan ends. — *Source:* `src/lib/sc-utilisation.ts` · `"export const EXHAUST_TOLERANCE_DAYS = 14;"` ; `src/lib/sc-utilisation.ts` · `"const perDay = used / elapsedDays;"` ; `src/lib/sc-burn-rate.ts` · `"funds exhaust ~"`
+- A category counts as fully used once what is used reaches the amount allocated, with or without plan dates. An alert appears when a category is fully used, or when, at its average rate since the plan started, it would run out more than 14 days before the plan ends. — *Source:* `src/lib/sc-utilisation.ts` · `"export const EXHAUST_TOLERANCE_DAYS = 14;"` ; `src/lib/sc-utilisation.ts` · `"if (ratio !== null && used >= allocated && allocated > 0) {"` ; `src/lib/sc-utilisation.ts` · `"const perDay = used / elapsedDays;"` ; `src/lib/sc-burn-rate.ts` · `"funds exhaust ~"`
 - A bar is drawn in the accent colour once its category is more than 78% used. — *Source:* `src/lib/sc-burn-rate.ts` · `"hot: u.ratio != null && u.ratio > 0.78"`
 - The categories are every active funding category on the participant's record. The plan dates come from the plan with the latest start date. — *Source:* `supabase/migrations/20260806105000_entity_participant_budget_expose_id.sql` · `"WHERE b.client_id = _participant_id AND COALESCE(b.is_active, true)"` ; `supabase/migrations/20260720040000_fairness_entity_wiring.sql` · `"ORDER BY p.plan_start_date DESC NULLS LAST LIMIT 1"`
 - The number beside **Plan & budgets** counts the participants with at least one category alert. — *Source:* `src/hooks/use-entity-badges.ts` · `"Participants with at least one category burning ahead of plan pace."`
@@ -345,7 +346,7 @@ See which of your participants are using their funding too fast or too slowly, s
 | You are | How to get there |
 |---|---|
 | In the firm workspace on a computer | Left-hand rail → **Plan & budgets** |
-| In the firm workspace on a phone | The **Section** picker at the top of the page → **Plan & budgets** |
+| In the firm workspace on a phone | The section list at the top of the page → **Plan & budgets** |
 | In your firm's own ProtectorCare workspace | Main sidebar → **Coordination** → **Plan & budgets** |
 
 Page: `/entity?s=budgets`
@@ -402,7 +403,7 @@ Nothing is needed.
 | You are | How to get there |
 |---|---|
 | In the firm workspace on a computer | Left-hand rail → **Participants** |
-| In the firm workspace on a phone | The **Section** picker at the top of the page → **Participants** |
+| In the firm workspace on a phone | The section list at the top of the page → **Participants** |
 | In your firm's own ProtectorCare workspace | Main sidebar → **Coordination** → **Participants** |
 
 Page: `/entity?s=participants`
