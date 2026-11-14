@@ -20,6 +20,9 @@ sources:
   - src/lib/form-feedback.ts
   - src/lib/approval-engine.ts
   - src/hooks/use-print-document.ts
+  - supabase/functions/print-document/index.ts
+  - src/lib/approval-completions.ts
+  - src/pages/OpsInbox.tsx
   - supabase/migrations/20260811130000_phase1_incident_regulator_config.sql
   - supabase/migrations/20260906210000_phaseC2_incident_clocks_awareness.sql
   - supabase/migrations/20260928130000_admin_prtcas_design.sql
@@ -28,7 +31,7 @@ sources:
   - supabase/migrations/20260430143043_bb666a95-9aa0-4f3c-8c78-e61f85e84946.sql
   - supabase/migrations/20261029152000_external_ids_and_audit_ties.sql
 covers: [INC-01, INC-02, INC-03, reportable-incident]
-gaps: [GAP-016, NEW-staff-admin-compliance-11, NEW-staff-admin-compliance-12, NEW-staff-admin-compliance-13, NEW-staff-admin-compliance-14, NEW-staff-admin-compliance-15, NEW-staff-admin-compliance-16]
+gaps: [GAP-016, NEW-staff-admin-compliance-11, NEW-staff-admin-compliance-12, NEW-staff-admin-compliance-13, NEW-staff-admin-compliance-14, NEW-staff-admin-compliance-15, NEW-staff-admin-compliance-16, NEW-staff-admin-compliance-18, NEW-staff-admin-compliance-19]
 status: current
 last_verified: 444becf
 ---
@@ -85,7 +88,7 @@ Page: `/client-management?tab=incidents` · Tab: **Incidents** (`?tab=incidents`
 
 ### What you see after
 - A green message confirms the incident is reported. The form closes and the incident is at the top of the list with the status *Open*.
-- A reportable incident whose programme is known shows **Routed to regulator**. A notice with its due date is added to **Regulatory Notifications**, and the organisation's managers and admins get a notification.
+- A reportable incident whose programme is known shows **Routed to regulator**. A notice with its due date is added to **Regulatory Notifications**, and the organisation's managers and admins get a notification. Nothing is sent to the regulator: lodge the notice in the regulator's own system, then record its reference on **Regulatory Notifications**.
 - A reportable incident whose programme can't be worked out shows **Needs triage — NOT reported**, and no deadline runs until you confirm the programme. See [Route a reportable incident to its regulator](#route-a-reportable-incident-to-its-regulator).
 - "Status updated" — after **Investigate**, **Resolve** or **Close**, the status changes to *Investigating*, *Resolved* or *Closed*.
 - "Updated" — the person you chose, or the notes you typed, are saved.
@@ -157,6 +160,7 @@ Page: `/client-management?tab=incidents` · Tab: **Incidents** (`?tab=incidents`
 
 ### What you see after
 - "Sent for approval — track it in Approvals → My approvals" — the incident is waiting on the first step of the workflow.
+- The final decision is recorded only in Approvals. Approving or rejecting doesn't change the incident's status on the **Incidents** tab, so keep working the incident (investigate, resolve, close) as usual.
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -169,6 +173,7 @@ Page: `/client-management?tab=incidents` · Tab: **Incidents** (`?tab=incidents`
 - Before you click, the page checks for an active approval workflow for incidents. — *Source:* `src/components/client-management/IncidentsTab.tsx` · `".eq("entity_type", "incident").eq("active", true)"`
 - Only incidents that are *Open* or *Investigating* show the button. — *Source:* `src/components/client-management/IncidentsTab.tsx` · `"inc.status === "open" || inc.status === "investigating""`
 - If no workflow matches, the server starts nothing, and any failure is shown as "no workflow configured". — *Source:* `supabase/migrations/20261029152000_external_ids_and_audit_ties.sql` · `"IF v_wf.id IS NULL THEN RETURN NULL; END IF;"` ; `src/lib/approval-engine.ts` · `"return (data as string | null) ?? null;"`
+- When the workflow finishes, nothing on the incident changes: the approval itself is the record. — *Source:* `src/lib/approval-completions.ts` · `"Other entity types (e.g. incident): the approval_instance IS the record; no cascade."`
 
 ### Related
 - [Report and work an incident](#report-and-work-an-incident)
@@ -207,7 +212,7 @@ Page: `/client-management?tab=incidents` · Tab: **Incidents** (`?tab=incidents`
 | "Print failed" | The report could not be built. The message underneath gives the reason. | Try again. If it keeps failing, contact ProtectorCare support. |
 
 ### Rules behind it
-- Every print is logged before the report is returned. — *Source:* `src/hooks/use-print-document.ts` · `"the edge function writes a print_jobs audit row before"`
+- Each print is recorded in the print log when the report is built. The record is best effort: if writing it fails, the report is still returned, so a print can go unrecorded. — *Source:* `supabase/functions/print-document/index.ts` · `"// Best-effort audit — record EVERY print regardless of branch."` ; `supabase/functions/print-document/index.ts` · `"log.warn("print_jobs insert failed""`
 
 ### Related
 - [Report and work an incident](#report-and-work-an-incident)
@@ -215,8 +220,9 @@ Page: `/client-management?tab=incidents` · Tab: **Incidents** (`?tab=incidents`
 ## Route a reportable incident to its regulator
 
 ### What it's for
-Confirm which programme a held reportable incident belongs to, so it reaches the right regulator and its
-deadline starts. Until you do, the incident is not reported to any regulator.
+Confirm which programme a held reportable incident belongs to, so ProtectorCare creates its regulator notice
+and starts the deadline. Until you do, the incident has no notice and no deadline. Either way ProtectorCare
+sends nothing to the regulator: you lodge the notice in the regulator's own system.
 
 ### Who can do this
 - Platform admins, company admins and managers.
@@ -242,6 +248,7 @@ Page: `/client-management?tab=incidents` · Tab: **Incidents** (`?tab=incidents`
 ### What you see after
 - "Programme confirmed — the incident has been routed and its deadline calculated." — the incident shows **Routed to regulator**, and its notice is added to **Regulatory Notifications**.
 - The organisation's managers and admins get a notification about the new notice.
+- Nothing is sent to the regulator. Lodge the notice in the regulator's own system, then record its reference on **Regulatory Notifications**.
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -310,7 +317,7 @@ Page: `/admin/reportable-incidents`
 ### What you see after
 - "Recorded — notify the Commission by {due}. Audit-logged." — the incident appears under **Recorded reportable incidents** with the status **Notice pending**, and its notice is on **Regulatory Notifications**.
 - "Marked as submitted" — the notice is recorded as lodged, and the incident's row shows **Lodged** with the reference.
-- "Regulatory report due soon" and "Regulatory report OVERDUE" — managers and company admins are reminded 6 hours before a 24-hour notice is due (2 days before a 5-business-day notice), and again when it passes. The status then shows **Overdue**.
+- "Regulatory report due soon" and "Regulatory report OVERDUE" — managers and company admins are reminded 6 hours before a 24-hour notice is due (2 days before a 5-business-day notice), and again when it passes. To see which notices are past their deadline, check the **Overdue** count on **Regulatory Notifications**.
 - Click **New report** to record another incident.
 
 ### If something goes wrong
@@ -337,6 +344,8 @@ Page: `/admin/reportable-incidents`
 
 ### Not available
 > For a 24-hour type the builder shows "24 hours + 5-day report", but only the 24-hour notice gets a deadline. Nothing tracks or reminds you about the 5-business-day report, so diary it yourself (NEW-staff-admin-compliance-12). **Complete notice & record lodgement** opens the whole list of notices, not this one: pick the newest row for the **NDIS Commission** with the due time from the message (NEW-staff-admin-compliance-11). The summary's **Immediate actions** line repeats the start of your description, and the builder records no immediate actions of its own (NEW-staff-admin-compliance-16).
+
+> Once a notice passes its deadline, its row under **Recorded reportable incidents** shows **Overdue** only until the hourly check runs. After that the row shows **Needs triage**, tagged like a lodged notice instead of highlighted, although the notice is overdue and not lodged. Go by the **Notice due** column, or the **Overdue** count on **Regulatory Notifications** (NEW-staff-admin-compliance-18).
 
 ### Related
 - [Complete a regulator notice and record lodgement](#complete-a-regulator-notice-and-record-lodgement)
@@ -369,8 +378,8 @@ have lodged it. When the NDIS Commission asks for a final report, start its cloc
 ### Where
 | You are | How to get there |
 |---|---|
-| Company admin | Sidebar → **Care Operations** → **Reportable incidents** → **Open** on the incident's row, or the link in a deadline notification |
-| Manager | The link in a deadline notification, or **Open** on the incident's row on `/admin/reportable-incidents` (no sidebar entry, GAP-016) |
+| Company admin | Sidebar → **Care Operations** → **Reportable incidents** → **Open** on any row, the link in a "Reportable incident — notify …" or deadline notification, or the **Incident clock** card in the Ops Inbox (Sidebar → **Care Operations** → **Ops Inbox**, when the Manager Dashboard module is on). Reportable incidents lists NDIS incidents only, but **Open** on any row shows every notice, aged care included. |
+| Manager | The link in a notification, or **Open** on any row on `/admin/reportable-incidents` (no sidebar entry, GAP-016). You can also type `/regulatory-notifications` after your ProtectorCare web address. |
 
 Page: `/regulatory-notifications`
 
@@ -406,6 +415,8 @@ Page: `/regulatory-notifications`
 
 ### Not available
 > A notice can't be withdrawn in ProtectorCare (NEW-staff-admin-compliance-13). A link to one notice, such as **Open** or **Complete notice & record lodgement**, still shows the whole list, and the list has no participant or incident type column (NEW-staff-admin-compliance-11).
+
+> **Regulatory Notifications** has no sidebar link and no Ctrl/Cmd+K entry for anyone, and **Reportable incidents** lists NDIS incidents only. An aged-care (SIRS) notice is reached from its notification, the Ops Inbox **Incident clock** card, **Open** on any row of **Reportable incidents**, or by typing the address (NEW-staff-admin-compliance-19).
 
 ### Related
 - Guide `reportable-incident-commission` · [Record a reportable incident for the NDIS Commission](#record-a-reportable-incident-for-the-ndis-commission)

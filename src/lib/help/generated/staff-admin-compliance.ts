@@ -79,7 +79,7 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "message": "Auditor Portal module is off (requires Compliance Docs) — auditor logins cannot be issued or used.",
-        "meaning": "Shown on the Tier 1 — Auditor card at the top of the tab: the Auditor Portal module, or Compliance Docs, is off. Auditors you already gave a login can't open your records either.",
+        "meaning": "Shown on the Tier 1 — Auditor card at the top of the tab: the Auditor Portal module, or Compliance Docs, is off. Auditors you already gave a login can't open your records while it is off.",
         "fix": "A company admin installs Auditor Portal in the App Store."
       },
       {
@@ -230,7 +230,8 @@ export const GUIDES: HelpGuide[] = [
     "route": "/admin?tab=auditors",
     "when": [
       "To confirm a result, the auditor must have submitted their overall pass or fail. Their login is then under Awaiting confirmation, and the list opens on that tab.",
-      "You can revoke a login under Active or Awaiting confirmation at any time. Nothing asks you to confirm first, and it can't be undone."
+      "You can revoke a login under Active or Awaiting confirmation at any time. Nothing asks you to confirm first, and it can't be undone.",
+      "Switching the Auditor Portal module off doesn't end an audit. It only pauses access, which comes back when the module is switched on again, so confirm or revoke each login instead."
     ],
     "steps": [
       {
@@ -604,7 +605,7 @@ export const GUIDES: HelpGuide[] = [
     ],
     "notes": [
       "A green message confirms the incident is reported. The form closes and the incident is at the top of the list with the status Open.",
-      "A reportable incident whose programme is known shows Routed to regulator. A notice with its due date is added to Regulatory Notifications, and the organisation's managers and admins get a notification.",
+      "A reportable incident whose programme is known shows Routed to regulator. A notice with its due date is added to Regulatory Notifications, and the organisation's managers and admins get a notification. Nothing is sent to the regulator: lodge the notice in the regulator's own system, then record its reference on Regulatory Notifications.",
       "A reportable incident whose programme can't be worked out shows Needs triage — NOT reported, and no deadline runs until you confirm the programme. See Route a reportable incident to its regulator.",
       "There is no way to withdraw a regulator notice, although the error on Resolve says \"lodge it (or withdraw it)\". An incident whose notice was raised by mistake can't be resolved until its notice is marked submitted. On a notice raised from the Incidents tab, the priority badge on Regulatory Notifications and the time in the alert follow the severity you chose, while the due date follows the incident type. Go by the due date."
     ],
@@ -810,7 +811,7 @@ export const GUIDES: HelpGuide[] = [
     "id": "triage-incident-programme",
     "version": 1,
     "title": "Route a reportable incident to its regulator",
-    "summary": "Confirm which programme a held reportable incident belongs to, so it reaches the right regulator and its deadline starts.",
+    "summary": "Confirm which programme a held reportable incident belongs to, so ProtectorCare creates its regulator notice and starts the deadline.",
     "keywords": [
       "triage",
       "needs triage",
@@ -849,6 +850,7 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "\"Programme confirmed — the incident has been routed and its deadline calculated.\" — the incident shows Routed to regulator, and its notice is added to Regulatory Notifications.",
       "The organisation's managers and admins get a notification about the new notice.",
+      "Nothing is sent to the regulator. Lodge the notice in the regulator's own system, then record its reference on Regulatory Notifications.",
       "The \"Reportable incident needs triage — NOT yet routed\" notification links to Regulatory Notifications, but a held incident has no notice yet, so it isn't listed there. Confirm the programme on the Incidents tab instead."
     ],
     "errors": [
@@ -985,8 +987,9 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "\"Recorded — notify the Commission by {due}. Audit-logged.\" — the incident appears under Recorded reportable incidents with the status Notice pending, and its notice is on Regulatory Notifications.",
       "\"Marked as submitted\" — the notice is recorded as lodged, and the incident's row shows Lodged with the reference.",
-      "\"Regulatory report due soon\" and \"Regulatory report OVERDUE\" — managers and company admins are reminded 6 hours before a 24-hour notice is due (2 days before a 5-business-day notice), and again when it passes. The status then shows Overdue.",
-      "For a 24-hour type the builder shows \"24 hours + 5-day report\", but only the 24-hour notice gets a deadline. Nothing tracks or reminds you about the 5-business-day report, so diary it yourself. Complete notice & record lodgement opens the whole list of notices, not this one: pick the newest row for the NDIS Commission with the due time from the message. The summary's Immediate actions line repeats the start of your description, and the builder records no immediate actions of its own."
+      "\"Regulatory report due soon\" and \"Regulatory report OVERDUE\" — managers and company admins are reminded 6 hours before a 24-hour notice is due (2 days before a 5-business-day notice), and again when it passes. To see which notices are past their deadline, check the Overdue count on Regulatory Notifications.",
+      "For a 24-hour type the builder shows \"24 hours + 5-day report\", but only the 24-hour notice gets a deadline. Nothing tracks or reminds you about the 5-business-day report, so diary it yourself. Complete notice & record lodgement opens the whole list of notices, not this one: pick the newest row for the NDIS Commission with the due time from the message. The summary's Immediate actions line repeats the start of your description, and the builder records no immediate actions of its own.",
+      "Once a notice passes its deadline, its row under Recorded reportable incidents shows Overdue only until the hourly check runs. After that the row shows Needs triage, tagged like a lodged notice instead of highlighted, although the notice is overdue and not lodged. Go by the Notice due column, or the Overdue count on Regulatory Notifications."
     ],
     "errors": [
       {
@@ -1149,6 +1152,14 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/pages/admin/ReportableIncidents.tsx",
         "text": "24 hours + 5-day report"
+      },
+      {
+        "file": "src/components/client-management/IncidentsTab.tsx",
+        "text": "Needs triage"
+      },
+      {
+        "file": "src/pages/admin/ReportableIncidents.tsx",
+        "text": "Notice due"
       },
       {
         "file": "src/pages/admin/ReportableIncidents.tsx",

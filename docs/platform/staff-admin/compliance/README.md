@@ -27,60 +27,60 @@ the code it is quoted from. Where the code itself says a value is unverified, th
 
 1. **NDIS and SIRS notice windows.** NDIS notices are due within 24 hours (priority 1) or 5 business days
    (priority 2); SIRS notices within 24 hours or 30 days, which the code marks UNVERIFIED.
-   [incidents.md](incidents.md#report-and-work-an-incident) line 110 (Rules behind it). Source:
+   [incidents.md](incidents.md#report-and-work-an-incident) line 113 (Rules behind it). Source:
    `supabase/migrations/20260811130000_phase1_incident_regulator_config.sql` lines 103, 106, 112 and 114.
 2. **Which NDIS incident types are 24-hour types.** Death, Serious injury, Abuse or neglect, Unlawful
    contact and Sexual misconduct are 24 hours; Unauthorised restrictive practice is 5 business days.
-   [incidents.md](incidents.md#record-a-reportable-incident-for-the-ndis-commission) line 331. Source:
+   [incidents.md](incidents.md#record-a-reportable-incident-for-the-ndis-commission) line 338. Source:
    `src/lib/admin-design.ts` lines 10–15, and the seed in
    `supabase/migrations/20260811130000_phase1_incident_regulator_config.sql` lines 140–145, where each row
    says "priority UNVERIFIED".
 3. **The 5-business-day report after a 24-hour notice.** The builder shows "24 hours + 5-day report" and
    "Notify within 24 hours; full report within 5 business days.", but no deadline is tracked for the
    report (NEW-staff-admin-compliance-12). [incidents.md](incidents.md#record-a-reportable-incident-for-the-ndis-commission)
-   line 339. Source: `src/pages/admin/ReportableIncidents.tsx` line 156; `src/lib/admin-design.ts`
+   line 346. Source: `src/pages/admin/ReportableIncidents.tsx` line 156; `src/lib/admin-design.ts`
    lines 22–23.
 4. **Business days.** Weekends and public holidays (national, and the state worked out from the
    organisation's time zone) are skipped,
    and the time of day is kept. [incidents.md](incidents.md#record-a-reportable-incident-for-the-ndis-commission)
-   line 332. Source: `supabase/migrations/20260811130000_phase1_incident_regulator_config.sql`
+   line 339. Source: `supabase/migrations/20260811130000_phase1_incident_regulator_config.sql`
    lines 172–198 (`add_business_days`); state rows are loaded by
    `supabase/migrations/20260910120000_phaseJ_public_holidays_loader.sql`.
 5. **The 60-business-day final report.** Due 60 business days from when **Final report required** is
-   clicked. [incidents.md](incidents.md#complete-a-regulator-notice-and-record-lodgement) lines 389 and
-   405. Source: `supabase/migrations/20260906210000_phaseC2_incident_clocks_awareness.sql` line 300;
+   clicked. [incidents.md](incidents.md#complete-a-regulator-notice-and-record-lodgement) lines 398 and
+   414. Source: `supabase/migrations/20260906210000_phaseC2_incident_clocks_awareness.sql` line 300;
    `src/pages/RegulatoryNotifications.tsx` line 155.
 6. **The seven s20 content fields.** All seven must be filled in before an NDIS Commission notice can be
    marked submitted. [incidents.md](incidents.md#record-a-reportable-incident-for-the-ndis-commission)
-   lines 307, 336 and 404. Source: `src/pages/RegulatoryNotifications.tsx` lines 45–55 (comment
+   lines 314, 343 and 413. Source: `src/pages/RegulatoryNotifications.tsx` lines 45–55 (comment
    "NDIS Rules s20(3)"); `supabase/migrations/20260906210000_phaseC2_incident_clocks_awareness.sql`
    line 250.
 7. **The clock runs from awareness.** Notice deadlines count from when key personnel became aware, not from
-   when the incident is saved. [incidents.md](incidents.md) lines 58, 109 and 284. Source:
+   when the incident is saved. [incidents.md](incidents.md) lines 61, 112 and 291. Source:
    `src/components/client-management/IncidentsTab.tsx` line 341;
    `supabase/migrations/20260906210000_phaseC2_incident_clocks_awareness.sql` lines 138 and 205.
 8. **Reminder lead times.** Managers and company admins are reminded 6 hours before a priority-1 notice is
    due and 2 days before a priority-2 notice. [incidents.md](incidents.md#record-a-reportable-incident-for-the-ndis-commission)
-   line 313 and [incidents.md](incidents.md#complete-a-regulator-notice-and-record-lodgement) line 403.
+   line 320 and [incidents.md](incidents.md#complete-a-regulator-notice-and-record-lodgement) line 412.
    Source: `supabase/migrations/20260803130000_regulatory_deadline_escalation.sql` line 40.
 9. **Restrictive-practice monthly report.** Due 5 business days after the month ends unless the
    organisation's setting says otherwise; the code says the 5 comes from Commission guidance, not the
-   Rules. [dashboards.md](dashboards.md#log-restrictive-practice-uses-and-the-monthly-report) line 420.
+   Rules. [dashboards.md](dashboards.md#log-restrictive-practice-uses-and-the-monthly-report) line 428.
    Source: `supabase/migrations/20260907090000_phaseC3_rp_monthly_and_bsp_clocks.sql` lines 9–11, 130–131
    and 239.
 10. **Nil-use months.** A monthly report row is created for every organisation with an authorised or
     pending restrictive practice, or a use logged that month, by a daily job at 02:00.
-    [dashboards.md](dashboards.md#log-restrictive-practice-uses-and-the-monthly-report) line 419. Source:
+    [dashboards.md](dashboards.md#log-restrictive-practice-uses-and-the-monthly-report) line 427. Source:
     `supabase/migrations/20260907090000_phaseC3_rp_monthly_and_bsp_clocks.sql` lines 218–229 and 318.
 11. **Behaviour support plan clocks.** The interim plan is due 1 month after the practitioner is engaged and
     the comprehensive plan 6 months after; reminders go 7 days and 1 day before, then weekly while overdue.
-    [dashboards.md](dashboards.md#log-restrictive-practice-uses-and-the-monthly-report) lines 408 and 424.
+    [dashboards.md](dashboards.md#log-restrictive-practice-uses-and-the-monthly-report) lines 416 and 432.
     Source: `supabase/migrations/20260907090000_phaseC3_rp_monthly_and_bsp_clocks.sql` lines 165–166,
     289–290 and 300–301; `src/components/client-management/RpComplianceSection.tsx` line 122.
 12. **Ops Inbox windows next to regulator deadlines.** Incident-clock cards are raised for notices due
     within 48 hours or overdue, and screening cards 14 days before a clearance expires. These are product
     windows, not statutory ones, but they sit beside statutory deadlines.
-    [dashboards.md](dashboards.md#clear-exceptions-in-the-ops-inbox) line 300. Source:
+    [dashboards.md](dashboards.md#clear-exceptions-in-the-ops-inbox) line 304. Source:
     `supabase/migrations/20260911090000_phaseL_ops_actions_act.sql` lines 305 and 328.
 
 ## New gaps found
@@ -94,13 +94,17 @@ settled from the repository and are not cited on a page.
 ### Incidents and reportable incidents
 
 - NEW-staff-admin-compliance-11: `/regulatory-notifications/:id` ignores the id. **Complete notice &
-  record lodgement** (builder) and **Open** (Recorded reportable incidents) both land on the full list,
-  with nothing opened or highlighted. The list has no participant or incident-type column, so the notice
+  record lodgement** (builder), **Open** (Recorded reportable incidents) and the Ops Inbox's **Open the
+  pre-filled draft** (Incident clock cards) all land on the full list, with nothing opened, highlighted or
+  pre-filled (the s20 dialog starts from a saved draft only). The list has no participant or incident-type column, so the notice
   must be picked out by regulator and dates. Evidence: `src/pages/RegulatoryNotifications.tsx` has no
   `useParams`, and `load()` runs `.from("regulatory_notifications").select("*")` over every notice;
   `src/App.tsx` routes both `/regulatory-notifications` and `/regulatory-notifications/:id` to
   `<RegulatoryNotifications />`. The table columns are Regulator, Priority, Status, Due, Created and
-  Action.
+  Action. `src/pages/OpsInbox.tsx` `open_notification` navigates to
+  `/regulatory-notifications/${f.source_id}`; the label comes from
+  `supabase/migrations/20260911090000_phaseL_ops_actions_act.sql` (`'Open the pre-filled draft'`), and
+  nothing writes `payload.s20` except **Save draft**. Cited on the incidents and dashboards pages.
 - NEW-staff-admin-compliance-12: For a 24-hour NDIS type the builder says "24 hours + 5-day report" and
   "Notify within 24 hours; full report within 5 business days.", but only the 24-hour notice gets a
   deadline. No row, clock or reminder exists for the 5-business-day report. Statutory: see D8 item 3.
@@ -144,6 +148,26 @@ settled from the repository and are not cited on a page.
   `supabase/migrations/20260803130000_regulatory_deadline_escalation.sql` and
   `supabase/migrations/20261028150000_resync_function_text_to_repo.sql`
   `to_char(rec.due_at,'DD Mon HH24:MI')`.
+- NEW-staff-admin-compliance-18: Under **Recorded reportable incidents**, an overdue notice shows
+  **Overdue** only until the hourly job runs. The job sets the notice's status to `overdue`, and the list
+  shows Overdue only for a `pending` notice past its due time, so every other status falls through to
+  **Needs triage**, with the neutral tag a lodged notice gets. An overdue, unlodged statutory notice is
+  then labelled as if it were waiting for triage. Evidence: `src/pages/admin/ReportableIncidents.tsx`
+  `const overdue = r.notification_status === "pending" && r.due_at` and
+  `: overdue ? "Overdue" : r.notification_status === "pending" ? "Notice pending" : "Needs triage";`;
+  `supabase/migrations/20260803130000_regulatory_deadline_escalation.sql` (hourly
+  `escalate-regulatory-deadlines`) `UPDATE public.regulatory_notifications SET status='overdue'`;
+  `supabase/migrations/20260928130000_admin_prtcas_design.sql` `list_reportable_incidents` returns
+  `rn.status` as `notification_status`.
+- NEW-staff-admin-compliance-19: **Regulatory Notifications** has no navigation entry for anyone: no
+  sidebar link, and no Ctrl/Cmd+K entry because it isn't a module. **Reportable incidents** lists NDIS
+  incidents only, so an aged-care (SIRS) notice can be reached only from a notification link, an Ops Inbox
+  Incident clock card, **Open** on any (NDIS) row of Reportable incidents, or by typing the address.
+  GAP-016 doesn't list this page. Evidence: links to `/regulatory-notifications` in `src/` exist only in
+  `src/pages/admin/ReportableIncidents.tsx` and `src/pages/OpsInbox.tsx`; `src/components/AppSidebar.tsx`
+  `FIXED_LINKS` has no entry; `src/components/CommandPalette.tsx` lists registry modules only;
+  `supabase/migrations/20260928130000_admin_prtcas_design.sql` `list_reportable_incidents` filters
+  `x.program = 'ndis'`.
 
 ### External auditors and audit reports
 
@@ -250,11 +274,14 @@ settled from the repository and are not cited on a page.
   `if (inserted?.id) {`; `src/lib/migrate-mutation.ts`
   `if (options?.select) query = query.select(options.select);`; `src/lib/automations/incident-lifecycle.ts`
   `escalation_type: "incident_logged",`.
-- NEW-staff-admin-compliance-38 (*Not cited*): Some success messages don't check the database write. The
-  compliance override ignores the result of its `client_shifts` update; the restrictive-practice tab
-  ignores errors on both the insert and the status update, so "Restrictive practice recorded (draft)" can
-  show after a refused write; Note Review ignores the `client_notes` update; and `startApproval` swallows
-  RPC errors, so any failure shows the "Marked pending — configure a workflow" message. Evidence:
+- NEW-staff-admin-compliance-38: Some success messages don't check the database write. The compliance
+  override ignores the result of its `client_shifts` update, so "Override recorded and logged" can show
+  while the shift stays non-compliant; the restrictive-practice tab ignores errors on both the insert and
+  the status update, so "Restrictive practice recorded (draft)" and the Submit messages can show after a
+  refused write; Note Review ignores the `client_notes` update, so "Verdict recorded" can show while the
+  note stays in the queue; and `startApproval` swallows RPC errors, so any failure shows the "Marked
+  pending — configure a workflow" message. Cited on the dashboards page (override, restrictive practice
+  and note review tasks). Evidence:
   `src/components/compliance/ComplianceOverrideDialog.tsx`;
   `src/components/client-management/RestrictivePracticeTab.tsx`;
   `src/components/client-management/NoteQualityReview.tsx`; `src/lib/approval-engine.ts`.

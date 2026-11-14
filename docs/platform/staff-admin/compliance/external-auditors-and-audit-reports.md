@@ -43,16 +43,17 @@ When an external auditor (for example, an NDIS quality auditor) reviews your org
 gives them their own read-only login on the Admin page's Auditors tab. The auditor signs in to the Auditor
 Portal, reviews your records, audits shifts, leaves notes and finally submits an overall pass or fail. Your
 managers and admins read the shift audits and notes on the Audit Reports page and reply to each note. Access
-has no end date: it ends when an admin confirms the auditor's result or revokes the login, or when the
-Auditor Portal module is switched off. An auditor
-login is a separate account that only ever sees the one organisation it was created for. You can't turn an
-existing staff login into an auditor login, and an auditor login can't be given any other role.
+has no end date: it ends only when an admin confirms the auditor's result or revokes the login. Switching
+the Auditor Portal module off pauses access, but when the module is switched back on, every auditor login
+that wasn't confirmed or revoked can read your records again. An auditor login is a separate account that
+only ever sees the one organisation it was created for. You can't turn an existing staff login into an
+auditor login, and an auditor login can't be given any other role.
 
 ## Give an external auditor a read-only login
 
 ### What it's for
 Create a dedicated read-only login for an external auditor, then hand them the sign-in details, which are shown only once.
-The auditor can read your organisation's records but can't change anything, and every file they export is
+The auditor can read your organisation's records but can't change them, and every file they export is
 watermarked and logged.
 
 ### Who can do this
@@ -95,7 +96,7 @@ Page: `/admin?tab=auditors` · Tab: **Auditors** (`?tab=auditors`)
 | You see | What it means | What to do |
 |---|---|---|
 | "Switch on the Auditor Portal module (requires Compliance Docs) in Apps & modules first" | You are hovering over **Create auditor login**, which is greyed out because the Auditor Portal module, or Compliance Docs, is off. | A company admin installs **Auditor Portal** in the **App Store** (it installs Compliance Docs with it). The module is part of the Enterprise plan. |
-| "Auditor Portal module is off (requires Compliance Docs) — auditor logins cannot be issued or used." | Shown on the **Tier 1 — Auditor** card at the top of the tab: the Auditor Portal module, or Compliance Docs, is off. Auditors you already gave a login can't open your records either. | A company admin installs **Auditor Portal** in the **App Store**. |
+| "Auditor Portal module is off (requires Compliance Docs) — auditor logins cannot be issued or used." | Shown on the **Tier 1 — Auditor** card at the top of the tab: the Auditor Portal module, or Compliance Docs, is off. Auditors you already gave a login can't open your records while it is off. | A company admin installs **Auditor Portal** in the **App Store**. |
 | "Edge Function returned a non-2xx status code" | The server refused to create the login, but the message doesn't say why (GAP-082). The usual causes: the email address already has a ProtectorCare login; the organisation's Auditor Portal or Compliance Docs module is off; the address isn't a valid email; or your login isn't a company admin. | Try again with an email address that has never been used for a ProtectorCare login. If it still fails, check both modules are on, then contact ProtectorCare support. |
 | "Failed to send a request to the Edge Function" | ProtectorCare couldn't reach the server. | Check your internet connection and try again. |
 | "Couldn't load auditor logins. Refresh to retry." | The list of auditor logins couldn't be read. | Refresh the page. |
@@ -103,7 +104,7 @@ Page: `/admin?tab=auditors` · Tab: **Auditors** (`?tab=auditors`)
 
 ### Rules behind it
 - Only a company admin or a platform admin can create an auditor login. — *Source:* `supabase/functions/create-auditor/index.ts` · `"forbidden — company_admin or platform_admin only"`
-- A company admin's auditor login is always created for their own organisation, whatever is sent. A platform admin can choose any organisation. — *Source:* `supabase/functions/create-auditor/index.ts` · `"tenantId = callerTenant; // force own tenant"` ; `supabase/functions/create-auditor/index.ts` · `"A platform_admin may target"`
+- A company admin can create auditor logins only for their own organisation; a request for any other organisation is refused. A platform admin can choose any organisation. — *Source:* `supabase/functions/create-auditor/index.ts` · `"you can only create an auditor for your own organisation"` ; `supabase/functions/create-auditor/index.ts` · `"A platform_admin may target"`
 - A company admin's **Provider to audit** list holds only their own organisation, so it is chosen for them. — *Source:* `src/components/admin/AuditorAssignmentManager.tsx` · `"if (open && !tenantId && tenants.length === 1) setTenantId(tenants[0].id);"`
 - **Create login** stays greyed out until an email address is typed and an organisation is chosen. — *Source:* `src/components/admin/AuditorAssignmentManager.tsx` · `"disabled={!email || !tenantId || mintMutation.isPending}"`
 - Each auditor login is a new account. An email address that already has a login is refused. — *Source:* `supabase/functions/create-auditor/index.ts` · `"an account with that email already exists — use a fresh auditor email"`
@@ -113,7 +114,7 @@ Page: `/admin?tab=auditors` · Tab: **Auditors** (`?tab=auditors`)
 - Installing Auditor Portal in the App Store also installs Compliance Docs, and anything it needs, when they are missing. — *Source:* `src/pages/AppStore.tsx` · `"Auto-installing dependencies: ${depNames}"` ; `src/lib/modules.ts` · `"isPaid: true, dependencies: ["compliance-docs"]"`
 - Auditor Portal is an add-on in the Enterprise plan only. — *Source:* `src/lib/module-tiers.ts` · `""payroll", "auditor-portal", "field-service","` ; `src/lib/module-tiers.ts` · `"Premium add-ons are Enterprise-only under pricing v3."`
 - Access has no time limit. It ends when the result is confirmed or the login is revoked. — *Source:* `src/components/admin/AuditorAssignmentManager.tsx` · `"there is no time limit"`
-- Every write by an auditor login is refused, whichever way it is attempted. — *Source:* `supabase/migrations/20260928160000_auditor_portal_design.sql` · `"auditor_read_only: Tier 1 auditor access is read-only"`
+- An auditor login can't change any of your organisation's records. The only things it can save are its own audit work: its shift audits and section findings, its notes and its overall result. — *Source:* `supabase/migrations/20260928160000_auditor_portal_design.sql` · `"auditor_read_only: Tier 1 auditor access is read-only"` ; `supabase/migrations/20260928160000_auditor_portal_design.sql` · `"select array['audit_logs', 'audit_results', 'audit_section_reviews', 'audit_notes', 'auditor_assignments',"`
 - Every export an auditor makes is watermarked and written to your audit log. — *Source:* `supabase/migrations/20260928160000_auditor_portal_design.sql` · `"Exports watermarked — auditor_record_export() writes the export to the audit log"`
 - An auditor login can never be given another role. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"A marked login can never be given"`
 - An auditor login opens the Auditor Portal when it signs in. — *Source:* `src/pages/Login.tsx` · `"if (roles.includes("auditor")) return "/auditor";"`
@@ -156,6 +157,7 @@ Confirming records that you accept their result. Revoking ends access straight a
 ### Before you start
 - To confirm a result, the auditor must have submitted their overall pass or fail. Their login is then under **Awaiting confirmation**, and the list opens on that tab.
 - You can revoke a login under **Active** or **Awaiting confirmation** at any time. Nothing asks you to confirm first, and it can't be undone.
+- Switching the Auditor Portal module off doesn't end an audit. It only pauses access, which comes back when the module is switched on again, so confirm or revoke each login instead.
 
 ### Where
 | You are | How to get there |
@@ -192,7 +194,7 @@ Page: `/admin?tab=auditors` · Tab: **Auditors** (`?tab=auditors`)
 - The login keeps its auditor role, so it stays read-only and only ever opens the Auditor Portal. — *Source:* `supabase/migrations/20260731100000_auditor_model_redesign.sql` · `"kept as the account's identity"`
 - **Revoke** is offered only for logins that are active or awaiting confirmation; completed and revoked logins have no actions. — *Source:* `src/components/admin/AuditorAssignmentManager.tsx` · `"{["active", "result_submitted"].includes(a.status) && ("`
 - The list opens on **Awaiting confirmation** whenever a result is waiting. — *Source:* `src/components/admin/AuditorAssignmentManager.tsx` · `"defaultValue={submitted.length > 0 ? "submitted" : "active"}"`
-- Switching off the Auditor Portal module, or Compliance Docs, also ends every auditor login's access to your organisation at once. Their status in the list doesn't change. — *Source:* `supabase/migrations/20260928160000_auditor_portal_design.sql` · `"Module off must end access at once"`
+- Switching off the Auditor Portal module, or Compliance Docs, pauses every auditor login's access to your organisation at once, but their status in the list doesn't change. When the module is switched back on, every login still under **Active** or **Awaiting confirmation** can read your records again the next time it uses the Auditor Portal. To end an audit for good, confirm the result or revoke the login. — *Source:* `supabase/migrations/20260928160000_auditor_portal_design.sql` · `"Module off must end access at once"` ; `supabase/migrations/20261029130000_two_person_identity.sql` · `"where aa.auditor_user_id = v_uid and aa.status in ('active', 'result_submitted')"` ; `src/pages/AuditorPortal.tsx` · `"Your assignment is still open, but no records can be viewed until their admin switches it on."`
 
 ### Not available
 > Errors from **Confirm {PASS or FAIL} & end access** and **Revoke** show the database's own wording, such as "no submitted result to confirm" or "not authorised". What each one means is listed under If something goes wrong. (GAP-089)

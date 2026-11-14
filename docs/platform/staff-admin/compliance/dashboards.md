@@ -58,7 +58,7 @@ sources:
   - supabase/migrations/20260929060000_clinical_plan_writes_tenant_holidays.sql
   - supabase/migrations/20260807104000_shift_not_taken_path.sql
 covers: []
-gaps: [GAP-015, GAP-016, NEW-staff-admin-compliance-31, NEW-staff-admin-compliance-32, NEW-staff-admin-compliance-33, NEW-staff-admin-compliance-34, NEW-staff-admin-compliance-35, NEW-staff-admin-compliance-36, NEW-staff-admin-compliance-37]
+gaps: [GAP-015, GAP-016, NEW-staff-admin-compliance-11, NEW-staff-admin-compliance-31, NEW-staff-admin-compliance-32, NEW-staff-admin-compliance-33, NEW-staff-admin-compliance-34, NEW-staff-admin-compliance-35, NEW-staff-admin-compliance-36, NEW-staff-admin-compliance-37, NEW-staff-admin-compliance-38]
 status: current
 last_verified: 444becf
 ---
@@ -250,6 +250,10 @@ Page: `/manager-dashboard` · Tab: **Non-Compliant**
 - A shift on the **Failed Syncs** tab stays there after an override: the override doesn't change its sync status. — *Source:* `src/components/compliance/ComplianceOverrideDialog.tsx` · `"compliance_status: "completed""`
 - The override is written to the audit log and can't be undone in ProtectorCare. — *Source:* `src/components/compliance/ComplianceOverrideDialog.tsx` · `""compliance_override""` ; `src/components/compliance/ComplianceOverrideDialog.tsx` · `"This action is fully audited and cannot be reversed."`
 - The auditor evidence summary counts your organisation's overrides. — *Source:* `supabase/migrations/20260930040000_auditor_evidence_dashboard.sql` · `"select count(*) into v_ovr from public.compliance_overrides o where o.tenant_id = a.tenant_id;"`
+- The page doesn't read back the result of the change to the shift's compliance status before it shows its message. — *Source:* `src/components/compliance/ComplianceOverrideDialog.tsx` · `"await dbUntyped.from("client_shifts")"`
+
+### Not available
+> "Override recorded and logged" can appear even if the shift's compliance status wasn't changed, because the page doesn't check that save. Check that the shift has left the **Non-Compliant** list before you rely on the override (NEW-staff-admin-compliance-38).
 
 ### Related
 - [Check shifts and escalations on the Manager Command Dashboard](#check-shifts-and-escalations-on-the-manager-command-dashboard)
@@ -312,6 +316,8 @@ Page: `/ops-inbox`
 
 > If the queue can't load, the page shows "Queue clear." anyway. Reload the page before you trust an empty queue. (NEW-staff-admin-compliance-32)
 
+> **Open the pre-filled draft** on an **Incident clock** card opens the whole Regulatory Notifications list, not that notice, and nothing in the notice is filled in for you. Find the notice in the list by the regulator and due date the card names. (NEW-staff-admin-compliance-11)
+
 ### Related
 - The **Auto-approve policy** button (rule TS-01, timesheets that match the roster) is covered with timesheet approvals in the people pages.
 - Guide `approve-timesheets`
@@ -365,6 +371,8 @@ Page: `/client-management?tab=restrictive_practices` · Tab: **Restrictive Pract
 
 ### Not available
 > The **Form** and **Blank use record** buttons open an empty browser tab instead of the printable form. Contact ProtectorCare support if you need the forms. (NEW-staff-admin-compliance-33)
+
+> "Restrictive practice recorded (draft)", and the message you see after **Submit**, can appear even when the change wasn't saved, because the page doesn't check the save. Check that the record is listed with the status draft, or shows pending after **Submit**, before you rely on it. (NEW-staff-admin-compliance-38)
 
 ### Related
 - [Log restrictive-practice uses and the monthly report](#log-restrictive-practice-uses-and-the-monthly-report)
@@ -534,6 +542,8 @@ Page: `/client-management?tab=note_review` · Tab: **Note Review** (`?tab=note_r
 
 ### Not available
 > If the queue can't load, the page shows "No notes awaiting quality review." anyway. Reload the page before you treat the queue as empty. (NEW-staff-admin-compliance-32)
+
+> "Verdict recorded — the scorer learns from this." can appear even if the verdict wasn't saved on the note, because the page doesn't check that save. If the note is still in the queue afterwards, the verdict wasn't saved: give it again. (NEW-staff-admin-compliance-38)
 
 ### Related
 - [Keep a medication chart and record doses (eMAR)](#keep-a-medication-chart-and-record-doses-emar)
