@@ -19,6 +19,10 @@
     "version": 1,
     "hash": "696509ea152f00f9"
   },
+  "bulk-import-shifts": {
+    "version": 1,
+    "hash": "b81ae23e43a1e298"
+  },
   "care-segment-add": {
     "version": 1,
     "hash": "b617995ffc40cc56"
@@ -29,7 +33,7 @@
   },
   "compare-plans": {
     "version": 1,
-    "hash": "3fc59ff18d875eee"
+    "hash": "53db7487a1c8819a"
   },
   "configure-sso": {
     "version": 1,
@@ -45,7 +49,7 @@
   },
   "declare-registration": {
     "version": 1,
-    "hash": "fd85f443f43126fe"
+    "hash": "26bdbfecbc4653e3"
   },
   "delete-organisation": {
     "version": 1,
@@ -55,13 +59,17 @@
     "version": 1,
     "hash": "5bd8e9ebfa5ceef7"
   },
+  "email-domain-paused": {
+    "version": 1,
+    "hash": "cc03ba9459812bee"
+  },
   "email-domain-remove": {
     "version": 1,
     "hash": "ef722a7aa24feee2"
   },
   "export-import-data": {
     "version": 1,
-    "hash": "f45322b84ea778fe"
+    "hash": "52dcbdfbca5241f9"
   },
   "install-app": {
     "version": 1,
@@ -73,7 +81,7 @@
   },
   "laya-decisions": {
     "version": 1,
-    "hash": "c14e8ae1d30e6591"
+    "hash": "4bca02a93b7d6d23"
   },
   "own-audit-log": {
     "version": 1,
@@ -85,7 +93,7 @@
   },
   "restore-deleted-record": {
     "version": 1,
-    "hash": "03409fc8e5dd88c3"
+    "hash": "6337d036bdd64927"
   },
   "subscription-change-plan": {
     "version": 1,
@@ -93,7 +101,7 @@
   },
   "subscription-update-card-cancel": {
     "version": 1,
-    "hash": "bc23aa1f4b482d61"
+    "hash": "1f07e595011da324"
   },
   "sync-billable-workers": {
     "version": 1,
@@ -103,12 +111,16 @@
     "version": 1,
     "hash": "e822abf88ba2f49a"
   },
+  "trial-add-payment-details": {
+    "version": 1,
+    "hash": "6c02aa3c8b8ccaf5"
+  },
   "webhook-endpoint-add": {
     "version": 1,
     "hash": "57222c5c425bec70"
   },
   "white-label-logo": {
     "version": 1,
-    "hash": "758a3bf87fe09c9e"
+    "hash": "c321cff8b67e808f"
   }
 }

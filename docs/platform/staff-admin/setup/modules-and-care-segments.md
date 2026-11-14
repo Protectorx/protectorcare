@@ -112,7 +112,8 @@ Page: `/app-store`
 Switch on a set of related modules in one go from the Bundles tab of App Store.
 
 ### Who can do this
-- Company admins, as for single modules. The **Install Bundle** button is greyed out for everyone else.
+- Company admins, as for single modules. The **Install Bundle** button is greyed out for anyone who isn't a company admin or platform admin.
+- A platform admin without the company admin role can click **Install Bundle**, but the database refuses the install (NEW-staff-admin-setup-32).
 
 ### Before you start
 - Every module in the bundle, and every module those need, must be in your plan. On the **All** tab, a module whose card shows **Upgrade plan** is not in your plan.

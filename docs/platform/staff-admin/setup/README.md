@@ -78,6 +78,16 @@ marked *Verify* could not be settled from the repository and are not cited on a 
   paid and then cancelled reads "Your 30-day free trial ended on {date}". Evidence:
   `supabase/migrations/20260929090400_billing_grace_all_failures.sql`
   `when y.trial_ends_at < now() then 'trial_ended'`; `src/lib/trial.ts` `lockedWallText`.
+- NEW-staff-admin-setup-23: Apps & modules says twice that every plan includes reporting ("Every plan also
+  includes the platform: dashboard, settings, reporting, branding and Apps & modules." on each plan card,
+  and "Every plan includes the Platform — dashboard, settings, reporting, white-label branding and Apps &
+  modules." under the AI connection box). Reporting is not a platform module: it comes with Growth and
+  above, so Free and Starter workspaces get the "{module} is not switched on" screen on `/reporting`.
+  Evidence: `src/pages/AppsModules.tsx` (both lines); `src/lib/module-tiers.ts`
+  `export const PLATFORM_MODULES = ["dashboard", "settings", "app-store", "admin", "install"];` and
+  `"reporting"` first in `PROFESSIONAL_MODULES`; `plan_default_modules` in
+  `supabase/migrations/20260907160000_phaseD2_sil_module_entitlement.sql`; `src/App.tsx`
+  `<Route path="/reporting" element={<ModuleRoute moduleId="reporting"`.
 
 ### Modules and care segments
 
@@ -244,7 +254,8 @@ marked *Verify* could not be settled from the repository and are not cited on a 
   as it is); `supabase/migrations/20260928130000_admin_prtcas_design.sql`
   `!~ '^https://' then raise exception 'invalid_logo_url'`.
 - NEW-staff-admin-setup-84: The White-label upload box says "Drop provider logo", but dragging a file onto
-  it does nothing: the file input is hidden inside a label with no drop handler. Evidence:
+  it doesn't upload it: the file input is hidden inside a label with no drop handler, so the drop falls to
+  the browser's default. Evidence:
   `src/pages/admin/WhiteLabel.tsx` `"Drop provider logo"` and
   `<input type="file" accept="image/*" className="sr-only"` (no `onDrop`).
 - NEW-staff-admin-setup-85: The PRTCAS organisation shows "Verified with ProtectorCare" on White-label and

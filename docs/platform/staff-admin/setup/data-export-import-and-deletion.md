@@ -81,7 +81,7 @@ Use it for a backup, to move data to another system, or before you delete the or
 Page: `/data-exchange`
 
 ### Steps
-1. Click **Control Wizard** at the top right of the page.
+1. Click the Control Wizard icon (two sliders) at the top right of the page, to the left of the notification bell.
 2. Click **Data**, then **Export Data**. `→ /data-exchange`
 3. Under the assistant panel at the top of the page, choose the **Module**, for example **Clients** or **Employees**.
 4. Choose the **Format**: **CSV**, **Excel (.xls)**, **JSON** or **XML**.
@@ -158,7 +158,7 @@ The bin lists contacts, deals, partners, products, sales orders, invoices, proje
 Page: `/data-recycle`
 
 ### Steps
-1. Click **Control Wizard** at the top right of the page.
+1. Click the Control Wizard icon (two sliders) at the top right of the page, to the left of the notification bell.
 2. Click **Data**, then **Archive Overview**. `→ /data-recycle`
 3. Find the record by its **Type**, **Name** and **Deleted At**.
 4. Click **Restore** on its row.
@@ -221,7 +221,7 @@ Remove a deleted record for good, so that no one can restore it.
 Page: `/data-recycle`
 
 ### Steps
-1. Click **Control Wizard** at the top right of the page.
+1. Click the Control Wizard icon (two sliders) at the top right of the page, to the left of the notification bell.
 2. Click **Data**, then **Archive Overview**. `→ /data-recycle`
 3. Find the record by its **Type**, **Name** and **Deleted At**.
 4. Click **Purge** on its row.
@@ -312,7 +312,7 @@ Page: `/data-migration`
 > Invoice rows that name a client pass **Validate & preview**, but aren't saved: the importer tries to store the matched client in a field that invoices don't have, so each of those rows fails and its reason is in the error report. Invoice rows with no client are saved as drafts that aren't linked to any client. Contact ProtectorCare support before you import invoices. (NEW-staff-admin-setup-93)
 
 ### Related
-- [Bulk-import future shifts from a CSV file](#bulk-import-future-shifts-from-a-csv-file)
+- Guide `bulk-import-shifts` · [Bulk-import your future roster from a CSV file](#bulk-import-your-future-roster-from-a-csv-file)
 - [Switch a module on or off](modules-and-care-segments.md#switch-a-module-on-or-off)
 - [Export or import a module's data](#export-or-import-a-modules-data)
 
@@ -327,7 +327,7 @@ surface: desktop
 route: /data-migration
 ```
 
-## Bulk-import future shifts from a CSV file
+## Bulk-import your future roster from a CSV file
 
 ### What it's for
 Add future rostered shifts to the roster from a CSV file. Every row is checked on the server before anything is saved.
@@ -389,7 +389,18 @@ Page: `/data-migration` · Tab: **Shifts**
 - A completed import writes one audit-log entry. — *Source:* `supabase/migrations/20261028120000_worker_shift_guards_review_fixes.sql` · `"values (v_tenant, v_uid, 'data_import', 'client_shifts', null,"`
 
 ### Related
-- [Bulk-import clients, workers or invoices from a CSV file](#bulk-import-clients-workers-or-invoices-from-a-csv-file)
+- Guide `bulk-import-csv` · [Bulk-import clients, workers or invoices from a CSV file](#bulk-import-clients-workers-or-invoices-from-a-csv-file)
+
+### Help guide
+```help-guide
+id: bulk-import-shifts
+version: 1
+keywords: [import shifts, shifts csv, roster csv, import roster, bulk shifts, upload roster, future shifts, migration]
+roles: [platform_admin, company_admin]
+modules: [data-migration]
+surface: desktop
+route: /data-migration
+```
 
 ## Delete your organisation (and undo it in 30 days)
 

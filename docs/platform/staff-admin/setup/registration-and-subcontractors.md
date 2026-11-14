@@ -32,7 +32,7 @@ sources:
   - supabase/migrations/20260807103000_fix_rate_watch_and_proda_crons.sql
   - docs/business-rules.md
 covers: [declare-registration, add-subcontractor, SUB-01]
-gaps: [GAP-016, GAP-027, GAP-029, NEW-staff-admin-setup-101, NEW-staff-admin-setup-102, NEW-staff-admin-setup-103, NEW-staff-admin-setup-104]
+gaps: [GAP-016, GAP-020, GAP-027, GAP-029, NEW-staff-admin-setup-101, NEW-staff-admin-setup-102, NEW-staff-admin-setup-103, NEW-staff-admin-setup-104]
 status: current
 last_verified: 444becf
 ---
@@ -72,8 +72,7 @@ that program yourself.
 
 Page: `/admin?tab=registration` · Tab: **Registration** (`?tab=registration`)
 
-The Admin page has no sidebar link, and its heading reads **Platform Admin** even for a company admin
-(GAP-016).
+> Not available: The Admin page has no sidebar link (GAP-016), and its heading reads **Platform Admin** even for a company admin (GAP-020).
 
 ### Steps
 1. Press Ctrl/Cmd+K and choose **Admin** under **Navigation**.
@@ -232,7 +231,7 @@ Page: `/admin?tab=registration` · Tab: **Registration** (`?tab=registration`)
 | `internal_error` | Something failed on the server, and the business may not have been added. | Try again. If it keeps happening, contact ProtectorCare support. |
 
 ### Rules behind it
-- Company admins, managers and platform admins of an organisation may add a subcontractor; auditor logins are refused. — *Source:* `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"if public.current_user_is_auditor() then raise exception 'read_only'; end if;"`
+- Company admins, managers and platform admins of an organisation may add a subcontractor; auditor logins are refused. — *Source:* `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"public.has_role(v_uid, 'company_admin'::app_role) or public.has_role(v_uid, 'manager'::app_role)"` ; `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"or public.has_role(v_uid, 'platform_admin'::app_role)) then"` ; `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"if public.current_user_is_auditor() then raise exception 'read_only'; end if;"`
 - The business is always created under PRTCAS, never under your organisation, and your organisation is kept as the one that referred it. — *Source:* `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"values (v_platform, 'provider', btrim(_legal_name)"`
 - The business is checked against the NDIS and aged-care provider registers by ABN or legal name. A program whose register data hasn't been loaded can't be checked. — *Source:* `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"on registration number, ABN, or normalised legal name"` ; `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"A program whose register holds no rows cannot be checked"`
 - The register check runs again when the name or ABN changes, and when PRTCAS approves the business. — *Source:* `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"and at the moment it is approved to operate"`

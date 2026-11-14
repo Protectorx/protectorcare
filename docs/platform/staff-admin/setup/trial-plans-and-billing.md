@@ -39,7 +39,7 @@ sources:
   - supabase/migrations/20260929090400_billing_grace_all_failures.sql
   - supabase/migrations/20261017090000_billing_grace_sms_route.sql
 covers: [trial-and-activation, change-plan-subscription-page, change-plan-apps-modules, manage-billing-cancel, sync-billable-workers]
-gaps: [GAP-004, GAP-005, GAP-010, GAP-011, GAP-015, NEW-staff-admin-setup-21, NEW-staff-admin-setup-22]
+gaps: [GAP-004, GAP-005, GAP-010, GAP-011, GAP-015, NEW-staff-admin-setup-21, NEW-staff-admin-setup-22, NEW-staff-admin-setup-23]
 status: current
 last_verified: 444becf
 ---
@@ -107,6 +107,18 @@ Page: `/settings/subscription`
 ### Related
 - [Activate your subscription after the trial or a failed payment](#activate-your-subscription-after-the-trial-or-a-failed-payment)
 - [Change your plan or billing cycle](#change-your-plan-or-billing-cycle)
+- Guide `subscription-update-card-cancel` · [Update your card, see invoices or cancel](#update-your-card-see-invoices-or-cancel) (once payment details are on file)
+
+### Help guide
+```help-guide
+id: trial-add-payment-details
+version: 1
+keywords: [add card, credit card, card, payment details, add payment, trial, free trial, days left, trial ends, before trial ends]
+roles: [platform_admin, company_admin]
+modules: []
+surface: desktop
+route: /settings/subscription
+```
 
 ## Fix a failed payment before the account locks
 
@@ -348,7 +360,7 @@ change them.
 - Only company admins and platform admins can confirm a change. A manager's confirm button is greyed out.
 
 ### Before you start
-- Every plan also includes the platform pages, such as the dashboard, settings, reporting and branding.
+- Every plan includes the dashboard, settings, branding and Apps & modules. Reporting comes with the Growth plan and above.
 - Plans are billed per active worker, never below the plan's minimum.
 
 ### Where
@@ -382,9 +394,12 @@ Page: `/apps`
 - Managers can open the page, but the confirm button works only for company admins and platform admins, and the billing services check the role again. — *Source:* `src/App.tsx` · `"<Route path="/apps" element={<ModuleRoute roles={MANAGER_ROLES}>"` ; `src/pages/AppsModules.tsx` · `"disabled={ps.switching || !canConfirm}"`
 - Confirming here makes the same change as the Subscription page. — *Source:* `src/pages/AppsModules.tsx` · `"the switch itself goes through usePlanSwitch (never a second Stripe subscription)."`
 - A plan's module list leaves out the platform modules, because every plan has them. — *Source:* `src/lib/plan-change.ts` · `"Billable modules a tier entitles (platform modules excluded — every plan has them)."`
+- Reporting isn't a platform module. It is part of the Growth plan and above, and the Free and Starter plans don't include it. — *Source:* `src/lib/module-tiers.ts` · `"export const PLATFORM_MODULES = ["dashboard", "settings", "app-store", "admin", "install"];"` ; `src/lib/module-tiers.ts` · `""hr", "recruitment", "onboarding-approvals", "fleet", "expenses", "reporting", "communications","`
 
 ### Not available
 > The Enterprise plan card says it includes "SSO, IP allowlists". IP allow-lists are not built (GAP-004). Single sign-on can be set up, but its Enforce SSO switch doesn't block password sign-in (GAP-005). Check with ProtectorCare support before relying on either.
+
+> Apps & modules says "Every plan also includes the platform: dashboard, settings, reporting, branding and Apps & modules." Reporting isn't in every plan: it comes with the Growth plan and above. On the Free and Starter plans, the Reporting page says its module is not switched on. (NEW-staff-admin-setup-23)
 
 ### Related
 - Guide `subscription-change-plan` · [Change your plan or billing cycle](#change-your-plan-or-billing-cycle)
@@ -394,7 +409,7 @@ Page: `/apps`
 ```help-guide
 id: compare-plans
 version: 1
-keywords: [plan, compare, modules, include, enterprise, growth, business]
+keywords: [plan, compare, modules, include, enterprise, growth, business, starter, price, cost, how much, per worker]
 roles: [platform_admin, company_admin, manager]
 modules: []
 surface: desktop
@@ -411,6 +426,7 @@ Open the Stripe billing portal to change your card or cancel, and see ProtectorC
 
 ### Before you start
 - Payment details have been added through Stripe. **Invoices** and **Manage billing & cancel** appear only after that.
+- During the free trial with no card on file yet, click **Add payment details** in the free-trial box instead.
 
 ### Where
 | You are | How to get there |

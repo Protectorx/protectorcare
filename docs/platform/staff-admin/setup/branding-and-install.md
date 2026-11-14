@@ -107,6 +107,9 @@ Page: `/admin/white-label`
 - Documents printed through ProtectorCare and pay slips carry your logo only once you are verified; they always carry your organisation's name. — *Source:* `supabase/migrations/20261002050100_document_branding.sql` · `"'show_logo', v.verified and l.logo_url is not null)"` ; `supabase/functions/_shared/payslip.ts` · `"if (!branding || branding.verified !== true || typeof branding.logo_url !== "string") return null;"`
 - One exception: an invoice printed with the PDF button in Finance shows the logo whether or not you are verified, and shows the company name from Finance's Invoice Settings when one is saved there. This page fills in that company name only when your organisation has no invoice settings yet, so a later name change here doesn't reach those invoices; change it in Invoice Settings too (NEW-staff-admin-setup-82). — *Source:* `src/components/InvoicePrintView.tsx` · `"const companyName = s?.company_name || invoice.tenant_name;"` ; `supabase/migrations/20260928130000_admin_prtcas_design.sql` · `"insert into public.invoice_settings (tenant_id, logo_url, company_name)"`
 
+### Not available
+> Dragging a file onto the logo box doesn't upload it, even though the box says **Drop provider logo**. Click the box and choose the file instead. (NEW-staff-admin-setup-84)
+
 ### Related
 - Guide `update-company-details` · [Update your company name, legal entity name and ABN](organisation-settings.md#update-your-company-name-legal-entity-name-and-abn)
 - Guide `declare-registration` · [Declare your NDIS or aged-care registration](registration-and-subcontractors.md#declare-your-ndis-or-aged-care-registration) (what gets you to Verified)

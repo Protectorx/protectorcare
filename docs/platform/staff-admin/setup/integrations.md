@@ -394,7 +394,18 @@ Page: `/settings/email-domain`
 - After a review, only email sent since the review counts towards pausing again. — *Source:* `src/pages/EmailDomain.tsx` · `"only email sent after it counts towards automatic pausing"`
 
 ### Related
-- [Send email from your own domain](#send-email-from-your-own-domain)
+- Guide `email-domain-add` · [Send email from your own domain](#send-email-from-your-own-domain)
+
+### Help guide
+```help-guide
+id: email-domain-paused
+version: 1
+keywords: [paused, email paused, domain paused, deliverability, bounce, bounces, complaint, complaint rate, held email, emails not sending]
+roles: [platform_admin, company_admin]
+modules: []
+surface: desktop
+route: /settings/email-domain
+```
 
 ## Remove your email domain
 
@@ -594,7 +605,7 @@ route: /api-integrations
 ## Update the automated decision-making register
 
 ### What it's for
-Record which automated or AI-driven features your organisation uses, and copy the matching paragraph into your privacy policy. The page says the paragraph belongs in your privacy policy under APP 1, mandatory from 10 December 2026, and that every NDIS provider is an APP entity. Those two statements are quoted from the screen and still need a domain reviewer's check (owner decision D8).
+Record which automated or AI-driven features your organisation uses, and copy the matching paragraph into your privacy policy. The page says the paragraph belongs in your privacy policy under Australian Privacy Principle 1 (APP 1), mandatory from 10 December 2026, and that every NDIS provider is an APP entity (an organisation the Australian Privacy Principles apply to). Those two statements are quoted from the screen and still need a domain reviewer's check (owner decision D8).
 
 ### Who can do this
 - Company admins and platform admins. The route admits only these roles, and only they can change the register.

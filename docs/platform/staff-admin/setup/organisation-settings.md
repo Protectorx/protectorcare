@@ -356,7 +356,7 @@ a document. Its model has not been trained on care text, so the card asks you to
 - Company admins and platform admins — the Company tab is shown only to them, and the server refuses Laya changes from anyone else.
 
 ### Before you start
-- Your organisation needs the AI Assistant module switched on. Laya sends nothing while it is off.
+- Your organisation is on the Enterprise plan, with the AI Assistant module switched on. AI Assistant is an Enterprise add-on, and Laya sends nothing while it is off.
 - The **Connection** line on the card must say **Healthy**. ProtectorCare sets up the Laya server; if it says **Not configured**, contact ProtectorCare support.
 
 ### Where
@@ -389,8 +389,8 @@ Page: `/settings?tab=company` · Tab: **Company** (`?tab=company`)
 | "Unreachable. {host} ({region}): {reason}. Nothing is being checked while it is down — every assessment is recorded as failed." | The Laya server didn't answer its health check. | Click **Re-check** later. If it stays unreachable, contact ProtectorCare support. |
 | "Misconfigured. {host} ({region}): {problem}" | The Laya server answers, but isn't serving the model it should, so Laya can't be switched on. | Contact ProtectorCare support. |
 | "Needs a healthy connection{ and the AI Assistant module} first." | **Laya on** stays greyed out until the connection is healthy (and, when the message says so, the AI Assistant module is on). | Fix what the message names, then click **Re-check**. |
-| "The AI Assistant module (your organisation's AI setting) is off. Laya sends nothing while it is off." | Your organisation's AI Assistant module is switched off. | Switch the module on first (company admins do this in App Store), then come back. |
-| "Switch on the AI Assistant module (your organisation's AI setting) before turning Laya on." | The server refused to switch Laya on because the AI Assistant module is off. | Switch the module on, then click **Save** again. |
+| "The AI Assistant module (your organisation's AI setting) is off. Laya sends nothing while it is off." | Your organisation's AI Assistant module is switched off. | On the Enterprise plan, a company admin switches on AI Assistant in App Store, then comes back. On any other plan, Laya needs the Enterprise plan: contact ProtectorCare sales. |
+| "Switch on the AI Assistant module (your organisation's AI setting) before turning Laya on." | The server refused to switch Laya on because the AI Assistant module is off. | On the Enterprise plan, a company admin switches on AI Assistant in App Store, then you click **Save** again. On any other plan, Laya needs the Enterprise plan: contact ProtectorCare sales. |
 | "Test decision failed: {reason}" | The test question got no good answer from the Laya server. | Click **Re-check**. If the test keeps failing, contact ProtectorCare support. |
 | "0.05 – 0.95" | A box under **Thresholds** holds a number outside 0.05 to 0.95, so **Save** stays greyed out. | Type a number from 0.05 to 0.95, or clear the box to use the default. |
 
@@ -398,6 +398,7 @@ Page: `/settings?tab=company` · Tab: **Company** (`?tab=company`)
 - Laya checks a record only when Laya is on, the AI Assistant module is on, and that check's own switch is on. — *Source:* `supabase/migrations/20261019150000_laya_decisions.sql` · `"Laya is switched off for this organisation"` ; `supabase/migrations/20261019150000_laya_decisions.sql` · `"Laya is not switched on for this feature"`
 - The card lets you switch Laya on only while the connection is healthy and the AI Assistant module is on. You can always switch it off. — *Source:* `src/components/laya/LayaSettingsCard.tsx` · `"const canTurnOn = healthy && s.ai_module_enabled;"`
 - The server refuses to switch Laya on while the AI Assistant module is off. — *Source:* `supabase/migrations/20261019150000_laya_decisions.sql` · `"raise exception 'ai_module_off'"`
+- The AI Assistant module is an Enterprise add-on: only the Enterprise plan includes it, and the database refuses to switch on a module your plan doesn't include. — *Source:* `supabase/migrations/20260907160000_phaseD2_sil_module_entitlement.sql` · `"'ai','agents','sales-agent',"` ; `supabase/migrations/20260814100000_guard_billing_columns_and_module_entitlement.sql` · `"is_enabled is not true or public.module_entitled_for_tenant(tenant_id, module_id)"`
 - Only a company admin or platform admin of your organisation can change Laya settings, and every change is written to the audit log. — *Source:* `supabase/migrations/20261019150000_laya_decisions.sql` · `"if not public._laya_is_admin(v_tenant) then raise exception 'not_authorised'"` ; `supabase/migrations/20261019150000_laya_decisions.sql` · `"'laya_settings_updated'"`
 - Each threshold must be from 0.05 to 0.95. A blank box uses the default. — *Source:* `src/components/laya/LayaSettingsCard.tsx` · `"n < 0.05 || n > 0.95"`
 - **Agent events** can't be switched on: nothing on the platform sends the events it listens for, and the server refuses it. — *Source:* `src/lib/laya.ts` · `"Not wired yet: nothing on the platform sends the events this agent listens for."` ; `supabase/migrations/20261019150000_laya_decisions.sql` · `"raise exception 'feature_not_available'"`

@@ -58,7 +58,8 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "\"Logo uploaded — save to apply it.\" — the file is stored, but nobody sees the new logo until you click Save branding.",
       "\"Branding saved — audit-logged. The logo shows in the app header now; the new name appears on your next page load.\" — the logo shows at the top of your sidebar straight away, and the change is recorded in your organisation's audit log. Others in your organisation see the new name the next time they load a page.",
-      "Under Verification you see Verified with ProtectorCare or Verification pending. While it is pending, the page adds \"Until then workers and clients see ProtectorCare.\""
+      "Under Verification you see Verified with ProtectorCare or Verification pending. While it is pending, the page adds \"Until then workers and clients see ProtectorCare.\"",
+      "Dragging a file onto the logo box doesn't upload it, even though the box says Drop provider logo. Click the box and choose the file instead."
     ],
     "errors": [
       {
@@ -356,7 +357,7 @@ export const GUIDES: HelpGuide[] = [
     ],
     "steps": [
       {
-        "text": "Click Control Wizard at the top right of the page."
+        "text": "Click the Control Wizard icon (two sliders) at the top right of the page, to the left of the notification bell."
       },
       {
         "text": "Click Data, then Export Data.",
@@ -423,10 +424,6 @@ export const GUIDES: HelpGuide[] = [
     ],
     "doc": "docs/platform/staff-admin/setup/data-export-import-and-deletion.md#export-or-import-a-modules-data",
     "checks": [
-      {
-        "file": "src/components/admin/GlobalControlWizard.tsx",
-        "text": "Control Wizard"
-      },
       {
         "file": "src/pages/DataExchange.tsx",
         "text": "Data"
@@ -599,7 +596,7 @@ export const GUIDES: HelpGuide[] = [
     ],
     "steps": [
       {
-        "text": "Click Control Wizard at the top right of the page."
+        "text": "Click the Control Wizard icon (two sliders) at the top right of the page, to the left of the notification bell."
       },
       {
         "text": "Click Data, then Archive Overview.",
@@ -646,10 +643,6 @@ export const GUIDES: HelpGuide[] = [
     ],
     "doc": "docs/platform/staff-admin/setup/data-export-import-and-deletion.md#restore-something-you-deleted",
     "checks": [
-      {
-        "file": "src/components/admin/GlobalControlWizard.tsx",
-        "text": "Control Wizard"
-      },
       {
         "file": "src/pages/DataExchange.tsx",
         "text": "Data"
@@ -976,6 +969,272 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/lib/migration-samples.ts",
         "text": "A record with this unique identifier already exists."
+      }
+    ]
+  },
+  {
+    "id": "bulk-import-shifts",
+    "version": 1,
+    "title": "Bulk-import your future roster from a CSV file",
+    "summary": "Add future rostered shifts to the roster from a CSV file.",
+    "keywords": [
+      "import shifts",
+      "shifts csv",
+      "roster csv",
+      "import roster",
+      "bulk shifts",
+      "upload roster",
+      "future shifts",
+      "migration"
+    ],
+    "roles": [
+      "platform_admin",
+      "company_admin"
+    ],
+    "modules": [
+      "data-migration"
+    ],
+    "surface": "desktop",
+    "route": "/data-migration",
+    "when": [
+      "The clients and workers in your file are already in ProtectorCare, and the workers are active.",
+      "Every scheduled shift is today or later, and no more than two years away.",
+      "The file has at most 2,000 rows."
+    ],
+    "steps": [
+      {
+        "text": "In the sidebar, under Platform, click Data Migration.",
+        "route": "/data-migration"
+      },
+      {
+        "text": "Open the Shifts tab."
+      },
+      {
+        "text": "Click Select CSV File and choose your file. Download sample CSV gives a template first if you need one."
+      },
+      {
+        "text": "Under Column mapping, choose the column in your file for each field. Client, Worker, Date, Start time and End time are required. Choose — Not in file — for a field your file doesn't have."
+      },
+      {
+        "text": "Click Check every row."
+      },
+      {
+        "text": "In Dry run — nothing has been imported yet, read the errors on any row marked Error. Click Error report to download them."
+      },
+      {
+        "text": "Click the import button under the rows. It imports every row when all are Ready to import, or only the ready rows when some have errors."
+      }
+    ],
+    "notes": [
+      "\"Imported {count} shifts\" — the shifts are saved.",
+      "Import complete says \"{count} shifts added to the roster. The import is recorded in the audit log.\" Click Import more to import another file."
+    ],
+    "errors": [
+      {
+        "message": "Could not read that CSV",
+        "meaning": "ProtectorCare couldn't find a heading row in the file.",
+        "fix": "Check that the file is a CSV with column headings in the first row."
+      },
+      {
+        "message": "That file has more than 2,000 rows — split it and import each part.",
+        "meaning": "The file is over the 2,000-row limit.",
+        "fix": "Split it into smaller files and import each one."
+      },
+      {
+        "message": "The file has no shifts to import.",
+        "meaning": "No rows were sent.",
+        "fix": "Check that the file has rows under its heading row."
+      },
+      {
+        "message": "Client \"{client}\" not found — import or create the client first, or use their NDIS number or external ID.",
+        "meaning": "No client in your organisation matches that row.",
+        "fix": "Add the client first, or use their NDIS number or external ID in the file."
+      },
+      {
+        "message": "Worker \"{worker}\" not found — import the worker first, or use their email or external ID.",
+        "meaning": "No worker in your organisation matches that row.",
+        "fix": "Add the worker first, or use their email or external ID in the file."
+      },
+      {
+        "message": "{count} clients match \"{client}\" — use their NDIS number or external ID.",
+        "meaning": "More than one client has that name.",
+        "fix": "Use the client's NDIS number or external ID in the file."
+      },
+      {
+        "message": "Worker \"{worker}\" is inactive.",
+        "meaning": "The worker on that row is marked inactive.",
+        "fix": "Make the worker active, or change the row."
+      },
+      {
+        "message": "{worker} already has a shift then ({date} {start}–{end}).",
+        "meaning": "The worker is already rostered at that time.",
+        "fix": "Change the row, or move the existing shift."
+      },
+      {
+        "message": "Overlaps row {row} for the same {client or worker}.",
+        "meaning": "Two rows in the file overlap for the same client or worker.",
+        "fix": "Fix one of the two rows."
+      },
+      {
+        "message": "The date is more than two years away.",
+        "meaning": "The shift date is more than two years after today.",
+        "fix": "Correct the date, or leave the shift out."
+      },
+      {
+        "message": "Nothing was imported — some rows no longer pass. Review the errors below.",
+        "meaning": "Something changed between the check and the import, for example a shift was rostered meanwhile. Nothing was saved.",
+        "fix": "Read the errors, fix the file, and check it again."
+      }
+    ],
+    "doc": "docs/platform/staff-admin/setup/data-export-import-and-deletion.md#bulk-import-your-future-roster-from-a-csv-file",
+    "checks": [
+      {
+        "file": "src/App.tsx",
+        "text": "Platform"
+      },
+      {
+        "file": "src/pages/DataExchange.tsx",
+        "text": "Data Migration"
+      },
+      {
+        "file": "src/lib/billing-week.ts",
+        "text": "Shifts"
+      },
+      {
+        "file": "src/pages/DataMigration.tsx",
+        "text": "Select CSV File"
+      },
+      {
+        "file": "src/pages/DataMigration.tsx",
+        "text": "Download sample CSV"
+      },
+      {
+        "file": "src/components/data-migration/ShiftsImport.tsx",
+        "text": "Column mapping"
+      },
+      {
+        "file": "src/pages/DataMigration.tsx",
+        "text": "Client"
+      },
+      {
+        "file": "src/App.tsx",
+        "text": "Worker"
+      },
+      {
+        "file": "src/App.tsx",
+        "text": "Date"
+      },
+      {
+        "file": "src/lib/shift-import.ts",
+        "text": "Start time"
+      },
+      {
+        "file": "src/lib/shift-import.ts",
+        "text": "End time"
+      },
+      {
+        "file": "src/components/data-migration/ShiftsImport.tsx",
+        "text": "— Not in file —"
+      },
+      {
+        "file": "src/components/data-migration/ShiftsImport.tsx",
+        "text": "Check every row"
+      },
+      {
+        "file": "src/components/data-migration/ShiftsImport.tsx",
+        "text": "Dry run — nothing has been imported yet"
+      },
+      {
+        "file": "src/lib/data-exchange.ts",
+        "text": "Error"
+      },
+      {
+        "file": "src/components/data-migration/ShiftsImport.tsx",
+        "text": "Error report"
+      },
+      {
+        "file": "src/components/data-migration/ShiftsImport.tsx",
+        "text": "Ready to import"
+      },
+      {
+        "file": "src/pages/DataMigration.tsx",
+        "text": "Imported"
+      },
+      {
+        "file": "src/pages/DataMigration.tsx",
+        "text": "shifts"
+      },
+      {
+        "file": "src/pages/DataMigration.tsx",
+        "text": "Import complete"
+      },
+      {
+        "file": "src/components/data-migration/ShiftsImport.tsx",
+        "text": "Import more"
+      },
+      {
+        "file": "src/components/data-migration/ShiftsImport.tsx",
+        "text": "shifts added to the roster. The import is recorded in the audit log."
+      },
+      {
+        "file": "src/components/data-migration/ShiftsImport.tsx",
+        "text": "Could not read that CSV"
+      },
+      {
+        "file": "src/lib/shift-import.ts",
+        "text": "That file has more than 2,000 rows — split it and import each part."
+      },
+      {
+        "file": "src/lib/shift-import.ts",
+        "text": "The file has no shifts to import."
+      },
+      {
+        "file": "supabase/migrations/20261002060300_shift_import.sql",
+        "text": "Client \""
+      },
+      {
+        "file": "supabase/migrations/20261002060300_shift_import.sql",
+        "text": "\" not found — import or create the client first, or use their NDIS number or external ID."
+      },
+      {
+        "file": "supabase/migrations/20261002060300_shift_import.sql",
+        "text": "Worker \""
+      },
+      {
+        "file": "supabase/migrations/20261002060300_shift_import.sql",
+        "text": "\" not found — import the worker first, or use their email or external ID."
+      },
+      {
+        "file": "supabase/migrations/20261002060300_shift_import.sql",
+        "text": "clients match \""
+      },
+      {
+        "file": "supabase/migrations/20261002060300_shift_import.sql",
+        "text": "\" — use their NDIS number or external ID."
+      },
+      {
+        "file": "supabase/migrations/20261002060300_shift_import.sql",
+        "text": "\" is inactive."
+      },
+      {
+        "file": "supabase/migrations/20261002060300_shift_import.sql",
+        "text": "already has a shift then ("
+      },
+      {
+        "file": "supabase/migrations/20261002060300_shift_import.sql",
+        "text": "Overlaps row"
+      },
+      {
+        "file": "supabase/migrations/20261002060300_shift_import.sql",
+        "text": "for the same"
+      },
+      {
+        "file": "supabase/migrations/20261002060300_shift_import.sql",
+        "text": "The date is more than two years away."
+      },
+      {
+        "file": "src/components/data-migration/ShiftsImport.tsx",
+        "text": "Nothing was imported — some rows no longer pass. Review the errors below."
       }
     ]
   },
@@ -1787,6 +2046,110 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "supabase/functions/tenant-email-domain/index.ts",
         "text": "Status check failed:"
+      }
+    ]
+  },
+  {
+    "id": "email-domain-paused",
+    "version": 1,
+    "title": "Check deliverability and a paused email domain",
+    "summary": "See your organisation's email bounce and complaint rates, and what happens when sending from your domain is paused for a review.",
+    "keywords": [
+      "paused",
+      "email paused",
+      "domain paused",
+      "deliverability",
+      "bounce",
+      "bounces",
+      "complaint",
+      "complaint rate",
+      "held email",
+      "emails not sending"
+    ],
+    "roles": [
+      "platform_admin",
+      "company_admin"
+    ],
+    "modules": [],
+    "surface": "desktop",
+    "route": "/settings/email-domain",
+    "steps": [
+      {
+        "text": "At the bottom of the sidebar, click your name (the Settings menu) and choose Email domain.",
+        "route": "/settings/email-domain"
+      },
+      {
+        "text": "In the Deliverability card, read Sent, Hard bounces, and the bounce and complaint rates next to their limits."
+      },
+      {
+        "text": "If a red alert says sending from your domain is paused, read the reason under it."
+      }
+    ],
+    "notes": [
+      "\"Above either limit, campaign / CRM email from your domain pauses automatically for a review.\" Until enough email has been sent, the card says \"Automatic pausing applies from {n} emails ({sent} so far).\"",
+      "When the domain is paused, the page shows \"Sending from {domain} is paused for a deliverability review\" and a Paused badge. Messages, campaigns and workflow email are held, not sent. Invoices, statements and other one-to-one email still go out from the platform address.",
+      "Company admins get a notification titled \"Email domain paused: {domain}\"."
+    ],
+    "errors": [
+      {
+        "message": "Sending from {domain} is paused for a deliverability review",
+        "meaning": "Too many of your emails bounced or drew complaints.",
+        "fix": "You can't resume it yourself. Fix the cause (for example remove addresses that bounce), then contact ProtectorCare support: a platform admin reviews it, resumes the domain, and either sends or discards the held email."
+      }
+    ],
+    "doc": "docs/platform/staff-admin/setup/integrations.md#check-deliverability-and-a-paused-email-domain",
+    "checks": [
+      {
+        "file": "src/components/AppSidebar.tsx",
+        "text": "Settings menu"
+      },
+      {
+        "file": "src/pages/EmailDomain.tsx",
+        "text": "Email domain"
+      },
+      {
+        "file": "src/pages/EmailDomain.tsx",
+        "text": "Deliverability"
+      },
+      {
+        "file": "src/pages/EmailDomain.tsx",
+        "text": "Sent"
+      },
+      {
+        "file": "src/pages/EmailDomain.tsx",
+        "text": "Hard bounces"
+      },
+      {
+        "file": "src/pages/EmailDomain.tsx",
+        "text": "Above either limit, campaign / CRM email from your domain pauses automatically for a review."
+      },
+      {
+        "file": "src/pages/EmailDomain.tsx",
+        "text": "Automatic pausing applies from"
+      },
+      {
+        "file": "src/pages/EmailDomain.tsx",
+        "text": "emails ("
+      },
+      {
+        "file": "src/pages/EmailDomain.tsx",
+        "text": "so far)."
+      },
+      {
+        "file": "src/pages/EmailDomain.tsx",
+        "text": "Paused"
+      },
+      {
+        "file": "src/pages/EmailDomain.tsx",
+        "text": "Sending from"
+      },
+      {
+        "file": "src/pages/EmailDomain.tsx",
+        "text": "is paused for a deliverability review"
+      },
+      {
+        "file": "supabase/migrations/20261001030000_tenant_email_domains.sql",
+        "text": "Email domain paused:"
       }
     ]
   },
@@ -2996,7 +3359,7 @@ export const GUIDES: HelpGuide[] = [
     "surface": "desktop",
     "route": "/settings?tab=company",
     "when": [
-      "Your organisation needs the AI Assistant module switched on. Laya sends nothing while it is off.",
+      "Your organisation is on the Enterprise plan, with the AI Assistant module switched on. AI Assistant is an Enterprise add-on, and Laya sends nothing while it is off.",
       "The Connection line on the card must say Healthy. ProtectorCare sets up the Laya server; if it says Not configured, contact ProtectorCare support."
     ],
     "steps": [
@@ -3056,12 +3419,12 @@ export const GUIDES: HelpGuide[] = [
       {
         "message": "The AI Assistant module (your organisation's AI setting) is off. Laya sends nothing while it is off.",
         "meaning": "Your organisation's AI Assistant module is switched off.",
-        "fix": "Switch the module on first (company admins do this in App Store), then come back."
+        "fix": "On the Enterprise plan, a company admin switches on AI Assistant in App Store, then comes back. On any other plan, Laya needs the Enterprise plan: contact ProtectorCare sales."
       },
       {
         "message": "Switch on the AI Assistant module (your organisation's AI setting) before turning Laya on.",
         "meaning": "The server refused to switch Laya on because the AI Assistant module is off.",
-        "fix": "Switch the module on, then click Save again."
+        "fix": "On the Enterprise plan, a company admin switches on AI Assistant in App Store, then you click Save again. On any other plan, Laya needs the Enterprise plan: contact ProtectorCare sales."
       },
       {
         "message": "Test decision failed: {reason}",
@@ -3264,7 +3627,8 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "\"{program} registration submitted — pending Protector & Care verification before you can claim {program} directly\" — after Registered. The badge changes to Registered — pending verification, every company admin gets a \"{PROGRAM} registration submitted for verification\" notification, and Protector & Care's platform admins are told it is waiting.",
       "\"{program} registration updated\" — after Not registered (under umbrella). The badge changes to Under umbrella. A platform admin sees this message after Registered too, and the badge goes straight to Registered & verified.",
-      "If your number matches an active entry in the copy of the official register that ProtectorCare holds, the badge reads Registered & verified \"(register)\" straight away, even though the message says pending."
+      "If your number matches an active entry in the copy of the official register that ProtectorCare holds, the badge reads Registered & verified \"(register)\" straight away, even though the message says pending.",
+      "The Admin page has no sidebar link, and its heading reads Platform Admin even for a company admin."
     ],
     "errors": [
       {
@@ -3367,6 +3731,10 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/components/admin/TenantRegistrationPanel.tsx",
         "text": "(register)"
+      },
+      {
+        "file": "src/pages/Admin.tsx",
+        "text": "Platform Admin"
       },
       {
         "file": "src/components/admin/TenantRegistrationPanel.tsx",
@@ -3848,6 +4216,108 @@ export const GUIDES: HelpGuide[] = [
     ]
   },
   {
+    "id": "trial-add-payment-details",
+    "version": 1,
+    "title": "Add payment details during your free trial",
+    "summary": "Put a card on file before the 30-day trial ends, so the workspace keeps running without a lock.",
+    "keywords": [
+      "add card",
+      "credit card",
+      "card",
+      "payment details",
+      "add payment",
+      "trial",
+      "free trial",
+      "days left",
+      "trial ends",
+      "before trial ends"
+    ],
+    "roles": [
+      "platform_admin",
+      "company_admin"
+    ],
+    "modules": [],
+    "surface": "desktop",
+    "route": "/settings/subscription",
+    "when": [
+      "Your workspace is in its free trial. A bar at the top of each page shows how many days are left.",
+      "Pick your plan and billing cycle first if you want to: checkout uses the plan you are trialling (Starter if you haven't chosen one) and its cycle."
+    ],
+    "steps": [
+      {
+        "text": "Click Add payment details on the trial bar at the top of the page.",
+        "route": "/settings/subscription"
+      },
+      {
+        "text": "On the Subscription page, click Add payment details in the free-trial box."
+      },
+      {
+        "text": "In Stripe's checkout, enter your card details and confirm."
+      }
+    ],
+    "notes": [
+      "Stripe brings you back to the Subscription page. Once Stripe has confirmed the card, the trial box says \"Your payment details are on file.\" and shows the date your subscription starts.",
+      "The bar at the top of each page changes to \"Free trial: {days} left. Your subscription starts {when} — the card on file is charged then.\"",
+      "With less than 48 hours of the trial left, there is no trial box: your plan shows as active straight away, and nothing is charged until the trial's end date."
+    ],
+    "errors": [
+      {
+        "message": "This plan isn't available for purchase yet — its payment prices haven't been set up. Please email hello@prtcas.com.au and we'll switch it on for you.",
+        "meaning": "Stripe has no price for this plan and billing cycle yet.",
+        "fix": "Email the address in the message, or try the other billing cycle."
+      },
+      {
+        "message": "You already have a subscription — change plan from Apps & modules instead of starting a new one.",
+        "meaning": "Your workspace already has a Stripe subscription, so a second checkout is refused.",
+        "fix": "Use Manage billing & cancel to update the card on that subscription."
+      },
+      {
+        "message": "Only company admins can change the plan.",
+        "meaning": "Your login doesn't have the company admin role.",
+        "fix": "Ask a company admin to add the payment details."
+      }
+    ],
+    "doc": "docs/platform/staff-admin/setup/trial-plans-and-billing.md#add-payment-details-during-your-free-trial",
+    "checks": [
+      {
+        "file": "src/components/TrialGate.tsx",
+        "text": "Add payment details"
+      },
+      {
+        "file": "src/pages/SubscriptionSettings.tsx",
+        "text": "Your payment details are on file."
+      },
+      {
+        "file": "src/lib/trial.ts",
+        "text": "Free trial:"
+      },
+      {
+        "file": "src/lib/trial.ts",
+        "text": "left. Your subscription starts"
+      },
+      {
+        "file": "src/lib/trial.ts",
+        "text": "— the card on file is charged then."
+      },
+      {
+        "file": "src/lib/stripe.ts",
+        "text": "This plan isn't available for purchase yet — its payment prices haven't been set up. Please email hello@prtcas.com.au and we'll switch it on for you."
+      },
+      {
+        "file": "src/lib/stripe.ts",
+        "text": "You already have a subscription — change plan from Apps & modules instead of starting a new one."
+      },
+      {
+        "file": "src/pages/SubscriptionSettings.tsx",
+        "text": "Manage billing &amp; cancel"
+      },
+      {
+        "file": "src/lib/stripe.ts",
+        "text": "Only company admins can change the plan."
+      }
+    ]
+  },
+  {
     "id": "trial-activate",
     "version": 1,
     "title": "Activate your subscription after the trial or a failed payment",
@@ -4194,7 +4664,12 @@ export const GUIDES: HelpGuide[] = [
       "include",
       "enterprise",
       "growth",
-      "business"
+      "business",
+      "starter",
+      "price",
+      "cost",
+      "how much",
+      "per worker"
     ],
     "roles": [
       "platform_admin",
@@ -4205,7 +4680,7 @@ export const GUIDES: HelpGuide[] = [
     "surface": "desktop",
     "route": "/apps",
     "when": [
-      "Every plan also includes the platform pages, such as the dashboard, settings, reporting and branding.",
+      "Every plan includes the dashboard, settings, branding and Apps & modules. Reporting comes with the Growth plan and above.",
       "Plans are billed per active worker, never below the plan's minimum."
     ],
     "steps": [
@@ -4229,7 +4704,8 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "The change happens exactly as on the Subscription page, with the same messages, for example \"Plan switched — free during your trial. Reloading your workspace…\".",
       "On a downgrade the confirmation says \"Records in removed modules are kept, not deleted — they come back if you upgrade again.\"",
-      "The Enterprise plan card says it includes \"SSO, IP allowlists\". IP allow-lists are not built. Single sign-on can be set up, but its Enforce SSO switch doesn't block password sign-in. Check with ProtectorCare support before relying on either."
+      "The Enterprise plan card says it includes \"SSO, IP allowlists\". IP allow-lists are not built. Single sign-on can be set up, but its Enforce SSO switch doesn't block password sign-in. Check with ProtectorCare support before relying on either.",
+      "Apps & modules says \"Every plan also includes the platform: dashboard, settings, reporting, branding and Apps & modules.\" Reporting isn't in every plan: it comes with the Growth plan and above. On the Free and Starter plans, the Reporting page says its module is not switched on."
     ],
     "errors": [
       {
@@ -4325,6 +4801,10 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "file": "src/pages/AppsModules.tsx",
+        "text": "Every plan also includes the platform: dashboard, settings, reporting, branding and Apps & modules."
+      },
+      {
+        "file": "src/pages/AppsModules.tsx",
         "text": "Your tenant admin confirms plan changes."
       },
       {
@@ -4371,7 +4851,8 @@ export const GUIDES: HelpGuide[] = [
     "surface": "desktop",
     "route": "/settings/subscription",
     "when": [
-      "Payment details have been added through Stripe. Invoices and Manage billing & cancel appear only after that."
+      "Payment details have been added through Stripe. Invoices and Manage billing & cancel appear only after that.",
+      "During the free trial with no card on file yet, click Add payment details in the free-trial box instead."
     ],
     "steps": [
       {
@@ -4429,6 +4910,10 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/pages/SubscriptionSettings.tsx",
         "text": "Manage billing &amp; cancel"
+      },
+      {
+        "file": "src/components/TrialGate.tsx",
+        "text": "Add payment details"
       },
       {
         "file": "src/components/AccountMenu.tsx",
