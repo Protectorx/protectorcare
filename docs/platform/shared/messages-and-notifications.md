@@ -224,7 +224,7 @@ Page: any back-office page, for example `/settings`.
 > The Worker Portal has no bell, so an employee sees notifications, such as requests to read a Knowledge Base article and Team Chat direct messages, only after opening a back-office page (NEW-shared-46).
 
 ### Related
-- [Set your notification preferences](profile-notifications-appearance.md#set-your-notification-preferences). The switches there don't stop any notification yet, although the hand-written guide `notification-preferences` says they do (NEW-shared-31).
+- [Set your notification preferences](profile-notifications-appearance.md#set-your-notification-preferences). The switches there don't stop any notification yet, and the hand-written guide `notification-preferences` now says so (NEW-shared-31).
 - [Use Team Chat channels and direct messages](#use-team-chat-channels-and-direct-messages) (Team Chat sends some of these notifications)
 - [Read and reply to your conversations](#read-and-reply-to-your-conversations) (messages from participants and families send some of them too)
 

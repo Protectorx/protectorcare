@@ -21,7 +21,7 @@ sources:
 covers: [op-support-reply, op-support-internal-note, op-support-status, op-help-insights]
 gaps: [GAP-081]
 status: current
-last_verified: 444becf
+last_verified: 5a172483
 ---
 
 # Support inbox
@@ -333,6 +333,7 @@ Page: `/admin/support-inbox?view=insights` · Tab: **Unanswered questions & guid
 - Questions are grouped by their lower-case text, and the 200 most-asked are shown. — *Source:* `supabase/migrations/20261029140000_helpdesk_chatbot_fixes.sql` · `"group by reason, lower(query)"`
 - Each question is cleaned on the server before it is stored, and kept to 200 characters. — *Source:* `supabase/migrations/20261029140000_helpdesk_chatbot_fixes.sql` · `"v_query := btrim(left(public._help_redact(left(coalesce(_query, ''), 2000)), 200));"`
 - One login records at most 30 unanswered questions an hour, plus 30 asked during an outage, so nobody can flood the list. — *Source:* `supabase/migrations/20261029140000_helpdesk_chatbot_fixes.sql` · `"Thirty unanswered questions have been recorded from this login in the last hour."`
+- Some questions are never recorded: one too short to search (under 2 characters once personal details are taken out), and, on the Provider Portal, one that went unanswered only because the check of who runs the provider's workspace had failed. — *Source:* `src/components/help/HelpAssistant.tsx` · `"It is never counted as a missing guide"` ; `src/components/help/HelpAssistant.tsx` · `"A failed provider lookup is not demand for a guide, so it isn't counted at all."` ; `src/components/help/HelpAssistant.tsx` · `"say so, and count no missing guide."`
 - Unanswered questions older than 180 days are deleted every day. — *Source:* `supabase/migrations/20261029140000_helpdesk_chatbot_fixes.sql` · `"delete from public.help_guide_misses where created_at < now() - interval '180 days';"`
 - Guide feedback is counted for each guide and version, with the 10 latest "not helpful" questions. — *Source:* `supabase/migrations/20261001020000_mfa_policy_help_feedback.sql` · `"order by f2.updated_at desc limit 10"`
 - A guide is changed by changing the documentation page it is built from, and its version goes up when its text changes. — *Source:* `docs/platform/README.md` · `"so a guide always says what its page says."` ; `docs/platform/README.md` · `"When a guide's reader-facing text changes"`

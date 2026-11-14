@@ -28,7 +28,7 @@ sources:
 covers: [HELP-01]
 gaps: [NEW-shared-62]
 status: current
-last_verified: 444becf
+last_verified: 5a172483
 ---
 
 # The help assistant
@@ -55,7 +55,7 @@ want to do but not where it is or which buttons to press.
 
 ### Before you start
 - Don't type client names or personal details. The line under the question box says "Don't type client names or personal details — the assistant is about how to use the app."
-- If an error message is on screen, you can paste it in as your question. A guide that lists that message opens with **The message you saw**, then what it means and what to do.
+- If an error message is on screen, you can paste it in as your question. When your question is the whole message, word for word, a guide that lists that message opens with **The message you saw**, then what it means and what to do. When you type only the start of the message or a piece of it, the guide opens with **If you saw this message** instead. A question that merely shares a few words with a message opens with the guide's steps, and the message is listed further down.
 
 ### Where
 | You are | How to get there |
@@ -83,11 +83,13 @@ Page: any back-office page, for example `/dashboard` · Panel: **Help assistant*
 | You see | What it means | What to do |
 |---|---|---|
 | "I don't have a guide for that." | No guide matched your words, and AI search wasn't available or found nothing. | Try other words, preferably the words you see on screen. Look through **All guides**, or click **Talk to a person**. |
+| "Type a few words about what you're trying to do — for example the name of the page or the button." | Your question was too short to search: less than 2 characters once personal details are taken out. It isn't sent to AI search and isn't counted as an unanswered question. | Ask again in a few words. |
 | "I couldn't get an answer from the AI." | AI search was asked to find a guide and failed. The line under it says why, and ends "No guide matched your words — try other words, or browse the guides below." | Do what that line says. Other words can still find a guide without AI. |
 | "{AI search is} paused for now — too many questions went to the AI in a short time. You can ask again {when}." | Your organisation asked the AI more than 30 questions in the last minute (AI search shares this limit with the organisation's other AI Assistant requests), or the AI provider is busy. | Wait until the time shown, or try other words. |
 | "Your organisation's monthly AI allowance is used up." | AI search can't run until the allowance resets at the start of next month. | Try other words, or look through **All guides**. Keyword search doesn't use the allowance. |
 | "The AI didn't answer in time. Asking again may work." | The AI took longer than the assistant waits. | Ask again. |
 | "The AI service had a problem just now. Asking again in a little while may work." | The AI provider failed for a moment. | Ask again in a little while. |
+| "The AI service couldn't read this request, so the AI wasn't asked. If this keeps happening, reload the page." | ProtectorCare's AI service couldn't read what the page sent, which usually means this page is out of step with ProtectorCare's server. AI search stays on: your next question tries it again. | Ask again. If you see it again, reload the page. |
 | "Couldn't reach ProtectorCare — check your internet connection, then ask again." | Your browser couldn't reach ProtectorCare. | Check your connection, then ask again. |
 | "Your session has expired — sign in again, then ask again." | You have been signed out. | Sign in again, then ask again. |
 | "Your organisation's own AI connection isn't working, so nothing was sent to the AI. An admin can check it under Settings → AI connection." | Your organisation connected its own AI, and that connection is failing. AI search doesn't switch to ProtectorCare's AI instead. | Ask a company admin to check the AI connection. Keyword search still works. |
@@ -104,7 +106,9 @@ Page: any back-office page, for example `/dashboard` · Panel: **Help assistant*
 - AI search can only pick from the guides it is sent, at most three. It never writes steps. — *Source:* `supabase/functions/_shared/help-guide-ai.ts` · `"Parse the model's reply into ids that exist in the catalogue (max 3)."`
 - AI search is sent your question and the 40 guides closest to its words, never your whole guide list. — *Source:* `src/components/help/HelpAssistant.tsx` · `"never the whole visible library"` ; `src/lib/help/search.ts` · `"export const HELP_PICKER_CATALOGUE_MAX = 40;"`
 - AI search runs only while your organisation has monthly AI allowance left. Each organisation can ask the AI 30 questions a minute, counting AI search and its other AI Assistant requests together. — *Source:* `supabase/functions/ai-assistant/help.ts` · `"Your organisation's monthly AI allowance is used up."` ; `supabase/functions/ai-assistant/help.ts` · `"export const HELP_GUIDE_RATE = { key: "ai-assistant", max: 30, windowSeconds: 60 };"` ; `supabase/functions/ai-assistant/help.ts` · `"the same counter the generic ai-assistant modes use"`
-- After an AI search failure that asking again can't fix, AI search isn't tried again until you reload the page. — *Source:* `src/components/help/HelpAssistant.tsx` · `"after a picker failure asking again can't fix, it is dropped for"`
+- After an AI search failure that asking again can't fix, AI search isn't tried again until you reload the page. An unreadable answer from the AI service, or a request it couldn't read, doesn't count: the next question tries AI search again. — *Source:* `src/components/help/HelpAssistant.tsx` · `"after a picker failure asking again can't fix, it is dropped for"` ; `src/components/help/HelpAssistant.tsx` · `"const PASSING_FAILURES: ReadonlySet<string> = new Set(["unknown", "invalid_help_request"]);"`
+- A question shorter than 2 characters, once personal details are taken out, is never searched or sent to AI search, and isn't counted as an unanswered question. — *Source:* `src/components/help/HelpAssistant.tsx` · `"const HELP_MIN_QUESTION = 2;"` ; `src/components/help/HelpAssistant.tsx` · `"if (redactQuestion(question).length < HELP_MIN_QUESTION) {"`
+- A guide card leads with one of its error messages only when your question quotes it: the whole message word for word ("The message you saw"), or its start or a piece of it ("If you saw this message"). Sharing words with a message isn't enough. — *Source:* `src/lib/help/search.ts` · `"Sharing words with a message is not enough"` ; `src/components/help/HelpAssistant.tsx` · `"const leadLabel = (lead: HelpErrorLead) => (lead.verbatim ? "The message you saw" : "If you saw this message");"`
 - A question can be up to 300 characters. Email addresses, dates, phone and ID numbers, BSBs and account numbers are taken out before it is saved or sent anywhere. Names and street addresses can't be caught, which is why you are asked not to type them. — *Source:* `src/components/help/HelpAssistant.tsx` · `"maxLength={300}"` ; `supabase/functions/_shared/pii-redact.ts` · `"What it can NOT catch, by design: people's names and street addresses."`
 
 ### Related

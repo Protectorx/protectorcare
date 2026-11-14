@@ -14,15 +14,17 @@
 //   7. cited gaps exist; _forbidden.json patterns appear only inside Not available callouts
 //   8. every page is linked from its folder README, and links (with #anchors) resolve
 //   9. running the generator in memory reproduces src/lib/help/generated exactly
-//  10. coverage: every workflow id in _coverage.json is covered by exactly one page — a report until
-//      CI sets DOCS_COVERAGE_STRICT=1 (the documentation packages land separately)
+//  10. coverage: every workflow id in _coverage.json is covered by exactly one page, and every Related
+//      guide id exists — on the real tree a failure when DOCS_COVERAGE_STRICT=1 (CI sets it), otherwise a
+//      report. The temporary trees below are checked with strict off unless a test turns it on, so the
+//      flag in the environment never makes them demand the real plan.
 //
 // Plus the page format itself (sections, order, tables), and unit tests of the parser and generator on
 // docs/platform/_example.md.
 
 import { describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, resolve } from "node:path";
 import { z } from "zod";
@@ -81,26 +83,36 @@ function gapIds(docsRoot: string): Set<string> {
   return new Set(Array.from(readDoc(docsRoot, "_gaps.md").matchAll(/^\|\s*(GAP-\d{3})\s*\|/gm), (m) => m[1]));
 }
 
-/** NEW-… ids defined under a "New gaps found" heading in any folder README. */
-function newGapIds(docsRoot: string): Set<string> {
-  const out = new Set<string>();
+/** NEW-… ids under a "New gaps found" heading, per folder README (its path relative to the docs root). */
+function newGapIdsByReadme(docsRoot: string): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
   for (const f of P.listFiles(docsRoot).filter((x: string) => /(^|\/)README\.md$/.test(x) && x.includes("/"))) {
+    const ids = new Set<string>();
     let level = 0;
     for (const line of readDoc(docsRoot, f).split("\n")) {
       const h = line.match(/^(#{1,6})\s+(.*)$/);
       if (h) level = /^new gaps found$/i.test(h[2].trim()) ? h[1].length : level && h[1].length <= level ? 0 : level;
-      else if (level) for (const id of P.gapIdsIn(line)) if (id.startsWith("NEW-")) out.add(id);
+      else if (level) for (const id of P.gapIdsIn(line)) if (id.startsWith("NEW-")) ids.add(id);
     }
+    out.set(f, ids);
   }
   return out;
+}
+
+/** NEW-… ids defined under a "New gaps found" heading in any folder README. */
+function newGapIds(docsRoot: string): Set<string> {
+  return new Set([...newGapIdsByReadme(docsRoot).values()].flatMap((ids) => [...ids]));
 }
 
 function anchorsOf(abs: string): Set<string> {
   return new Set(P.parsePage(readFileSync(abs, "utf8"), "").headings.map((h: { slug: string }) => h.slug));
 }
 
-/** Every check of §1.5 (1–8 and 10) over a docs tree. Pure: the tree root is a parameter. */
-function checkDocs(docsRoot: string): Report {
+/**
+ * Every check of §1.5 (1–8 and 10) over a docs tree. Pure: the tree root and the strictness are parameters
+ * (never the environment). `strict`: coverage and Related guide ids (check 10) are problems, not warnings.
+ */
+function checkDocs(docsRoot: string, { strict = false }: { strict?: boolean } = {}): Report {
   const problems: string[] = [];
   const warnings: string[] = [];
   const at = (path: string, line: number, msg: string) => `docs/platform/${path}:${line}: ${msg}`;
@@ -237,8 +249,8 @@ function checkDocs(docsRoot: string): Report {
   }
   for (const r of readmes) for (const l of P.parsePage(readDoc(docsRoot, r), r).links) checkLink(r, l.href, l.line);
 
-  // 10. coverage, and Related guide ids — reports until DOCS_COVERAGE_STRICT=1
-  const report = STRICT ? problems : warnings;
+  // 10. coverage, and Related guide ids — reports unless strict
+  const report = strict ? problems : warnings;
   for (const id of Object.keys(coverage)) {
     const by = coveredBy.get(id) ?? [];
     if (by.length === 0) report.push(`coverage: ${id} is not covered (planned for ${coverage[id]})`);
@@ -302,7 +314,7 @@ describe("platform docs — framework files", () => {
 });
 
 describe("platform docs — pages (checks 1–8, 10)", () => {
-  const report = checkDocs(DOCS);
+  const report = checkDocs(DOCS, { strict: STRICT });
 
   it("every page passes: front matter, sources, routes, labels, messages, rules, gaps, forbidden promises, indexes, links", () => {
     expect(report.problems, report.problems.join("\n")).toEqual([]);
@@ -400,6 +412,44 @@ describe("platform docs — the checks catch real faults (temporary tree)", () =
       expect(warnings.join("\n")).toMatch(/coverage: change-password is covered by 2 pages: shared\/bad\.md, shared\/good\.md/);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("strict mode fails the real tree when a planned page is missing, and only strict mode does", () => {
+    // A copy of the real docs tree without one planned page (HELP-01 is planned for shared/help-assistant.md).
+    const tmp = mkdtempSync(join(tmpdir(), "platform-docs-strict-"));
+    try {
+      cpSync(DOCS, tmp, { recursive: true });
+      rmSync(join(tmp, "shared/help-assistant.md"));
+      const missing = "coverage: HELP-01 is not covered (planned for shared/help-assistant.md)";
+      const lenient = checkDocs(tmp);
+      const strict = checkDocs(tmp, { strict: true });
+      // Strict off: the missing coverage is a warning, never a problem.
+      expect(lenient.warnings).toContain(missing);
+      expect(lenient.problems.filter((p) => p.startsWith("coverage:"))).toEqual([]);
+      // Strict on: the same items fail the check — every warning becomes a problem, nothing else changes.
+      expect(strict.problems).toContain(missing);
+      expect(strict.warnings).toEqual([]);
+      expect(strict.problems).toEqual([...lenient.problems, ...lenient.warnings]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("platform docs — the index of new gaps (_gaps-found.md)", () => {
+  it("lists every NEW-* gap of the folder READMEs once, each linked to a section of the README that records it", () => {
+    const rows = Array.from(
+      readDoc(DOCS, "_gaps-found.md").matchAll(/^\| \[(NEW-[^\]]+)\]\(([^)#]+)#([^)]+)\)/gm),
+      (m) => ({ id: m[1], file: m[2], anchor: m[3] }),
+    );
+    const ids = rows.map((r) => r.id);
+    expect(ids.filter((id, i) => ids.indexOf(id) !== i), "listed more than once").toEqual([]);
+    expect([...ids].sort()).toEqual([...newGapIds(DOCS)].sort());
+    const byReadme = newGapIdsByReadme(DOCS);
+    for (const r of rows) {
+      expect(byReadme.get(r.file)?.has(r.id), `${r.id} is not in ${r.file}'s New gaps found`).toBe(true);
+      expect(anchorsOf(join(DOCS, r.file)).has(r.anchor), `${r.id}: ${r.file} has no heading #${r.anchor}`).toBe(true);
     }
   });
 });

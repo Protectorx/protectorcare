@@ -36,7 +36,7 @@ sources:
 covers: [EO-13]
 gaps: [GAP-062, GAP-066, GAP-067, GAP-074, NEW-firms-11, NEW-firms-12, NEW-firms-15, NEW-firms-16]
 status: current
-last_verified: 444becf
+last_verified: 5a172483
 ---
 
 # Your firm workspace
@@ -365,7 +365,8 @@ Page: `/entity`
 | "This conversation is already with a person — reply below instead." | You already sent this conversation to a person. | Type in the reply box under the conversation and click **Send reply**. |
 | "That request is closed. Ask a new question to start again." | The person closed your request, so it takes no more replies. | Click **New question** and ask again. |
 | "This conversation couldn't be saved, so it can't be sent to a person yet. Check your connection and press Send again — it will try to save it again." | Your questions couldn't be saved, so there is nothing to send yet. | Check your connection, then click **Send to a person** again. |
-| "Couldn't check which organisations you belong to ({error}), so the help assistant can't tell which pages are yours." | The assistant couldn't look up your firm memberships. | Click **Try again**. |
+| "Couldn't check which organisations you belong to ({error}), so the help assistant can't tell which pages are yours." | The assistant couldn't look up your firm memberships, so it can't start. | Click **Try again**. The panel stays open and says "Checking again…"; when the check works, the assistant opens straight away. |
+| "Tried again {count} — it still didn't work." (after the message above) | Checking again failed too. The message counts how many times you pressed **Try again** since the check last worked. | Wait a little and click **Try again** again, or reload the page. Until the check works there is no **Talk to a person**, so if it keeps failing, contact ProtectorCare outside the app. |
 | "Couldn't {action}. Try again in a minute." | The request failed for another reason. | Wait a minute and try again. |
 
 ### Rules behind it

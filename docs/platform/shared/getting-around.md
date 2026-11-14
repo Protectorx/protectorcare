@@ -43,7 +43,7 @@ sources:
 covers: [NAV-01]
 gaps: [GAP-006, GAP-011, GAP-012, GAP-015, GAP-016, GAP-020, GAP-024, GAP-026, GAP-055, NEW-shared-11, NEW-shared-12, NEW-shared-13, NEW-shared-14, NEW-shared-15, NEW-shared-16, NEW-shared-31]
 status: current
-last_verified: 444becf
+last_verified: 5a172483
 ---
 
 # Getting around ProtectorCare
@@ -107,7 +107,7 @@ Page: `/dashboard` and every other back-office page
 - [Read and clear notifications](messages-and-notifications.md#read-and-clear-notifications)
 - [Send a secure message](messages-and-notifications.md#send-a-secure-message)
 - [Ask the help assistant how to do something](help-assistant.md#ask-the-help-assistant-how-to-do-something)
-- [Set your notification preferences](profile-notifications-appearance.md#set-your-notification-preferences). The switches don't stop any notification yet, although the hand-written guide `notification-preferences` says they do (NEW-shared-31).
+- [Set your notification preferences](profile-notifications-appearance.md#set-your-notification-preferences). The switches don't stop any notification yet, and the hand-written guide `notification-preferences` now says so (NEW-shared-31).
 
 ## Find your way around the sidebar
 

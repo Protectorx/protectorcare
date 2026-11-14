@@ -24,6 +24,10 @@ describe("help guides: claims that are false must not come back", () => {
     ["the phone cannot attach a receipt", "receipt is required"],
     ["the phone app does edit details", "can't be edited in the app"],
     ["adding an employee does not invite through Settings → Team", "invite them from settings → team"],
+    // Integration (WPZ) fixes, from the documentation packages' verified gaps.
+    ["the notification switches stop notifications (nothing reads them: NEW-shared-31)", "turn each notification on or off"],
+    ["Sync from NDIA loads the official price list (it only says where to download it: NEW-staff-admin-finance-23)", "sync from ndia (the official price list)"],
+    ["a bank or super change waits for the next pay run (it applies 24 hours after approval)", "from the next pay run"],
   ])("no guide says %s", (_why, phrase) => {
     for (const [id, text] of ALL) expect(text, id).not.toContain(phrase);
   });
@@ -103,11 +107,22 @@ describe("help guides: claims that are false must not come back", () => {
     expect(textOf(byId("mobile-request-leave"))).toContain("annual, personal and fdv");
   });
 
+  it("integration fixes: who can save company details, the Employees module, bank and super timing", () => {
+    // Only a company admin's Save is stored (NEW-staff-admin-setup-42).
+    expect(byId("update-company-details").roles).toEqual(["company_admin"]);
+    // Employees (and Invite to mobile) exists only with the hr module on.
+    expect(textOf(byId("invite-team-member"))).toContain("only when your organisation has the employees module switched on");
+    expect(textOf(byId("mobile-change-bank"))).toContain("24 hours after approval");
+    expect(textOf(byId("notification-preferences"))).toContain("doesn't stop it yet");
+  });
+
   it("every guide this package changed has a raised version", () => {
     const MIN: Record<string, number> = {
-      "turn-on-mfa": 3, "turn-off-mfa": 3, "update-my-details": 2, "change-password": 2, "notification-preferences": 2, "dark-mode": 2,
-      "invite-team-member": 2, "enable-module": 2, "add-prices": 2, "create-client": 2, "create-shift": 3, "cancel-shift": 2, "remove-client": 2,
+      "turn-on-mfa": 3, "turn-off-mfa": 3, "update-my-details": 2, "change-password": 2, "notification-preferences": 3, "dark-mode": 2,
+      "invite-team-member": 3, "enable-module": 2, "add-prices": 3, "create-client": 2, "create-shift": 3, "cancel-shift": 2, "remove-client": 2,
       "add-employee": 2, "approve-timesheets": 2, "log-helpdesk-request": 2, "mobile-request-leave": 2, "mobile-expense-claim": 2, "mobile-my-details": 2,
+      // Raised by the integration fixes (with notification-preferences, invite-team-member and add-prices above).
+      "update-company-details": 2, "mobile-change-bank": 2,
     };
     for (const [id, v] of Object.entries(MIN)) expect(byId(id).version, id).toBeGreaterThanOrEqual(v);
   });

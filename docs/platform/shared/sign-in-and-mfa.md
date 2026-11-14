@@ -28,7 +28,7 @@ sources:
 covers: [turn-on-mfa, turn-off-mfa, mfa-at-signin, change-password]
 gaps: [GAP-001, GAP-005, GAP-067, NEW-shared-21, NEW-shared-22, NEW-shared-24]
 status: current
-last_verified: 444becf
+last_verified: 5a172483
 ---
 
 # Sign-in, passwords and two-factor authentication
