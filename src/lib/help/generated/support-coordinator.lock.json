@@ -1,0 +1,78 @@
+{
+  "sc-accept-request": {
+    "version": 1,
+    "hash": "3e0e7ac3f8cd9f2e"
+  },
+  "sc-budgets-burn": {
+    "version": 1,
+    "hash": "ff42dd1f0a5bc531"
+  },
+  "sc-case-note-billable": {
+    "version": 1,
+    "hash": "08691da8d7af2200"
+  },
+  "sc-chase-agreement": {
+    "version": 1,
+    "hash": "9c34978d9a4915e6"
+  },
+  "sc-compile-report": {
+    "version": 1,
+    "hash": "2900f423dbf2d71e"
+  },
+  "sc-goal-progress": {
+    "version": 1,
+    "hash": "4165491c72544bb4"
+  },
+  "sc-import-export-caseload": {
+    "version": 1,
+    "hash": "ca819a65b80ee055"
+  },
+  "sc-job-board-approve": {
+    "version": 1,
+    "hash": "3c4a57237b40e519"
+  },
+  "sc-log-rfs": {
+    "version": 1,
+    "hash": "382db850e7fdfdab"
+  },
+  "sc-my-billing": {
+    "version": 1,
+    "hash": "a8f86f4371f7ad0f"
+  },
+  "sc-onboard-client": {
+    "version": 1,
+    "hash": "0fe491ed728fcb0d"
+  },
+  "sc-onboarding-board": {
+    "version": 1,
+    "hash": "bad05dd5da643ad1"
+  },
+  "sc-plan-statement": {
+    "version": 1,
+    "hash": "34d1223196715624"
+  },
+  "sc-raise-listing": {
+    "version": 1,
+    "hash": "94b9950d1797c504"
+  },
+  "sc-recommend-providers": {
+    "version": 1,
+    "hash": "d7dd9aaf7c06a929"
+  },
+  "sc-release-shift": {
+    "version": 1,
+    "hash": "2f4220be4b993572"
+  },
+  "sc-send-referral": {
+    "version": 1,
+    "hash": "6c3490e6ccce13f5"
+  },
+  "sc-service-request-decide": {
+    "version": 1,
+    "hash": "8b6c4372553c16c4"
+  },
+  "sc-upload-report": {
+    "version": 1,
+    "hash": "7088934ef66614bf"
+  }
+}
