@@ -143,7 +143,10 @@ plainly in its rules or error table.
   declined) go only to operators whose login has a tenant, so a tenant-less platform admin is never told.
   Evidence: `supabase/migrations/20260930040100_audit_export_approvals.sql` and
   `supabase/migrations/20261002050300_tier2_remittance_tenant_mfa_exports.sql` (`where
-  public.get_user_tenant_id(v_op) is not null`; `get_user_tenant_id(r.requested_by) is not null`).
+  public.get_user_tenant_id(v_op) is not null`; `get_user_tenant_id(r.requested_by) is not null`). Such a
+  login can't open the PRTCAS pages either, so it can't check Audit export approvals by hand: the app shows
+  any login without an organisation the setup wizard instead (`src/components/ProtectedRoute.tsx`, `if (user
+  && !tenant) {`).
 - NEW-prtcas-operator-54: *Not cited.* The "Audit export approved" notification always links to Audit
   Reports, even when the approved export is an audit log, which can be run only on Audit log. Evidence:
   prtcas_decide_audit_export in `supabase/migrations/20260930040100_audit_export_approvals.sql`
@@ -214,6 +217,19 @@ plainly in its rules or error table.
   to `/admin`, which opens the Users & Roles tab, not the Registration tab or NDIS Providers. Evidence:
   tg_notify_registration_declared in `supabase/migrations/20261028150000_resync_function_text_to_repo.sql`;
   `src/pages/Admin.tsx` (`const initialTab = searchParams.get("tab") || "users";`).
+- NEW-prtcas-operator-610: NDIS Providers → **Registered providers** almost never offers verify or
+  **Decline** for a declaration waiting for verification. The list includes only the PRTCAS organisation and
+  organisations with a registration outside the umbrella, and the buttons are drawn only inside its rows, but
+  a declaration the register can't confirm is put under the PRTCAS umbrella until it is verified. The working
+  path is the **Registrations awaiting verification** card on Admin → **Registration**, whose buttons read
+  **Verify** and **Reject** (no confirmation). That card also hides itself when its list fails to load, so a
+  loading error looks the same as nothing waiting. Evidence: prtcas_registered_providers in
+  `supabase/migrations/20260928130000_admin_prtcas_design.sql` (`r.umbrella_tenant_id is null`);
+  set_tenant_registration in `supabase/migrations/20261028150000_resync_function_text_to_repo.sql`
+  (`v_umbrella := v_platform_tenant`) and `supabase/migrations/20260803170000_auto_validate_provider_registrations.sql`
+  (`v_new_umbrella := v_platform`); `src/pages/NdisProviderAdmin.tsx` (`pendingRegs.filter((p) => p.tenant_id
+  === r.tenant_id)` inside `registered.map`); `src/components/admin/TenantRegistrationPanel.tsx` (`if
+  (isLoading || pending.length === 0) return null;`, with no error branch).
 
 ### Platform health and email domains
 

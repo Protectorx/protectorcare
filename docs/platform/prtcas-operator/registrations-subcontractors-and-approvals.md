@@ -37,7 +37,7 @@ sources:
   - supabase/migrations/20261029120000_subcontractor_claim_two_legs.sql
   - supabase/migrations/20261029130000_two_person_identity.sql
 covers: [op-verify-registration, op-register-sources, op-subcontractor-onboarding, op-providers-allocations, op-prtcas-approvals, op-prtcas-signoff]
-gaps: [GAP-016, GAP-032, GAP-062, GAP-078, GAP-080, GAP-082, NEW-prtcas-operator-65]
+gaps: [GAP-016, GAP-032, GAP-062, GAP-078, GAP-080, GAP-082, NEW-prtcas-operator-65, NEW-prtcas-operator-610]
 status: current
 last_verified: 444becf
 ---
@@ -59,55 +59,56 @@ platform admin loads them, every declaration and every subcontractor check needs
 ## Verify or decline a provider's registration
 
 ### What it's for
-Confirm a provider's declared NDIS or aged-care registration so it can claim directly, or decline it so it stays under the PRTCAS umbrella.
+Confirm a provider's declared NDIS or aged-care registration so it can claim directly, or reject it so it stays under the PRTCAS umbrella.
 Declarations the official register matched are verified automatically; the ones it couldn't match, or couldn't
-check because the register isn't loaded, wait for you.
+check because the register isn't loaded, wait for you on the Admin page's **Registration** tab.
 
 ### Who can do this
-- Platform admins only. The NDIS Providers page is gated to platform admins, the **Registrations awaiting verification** card shows only to them, and the server refuses the decision from anyone else.
+- Platform admins only. The **Registrations awaiting verification** card shows only to them, and the server refuses the decision from anyone else.
 
 ### Before you start
 - The provider has declared itself registered on its own Admin page, and the declaration hasn't been verified yet.
-- Check the registration number against the regulator's register yourself. NDIS Providers doesn't say whether the official register matched it; the **Registrations awaiting verification** card on the Admin page's **Registration** tab does.
+- Have the regulator's register open, so you can check the registration number yourself.
 
 ### Where
 | You are | How to get there |
 |---|---|
-| Platform admin | Sidebar (PRTCAS view) → **Platform** → **NDIS Providers** → **Registered providers** tab |
-| Platform admin, from a notification | The bell → the **Provider registration awaiting verification** notification. It opens the Admin page; click the **Registration** tab. |
-| Platform admin, on the Admin page | Ctrl/Cmd+K → **Navigation** → **Admin** → **Registration** tab → **Registrations awaiting verification** (`/admin?tab=registration`) |
+| Platform admin | Press Ctrl+K (Cmd+K on a Mac), choose **Admin** under **Navigation** without typing, then open the **Registration** tab. The **Registrations awaiting verification** card is at the top. There is no sidebar link to Admin. |
+| Platform admin, from a notification | The bell → the **Provider registration awaiting verification** notification. It opens the Admin page on **Users & Roles**; click the **Registration** tab. |
 
-Page: `/admin/ndis-providers` · Tab: **Registered providers**
+Page: `/admin?tab=registration` · Tab: **Registration** (`?tab=registration`)
 
 ### Steps
-1. In the sidebar, under **Platform**, click **NDIS Providers**. `→ /admin/ndis-providers`
-2. On the **Registered providers** tab, find the row whose **Status** reads **Awaiting verification**.
-3. Compare the number in the **Registration** column with the regulator's register.
-4. To verify it, click the button that starts with **Verify**: it reads Verify NDIS registration or Verify aged-care registration.
-5. To decline it instead, click **Decline**, then confirm in the box your browser shows.
+1. Press Ctrl+K (Cmd+K on a Mac). Without typing anything, scroll the **Navigation** list and choose **Admin**.
+2. Open the **Registration** tab. `→ /admin?tab=registration`
+3. In the **Registrations awaiting verification** card, find the provider. Each row shows the program and the registration number, and a line saying whether the official register matched it.
+4. Compare the number with the regulator's register.
+5. To verify it, click **Verify** on that row.
+6. To reject it instead, click **Reject** on that row. There is no confirmation box: it takes effect straight away.
 
 ### What you see after
-- "Registration verified — the tenant's branding and direct claiming are now on" — the provider's **Status** changes to **Registered** and it can claim that program directly.
-- "Registration declined — the tenant operates under the PRTCAS umbrella" — the declaration is set to not registered, its number is cleared, and PRTCAS becomes its umbrella. The provider has to declare again to be considered.
-- On the Admin page's card the same decisions show "Registration verified — provider can now claim directly" and "Rejected — provider stays under the umbrella".
+- "Registration verified — provider can now claim directly" — the row leaves the card. The declaration now counts as registered and verified, so the provider claims that program directly.
+- "Rejected — provider stays under the umbrella" — the row leaves the card. The declaration is set to not registered, its number is cleared, and PRTCAS becomes the provider's umbrella. The provider has to declare again to be considered.
+- When no declaration is waiting, the card doesn't show at all.
 
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "no registered declaration to verify" | The provider changed its declaration after the page loaded, so there is no longer a registered declaration to verify. | Reload the page and check the row again. |
+| "no registered declaration to verify" | The provider changed its declaration after the page loaded, so there is no longer a registered declaration to verify. | Reload the page and check the card again. |
 | "not authorised" | Your login isn't a platform admin, so the server refused the decision. | Ask a platform admin to make the decision. |
-| "Couldn't load {list}" | The list of registrations awaiting verification didn't load, so no **Verify** or **Decline** buttons can show. This is a loading error, not an empty list. | Reload the page. |
 
 ### Rules behind it
-- Only a platform admin can verify or decline, and only a declaration that says registered can be verified. — *Source:* `supabase/migrations/20260802100000_provider_register_lookup.sql` · `"IF NOT FOUND THEN RAISE EXCEPTION 'no registered declaration to verify'"` ; `src/App.tsx` · `"requiredRoles={["platform_admin"]}><LP><NdisProviderAdmin />"`
-- Verifying records a manual verification and takes the provider off the umbrella. Declining sets the program to not registered, clears the number and puts the provider under PRTCAS. — *Source:* `supabase/migrations/20260802100000_provider_register_lookup.sql` · `"verification_method = 'manual'"` ; `supabase/migrations/20260802100000_provider_register_lookup.sql` · `"umbrella_tenant_id = v_platform_tenant"`
+- Only a platform admin sees the card or can decide, and only a declaration that says registered can be verified. — *Source:* `src/components/admin/TenantRegistrationPanel.tsx` · `"{isPlatform && <PendingVerifications />}"` ; `supabase/migrations/20260802100000_provider_register_lookup.sql` · `"IF NOT FOUND THEN RAISE EXCEPTION 'no registered declaration to verify'"`
+- The card lists every declaration, from any organisation, that says registered and isn't verified yet. It shows nothing while that list is empty. — *Source:* `supabase/migrations/20260802100000_provider_register_lookup.sql` · `"WHERE tr.status = 'registered' AND tr.verified_at IS NULL"` ; `src/components/admin/TenantRegistrationPanel.tsx` · `"if (isLoading || pending.length === 0) return null;"`
+- A declaration the official register can't confirm stays under the PRTCAS umbrella until you decide. — *Source:* `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"pending PRTCAS review, under umbrella meanwhile"`
+- Verifying records a manual verification and takes the provider off the umbrella. Rejecting sets the program to not registered, clears the number and puts the provider under PRTCAS. — *Source:* `supabase/migrations/20260802100000_provider_register_lookup.sql` · `"verification_method = 'manual'"` ; `supabase/migrations/20260802100000_provider_register_lookup.sql` · `"umbrella_tenant_id = v_platform_tenant"`
+- **Reject** acts at once, without asking you to confirm. — *Source:* `src/components/admin/TenantRegistrationPanel.tsx` · `"onClick={() => decide.mutate({ tenant_id: p.tenant_id, program: p.program, approve: false })}"`
 - Only a registered and verified declaration can claim directly. — *Source:* `supabase/migrations/20260814120000_registration_workflow_operability.sql` · `"status='registered' AND verified_at IS NOT NULL"`
 - The automatic register check never overwrites a manual verification; it only flags one that the register later disagrees with. — *Source:* `supabase/migrations/20260803170000_auto_validate_provider_registrations.sql` · `"is respected and never auto-overwritten"`
 - Platform admins of PRTCAS get an in-app notification when a declaration is waiting for a decision. It says when the official register didn't match the number, or wasn't loaded. — *Source:* `supabase/migrations/20260814120000_registration_workflow_operability.sql` · `"'Provider registration awaiting verification'"`
-- The decline confirmation warns that the provider stays under the PRTCAS umbrella until it declares again. — *Source:* `src/pages/NdisProviderAdmin.tsx` · `"It will operate under the PRTCAS umbrella until it re-declares."`
 
 ### Not available
-> PRTCAS company admins can't open NDIS Providers or verify registrations: both are for platform admins only, so ask a platform admin (GAP-080). NDIS Providers opens without the sidebar; use your browser's Back button to leave it (GAP-078).
+> PRTCAS company admins don't see the **Registrations awaiting verification** card and can't verify registrations: that is for platform admins only, so ask a platform admin to make the decision. If you need the role yourself, only a platform admin whose own login is in the PRTCAS organisation can give it to you on Admin → **Users & Roles** (GAP-080). NDIS Providers → **Registered providers** shows its verify and **Decline** buttons only for an organisation already in that list, and a declaration waiting for verification normally isn't there, because it sits under the PRTCAS umbrella until it is verified. Use the card on the Admin page instead. The card also hides itself when its list fails to load, so a loading error looks the same as nothing waiting: if you expected a declaration, reload the page (NEW-prtcas-operator-610). The Admin page has no sidebar link, so open it with Ctrl/Cmd+K (GAP-016).
 
 ### Related
 - [Set up the provider registers for auto-verification](#set-up-the-provider-registers-for-auto-verification)
@@ -116,12 +117,17 @@ Page: `/admin/ndis-providers` · Tab: **Registered providers**
 ```help-guide
 id: op-verify-registration
 version: 1
-keywords: [verify registration, registered provider, decline registration, awaiting verification, ndis registration, aged care registration, claim directly]
+keywords: [verify registration, registered provider, decline registration, reject registration, awaiting verification, ndis registration, aged care registration, claim directly]
 roles: [platform_admin]
 prtcasOnly: true
 modules: []
 surface: desktop
-route: /admin/ndis-providers
+route: /admin?tab=registration
+checks:
+  - file: src/components/admin/TenantRegistrationPanel.tsx
+    text: '<Check className="h-3.5 w-3.5 mr-1" /> Verify'
+  - file: src/components/admin/TenantRegistrationPanel.tsx
+    text: '<X className="h-3.5 w-3.5 mr-1" /> Reject'
 ```
 
 ## Set up the provider registers for auto-verification
@@ -139,12 +145,12 @@ The same registers drive the hard stop that keeps a registered provider from bec
 ### Where
 | You are | How to get there |
 |---|---|
-| Platform admin | Ctrl/Cmd+K → **Navigation** → **Admin** → **Registration** tab → **Registration workflow** card |
+| Platform admin | Press Ctrl+K (Cmd+K on a Mac), choose **Admin** under **Navigation** without typing, then open the **Registration** tab and scroll to the **Registration workflow** card. There is no sidebar link to Admin. |
 
 Page: `/admin?tab=registration` · Tab: **Registration** (`?tab=registration`)
 
 ### Steps
-1. Press Ctrl+K (Cmd+K on a Mac), then under **Navigation** choose **Admin**.
+1. Press Ctrl+K (Cmd+K on a Mac). Without typing anything, scroll the **Navigation** list and choose **Admin**.
 2. Open the **Registration** tab. `→ /admin?tab=registration`
 3. Scroll to the **Registration workflow** card. If it shows **Auto-verification cannot run**, at least one register holds no rows.
 4. Under the program, type the register's address in **Register data URL (CSV)**.

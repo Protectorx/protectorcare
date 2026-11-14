@@ -103,7 +103,7 @@ Page: `/admin/support-inbox` · Tab: **Questions sent to us**
 ```help-guide
 id: op-reply-support-question
 version: 1
-keywords: [support inbox, reply, question, ticket, ps-, talk to a person, answer support]
+keywords: [support inbox, reply, question, ticket, ps-, talk to a person, answer support, assign, assign to colleague, handled by, waiting on us]
 roles: [platform_admin, company_admin]
 prtcasOnly: true
 modules: []
@@ -228,7 +228,7 @@ Page: `/admin/support-inbox` · Tab: **Questions sent to us**
 ```help-guide
 id: op-resolve-support
 version: 1
-keywords: [resolve, close ticket, reopen, mark resolved, support status, closed]
+keywords: [resolve, close ticket, reopen, mark resolved, support status, closed, new, in progress, status meaning]
 roles: [platform_admin, company_admin]
 prtcasOnly: true
 modules: []

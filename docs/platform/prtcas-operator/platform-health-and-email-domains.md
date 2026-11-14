@@ -65,7 +65,7 @@ Use it for routine checks, and when email, webhooks or billing events seem to go
 | You are | How to get there |
 |---|---|
 | Platform admin, or company admin of the PRTCAS organisation | Sidebar (PRTCAS view) → **Platform** → **Monitoring** |
-| Either, in the tenant-admin view | Ctrl/Cmd+K → **Navigation** → **Monitoring** |
+| Either, in the tenant-admin view | Press Ctrl+K (Cmd+K on a Mac), then choose **Monitoring** under **Navigation** without typing. |
 
 Page: `/monitoring`
 
@@ -190,7 +190,7 @@ A domain whose hard-bounce or complaint rate goes over the platform's limits is 
 - Only an organisation's own company admins can add a domain, in their own settings. A platform admin can't add one for them.
 
 ### Before you start
-- Your login holds the platform_admin role. If it doesn't, ask an existing platform admin to give it to you.
+- Your login holds the platform_admin role. If it doesn't, ask a platform admin whose own login is in the PRTCAS organisation to give it to you. If there is none, the platform's engineering team has to add the role in the database.
 - Before you resume a domain, find out why it was paused (the reason shows when you open **Review & resume**) and check with the tenant what has changed.
 - Before you release a domain, confirm who owns it now, and check that no organisation still has it, or a parent or subdomain of it, set up.
 
@@ -247,7 +247,7 @@ Page: `/admin/email-domains`
 - A claim that hasn't verified within 7 days of being added expires and is removed automatically. Until then the row shows "Unverified claim" with the time left. — *Source:* `src/pages/admin/TenantEmailDomains.tsx` · `"A claim that has not verified within 7 days of being added expires and is removed automatically"` ; `src/pages/admin/TenantEmailDomains.tsx` · `"Unverified claim"`
 
 ### Not available
-> The **Tenant email domains** link also shows in the sidebar for company admins of the PRTCAS organisation, but the page is for platform admins only and sends them to the dashboard. If you need it, ask an existing platform admin to give your login the platform_admin role. (GAP-079, GAP-080)
+> The **Tenant email domains** link also shows in the sidebar for company admins of the PRTCAS organisation, but the page is for platform admins only and sends them to the dashboard. If you need it, ask a platform admin whose own login is in the PRTCAS organisation to give your login the platform_admin role; if there is none, the platform's engineering team has to add it in the database. (GAP-079, GAP-080)
 
 ### Related
 - [Remove a sending domain from a tenant](#remove-a-sending-domain-from-a-tenant)

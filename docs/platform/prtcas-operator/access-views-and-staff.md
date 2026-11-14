@@ -53,8 +53,10 @@ admins, and the support sign-up gives company admin, not platform admin. Who can
 | Users & Roles: give or take away platform_admin | Yes | No | `grant_user_role` / `revoke_user_role` |
 
 > Not available: The support sign-up makes you a company admin only, so a PRTCAS operator who needs a
-> platform-admin feature above must be given platform_admin by an existing platform admin, on Admin →
-> Users & Roles (GAP-080). The Tenant email domains link shows to company admins of the PRTCAS
+> platform-admin feature above must be given platform_admin on Admin → Users & Roles by a platform admin
+> whose own login is in the PRTCAS organisation: that list shows only the signed-in organisation's people,
+> for platform admins too. If there is no such platform admin, the role has to be added in the database by
+> the platform's engineering team (GAP-080). The Tenant email domains link shows to company admins of the PRTCAS
 > organisation, but the page is for platform admins only and sends anyone else to the dashboard
 > (GAP-079). The Set to buttons on Admin → Plan change only the signed-in organisation's plan (GAP-077).
 > NDIS Providers opens without the sidebar or header: use the browser's Back button to leave it
@@ -125,7 +127,7 @@ Page: `/signup`
 - When you join, the wizard's plan, care service and registration answers are not used. — *Source:* `src/components/OnboardingWizard.tsx` · `"if (data?.joined_platform) {"`
 
 ### Not available
-> Only the listed address can join this way. Another PRTCAS staff member who signs up with the PRTCAS ABN is told to ask support@prtcas.com.au to add them from Team, but **Invite** on Team shows "Email invites aren't enabled yet" and sends nothing, and there is no in-app way to add a new office login to the PRTCAS organisation (GAP-001, NEW-prtcas-operator-13). Contact ProtectorCare support. The operator list itself changes only in the database.
+> Only the listed address can join this way. Another PRTCAS staff member who signs up with the PRTCAS ABN is told to ask support@prtcas.com.au to add them from Team, but **Invite** on Team shows "Email invites aren't enabled yet" and sends nothing, and there is no in-app way to add a new office login to the PRTCAS organisation (GAP-001, NEW-prtcas-operator-13). Adding a new PRTCAS office login, or another address to the operator list, takes a change in the database by the platform's engineering team or owner.
 
 ### Related
 - [Switch between the PRTCAS and tenant-admin views](#switch-between-the-prtcas-and-tenant-admin-views)
@@ -206,12 +208,12 @@ Give a person who already has a login in the PRTCAS organisation a role, or take
 ### Where
 | You are | How to get there |
 |---|---|
-| Company admin or platform admin | Admin isn't in the sidebar. Press Ctrl+K (Cmd+K on a Mac), then choose **Admin** under **Navigation** |
+| Company admin or platform admin | Admin isn't in the sidebar. Press Ctrl+K (Cmd+K on a Mac), then choose **Admin** under **Navigation** without typing. |
 
 Page: `/admin?tab=users` · Tab: **Users & Roles** (`?tab=users`)
 
 ### Steps
-1. Press Ctrl+K (Cmd+K on a Mac) and choose **Admin** under **Navigation**. `→ /admin?tab=users`
+1. Press Ctrl+K (Cmd+K on a Mac). Without typing anything, scroll the **Navigation** list and choose **Admin**. `→ /admin?tab=users`
 2. On the **Users & Roles** tab, find the person's row in **Users & Role Management**.
 3. To give a role, pick it from **Add role...** in the **Add Role** column.
 4. To take a role away, click the × on that role's badge in **Current Roles**.
@@ -227,7 +229,7 @@ Page: `/admin?tab=users` · Tab: **Users & Roles** (`?tab=users`)
 | You see | What it means | What to do |
 |---|---|---|
 | "This is the organisation's only company admin. Make someone else a company admin first." | You tried to take away the last company admin role in the organisation. | Give another person company_admin first, then try again. |
-| "Only a platform admin can give or remove the platform admin role." | You're a company admin, and the role is platform_admin. | Ask a platform admin to make the change. |
+| "Only a platform admin can give or remove the platform admin role." | You're a company admin, and the role is platform_admin. | Ask a platform admin whose own login is in the PRTCAS organisation to make the change. |
 | "Auditor login — can't hold other roles" | The person's login is an auditor login, so it can't be given a staff role. | They need a separate login for staff work. |
 | "This is an auditor login. Auditor logins stay read-only and can't hold any other role — this person needs a separate login for staff work." | The server refused a role for an auditor login. | They need a separate login for staff work. |
 | "You don't have permission to change this person's roles. A company admin can change roles only for people in their own organisation." | The person isn't in your organisation, or you aren't a company admin or platform admin. | Ask an admin of their organisation, or a platform admin. |
@@ -246,7 +248,7 @@ Page: `/admin?tab=users` · Tab: **Users & Roles** (`?tab=users`)
 - The list shows only the people in your own organisation, for platform admins too. — *Source:* `src/pages/Admin.tsx` · `"supabase.from("profiles").select("*").eq("tenant_id", tenant.id);"`
 
 ### Not available
-> There is no in-app way to add a new PRTCAS staff login. **Invite** on Settings → Team shows "Email invites aren't enabled yet" and sends nothing, and signing up always creates a new organisation, or, with the PRTCAS ABN, is refused unless the address is on the operator list (GAP-001). Contact ProtectorCare support.
+> There is no in-app way to add a new PRTCAS staff login. **Invite** on Settings → Team shows "Email invites aren't enabled yet" and sends nothing, and signing up always creates a new organisation, or, with the PRTCAS ABN, is refused unless the address is on the operator list (GAP-001). Adding a new PRTCAS office login, or another address to the operator list, takes a change in the database by the platform's engineering team or owner.
 
 ### Related
 - Guide `invite-team-member`

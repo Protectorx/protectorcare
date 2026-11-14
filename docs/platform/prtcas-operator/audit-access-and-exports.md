@@ -257,7 +257,7 @@ Page: `/admin/audit-reports`
 - Declining needs a reason of at least 3 characters; approving doesn't. — *Source:* `supabase/migrations/20260930040100_audit_export_approvals.sql` · `"if not _approve and coalesce(length(btrim(_note)), 0) < 3 then raise exception 'reason_required'"`
 - The approval lasts 24 hours from the moment you approve. — *Source:* `supabase/migrations/20260930040100_audit_export_approvals.sql` · `"expires_at = case when _approve then now() + interval '24 hours' end"`
 - Every decision is recorded in the organisation's audit log. — *Source:* `supabase/migrations/20260930040100_audit_export_approvals.sql` · `"values (r.tenant_id, v_uid, 'audit_export_' || v_status"`
-- Notifications go only to operators whose login belongs to an organisation. A platform_admin with no organisation gets none and must check this list. — *Source:* `supabase/migrations/20260930040100_audit_export_approvals.sql` · `"where public.get_user_tenant_id(v_op) is not null"`
+- Notifications go only to operators whose login belongs to an organisation. A platform_admin login with no organisation gets none, and can't open this page either: the app shows it the setup wizard instead. — *Source:* `supabase/migrations/20260930040100_audit_export_approvals.sql` · `"where public.get_user_tenant_id(v_op) is not null"` ; `src/components/ProtectedRoute.tsx` · `"if (user && !tenant) {"`
 - The list shows the 100 most recent requests and refreshes every 30 seconds. — *Source:* `src/components/admin/AuditExportGate.tsx` · `"prtcas_audit_exports", { _limit: 100 }"` ; `src/components/admin/AuditExportGate.tsx` · `"refetchInterval: 30_000"`
 - The requester's notification opens Audit Reports. For an audit log export they run it on the Audit log page. — *Source:* `supabase/migrations/20260930040100_audit_export_approvals.sql` · `"'approval', '/admin/audit-reports'"`
 
@@ -372,12 +372,12 @@ login lasts until you confirm the auditor's result or revoke it; there is no tim
 ### Where
 | You are | How to get there |
 |---|---|
-| PRTCAS operator (platform_admin or PRTCAS company_admin) | Press Ctrl+K (Cmd+K on a Mac) → **Navigation** → **Admin**, then the **Auditors** tab. **Admin** has no sidebar link. |
+| PRTCAS operator (platform_admin or PRTCAS company_admin) | Press Ctrl+K (Cmd+K on a Mac), choose **Admin** under **Navigation** without typing, then open the **Auditors** tab. **Admin** has no sidebar link. |
 
 Page: `/admin?tab=auditors` · Tab: **Auditors** (`?tab=auditors`)
 
 ### Steps
-1. Press Ctrl+K (Cmd+K on a Mac) and choose **Admin** under **Navigation**.
+1. Press Ctrl+K (Cmd+K on a Mac). Without typing anything, scroll the **Navigation** list and choose **Admin**.
 2. Open the **Auditors** tab. `→ /admin?tab=auditors`
 3. On the **External auditor logins** card, click **Create auditor login**.
 4. In **Provider to audit**, choose the organisation. A company_admin sees only their own, already chosen.
@@ -432,12 +432,12 @@ revoking their login at any time.
 ### Where
 | You are | How to get there |
 |---|---|
-| PRTCAS operator (platform_admin or PRTCAS company_admin) | Press Ctrl+K (Cmd+K on a Mac) → **Navigation** → **Admin**, then the **Auditors** tab. |
+| PRTCAS operator (platform_admin or PRTCAS company_admin) | Press Ctrl+K (Cmd+K on a Mac), choose **Admin** under **Navigation** without typing, then open the **Auditors** tab. **Admin** has no sidebar link. |
 
 Page: `/admin?tab=auditors` · Tab: **Auditors** (`?tab=auditors`)
 
 ### Steps
-1. Press Ctrl+K (Cmd+K on a Mac) and choose **Admin** under **Navigation**.
+1. Press Ctrl+K (Cmd+K on a Mac). Without typing anything, scroll the **Navigation** list and choose **Admin**.
 2. Open the **Auditors** tab. `→ /admin?tab=auditors`
 3. On the **External auditor logins** card, open **Awaiting confirmation**. It opens by itself when any result is waiting.
 4. Check the **Result** column for the auditor's PASS or FAIL.

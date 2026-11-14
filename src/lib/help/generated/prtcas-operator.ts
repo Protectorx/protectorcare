@@ -1273,7 +1273,7 @@ export const GUIDES: HelpGuide[] = [
     "surface": "desktop",
     "route": "/admin/email-domains",
     "when": [
-      "Your login holds the platform_admin role. If it doesn't, ask an existing platform admin to give it to you.",
+      "Your login holds the platform_admin role. If it doesn't, ask a platform admin whose own login is in the PRTCAS organisation to give it to you. If there is none, the platform's engineering team has to add the role in the database.",
       "Before you resume a domain, find out why it was paused (the reason shows when you open Review & resume) and check with the tenant what has changed.",
       "Before you release a domain, confirm who owns it now, and check that no organisation still has it, or a parent or subdomain of it, set up."
     ],
@@ -1317,7 +1317,7 @@ export const GUIDES: HelpGuide[] = [
       "\"{domain} paused\" — the row is marked paused and moves to the top of the list. The tenant's campaign and CRM email is held, and invoices and other one-to-one email go from the platform address until you resume.",
       "\"{domain} resumed\" — followed by \", {n} released\" or \", {n} discarded\" when email was held. A verified domain sends from its own address again. Released emails are queued to send; discarded ones are recorded as not sent.",
       "\"{domain} released\" — the old records of that domain are marked released, and the new owner's company admin can now add it in their own settings. Nothing is deleted.",
-      "The Tenant email domains link also shows in the sidebar for company admins of the PRTCAS organisation, but the page is for platform admins only and sends them to the dashboard. If you need it, ask an existing platform admin to give your login the platform_admin role."
+      "The Tenant email domains link also shows in the sidebar for company admins of the PRTCAS organisation, but the page is for platform admins only and sends them to the dashboard. If you need it, ask a platform admin whose own login is in the PRTCAS organisation to give your login the platform_admin role; if there is none, the platform's engineering team has to add it in the database."
     ],
     "errors": [
       {
@@ -1471,11 +1471,12 @@ export const GUIDES: HelpGuide[] = [
     "id": "op-verify-registration",
     "version": 1,
     "title": "Verify or decline a provider's registration",
-    "summary": "Confirm a provider's declared NDIS or aged-care registration so it can claim directly, or decline it so it stays under the PRTCAS umbrella.",
+    "summary": "Confirm a provider's declared NDIS or aged-care registration so it can claim directly, or reject it so it stays under the PRTCAS umbrella.",
     "keywords": [
       "verify registration",
       "registered provider",
       "decline registration",
+      "reject registration",
       "awaiting verification",
       "ndis registration",
       "aged care registration",
@@ -1487,101 +1488,75 @@ export const GUIDES: HelpGuide[] = [
     "prtcasOnly": true,
     "modules": [],
     "surface": "desktop",
-    "route": "/admin/ndis-providers",
+    "route": "/admin?tab=registration",
     "when": [
       "The provider has declared itself registered on its own Admin page, and the declaration hasn't been verified yet.",
-      "Check the registration number against the regulator's register yourself. NDIS Providers doesn't say whether the official register matched it; the Registrations awaiting verification card on the Admin page's Registration tab does."
+      "Have the regulator's register open, so you can check the registration number yourself."
     ],
     "steps": [
       {
-        "text": "In the sidebar, under Platform, click NDIS Providers.",
-        "route": "/admin/ndis-providers"
+        "text": "Press Ctrl+K (Cmd+K on a Mac). Without typing anything, scroll the Navigation list and choose Admin."
       },
       {
-        "text": "On the Registered providers tab, find the row whose Status reads Awaiting verification."
+        "text": "Open the Registration tab.",
+        "route": "/admin?tab=registration"
       },
       {
-        "text": "Compare the number in the Registration column with the regulator's register."
+        "text": "In the Registrations awaiting verification card, find the provider. Each row shows the program and the registration number, and a line saying whether the official register matched it."
       },
       {
-        "text": "To verify it, click the button that starts with Verify: it reads Verify NDIS registration or Verify aged-care registration."
+        "text": "Compare the number with the regulator's register."
       },
       {
-        "text": "To decline it instead, click Decline, then confirm in the box your browser shows."
+        "text": "To verify it, click Verify on that row."
+      },
+      {
+        "text": "To reject it instead, click Reject on that row. There is no confirmation box: it takes effect straight away."
       }
     ],
     "notes": [
-      "\"Registration verified — the tenant's branding and direct claiming are now on\" — the provider's Status changes to Registered and it can claim that program directly.",
-      "\"Registration declined — the tenant operates under the PRTCAS umbrella\" — the declaration is set to not registered, its number is cleared, and PRTCAS becomes its umbrella. The provider has to declare again to be considered.",
-      "On the Admin page's card the same decisions show \"Registration verified — provider can now claim directly\" and \"Rejected — provider stays under the umbrella\".",
-      "PRTCAS company admins can't open NDIS Providers or verify registrations: both are for platform admins only, so ask a platform admin. NDIS Providers opens without the sidebar; use your browser's Back button to leave it."
+      "\"Registration verified — provider can now claim directly\" — the row leaves the card. The declaration now counts as registered and verified, so the provider claims that program directly.",
+      "\"Rejected — provider stays under the umbrella\" — the row leaves the card. The declaration is set to not registered, its number is cleared, and PRTCAS becomes the provider's umbrella. The provider has to declare again to be considered.",
+      "When no declaration is waiting, the card doesn't show at all.",
+      "PRTCAS company admins don't see the Registrations awaiting verification card and can't verify registrations: that is for platform admins only, so ask a platform admin to make the decision. If you need the role yourself, only a platform admin whose own login is in the PRTCAS organisation can give it to you on Admin → Users & Roles. NDIS Providers → Registered providers shows its verify and Decline buttons only for an organisation already in that list, and a declaration waiting for verification normally isn't there, because it sits under the PRTCAS umbrella until it is verified. Use the card on the Admin page instead. The card also hides itself when its list fails to load, so a loading error looks the same as nothing waiting: if you expected a declaration, reload the page. The Admin page has no sidebar link, so open it with Ctrl/Cmd+K."
     ],
     "errors": [
       {
         "message": "no registered declaration to verify",
         "meaning": "The provider changed its declaration after the page loaded, so there is no longer a registered declaration to verify.",
-        "fix": "Reload the page and check the row again."
+        "fix": "Reload the page and check the card again."
       },
       {
         "message": "not authorised",
         "meaning": "Your login isn't a platform admin, so the server refused the decision.",
         "fix": "Ask a platform admin to make the decision."
-      },
-      {
-        "message": "Couldn't load {list}",
-        "meaning": "The list of registrations awaiting verification didn't load, so no Verify or Decline buttons can show. This is a loading error, not an empty list.",
-        "fix": "Reload the page."
       }
     ],
     "doc": "docs/platform/prtcas-operator/registrations-subcontractors-and-approvals.md#verify-or-decline-a-providers-registration",
     "checks": [
       {
-        "file": "src/components/admin/TenantRegistrationPanel.tsx",
-        "text": "Registrations awaiting verification"
+        "file": "src/components/CommandPalette.tsx",
+        "text": "Navigation"
+      },
+      {
+        "file": "src/lib/admin-design.ts",
+        "text": "Admin"
       },
       {
         "file": "src/pages/NdisProviderAdmin.tsx",
         "text": "Registration"
       },
       {
-        "file": "src/pages/NdisProviderAdmin.tsx",
-        "text": "Platform"
-      },
-      {
-        "file": "src/pages/NdisProviderAdmin.tsx",
-        "text": "NDIS Providers"
-      },
-      {
-        "file": "src/pages/NdisProviderAdmin.tsx",
-        "text": "Registered providers"
-      },
-      {
-        "file": "src/pages/NdisProviderAdmin.tsx",
-        "text": "Status"
-      },
-      {
-        "file": "src/pages/NdisProviderAdmin.tsx",
-        "text": "Awaiting verification"
+        "file": "src/components/admin/TenantRegistrationPanel.tsx",
+        "text": "Registrations awaiting verification"
       },
       {
         "file": "src/pages/NdisProviderAdmin.tsx",
         "text": "Verify"
       },
       {
-        "file": "src/pages/NdisProviderAdmin.tsx",
-        "text": "Decline"
-      },
-      {
-        "file": "src/pages/NdisProviderAdmin.tsx",
-        "text": "Registered"
-      },
-      {
-        "file": "src/pages/NdisProviderAdmin.tsx",
-        "text": "Registration verified — the tenant's branding and direct claiming are now on"
-      },
-      {
-        "file": "src/pages/NdisProviderAdmin.tsx",
-        "text": "Registration declined — the tenant operates under the PRTCAS umbrella"
+        "file": "src/components/entities/SubcontractorReviewDialog.tsx",
+        "text": "Reject"
       },
       {
         "file": "src/components/admin/TenantRegistrationPanel.tsx",
@@ -1592,6 +1567,18 @@ export const GUIDES: HelpGuide[] = [
         "text": "Rejected — provider stays under the umbrella"
       },
       {
+        "file": "src/pages/Admin.tsx",
+        "text": "Users & Roles"
+      },
+      {
+        "file": "src/pages/NdisProviderAdmin.tsx",
+        "text": "Registered providers"
+      },
+      {
+        "file": "src/pages/NdisProviderAdmin.tsx",
+        "text": "Decline"
+      },
+      {
         "file": "supabase/migrations/20260802100000_provider_register_lookup.sql",
         "text": "no registered declaration to verify"
       },
@@ -1600,8 +1587,12 @@ export const GUIDES: HelpGuide[] = [
         "text": "not authorised"
       },
       {
-        "file": "src/pages/NdisProviderAdmin.tsx",
-        "text": "Couldn't load"
+        "file": "src/components/admin/TenantRegistrationPanel.tsx",
+        "text": "<Check className=\"h-3.5 w-3.5 mr-1\" /> Verify"
+      },
+      {
+        "file": "src/components/admin/TenantRegistrationPanel.tsx",
+        "text": "<X className=\"h-3.5 w-3.5 mr-1\" /> Reject"
       }
     ]
   },
@@ -1631,7 +1622,7 @@ export const GUIDES: HelpGuide[] = [
     ],
     "steps": [
       {
-        "text": "Press Ctrl+K (Cmd+K on a Mac), then under Navigation choose Admin."
+        "text": "Press Ctrl+K (Cmd+K on a Mac). Without typing anything, scroll the Navigation list and choose Admin."
       },
       {
         "text": "Open the Registration tab.",
@@ -2937,7 +2928,11 @@ export const GUIDES: HelpGuide[] = [
       "ticket",
       "ps-",
       "talk to a person",
-      "answer support"
+      "answer support",
+      "assign",
+      "assign to colleague",
+      "handled by",
+      "waiting on us"
     ],
     "roles": [
       "platform_admin",
@@ -3215,7 +3210,10 @@ export const GUIDES: HelpGuide[] = [
       "reopen",
       "mark resolved",
       "support status",
-      "closed"
+      "closed",
+      "new",
+      "in progress",
+      "status meaning"
     ],
     "roles": [
       "platform_admin",
@@ -3715,9 +3713,9 @@ export const GUIDES: HelpGuide[] = [
       }
     ],
     "notes": [
-      "\"Resynced {count} from Stripe — audit-logged.\" — every subscription was re-read and written back. The table refreshes with the new states.",
+      "\"Resynced {count} subscription{s} from Stripe — audit-logged.\" — every subscription was re-read and written back. The table refreshes with the new states.",
       "\"Resynced {done} of {total} subscriptions — {failed} failed (see the list).\" — some subscriptions couldn't be read or saved. The result panel names each one.",
-      "The panel's summary reads \"{checked} checked · {changed} differ from our records · {failed} could not be read.\" Each tenant that differs is listed as \"ours {status} → Stripe {status}\".",
+      "The panel's summary reads \"{checked} live Stripe subscription{s} checked · {changed} differ from our records · {failed} could not be read.\" Each tenant that differs is listed as \"ours {status} → Stripe {status}\".",
       "The dry run compares only the subscription status. A plan, price or worker-count difference isn't listed and doesn't count towards \"differ from our records\", but a real resync still rewrites it, the tenant's plan included. A dry run that lists no differences doesn't mean a resync will change nothing."
     ],
     "errors": [
@@ -3783,6 +3781,10 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "file": "src/pages/admin/TenantBilling.tsx",
+        "text": "subscription"
+      },
+      {
+        "file": "src/pages/admin/TenantBilling.tsx",
         "text": "from Stripe — audit-logged."
       },
       {
@@ -3792,6 +3794,10 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/pages/admin/TenantBilling.tsx",
         "text": "failed (see the list)."
+      },
+      {
+        "file": "src/pages/admin/TenantBilling.tsx",
+        "text": "live Stripe subscription"
       },
       {
         "file": "src/pages/admin/TenantBilling.tsx",

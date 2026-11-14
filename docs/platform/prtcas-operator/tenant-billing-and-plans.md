@@ -77,7 +77,7 @@ Page: `/admin/tenant-billing`
 - **Locked — payment failed** — the grace ran out, or Stripe cancelled the subscription after a failed payment. The line under it reads "Stripe {status} · workspace locked until paid".
 - **Trial ended — not activated** — the trial end date has passed and no subscription counts as paid: "Ended {date} · no paid plan". This also covers a tenant whose subscription was cancelled without a failed payment.
 - **Paying** — the subscription is active: "Stripe {status}". While Stripe's own card trial runs, it reads "Card on file · first charge {date}", so a tenant in a card trial counts as paying, not as in trial.
-- **Exempt** — "Platform or enterprise agreement": a tenant with no paid Stripe subscription that is the PRTCAS tenant, is on Enterprise, or has no trial end date. Exempt tenants appear only under **All**. The PRTCAS tenant is listed first and marked **(PRTCAS)**.
+- **Exempt** — "Platform or enterprise agreement": the PRTCAS tenant when it has no paid subscription, even after a failed payment, or a tenant on Enterprise or with no trial end date that has neither a paid subscription nor a failed payment. An Enterprise tenant, or one with no trial end date, whose payment failed shows as **Locked — payment failed** instead. Exempt tenants appear only under **All**. The PRTCAS tenant is listed first and marked **(PRTCAS)**.
 - In the **Stripe** column, "no card on file" means the tenant has no Stripe subscription at all. **Billable workers** is today's count of billable workers, and "synced {date}" is when the worker count was last synced with Stripe. **Scheduled change** shows a plan change booked for a later date, or a dash.
 - "No tenants in this view." — no tenant is in the tab you picked.
 
@@ -96,7 +96,7 @@ Page: `/admin/tenant-billing`
 - The payment grace lasts 10 days from the first failed payment. During it the tenant keeps its paid plan. — *Source:* `supabase/migrations/20260925160000_past_due_grace.sql` · `"select interval '10 days'"` ; `supabase/migrations/20260929090400_billing_grace_all_failures.sql` · `"and coalesce(s.past_due_since, now()) > now() - public.billing_grace_period()));"`
 - A subscription that is active or in Stripe's card trial counts as paid. — *Source:* `supabase/migrations/20260929090400_billing_grace_all_failures.sql` · `"and (s.status in ('active', 'trialing')"`
 - A tenant is locked when no subscription counts as paid any more and Stripe still shows the failed payment: past due or unpaid after the grace, or cancelled after a failed charge. — *Source:* `supabase/migrations/20260929090400_billing_grace_all_failures.sql` · `"and x.b_failed_at is not null))) as payment_locked"`
-- A paid subscription decides first. Without one, the PRTCAS tenant, Enterprise tenants and tenants with no trial end date are exempt from the trial. — *Source:* `supabase/migrations/20260929090400_billing_grace_all_failures.sql` · `"when y.is_paid then 'paid'"` ; `supabase/migrations/20260929090400_billing_grace_all_failures.sql` · `"when y.plan = 'enterprise' or y.trial_ends_at is null then 'exempt'"`
+- A paid subscription decides first, then the PRTCAS tenant is exempt, then a failed payment locks the tenant. Only after that are Enterprise tenants and tenants with no trial end date exempt from the trial. — *Source:* `supabase/migrations/20260929090400_billing_grace_all_failures.sql` · `"when y.is_paid then 'paid'"` ; `supabase/migrations/20260929090400_billing_grace_all_failures.sql` · `"when coalesce(y.is_platform, false) then 'exempt'"` ; `supabase/migrations/20260929090400_billing_grace_all_failures.sql` · `"when y.payment_locked then 'expired'"` ; `supabase/migrations/20260929090400_billing_grace_all_failures.sql` · `"when y.plan = 'enterprise' or y.trial_ends_at is null then 'exempt'"`
 - Any other tenant whose trial end date has passed without a paid subscription, and without a failed payment, counts as trial ended. — *Source:* `supabase/migrations/20260929090400_billing_grace_all_failures.sql` · `"when y.trial_ends_at < now() then 'expired'"` ; `src/lib/tenant-billing.ts` · `"b.payment_locked ? "locked" : "trial_ended""`
 - The **Needs attention** tab holds payment grace, locked, trial ended and trial ending. — *Source:* `src/pages/admin/TenantBilling.tsx` · `"const ATTENTION: Lifecycle[] = ["grace", "locked", "trial_ended", "trial_ending"];"`
 - **Billable workers** is counted live, while the synced date is the last time the count reached Stripe. — *Source:* `supabase/migrations/20260930040200_platform_ops_monitoring_billing.sql` · `"coalesce(public.tenant_billable_seats(t.id), 0)::int, s.seats_synced_at"`
@@ -147,9 +147,9 @@ Page: `/admin/tenant-billing`
 6. Read the **Resync result** panel, then click **Dismiss** to close it.
 
 ### What you see after
-- "Resynced {count} from Stripe — audit-logged." — every subscription was re-read and written back. The table refreshes with the new states.
+- "Resynced {count} subscription{s} from Stripe — audit-logged." — every subscription was re-read and written back. The table refreshes with the new states.
 - "Resynced {done} of {total} subscriptions — {failed} failed (see the list)." — some subscriptions couldn't be read or saved. The result panel names each one.
-- The panel's summary reads "{checked} checked · {changed} differ from our records · {failed} could not be read." Each tenant that differs is listed as "ours {status} → Stripe {status}".
+- The panel's summary reads "{checked} live Stripe subscription{s} checked · {changed} differ from our records · {failed} could not be read." Each tenant that differs is listed as "ours {status} → Stripe {status}".
 
 ### If something goes wrong
 | You see | What it means | What to do |

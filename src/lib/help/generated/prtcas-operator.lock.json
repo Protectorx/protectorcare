@@ -13,7 +13,7 @@
   },
   "op-email-domain-pause": {
     "version": 1,
-    "hash": "801d46f7eb86133d"
+    "hash": "cced36e0ba873437"
   },
   "op-evidence-pack": {
     "version": 1,
@@ -45,7 +45,7 @@
   },
   "op-register-sources": {
     "version": 1,
-    "hash": "51a71f2914cc803f"
+    "hash": "14f690ea78475036"
   },
   "op-regulatory-notice": {
     "version": 1,
@@ -69,7 +69,7 @@
   },
   "op-stripe-resync": {
     "version": 1,
-    "hash": "ebe189fcc9dd01f9"
+    "hash": "72bf8c6ac95e62e8"
   },
   "op-switch-view": {
     "version": 1,
@@ -85,6 +85,6 @@
   },
   "op-verify-registration": {
     "version": 1,
-    "hash": "63089eda28aafd61"
+    "hash": "6604389e8a2caf4d"
   }
 }
