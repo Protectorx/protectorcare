@@ -2,7 +2,7 @@
 title: Qualifications and screening
 personas: [staff_admin]
 roles: [platform_admin, company_admin, manager]
-modules: [hr, compliance-docs]
+modules: [hr, compliance-docs, client-management]
 routes: [/hr, /hr/employees/:id, /client-management?tab=doc_compliance, /ops/compliance, /settings?tab=customize]
 sources:
   - src/pages/EmployeeProfile.tsx
@@ -44,7 +44,7 @@ sources:
   - supabase/migrations/20260308160316_c25f19a9-5894-4270-91e5-99b006f0592b.sql
   - supabase/functions/compliance-expiry-reminders/index.ts
 covers: [add-qualification, record-screening, chase-compliance]
-gaps: [GAP-016, GAP-017, GAP-019, GAP-049, GAP-050, NEW-staff-admin-people-21, NEW-staff-admin-people-22, NEW-staff-admin-people-23, NEW-staff-admin-people-24, NEW-staff-admin-people-25]
+gaps: [GAP-016, GAP-017, GAP-019, GAP-049, GAP-050, NEW-staff-admin-people-21, NEW-staff-admin-people-22, NEW-staff-admin-people-23, NEW-staff-admin-people-24, NEW-staff-admin-people-25, NEW-staff-admin-people-26]
 status: current
 last_verified: 444becf
 ---
@@ -57,8 +57,8 @@ date and an optional certificate) live on the **Qualifications** tab of their em
 screening state, recorded from the official register, lives on **Worker Docs** in Client Management,
 next to a roll-up of the compliance documents each worker's role needs. The **Compliance register** lists
 everything with an expiry, soonest first, so you can remind a worker or escalate to your company admins.
-Workers are reminded in the app before a qualification expires, and a company admin can have them
-emailed as well.
+A worker whose web login is linked to their employee record gets a notification before a qualification
+expires, and a company admin can have workers emailed as well.
 
 > Not available: the **Compliance Docs** tile opens a library of policy and procedure templates that
 > admins of registered providers can buy. It doesn't track your workers' documents. Use Worker Docs and
@@ -180,7 +180,7 @@ Page: `/hr/employees/:id` · Tab: **Qualifications** (`?tab=qualifications`)
 | You see | What it means | What to do |
 |---|---|---|
 | "Only managers or admins may modify employee qualifications" | Your login isn't a manager, company admin or platform admin. | Ask a manager or company admin. |
-| "Qualification not found" | The qualification was already removed or replaced. | Reload the page. |
+| "Qualification not found" | The qualification record no longer exists. Removing one that was already removed doesn't show this: it just succeeds again. | Reload the page. |
 | "Could not remove qualification" | The removal failed and no reason came back. | Try again. If it keeps happening, contact ProtectorCare support. |
 
 ### Rules behind it
@@ -308,7 +308,7 @@ Page: `/client-management?tab=doc_compliance` · Tab: **Worker Docs** (`?tab=doc
 | "A CLEARED verification needs the NDISWSD check number and expiry date" | You chose **Cleared** in the NDIS view without a check number or expiry date. | Enter both from the register. |
 | "A CLEARED verification needs the certificate/clearance number and its expiry date" | You chose **Cleared** in the aged-care view without a number or expiry date. | Enter both from the certificate or clearance. |
 | "only tenant staff may record a screening verification" | Your login isn't a manager, company admin or platform admin. | Ask a manager or company admin. |
-| "worker not found in your organisation" | The worker isn't in your organisation, or their record was removed. | Reload the page and choose the worker again. |
+| "worker not found in your organisation" | The worker isn't in your organisation. | Reload the page and choose the worker again. |
 
 ### Rules behind it
 - A worker has one current screening record. A new verification replaces its state. — *Source:* `supabase/migrations/20260907120000_phaseC4_screening_state_machine.sql` · `"unique (tenant_id, employee_id)"`
@@ -334,7 +334,7 @@ id: record-screening
 version: 1
 keywords: [screening, ndiswsd, worker screening, cleared, police check, register, suspended, clearance]
 roles: [platform_admin, company_admin, manager]
-modules: []
+modules: [client-management]
 surface: desktop
 route: /client-management?tab=doc_compliance
 ```
@@ -396,7 +396,7 @@ Page: `/client-management?tab=doc_compliance` · Tab: **Worker Docs** (`?tab=doc
 ## Chase an expiring qualification or escalate a blocked worker
 
 ### What it's for
-Remind a worker in the app to renew an expiring item, or tell your company admins about a worker who is blocked from the roster.
+Send a worker a reminder to renew an expiring item, or tell your company admins about a worker who is blocked from the roster.
 The Compliance register lists screening records, compliance documents and qualifications with their expiry, soonest first.
 
 ### Who can do this
@@ -405,7 +405,7 @@ The Compliance register lists screening records, compliance documents and qualif
 
 ### Before you start
 - The **Compliance Docs** module must be switched on: the register runs on it.
-- A reminder reaches a worker only if they have an app login.
+- A reminder reaches a worker only through a web login linked to their employee record. A worker who uses only the phone app gets nothing, so contact them directly.
 
 ### Where
 | You are | How to get there |
@@ -418,12 +418,12 @@ Page: `/ops/compliance`
 ### Steps
 1. Open the **Compliance register**. `→ /ops/compliance`
 2. Find the worker's row. Rows that block rostering come first, then the soonest expiry.
-3. Click **Chase renewal** or **Remind** to send the worker a reminder in the app.
+3. Click **Chase renewal** or **Remind** to send the worker a reminder.
 4. On a **Blocked from roster** row, click **Escalate** to notify your organisation's company admins.
 
 ### What you see after
-- "Reminder sent to {worker} in the app" — the worker gets a notification asking them to upload the renewal in the app.
-- "{worker} has no app login yet — reminder recorded; contact them directly." — nothing reached the worker, so contact them yourself.
+- "Reminder sent to {worker} in the app" — the worker gets a notification on their web login asking them to upload the renewal.
+- "{worker} has no app login yet — reminder recorded; contact them directly." — the worker has no web login linked to their employee record, so nothing reached them, even if they use the phone app. Contact them yourself.
 - "Escalated — {n} admin{s} notified" — each company admin other than you gets a "Compliance escalation: {worker}" notification that links to the register. If there is no other company admin, you see "Escalation recorded — no other admin to notify".
 - For a compliance document, **Reminded** and the date show under the button.
 
@@ -449,6 +449,8 @@ Page: `/ops/compliance`
 ### Not available
 > The register never marks a qualification **Blocked from roster**, even an expired First Aid, Police Check or NDIS Worker Screening that stops rostering. Its row shows **Expired** with **Chase renewal**, so **Escalate** isn't offered for it (NEW-staff-admin-people-22).
 
+> A reminder reaches a worker only through a web login linked to their employee record. The phone app has no notifications, so a worker who uses only the phone app with a PIN gets nothing, and the message says they have "no app login" even though they use the app. Contact them directly. For a qualification, a company admin can also switch on expiry emails (NEW-staff-admin-people-26).
+
 ### Related
 - [Add or renew a worker's qualification](#add-or-renew-a-workers-qualification)
 - [Turn on qualification expiry emails](#turn-on-qualification-expiry-emails)
@@ -467,8 +469,8 @@ route: /ops/compliance
 ## Turn on qualification expiry emails
 
 ### What it's for
-Choose whether workers are also emailed when a qualification is about to expire, on top of the reminders in the app.
-Every day, workers with an app login get an in-app reminder 90, 30 and 7 days before a qualification expires and on the day, and managers are told in the app from 30 days.
+Choose whether workers are also emailed when a qualification is about to expire, on top of the notifications.
+Every day, a worker whose web login is linked to their employee record gets a notification 90, 30 and 7 days before a qualification expires and on the day, and managers are notified from 30 days. A worker who uses only the phone app gets no notification, so switch on emails to reach them.
 
 ### Who can do this
 - Company admins and platform admins. The **Customize** tab is shown only to them, and only they can change the organisation's settings.
@@ -492,7 +494,7 @@ Page: `/settings?tab=customize` · Tab: **Customize** (`?tab=customize`)
 
 ### What you see after
 - "Expiry emails on" — from the next daily run, a worker with a valid email address on file is also emailed at each reminder.
-- "Expiry emails off" — shown when you switch it off. In-app reminders carry on either way.
+- "Expiry emails off" — shown when you switch it off. Notifications to managers, and to workers with a web login, carry on either way.
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -503,7 +505,7 @@ Page: `/settings?tab=customize` · Tab: **Customize** (`?tab=customize`)
 ### Rules behind it
 - The reminder run covers every current qualification that expires within 90 days, or expired up to 7 days ago. — *Source:* `supabase/migrations/20260929020200_qualification_expiry_reminders.sql` · `"and eq.expiry_date between p_today - 7 and p_today + 90"`
 - Each reminder (90 days, 30 days, 7 days, and on or after the day) goes out once for each expiry date. A missed day catches up on the next run, and a renewal with a new expiry date starts again. — *Source:* `supabase/migrations/20260929020200_qualification_expiry_reminders.sql` · `"v_tier := case when v_days <= 0 then 0 when v_days <= 7 then 7 when v_days <= 30 then 30 else 90 end;"`
-- A worker gets the in-app reminder only if they have an app login. — *Source:* `supabase/migrations/20260929020200_qualification_expiry_reminders.sql` · `"v_worker := q.user_id is not null;"`
+- A worker gets the notification only if a web login is linked to their employee record. — *Source:* `supabase/migrations/20260929020200_qualification_expiry_reminders.sql` · `"v_worker := q.user_id is not null;"`
 - Managers, company admins and platform admins are notified in the app from the 30-day reminder on. — *Source:* `supabase/migrations/20260929020200_qualification_expiry_reminders.sql` · `"if v_tier <= 30 then"`
 - A worker is emailed only when this switch is on and they have a valid email address. Otherwise the run records why no email was sent. — *Source:* `supabase/migrations/20260929020200_qualification_expiry_reminders.sql` · `"coalesce((ts.settings->>'expiry_reminders_enabled')::boolean, false)"`
 - Only company admins and platform admins can change the organisation's settings. — *Source:* `supabase/migrations/20260308160316_c25f19a9-5894-4270-91e5-99b006f0592b.sql` · `"Company admins can manage tenant settings"`
@@ -511,6 +513,8 @@ Page: `/settings?tab=customize` · Tab: **Customize** (`?tab=customize`)
 
 ### Not available
 > Compliance-document reminders go out only on the exact day 90, 60 or 30 days before expiry, or on the day itself. If the daily run is missed, that reminder isn't sent later (NEW-staff-admin-people-25).
+
+> A worker who uses only the phone app with a PIN gets no expiry notification, because the phone app has no notifications. Switch on **Email workers too** to reach them by email (NEW-staff-admin-people-26).
 
 ### Related
 - [Chase an expiring qualification or escalate a blocked worker](#chase-an-expiring-qualification-or-escalate-a-blocked-worker)

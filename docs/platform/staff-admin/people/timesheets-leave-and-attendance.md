@@ -39,8 +39,9 @@ sources:
   - supabase/migrations/20260927100000_fix_first_hardening.sql
   - supabase/migrations/20261028120000_worker_shift_guards_review_fixes.sql
   - supabase/migrations/20260927110000_roster_flags_publish.sql
+  - supabase/migrations/20260308130714_ee9c20cc-7c48-4fda-a889-76f4c259a42e.sql
 covers: [approve-timesheets, approve-leave, TS-01, TS-02]
-gaps: [GAP-016, GAP-025, GAP-026, GAP-040, GAP-053, NEW-staff-admin-people-41, NEW-staff-admin-people-42, NEW-staff-admin-people-43, NEW-staff-admin-people-44, NEW-staff-admin-people-45, NEW-staff-admin-people-46]
+gaps: [GAP-016, GAP-025, GAP-026, GAP-040, GAP-053, NEW-staff-admin-people-41, NEW-staff-admin-people-42, NEW-staff-admin-people-43, NEW-staff-admin-people-44, NEW-staff-admin-people-45, NEW-staff-admin-people-46, NEW-staff-admin-people-48]
 status: current
 last_verified: 444becf
 ---
@@ -89,7 +90,7 @@ Page: `/admin/timesheet-approvals`
 7. Click **Reject** in the dialog.
 
 ### What you see after
-- "Approved — ready for the next pay run." — the week leaves the list and its status becomes approved. The worker's check-in records for that week are locked: the worker can no longer change them, but managers and admins still can.
+- A confirmation appears, the week leaves the list and its status becomes approved. The worker's check-in records for that week are locked: the worker can no longer change them, but managers and admins still can.
 - "Timesheet rejected — returned to the worker." — the week leaves the list. On the worker's **Weekly timesheet** card it shows **Rejected**, with "Rejected: {reason}" when you gave a reason, and the worker can send it again with **Resubmit week**.
 - While the award checks load, the **SCHADS** column says "Checking…". Then it shows **Pass**, or "Check:" followed by the first finding.
 
@@ -118,12 +119,14 @@ Page: `/admin/timesheet-approvals`
 ### Not available
 > Workers can submit a week only from the web Worker Portal: the phone app has no way to submit one, so a worker who uses only the phone app never appears in this list. (GAP-053)
 >
+> The confirmation message says the week is ready for the next pay run. Whether a pay run needs an approved week isn't settled yet, so this page makes no claim either way. (GAP-053)
+>
 > The daily "Timesheet outstanding" notification, sent to managers and company admins when a worker with completed shifts last week hasn't submitted, opens the Timesheets page. That page logs project time, not care-shift timesheets. Open **Timesheet Approvals** from the sidebar instead. (GAP-025)
 
 > The server doesn't stop a manager or admin deciding their own weekly timesheet, as it does for manual entries. If you also work shifts, ask someone else to decide your week (NEW-staff-admin-people-42).
 
 ### Related
-- Guide `approve-timesheets` (the hand-written in-app guide for this task)
+- Guide `approve-timesheets` (the hand-written in-app guide for this task). It still says an approved week is ready for the next pay run, which isn't settled: see Not available.
 - [Approve or decline a worker's manual hours entry](#approve-or-decline-a-workers-manual-hours-entry)
 - [Turn on automatic approval for timesheets that match the roster](#turn-on-automatic-approval-for-timesheets-that-match-the-roster)
 
@@ -312,6 +315,7 @@ Approved leave blocks the worker's shifts on those days from being published on 
 - The worker has asked for leave in the phone app or the web Worker Portal, or someone in the office added it on the Time Off page.
 - A request from the phone app also sends managers and admins a "Leave request" notification. It opens the Time Off page, which has the same approve and reject buttons.
 - Each request shows the type the worker chose. Family and domestic violence leave shows as fdv.
+- If your organisation uses a leave approval flow on the Approvals page, decide leave on the Time Off page instead. Deciding it on this tab leaves the matching request on the Approvals page open.
 
 ### Where
 | You are | How to get there |
@@ -342,7 +346,7 @@ Page: `/hr` · Tab: **Leave Requests**
 - The tab lists the 50 most recent requests. The Time Off page lists them all. — *Source:* `src/pages/HR.tsx` · `"from("leave_requests").select("*, employees(full_name)").order("created_at", { ascending: false }).limit(50)"` ; `src/pages/TimeOff.tsx` · `"from("leave_requests").select("*, employees(full_name)").eq("tenant_id", tenant!.id).order("created_at", { ascending: false })"`
 - Roster checks mark a shift on a day of approved leave as blocking, and a week with a blocking flag can't be published. — *Source:* `supabase/migrations/20261028120000_worker_shift_guards_review_fixes.sql` · `"select w.id, w.employee_id, w.shift_date, 'on_leave', 'block', 'Worker has approved leave this day.'"` ; `supabase/migrations/20260927110000_roster_flags_publish.sql` · `"if v_blocks > 0 then raise exception 'roster_has_blocking_flags:%', v_blocks; end if;"`
 - A worker can't accept an offered shift on a day of approved leave. — *Source:* `supabase/migrations/20261028120000_worker_shift_guards_review_fixes.sql` · `"raise exception 'you are on approved leave for this date';"`
-- Deciding on this tab saves only the new status and who decided. Deciding on the Time Off page also closes any matching request in the approvals engine, and approving there adds a note to the worker's activity and starts any "leave approved" workflow. — *Source:* `src/pages/HR.tsx` · `"updateMut("leave_requests", id, { status: status as any, reviewed_by: user.id }"` ; `src/pages/TimeOff.tsx` · `"dbRpc("close_approval_for_entity", { _entity_type: "leave", _entity_id: id, _status: status })"` ; `src/lib/automations/timeoff-attendance.ts` · `"triggerWorkflow("leave_approved", tenantId, {"`
+- Deciding on this tab saves only the new status and who decided, and leaves any matching request on the Approvals page open. Deciding on the Time Off page also closes that request, and approving there adds a note to the worker's activity and starts any "leave approved" workflow. — *Source:* `src/pages/HR.tsx` · `"updateMut("leave_requests", id, { status: status as any, reviewed_by: user.id }"` ; `src/pages/TimeOff.tsx` · `"dbRpc("close_approval_for_entity", { _entity_type: "leave", _entity_id: id, _status: status })"` ; `src/lib/automations/timeoff-attendance.ts` · `"triggerWorkflow("leave_approved", tenantId, {"`
 - A request from the phone app can't overlap the worker's other pending or approved leave. — *Source:* `supabase/migrations/20260927100000_fix_first_hardening.sql` · `"raise exception 'overlapping_leave';"`
 
 ### Not available
@@ -364,7 +368,7 @@ The same page lists every leave request and shows each worker's leave balance.
 
 ### Before you start
 - The worker is on the Employees list. Removed employees aren't offered.
-- Balances come from the hire date and employment type on the worker's profile, so check those are filled in.
+- Balances count from the day the worker's employee record was added, and use the employment type on their profile, so check the employment type is set. There's no start-date field (see Not available).
 
 ### Where
 | You are | How to get there |
@@ -402,13 +406,15 @@ Page: `/time-off`
 - If your organisation has a leave approval workflow set up, a request added here also starts it, sized by the number of business days. Without one, nothing extra happens. — *Source:* `src/pages/TimeOff.tsx` · `"business days is passed as the amount so duration-gated steps (e.g. long leave → higher"`
 - A worker's own login sees and changes only their own leave requests, and can't save an approved status. — *Source:* `supabase/migrations/20260723070000_worker_scoped_rls_sweep.sql` · `"'leave_requests','payslips','shift_pay','payroll_entries','super_records','appraisals',"` ; `supabase/migrations/20260723140000_module3b_leave_rpcs.sql` · `"OR public.my_employee_id() IS NULL OR status <> 'approved');"`
 - Requests added here aren't checked against the worker's other leave. Only requests from the phone app are. — *Source:* `src/pages/TimeOff.tsx` · `"const created = await insertMutation<{ id: string }>("leave_requests", {"` ; `supabase/migrations/20260927100000_fix_first_hardening.sql` · `"raise exception 'overlapping_leave';"`
-- Balances are worked out each time the page opens, from the hire date, the employment type and approved leave. A worker with no hire date accrues nothing. — *Source:* `src/components/LeaveBalances.tsx` · `"select("id, full_name, hire_date, schads_employment_type")"` ; `src/lib/leave-engine.ts` · `"if (!hire || !asOf || asOf < hire) return 0;"`
+- Balances are worked out each time the page opens, from the worker's start date on their record, the employment type and approved leave. The start date is always filled in: it is the day the record was added, and no screen changes it. — *Source:* `src/components/LeaveBalances.tsx` · `"select("id, full_name, hire_date, schads_employment_type")"` ; `supabase/migrations/20260308130714_ee9c20cc-7c48-4fda-a889-76f4c259a42e.sql` · `"hire_date DATE NOT NULL DEFAULT CURRENT_DATE,"`
 - Casual workers accrue no paid leave. Part-time workers are treated as working half of full-time hours, whatever their contract says. — *Source:* `src/lib/leave-engine.ts` · `"case "casual": return 0;"` ; `src/lib/leave-engine.ts` · `"return 0.5; // FLAG: proxy until contracted ordinary hours are tracked"`
 - Sick and personal leave both count against the personal/carer's balance. Unpaid leave counts against none. — *Source:* `src/lib/leave-engine.ts` · `"default: return null; // unpaid / other"`
 - The entitlements used are the ones in the note under the table. — *Source:* `src/components/LeaveBalances.tsx` · `"NES minimums: annual 4 wks/yr, personal/carer's 10 days/yr. Long service default 13 wks after 10 yrs"`
 
 ### Not available
 > **New Request** offers only **Annual**, **Sick**, **Personal** and **Unpaid**, so family and domestic violence leave can't be recorded from the office (NEW-staff-admin-people-46).
+
+> There's no way to record a worker's real start date: balances count from the day their employee record was added. A worker added after they started shows less leave than they have earned, and you can't correct it on screen (NEW-staff-admin-people-48).
 
 > The page's address isn't limited to managers and admins: a viewer, or any login without a worker record, who types it can add, approve or reject leave (NEW-staff-admin-people-45).
 
@@ -492,7 +498,7 @@ Page: `/expenses`
 ### What you see after
 - "Status updated" — the claim's status changes.
 - "Expense bill {number} auto-created" — after you approve a claim, a draft vendor bill for its amount is created in Finance. Click **View** to open Finance.
-- Approving or rejecting also closes any matching request in the approvals engine.
+- Approving or rejecting also closes the matching request on the Approvals page, if there is one.
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -505,7 +511,7 @@ Page: `/expenses`
 - The tier isn't checked when a claim is approved: anyone who can open this page can approve a claim of any amount. — *Source:* `src/pages/Expenses.tsx` · `"onClick={() => updateStatus.mutate({ id: r.id, status: "approved" })}"`
 - A bill is created only when a claim is approved from the list, and only one per claim. A claim approved automatically under $50 gets none. — *Source:* `src/pages/Expenses.tsx` · `"if (result.status === "approved" && tenant && user) {"` ; `src/lib/automations/expenses-finance.ts` · `"if (existing && existing.length > 0) return;"`
 - **Post to Accounting** only changes the claim's status to posted. Nothing is sent to an accounting system. — *Source:* `src/pages/Expenses.tsx` · `"updateStatus.mutate({ id: r.id, status: "posted" })"`
-- Approving or rejecting from the list keeps the approvals engine in step. — *Source:* `src/pages/Expenses.tsx` · `"dbRpc("close_approval_for_entity", { _entity_type: "expense", _entity_id: id, _status: status })"`
+- Approving or rejecting from the list also closes the matching request on the Approvals page. — *Source:* `src/pages/Expenses.tsx` · `"dbRpc("close_approval_for_entity", { _entity_type: "expense", _entity_id: id, _status: status })"`
 - The list shows the 50 most recent claims by date. — *Source:* `src/pages/Expenses.tsx` · `".order("expense_date", { ascending: false })"`
 
 ### Not available

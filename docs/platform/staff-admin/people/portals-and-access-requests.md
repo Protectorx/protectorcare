@@ -83,7 +83,7 @@ Approving a request records your decision; it doesn't make the change for you.
 - Company admins, managers and platform admins. The Portals page and the stand-alone `/requests` page admit these roles, with no module needed.
 - **Approve**, **Reject** and **Mark actioned**: the database lets managers, company admins and platform admins of your organisation change a request.
 - **Share a document**, **Decline** and **Mark sent** on document and statement requests: the server allows managers, company admins and the participant's assigned coordinator. A platform admin who isn't also a manager or company admin is refused.
-- **Job board**: any staff login in your organisation.
+- **Job board**: the server accepts it only from a manager, company admin or platform admin of your organisation.
 - **Link & approve** on a worker portal access request: any of these roles can link the employee record, but adding the employee role to the login needs a company admin or platform admin.
 
 ### Before you start

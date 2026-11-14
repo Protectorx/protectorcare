@@ -221,9 +221,10 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "\"Invite emailed to {email}\" — the set-up link is on its way to that address. The message also has Copy link if you would rather send the link yourself.",
       "\"Invite created for {email}, but email delivery isn't set up yet. Copy the setup link and send it to them yourself.\" — the invite exists, but no email goes out. Click Copy link while the message is showing (it stays for 15 seconds).",
-      "Company admins then see Mobile: Resend invite until the worker uses the link or it expires, and Mobile: Active while they are signed in to the phone app. Managers always see Invite to mobile: to check whether a worker is invited or set up, open Portals → Worker portal.",
+      "Company admins then see Mobile: Resend invite until the worker uses the link or it expires, and Mobile: Active while they are signed in to the phone app. Managers always see Invite to mobile, so ask a company admin whether a worker has set up the app.",
       "The phone app opens only on a phone: on an iPad or a computer it sends the worker to the staff sign-in page. The phone app has no way to reset a forgotten PIN, so a worker who has forgotten theirs needs a new link from you.",
-      "If copying fails, the message tells you to select the link from the console, but the link isn't written there. If Copy link does nothing at all, your browser isn't letting ProtectorCare copy: allow clipboard access and send a new invite."
+      "If copying fails, the message tells you to select the link from the console, but the link isn't written there. If Copy link does nothing at all, your browser isn't letting ProtectorCare copy: allow clipboard access and send a new invite.",
+      "Portals → Worker portal shows Invited while a link is waiting, but it can't tell you whether a worker has set up the app. Once a worker with no web login linked to their record uses the link and sets a PIN, their row shows No access again. Don't send another invite because of that: ask a company admin, who sees Mobile: Active on the worker's button while they are signed in to the phone app."
     ],
     "errors": [
       {
@@ -291,6 +292,14 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/pages/Portals.tsx",
         "text": "Worker portal"
+      },
+      {
+        "file": "src/pages/Portals.tsx",
+        "text": "Invited"
+      },
+      {
+        "file": "src/pages/Portals.tsx",
+        "text": "No access"
       },
       {
         "file": "src/components/employees/WorkerMobileInviteButton.tsx",
@@ -364,7 +373,8 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "\"Employee saved\" — the level and employment type are stored on the employee record.",
       "If the worker's classification on Award Cutover isn't confirmed and has no level or employment type yet, saving fills them in. A level or employment type it already holds isn't changed, so correct those on Award Cutover.",
-      "Payroll prices the worker from their confirmed classification. Until they have one, it uses the level and employment type saved here."
+      "Payroll prices the worker from their confirmed classification. Until they have one, it uses the level and employment type saved here.",
+      "Save changes on the profile doesn't check the name, email or phone number the way the Edit Employee box does, and if the save fails it shows the database's own error message. Change those details with the pencil icon on the Employees list instead."
     ],
     "errors": [
       {
@@ -430,6 +440,10 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/pages/EmployeeProfile.tsx",
         "text": "Employee saved"
+      },
+      {
+        "file": "src/pages/HR.tsx",
+        "text": "Edit Employee"
       },
       {
         "file": "src/pages/EmployeeProfile.tsx",
@@ -2540,7 +2554,9 @@ export const GUIDES: HelpGuide[] = [
       "company_admin",
       "manager"
     ],
-    "modules": [],
+    "modules": [
+      "client-management"
+    ],
     "surface": "desktop",
     "route": "/client-management?tab=doc_compliance",
     "when": [
@@ -2604,7 +2620,7 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "message": "worker not found in your organisation",
-        "meaning": "The worker isn't in your organisation, or their record was removed.",
+        "meaning": "The worker isn't in your organisation.",
         "fix": "Reload the page and choose the worker again."
       }
     ],
@@ -2712,7 +2728,7 @@ export const GUIDES: HelpGuide[] = [
     "id": "chase-compliance",
     "version": 1,
     "title": "Chase an expiring qualification or escalate a blocked worker",
-    "summary": "Remind a worker in the app to renew an expiring item, or tell your company admins about a worker who is blocked from the roster.",
+    "summary": "Send a worker a reminder to renew an expiring item, or tell your company admins about a worker who is blocked from the roster.",
     "keywords": [
       "expiring",
       "compliance register",
@@ -2734,7 +2750,7 @@ export const GUIDES: HelpGuide[] = [
     "route": "/ops/compliance",
     "when": [
       "The Compliance Docs module must be switched on: the register runs on it.",
-      "A reminder reaches a worker only if they have an app login."
+      "A reminder reaches a worker only through a web login linked to their employee record. A worker who uses only the phone app gets nothing, so contact them directly."
     ],
     "steps": [
       {
@@ -2745,17 +2761,18 @@ export const GUIDES: HelpGuide[] = [
         "text": "Find the worker's row. Rows that block rostering come first, then the soonest expiry."
       },
       {
-        "text": "Click Chase renewal or Remind to send the worker a reminder in the app."
+        "text": "Click Chase renewal or Remind to send the worker a reminder."
       },
       {
         "text": "On a Blocked from roster row, click Escalate to notify your organisation's company admins."
       }
     ],
     "notes": [
-      "\"Reminder sent to {worker} in the app\" — the worker gets a notification asking them to upload the renewal in the app.",
-      "\"{worker} has no app login yet — reminder recorded; contact them directly.\" — nothing reached the worker, so contact them yourself.",
+      "\"Reminder sent to {worker} in the app\" — the worker gets a notification on their web login asking them to upload the renewal.",
+      "\"{worker} has no app login yet — reminder recorded; contact them directly.\" — the worker has no web login linked to their employee record, so nothing reached them, even if they use the phone app. Contact them yourself.",
       "\"Escalated — {n} admin{s} notified\" — each company admin other than you gets a \"Compliance escalation: {worker}\" notification that links to the register. If there is no other company admin, you see \"Escalation recorded — no other admin to notify\".",
-      "The register never marks a qualification Blocked from roster, even an expired First Aid, Police Check or NDIS Worker Screening that stops rostering. Its row shows Expired with Chase renewal, so Escalate isn't offered for it."
+      "The register never marks a qualification Blocked from roster, even an expired First Aid, Police Check or NDIS Worker Screening that stops rostering. Its row shows Expired with Chase renewal, so Escalate isn't offered for it.",
+      "A reminder reaches a worker only through a web login linked to their employee record. The phone app has no notifications, so a worker who uses only the phone app with a PIN gets nothing, and the message says they have \"no app login\" even though they use the app. Contact them directly. For a qualification, a company admin can also switch on expiry emails."
     ],
     "errors": [
       {
@@ -2840,6 +2857,10 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/lib/qualification-status.ts",
         "text": "Expired"
+      },
+      {
+        "file": "src/hooks/use-provider-workspace.ts",
+        "text": "no app login"
       },
       {
         "file": "src/hooks/use-provider-workspace.ts",

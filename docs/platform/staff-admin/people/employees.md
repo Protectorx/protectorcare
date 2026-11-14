@@ -11,6 +11,7 @@ sources:
   - supabase/functions/worker-mobile-issue-invite/index.ts
   - src/hooks/use-worker-mobile-status.ts
   - src/pages/Portals.tsx
+  - src/lib/portal-users.ts
   - src/pages/Payroll.tsx
   - src/components/AppSidebar.tsx
   - src/lib/provider-workspace.ts
@@ -33,7 +34,7 @@ sources:
   - supabase/migrations/20261002020400_portal_access_suspend_remove.sql
   - supabase/migrations/20261019101000_schads_mapping_for_new_workers_and_award_rates.sql
 covers: [add-employee, edit-remove-employee, employee-profile-schads, invite-worker-mobile]
-gaps: [GAP-001, GAP-044, GAP-045, NEW-staff-admin-people-11, NEW-staff-admin-people-12, NEW-staff-admin-people-13, NEW-staff-admin-people-61]
+gaps: [GAP-001, GAP-044, GAP-045, NEW-staff-admin-people-11, NEW-staff-admin-people-12, NEW-staff-admin-people-13, NEW-staff-admin-people-14, NEW-staff-admin-people-61]
 status: current
 last_verified: 444becf
 ---
@@ -162,7 +163,7 @@ Page: `/hr` · Tab: **Employees**
 
 ### Related
 - [Add an employee](#add-an-employee)
-- [Set a worker's SCHADS level and employment type](#set-a-workers-schads-level-and-employment-type): the SCHADS level and employment type are on the profile, not in the Edit Employee box. The profile's Overview tab also holds the name, email, phone, department, position and salary, saved with Save changes.
+- [Set a worker's SCHADS level and employment type](#set-a-workers-schads-level-and-employment-type): the SCHADS level and employment type are on the profile, not in the Edit Employee box. The profile's Overview tab also holds the name, email, phone, department, position and salary, but change the name, email and phone in the Edit Employee box, which checks them.
 
 ### Help guide
 ```help-guide
@@ -206,7 +207,7 @@ Page: `/hr` · Tab: **Employees**
 ### What you see after
 - "Invite emailed to {email}" — the set-up link is on its way to that address. The message also has **Copy link** if you would rather send the link yourself.
 - "Invite created for {email}, but email delivery isn't set up yet. Copy the setup link and send it to them yourself." — the invite exists, but no email goes out. Click **Copy link** while the message is showing (it stays for 15 seconds).
-- Company admins then see **Mobile: Resend invite** until the worker uses the link or it expires, and **Mobile: Active** while they are signed in to the phone app. Managers always see **Invite to mobile**: to check whether a worker is invited or set up, open **Portals** → **Worker portal**.
+- Company admins then see **Mobile: Resend invite** until the worker uses the link or it expires, and **Mobile: Active** while they are signed in to the phone app. Managers always see **Invite to mobile**, so ask a company admin whether a worker has set up the app.
 - "Setup link copied" — paste the link into a message to the worker.
 
 ### If something goes wrong
@@ -230,6 +231,8 @@ Page: `/hr` · Tab: **Employees**
 > The phone app opens only on a phone: on an iPad or a computer it sends the worker to the staff sign-in page (GAP-045). The phone app has no way to reset a forgotten PIN, so a worker who has forgotten theirs needs a new link from you (GAP-044).
 
 > If copying fails, the message tells you to select the link from the console, but the link isn't written there. If **Copy link** does nothing at all, your browser isn't letting ProtectorCare copy: allow clipboard access and send a new invite (NEW-staff-admin-people-13).
+
+> **Portals** → **Worker portal** shows **Invited** while a link is waiting, but it can't tell you whether a worker has set up the app. Once a worker with no web login linked to their record uses the link and sets a PIN, their row shows **No access** again. Don't send another invite because of that: ask a company admin, who sees **Mobile: Active** on the worker's button while they are signed in to the phone app (NEW-staff-admin-people-61).
 
 ### Related
 - [Add an employee](#add-an-employee)
@@ -292,6 +295,9 @@ Page: `/hr/employees/:id` · Tab: **Overview** (`?tab=overview`)
 - Payroll reads the confirmed classification first and falls back to the employee record. — *Source:* `src/lib/payroll-engine.ts` · `"to the employee record when no confirmed mapping exists (pre-cutover / legacy resolution)."` ; `src/lib/payroll-engine.ts` · `"schadsLevel: map?.classification_level ?? emp?.schads_level ?? 0,"`
 - If a worker has no level in either place, payroll doesn't price their hours and marks them as needing review. — *Source:* `src/lib/payroll-engine.ts` · `"reason: emp.schadsLevel > 0 ? "no_award_rate" : "no_schads_level","` ; `src/pages/Payroll.tsx` · `"no SCHADS classification"`
 - If a worker has no confirmed classification and no employment type on their profile, payroll treats them as full-time or part-time, not casual. — *Source:* `src/lib/payroll-engine.ts` · `"casual" ? "casual" : "full_time_part_time"`
+
+### Not available
+> **Save changes** on the profile doesn't check the name, email or phone number the way the **Edit Employee** box does, and if the save fails it shows the database's own error message. Change those details with the pencil icon on the Employees list instead (NEW-staff-admin-people-14).
 
 ### Related
 - [Add an employee](#add-an-employee)

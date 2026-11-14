@@ -3,7 +3,7 @@ title: Payroll
 personas: [staff_admin]
 roles: [platform_admin, company_admin, manager]
 modules: [payroll]
-routes: [/payroll, /payroll?tab=payroll-runs, /payroll?tab=super, /payroll?tab=payslips, /payroll?tab=bank-payments, /payroll?tab=schads-rates, /payroll?tab=award-cutover]
+routes: [/payroll, /payroll?tab=payroll-runs, /payroll?tab=shift-pay, /payroll?tab=super, /payroll?tab=payslips, /payroll?tab=bank-payments, /payroll?tab=schads-rates, /payroll?tab=award-cutover]
 sources:
   - src/pages/Payroll.tsx
   - src/components/client-management/SchadsCutoverTab.tsx
@@ -424,6 +424,66 @@ Page: `/payroll?tab=schads-rates` · Tab: **SCHADS Rates** (`?tab=schads-rates`)
 
 ### Related
 - [Classify workers and cut over to SCHADS award rates](#classify-workers-and-cut-over-to-schads-award-rates)
+
+## Check shift pay on the Shift Pay (SCHADS) tab
+
+### What it's for
+See the pay worked out for each completed shift, and fix the shifts whose pay couldn't be worked out.
+The number on the tab counts the shifts whose pay needs review.
+
+### Who can do this
+- Company admins, managers and platform admins, with the Payroll module switched on.
+- The server accepts **Recalculate** only from a manager, company admin or platform admin of your organisation.
+
+### Before you start
+- Pay is worked out on the server when a shift is marked completed. A shift that isn't completed has no row here.
+
+### Where
+| You are | How to get there |
+|---|---|
+| Company admin or platform admin | Sidebar → **Finance** → **Payroll** → **Shift Pay (SCHADS)** tab |
+| Manager | Sidebar → **Human Resources** → **Payroll** → **Shift Pay (SCHADS)** tab |
+| Manager or company admin with a "Shift pay needs review" notification | The notification's link opens the tab. |
+
+Page: `/payroll?tab=shift-pay` · Tab: **Shift Pay (SCHADS)** (`?tab=shift-pay`)
+
+### Steps
+1. Open **Payroll** from the sidebar. `→ /payroll`
+2. Open the **Shift Pay (SCHADS)** tab. `→ /payroll?tab=shift-pay`
+3. Read each shift's **Status**. A shift that shows **Needs review** also shows why, and its **Pay** reads "not priced".
+4. Fix the cause it names (see If something goes wrong).
+5. Click **Recalculate** on the shift's row.
+
+### What you see after
+- "Pay calculated: {amount}" — the shift's status changes to **Calculated** and its pay, billable amount and margin show.
+- "Still needs review: {reason}" — the pay still can't be worked out. The message says why.
+- The **Total Pay**, **Total Billable** and **Margin** cards at the top of the page add up the records listed here, leaving out those that need review.
+
+### If something goes wrong
+| You see | What it means | What to do |
+|---|---|---|
+| "{n} completed shift(s) have pay that needs review" | Those shifts have no pay yet: no rate could be found, so none was guessed. | Fix the cause each row names, then click **Recalculate** on it. |
+| "worker has no SCHADS classification" | The worker has no confirmed classification, and no SCHADS level on their employee record or the shift. | Confirm the worker's classification on **Award Cutover**, or set the SCHADS level on their employee profile, then click **Recalculate**. |
+| "no award rate for the worker's classification on the shift date" | No switched-on award rate matches the worker's classification on that day. | Check the worker's classification on **Award Cutover**, and that award rates are loaded and switched on there, then click **Recalculate**. |
+| "only a provisional legacy rate matched" | Your organisation still prices pay on provisional rates. | Finish the move to award rates on **Award Cutover** with **Cut over to award rates**, then click **Recalculate**. |
+| "no attendance and no rostered times" | The shift has no check-in record and no rostered times, so its hours can't be worked out. | Contact ProtectorCare support. |
+| "the calculation failed" | Something went wrong while the pay was worked out. | Click **Recalculate**. If it fails again, contact ProtectorCare support. |
+| "Recalculation failed: {message}" | The server refused. The shift may no longer be completed, or your login isn't a manager or admin of your organisation. | Reload the page and check the shift. |
+| "No shift pay yet — it is calculated on the server when a shift is completed." | No shift has been completed yet. | Nothing to do. |
+| "Shift pay could not be loaded: {message}" | The records didn't load. It is a loading error, not an empty list. | Reload the page. |
+
+### Rules behind it
+- Pay is worked out when a shift with a worker is marked completed. — *Source:* `supabase/migrations/20260929050000_payroll_lock_server_pay.sql` · `"if new.status = 'completed' and new.employee_id is not null"`
+- When no rate can be found, the shift is recorded with no pay and the reason, and managers and company admins get a "Shift pay needs review" notification that opens this tab. A recalculation that fails for the same reason doesn't notify again. — *Source:* `supabase/migrations/20260929050000_payroll_lock_server_pay.sql` · `"'Shift pay needs review'"` ; `supabase/migrations/20260929050000_payroll_lock_server_pay.sql` · `"a recalculation that fails the same way does not re-notify"` ; `supabase/migrations/20260929050000_payroll_lock_server_pay.sql` · `"where p.tenant_id = _tenant and ur.role in ('manager'::public.app_role, 'company_admin'::public.app_role);"`
+- **Recalculate** is accepted only from a manager, company admin or platform admin, and only for a shift that is completed or approved. — *Source:* `supabase/migrations/20260929050000_payroll_lock_server_pay.sql` · `"forbidden: only a manager, company admin or platform admin can recalculate pay"` ; `supabase/migrations/20260929050000_payroll_lock_server_pay.sql` · `"if s.status not in ('completed', 'approved') then"`
+- Each recalculation is written to the audit log. — *Source:* `supabase/migrations/20260929050000_payroll_lock_server_pay.sql` · `"'shift_pay_recalculated'"`
+- The tab lists the 100 most recent records, and the number on the tab counts those among them that need review. — *Source:* `src/pages/Payroll.tsx` · `".limit(100);"` ; `src/pages/Payroll.tsx` · `"const shiftPayNeedsReview = (shiftPayRecords as ShiftPayRow[]).filter((r) => r.pay_status === "needs_review").length;"`
+- The cards at the top of the page leave out shifts that need review, so the margin isn't overstated. — *Source:* `src/pages/Payroll.tsx` · `"const pricedShiftPay = shiftPayRecords.filter((r: any) => r.pay_status !== "needs_review");"`
+- A pay run doesn't add up these records: it works out pay from the check-in records in its dates when you generate it. — *Source:* `src/lib/payroll-engine.ts` · `".from("client_attendance")"`
+
+### Related
+- [Classify workers and cut over to SCHADS award rates](#classify-workers-and-cut-over-to-schads-award-rates)
+- [Generate, approve and pay a payroll run](#generate-approve-and-pay-a-payroll-run)
 
 ## Check super and record a super batch
 

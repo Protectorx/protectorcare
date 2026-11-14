@@ -17,7 +17,7 @@ Help persona: staff_admin. The guides on these pages are generated into
 | [Qualifications and screening](qualifications-and-screening.md) | Adding, renewing or removing a qualification, fixing "Cannot roster …", recording an NDIS Worker Screening result, Worker Docs, chasing or escalating on the Compliance register, and qualification expiry emails. |
 | [Worker onboarding and profile changes](onboarding-and-profile-changes.md) | Approving a worker's onboarding or asking for changes, recording a paper tax file number declaration, approving or rejecting bank, super or emergency-contact changes, and cancelling a change during its cooling-off. |
 | [Timesheets, leave and attendance](timesheets-leave-and-attendance.md) | Weekly timesheets, manual hours entries, automatic approval (rule TS-01) and timesheet variances in the Ops Inbox, leave requests and the Time Off page, the Attendances page, and expense claims. |
-| [Payroll](payroll.md) | Award classifications and the cutover to SCHADS award rates, generating, approving and paying a pay run, discarding a draft, payslips, manual payslips, the SCHADS Rates tab, super batches and bank payments. |
+| [Payroll](payroll.md) | Award classifications and the cutover to SCHADS award rates, generating, approving and paying a pay run, discarding a draft, payslips, manual payslips, the SCHADS Rates tab, shift pay on the Shift Pay (SCHADS) tab, super batches and bank payments. |
 | [Portals and access requests](portals-and-access-requests.md) | Acting on portal requests (including worker portal access and document requests), and inviting, suspending, reactivating or removing worker-app, client-portal and family-portal access. |
 
 ## Guides
@@ -112,6 +112,13 @@ not cited on a page.
   Qualification reminders catch up; document reminders don't. Evidence:
   `supabase/functions/compliance-expiry-reminders/index.ts` · `".eq("expiry_date", dateStr);"`;
   `supabase/migrations/20260929020200_qualification_expiry_reminders.sql` · `"and eq.expiry_date between p_today - 7 and p_today + 90"`.
+- NEW-staff-admin-people-26: The daily qualification expiry reminder and the Compliance register's
+  **Chase renewal** and **Remind** notify a worker only through a web login linked to their employee
+  record. The phone app has no notifications, so a worker who uses only the phone app with a PIN gets
+  nothing, and the register's message says they have "no app login" although they use the app. Evidence:
+  `supabase/migrations/20260929020200_qualification_expiry_reminders.sql` · `"v_worker := q.user_id is not null;"`;
+  `supabase/migrations/20260928120000_provider_workspace.sql` · `"'worker_notified', _action = 'chase' and v_worker_user is not null,"`;
+  `src/hooks/use-provider-workspace.ts` · `"has no app login yet — reminder recorded; contact them directly."`.
 
 ### Worker onboarding and profile changes
 
@@ -166,6 +173,12 @@ not cited on a page.
   `week_start::timestamptz` (midnight UTC), not the organisation's time zone, so check-ins early on Monday
   morning (before 10:00 or 11:00 Australian eastern time) probably fall into the previous week. Not tested.
   Evidence: `supabase/migrations/20261029130000_two_person_identity.sql` · `"AND check_in >= r.week_start::timestamptz AND check_in < (r.week_start + 7)::timestamptz"`.
+- NEW-staff-admin-people-48: There is no field to record or correct a worker's start date. `hire_date` is
+  always the day the employee record was added, and leave balances (the Time Off page, the Worker Portal
+  and the phone app) accrue from it, so a worker added after they started shows less leave than they have
+  earned. Neither the add box nor the profile shows or edits it. Evidence:
+  `supabase/migrations/20260308130714_ee9c20cc-7c48-4fda-a889-76f4c259a42e.sql` · `"hire_date DATE NOT NULL DEFAULT CURRENT_DATE,"`;
+  `src/components/LeaveBalances.tsx` · `"{ hireDate: e.hire_date, employmentType: e.schads_employment_type },"`.
 
 ### Payroll
 
@@ -209,7 +222,8 @@ not cited on a page.
 
 - NEW-staff-admin-people-61: Portals can't suspend or remove phone-app access for a worker who has no web
   login linked to their employee record, which includes every worker who uses the phone app with a PIN
-  only. Their row shows No access (or Invited) and offers only the phone-app invite button. Evidence:
+  only. Their row shows No access (or Invited) and offers only the phone-app invite button, and nothing on
+  the row shows whether they have set up the app. Evidence:
   `src/lib/portal-users.ts` · `"e.user_id ? "Active" : inv ? "Invited" : "No access""`;
   `src/pages/Portals.tsx` · `"if (row.status === "Active" && isManager && !isReadOnly && row.appSetUp)"`.
 - NEW-staff-admin-people-62: "Portal invite sent to {name}" also appears when the client's email already

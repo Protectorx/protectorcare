@@ -21,7 +21,7 @@
   },
   "chase-compliance": {
     "version": 1,
-    "hash": "39ca9e614a596547"
+    "hash": "11747ae52bef9304"
   },
   "edit-remove-employee": {
     "version": 1,
@@ -33,7 +33,7 @@
   },
   "invite-worker-mobile": {
     "version": 1,
-    "hash": "2036420cb917e338"
+    "hash": "127e9d1a0e519875"
   },
   "portal-access-manage": {
     "version": 1,
@@ -45,7 +45,7 @@
   },
   "record-screening": {
     "version": 1,
-    "hash": "c899704b845985b6"
+    "hash": "b1af7b5fec9302d1"
   },
   "run-payroll": {
     "version": 1,
@@ -53,6 +53,6 @@
   },
   "set-schads-level": {
     "version": 1,
-    "hash": "24dbee51261b9858"
+    "hash": "1a3e60d01525dc70"
   }
 }
