@@ -49,7 +49,7 @@ sources:
   - supabase/migrations/20260816100000_phase3_consent_to_share.sql
   - supabase/migrations/20261029130000_two_person_identity.sql
 covers: [CLIENT-01, CLIENT-02, CLIENT-03, CLIENT-04]
-gaps: [GAP-016, GAP-034, NEW-staff-admin-operations-21, NEW-staff-admin-operations-22, NEW-staff-admin-operations-23, NEW-staff-admin-operations-24, NEW-staff-admin-operations-25, NEW-staff-admin-operations-27, NEW-staff-admin-operations-28, NEW-staff-admin-operations-29]
+gaps: [GAP-016, GAP-034, NEW-staff-admin-operations-21, NEW-staff-admin-operations-22, NEW-staff-admin-operations-23, NEW-staff-admin-operations-24, NEW-staff-admin-operations-25, NEW-staff-admin-operations-27, NEW-staff-admin-operations-28, NEW-staff-admin-operations-29, NEW-staff-admin-operations-201]
 status: current
 last_verified: 444becf
 ---
@@ -76,6 +76,14 @@ most recently, and its search box looks only through those 50. While you work on
 > Not available: The Clients tab lists only the 50 clients added most recently, and its search looks only
 > through those 50. An older client can't be found, edited, invited or given workers from this tab.
 > (NEW-staff-admin-operations-22)
+
+> Not available: The Clients tab, the **Contacts** and **Documents** tabs and the Schedule's shift form
+> (**Add Shift**) share one saved list of clients for 30 seconds, although each needs different details.
+> Within 30 seconds of opening **Contacts**, **Documents** or the shift form, the Clients tab can show
+> your clients with their names only: no status, email, phone or masked number. Within 30 seconds of
+> opening the Clients tab, the shift form offers only clients from the 50 added most recently. If a list
+> looks wrong, reload the page. Before you edit a client, see the note under
+> [Edit a client's details](#edit-a-clients-details). (NEW-staff-admin-operations-201)
 
 ## Create a client
 
@@ -106,7 +114,7 @@ Page: `/client-management?tab=clients` · Tab: **Clients** (`?tab=clients`)
 5. Check the heading of the second section: **NDIS & Disability Details** for an NDIS client, **Aged Care Details** for an aged-care client. If it is the wrong one, close the form and click **New Client** again.
 6. Type the client's name in **Name**.
 7. Add what you have under **Basic Information**: **Company / Organisation**, **Email**, **Phone (e.g. 0412 345 678)**, **Address**, **City**, **State** and **Postcode**.
-8. Type the **NDIS Number (9 digits, starts with 43)** (or the **My Aged Care ID** for an aged-care client) and the **Date of Birth**.
+8. Type the **NDIS Number (9 digits, starts with 43)** without spaces or dashes (or the **My Aged Care ID** for an aged-care client) and the **Date of Birth**.
 9. Add the **Primary Disability** (**Primary Condition / Diagnosis** for aged care) and choose a **Support Level (acuity)**: **Low**, **Medium**, **High** or **Complex**.
 10. Tick **Complex / restrictive-practice** if the client needs behaviour-support oversight and enhanced reporting.
 11. Add the contact details of the client's **Plan Manager** and **Support Coordinator** (**Care Manager** and **Care Partner** for aged care), if they have them.
@@ -126,7 +134,7 @@ Page: `/client-management?tab=clients` · Tab: **Clients** (`?tab=clients`)
 | "Please enter a valid email address" | The text in **Email** isn't an email address. | Correct it, or leave **Email** empty. |
 | "Enter a valid Australian phone (e.g. 0412 345 678)" | The phone number isn't a 10-digit Australian mobile or landline number. | Type it as shown, for example with a leading 0, or leave it empty. |
 | "Postcode must be 4 digits" | The postcode isn't 4 digits. | Type a 4-digit postcode, or leave it empty. |
-| "NDIS number must be 9 digits starting with 43" | The NDIS number has the wrong number of digits, or doesn't start with 43. Spaces and dashes are ignored. | Check the number on the participant's NDIS plan. |
+| "NDIS number must be 9 digits starting with 43" | The NDIS number has the wrong number of digits, or doesn't start with 43. The box takes only 9 characters, so each space or dash leaves room for one digit fewer. | Type the 9 digits without spaces or dashes, checking them against the participant's NDIS plan. |
 | "Date of birth must be a real past date" | The date of birth is in the future or before 1901. | Correct the date. |
 | "Cannot contain < or > characters" | **Company / Organisation**, **Address**, **City**, the condition box or **Notes** has a `<` or `>` in it. | Remove those characters. |
 | "Invalid email" | A plan manager or support coordinator email (care manager or care partner for aged care) isn't an email address. This message shows only in the pop-up, not under the box. | Correct the email in that contact section. |
@@ -137,7 +145,7 @@ Page: `/client-management?tab=clients` · Tab: **Clients** (`?tab=clients`)
 - Only platform admins, company admins and managers can open the page. — *Source:* `src/App.tsx` · `"<Route path="/client-management" element={<ModuleRoute moduleId="client-management" roles={MANAGER_ROLES}>"`
 - The client is filed under the segment the form was opened in. Editing never changes it. — *Source:* `src/components/client-management/ClientsTab.tsx` · `"payload.segment = formSegment;"` ; `src/components/client-management/ClientsTab.tsx` · `"Set only on create; editing must"`
 - The form takes its segment when the Clients tab first appears, and again each time the form is closed. So if you switch segment while the tab is open, the first form you open can still be set for the old segment. — *Source:* `src/components/client-management/ClientsTab.tsx` · `"const [formSegment, setFormSegment] = useState<Segment>(viewSegment);"` ; `src/components/client-management/ClientsTab.tsx` · `"if (!o) { setEditId(null); setForm(emptyForm); setFormSegment(viewSegment); }"`
-- Your browser checks the form before saving: a name of 2 to 120 characters, an Australian phone number, a 4-digit postcode and a real past date of birth. Spaces and dashes are taken out of an NDIS number before it is checked. — *Source:* `src/lib/validation/client-schema.ts` · `".min(2, "Name must be at least 2 characters")"` ; `src/lib/validation/client-schema.ts` · `"Spaces/dashes are stripped before the check"`
+- Your browser checks the form before saving: a name of 2 to 120 characters, an Australian phone number, a 4-digit postcode and a real past date of birth. The **NDIS Number (9 digits, starts with 43)** box takes at most 9 characters. The check ignores spaces and dashes, but in that box they use up characters, so a number typed with them is cut short. — *Source:* `src/lib/validation/client-schema.ts` · `".min(2, "Name must be at least 2 characters")"` ; `src/components/client-management/ClientsTab.tsx` · `"inputMode="numeric" maxLength={9}"` ; `src/lib/validation/client-schema.ts` · `"Spaces/dashes are stripped before the check"`
 - The database also refuses an NDIS number that isn't 9 digits starting with 43. It stores the NDIS number and the My Aged Care ID encrypted, and keeps no plain copy. — *Source:* `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"Invalid NDIS participant number: must be 9 digits starting with 43"` ; `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"-- no cleartext at rest"`
 - A My Aged Care ID has no format check. — *Source:* `src/components/client-management/ClientsTab.tsx` · `"aged_care_number: form.aged_care_number.trim() || null,"`
 - The form doesn't ask how an NDIS plan is managed, so a new client is recorded as plan-managed. — *Source:* `supabase/migrations/20260808140000_no_unknown_plan_management.sql` · `"new.plan_management_type := 'plan_managed';"`
@@ -147,7 +155,7 @@ Page: `/client-management?tab=clients` · Tab: **Clients** (`?tab=clients`)
 > If you switch between **National Disability** and **Aged Care** while the Clients tab is open, the next **New Client** form can still be set for the segment you were in before, and it saves the client under that segment. Check the section heading before you click **Create** (step 5). (NEW-staff-admin-operations-23)
 
 ### Related
-- Guide `create-client` (the in-app guide for this task)
+- Guide `create-client` (the in-app guide for this task; it doesn't yet tell you to choose the segment first)
 - [Switch between NDIS and Aged Care](client-management-tour.md#switch-between-ndis-and-aged-care)
 - [Edit a client's details](#edit-a-clients-details)
 - Guide `create-shift`
@@ -196,7 +204,11 @@ The other checks are the same as when you create a client (see [Create a client]
 - A record being edited keeps its own segment. — *Source:* `src/components/client-management/ClientsTab.tsx` · `"setFormSegment(segmentOf(c));"`
 - Emptying the NDIS number or My Aged Care ID box doesn't remove a number already on file: an empty box saves nothing over it. — *Source:* `src/components/client-management/ClientsTab.tsx` · `"An empty string must stay null so the trigger no-ops instead of wiping"`
 - A client linked to a Protector & Care participant can't be edited here. — *Source:* `src/components/client-management/ClientsTab.tsx` · `"const isMirror = !!c.source_participant_id;"`
-- The list holds the 50 most recently added clients. — *Source:* `src/components/client-management/ClientsTab.tsx` · `".order("created_at", { ascending: false })"` ; `src/components/client-management/ClientsTab.tsx` · `".limit(50);"`
+- The Clients tab asks for the 50 most recently added clients. — *Source:* `src/components/client-management/ClientsTab.tsx` · `".order("created_at", { ascending: false })"` ; `src/components/client-management/ClientsTab.tsx` · `".limit(50);"`
+- The form takes the client's details from the row in the list; only the NDIS number and My Aged Care ID are read fresh. **Update** saves the boxes as they are, so an empty box empties that detail (the two numbers excepted). The **Contacts** and **Documents** tabs and the Schedule's shift form keep their client lists under the same name as this tab, with names only, for 30 seconds. — *Source:* `src/components/client-management/ClientsTab.tsx` · `"email: c.email || "","` ; `src/components/client-management/ClientsTab.tsx` · `"email: v.email || null,"` ; `src/components/client-management/ClientContactsTab.tsx` · `"queryKey: ["clients", tenantId],"` ; `src/App.tsx` · `"staleTime: 30_000,"`
+
+### Not available
+> Within 30 seconds of opening the **Contacts** or **Documents** tab or the Schedule's shift form (**Add Shift**), the Clients tab can show your clients with their names only. The pencil then opens **Edit Client** with only the name and the NDIS number or My Aged Care ID filled in, and **Status** blank. **Update** would save the empty boxes over the client's record: their organisation, contact details, date of birth, condition, support level, notes, and plan manager and support coordinator details. If the form opens like that, close it without saving, reload the page and open it again. (NEW-staff-admin-operations-201)
 
 ### Related
 - Guide `create-client` (its last note covers editing)
@@ -241,14 +253,14 @@ Page: `/client-management?tab=clients` · Tab: **Clients** (`?tab=clients`)
 
 ### Rules behind it
 - A client's status is Active, Inactive or Prospect. — *Source:* `src/components/client-management/ClientsTab.tsx` · `"<SelectItem value="inactive">Inactive</SelectItem>"`
-- The Schedule's shift form lists every client that isn't deleted, whatever their status. — *Source:* `src/components/schedule/ShiftFormDialog.tsx` · `"supabase.from("clients").select("id, name, segment").order("name")"`
+- The Schedule's shift form asks for every client that isn't deleted, whatever their status. For 30 seconds after you open the Clients tab, it reuses that tab's list of the 50 most recent clients instead (see the notes at the top of this page). — *Source:* `src/components/schedule/ShiftFormDialog.tsx` · `"supabase.from("clients").select("id, name, segment").order("name")"`
 - A client portal login reads its own client record without any check on status, while the Portals page shows any client who isn't Active as Suspended and offers **Suspend** and **Remove** only for an Active one. — *Source:* `supabase/migrations/20260630000100_client_portal_login.sql` · `"FOR SELECT TO authenticated USING (user_id = auth.uid());"` ; `src/lib/portal-users.ts` · `"(c.status && c.status !== "active") || suspendedHere ? "Suspended""` ; `src/pages/Portals.tsx` · `"if (row.status === "Active" && isManager && !isReadOnly) return <AccessActions kind="client_portal" row={row} actions={["suspend", "remove"]} />;"`
 
 ### Not available
 > Marking a client inactive doesn't end their client portal login. On the **Client portal** tab of the Portals page they are then listed as **Suspended**, with no **Suspend** or **Remove** button, although their login still works. To change their portal access, set them back to **Active** first. (NEW-staff-admin-operations-25)
 
 ### Related
-- Guide `remove-client` (the in-app guide for marking inactive or deleting)
+- Guide `remove-client` (the in-app guide for marking inactive or deleting; its note about deleting is wrong, see [Delete a client](#delete-a-client))
 - [Delete a client](#delete-a-client)
 - Guide `cancel-shift`
 
@@ -297,10 +309,10 @@ Page: `/client-management?tab=clients` · Tab: **Clients** (`?tab=clients`)
 - The Portals page can suspend or remove portal access only for a client who isn't deleted, and a client's portal login reads their own record whether or not it is deleted. — *Source:* `supabase/migrations/20261002020400_portal_access_suspend_remove.sql` · `"where c.id = _subject_id and c.tenant_id = v_tenant and c.deleted_at is null;"` ; `supabase/migrations/20260630000100_client_portal_login.sql` · `"FOR SELECT TO authenticated USING (user_id = auth.uid());"`
 
 ### Not available
-> The confirmation says the client "is removed from every roster, claim picker and portal" and that "restoring them needs an administrator". Neither is true: shifts already rostered stay on the Schedule, the client's portal login can still read their record, and no screen can restore a deleted client. Do the steps under Before you start first. (NEW-staff-admin-operations-24)
+> The confirmation says the client "is removed from every roster, claim picker and portal" and that "restoring them needs an administrator". Neither is true: shifts already rostered stay on the Schedule, the client's portal login can still read their record, and no screen can restore a deleted client. Do the steps under Before you start first. The in-app guide for deleting a client repeats the same two claims. (NEW-staff-admin-operations-24)
 
 ### Related
-- Guide `remove-client` (the in-app guide for marking inactive or deleting)
+- Guide `remove-client` (the in-app guide for marking inactive or deleting; its note about deleting repeats the claims above)
 - [Mark a client inactive](#mark-a-client-inactive)
 - Guide `cancel-shift`
 
@@ -552,8 +564,8 @@ Record what a person has agreed may be shared, with whom and why. The record is 
 edited or deleted afterwards, only withdrawn.
 
 ### Who can do this
-- Platform admins, company admins and managers, the roles that can open Client Management. In the
-  database, employees can record consent too, and viewers can't.
+- Platform admins, company admins and managers, the roles that can open Client Management. When you
+  click **Record**, the server checks only that the client belongs to your organisation, not your role.
 
 ### Before you start
 - Have the evidence ready (a signed form, a portal record or a note of what was said), so you can fill in **How captured** and **Evidence ref**.
@@ -591,7 +603,7 @@ Page: `/client-management?tab=consent` · Tab: **Consent** (`?tab=consent`)
 
 ### Rules behind it
 - A consent record can't be edited or deleted by anyone, administrators included. — *Source:* `supabase/migrations/20260816100000_phase3_consent_to_share.sql` · `"-- No UPDATE and no DELETE policy at all."`
-- Company admins, platform admins, managers and employees can record a consent; viewers can't. — *Source:* `supabase/migrations/20260816100000_phase3_consent_to_share.sql` · `"or public.has_role(auth.uid(), 'employee')"`
+- **Record** saves the consent through a server function that checks only that the client belongs to your organisation. It doesn't check your role. — *Source:* `src/components/client-management/ConsentTab.tsx` · `"dbRpc("grant_client_consent", {"` ; `supabase/migrations/20261029130000_two_person_identity.sql` · `"raise exception 'forbidden: client belongs to another organisation' using errcode = '42501';"`
 - A category that isn't ticked is treated as not consented to. — *Source:* `supabase/migrations/20260816100000_phase3_consent_to_share.sql` · `"Silence is not consent."`
 - A consent is active until it is withdrawn or its expiry date has passed. — *Source:* `src/components/client-management/ConsentTab.tsx` · `"!c.revoked_at && (!c.expires_at || new Date(c.expires_at) > new Date())"`
 - The form doesn't link a new consent to an earlier one it corrects. To correct a mistake, withdraw the wrong record and record a new one. — *Source:* `src/components/client-management/ConsentTab.tsx` · `"_supersedes: null,"`
@@ -642,6 +654,7 @@ Page: `/client-management?tab=consent` · Tab: **Consent** (`?tab=consent`)
 
 ### Rules behind it
 - Withdrawing stamps the record with who withdrew it, when and why, and changes nothing else. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"set revoked_at = now(), revoked_by = auth.uid(), revocation_reason = _reason"`
+- The server checks only that the consent belongs to your organisation, not your role. — *Source:* `src/components/client-management/ConsentTab.tsx` · `"dbRpc("revoke_client_consent", {"` ; `supabase/migrations/20261029130000_two_person_identity.sql` · `"raise exception 'forbidden' using errcode = '42501';"`
 - A consent can be withdrawn only once. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"raise exception 'this consent was already withdrawn on %', v_revoked using errcode = '22023';"`
 - **Withdraw** stays greyed out until you type a reason. — *Source:* `src/components/client-management/ConsentTab.tsx` · `"disabled={withdraw.isPending || !reason.trim()}"`
 
@@ -691,7 +704,7 @@ Page: `/client-management?tab=checklists` · Tab: **Checklists** (`?tab=checklis
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "This tenant has no active compliance checklist, so there is nothing to complete on this step." | The shift completion wizard shows this when no default checklist with items exists. It skips the checklist step. | Create a checklist with **Set as default checklist for all shifts** ticked, then add its items. |
+| "This tenant has no active compliance checklist, so there is nothing to complete on this step." | The shift completion wizard shows this on its **Checklist** step when no default checklist with items exists, or when every item is set to show only for an incident and none has been reported. The step still appears, doesn't block completion, and the person clicks **Next: Incidents →**. | Create a checklist with **Set as default checklist for all shifts** ticked, then add items that always show. |
 | "Mandatory checklist items incomplete" | The shift completion wizard shows this when someone hasn't done every mandatory item. | They complete the items on the Compliance Checklist step, or you untick **Mandatory** on new items. |
 
 ### Rules behind it

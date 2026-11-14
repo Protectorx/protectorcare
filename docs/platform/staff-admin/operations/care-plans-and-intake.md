@@ -43,7 +43,7 @@ sources:
   - supabase/migrations/20260927140000_plan_reviews.sql
   - supabase/migrations/20260928120000_provider_workspace.sql
 covers: [CAREPLAN-01, CAREPLAN-02]
-gaps: [GAP-028, NEW-staff-admin-operations-31, NEW-staff-admin-operations-32, NEW-staff-admin-operations-33, NEW-staff-admin-operations-34, NEW-staff-admin-operations-35, NEW-staff-admin-operations-36]
+gaps: [GAP-028, NEW-staff-admin-operations-31, NEW-staff-admin-operations-32, NEW-staff-admin-operations-33, NEW-staff-admin-operations-34, NEW-staff-admin-operations-35, NEW-staff-admin-operations-36, NEW-staff-admin-operations-39]
 status: current
 last_verified: 444becf
 ---
@@ -354,7 +354,7 @@ Nothing downstream happens until a manager approves the plan.
 ### Before you start
 - Have the plan as a PDF or DOCX file with selectable text. A scanned image has no text to read, so type that plan in with **Manual Entry** instead.
 - If the document names a client ProtectorCare can't match, a new client record is created as soon as the document is read, before you save.
-- If your organisation runs both NDIS and aged care, make the right care segment active first (see [Switch between NDIS and Aged Care](client-management-tour.md#switch-between-ndis-and-aged-care)). The upload uses the active segment.
+- If your organisation runs both NDIS and aged care, choose the right segment first with the selector at the top right of Client Management. The upload uses the segment chosen there.
 
 ### Where
 | You are | How to get there |
@@ -472,7 +472,6 @@ Page: `/ops/care-plan`
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "Already approved or rejected." | Someone approved or discarded this plan already. | Reload the page. |
 | "Only a manager or company admin can approve care plans." | Your login doesn't have a role that can discard plans. | Ask a manager or company admin. |
 
 ### Rules behind it
@@ -485,8 +484,10 @@ Page: `/ops/care-plan`
 
 > The discarded plan is still listed on the Care Plans tab, with its status and no badge to say it was discarded. (NEW-staff-admin-operations-34)
 
+> If someone else approved or discarded the plan while you had it open, **Discard** still shows the Discarded message, but nothing changes. Reload the page to see the plan's real state. (NEW-staff-admin-operations-39)
+
 ### Related
-- Guide `remove-client` (remove a client created by mistake)
+- Guide `remove-client` (remove a client created by mistake; its note about deleting is wrong, see [Delete a client](clients.md#delete-a-client))
 - [Upload a care plan and approve it](#upload-a-care-plan-and-approve-it)
 
 ## Send a service agreement and record it signed
@@ -517,7 +518,8 @@ Page: `/ops/agreements`
 4. Click **Send** on the row.
 5. When the client has signed, click **Record signed** on the row.
 6. Choose the signed copy (a PDF or an image) and click **Mark signed**.
-7. To change a signed agreement, click **Variation** on its row, type the **Reason** and click **Draft variation**. The variation then goes through **Open**, **Send** and **Record signed** like the first version.
+7. To change a signed agreement, click **Variation** on its row. It shows only when the row reads **80% threshold**, **Fully used** or **Ends within 30 days**; otherwise the row shows **View**, and you click **Vary** on the agreement in Client Management → **Admin & Billing** → **Service Agreements** instead.
+8. Type the **Reason** and click **Draft variation**. The variation then goes through **Open**, **Send** and **Record signed** like the first version.
 
 ### What you see after
 - "Marked sent — {client} is notified in their portal." or "Marked sent — {client} has no portal login, so share the agreement with them directly." The row shows **Awaiting signature**.
@@ -531,15 +533,17 @@ Page: `/ops/agreements`
 | "Only a draft can be edited or sent." | The agreement was already sent or signed. | Reload the page. To change a signed agreement, start a variation. |
 | "This agreement can't be signed in its current state." | It isn't a draft or sent agreement any more. | Reload the page to see its status. |
 | "A variation is already in progress for this agreement." | A variation was drafted earlier. | Finish that variation instead. |
-| "Say why the agreement is being varied." | **Reason** is empty. | Type the reason. |
 | "The signed copy didn't upload to the right place — try again." | The file went to the wrong folder. | Try again. |
 | "Signed copy not found." | The signed file can't be found. | Record the signed copy again. |
+
+**Draft variation** stays greyed out until you type a reason.
 
 ### Rules behind it
 - Only a draft can be sent. If the client has a portal login, they get a notification to review and sign it. — *Source:* `supabase/migrations/20260927120000_care_plan_intake_chain.sql` · `"if a.status <> 'draft' then raise exception 'not_draft'; end if;"` ; `supabase/migrations/20260927120000_care_plan_intake_chain.sql` · `"'Your service agreement is ready'"`
 - The signed copy is filed in the client's documents as a signed service agreement, and a signed variation replaces the version it varies. — *Source:* `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"'service_agreement', 'signed', v_uid::text)"` ; `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"update public.service_agreements set status = 'superseded'"`
 - The agreement's total is the sum of its lines, or the plan budget when nothing is itemised. — *Source:* `supabase/migrations/20261019120300_service_agreement_line_amounts.sql` · `"-- The total is the sum of the lines; the plan budget only when nothing is itemised."`
 - The 80% and 100% notices compare the plan's funding bucket spending with the signed agreement's value. — *Source:* `supabase/migrations/20260927130000_service_agreement_register.sql` · `"elsif v_pct >= 0.8 and a.alert_80_at is null then"`
+- On this page a signed agreement offers **Variation** only when it is at 80% of its value, fully used or ends within 30 days, or has no signed copy; otherwise it offers **View**. Recording it signed with **Mark signed** always files the signed copy. The Client Management register offers **Vary** on any signed agreement with no variation in progress. — *Source:* `src/lib/provider-workspace.ts` · `"if (r.threshold === "over_80") return { agreement, utilised, status: "80% threshold", tone: "accent", action: "vary", actionLabel: "Variation" };"` ; `src/lib/provider-workspace.ts` · `"action: r.signed_document_id ? "view" : "vary", actionLabel: r.signed_document_id ? "View" : "Variation" };"` ; `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"update public.service_agreements set status = 'signed', signed_at = now(), signed_document_id = v_doc, updated_at = now()"` ; `src/lib/service-agreements.ts` · `"vary: r.status === "signed" && !r.open_variation_id,"`
 - This page lists draft, sent and signed agreements only. — *Source:* `src/pages/provider/Agreements.tsx` · `"const rows = data.filter((r) => ["draft", "sent", "signed"].includes(r.status));"`
 
 ### Related

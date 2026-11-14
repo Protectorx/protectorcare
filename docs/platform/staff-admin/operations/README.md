@@ -46,7 +46,7 @@ need a domain reviewer's check:
 
 Gaps found while writing these pages that are not in [the gap register](../../_gaps.md). Pages cite them by
 id where they describe them. They go to the owner for the register (decision D9). Ids are numbered by page:
-1x client-management-tour, 2x clients, 3x care-plans-and-intake, 4x schedule, 5x completing-shifts,
+1x client-management-tour, 2x clients (then 201 onwards), 3x care-plans-and-intake, 4x schedule, 5x completing-shifts,
 6x documents, 7x helpdesk-and-worker-support, 8x sil-homes, 9x maintenance. Entries marked *Security*
 need a fix, not only a docs note. Entries marked *Plausible* depend on something the repository can't
 settle (for example the database time zone or network timing) and are not cited on a page.
@@ -104,7 +104,10 @@ settle (for example the database time zone or network timing) and are not cited 
   Care with the Clients tab open, the next New Client form still shows and saves the previous segment, so
   an aged-care client can be filed as NDIS. Evidence: `src/components/client-management/ClientsTab.tsx`
   `const [formSegment, setFormSegment] = useState<Segment>(viewSegment);` and
-  `payload.segment = formSegment;`. Cited on the page.
+  `payload.segment = formSegment;`. Cited on the page. The hand-written guide `create-client` in
+  `src/lib/help/guides.ts` has no step to choose the segment and no warning about this, so someone following
+  the in-app guide gets no prompt to check it. That guide needs a segment step and a warning (a WP2 or owner
+  fix: this package doesn't edit `guides.ts`); until then the page's Related line says it lacks the step.
 - NEW-staff-admin-operations-24: The delete confirmation says the client "is removed from every roster,
   claim picker and portal" and that "restoring them needs an administrator". Deleting only stamps
   `deleted_at`: shifts already rostered stay on the Schedule, the client's portal login can still read
@@ -115,7 +118,12 @@ settle (for example the database time zone or network timing) and are not cited 
   `{ deleted_at: new Date().toISOString() }`; `supabase/migrations/20260630000100_client_portal_login.sql`
   `FOR SELECT TO authenticated USING (user_id = auth.uid());`;
   `supabase/migrations/20261002020400_portal_access_suspend_remove.sql` `and c.deleted_at is null`;
-  `src/pages/DataRecycle.tsx` (its table list has no clients). Cited on the page.
+  `src/pages/DataRecycle.tsx` (its table list has no clients). Cited on the page. The hand-written guide
+  `remove-client` in `src/lib/help/guides.ts` repeats the false text in its first note ("Deleting removes
+  the client from every roster, claim picker and portal. Their records are kept (a soft delete), but
+  restoring them needs an administrator."), so the help panel answers "delete a client" with it. That note
+  needs a WP2 or owner fix (this package doesn't edit `guides.ts`); until then the pages that link the guide
+  say its delete note is wrong.
 - NEW-staff-admin-operations-25: Marking a client Inactive doesn't affect their client portal login, yet
   the Portals page lists them as Suspended and offers no Suspend or Remove button,
   because those are offered only for status Active. Staff can't cut an inactive client's access without
@@ -147,6 +155,31 @@ settle (for example the database time zone or network timing) and are not cited 
   supersedes it", but the form always sends `_supersedes: null`, so no record can be linked as superseding
   another. Evidence: `src/components/client-management/ConsentTab.tsx` `_supersedes: null,`. Cited on the
   page.
+- NEW-staff-admin-operations-20: *Security.* Recording and withdrawing a consent ignore the role list the
+  table's insert policy sets. The Consent tab calls `grant_client_consent` and `revoke_client_consent`, which
+  are SECURITY DEFINER and check only that the client (or consent) belongs to the caller's organisation, so
+  the `cc_insert` policy (which leaves out viewers and auditors) never applies. Any signed-in login of the
+  organisation, a viewer included, can record or withdraw a consent through the API. The page says the
+  server checks only the organisation and doesn't cite this. For the owner and a security review. Evidence:
+  `src/components/client-management/ConsentTab.tsx` `dbRpc("grant_client_consent", {`;
+  `supabase/migrations/20261029130000_two_person_identity.sql` (`grant_client_consent`:
+  `raise exception 'forbidden: client belongs to another organisation'`, no role check;
+  `revoke_client_consent`: `raise exception 'forbidden' using errcode = '42501';`, no role check);
+  `supabase/migrations/20260816100000_phase3_consent_to_share.sql` (`create policy cc_insert`).
+- NEW-staff-admin-operations-201: Four screens keep different client lists under the same React Query key,
+  `["clients", tenantId]`, and the app treats a cached list as fresh for 30 seconds. The Clients tab loads
+  the 50 newest clients with every column; the Contacts and Documents tabs load every client's id and name;
+  the Schedule's shift form loads every client's id, name and segment. Within 30 seconds of the Contacts or
+  Documents tab or the shift form, the Clients tab shows rows with names only. Its pencil then opens Edit
+  Client with most boxes empty (only the two identifiers are read fresh), and Update writes null over the
+  client's organisation, contact details, date of birth, condition, support level, notes and plan manager
+  and support coordinator details. Within 30 seconds of the Clients tab, the shift form offers only clients
+  from those 50. A code fix is to give each query its own key. Evidence:
+  `src/components/client-management/ClientsTab.tsx` `queryKey: ["clients", tenantId],` with `.limit(50);`
+  and `email: c.email || "",` / `email: v.email || null,`; the same key in
+  `src/components/client-management/ClientContactsTab.tsx`, `src/components/client-management/DocumentsTab.tsx`
+  and `src/components/schedule/ShiftFormDialog.tsx`; `src/App.tsx` `staleTime: 30_000,`. Cited on the
+  pages.
 
 ### Care plans and intake
 
@@ -202,6 +235,14 @@ settle (for example the database time zone or network timing) and are not cited 
   `_derive_engagement_classification` in
   `supabase/migrations/20261019100000_engagement_classification_on_plan_activation.sql` reads
   `cp.management_type`.
+- NEW-staff-admin-operations-39: Discard on Care plan intake reports success on a plan someone else has
+  already approved or discarded. `reject_pending_care_plan` never raises `not_pending_review`: every update
+  is filtered on `review_status = 'pending_review'`, so it changes nothing, still cancels any draft shifts
+  left on the plan, and returns without error, and the page shows "Discarded — nothing was created; its
+  draft visits were cancelled." Only `approve_pending_care_plan` raises `not_pending_review`. Evidence:
+  `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` (`reject_pending_care_plan`:
+  `set review_status = 'dismissed' where id = _care_plan_id and review_status = 'pending_review';`);
+  `src/pages/provider/CarePlanIntake.tsx` (the success toast). Cited on the page.
 
 ### The Schedule
 
@@ -251,7 +292,8 @@ settle (for example the database time zone or network timing) and are not cited 
   links to `/timesheet-approvals`, which isn't a route; the page is `/admin/timesheet-approvals`.
   Evidence: `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` and
   `supabase/migrations/20260927190000_worker_mobile_design_b.sql` (the `/timesheet-approvals` link);
-  `src/App.tsx` (`/admin/timesheet-approvals`).
+  `src/App.tsx` (`/admin/timesheet-approvals`). Cited on the page: the workaround for a shift with no
+  check-in depends on approving that entry, so the page says to open Timesheet Approvals from the sidebar.
 - NEW-staff-admin-operations-54: *Plausible.* Online completion queues the compliance record, checklist
   answers, notes and service entries before the shift's status update. If the server refuses that update
   (for example a shift that starts more than 15 minutes from now), the completion fails but the queued

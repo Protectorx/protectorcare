@@ -46,7 +46,7 @@ sources:
   - supabase/migrations/20260723060000_worker_scoped_rls_foundation.sql
   - supabase/migrations/20260927160000_worker_capacity.sql
 covers: [SCHED-01, SCHED-02, SCHED-03, SCHED-04, SCHED-05, SCHED-06, SCHED-07, SCHED-08, SCHED-09]
-gaps: [GAP-016, GAP-030, GAP-035, NEW-staff-admin-operations-31, NEW-staff-admin-operations-41, NEW-staff-admin-operations-42, NEW-staff-admin-operations-43]
+gaps: [GAP-016, GAP-030, GAP-035, NEW-staff-admin-operations-31, NEW-staff-admin-operations-41, NEW-staff-admin-operations-42, NEW-staff-admin-operations-43, NEW-staff-admin-operations-201]
 status: current
 last_verified: 444becf
 ---
@@ -183,6 +183,9 @@ Page: `/client-management?tab=schedule` · Tab: **Schedule** (`?tab=schedule`)
 - A worker can't be on two overlapping shifts, except group activities where both shifts bill a group item. — *Source:* `supabase/migrations/20261028100000_worker_shift_guards.sql` · `"A worker can't be booked on two overlapping shifts."`
 - No role can override the screening gate. — *Source:* `supabase/migrations/20261028120000_worker_shift_guards_review_fixes.sql` · `"screening gate — no role may override"`
 
+### Not available
+> For 30 seconds after you open Client Management's **Clients** tab, the shift form offers only clients from the 50 added most recently, because it reuses that tab's list. If the client you need is missing, reload the page and open the form again. (NEW-staff-admin-operations-201)
+
 ### Related
 - Guide `create-shift` (the in-app guide for this task)
 - [Offer a vacant shift to workers](#offer-a-vacant-shift-to-workers) · [Set the billing item on shifts that have none](#set-the-billing-item-on-shifts-that-have-none)
@@ -226,7 +229,7 @@ Page: `/client-management?tab=schedule` · Tab: **Schedule** (`?tab=schedule`)
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "Select at least one worker." | No worker is ticked. | Tick at least one worker. |
+| "Tick at least one worker above — an offer with no recipients can't be sent." | You pointed at **Broadcast** while it is greyed out: it stays greyed out until you tick a worker. | Tick at least one worker. |
 | "No conflict-free workers suggested." | Nobody passed the checks for a suggestion. | Tick **Show all workers (override)** and choose from the full list. The hard checks still apply when they accept. |
 | "Couldn't rank workers: {reason}." | The suggestions couldn't be worked out. | Tick **Show all workers (override)** to offer it anyway. |
 | "this shift is not open for offers" | The shift already has a worker, or it is cancelled, completed or locked. | Close the dialog and check the shift. |
@@ -318,7 +321,7 @@ Page: `/client-management?tab=schedule` · Tab: **Schedule** (`?tab=schedule`)
 ```help-guide
 id: move-shift
 version: 1
-keywords: [move shift, reassign, drag, change worker, bulk edit, assign worker, swap worker]
+keywords: [move shift, reassign, drag, change worker, bulk edit, assign worker, swap worker, reschedule, reschedule shift, change shift time, change shift date, priced shift]
 roles: [platform_admin, company_admin, manager]
 modules: [client-management]
 surface: desktop
@@ -328,8 +331,9 @@ route: /client-management?tab=schedule
 ## Approve a shift
 
 ### What it's for
-Mark a scheduled shift as approved once it has a worker, a billing item and a rate. Approving makes it
-claimable and payable, so the Schedule checks those three first.
+Mark a scheduled shift as approved once it has a worker, a billing item and a rate. Approving records that
+the shift was checked and who approved it. It doesn't decide billing or pay: those follow completion, and a
+Scheduled shift can be completed without being approved.
 
 ### Who can do this
 - Platform admins, company admins and managers who aren't read-only. **Approve** shows only on scheduled
@@ -370,6 +374,7 @@ Page: `/client-management?tab=schedule` · Tab: **Schedule** (`?tab=schedule`)
 - The **Approve** button stays clickable when something is missing, so clicking it tells you what. — *Source:* `src/components/schedule/ShiftDetailSheet.tsx` · `"Still clickable when blocked"`
 - Approving sets the status to approved and records who approved it. — *Source:* `src/lib/schedule-actions.ts` · `"status: "approved", approved_by: ctx.userId"`
 - Only a scheduled shift can be moved, so an approved shift stays where it is. — *Source:* `src/lib/schedule.ts` · `"only a scheduled shift can be moved"`
+- Billing needs a completed shift, not an approved one, and **Complete** is offered on Scheduled shifts as well as Approved ones. — *Source:* `supabase/migrations/20261029120000_subcontractor_claim_two_legs.sql` · `"if s.status <> 'completed' then"` ; `src/components/schedule/ShiftDetailSheet.tsx` · `"(s.status === "approved" || s.status === "scheduled") && !completed && !vacant"`
 
 ### Related
 - [Set the billing item on shifts that have none](#set-the-billing-item-on-shifts-that-have-none) · [Move or reassign a shift](#move-or-reassign-a-shift)
@@ -696,7 +701,7 @@ Page: `/client-management?tab=schedule` · Tab: **Schedule** (`?tab=schedule`)
 ```help-guide
 id: resolve-shift-alerts
 version: 1
-keywords: [alerts, shift alerts, overrun, extra hours, late check out, resolve alert]
+keywords: [alerts, shift alerts, overrun, extra hours, late check out, resolve alert, overtime, approve overtime, over rostered hours, worked over rostered hours, hours capped, paid hours capped]
 roles: [platform_admin, company_admin, manager]
 modules: [client-management]
 surface: desktop

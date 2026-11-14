@@ -30,7 +30,7 @@ sources:
   - supabase/migrations/20261029130000_two_person_identity.sql
   - supabase/migrations/20260807100000_server_side_shift_billing.sql
 covers: [COMP-01]
-gaps: [GAP-036, NEW-staff-admin-operations-51]
+gaps: [GAP-036, NEW-staff-admin-operations-51, NEW-staff-admin-operations-53]
 status: current
 last_verified: 444becf
 ---
@@ -75,7 +75,7 @@ themselves.
 | You are | How to get there |
 |---|---|
 | Company admin or platform admin | Sidebar → **Care Operations** → **Client Management**, then **Schedule** under **Operations** in the page menu |
-| Manager | There is no sidebar link to Client Management. Press Ctrl+K (Cmd+K on a Mac), choose **Client Management** under **Navigation**, then **Schedule**. If your organisation has the Planning module, the same Schedule is at Sidebar → **Care Operations** → **Roster builder** (`/ops/roster`) |
+| Manager | There is no sidebar link to Client Management. Press Ctrl+K (Cmd+K on a Mac), choose **Client Management** under **Navigation**, then **Schedule**. If your organisation has the Rostering module switched on, the same Schedule is at Sidebar → **Care Operations** → **Roster builder** (`/ops/roster`) |
 
 Page: `/client-management?tab=schedule` · Tab: **Schedule** (`?tab=schedule`)
 
@@ -94,7 +94,7 @@ Page: `/client-management?tab=schedule` · Tab: **Schedule** (`?tab=schedule`)
 ### What you see after
 - "Shift completed with full compliance" — the shift is completed and locked. Its details now show **Completed** under Compliance, and **Print** instead of **Complete**.
 - "Added to {participant}'s invoice for the week of {week}." — the visit is now a line on the participant's draft invoice for that week. If the visit was already on an invoice, no billing message appears.
-- "Shift completed, but it wasn't billed automatically." — the completion still stands. The message gives the reason and ends "Your office will need to review it before it can be invoiced." See [Find out why a completed shift wasn't billed](#find-out-why-a-completed-shift-wasnt-billed).
+- "Shift completed, but it wasn't billed automatically." — the completion still stands. The message gives the reason and ends "Your office will need to review it before it can be invoiced." For most reasons the shift also gets an alert under **Open alerts** in its details.
 - "Pay for this shift needs a manager's review." — the worker's pay is worked out on the server when the shift is completed, and no award rate could be found for it, so none was guessed. If your organisation uses Payroll, check it on the **Shift Pay (SCHADS)** tab.
 - "Pay for this shift hasn't been calculated yet." — no pay record was found for the shift straight after it was completed.
 - If your connection drops before you sign off, the last button reads **📶 Queue Completion**. Clicking it shows "Shift completion queued — will sync when connected", and the completion is saved when you are back online. No billing message appears then; the hourly billing retry picks the shift up.
@@ -102,7 +102,7 @@ Page: `/client-management?tab=schedule` · Tab: **Schedule** (`?tab=schedule`)
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "Arrival: no check-in record found — check in before completing" | No check-in was found for this shift, or for the same worker and client on the shift date. | The worker checks in and out for the visit. If the visit is over, they can add the hours with **+ New entry** in the phone app, and you approve the entry on **Timesheet Approvals**. |
+| "Arrival: no check-in record found — check in before completing" | No check-in was found for this shift, or for the same worker and client on the shift date. | The worker checks in and out for the visit. If the visit is over, they can add the hours with **+ New entry** in the phone app, and you approve the entry on **Timesheet Approvals** (sidebar → **Human Resources**). |
 | "Exit: worker must check out before completing shift" | The worker checked in but hasn't checked out. | Ask the worker to check out, then open the shift and click **Complete** again. Closing the window clears what you entered. |
 | "Arrival: client condition at arrival required" | No condition is chosen on the Arrival step. | Choose **Good**, **Fair** or **Poor** under **Client Condition at Arrival**. |
 | "Arrival: describe the immediate risks identified (min 10 chars)" | **Immediate risks identified** is ticked, but the description is shorter than 10 characters. | Describe the risks and what was done about them. |
@@ -140,7 +140,7 @@ Page: `/client-management?tab=schedule` · Tab: **Schedule** (`?tab=schedule`)
 - The worker's pay is calculated on the server from the award data when the shift becomes completed; the browser doesn't price it. — *Source:* `src/components/compliance/ShiftCompletionWizard.tsx` · `"Worker pay (shift_pay) is calculated on the SERVER when the shift becomes 'completed'"`
 
 ### Not available
-> You can't record a check-in or check-out for a worker, so you can't complete a shift the worker never checked in to (GAP-036). The **Attendance** tab's **Check In** records only your own attendance. If the worker forgot to check in, they can add the hours with **+ New entry** on the phone app's Timesheets screen, within 28 days. An entry that starts between 2 hours before the shift and 2 hours after it ends is linked to that shift. When you approve it on **Timesheet Approvals**, it counts as their check-in and check-out for the shift, and you can complete it.
+> You can't record a check-in or check-out for a worker, so you can't complete a shift the worker never checked in to (GAP-036). The **Attendance** tab's **Check In** records only your own attendance. If the worker forgot to check in, they can add the hours with **+ New entry** on the phone app's Timesheets screen, within 28 days. An entry that starts between 2 hours before the shift and 2 hours after it ends is linked to that shift. When you approve it on **Timesheet Approvals**, it counts as their check-in and check-out for the shift, and you can complete it. The notification you get for the worker's entry links to a page that doesn't exist, so open **Timesheet Approvals** from the sidebar under **Human Resources** instead (NEW-staff-admin-operations-53).
 
 ### Related
 - Guide `create-shift` · Guide `cancel-shift` · Guide `approve-timesheets`

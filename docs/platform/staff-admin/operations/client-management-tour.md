@@ -351,6 +351,8 @@ Page: `/client-management?tab=clients`
 
 > On Billing Ops, **Approve & bill** shows "Coordination time billed" even when the participant's Coordination budget couldn't be debited or the NDIS claim couldn't be drafted. Check the participant's budget and claims after you approve. (NEW-staff-admin-operations-13)
 
+> Managers have no sidebar link to Billing Ops, and the Ctrl/Cmd+K list doesn't include it. To open it, type `/admin/billing-ops` after your ProtectorCare address. Company admins open it from the sidebar under **Finance**. (GAP-016)
+
 ### Related
 - [Find your way around the page menu](#find-your-way-around-the-page-menu)
 - [Switch between NDIS and Aged Care](#switch-between-ndis-and-aged-care)

@@ -17,7 +17,7 @@
   },
   "broadcast-vacant-shift": {
     "version": 1,
-    "hash": "7d62119a10c5a893"
+    "hash": "5249376d0439d71f"
   },
   "care-plan-cant-invoice": {
     "version": 1,
@@ -29,7 +29,7 @@
   },
   "complete-shift-for-worker": {
     "version": 1,
-    "hash": "93f240bd117168a4"
+    "hash": "1a0a1cd077137bf7"
   },
   "create-care-plan": {
     "version": 1,
@@ -65,6 +65,6 @@
   },
   "upload-care-plan": {
     "version": 1,
-    "hash": "1314f3ee1a477bd9"
+    "hash": "f66a60c54e6d52f6"
   }
 }

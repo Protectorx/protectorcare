@@ -475,7 +475,7 @@ export const GUIDES: HelpGuide[] = [
     "when": [
       "Have the plan as a PDF or DOCX file with selectable text. A scanned image has no text to read, so type that plan in with Manual Entry instead.",
       "If the document names a client ProtectorCare can't match, a new client record is created as soon as the document is read, before you save.",
-      "If your organisation runs both NDIS and aged care, make the right care segment active first (see Switch between NDIS and Aged Care). The upload uses the active segment."
+      "If your organisation runs both NDIS and aged care, choose the right segment first with the selector at the top right of Client Management. The upload uses the segment chosen there."
     ],
     "steps": [
       {
@@ -1091,14 +1091,14 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "\"Shift completed with full compliance\" — the shift is completed and locked. Its details now show Completed under Compliance, and Print instead of Complete.",
       "\"Added to {participant}'s invoice for the week of {week}.\" — the visit is now a line on the participant's draft invoice for that week. If the visit was already on an invoice, no billing message appears.",
-      "\"Shift completed, but it wasn't billed automatically.\" — the completion still stands. The message gives the reason and ends \"Your office will need to review it before it can be invoiced.\" See Find out why a completed shift wasn't billed.",
-      "You can't record a check-in or check-out for a worker, so you can't complete a shift the worker never checked in to. The Attendance tab's Check In records only your own attendance. If the worker forgot to check in, they can add the hours with + New entry on the phone app's Timesheets screen, within 28 days. An entry that starts between 2 hours before the shift and 2 hours after it ends is linked to that shift. When you approve it on Timesheet Approvals, it counts as their check-in and check-out for the shift, and you can complete it."
+      "\"Shift completed, but it wasn't billed automatically.\" — the completion still stands. The message gives the reason and ends \"Your office will need to review it before it can be invoiced.\" For most reasons the shift also gets an alert under Open alerts in its details.",
+      "You can't record a check-in or check-out for a worker, so you can't complete a shift the worker never checked in to. The Attendance tab's Check In records only your own attendance. If the worker forgot to check in, they can add the hours with + New entry on the phone app's Timesheets screen, within 28 days. An entry that starts between 2 hours before the shift and 2 hours after it ends is linked to that shift. When you approve it on Timesheet Approvals, it counts as their check-in and check-out for the shift, and you can complete it. The notification you get for the worker's entry links to a page that doesn't exist, so open Timesheet Approvals from the sidebar under Human Resources instead."
     ],
     "errors": [
       {
         "message": "Arrival: no check-in record found — check in before completing",
         "meaning": "No check-in was found for this shift, or for the same worker and client on the shift date.",
-        "fix": "The worker checks in and out for the visit. If the visit is over, they can add the hours with + New entry in the phone app, and you approve the entry on Timesheet Approvals."
+        "fix": "The worker checks in and out for the visit. If the visit is over, they can add the hours with + New entry in the phone app, and you approve the entry on Timesheet Approvals (sidebar → Human Resources)."
       },
       {
         "message": "Exit: worker must check out before completing shift",
@@ -1358,6 +1358,10 @@ export const GUIDES: HelpGuide[] = [
         "text": "'s invoice for the week of"
       },
       {
+        "file": "src/components/schedule/ShiftDetailSheet.tsx",
+        "text": "Open alerts"
+      },
+      {
         "file": "src/lib/billing-week.ts",
         "text": "Shift completed, but it wasn't billed automatically."
       },
@@ -1380,6 +1384,10 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/components/AppSidebar.tsx",
         "text": "Timesheet Approvals"
+      },
+      {
+        "file": "src/components/AppSidebar.tsx",
+        "text": "Human Resources"
       },
       {
         "file": "src/components/compliance/ShiftCompletionWizard.tsx",
@@ -2313,8 +2321,8 @@ export const GUIDES: HelpGuide[] = [
     ],
     "errors": [
       {
-        "message": "Select at least one worker.",
-        "meaning": "No worker is ticked.",
+        "message": "Tick at least one worker above — an offer with no recipients can't be sent.",
+        "meaning": "You pointed at Broadcast while it is greyed out: it stays greyed out until you tick a worker.",
         "fix": "Tick at least one worker."
       },
       {
@@ -2413,7 +2421,7 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "file": "src/components/schedule/BroadcastDialog.tsx",
-        "text": "Select at least one worker."
+        "text": "Tick at least one worker above — an offer with no recipients can't be sent."
       },
       {
         "file": "src/components/schedule/BroadcastDialog.tsx",
@@ -2441,7 +2449,12 @@ export const GUIDES: HelpGuide[] = [
       "change worker",
       "bulk edit",
       "assign worker",
-      "swap worker"
+      "swap worker",
+      "reschedule",
+      "reschedule shift",
+      "change shift time",
+      "change shift date",
+      "priced shift"
     ],
     "roles": [
       "platform_admin",
@@ -3249,7 +3262,13 @@ export const GUIDES: HelpGuide[] = [
       "overrun",
       "extra hours",
       "late check out",
-      "resolve alert"
+      "resolve alert",
+      "overtime",
+      "approve overtime",
+      "over rostered hours",
+      "worked over rostered hours",
+      "hours capped",
+      "paid hours capped"
     ],
     "roles": [
       "platform_admin",
