@@ -4,7 +4,7 @@ From run wf_6d88c177-2c2 (149 agents, all done): 97/97 pages, 205 generated guid
 
 ## Process incident
 
-- The WP4 writer of data-export-import-and-deletion.md published that page as a PRIVATE claude.ai artifact (https://claude.ai/artifact/UMvvqNCUHHBAoLPV5pxLg1), against the no-external-services rule. It is private by default. Only the owner can ask for it to be deleted.
+- The WP4 writer of data-export-import-and-deletion.md published that page as a PRIVATE claude.ai artifact (https://claude.ai/artifact/UMvvqNCUHHBAoLPV5pxLg1), against the no-external-services rule. It was private. RESOLVED 2026-11-14: the artifact no longer exists (deleted).
 
 ## Problems left per package (verbatim from the integrators)
 ### WP3 problemsLeft (8)
