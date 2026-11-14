@@ -55,7 +55,8 @@ export const GUIDES: HelpGuide[] = [
       "Nothing is sent to the family member or the participant, whichever you choose.",
       "A firm that only does plan management has no Home, so its members can't see or decide family access requests, and a link to Home opens another section instead. The participant's provider can still approve or decline the request.",
       "Approving doesn't give the family member a way in yet. No access code is sent, and if they ask again on the family portal, their request goes back to waiting and shows in your list again.",
-      "Nothing tells you when a new request arrives. The cross button has no label, and it declines for good on one click."
+      "Nothing tells you when a new request arrives. The cross button has no label, and it declines for good on one click.",
+      "A decision doesn't check that the request is still waiting. If someone else, such as the participant's provider, approved it after your list loaded, declining it still closes that contact for good. Reload the page before you decide."
     ],
     "errors": [
       {
@@ -170,6 +171,7 @@ export const GUIDES: HelpGuide[] = [
       "Nothing is sent to the family member or the participant, whichever you choose.",
       "Approving doesn't give the family member a way in yet. No access code is sent, and if they ask again on the family portal, their request goes back to waiting and shows in your list again.",
       "Nothing tells you when a new request arrives. The cross button has no label, and it declines for good on one click.",
+      "A decision doesn't check that the request is still waiting. If someone else, such as the participant's provider, approved it after your list loaded, declining it still closes that contact for good. Reload the page before you decide.",
       "Owners and managers of a subcontractor that runs its own workspace have no page that shows these requests."
     ],
     "errors": [
@@ -273,7 +275,10 @@ export const GUIDES: HelpGuide[] = [
       "trading name",
       "abn",
       "legal name",
-      "organisation"
+      "organisation",
+      "ndis registration",
+      "registration number",
+      "registration id"
     ],
     "roles": [],
     "personas": [
@@ -431,11 +436,12 @@ export const GUIDES: HelpGuide[] = [
       }
     ],
     "notes": [
-      "\"Worker added — they'll get a set-password email.\" — the email had no ProtectorCare login, so one was made and the person joined your team straight away. They appear under Your team as a Plan-management worker or Support-coordination worker, and they set a password from the link before they sign in.",
+      "\"Worker added — they'll get a set-password email.\" — the email had no ProtectorCare login, so one was made and the person joined your team straight away. They appear under Your team as a Plan-management worker or Support-coordination worker, and they set a password from the emailed link before they sign in.",
       "\"Invitation sent — they'll accept it from their own account before joining.\" — the email already has a login. Nothing changes on their account until they accept. Until then they are listed under Awaiting acceptance.",
       "\"Invitation recorded, but the email could not be sent. They can accept it from the banner when they next sign in.\" — the invitation stands, but no email went out. To try the email again, revoke the invitation and invite them again.",
       "When the server refuses an invite, the screen doesn't say why.",
-      "An invitation more than 14 days old can't be accepted, yet it stays under Awaiting acceptance, and inviting the same email again sends that old invitation again. Click Revoke first, then invite the person again.",
+      "The set-password link a new worker gets may not sign them in, so the page shows \"Invalid or expired link\" even for a new invitation. This hasn't been checked on the live site. If it happens, they click Request new link on that page (or Forgot password? on the sign-in page), type their email and open the new email in the same browser.",
+      "Inviting the same email again while its invitation is waiting reuses that invitation and doesn't send another email, although the screen still says \"Invitation sent — they'll accept it from their own account before joining.\" An invitation more than 14 days old can't be accepted, yet it stays under Awaiting acceptance, and inviting again reuses it too. To send a fresh invitation, click Revoke, then invite the person again.",
       "The banner with Accept and Decline that the invitation message mentions shows only in the full app with the left sidebar. Someone who signs in only to the firm workspace or another portal never sees it, so they need the email to accept."
     ],
     "errors": [
@@ -499,6 +505,18 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/components/entities/TeamPanel.tsx",
         "text": "Invitation recorded, but the email could not be sent. They can accept it from the banner when they next sign in."
+      },
+      {
+        "file": "src/pages/ResetPassword.tsx",
+        "text": "Request new link"
+      },
+      {
+        "file": "src/pages/Login.tsx",
+        "text": "Forgot password?"
+      },
+      {
+        "file": "src/pages/ResetPassword.tsx",
+        "text": "Invalid or expired link"
       },
       {
         "file": "src/components/entities/TeamPanel.tsx",
@@ -682,12 +700,12 @@ export const GUIDES: HelpGuide[] = [
         "text": "Click Update password."
       },
       {
-        "text": "Click Sign in with new password and sign in with it."
+        "text": "Click Sign in with new password. You're still signed in from the link, so it takes you straight to your workspace."
       }
     ],
     "notes": [
       "\"Check your email\" — the reset link is on its way to that address.",
-      "\"Password updated\" — your new password is saved. Use it from now on.",
+      "\"Password updated\" — your new password is saved. Use it next time you sign in.",
       "If your login has no organisation workspace of its own, it can't open Settings, so you can't change your password or set up MFA while signed in. Use Forgot password? on the sign-in page instead."
     ],
     "errors": [

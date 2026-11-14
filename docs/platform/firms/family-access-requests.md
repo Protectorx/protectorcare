@@ -15,7 +15,7 @@ sources:
   - supabase/migrations/20260722230000_worker_authority_tightening.sql
   - supabase/migrations/20261029130000_two_person_identity.sql
 covers: [EO-12]
-gaps: [GAP-066, NEW-firms-31, NEW-firms-32, NEW-firms-33, NEW-firms-35]
+gaps: [GAP-066, NEW-firms-31, NEW-firms-32, NEW-firms-33, NEW-firms-35, NEW-firms-37]
 status: current
 last_verified: 444becf
 ---
@@ -83,7 +83,7 @@ Page: `/entity?s=overview` · Section: **Home** (`?s=overview`)
 - You see a request only if you are an active owner or admin of a firm that is actively engaged with the participant. — *Source:* `supabase/migrations/20260722230000_worker_authority_tightening.sql` · `"WHERE m.user_id=v_uid AND m.active AND m.role IN ('owner','admin')"` ; `supabase/migrations/20260722230000_worker_authority_tightening.sql` · `"pe.participant_id=f.client_id AND pe.status='active'"`
 - The same check runs again when you click, and the server refuses the decision if it no longer passes. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"IF NOT v_ok THEN RAISE EXCEPTION 'not_authorised'; END IF;"`
 - Managers and company admins of the organisation the participant belongs to (the participant's provider) can also approve or decline the request. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"OR (public.get_user_tenant_id(v_uid) IS NOT DISTINCT FROM r.tenant_id"`
-- The list shows only requests that are still waiting, so a decision can't be changed here. — *Source:* `supabase/migrations/20260722230000_worker_authority_tightening.sql` · `"WHERE f.approval_status='pending' AND f.revoked_at IS NULL"`
+- The list shows the requests that were still waiting when it loaded. The decision itself doesn't check that the request is still waiting. — *Source:* `supabase/migrations/20260722230000_worker_authority_tightening.sql` · `"WHERE f.approval_status='pending' AND f.revoked_at IS NULL"` ; `supabase/migrations/20261029130000_two_person_identity.sql` · `"SELECT * INTO r FROM public.family_portal_users WHERE id = _request_id;"`
 - Declining closes the contact for good: a declined contact can't be switched back on. To share again, the provider adds the person as a new contact. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"SET approval_status='denied', is_active=false, approved_by=v_uid, approved_at=now(), revoked_at=now()"` ; `supabase/migrations/20260930020100_participant_family_review.sql` · `"Sharing again means adding the person as a new contact, with a new choice."`
 - Each click decides at once. There is no confirmation step, and while a decision is saving every button in the card is greyed out. — *Source:* `src/components/entities/FamilyRequestsPanel.tsx` · `"onClick={() => decide.mutate({ id: r.id, approve: false })}"` ; `src/components/entities/FamilyRequestsPanel.tsx` · `"disabled={decide.isPending}"`
 - Every decision is written to the audit log with who made it and when. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"CASE WHEN _approve THEN 'family_request_approved' ELSE 'family_request_denied' END"`
@@ -95,6 +95,8 @@ Page: `/entity?s=overview` · Section: **Home** (`?s=overview`)
 > Approving doesn't give the family member a way in yet. No access code is sent, and if they ask again on the family portal, their request goes back to waiting and shows in your list again (NEW-firms-31).
 
 > Nothing tells you when a new request arrives (NEW-firms-32). The cross button has no label, and it declines for good on one click (NEW-firms-33).
+
+> A decision doesn't check that the request is still waiting. If someone else, such as the participant's provider, approved it after your list loaded, declining it still closes that contact for good. Reload the page before you decide (NEW-firms-37).
 
 ### Related
 - [Approve or decline a family member's access request in the Provider Portal](#approve-or-decline-a-family-members-access-request-in-the-provider-portal)
@@ -167,12 +169,15 @@ Page: `/provider-portal`
 - Managers and company admins of the organisation the participant belongs to can also approve or decline the request. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"OR (public.get_user_tenant_id(v_uid) IS NOT DISTINCT FROM r.tenant_id"`
 - Declining closes the contact for good: a declined contact can't be switched back on. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"SET approval_status='denied', is_active=false, approved_by=v_uid, approved_at=now(), revoked_at=now()"` ; `supabase/migrations/20260930020100_participant_family_review.sql` · `"Sharing again means adding the person as a new contact, with a new choice."`
 - Each click decides at once, with no confirmation step. — *Source:* `src/components/entities/FamilyRequestsPanel.tsx` · `"onClick={() => decide.mutate({ id: r.id, approve: true })}"`
+- The list shows the requests that were still waiting when it loaded, and the decision doesn't check that the request is still waiting. — *Source:* `supabase/migrations/20260722230000_worker_authority_tightening.sql` · `"WHERE f.approval_status='pending' AND f.revoked_at IS NULL"` ; `supabase/migrations/20261029130000_two_person_identity.sql` · `"SELECT * INTO r FROM public.family_portal_users WHERE id = _request_id;"`
 - Every decision is written to the audit log with who made it and when. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"CASE WHEN _approve THEN 'family_request_approved' ELSE 'family_request_denied' END"`
 
 ### Not available
 > Approving doesn't give the family member a way in yet. No access code is sent, and if they ask again on the family portal, their request goes back to waiting and shows in your list again (NEW-firms-31).
 
 > Nothing tells you when a new request arrives (NEW-firms-32). The cross button has no label, and it declines for good on one click (NEW-firms-33).
+
+> A decision doesn't check that the request is still waiting. If someone else, such as the participant's provider, approved it after your list loaded, declining it still closes that contact for good. Reload the page before you decide (NEW-firms-37).
 
 > Owners and managers of a subcontractor that runs its own workspace have no page that shows these requests (NEW-firms-35).
 

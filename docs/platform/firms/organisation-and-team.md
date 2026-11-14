@@ -15,12 +15,14 @@ sources:
   - src/components/AppSidebar.tsx
   - src/components/entities/WorkerInvitationsBanner.tsx
   - src/lib/edge-function-error.ts
+  - src/pages/ResetPassword.tsx
+  - src/pages/Login.tsx
   - supabase/migrations/20260721060000_subcontractor_onboarding_phase_d.sql
   - supabase/migrations/20260804111000_entity_org_self_service.sql
   - supabase/migrations/20260723050000_entity_worker_invitation_handshake.sql
   - supabase/migrations/20261002020900_subcontractor_space_workers.sql
 covers: [EO-10, EO-11]
-gaps: [GAP-061, NEW-firms-21, NEW-firms-22, NEW-firms-23, NEW-firms-24]
+gaps: [GAP-061, NEW-applicant-11, NEW-firms-21, NEW-firms-22, NEW-firms-23, NEW-firms-24]
 status: current
 last_verified: 444becf
 ---
@@ -101,7 +103,7 @@ Page: `/entity?s=organisation`
 ```help-guide
 id: firm-update-contact-details
 version: 1
-keywords: [business details, contact details, email, address, trading name, abn, legal name, organisation]
+keywords: [business details, contact details, email, address, trading name, abn, legal name, organisation, ndis registration, registration number, registration id]
 personas: [plan_manager, support_coordinator]
 entitySection: organisation
 prtcasOnly: false
@@ -141,7 +143,7 @@ Page: `/entity?s=team`
 5. Click **Send invite**.
 
 ### What you see after
-- "Worker added — they'll get a set-password email." — the email had no ProtectorCare login, so one was made and the person joined your team straight away. They appear under **Your team** as a **Plan-management worker** or **Support-coordination worker**, and they set a password from the link before they sign in.
+- "Worker added — they'll get a set-password email." — the email had no ProtectorCare login, so one was made and the person joined your team straight away. They appear under **Your team** as a **Plan-management worker** or **Support-coordination worker**, and they set a password from the emailed link before they sign in.
 - "Invitation sent — they'll accept it from their own account before joining." — the email already has a login. Nothing changes on their account until they accept. Until then they are listed under **Awaiting acceptance**.
 - "Invitation recorded, but the email could not be sent. They can accept it from the banner when they next sign in." — the invitation stands, but no email went out. To try the email again, revoke the invitation and invite them again.
 
@@ -158,8 +160,8 @@ Page: `/entity?s=team`
 - Everyone you invite joins as a plan-management worker or support-coordination worker, never as an admin, because the Team page sends no role with the invite. If your firm needs another admin, contact Protector & Care. — *Source:* `supabase/migrations/20261002020900_subcontractor_space_workers.sql` · `"CASE WHEN v_ent.entity_type='plan_management' THEN 'pm_worker' ELSE 'sc_worker' END"` ; `src/components/entities/TeamPanel.tsx` · `"body: { entity_id: entityId, email: form.email.trim(), full_name: form.full_name.trim() || undefined }"`
 - People you invite see only the participants engaged with your firm. — *Source:* `src/components/entities/TeamPanel.tsx` · `"They'll get scoped portal access to your engaged participants."` ; `src/pages/EntityPortal.tsx` · `"You see only the participants engaged with your business."`
 - A name typed in **Full name** replaces the name on the person's profile when they join. — *Source:* `supabase/migrations/20261002020900_subcontractor_space_workers.sql` · `"UPDATE public.profiles SET full_name=_full_name"`
-- An invitation can be accepted for 14 days. There is one waiting invitation per email for your firm, and inviting the same email again while it waits sends that same invitation again rather than a new one. — *Source:* `supabase/migrations/20260723050000_entity_worker_invitation_handshake.sql` · `"DEFAULT (now() + interval '14 days')"` ; `supabase/functions/invite-entity-worker/index.ts` · `"Re-inviting reuses the invitation id (same idempotency key)"`
-- For an existing login, ProtectorCare tries to email a link to accept, and the message you see says whether that email went out. — *Source:* `supabase/functions/invite-entity-worker/index.ts` · `"the caller is told truthfully whether the email was queued"`
+- An invitation can be accepted for 14 days. There is one waiting invitation per email for your firm. Inviting the same email again while it waits reuses that invitation and doesn't send another email if the first one went out, although the screen still says "Invitation sent". — *Source:* `supabase/migrations/20260723050000_entity_worker_invitation_handshake.sql` · `"DEFAULT (now() + interval '14 days')"` ; `supabase/functions/invite-entity-worker/index.ts` · `"Re-inviting reuses the invitation id (same idempotency key)"`
+- For an existing login, ProtectorCare tries to email a link to accept, and the message you see says whether that email went out. An email already sent for the same invitation counts as sent, so it isn't sent again. — *Source:* `supabase/functions/invite-entity-worker/index.ts` · `"the caller is told truthfully whether the email was queued"` ; `supabase/functions/invite-entity-worker/index.ts` · `"Re-inviting reuses the invitation id (same idempotency key): an email already sent for it counts."`
 - The invitation banner is part of the full app's page frame, not the firm workspace. — *Source:* `src/components/AppLayout.tsx` · `"<WorkerInvitationsBanner />"`
 - **Send invite** stays greyed out until the email looks like an address. — *Source:* `src/components/entities/TeamPanel.tsx` · `"disabled={invite.isPending ||"`
 - When the server refuses an invite, its reason isn't shown: the screen gets only the general message. — *Source:* `src/components/entities/TeamPanel.tsx` · `"throw new Error((data as { error?: string })?.error || error?.message"` ; `src/lib/edge-function-error.ts` · `"supabase-js turns every non-2xx into a FunctionsHttpError"`
@@ -167,7 +169,9 @@ Page: `/entity?s=team`
 ### Not available
 > When the server refuses an invite, the screen doesn't say why (NEW-firms-21).
 
-> An invitation more than 14 days old can't be accepted, yet it stays under **Awaiting acceptance**, and inviting the same email again sends that old invitation again. Click **Revoke** first, then invite the person again (NEW-firms-22).
+> The set-password link a new worker gets may not sign them in, so the page shows "Invalid or expired link" even for a new invitation. This hasn't been checked on the live site. If it happens, they click **Request new link** on that page (or **Forgot password?** on the sign-in page), type their email and open the new email in the same browser (NEW-applicant-11).
+
+> Inviting the same email again while its invitation is waiting reuses that invitation and doesn't send another email, although the screen still says "Invitation sent — they'll accept it from their own account before joining." An invitation more than 14 days old can't be accepted, yet it stays under **Awaiting acceptance**, and inviting again reuses it too. To send a fresh invitation, click **Revoke**, then invite the person again (NEW-firms-22).
 
 > The banner with **Accept** and **Decline** that the invitation message mentions shows only in the full app with the left sidebar. Someone who signs in only to the firm workspace or another portal never sees it, so they need the email to accept (NEW-firms-23).
 

@@ -34,7 +34,7 @@ sources:
   - supabase/migrations/20261029140000_helpdesk_chatbot_fixes.sql
   - supabase/migrations/20260930050000_helpdesk.sql
 covers: [EO-13]
-gaps: [GAP-062, GAP-066, GAP-067, GAP-074, NEW-firms-11, NEW-firms-12]
+gaps: [GAP-062, GAP-066, GAP-067, GAP-074, NEW-firms-11, NEW-firms-12, NEW-firms-15, NEW-firms-16]
 status: current
 last_verified: 444becf
 ---
@@ -74,7 +74,7 @@ The sections you see depend on your firm's type and on your role in the firm.
 
 ### Before you start
 - ProtectorCare has approved your firm. Until then the page shows your onboarding pack and the rail has no sections.
-- If your login uses MFA, you enter your code before the workspace opens.
+- If your firm has its own organisation workspace and your login uses MFA, you enter your code before the workspace opens. A login with no organisation workspace can't use MFA (see Not available).
 
 ### Where
 | You are | How to get there |
@@ -105,6 +105,7 @@ Page: `/entity` · Section: shown in the address as `?s=` and the section's id, 
 
 ### Rules behind it
 - `/entity` sits outside the back-office role and module gates; the only check before it opens is the MFA step-up. — *Source:* `src/App.tsx` · `"<Route path="/entity" element={<PortalMfaGate><LP><EntityPortal /></LP></PortalMfaGate>} />"` ; `src/App.tsx` · `"if (mfaRequired) return <Navigate to="/mfa" state={{ from: location }} replace />;"`
+- The MFA code page sits behind the back-office checks, which send a login with no organisation workspace back to `/entity`, so such a login never reaches it. — *Source:* `src/App.tsx` · `"<Route path="/mfa" element={<ProtectedRoute><LP><Mfa /></LP></ProtectedRoute>} />"` ; `src/components/ProtectedRoute.tsx` · `"if (roles.includes("partner") && !tenant) {"`
 - Which sections you get is worked out from your memberships: whether you belong to a support-coordination firm, a plan-management firm, and whether you are an owner or admin of an active firm. — *Source:* `src/pages/EntityPortal.tsx` · `"const caps = { hasSC, hasPM, pmAdmin: !!pmEntity, owner: !!ownedEntity };"`
 - The plan-management admin sections need the owner or admin role in an active plan-management firm. — *Source:* `src/pages/EntityPortal.tsx` · `"e.entity_type === "plan_management" && e.status === "active" && ["owner", "admin"].includes(e.member_role)"`
 - Home, Participants and Plan & budgets belong to coordination, so a firm that only does plan management doesn't get them. — *Source:* `src/lib/entity-sections.ts` · `"const scShared = (c: EntityCaps) => c.hasSC || !c.hasPM;"`
@@ -118,6 +119,8 @@ Page: `/entity` · Section: shown in the address as `?s=` and the section's id, 
 > After approval, a plan-management or support-coordination firm has no way to renew its compliance documents, and a suspended firm needs ProtectorCare to approve it again (GAP-062).
 
 > There's no phone app for firm members: open the workspace in your phone's browser instead. The coordinator phone app is for coordinators a provider employs, not for support-coordination firms (GAP-074).
+
+> A login with no organisation workspace can't set up MFA. If MFA is already turned on for such a login, the page for entering the code never opens and the workspace can't be reached. Contact ProtectorCare (GAP-067, NEW-firms-16).
 
 ### Related
 - [Check what's waiting from the counts beside each section](#check-whats-waiting-from-the-counts-beside-each-section)
@@ -190,10 +193,13 @@ No error message is shown for the counts. If they can't be loaded, no number app
 Once ProtectorCare approves your firm, it sets up an organisation workspace for the firm, and your firm's sections move to the top of the main sidebar.
 
 ### Who can do this
-- The firm's owners and admins at the time of approval. They become admins of the new workspace and
-  land on the dashboard after signing in.
-- Members the firm invites after approval. They join the same workspace and land on `/entity` after
+- The firm's owners and admins at the time of approval, if their login doesn't already belong to another
+  organisation on ProtectorCare. They become admins of the new workspace and land on the dashboard after
   signing in.
+- Members the firm invites after approval, if their login doesn't already belong to another
+  organisation. They join the same workspace and land on `/entity` after signing in.
+- A login that already belongs to another organisation isn't moved into the firm's workspace (see Not
+  available).
 
 ### Before you start
 - ProtectorCare has approved your firm. You get a notification titled "Application approved" that links to the dashboard.
@@ -223,14 +229,16 @@ Page: `/dashboard` and `/entity`
 
 ### Rules behind it
 - Approving a plan-management or support-coordination firm sets up its own organisation workspace. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"perform public.provision_subcontractor_workspace(_entity_id);"`
-- The firm's owners and admins are given the admin role in that workspace. — *Source:* `supabase/migrations/20261002020700_subcontractor_prtcas_space.sql` · `"values (m.user_id, 'company_admin')"`
-- A member the firm invites is added to the same workspace. — *Source:* `supabase/migrations/20261002020900_subcontractor_space_workers.sql` · `"UPDATE public.profiles SET tenant_id=v_ws, updated_at=now() WHERE id=_user_id AND tenant_id IS NULL;"`
+- The firm's owners and admins are moved into that workspace, with the admin role, only if their login doesn't already belong to another organisation. — *Source:* `supabase/migrations/20261002020700_subcontractor_prtcas_space.sql` · `"update public.profiles set tenant_id = v_new_tenant, updated_at = now() where id = m.user_id and tenant_id is null;"` ; `supabase/migrations/20261002020700_subcontractor_prtcas_space.sql` · `"values (m.user_id, 'company_admin')"`
+- A member the firm invites is added to the same workspace, again only if their login doesn't already belong to another organisation. — *Source:* `supabase/migrations/20261002020900_subcontractor_space_workers.sql` · `"UPDATE public.profiles SET tenant_id=v_ws, updated_at=now() WHERE id=_user_id AND tenant_id IS NULL;"`
 - After sign-in, a firm member without an admin role goes to `/entity`, and an admin goes to the dashboard. — *Source:* `src/pages/Login.tsx` · `"if (roles.includes("partner")) return "/entity";"` ; `src/pages/Login.tsx` · `"return "/dashboard";"`
 - The main sidebar lists the firm's sections whenever the login has an organisation workspace. — *Source:* `src/components/AppSidebar.tsx` · `"const isPartnerWorkspace = !!tenant && partnerEntities.length > 0;"`
 - With an organisation workspace, `/entity` opens inside the main app instead of the standalone rail. — *Source:* `src/pages/EntityPortal.tsx` · `"return <AppLayout>{content}{dialogs}</AppLayout>;"`
 
 ### Not available
 > A member your firm invited is also given a support worker's login in the workspace. If they open the dashboard, they're taken to the support-worker portal, and below the firm's sections their sidebar is a support worker's. They reach the firm's sections from `/entity` (NEW-firms-12).
+
+> A login that already belongs to another organisation on ProtectorCare isn't moved into your firm's workspace, whether it is an owner's or admin's at approval or a member's who accepts an invitation. It stays in the organisation it already belongs to and opens that organisation's dashboard. If this is you, contact ProtectorCare (NEW-firms-15).
 
 ### Related
 - Guide `change-password` (changing your password in Settings, for a login with an organisation workspace)
@@ -267,11 +275,11 @@ Page: `/forgot-password`, then `/reset-password` from the link in the email
 5. Open the email and click the link in it.
 6. On **Set new password**, type your new password in **New password** and again in **Confirm password**.
 7. Click **Update password**.
-8. Click **Sign in with new password** and sign in with it.
+8. Click **Sign in with new password**. You're still signed in from the link, so it takes you straight to your workspace.
 
 ### What you see after
 - "Check your email" — the reset link is on its way to that address.
-- "Password updated" — your new password is saved. Use it from now on.
+- "Password updated" — your new password is saved. Use it next time you sign in.
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -285,7 +293,7 @@ Page: `/forgot-password`, then `/reset-password` from the link in the email
 
 ### Rules behind it
 - A login with no organisation workspace is sent back to the firm workspace whenever it opens a back-office page, Settings included. — *Source:* `src/components/ProtectedRoute.tsx` · `"if (roles.includes("partner") && !tenant) {"`
-- The sign-in page sends anyone who is already signed in straight to their home page, which is why you sign out first. — *Source:* `src/pages/Login.tsx` · `"navigate(next ?? home, { replace: true });"`
+- The sign-in page sends anyone who is already signed in straight to their home page, which is why you sign out first. The link in the email signs you in again, so after the new password is saved, **Sign in with new password** opens your workspace without asking for it. — *Source:* `src/pages/Login.tsx` · `"navigate(next ?? home, { replace: true });"` ; `src/pages/ResetPassword.tsx` · `"<Link to="/login">Sign in with new password</Link>"`
 - The link in the reset email opens the Set new password page. — *Source:* `src/pages/ForgotPassword.tsx` · `"redirectTo: getPasswordResetUrl(),"`
 - A new password needs at least 8 characters, an uppercase letter and a number. — *Source:* `src/lib/password-schema.ts` · `".regex(/[A-Z]/, "Password must contain at least one uppercase letter")"`
 

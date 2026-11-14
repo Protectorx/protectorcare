@@ -19,7 +19,7 @@ support-coordination firms) and `provider/` (care-provider subcontractors).
 | Page | What it covers |
 |---|---|
 | [Register your business](register-your-business.md) | Registering on the Join page as a plan manager, support coordinator or care provider, why a registered provider sets up its own workspace instead (BR-1), setting your password from the invitation email, and signing in for the first time. |
-| [Your onboarding pack](onboarding-pack.md) | Business and bank details, the compliance documents each firm type needs, e-signing the subcontractor agreement, the status badges, answering a request for changes, and what approval gives each firm type. |
+| [Your onboarding pack](onboarding-pack.md) | Business and bank details, the compliance documents each firm type needs, providing the signed subcontractor agreement (**E-sign** doesn't work yet), the status badges, answering a request for changes, and what approval gives each firm type. |
 
 ## New gaps found
 
@@ -105,3 +105,27 @@ Entries marked *Not verified* were traced in code but need a live check.
   Evidence: `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql`
   `and (d.expires_at is null or d.expires_at >= current_date))` (no status filter);
   `src/components/entities/OnboardingForm.tsx` (the **Expires** box isn't required).
+- NEW-applicant-28: **E-sign** can never work. start-agreement-esign saves the agreement PDF at
+  `agreements/{entity}-{timestamp}.pdf` in the `files` bucket and stores that as the envelope's
+  `source_document_path`, but usign-public/session only accepts a source path inside the envelope's own
+  folder (`{tenant}/usign/{envelope}/...`) and answers 500 `bad_document_path` otherwise, so the signing tab
+  always shows "Could not load this document.". The helper that accepts the agreement path,
+  `usignSourcePathOk`, is used only by usign/seal; session.ts should use it too. Until then the onboarding
+  form's note ("The subcontractor agreement can be signed electronically") is untrue, and applicants have no
+  in-app copy of the agreement to sign and upload. The page tells them to upload a signed copy and ask
+  Protector & Care for the agreement. Evidence: `supabase/functions/start-agreement-esign/index.ts`
+  `` const path = `agreements/${entityId}-${Date.now()}.pdf`; ``; `supabase/functions/usign-public/session.ts`
+  `if (!usignPathInEnvelope(envelope.source_document_path, envelope)) return json({ error: "bad_document_path" }, 500);`;
+  `supabase/functions/_shared/storage-path.ts` (`usignPathInEnvelope` needs `{tenant}/usign/{envelope}/...`;
+  `usignSourcePathOk` accepts `agreements/{entity}-...`); `src/test/storage-path-ties.test.ts`
+  (`usignPathInEnvelope(agreements/...)` is pinned to false); `src/pages/SignDocument.tsx`
+  `setError("Could not load this document.")`.
+- NEW-applicant-29: A document that expires while the application is submitted doesn't move it back to
+  **In progress**, and it stays in Protector & Care's approval inbox with the expired document. The pack is
+  only re-checked when details are saved, when a document row changes or when an e-signed envelope
+  completes; the daily expiry job looks only at approved firms. Evidence:
+  `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` (`update_my_onboarding`
+  calls `recompute_entity_onboarding`); `supabase/migrations/20260721030000_subcontractor_onboarding_phase_a.sql`
+  (the `recompute_onboarding` trigger on `business_entity_documents`);
+  `supabase/migrations/20261028150000_resync_function_text_to_repo.sql`
+  (`process_subcontractor_document_expiries` filters on `be.onboarding_status = 'active'`).

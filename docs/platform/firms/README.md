@@ -54,6 +54,33 @@ note. Entries marked *Not verified* were traced in code but need a live check.
   support_coordinator guide may only link `/entity`), so its **Take me there** opens **Organisation**, which
   has nothing about passwords. Evidence: `src/test/help-guides.test.ts` `personaRouteProblems`;
   `src/components/entities/EntityOrganisationPanel.tsx` (no password control).
+- NEW-firms-15: *Security.* A login that already belongs to another organisation isn't moved into the
+  firm's workspace, and is given roles in the organisation it already belongs to. On approval,
+  `provision_subcontractor_workspace` moves an owner or admin into the new workspace only when their profile
+  has no organisation, but grants `company_admin` unconditionally. `user_roles` has no tenant column, so an
+  owner who registered on the Join page with an email that already had a login (register-business-entity
+  links that login as owner) becomes a company admin of the organisation they already belong to, lands on
+  that organisation's dashboard, and leaves the firm's new workspace with no admin. A member who accepts a
+  Team invitation from an existing login is treated the same way: `_provision_entity_worker` adds the
+  `employee` (and `partner`) role and moves the profile only `WHERE ... tenant_id IS NULL`. The pages say
+  only that such a login isn't moved and should contact Protector & Care; the unconditional grants need a
+  security fix (they raise privileges in the other organisation). Evidence:
+  `supabase/migrations/20261002020700_subcontractor_prtcas_space.sql`
+  `update public.profiles set tenant_id = v_new_tenant, updated_at = now() where id = m.user_id and tenant_id is null;`
+  followed by `insert into public.user_roles (user_id, role) values (m.user_id, 'company_admin')`;
+  `supabase/functions/register-business-entity/index.ts` (the existing-login branch upserts the owner
+  membership); `supabase/migrations/20261002020900_subcontractor_space_workers.sql`
+  `INSERT INTO public.user_roles (user_id, role) VALUES (_user_id, 'employee')` and
+  `UPDATE public.profiles SET tenant_id=v_ws, updated_at=now() WHERE id=_user_id AND tenant_id IS NULL;`;
+  `src/integrations/supabase/types.ts` (`user_roles` has only `id`, `role` and `user_id`).
+- NEW-firms-16: A login with no organisation workspace that has MFA turned on can't reach `/entity`.
+  `PortalMfaGate` sends a pending MFA step to `/mfa`, but `/mfa` sits inside `ProtectedRoute`, which sends a
+  tenant-less partner back to `/entity` (it exempts `/mfa` only from its own MFA redirect), so the two
+  redirect to each other and the code entry never shows. Overlaps GAP-067 (such logins can't open Settings to
+  set up or switch off MFA). Evidence: `src/App.tsx`
+  `if (mfaRequired) return <Navigate to="/mfa" state={{ from: location }} replace />;` and
+  `<Route path="/mfa" element={<ProtectedRoute>`; `src/components/ProtectedRoute.tsx`
+  `if (mfaRequired && location.pathname !== "/mfa") {` and `if (roles.includes("partner") && !tenant) {`.
 
 ### Your organisation and team
 
@@ -69,7 +96,9 @@ note. Entries marked *Not verified* were traced in code but need a live check.
   again reuses the expired invitation, so the admin is told the invitation was sent although it can't be
   accepted. Accepting an expired invitation marks it expired and then raises an error, which rolls the
   mark back; nothing else expires invitations, and the invite function reuses any pending invitation for
-  the same firm and email without checking its date. Workaround on the page: revoke, then invite again.
+  the same firm and email without checking its date. Re-inviting also sends no new email once the first one
+  went out (the same idempotency key is reused, and send-transactional-email answers `already_sent`), while
+  the screen still says "Invitation sent". Workaround on the page: revoke, then invite again.
   Evidence: `supabase/migrations/20260723050000_entity_worker_invitation_handshake.sql`
   `UPDATE public.entity_worker_invitations SET status='expired' WHERE id=_invitation_id;` followed by
   `RAISE EXCEPTION 'invitation_expired';`; `supabase/functions/invite-entity-worker/index.ts`

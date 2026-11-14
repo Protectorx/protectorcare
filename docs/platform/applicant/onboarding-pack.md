@@ -3,7 +3,7 @@ title: Your onboarding pack
 personas: [applicant]
 roles: []
 modules: []
-routes: [/entity, /sign/:token, /login, /dashboard, /provider-portal]
+routes: [/entity, /login, /dashboard, /provider-portal]
 sources:
   - src/components/entities/OnboardingForm.tsx
   - src/pages/EntityPortal.tsx
@@ -34,7 +34,7 @@ sources:
   - supabase/migrations/20261029130000_two_person_identity.sql
   - supabase/migrations/20261029150000_cross_tenant_write_ties.sql
 covers: [EO-04, EO-05, EO-06, EO-07, EO-08]
-gaps: [GAP-061, GAP-062, GAP-064, GAP-073, NEW-applicant-21, NEW-applicant-22, NEW-applicant-23, NEW-applicant-27]
+gaps: [GAP-061, GAP-062, GAP-064, GAP-073, NEW-applicant-21, NEW-applicant-22, NEW-applicant-27, NEW-applicant-28, NEW-applicant-29, NEW-firms-15]
 status: current
 last_verified: 444becf
 ---
@@ -45,8 +45,9 @@ Until Protector & Care approves your firm, signing in to ProtectorCare opens you
 `/entity`. The pack is the same for plan-management firms, support-coordination firms and care-provider
 subcontractors: your business and bank details, then a list of compliance documents. There is no Submit
 button. When every required item is in, the application goes to Protector & Care for review by itself.
-Care-provider applicants also see a box at the top that explains that PRTCAS subcontractors are
-non-registered providers (business rule BR-1). The left rail has no sections until your firm is approved.
+Protector & Care is also called [PRTCAS](../_glossary.md#prtcas). Care-provider applicants see a box at
+the top that explains that PRTCAS subcontractors are non-registered providers (business rule
+[BR-1](../_glossary.md#br-1)). The left rail has no sections until your firm is approved.
 
 ## Fill in your business and bank details
 
@@ -102,7 +103,7 @@ Page: `/entity`
 - For care-provider applicants, a new ABN or legal name is checked against the NDIS and aged care provider registers when it is saved. — *Source:* `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"v_screen := public.provider_register_screen(new.abn, new.legal_name, null);"`
 
 ### Not available
-> Once your firm is approved, these details are read-only. A plan-management firm approved without an NDIS registration ID can't add one later in ProtectorCare. Enter it before approval, or contact Protector & Care. (GAP-061)
+> The onboarding form closes once your firm is approved. After that, owners and admins of a plan-management or support-coordination firm can still change the trading name, contact email and registered address under **Contact details** on **Organisation** (see [Update your business contact details](../firms/organisation-and-team.md#update-your-business-contact-details)). The legal name, ABN, bank details and NDIS registration ID can only be changed by Protector & Care. A plan-management firm approved without an NDIS registration ID can't add one later in ProtectorCare, so enter it before approval, or contact Protector & Care. (GAP-061)
 
 ### Related
 - [Upload your compliance documents](#upload-your-compliance-documents)
@@ -115,8 +116,9 @@ Add each document Protector & Care needs to check your firm, with its reference 
 list of documents depends on your firm type.
 
 ### Who can do this
-- Any active member of the applying firm. Only members of the firm can save or read its documents. The
-  rows are read-only once the application is approved, suspended or declined.
+- Any active member of the applying firm. Among applicants, only active members of the firm can save or
+  read its documents. Protector & Care's managers and admins can also open them to review your
+  application. The rows are read-only once the application is approved, suspended or declined.
 
 ### Before you start
 - Have each document as a PDF, PNG, JPG or WEBP file.
@@ -172,73 +174,60 @@ file, then try again. If it keeps failing, contact Protector & Care.
 > A document saved without an **Expires** date counts as current for good, and a document Protector & Care marked **rejected** still counts towards your submission until you replace it. Fill in **Expires** wherever the row has it, and replace any rejected document (NEW-applicant-27).
 
 ### Related
-- [Sign the subcontractor agreement electronically](#sign-the-subcontractor-agreement-electronically)
+- [Provide the signed subcontractor agreement](#provide-the-signed-subcontractor-agreement)
 - [Respond when Protector & Care asks for changes](#respond-when-protector--care-asks-for-changes)
 
-## Sign the subcontractor agreement electronically
+## Provide the signed subcontractor agreement
 
 ### What it's for
-Sign Protector & Care's subcontractor agreement online instead of uploading a signed copy. When you
-finish, the signed agreement is filed in your pack for you.
+Add a signed copy of Protector & Care's subcontractor agreement to your pack. Every firm type needs it
+before the application can go to review.
 
 ### Who can do this
-- The firm's owner or an admin. The **E-sign** button shows for every member while the pack can be
-  changed, but only an owner or admin can start signing.
+- Any active member of the applying firm, while the pack can be changed.
 
 ### Before you start
-- Save your business details first, including **Contact email**. The agreement is filled in from your saved legal name and ABN.
-- Allow pop-ups for ProtectorCare in your browser: the agreement opens in a new tab.
+- Have a signed copy of the subcontractor agreement as a PDF, PNG, JPG or WEBP file. **E-sign** doesn't work yet, so if you don't have a copy of the agreement, ask Protector & Care for one (see Not available).
 
 ### Where
 | You are | How to get there |
 |---|---|
-| Owner or admin of an applying firm | Sign in. In **Compliance documents**, find the **Subcontractor agreement** row and click **E-sign**. The signing page opens in a new tab. |
+| Any member of an applying firm | Sign in. In your onboarding pack, scroll to the **Compliance documents** card and find the **Subcontractor agreement** row. |
 
-Page: `/entity`, then `/sign/:token` in a new tab
+Page: `/entity`
 
 ### Steps
-1. In **Compliance documents**, find the **Subcontractor agreement** row and click **E-sign**. `→ /entity`
-2. In the new tab, read the agreement.
-3. Click **Adopt signature**.
-4. Draw your signature in the **Draw your signature** box, then click **Adopt & sign**.
-5. Tick **I agree to sign this document electronically and that my electronic signature is legally binding (Electronic Transactions Act 1999).**
-6. Click **Finish signing**.
-7. Go back to the tab with your onboarding pack and refresh the page.
+1. Sign in and scroll to **Compliance documents**. `→ /entity`
+2. On the **Subcontractor agreement** row, click **Upload** (or **Replace**, if a file is already saved) and choose the signed copy.
+3. Click **Save** on that row.
 
 ### What you see after
-- "Opening the agreement to sign — complete it in the new tab, then refresh." — on the onboarding tab, when you click **E-sign**.
-- "Signed — thank you" — on the signing tab, once your signature is saved. The date is filled in for you.
-- After you refresh the onboarding tab, the **Subcontractor agreement** row shows a green tick and **verified**, and its **Reference #** reads "E-signed via usign".
-- If the agreement was the last required item, the badge changes to **Submitted — under review**.
+- "{document} saved" — the signed copy is stored, and the row's dot turns into a green tick.
+- After Protector & Care checks it, the row shows **verified** or **rejected**.
+- If the agreement was the last required item, the badge next to your firm's name changes to **Submitted — under review**.
 
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "Edge Function returned a non-2xx status code" | ProtectorCare refused to prepare the agreement. The usual reasons: you aren't the firm's owner or an admin, or no contact email is saved. | Save a **Contact email** in **Business & bank details** and try again, or ask your firm's owner to sign. If it still fails, contact Protector & Care. |
-| "Opening the agreement to sign — complete it in the new tab, then refresh." but no new tab opens | Your browser blocked the new tab. | Allow pop-ups for ProtectorCare, then click **E-sign** again. |
-| "Could not load this document." | The signing link can't be used: it is wrong, more than 30 days old, already signed or declined. | Go back to your onboarding pack and click **E-sign** again for a new link. If you already signed, refresh the onboarding tab instead. |
-| "Could not render the document." | The agreement downloaded but couldn't be shown. | Reload the signing tab. If it happens again, click **E-sign** again on your onboarding pack. |
-| "Please draw your signature" | You clicked **Adopt & sign** before drawing anything. | Draw your signature in the box, then click **Adopt & sign**. |
-| "You declined to sign" | You clicked **Decline** on the signing page. That copy of the agreement can't be signed now. | Go back to your onboarding pack and click **E-sign** again for a new copy. |
-| "Something went wrong." | Your signature couldn't be saved, for example because the link stopped working while the page was open. | Click **E-sign** again on your onboarding pack and sign the new copy. |
+| "Could not load this document." | You clicked **E-sign**. The signing tab can't open the agreement that **E-sign** prepares, so this shows every time, whatever the link. | Close the signing tab. Upload a signed copy on the **Subcontractor agreement** row instead, then click **Save**. |
+| "Edge Function returned a non-2xx status code" | You clicked **E-sign** and ProtectorCare refused to prepare the agreement, for example because you aren't the firm's owner or an admin, or no contact email is saved. | Upload a signed copy on the **Subcontractor agreement** row instead, then click **Save**. |
+
+**Save** stays greyed out until you choose a file. If saving fails, the message from file storage or the
+database appears as it is in a red pop-up. Check the file, then try again.
 
 ### Rules behind it
-- Only an active owner or admin of the firm can start signing. — *Source:* `supabase/functions/start-agreement-esign/index.ts` · `"if (!mem || !["owner", "admin"].includes(mem.role)) return json(403, { error: "Only the business owner can sign the agreement" });"`
-- A declined application can't start signing, and a contact email must be saved first: the signer's email comes from it. — *Source:* `supabase/functions/start-agreement-esign/index.ts` · `"if (["rejected"].includes(entity.onboarding_status)) return json(400, { error: "Onboarding is closed" });"` ; `supabase/functions/start-agreement-esign/index.ts` · `"if (!signerEmail) return json(400, { error: "Add a contact email before signing" });"`
-- Each click on **E-sign** prepares a new copy of the agreement with its own signing link, valid for 30 days. — *Source:* `supabase/functions/start-agreement-esign/index.ts` · `"token_expires_at: new Date(Date.now() + 30 * 86400_000).toISOString()"`
-- The agreement is generated from your firm's saved legal name and ABN, and names your profile name as the signer. — *Source:* `supabase/functions/start-agreement-esign/index.ts` · `".select("id, tenant_id, legal_name, abn, contact_email, onboarding_status")"` ; `supabase/functions/start-agreement-esign/index.ts` · `"const signerName = (prof?.full_name as string | undefined) || entity.legal_name || "Authorised signatory";"`
-- The consent box must be ticked: the server refuses a signature without it. The consent wording cites the Electronic Transactions Act 1999. Flagged for domain review (D8). — *Source:* `supabase/functions/usign-public/sign.ts` · `"if (body.consent !== true) return json({ error: "consent_required" }, 400);"` ; `src/pages/SignDocument.tsx` · `"legally binding (Electronic Transactions Act 1999)"`
-- When signing completes, the signed agreement is filed in your pack as the **Subcontractor agreement**, marked verified, and the pack is checked again. — *Source:* `supabase/migrations/20261029150000_cross_tenant_write_ties.sql` · `"'E-signed via usign', current_date, 'verified', now()"` ; `supabase/migrations/20261029150000_cross_tenant_write_ties.sql` · `"PERFORM public.recompute_entity_onboarding(NEW.business_entity_id);"`
-- The **Subcontractor agreement** row also has **Upload**, so a signed copy can be saved like any other document instead. — *Source:* `src/components/entities/OnboardingForm.tsx` · `"{isAgreement && <Button size="sm" variant="outline""`
+- The agreement is a required document for plan-management, support-coordination and care-provider firms alike. — *Source:* `supabase/migrations/20260721030000_subcontractor_onboarding_phase_a.sql` · `"('plan_management','subcontractor_agreement','Subcontractor agreement',true,false,60),"` ; `supabase/migrations/20260721030000_subcontractor_onboarding_phase_a.sql` · `"('provider','subcontractor_agreement','Subcontractor agreement',true,false,60),"`
+- The **Subcontractor agreement** row has **Upload** like every other document, so a saved signed copy counts like any other document. — *Source:* `src/components/entities/OnboardingForm.tsx` · `"doc?.file_path ? "Replace" : "Upload""`
+- The signing page opens only a document kept in the signing envelope's own folder. **E-sign** saves the agreement it prepares in a different folder, so the signing page refuses it. — *Source:* `supabase/functions/usign-public/session.ts` · `"if (!usignPathInEnvelope(envelope.source_document_path, envelope)) return json({ error: "bad_document_path" }, 500);"` ; `supabase/functions/start-agreement-esign/index.ts` · `"agreements/${entityId}-${Date.now()}.pdf"`
+- The signing page shows the same message for every refusal. — *Source:* `src/pages/SignDocument.tsx` · `"if (fnErr) { setError("Could not load this document."); return; }"`
+- Only an active owner or admin of the firm can start **E-sign**, and a contact email must be saved first. — *Source:* `supabase/functions/start-agreement-esign/index.ts` · `"if (!mem || !["owner", "admin"].includes(mem.role)) return json(403, { error: "Only the business owner can sign the agreement" });"` ; `supabase/functions/start-agreement-esign/index.ts` · `"if (!signerEmail) return json(400, { error: "Add a contact email before signing" });"`
 
 ### Not available
-> The signing page has no link back to ProtectorCare, and your onboarding tab doesn't update by itself. When you see **Signed — thank you**, go back to the onboarding tab yourself and refresh it. (GAP-073)
+> **E-sign** on the **Subcontractor agreement** row doesn't work yet. It shows "Opening the agreement to sign — complete it in the new tab, then refresh.", but the signing tab can't load the agreement and shows only "Could not load this document.", although the note under the documents says the agreement can be signed electronically. ProtectorCare has no other copy of the agreement for you to download: ask Protector & Care for one, sign it and upload it (NEW-applicant-28).
 >
-> When ProtectorCare refuses to prepare the agreement, the reason isn't shown: you see only "Edge Function returned a non-2xx status code" (NEW-applicant-21).
+> The signing tab has no link back to your onboarding pack. Close it and go back to the onboarding tab yourself (GAP-073).
 >
-> On the signing page, a link that can't be used shows only "Could not load this document.", and a signature that can't be saved shows only "Something went wrong.", whatever the reason (NEW-applicant-22).
->
-> After **Decline**, the signing page says "The sender has been notified.", but nobody is told (NEW-applicant-23).
+> When ProtectorCare refuses to prepare the agreement, the reason isn't shown: you see only "Edge Function returned a non-2xx status code" (NEW-applicant-21). The signing page shows "Could not load this document." whatever the reason (NEW-applicant-22).
 
 ### Related
 - [Upload your compliance documents](#upload-your-compliance-documents)
@@ -285,19 +274,22 @@ Page: `/entity`
 | "Submitted — under review" for a long time | Protector & Care hasn't reviewed the application yet. Nothing more is needed from you. | Wait for a notification. If you are waiting a long time, contact Protector & Care. |
 
 ### Rules behind it
-- The application moves to **Submitted — under review** by itself when the details and every required document are in. If something stops counting before approval (for example a document's expiry date passes), it moves back to **In progress**. — *Source:* `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"update public.business_entities set onboarding_status='submitted', submitted_at=coalesce(submitted_at,now()), updated_at=now()"` ; `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"update public.business_entities set onboarding_status='onboarding', submitted_at=null, updated_at=now()"`
+- The pack is checked again whenever details or a document are saved. The application moves to **Submitted — under review** by itself when the details and every required document are in, and back to **In progress** if a save leaves something missing. — *Source:* `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"update public.business_entities set onboarding_status='submitted', submitted_at=coalesce(submitted_at,now()), updated_at=now()"` ; `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"update public.business_entities set onboarding_status='onboarding', submitted_at=null, updated_at=now()"`
 - The badge moves from **Not started** to **In progress** only when the business details are saved. — *Source:* `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"case when onboarding_status = 'invited' then 'onboarding' else onboarding_status end"`
 - The progress line counts each required document plus your business details as one item: 8 items for plan-management and support-coordination firms, 6 for care providers. — *Source:* `src/components/entities/OnboardingForm.tsx` · `"const totalItems = requiredReqs.length + 1; // +1 for the details block"` ; `supabase/migrations/20260721030000_subcontractor_onboarding_phase_a.sql` · `"('provider','conflict_of_interest','Conflict-of-interest declaration',false,false,70),"`
 - Applications that are submitted, or waiting on changes, are listed in Protector & Care's approval inbox, oldest submission first. — *Source:* `src/pages/PrtcasApprovalInbox.tsx` · `".in("onboarding_status", ["submitted", "changes_requested"]).order("submitted_at", { ascending: true, nullsFirst: false });"`
 - Every active member of the firm gets a notification when Protector & Care approves, asks for changes or declines. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"case _decision when 'approve' then 'Application approved' when 'request_changes' then 'Changes requested' else 'Application declined' end,"`
 - A declined application is closed and the firm is suspended. Declining always carries a note of at least 5 characters. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"when 'reject' then 'suspended'"` ; `supabase/migrations/20261029130000_two_person_identity.sql` · `"raise exception 'a note is required when requesting changes or rejecting';"`
 - The pack is read-only for approved, suspended and declined firms. — *Source:* `src/components/entities/OnboardingForm.tsx` · `"const readOnly = ["active", "suspended", "rejected"].includes(e.onboarding_status);"`
+- Nothing re-checks a pack that is still being reviewed when a date passes: the daily expiry check looks only at approved firms. — *Source:* `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"WHERE be.onboarding_status = 'active' AND d.expires_at IS NOT NULL AND d.expires_at >= current_date"`
 - After approval, members get a "Compliance document expiring" notification when a document with an expiry date is 90, 30, 7 and 1 day(s) from expiry. When a required document's expiry date passes, the firm is suspended. The check runs daily. — *Source:* `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"v_window := CASE WHEN v_days <= 1 THEN '1d' WHEN v_days <= 7 THEN '1w' WHEN v_days <= 30 THEN '1m' WHEN v_days <= 90 THEN '3m' ELSE NULL END;"` ; `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"UPDATE public.business_entities be SET onboarding_status='suspended', status='suspended', updated_at=now()"` ; `supabase/migrations/20260721030000_subcontractor_onboarding_phase_a.sql` · `"SELECT cron.schedule('subcontractor-doc-expiries', '0 2 * * *',"`
 
 ### Not available
 > If your firm is suspended because a required document expired, the pack is read-only, so you can't upload the renewal here, and a renewed document doesn't lift the suspension by itself. Contact Protector & Care: they must approve your firm again. (GAP-062)
 >
 > Care-provider applicants have no help button on this page. Plan-management and support-coordination applicants can open help and use **Talk to a person**, but the assistant doesn't answer questions until the firm is approved. (GAP-064)
+>
+> A document whose expiry date passes while your application shows **Submitted — under review** doesn't move it back to **In progress**. Nothing checks the pack when a date passes, so the application stays with Protector & Care, expired document and all, until someone saves details or a document. Replace an expired document as soon as it expires, and click **Save** (NEW-applicant-29).
 
 ### Related
 - [Respond when Protector & Care asks for changes](#respond-when-protector--care-asks-for-changes)
@@ -356,8 +348,10 @@ Open the workspace your firm gets once Protector & Care approves it. What you ge
 type.
 
 ### Who can do this
-- Owners and admins of the approved firm. Other members of a plan-management or support-coordination
-  firm keep signing in to `/entity`, which now shows the firm's workspace instead of the pack.
+- Owners and admins of the approved firm. For a plan-management or support-coordination firm, this is
+  only for owners and admins whose login doesn't already belong to another organisation on ProtectorCare
+  (see Not available). Other members of a plan-management or support-coordination firm keep signing in to
+  `/entity`, which now shows the firm's workspace instead of the pack.
 
 ### Before you start
 - Protector & Care has approved your application. Every member gets a notification when it does.
@@ -385,10 +379,13 @@ Page: `/dashboard` (plan-management and support-coordination firms) or `/provide
 | "Submitted — under review" after you sign in | Your firm isn't approved yet. | Wait for the **Application approved** notification. |
 
 ### Rules behind it
-- Approving a plan-management or support-coordination firm creates a ProtectorCare workspace of its own, and makes the firm's owners and admins company admins of it. — *Source:* `supabase/migrations/20261002020700_subcontractor_prtcas_space.sql` · `"insert into public.user_roles (user_id, role) values (m.user_id, 'company_admin') on conflict (user_id, role) do nothing;"`
+- Approving a plan-management or support-coordination firm creates a ProtectorCare workspace of its own. The firm's owners and admins are moved into it as company admins only if their login doesn't already belong to another organisation. — *Source:* `supabase/migrations/20261002020700_subcontractor_prtcas_space.sql` · `"update public.profiles set tenant_id = v_new_tenant, updated_at = now() where id = m.user_id and tenant_id is null;"` ; `supabase/migrations/20261002020700_subcontractor_prtcas_space.sql` · `"insert into public.user_roles (user_id, role) values (m.user_id, 'company_admin') on conflict (user_id, role) do nothing;"`
 - A care-provider subcontractor gets no workspace of its own. It works in a space that PRTCAS manages (BR-1), and its owners and admins are linked to it as provider logins. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"perform public.activate_subcontractor_space(_entity_id);"` ; `supabase/migrations/20261029130000_two_person_identity.sql` · `"perform public._sync_partner_role(m.user_id)"`
 - Where you land after sign-in depends on your logins: company admins go to `/dashboard`, provider logins to `/provider-portal`, and firm members without either to `/entity`. — *Source:* `src/pages/Login.tsx` · `"if (roles.includes("provider")) return "/provider-portal";"` ; `src/pages/Login.tsx` · `"if (roles.includes("partner")) return "/entity";"`
 - Only the firm's owners and admins move to the new workspace. Other members of a plan-management or support-coordination firm keep working at `/entity`. — *Source:* `supabase/migrations/20261002020700_subcontractor_prtcas_space.sql` · `"where bem.entity_id = _entity_id and bem.active and bem.role in ('owner','admin')"`
+
+### Not available
+> If the login of an owner or admin of a plan-management or support-coordination firm already belongs to another organisation on ProtectorCare (for example because you registered with an email that already had a login), approval doesn't move it into your firm's new workspace. It stays in the organisation it already belongs to and opens that organisation's dashboard. Contact Protector & Care before you start working (NEW-firms-15).
 
 ### Related
 - [Check where your application is up to](#check-where-your-application-is-up-to)
