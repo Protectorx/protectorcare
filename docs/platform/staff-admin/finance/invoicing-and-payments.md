@@ -43,7 +43,7 @@ sources:
   - supabase/functions/accounting/sync.ts
   - supabase/functions/_shared/accounting/xero.ts
 covers: [INV-01, INV-02, INV-03, INV-04, PAY-01]
-gaps: [GAP-016, GAP-026, GAP-027, NEW-staff-admin-finance-11, NEW-staff-admin-finance-12, NEW-staff-admin-finance-13, NEW-staff-admin-finance-14, NEW-staff-admin-finance-15, NEW-staff-admin-finance-16, NEW-staff-admin-finance-17, NEW-staff-admin-finance-18, NEW-staff-admin-finance-19, NEW-staff-admin-finance-110]
+gaps: [GAP-016, GAP-026, GAP-027, NEW-staff-admin-finance-21, NEW-staff-admin-finance-11, NEW-staff-admin-finance-12, NEW-staff-admin-finance-13, NEW-staff-admin-finance-14, NEW-staff-admin-finance-15, NEW-staff-admin-finance-16, NEW-staff-admin-finance-17, NEW-staff-admin-finance-18, NEW-staff-admin-finance-19, NEW-staff-admin-finance-110]
 status: current
 last_verified: 444becf
 ---
@@ -189,7 +189,7 @@ Page: `/finance?tab=shifts` · Tab: **From Shifts** (`?tab=shifts`)
 - Only managers, company admins and platform admins can issue invoices. — *Source:* `supabase/migrations/20260929040000_weekly_participant_invoices.sql` · `"Only managers and admins can issue invoices"`
 
 ### Not available
-> Issuing an invoice doesn't send it and doesn't lodge anything. Its NDIS claims are only drafted: there is no direct PRODA lodgement, so claims go to the NDIA through the bulk claim file (GAP-027). Use **Send** on the **Invoices** tab to send the invoice to its contact.
+> Issuing an invoice doesn't send it and doesn't lodge anything. Its NDIS claims are only drafted: there is no direct PRODA lodgement, so claims would go to the NDIA through the bulk claim file (GAP-027), and that file can't be exported at the moment (NEW-staff-admin-finance-21). Use **Send** on the **Invoices** tab to send the invoice to its contact.
 
 ### Related
 - [Get completed shifts onto invoices](#get-completed-shifts-onto-invoices)
@@ -219,6 +219,7 @@ Send an invoice to its contact, or put a weekly invoice in dispute, correct its 
 ### Before you start
 - **Send** uses the email address and phone number of the contact in the invoice's **Customer** column. On a weekly invoice that is the plan manager or support coordinator named on the care plan. A contact ProtectorCare creates for them has a name only, so add an email or phone to it first.
 - Only an issued weekly invoice that is approved, sent, overdue or rejected can be disputed.
+- **Send** isn't shown on a weekly invoice that is still collecting shifts or back in draft after a dispute. Issue or re-issue it first.
 
 ### Where
 | You are | How to get there |
@@ -253,7 +254,6 @@ Page: `/finance?tab=invoices` · Tab: **Invoices** (`?tab=invoices`)
 | You see | What it means | What to do |
 |---|---|---|
 | "No email or phone on client record — add contact details first" | The invoice's contact has no email address or phone number. Nothing was sent and the status didn't change. | Add an email address or phone number to that contact, then click **Send** again. |
-| "This weekly invoice is still collecting shifts for its week. Issue it first (after the week closes), then send it." | The invoice hasn't been issued yet. | Issue it after the week closes, then send it. |
 | "Failed to send invoice" | Sending failed. | Try again. If it keeps failing, contact ProtectorCare support. |
 | "Only an issued, unpaid weekly invoice can be disputed (this one is {status})" | The invoice is paid, cancelled or still a draft. | Nothing to dispute. Record a credit note under **Adjustments** if needed. |
 | "{n} NDIS claim(s) on {number} have already been submitted or paid. They will NOT be changed by this correction; adjust or cancel them with the NDIA separately." | A warning after **Revert to draft**: some claims for this invoice have left draft. Managers are notified too. | Correct the invoice here, and adjust or cancel those claims with the NDIA yourself. |
@@ -370,7 +370,7 @@ Record money received against an invoice, in full or in part. The invoice turns 
 - The Accounting module must be switched on.
 
 ### Before you start
-- The invoice must be issued. A weekly invoice still collecting shifts, or back in draft after a dispute, can't take a payment.
+- A weekly invoice must be issued first: one still collecting shifts, or back in draft after a dispute, can't take a payment.
 - Paid, cancelled and rejected invoices have no **Partial Pay** button.
 
 ### Where
@@ -490,7 +490,7 @@ Page: `/finance?tab=billing` · Tab: **Billing runs** (`?tab=billing`). The same
 - One run is created at a time per organisation, so two people can't batch the same items. — *Source:* `supabase/migrations/20260927150000_billing_runs.sql` · `"one run per tenant at a time, so two people can't batch the same items"`
 
 ### Not available
-> **Mark sent** on a run doesn't send or lodge anything. NDIS claims go to the NDIA through the bulk claim file you upload in myplace, because there is no direct PRODA lodgement, and Support at Home claims are staged and sent nowhere (GAP-027).
+> **Mark sent** on a run doesn't send or lodge anything. NDIS claims would go to the NDIA through the bulk claim file you upload in myplace, because there is no direct PRODA lodgement, and Support at Home claims are staged and sent nowhere (GAP-027). The bulk claim file can't be exported at the moment (NEW-staff-admin-finance-21).
 
 ### Related
 - [Get completed shifts onto invoices](#get-completed-shifts-onto-invoices)

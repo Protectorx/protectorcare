@@ -342,7 +342,7 @@ Page: `/settings/sah-budgets`
 
 ### What you see after
 - "Quarter provisioned (from {date})" — two buckets appear in the table, one for services and one for care management, with **Allocated**, **Spent**, **Committed**, **Available** and **Quarter**.
-- The date in brackets on the button and in the message is the date the page uses as the quarter's start (see Not available).
+- The date in brackets on the button and in the message is the date the page uses as the quarter's start.
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -394,12 +394,12 @@ to the carryover cap. Anything over the cap is forfeited.
 ### Before you start
 - Provision this quarter for the participant first.
 - Run it once per quarter for each participant. Each click adds the carryover again.
-- Last quarter must have been provisioned with the start date that this page works out for it (see Rules behind it).
+- Last quarter must have been provisioned with the start date that this page works out for it, three months before this quarter's start date.
 
 ### Where
 | You are | How to get there |
 |---|---|
-| Company admin, manager or platform admin | There is no menu link. Type `/settings/sah-budgets` after the ProtectorCare address. |
+| Company admin, manager or platform admin | There is no menu link. Use the help guide's Take me there link, or type `/settings/sah-budgets` after the ProtectorCare address. |
 
 Page: `/settings/sah-budgets`
 
@@ -432,6 +432,19 @@ Page: `/settings/sah-budgets`
 
 ### Related
 - [Provision a Support at Home quarter budget](#provision-a-support-at-home-quarter-budget)
+
+### Help guide
+```help-guide
+id: sah-carryover
+version: 1
+keywords: [carryover, carry over, unspent, sah carryover, carryover cap, forfeited, support at home budget, quarter budget]
+roles: [platform_admin, company_admin, manager]
+prtcasOnly: false
+modules: []
+surface: desktop
+route: /settings/sah-budgets
+lead: In Australian time zones carryover fails in the April, July and October quarters. Each click adds the amount again, so click it once and check Allocated afterwards.
+```
 
 ## Check budget use in Budget Reports
 

@@ -21,7 +21,7 @@ sources:
   - supabase/migrations/20260719290000_schedule_run_scheduled_reports.sql
   - supabase/migrations/20260312090403_1329bf8f-68b1-4eaa-ae8c-46b2002d1c29.sql
 covers: [run-schedule-report]
-gaps: [GAP-018, NEW-staff-admin-finance-61, NEW-staff-admin-finance-62, NEW-staff-admin-finance-63, NEW-staff-admin-finance-64, NEW-staff-admin-finance-65, NEW-staff-admin-finance-66, NEW-staff-admin-finance-67]
+gaps: [GAP-015, GAP-018, NEW-staff-admin-finance-61, NEW-staff-admin-finance-62, NEW-staff-admin-finance-63, NEW-staff-admin-finance-64, NEW-staff-admin-finance-65, NEW-staff-admin-finance-66, NEW-staff-admin-finance-67]
 status: current
 last_verified: 444becf
 ---
@@ -76,7 +76,7 @@ Page: `/reporting` · The figures are at the top. The tabs below them don't chan
 | "No invoices in this range" | No invoice was created in the period you picked. | Pick a longer period, or **All time**. |
 | "No tasks in this range" | No task was created in the period you picked. | Pick a longer period, or **All time**. |
 | "No products recorded yet" | Your organisation has no product records. The period makes no difference here. | Nothing to fix if you don't keep stock in ProtectorCare. |
-| "{module} is not switched on" | The Reporting module is off for your organisation. | Ask a company admin to switch it on. **Open Modules** on that screen opens the module list. |
+| "{module} is not switched on" | The Reporting module is off for your organisation. | A company admin switches it on: for company admins and platform admins, **Open Modules** on that screen opens the module list. A manager who clicks it goes back to the dashboard, so ask a company admin (GAP-015). |
 
 ### Rules behind it
 - The period is matched against the date each deal, invoice or task was created, not its issue or due date. — *Source:* `src/pages/Reporting.tsx` · `"const invoices = rawInvoices.filter((i) => inRange(i.created_at, from, to));"`
@@ -140,9 +140,9 @@ Page: `/reporting` · Tab: **Report Builder**, then **Saved Reports**. The tabs 
 | You see | What it means | What to do |
 |---|---|---|
 | "Enter at least one valid recipient email" | None of the text under **Recipients** looks like an email address. | Type full email addresses, separated by commas, then click **Save schedule** again. |
-| "Couldn't schedule" | The schedule wasn't saved. The line under it says why. | Fix what it says, then click **Save schedule** again. |
+| "Couldn't schedule" | No valid recipient email was typed: the line under it reads "Enter at least one valid recipient email". It doesn't appear when the database refuses the save. | Type full email addresses, separated by commas, then click **Save schedule** again. |
 | "No results found. Adjust filters and try again." | Nothing matches your filters, or the database refused the query: for example **Contains** on a number, date or status column, a status typed differently from how it is stored, or a **Helpdesk Tickets** report that includes **Ticket #**. | Loosen or remove filters. Type values exactly as they appear in the results. For **Helpdesk Tickets**, pick columns other than **Ticket #**. |
-| "{module} is not switched on" | The Reporting module is off for your organisation. | Ask a company admin to switch it on. **Open Modules** on that screen opens the module list. |
+| "{module} is not switched on" | The Reporting module is off for your organisation. | A company admin switches it on: for company admins and platform admins, **Open Modules** on that screen opens the module list. A manager who clicks it goes back to the dashboard, so ask a company admin (GAP-015). |
 
 ### Rules behind it
 - The builder reads at most 100 rows of your organisation's records, and leaves out deleted invoices, deals, employees, products and leads. — *Source:* `src/components/ReportBuilder.tsx` · `".eq("tenant_id", tenantId).limit(100)"` ; `src/components/ReportBuilder.tsx` · `"const softDeleteTables = ["invoices", "crm_deals", "employees", "products", "leads"];"`
@@ -168,6 +168,8 @@ Page: `/reporting` · Tab: **Report Builder**, then **Saved Reports**. The tabs 
 > **PDF** doesn't give you a printable report. Use **CSV** or **Excel**. (NEW-staff-admin-finance-65)
 
 > Nothing in the app shows when a schedule last ran or whether its emails went out. A schedule that can't run is skipped every day without a message, for example one for a report saved before scheduled emails were added in July 2026. Ask a recipient to confirm the first email arrives. If it doesn't, **Run** the saved report, **Save** it again under a new name and schedule the new one. (NEW-staff-admin-finance-66)
+
+> "Scheduled" appears even when the schedule wasn't saved, because the page doesn't check the database's answer. After you click **Save schedule**, check the report's row on **Saved Reports**: if it doesn't show the frequency you chose, the schedule wasn't saved. (NEW-staff-admin-finance-66)
 
 ### Related
 - [Run or delete a saved report](#run-or-delete-a-saved-report)
@@ -262,7 +264,7 @@ Page: `/reporting` · Tab: **Saved Reports**. The tabs don't change the page add
 | You see | What it means | What to do |
 |---|---|---|
 | "Enter at least one valid recipient email" | None of the text under **Recipients** looks like an email address. | Type full email addresses, separated by commas. To stop the emails altogether, use **Remove schedule** instead. |
-| "Couldn't schedule" | The change wasn't saved. The line under it says why. | Fix what it says, then click **Save schedule** again. |
+| "Couldn't schedule" | No valid recipient email was typed: the line under it reads "Enter at least one valid recipient email". It doesn't appear when the database refuses the change. | Type full email addresses, separated by commas, then click **Save schedule** again. |
 
 ### Rules behind it
 - Saving a changed schedule updates only the frequency and recipients, so the next run stays on the date already set. For example, a monthly schedule changed to daily waits until its monthly date before the first daily email. — *Source:* `src/pages/Reporting.tsx` · `".update({ frequency, recipients: emails })"`
@@ -271,6 +273,8 @@ Page: `/reporting` · Tab: **Saved Reports**. The tabs don't change the page add
 
 ### Not available
 > Nothing in the app shows when a schedule last ran, when it will run next, or whether its emails went out. Ask a recipient if you need to know. (NEW-staff-admin-finance-66)
+
+> "Scheduled" and "Schedule removed" appear even when the change wasn't saved, because the page doesn't check the database's answer. Check the report's row on **Saved Reports** afterwards: it shows the frequency the schedule really has, and **Schedule** when there is none. (NEW-staff-admin-finance-66)
 
 ### Related
 - [Build, save and schedule a report](#build-save-and-schedule-a-report)

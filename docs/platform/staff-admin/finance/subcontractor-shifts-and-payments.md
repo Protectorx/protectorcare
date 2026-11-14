@@ -29,7 +29,7 @@ sources:
   - supabase/migrations/20260816140000_phase5_claiming_gates.sql
   - supabase/migrations/20260718250000_ndis_papl_catalogue.sql
 covers: [AUTH-01, AUTH-02, AUTH-03, COORD-BILL-01, PAY-02]
-gaps: [GAP-016, GAP-032, GAP-033, GAP-070, NEW-staff-admin-finance-51, NEW-staff-admin-finance-52, NEW-staff-admin-finance-53, NEW-staff-admin-finance-54, NEW-staff-admin-finance-55, NEW-staff-admin-finance-56]
+gaps: [GAP-016, GAP-032, GAP-033, GAP-070, NEW-staff-admin-finance-51, NEW-staff-admin-finance-52, NEW-staff-admin-finance-53, NEW-staff-admin-finance-54, NEW-staff-admin-finance-55, NEW-staff-admin-finance-56, NEW-staff-admin-finance-57]
 status: current
 last_verified: 444becf
 ---
@@ -43,8 +43,9 @@ share of the amount billed, which a Tier 2 user records as paid once the money h
 page covers those sign-offs on **Subcontractor Claims**, paying remittances and billing coordination time on
 **Billing Ops**, and holding payments to a payee on **Restricted payments**. ProtectorCare never moves money
 itself: **Mark paid** records a transfer you made from your bank. Every list here shows only your own
-organisation's records. An approved subcontractor works in a space inside the PRTCAS workspace, so the
-sign-off lists normally fill up there.
+organisation's records, and both sign-offs must come from people in the shift's own organisation. An
+approved subcontractor works in a space inside the PRTCAS workspace, so the sign-off lists normally fill
+up there, and both sign-offs are given there.
 
 ## Authorise a subcontractor's shift (coordinator sign-off)
 
@@ -54,7 +55,8 @@ The shift is billed only once two different people have signed it: a coordinator
 
 ### Who can do this
 - Managers, company admins and platform admins of the organisation the shift belongs to give the coordinator sign-off, **Authorise (SC)** ("SC" is the support coordinator). The server checks both the role and the organisation.
-- [PRTCAS operators](../../_glossary.md#prtcas) (platform admins, and company admins of the PRTCAS workspace) also see **Authorise (PRTCAS)** and give the PRTCAS sign-off. One person can never give both sign-offs on the same shift.
+- [PRTCAS operators](../../_glossary.md#prtcas) (platform admins, and company admins of the PRTCAS workspace) also see **Authorise (PRTCAS)** and give the PRTCAS sign-off, but only on shifts of the organisation they belong to: the server checks the organisation before the role. A subcontractor's shifts normally sit in the PRTCAS workspace, so PRTCAS signs them there. In any other organisation, only a platform admin who belongs to it can give the PRTCAS sign-off.
+- One person can never give both sign-offs on the same shift.
 - Auditor logins can't give either sign-off.
 
 ### Before you start
@@ -97,7 +99,8 @@ Page: `/admin/subcontractor-claims` · Card: **Shift authorisations**
 | "Nothing was recorded: the amount you were shown wasn't sent with your decision." | The page didn't send the amount it showed, so the server refused the sign-off. | Reload the page, check the amount, then sign or reject again. |
 
 ### Rules behind it
-- The coordinator sign-off needs a manager, company admin or platform admin of the shift's own organisation. The PRTCAS sign-off needs a PRTCAS operator. — *Source:* `supabase/migrations/20261029120000_subcontractor_claim_two_legs.sql` · `"if public.get_user_tenant_id(v_uid) is distinct from s.tenant_id then"` ; `supabase/migrations/20261029120000_subcontractor_claim_two_legs.sql` · `"The PRTCAS (provider) leg: any PRTCAS operator"`
+- Both sign-offs need someone in the shift's own organisation: the coordinator sign-off a manager, company admin or platform admin, and the PRTCAS sign-off a PRTCAS operator. The organisation is checked first, so a PRTCAS operator from another organisation is refused. — *Source:* `supabase/migrations/20261029120000_subcontractor_claim_two_legs.sql` · `"if public.get_user_tenant_id(v_uid) is distinct from s.tenant_id then"` ; `supabase/migrations/20261029120000_subcontractor_claim_two_legs.sql` · `"The PRTCAS (provider) leg: any PRTCAS operator"`
+- A PRTCAS operator is a platform admin, or a company admin of the PRTCAS workspace. The **Shift authorisations** card lists only your own organisation's shifts. — *Source:* `supabase/migrations/20260928130000_admin_prtcas_design.sql` · `"and exists (select 1 from public.tenants t"` ; `supabase/migrations/20261029120000_subcontractor_claim_two_legs.sql` · `"where cs.tenant_id = public.get_user_tenant_id(auth.uid())"`
 - Two different people must sign: the server refuses a second sign-off from the person who gave the first. Auditor logins are refused outright. — *Source:* `supabase/migrations/20261029120000_subcontractor_claim_two_legs.sql` · `"the same person cannot provide both authorization legs"` ; `supabase/migrations/20261029120000_subcontractor_claim_two_legs.sql` · `"raise exception 'auditor_login_cannot_sign'"`
 - Your sign-off carries the amount and support item the row showed. If the shift now bills anything else, to the cent, nothing is recorded. — *Source:* `supabase/migrations/20261029120000_subcontractor_claim_two_legs.sql` · `"raise exception 'amount_changed'"` ; `src/lib/subcontractor-claims.ts` · `"So what a sign-off covers is the amount and the item its signer saw."`
 - When the other person has already signed for a different amount, unit or item, their sign-off is cleared and yours counts as the first. — *Source:* `supabase/migrations/20261029120000_subcontractor_claim_two_legs.sql` · `"perform public._reset_shift_legs(_shift_id, 'amount_at_sign_off');"`
@@ -109,7 +112,7 @@ Page: `/admin/subcontractor-claims` · Card: **Shift authorisations**
 - A visit staged as a subcontractor claim is not listed in this card; it is signed from the claims table. — *Source:* `supabase/migrations/20261029120000_subcontractor_claim_two_legs.sql` · `"a staged subcontractor visit is signed from the claims list"`
 
 ### Not available
-> You can't give the PRTCAS sign-off unless you are a PRTCAS operator: the **Authorise (PRTCAS)** button appears only for them. A coordinator's sign-off alone never bills the shift, so a PRTCAS operator must sign it too. (GAP-032)
+> You can't give the PRTCAS sign-off unless you are a PRTCAS operator who belongs to the shift's organisation: the **Authorise (PRTCAS)** button appears only for PRTCAS operators, and the server refuses one from another organisation. A coordinator's sign-off alone never bills the shift, so these sign-offs are given in the PRTCAS workspace, where a subcontractor's shifts normally sit. (GAP-032)
 
 ### Related
 - [Sign or reject a subcontractor delivery claim](#sign-or-reject-a-subcontractor-delivery-claim)
@@ -126,7 +129,7 @@ prtcasOnly: false
 modules: []
 surface: desktop
 route: /admin/subcontractor-claims
-lead: Your sign-off is the coordinator one. A PRTCAS operator gives the PRTCAS sign-off.
+lead: Your sign-off is the coordinator one. A PRTCAS operator in the shift's own organisation gives the PRTCAS sign-off, normally in the PRTCAS workspace.
 ```
 
 ## Sign or reject a subcontractor delivery claim
@@ -136,7 +139,7 @@ Give your coordinator sign-off on a delivery claim a subcontractor staged, or re
 Each claim needs two sign-offs from two different people before the visit is billed and the subcontractor's remittance is created.
 
 ### Who can do this
-- Managers, company admins and platform admins sign the coordinator leg (**Sign as coordinator**). A PRTCAS operator is offered the PRTCAS leg (**Sign as PRTCAS**) while that leg is still open.
+- Managers, company admins and platform admins of the claim's own organisation sign the coordinator leg (**Sign as coordinator**). A PRTCAS operator of that organisation is offered the PRTCAS leg (**Sign as PRTCAS**) while that leg is still open.
 - Any of them can reject a claim that hasn't been decided. Auditor logins can't sign or reject.
 
 ### Before you start
@@ -219,7 +222,7 @@ ProtectorCare doesn't move the money: you transfer it from your bank, then recor
 - [Tier 2](../../_glossary.md#tier-1-tier-2) users: managers, company admins and platform admins of the organisation the remittance belongs to. A platform admin of another organisation is refused.
 - Every payment step needs a session verified with MFA ([AAL2](../../_glossary.md#aal2)).
 - With Tier 2 dual approval on, two different Tier 2 users are needed: one requests the payment and the other pays it.
-- Releasing holds needs a Tier 2 user who isn't part of that subcontractor. It doesn't ask for MFA.
+- Releasing holds needs a Tier 2 user who isn't part of that subcontractor.
 
 ### Before you start
 - Turn on MFA and verify this session with it. Without it, **Request payment** and **Mark paid** stay greyed out (GAP-033).
@@ -268,8 +271,7 @@ Page: `/admin/billing-ops` · Section: **Subcontractor remittances**. When dual 
 - With dual approval on, a payment needs a request first, and the person who requested it can't pay it. — *Source:* `supabase/migrations/20261002050300_tier2_remittance_tenant_mfa_exports.sql` · `"IF v_self THEN RAISE EXCEPTION 'second_approver_required'"` ; `supabase/migrations/20261002050000_tier2_dual_approval.sql` · `"if not public._dual_factor_on() then raise exception 'dual_factor_off'; end if;"`
 - Dual approval is one switch for the whole platform. It is on unless a PRTCAS operator turns it off. — *Source:* `supabase/migrations/20260928130000_admin_prtcas_design.sql` · `"('dual_factor_override', 'true'::jsonb)"` ; `supabase/migrations/20260928130000_admin_prtcas_design.sql` · `"create or replace function public.prtcas_set_dual_factor(_on boolean)"`
 - A new remittance is put on hold when its subcontractor has two or more unresolved compliance faults in the last 90 days, and a held remittance can't be paid. — *Source:* `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"Two or more unresolved compliance faults in the last 90 days."` ; `supabase/migrations/20261002050300_tier2_remittance_tenant_mfa_exports.sql` · `"This remittance is on hold: %. Resolve the compliance faults first."`
-- **Release holds** resolves every open fault of that subcontractor in your organisation and returns its held remittances to pending. You can't release your own organisation's holds. — *Source:* `supabase/migrations/20260929000100_audit_money_write_security.sql` · `"update public.provider_remittances set status = 'pending', updated_at = now()"` ; `supabase/migrations/20260929000100_audit_money_write_security.sql` · `"You cannot release compliance holds on your own organisation"`
-- A shift whose remittance was adjusted settles as one net amount across all its unpaid rows. — *Source:* `supabase/migrations/20261002050300_tier2_remittance_tenant_mfa_exports.sql` · `"An adjusted shift settles its net across all unpaid rows at once"`
+- **Release holds** resolves every open fault of that subcontractor in your organisation and returns its held remittances to pending. For a platform admin it resolves the subcontractor's faults and releases its held remittances in every organisation. You can't release your own organisation's holds. — *Source:* `supabase/migrations/20260929000100_audit_money_write_security.sql` · `"update public.provider_remittances set status = 'pending', updated_at = now()"` ; `supabase/migrations/20260929000100_audit_money_write_security.sql` · `"and (v_platform or tenant_id = v_tenant);"` ; `supabase/migrations/20260929000100_audit_money_write_security.sql` · `"You cannot release compliance holds on your own organisation"`- A shift whose remittance was adjusted settles as one net amount across all its unpaid rows. — *Source:* `supabase/migrations/20261002050300_tier2_remittance_tenant_mfa_exports.sql` · `"An adjusted shift settles its net across all unpaid rows at once"`
 - **Mark paid** only changes the remittance's status to paid; it moves no money. — *Source:* `supabase/migrations/20261002050300_tier2_remittance_tenant_mfa_exports.sql` · `"SET status = 'paid', paid_at = now(), paid_by = v_uid, updated_at = now()"`
 - By default nothing checks that the funder has paid before you record a remittance as paid. Check that yourself first. — *Source:* `supabase/migrations/20260816140000_phase5_claiming_gates.sql` · `"require_funder_payment_before_remittance boolean not null default false"`
 - A negative row (a reversal after an adjustment) is recovered from the subcontractor, not paid: its buttons say **Request recovery sign-off**, **Approve & mark recovered** or **Mark recovered**. — *Source:* `src/pages/BillingOps.tsx` · `"Request recovery sign-off"`
@@ -281,6 +283,8 @@ Page: `/admin/billing-ops` · Section: **Subcontractor remittances**. When dual 
 > **Billing Ops** names each subcontractor only as **Provider** and a short code. To see the subcontractor's name, use **Awaiting payment** on **Subcontractor Claims**. (NEW-staff-admin-finance-55)
 
 > The fee percentage written in the Subcontractor Claims page description isn't confirmed. Go by the fee shown on each remittance row. (GAP-070)
+
+> **Release holds** asks for no MFA and no second approver, unlike paying, and it makes the held money payable straight away. Check that the subcontractor's compliance faults really are dealt with before you release. (NEW-staff-admin-finance-57)
 
 ### Related
 - Guide `turn-on-mfa`
@@ -311,7 +315,7 @@ The draft entries come from the time coordinators log in Client Management.
 
 ### Before you start
 - Draft entries exist. They are created when a manager or admin picks a participant in the **Coordinating** bar in Client Management: time counts while that participant stays selected, and each call counts from **Start call** to **End call**.
-- Each entry is priced when the time is logged. An entry with no price shows **No rate** and can't be billed.
+- Each entry is priced when the time is logged, from the published NDIA price catalogue, not your organisation's Price Guide. An entry with no price shows **No rate** and can't be billed.
 
 ### Where
 | You are | How to get there |
@@ -334,14 +338,14 @@ Page: `/admin/billing-ops` · Section: **Coordination billing**
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "No rate" | The entry was priced at $0.00, because the price guide had no price for the item on the day the time was logged. | It can't be re-priced on this screen. Contact ProtectorCare support. |
+| "No rate" | The entry was priced at $0.00, because the published NDIA price catalogue had no price for support item 07_002_0106_8_3 on the day the time was logged, or the price couldn't be looked up. Your organisation's Price Guide isn't used, so adding the item there changes nothing. | It can't be re-priced on this screen. Contact ProtectorCare support. |
 | "Couldn't bill: {reason}" | Billing was refused. When the reason is `not_draft`, someone else billed this entry first. | For `not_draft`, click **Refresh**. For any other reason, contact ProtectorCare support. |
 | "invoice {number} was created but the entry could not be marked billed" | The invoice was created, but the entry is still listed as a draft. | Don't click **Approve & bill** again: that would create a second invoice for the same time. Contact ProtectorCare support. |
 | "Couldn't load coordination billing: {message}" | The list couldn't be read. | Click **Refresh**. |
 
 ### Rules behind it
 - Coordination time bills the participant picked in the **Coordinating** bar. Time on their records counts only while you are active (it stops after 2 minutes idle), and a session or call under 10 seconds isn't billed. — *Source:* `src/pages/ClientManagement.tsx` · `"Coordinator time bills the SELECTED participant"` ; `src/hooks/use-coordinator-session.ts` · `"const IDLE_TIMEOUT_MS = 120000;"` ; `src/hooks/use-coordinator-session.ts` · `"const MIN_SESSION_SECONDS = 10;"`
-- Each entry is priced at the price guide's national price for support item 07_002_0106_8_3 on the day the time is logged. — *Source:* `src/hooks/use-coordinator-session.ts` · `"07_002_0106_8_3"` ; `supabase/migrations/20260718250000_ndis_papl_catalogue.sql` · `"ELSE c.price_national"`
+- Each entry is priced at the national price for support item 07_002_0106_8_3 in ProtectorCare's copy of the published NDIA price catalogue, on the day the time is logged. Your organisation's Price Guide isn't used. If the catalogue has no price, or the lookup fails, the entry is priced at $0.00. — *Source:* `src/hooks/use-coordinator-session.ts` · `"07_002_0106_8_3"` ; `src/hooks/use-coordinator-session.ts` · `"_geography: "national","` ; `supabase/migrations/20260718250000_ndis_papl_catalogue.sql` · `"FROM ndis.papl_catalogue c"` ; `src/hooks/use-coordinator-session.ts` · `"unitPrice = Number(cap) || 0;"`
 - **Approve & bill** creates the invoice (due in 14 days), adds a draft NDIS claim and marks the entry billed. Only a draft entry can be billed. — *Source:* `src/lib/coordination-billing.ts` · `"INV-COORD"` ; `src/lib/coordination-billing.ts` · `"14 * 86400000"` ; `src/lib/coordination-billing.ts` · `"Auto-generated from approved coordination time."` ; `src/lib/coordination-billing.ts` · `"not_draft"`
 - The budget debit and the NDIS claim draft are best effort: if either fails, the entry is still billed and the success message still shows. — *Source:* `src/lib/coordination-billing.ts` · `"Coordination budget debit failed (non-fatal)"` ; `src/lib/coordination-billing.ts` · `"Coordination NDIS claim draft failed (non-fatal)"`
 - Only managers, company admins and platform admins can write coordination entries. — *Source:* `supabase/migrations/20260929000100_audit_money_write_security.sql` · `"'coordinator_billing_entries', 'tenant_ccss_credentials'];"`

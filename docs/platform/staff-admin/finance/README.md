@@ -4,8 +4,9 @@ These pages are for company admins, managers and platform admins handling the mo
 turning completed shifts into weekly invoices, sending and correcting invoices, recording payments,
 billing runs, the NDIS price guide and NDIS claims, Support at Home claims and budgets, NDIS funding
 periods, subcontractor sign-offs and remittances, and the Reporting page. ProtectorCare doesn't lodge
-claims with the NDIA or Services Australia: it drafts, checks and exports them, and you send them
-yourself (GAP-027).
+claims with the NDIA or Services Australia: it drafts and checks them, and you send them yourself
+(GAP-027). The NDIS bulk claim file can't be exported at the moment, because every row fails on
+RegistrationNumber (NEW-staff-admin-finance-21).
 
 Help persona: staff_admin. The guides on these pages are generated into
 `src/lib/help/generated/staff-admin-finance.ts` by `npm run docs:guides -- staff-admin/finance`.
@@ -28,8 +29,10 @@ id where they describe them. They go to the owner for the register (decision D9)
 the first digit is the page (1 invoicing-and-payments, 2 ndis-pricing-and-claims,
 3 aged-care-claims-and-budgets, 4 ndis-funding-periods, 5 subcontractor-shifts-and-payments, 6 reporting)
 and the rest counts within that page, so 110 is the tenth gap on page 1. Everything here was traced in the
-repository's code at commit 444becf, not run against a live database. Entries marked *Security* need a fix,
-not only a docs note, and are not described on a page. Entries marked *Not cited* are recorded here only.
+repository's code at commit 444becf, not run against a live database. Entries marked *Security* need a fix
+in the code, not only a docs note. A page mentions one only where its reader needs to know it to act
+safely, in a Not available callout, and never says how it could be misused; otherwise the page just avoids
+claiming the protection is complete. Entries marked *Not cited* are recorded here only.
 
 ### Invoicing and payments
 
@@ -103,10 +106,10 @@ not only a docs note, and are not described on a page. Entries marked *Not cited
   (`c.registration_number || provider.registrationNumber`); no migration writes
   `ndis_claims.registration_number`.
 - NEW-staff-admin-finance-22: The bulk claim price check (loadCurrentPriceGuide) filters
-  `.lte("effective_from", today)`, which leaves out rows with no `effective_from`. Items imported with
-  **Upload CSV / XLSX** never get effective dates, and **Add Item** leaves them optional with no column
-  default, so those items show "SupportNumber … not found in the current NDIS price guide". The price guide
-  has no edit action, so the only fix is to delete each item and add it again by hand. Evidence:
+  `.lte("effective_from", today)`, which leaves out rows with no `effective_from`. Items first added with
+  **Upload CSV / XLSX** never get effective dates (the upsert leaves an existing item's dates alone), and
+  **Add Item** leaves them optional with no column default, so those items show "SupportNumber … not found
+  in the current NDIS price guide". The price guide has no edit action, so the only fix is to delete each item and add it again by hand. Evidence:
   `src/lib/ndis-claim-repo.ts`; `supabase/functions/fetch-ndis-price-guide/index.ts` (rows carry no
   `effective_from`); `supabase/migrations/20260401050258_363b34ca-005f-43e4-a0d1-613df3207363.sql`
   (`effective_from date`, no default); `src/components/client-management/NDISPriceGuide.tsx` (delete only).
@@ -152,7 +155,8 @@ not only a docs note, and are not described on a page. Entries marked *Not cited
   example) can call it directly and overwrite the price guide, bypassing the staff-only write policy on
   `ndis_price_guide`. Evidence: `supabase/functions/fetch-ndis-price-guide/index.ts` (checks only the user
   and `profile.tenant_id`); `supabase/migrations/20260929000100_audit_money_write_security.sql`
-  (`ndis_price_guide` is in the staff tables).
+  (`ndis_price_guide` is in the staff tables). Not described on the page, which says only that the Price
+  Guide screen and the table's write rules allow managers and admins.
 - NEW-staff-admin-finance-210: The **Claim gates** dialog on the **Claims** tab opens for managers, but the
   `cgc_write` policy lets only company_admin and platform_admin save, so a manager's **Save** shows a raw
   row-level security error. Evidence: `src/components/client-management/ClaimGateSettings.tsx`;
@@ -294,7 +298,8 @@ not only a docs note, and are not described on a page. Entries marked *Not cited
   `record_funder_payment` or `funder_paid_at`.
 - NEW-staff-admin-finance-57 (*Security*): **Release holds** makes held money payable with no MFA and no
   second approver, and a platform admin's release isn't limited to its own organisation, unlike the paying
-  functions, which are own-organisation only. The page states the no-MFA rule. Evidence:
+  functions, which are own-organisation only. The page warns about the missing MFA and second approver in a
+  Not available callout, and states the platform-admin scope under Rules behind it. Evidence:
   `supabase/migrations/20260929000100_audit_money_write_security.sql` release_contractor_faults
   (`(v_platform or tenant_id = v_tenant)`, no `_is_aal2` check).
 
@@ -334,9 +339,11 @@ not only a docs note, and are not described on a page. Entries marked *Not cited
   email outcome are never shown (`last_run_at` and `next_run_at` aren't read by the UI). A schedule that
   can't run (a deleted saved report, a report saved before 2026-07-19 with no `table` in its
   `query_config`, or a query error) is skipped every day with no message and its `next_run_at` never
-  moves. Editing a schedule doesn't reset `next_run_at`, and "Scheduled" shows even if the save was
-  refused, because the write's error isn't checked. Evidence: `supabase/functions/run-scheduled-reports/index.ts`
-  (`skipped: "no_table"`); `src/pages/Reporting.tsx` scheduleMutation (insert/update error unchecked);
+  moves. Editing a schedule doesn't reset `next_run_at`, and "Scheduled" (or "Schedule removed") shows
+  even if the save or delete was refused, because the write's error isn't checked; "Couldn't schedule"
+  only ever appears for the recipient check. Evidence: `supabase/functions/run-scheduled-reports/index.ts`
+  (`skipped: "no_table"`); `src/pages/Reporting.tsx` scheduleMutation (insert/update error unchecked) and
+  unscheduleMutation (delete error unchecked);
   `report_schedules` has no foreign key to `report_definitions`
   (`supabase/migrations/20260719280000_report_schedules.sql`).
 - NEW-staff-admin-finance-67: Chart **Export** on the Reporting page shows "Exported" even when the chart is

@@ -62,6 +62,8 @@ Company admins open Client Management from the sidebar. Managers have no sidebar
 it from the search palette (GAP-016). Logins that belong to a subcontractor business don't see **Claims**,
 **Bookings** or **HCP Price Upload**: subcontractors work under PRTCAS and don't claim (BR-1).
 
+> Not available: the bulk claim file can't be exported at the moment. Every row fails with RegistrationNumber is required, because the file reads your registration number from a business profile this page can't fill in, so **Export** stays greyed out. Contact ProtectorCare support before you plan to send NDIS claims this way. (NEW-staff-admin-finance-21)
+
 ## Add an item to the NDIS price guide
 
 ### What it's for
@@ -70,7 +72,7 @@ pricing pick support items from this list.
 
 ### Who can do this
 - Company admins, managers and platform admins. The Client Management page admits only these three roles,
-  and the database accepts price guide changes only from them.
+  and the price guide table's write rules accept changes only from them.
 
 ### Before you start
 - Choose **National Disability** in the selector at the top right. With **Aged Care** chosen, **Price Guide** shows the Support at Home price guide instead.
@@ -105,7 +107,7 @@ Page: `/client-management?tab=pricing` · Tab: **Price Guide** (`?tab=pricing`)
 | `ndis_price_guide_tenant_item_unique` | Your price guide already has an item with that number. Each number can be listed once. | There is no edit button. To change the item, remove it, then add it again. |
 
 ### Rules behind it
-- Only managers, company admins and platform admins can add, change or delete price guide items; the database refuses anyone else. — *Source:* `supabase/migrations/20260929000100_audit_money_write_security.sql` · `"'ndis_claims', 'ndis_price_guide',"` ; `supabase/migrations/20260929000100_audit_money_write_security.sql` · `"else 'public.is_tenant_staff(auth.uid())' end;"`
+- The price guide table's write rules accept additions, changes and deletions only from managers, company admins and platform admins, and the Price Guide screen is on a page only they can open. — *Source:* `supabase/migrations/20260929000100_audit_money_write_security.sql` · `"'ndis_claims', 'ndis_price_guide',"` ; `supabase/migrations/20260929000100_audit_money_write_security.sql` · `"else 'public.is_tenant_staff(auth.uid())' end;"`
 - Each support item number appears once in an organisation's price guide. — *Source:* `supabase/migrations/20260403045438_9f1a40b8-474a-48c0-9788-0a071b78959f.sql` · `"UNIQUE (tenant_id, support_item_number)"`
 - **Add Item** at the bottom of the form stays greyed out until **Item Number** and **Item Name** are filled in. — *Source:* `src/components/client-management/NDISPriceGuide.tsx` · `"disabled={!form.support_item_number || !form.support_item_name || createMut.isPending}"`
 - A price box left empty is saved as $0.00. — *Source:* `src/components/client-management/NDISPriceGuide.tsx` · `"price_national: Number(form.price_national) || 0,"`
@@ -152,13 +154,13 @@ Page: `/client-management?tab=pricing` · Tab: **Price Guide** (`?tab=pricing`)
 
 ### What you see after
 - "Successfully imported {n} NDIS price guide items" — the items are in your price guide. An item already listed with the same number is replaced by the file's name, group, unit and prices.
-- Items saved from a file have no **Effective From** or **Effective To** date.
+- Items new to your price guide have no **Effective From** or **Effective To** date. Items already listed keep the dates they had.
 - If you click **Sync from NDIA** instead, you see "Download the NDIS Support Catalogue CSV from ndis.gov.au/providers/pricing-arrangements, then use 'Upload CSV' to import." and nothing is imported. The button the message calls Upload CSV is **Upload CSV / XLSX**.
 
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "Edge Function returned a non-2xx status code" | The import was refused and nothing was saved. The file is over 5 MB or 50,000 rows, has no data rows, has no support item number or name column, or the save failed. The screen doesn't say which. | Check you chose the catalogue itself (for Excel, with the catalogue on the first sheet), then try again. If it keeps failing, contact ProtectorCare support. |
+| "Edge Function returned a non-2xx status code" | The import was refused or stopped. The file is over 5 MB or 50,000 rows, has no data rows, has no support item number or name column, or the save failed. The screen doesn't say which. Items are saved 500 at a time, so when the save fails part-way through a large file, the items saved before the failure stay in your price guide. | Check you chose the catalogue itself (for Excel, with the catalogue on the first sheet). Check the price guide list before you upload again, because some items may already be saved. If it keeps failing, contact ProtectorCare support. |
 
 ### Rules behind it
 - **Sync from NDIA** never downloads anything: the NDIA has no public price API, so it only returns the download address. — *Source:* `supabase/functions/fetch-ndis-price-guide/index.ts` · `"The NDIA does not provide a public API."`
@@ -166,13 +168,14 @@ Page: `/client-management?tab=pricing` · Tab: **Price Guide** (`?tab=pricing`)
 - Files over 5 MB or 50,000 rows are refused. — *Source:* `supabase/functions/fetch-ndis-price-guide/index.ts` · `"const MAX_CSV_BYTES = 5 * 1024 * 1024;"` ; `supabase/functions/fetch-ndis-price-guide/index.ts` · `"const MAX_CSV_ROWS = 50_000;"`
 - An item number already in your price guide is overwritten, not added twice. If the file lists a number more than once, the last row wins. — *Source:* `supabase/functions/fetch-ndis-price-guide/index.ts` · `"onConflict: "tenant_id,support_item_number""` ; `supabase/functions/fetch-ndis-price-guide/index.ts` · `"Deduplicate rows by support_item_number (last occurrence wins)"`
 - A row with no unit is saved with the unit Hour, and a price that can't be read is saved as 0. — *Source:* `supabase/functions/fetch-ndis-price-guide/index.ts` · `"cols[colMap.unit]?.trim() || "Hour""` ; `supabase/functions/fetch-ndis-price-guide/index.ts` · `"return isNaN(n) ? 0 : n;"`
-- The import doesn't write start or end dates, so a newly imported item has none and the bulk claim check doesn't count it. — *Source:* `src/lib/ndis-claim-repo.ts` · `".lte("effective_from", today)"`
+- The import doesn't write start or end dates. A newly imported item has none, so the bulk claim check doesn't count it, and an item already listed keeps the dates it had. — *Source:* `src/lib/ndis-claim-repo.ts` · `".lte("effective_from", today)"` ; `supabase/functions/fetch-ndis-price-guide/index.ts` · `"onConflict: "tenant_id,support_item_number""`
+- Items are saved in batches of 500. When a batch fails, the import stops there, and the batches saved before it stay saved. — *Source:* `supabase/functions/fetch-ndis-price-guide/index.ts` · `"const batchSize = 500;"` ; `supabase/functions/fetch-ndis-price-guide/index.ts` · `"imported_so_far: inserted"`
 - A cell that starts like a spreadsheet formula is saved with a leading quote, so it can't run as a formula if the list is exported again. — *Source:* `supabase/functions/fetch-ndis-price-guide/index.ts` · `"prefix every offending cell with a"`
 
 ### Not available
 > **Sync from NDIA** reads as if it fetches the official price list, but it never downloads anything. It only tells you where to get the file, so always finish with **Upload CSV / XLSX**. (NEW-staff-admin-finance-23)
 
-> Items loaded from a file have no **Effective From** date, so the bulk claim check doesn't find them. Each one has to be removed and added again with a date before its claims can be exported. (NEW-staff-admin-finance-22)
+> Items added to your price guide from a file have no **Effective From** date, so the bulk claim check doesn't find them. Each one has to be removed and added again with a date before its claims can be exported. (NEW-staff-admin-finance-22)
 
 > When an import is refused, the screen shows only "Edge Function returned a non-2xx status code", never the reason. (NEW-staff-admin-finance-27)
 
@@ -324,7 +327,7 @@ Page: `/client-management?tab=ndis_claims` · Tab: **Claims** (`?tab=ndis_claims
 | "Price cap exceeded: {item} is capped at {cap} for {date} but this claim is priced at {price}. Reprice the line or claim it as a quoted support." | Your organisation refuses claims above the published cap, and this unit price is higher. | Lower the **Unit Price ($)** to the cap or below, or ask a company admin about the claim gates. |
 | "No published price cap found for {item} on {date}, and this organisation requires every claim to be cap-verified." | Your organisation's claim gates are set to strict, and no published cap exists for this item on that date. | Check the item number and dates, or ask a company admin about the claim gates. |
 | "Outside the claim window: the support was delivered {days} days ago and the window is {window} days (statutory {statutory} days under Act No. 66 of 2026{note})." | The service date is older than the claim window allows. | The claim can't be created. Check **Service from**. |
-| "This claim spans a funding period boundary: delivery runs {from} to {to} but the period ends {end}. Split the claim at the boundary so each tranche is charged for its own days." | The dates cross into the client's next funding period, and the item isn't charged by the hour, so it wasn't split for you. | Create two claims, one ending on the period's last day and one starting the day after. |
+| "This claim spans a funding period boundary: delivery runs {from} to {to} but the period ends {end}. Split the claim at the boundary so each tranche is charged for its own days." | The dates cross into the client's next funding period, and the item's unit isn't H (for example Hour, the unit new price guide items start with), so the form didn't split it. | Create two claims, one ending on the period's last day and one starting the day after. |
 
 ### Rules behind it
 - A new NDIS claim is refused unless the organisation is a registered and verified NDIS provider. — *Source:* `supabase/migrations/20260802090000_registration_verification_and_claim_gate.sql` · `"This organisation is not a verified % provider"`
@@ -332,7 +335,7 @@ Page: `/client-management?tab=ndis_claims` · Tab: **Claims** (`?tab=ndis_claims
 - By default a price above the cap is recorded, not refused. Only the enforce and strict settings refuse it. — *Source:* `supabase/migrations/20260903100000_phaseA2_billing_claims_correctness.sql` · `"c.price_cap_mode := 'warn';"` ; `supabase/migrations/20260908100000_phaseE1_funding_periods_write_path.sql` · `"if cfg.price_cap_mode in ('enforce', 'strict') then"`
 - The database checks the price against the national cap from the published NDIA catalogue, whatever the client's location. — *Source:* `supabase/migrations/20260908100000_phaseE1_funding_periods_write_path.sql` · `"v_geo text := 'national';"`
 - The claim window is 730 days for supports delivered before 1 December 2026 and 90 days from then, by delivery date. An organisation can narrow it but never widen it. These statutory figures are quoted from the code and still need a domain reviewer's check (owner decision D8). — *Source:* `supabase/migrations/20260903100000_phaseA2_billing_claims_correctness.sql` · `"select case when _delivered >= date '2026-12-01' then 90 else 730 end;"` ; `supabase/migrations/20260908100000_phaseE1_funding_periods_write_path.sql` · `"v_window := least(cfg.claim_window_days, v_statutory);"`
-- A claim that crosses a funding-period boundary is refused. For items charged by the hour, the form splits it at the boundary first, sharing the quantity by days. — *Source:* `supabase/migrations/20260908100000_phaseE1_funding_periods_write_path.sql` · `"This claim spans a funding period boundary"` ; `src/components/client-management/NDISClaimsManager.tsx` · `"const isHourly = (priceRow?.unit ?? "H") === "H";"`
+- A claim that crosses a funding-period boundary is refused. Only when the item's unit is exactly H does the form split it at the boundary first, sharing the quantity by days. An item whose unit is Hour, the unit **Add Item** and the file import start with, isn't split. — *Source:* `supabase/migrations/20260908100000_phaseE1_funding_periods_write_path.sql` · `"This claim spans a funding period boundary"` ; `src/components/client-management/NDISClaimsManager.tsx` · `"const isHourly = (priceRow?.unit ?? "H") === "H";"` ; `src/components/client-management/NDISPriceGuide.tsx` · `"unit: "Hour","` ; `supabase/functions/fetch-ndis-price-guide/index.ts` · `"cols[colMap.unit]?.trim() || "Hour""`
 - The total is the quantity times the unit price. — *Source:* `src/components/client-management/NDISClaimsManager.tsx` · `"const total = Number(form.quantity) * Number(form.unit_price);"`
 - **Create Claim** stays greyed out until a client, support item, quantity and unit price are filled in. — *Source:* `src/components/client-management/NDISClaimsManager.tsx` · `"disabled={!form.client_id || !form.support_item_number || !form.quantity || !form.unit_price || createMut.isPending}"`
 
@@ -386,7 +389,10 @@ Page: `/client-management?tab=ndis_claims` · Tab: **Claims** (`?tab=ndis_claims
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "{field} is required" | A value the NDIA file needs is empty; the field name comes first. RegistrationNumber is the one most often missing: the file takes your registration number from a business profile, not from your verified registration, and this page has nowhere to enter it (NEW-staff-admin-finance-21). | For RegistrationNumber, contact ProtectorCare support. For other fields, create a corrected claim with **New Claim**. |
+| "{field} is required" | A value the NDIA file needs is empty; the field name comes first. RegistrationNumber is currently missing on every row: the file takes your registration number from a business profile, not from your verified registration, and this page has nowhere to enter it (NEW-staff-admin-finance-21). | For RegistrationNumber, contact ProtectorCare support. For other fields, create a corrected claim with **New Claim**. |
+| "Registration not declared for {program}." | The banner at the top of the tab: your organisation hasn't said whether it is a registered NDIS provider or works under an umbrella provider, so **Bulk Claim CSV** is greyed out. | A company admin declares it with the **Admin → Registration** link in the banner. Managers can't open that page, so ask a company admin. |
+| "Your {program} registration is pending Protector & Care verification." | You declared a registration number, but it isn't verified yet. Until it is, you can't claim NDIS directly, and your umbrella provider claims for your services. | Wait for the verification. If it is taking too long, contact ProtectorCare support. |
+| "Your organisation isn't {program}-registered — you can't claim {program} directly." | Your organisation is declared as working under an umbrella provider, which claims for the NDIS services you deliver. | Nothing to export here. If your organisation is now registered, a company admin changes the declaration with **Admin → Registration**. |
 | "NDISNumber is missing — the participant has no NDIS number on record" | The client's record has no NDIS number. | Add the NDIS number to the client's record, then click **Bulk Claim CSV** again. |
 | "NDISNumber must be 9 digits starting with 43" | The NDIS number on the client's record isn't in the NDIA's format. | Correct it on the client's record, then click **Bulk Claim CSV** again. |
 | "SupportNumber {item} not found in the current NDIS price guide" | The item isn't in your **Price Guide** with an **Effective From** date of today or earlier, or its **Effective To** date has passed. Items loaded from a file have no dates. | Remove the item on **Price Guide** and add it again with **Add Item**, filling in **Effective From**. |
@@ -407,11 +413,11 @@ Page: `/client-management?tab=ndis_claims` · Tab: **Claims** (`?tab=ndis_claims
 - Submitting creates the invoices and marks the claims submitted in one step on the server; if anything is refused, no claim changes. — *Source:* `supabase/migrations/20260929000100_audit_money_write_security.sql` · `"raise exception 'Only draft claims can be %: %'"` ; `supabase/migrations/20260929000100_audit_money_write_security.sql` · `"update public.ndis_claims set status = 'submitted', submitted_at = now(), updated_at = now()"`
 
 ### Not available
-> The file's registration number isn't taken from your verified registration. It is read from a business profile that this page can't fill in, so every row can fail with RegistrationNumber required and nothing can be exported. If that happens, contact ProtectorCare support. (NEW-staff-admin-finance-21)
+> Exporting the file doesn't work at the moment. The file's registration number isn't taken from your verified registration: it is read from a business profile that this page can't fill in. So every row fails with RegistrationNumber required, **Export** stays greyed out and nothing can be exported. Contact ProtectorCare support. (NEW-staff-admin-finance-21)
 
 > Exporting doesn't mark the claims as sent. They stay drafts and are offered again, with the same claim references, the next time you click **Bulk Claim CSV**. Check myplace before you upload another file so the same claims aren't sent twice. (NEW-staff-admin-finance-24)
 
-> ProtectorCare can't send claims to the NDIA itself, through PRODA or otherwise. The **Claims** tab says "Lodge via Bulk Claim CSV in myplace — direct PRODA submission isn't available yet." Export the file here and upload it in myplace yourself. (GAP-027)
+> ProtectorCare can't send claims to the NDIA itself, through PRODA or otherwise. The **Claims** tab says "Lodge via Bulk Claim CSV in myplace — direct PRODA submission isn't available yet." The bulk claim file is for you to upload in myplace yourself, once it can be exported. (GAP-027)
 
 ### Related
 - [Turn draft NDIS claims into invoices](#turn-draft-ndis-claims-into-invoices)
@@ -422,12 +428,12 @@ Page: `/client-management?tab=ndis_claims` · Tab: **Claims** (`?tab=ndis_claims
 ```help-guide
 id: ndis-bulk-claim
 version: 1
-keywords: [claim, ndis claim, bulk claim, myplace, proda, submit claims, bulk payment request, ndia csv, import outcome, claim rejected]
+keywords: [claim, ndis claim, bulk claim, myplace, proda, submit claims, bulk payment request, ndia csv, import outcome, claim rejected, registration, registration not declared, "can't claim", claim directly, registration number]
 roles: [platform_admin, company_admin, manager]
 modules: []
 surface: desktop
 route: /client-management?tab=ndis_claims
-lead: "There is no direct PRODA submission. You export the file here and upload it in myplace yourself."
+lead: "Exporting the bulk claim file doesn't work at the moment: every row fails with RegistrationNumber required, so Export stays greyed out. Contact ProtectorCare support. There is no direct PRODA submission either."
 ```
 
 ## Turn draft NDIS claims into invoices

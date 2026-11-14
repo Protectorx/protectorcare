@@ -95,7 +95,7 @@ Page: `/funding-periods`
 - Each generation is written to the audit log with its cadence, the number of periods and the total released. — *Source:* `supabase/migrations/20261018080000_funding_periods_anchored_boundaries.sql` · `"values (cp.tenant_id, v_uid, 'funding_periods_generated', 'care_plans', cp.id,"`
 - The plan list shows every care plan in your organisation that has both dates and no periods. It doesn't check the plan's programme or status, so pick the participant's current NDIS plan. — *Source:* `src/pages/FundingPeriods.tsx` · `".not("plan_start_date", "is", null).not("plan_end_date", "is", null),"`
 - Once a participant has periods, a new NDIS claim is matched to the period that contains its delivery start date. A claim whose delivery runs past that period's end is refused, and a claim no period covers is accepted with a note that the plan may have lapsed. — *Source:* `supabase/migrations/20260908100000_phaseE1_funding_periods_write_path.sql` · `"Split the claim at the boundary so each tranche is charged for its own days."` ; `supabase/migrations/20260908100000_phaseE1_funding_periods_write_path.sql` · `"the plan may have lapsed]"`
-- On the NDIS claims tab, an hourly claim that crosses a period boundary is split into one line per period for you. Per-occurrence items aren't split. — *Source:* `src/components/client-management/NDISClaimsManager.tsx` · `"Claim split into ${partCount} lines at the funding-period boundary"` ; `src/components/client-management/NDISClaimsManager.tsx` · `"Per-occurrence (E) items never split"`
+- On the NDIS claims tab, a claim that crosses a period boundary is split into one line per period for you only when its item's unit is exactly H. Items with any other unit, including Hour (the unit new price guide items start with) and per-occurrence items, aren't split, so the claim is refused. — *Source:* `src/components/client-management/NDISClaimsManager.tsx` · `"Claim split into ${partCount} lines at the funding-period boundary"` ; `src/components/client-management/NDISClaimsManager.tsx` · `"const isHourly = (priceRow?.unit ?? "H") === "H";"`
 - The NDIS Funding Periods module is part of the Growth plan and above. — *Source:* `src/lib/module-tiers.ts` · `"// NDIS funding tranches — Growth+ per the pricing proposal."`
 
 ### Not available
@@ -114,7 +114,7 @@ Page: `/funding-periods`
 ```help-guide
 id: ndis-funding-periods
 version: 1
-keywords: [funding period, funding periods, tranche, tranches, quarterly, monthly, generate periods, ndis funding, rollover]
+keywords: [funding period, funding periods, tranche, tranches, quarterly, monthly, generate periods, ndis funding, cadence]
 roles: [platform_admin, company_admin, manager]
 prtcasOnly: false
 modules: [funding-periods]
@@ -135,7 +135,7 @@ The amount is added to the next period's carried-in amount, so it can still be s
 ### Before you start
 - The period has ended. **Roll over** appears from the day after its **To** date. The page counts days in UTC, so in Australia the button appears part-way through that morning rather than at midnight.
 - The plan has a later period. Money never moves into a different plan, so a plan's last period can't be rolled over.
-- Rollover is refused from 1 February 2027 (quoted from the app; see Rules behind it).
+- It is before 1 February 2027. From that date every rollover is refused.
 
 ### Where
 | You are | How to get there |
@@ -158,11 +158,11 @@ Page: `/funding-periods`
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| An error saying there is "no next period in this plan to roll into — rollover never crosses plans" | This is the plan's last period. Leftover money doesn't move into the participant's next plan. | Nothing to do: the money stays with this period. |
-| An error saying "this period was already rolled over on {date}" | Someone rolled this period over already. | Reload the page to see the period marked **rolled**. |
-| An error saying "the next period has already been rolled over itself — rolling into it would strand the money; resolve manually" | The next period was rolled over before this one, so money added to it now would never move on. | Contact ProtectorCare support. |
-| An error saying "this period has not ended yet (ends {date}) — rollover applies to finished tranches" | By the database's date, the period hasn't finished. | Try again after the date shown. |
-| An error saying "this period was rolled over concurrently — nothing was double-credited" | Someone else rolled the period over at the same moment. Nothing was added twice. | Reload the page. |
+| `no next period in this plan to roll into — rollover never crosses plans` | This is the plan's last period. Leftover money doesn't move into the participant's next plan. The message starts with a capital letter on screen. | Nothing to do: the money stays with this period. |
+| `this period was already rolled over on {date}` | Someone rolled this period over already. The message starts with a capital letter on screen. | Reload the page to see the period marked **rolled**. |
+| `the next period has already been rolled over itself — rolling into it would strand the money; resolve manually` | The next period was rolled over before this one, so money added to it now would never move on. The message starts with a capital letter on screen. | Contact ProtectorCare support. |
+| `this period has not ended yet (ends {date}) — rollover applies to finished tranches` | By the database's date, the period hasn't finished. The message starts with a capital letter on screen. | Try again after the date shown. |
+| `this period was rolled over concurrently — nothing was double-credited` | Someone else rolled the period over at the same moment. Nothing was added twice. The message starts with a capital letter on screen. | Reload the page. |
 | "Fund rollover ended on 1 Feb 2027 under Act No. 66 of 2026 — unspent tranche funds no longer carry forward." | From 1 February 2027 every rollover is refused, although the **Roll over** button still shows. | Nothing to do: leftover money stays with its period. |
 | "Couldn't load funding periods." | The page couldn't read the funding periods, so nothing is shown. | Reload the page. If it keeps happening, contact ProtectorCare support. |
 
@@ -183,6 +183,18 @@ Page: `/funding-periods`
 ### Related
 - [Generate NDIS funding periods](#generate-ndis-funding-periods)
 - [Check which funding periods need attention](#check-which-funding-periods-need-attention)
+
+### Help guide
+```help-guide
+id: ndis-period-rollover
+version: 1
+keywords: [roll over, rollover, unspent, carried in, carry forward, leftover, tranche, funding period rollover]
+roles: [platform_admin, company_admin, manager]
+prtcasOnly: false
+modules: [funding-periods]
+surface: desktop
+route: /funding-periods
+```
 
 ## Check which funding periods need attention
 

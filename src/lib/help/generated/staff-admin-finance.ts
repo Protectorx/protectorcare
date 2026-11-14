@@ -318,7 +318,7 @@ export const GUIDES: HelpGuide[] = [
     ],
     "notes": [
       "\"Quarter provisioned (from {date})\" — two buckets appear in the table, one for services and one for care management, with Allocated, Spent, Committed, Available and Quarter.",
-      "The date in brackets on the button and in the message is the date the page uses as the quarter's start (see Not available).",
+      "The date in brackets on the button and in the message is the date the page uses as the quarter's start.",
       "The page works out the quarter's start in your browser, so in Australian time zones it is the day before the quarter starts (for example 30 June for the July quarter), and the budget ends the day before the quarter ends.",
       "If the participant already has this quarter provisioned, nothing changes, even if you chose a different classification, but the message still says \"Quarter provisioned\"."
     ],
@@ -408,6 +408,121 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/pages/SahBudgets.tsx",
         "text": "Couldn't load classification budgets:"
+      }
+    ]
+  },
+  {
+    "id": "sah-carryover",
+    "version": 1,
+    "title": "Carry over last quarter's unspent funds",
+    "summary": "Move a participant's unspent Support at Home services funds from last quarter into this quarter, up to the carryover cap.",
+    "keywords": [
+      "carryover",
+      "carry over",
+      "unspent",
+      "sah carryover",
+      "carryover cap",
+      "forfeited",
+      "support at home budget",
+      "quarter budget"
+    ],
+    "roles": [
+      "platform_admin",
+      "company_admin",
+      "manager"
+    ],
+    "modules": [],
+    "surface": "desktop",
+    "route": "/settings/sah-budgets",
+    "lead": "In Australian time zones carryover fails in the April, July and October quarters. Each click adds the amount again, so click it once and check Allocated afterwards.",
+    "when": [
+      "Provision this quarter for the participant first.",
+      "Run it once per quarter for each participant. Each click adds the carryover again.",
+      "Last quarter must have been provisioned with the start date that this page works out for it, three months before this quarter's start date."
+    ],
+    "steps": [
+      {
+        "text": "Open the Support at Home budgets page.",
+        "route": "/settings/sah-budgets"
+      },
+      {
+        "text": "Under Participant quarter budget, choose the participant in Aged-care participant."
+      },
+      {
+        "text": "Click Carry over last quarter's unspent into this one."
+      }
+    ],
+    "notes": [
+      "\"Carried over {amount}\" — the amount is added to Allocated for this quarter's services bucket.",
+      "When some of the unspent amount is over the cap, the message ends \"({amount} forfeited over the cap)\".",
+      "Carryover fails in three quarters out of four. In Australian time zones, the date the page works out for last quarter's start differs from the one last quarter was provisioned with in the April, July and October quarters, so you see \"No SaH service budget found for the {date} quarter\".",
+      "Nothing records that a carryover has run, so each click adds the carried amount to this quarter again."
+    ],
+    "errors": [
+      {
+        "message": "Provision the {date} quarter (provision_sah_quarter_budget) before running carryover",
+        "meaning": "This quarter isn't provisioned for the participant yet.",
+        "fix": "Click Provision this quarter first, then carry over."
+      },
+      {
+        "message": "No SaH service budget found for the {date} quarter",
+        "meaning": "No services budget for this participant starts on that date. Either last quarter wasn't provisioned, or it was provisioned with a different start date.",
+        "fix": "Check the Quarter column. If last quarter was provisioned, contact ProtectorCare support."
+      }
+    ],
+    "doc": "docs/platform/staff-admin/finance/aged-care-claims-and-budgets.md#carry-over-last-quarters-unspent-funds",
+    "checks": [
+      {
+        "file": "src/pages/SahBudgets.tsx",
+        "text": "Support at Home budgets"
+      },
+      {
+        "file": "src/pages/SahBudgets.tsx",
+        "text": "Participant quarter budget"
+      },
+      {
+        "file": "src/pages/SahBudgets.tsx",
+        "text": "Aged-care participant"
+      },
+      {
+        "file": "src/pages/SahBudgets.tsx",
+        "text": "Carry over last quarter's unspent into this one"
+      },
+      {
+        "file": "src/pages/SahBudgets.tsx",
+        "text": "Allocated"
+      },
+      {
+        "file": "src/pages/SahBudgets.tsx",
+        "text": "Carried over"
+      },
+      {
+        "file": "src/pages/SahBudgets.tsx",
+        "text": "forfeited over the cap)"
+      },
+      {
+        "file": "supabase/migrations/20261029130000_two_person_identity.sql",
+        "text": "No SaH service budget found for the"
+      },
+      {
+        "file": "supabase/migrations/20261029130000_two_person_identity.sql",
+        "text": "quarter"
+      },
+      {
+        "file": "supabase/migrations/20261029130000_two_person_identity.sql",
+        "text": "Provision the"
+      },
+      {
+        "file": "supabase/migrations/20261029130000_two_person_identity.sql",
+        "text": "quarter (provision_sah_quarter_budget) before running carryover"
+      },
+      {
+        "file": "src/pages/SahBudgets.tsx",
+        "text": "Provision this quarter"
+      },
+      {
+        "file": "src/pages/SahBudgets.tsx",
+        "text": "Quarter"
       }
     ]
   },
@@ -674,7 +789,7 @@ export const GUIDES: HelpGuide[] = [
       "\"{n} weekly invoice(s) issued\" — with the new invoice numbers. The invoice is now approved, dated today, due in 14 days and locked, and it leaves Weekly invoices in draft.",
       "For NDIA-managed participants, issuing drafts one NDIS claim for each line. For participants whose route collects through a plan manager, it queues the invoice for the plan manager's review.",
       "\"Issued, but some follow-up steps need attention\" — the invoice was issued, but a claim or the plan-manager review couldn't be created. The message names each invoice and the problem.",
-      "Issuing an invoice doesn't send it and doesn't lodge anything. Its NDIS claims are only drafted: there is no direct PRODA lodgement, so claims go to the NDIA through the bulk claim file. Use Send on the Invoices tab to send the invoice to its contact."
+      "Issuing an invoice doesn't send it and doesn't lodge anything. Its NDIS claims are only drafted: there is no direct PRODA lodgement, so claims would go to the NDIA through the bulk claim file, and that file can't be exported at the moment. Use Send on the Invoices tab to send the invoice to its contact."
     ],
     "errors": [
       {
@@ -830,7 +945,8 @@ export const GUIDES: HelpGuide[] = [
     "route": "/finance?tab=invoices",
     "when": [
       "Send uses the email address and phone number of the contact in the invoice's Customer column. On a weekly invoice that is the plan manager or support coordinator named on the care plan. A contact ProtectorCare creates for them has a name only, so add an email or phone to it first.",
-      "Only an issued weekly invoice that is approved, sent, overdue or rejected can be disputed."
+      "Only an issued weekly invoice that is approved, sent, overdue or rejected can be disputed.",
+      "Send isn't shown on a weekly invoice that is still collecting shifts or back in draft after a dispute. Issue or re-issue it first."
     ],
     "steps": [
       {
@@ -881,11 +997,6 @@ export const GUIDES: HelpGuide[] = [
         "message": "No email or phone on client record — add contact details first",
         "meaning": "The invoice's contact has no email address or phone number. Nothing was sent and the status didn't change.",
         "fix": "Add an email address or phone number to that contact, then click Send again."
-      },
-      {
-        "message": "This weekly invoice is still collecting shifts for its week. Issue it first (after the week closes), then send it.",
-        "meaning": "The invoice hasn't been issued yet.",
-        "fix": "Issue it after the week closes, then send it."
       },
       {
         "message": "Failed to send invoice",
@@ -1034,10 +1145,6 @@ export const GUIDES: HelpGuide[] = [
         "text": "No email or phone on client record — add contact details first"
       },
       {
-        "file": "src/lib/cross-module-automation.ts",
-        "text": "This weekly invoice is still collecting shifts for its week. Issue it first (after the week closes), then send it."
-      },
-      {
         "file": "src/pages/Finance.tsx",
         "text": "Failed to send invoice"
       },
@@ -1104,7 +1211,7 @@ export const GUIDES: HelpGuide[] = [
     "surface": "desktop",
     "route": "/finance?tab=invoices",
     "when": [
-      "The invoice must be issued. A weekly invoice still collecting shifts, or back in draft after a dispute, can't take a payment.",
+      "A weekly invoice must be issued first: one still collecting shifts, or back in draft after a dispute, can't take a payment.",
       "Paid, cancelled and rejected invoices have no Partial Pay button."
     ],
     "steps": [
@@ -1294,7 +1401,7 @@ export const GUIDES: HelpGuide[] = [
       "A message gives the run type, how many items it holds and their value. The run is listed under Runs as Queued.",
       "\"Run marked {status}.\" — the run shows its new status. A queued run can also be cancelled with Cancel.",
       "Completed and cancelled runs are closed and show no buttons.",
-      "Mark sent on a run doesn't send or lodge anything. NDIS claims go to the NDIA through the bulk claim file you upload in myplace, because there is no direct PRODA lodgement, and Support at Home claims are staged and sent nowhere."
+      "Mark sent on a run doesn't send or lodge anything. NDIS claims would go to the NDIA through the bulk claim file you upload in myplace, because there is no direct PRODA lodgement, and Support at Home claims are staged and sent nowhere. The bulk claim file can't be exported at the moment."
     ],
     "errors": [
       {
@@ -1455,7 +1562,7 @@ export const GUIDES: HelpGuide[] = [
       "monthly",
       "generate periods",
       "ndis funding",
-      "rollover"
+      "cadence"
     ],
     "roles": [
       "platform_admin",
@@ -1589,6 +1696,175 @@ export const GUIDES: HelpGuide[] = [
     ]
   },
   {
+    "id": "ndis-period-rollover",
+    "version": 1,
+    "title": "Roll over what's left at the end of a funding period",
+    "summary": "Move the money left in a finished funding period into the next period of the same plan.",
+    "keywords": [
+      "roll over",
+      "rollover",
+      "unspent",
+      "carried in",
+      "carry forward",
+      "leftover",
+      "tranche",
+      "funding period rollover"
+    ],
+    "roles": [
+      "platform_admin",
+      "company_admin",
+      "manager"
+    ],
+    "modules": [
+      "funding-periods"
+    ],
+    "surface": "desktop",
+    "route": "/funding-periods",
+    "when": [
+      "The period has ended. Roll over appears from the day after its To date. The page counts days in UTC, so in Australia the button appears part-way through that morning rather than at midnight.",
+      "The plan has a later period. Money never moves into a different plan, so a plan's last period can't be rolled over.",
+      "It is before 1 February 2027. From that date every rollover is refused."
+    ],
+    "steps": [
+      {
+        "text": "Open NDIS Funding Periods from the sidebar.",
+        "route": "/funding-periods"
+      },
+      {
+        "text": "In Defined periods, find the period by its Client, period number and From and To dates."
+      },
+      {
+        "text": "In the Rollover column, click Roll over. There is no confirmation step: the rollover happens straight away."
+      }
+    ],
+    "notes": [
+      "\"${amount} rolled into period #{n}\" — the amount is added to Carried in on the next period, and this period now shows rolled.",
+      "\"Nothing remained to roll over.\" — the period had nothing left, or was overspent. It still shows rolled, and can't be rolled over again.",
+      "Periods that haven't ended show current instead of a button.",
+      "Defined periods lists at most 200 periods, newest start date first. In a larger organisation, older periods that have ended may not be listed, so you can't roll them over from this page."
+    ],
+    "errors": [
+      {
+        "message": "no next period in this plan to roll into — rollover never crosses plans",
+        "meaning": "This is the plan's last period. Leftover money doesn't move into the participant's next plan. The message starts with a capital letter on screen.",
+        "fix": "Nothing to do: the money stays with this period."
+      },
+      {
+        "message": "this period was already rolled over on {date}",
+        "meaning": "Someone rolled this period over already. The message starts with a capital letter on screen.",
+        "fix": "Reload the page to see the period marked rolled."
+      },
+      {
+        "message": "the next period has already been rolled over itself — rolling into it would strand the money; resolve manually",
+        "meaning": "The next period was rolled over before this one, so money added to it now would never move on. The message starts with a capital letter on screen.",
+        "fix": "Contact ProtectorCare support."
+      },
+      {
+        "message": "this period has not ended yet (ends {date}) — rollover applies to finished tranches",
+        "meaning": "By the database's date, the period hasn't finished. The message starts with a capital letter on screen.",
+        "fix": "Try again after the date shown."
+      },
+      {
+        "message": "this period was rolled over concurrently — nothing was double-credited",
+        "meaning": "Someone else rolled the period over at the same moment. Nothing was added twice. The message starts with a capital letter on screen.",
+        "fix": "Reload the page."
+      },
+      {
+        "message": "Fund rollover ended on 1 Feb 2027 under Act No. 66 of 2026 — unspent tranche funds no longer carry forward.",
+        "meaning": "From 1 February 2027 every rollover is refused, although the Roll over button still shows.",
+        "fix": "Nothing to do: leftover money stays with its period."
+      },
+      {
+        "message": "Couldn't load funding periods.",
+        "meaning": "The page couldn't read the funding periods, so nothing is shown.",
+        "fix": "Reload the page. If it keeps happening, contact ProtectorCare support."
+      }
+    ],
+    "doc": "docs/platform/staff-admin/finance/ndis-funding-periods.md#roll-over-whats-left-at-the-end-of-a-funding-period",
+    "checks": [
+      {
+        "file": "src/pages/FundingPeriods.tsx",
+        "text": "Roll over"
+      },
+      {
+        "file": "src/pages/FundingPeriods.tsx",
+        "text": "To"
+      },
+      {
+        "file": "src/lib/modules.ts",
+        "text": "NDIS Funding Periods"
+      },
+      {
+        "file": "src/pages/FundingPeriods.tsx",
+        "text": "Defined periods"
+      },
+      {
+        "file": "src/pages/FundingPeriods.tsx",
+        "text": "Client"
+      },
+      {
+        "file": "src/pages/FundingPeriods.tsx",
+        "text": "From"
+      },
+      {
+        "file": "src/pages/FundingPeriods.tsx",
+        "text": "Rollover"
+      },
+      {
+        "file": "src/pages/FundingPeriods.tsx",
+        "text": "Carried in"
+      },
+      {
+        "file": "src/pages/FundingPeriods.tsx",
+        "text": "rolled"
+      },
+      {
+        "file": "src/pages/FundingPeriods.tsx",
+        "text": "rolled into period #"
+      },
+      {
+        "file": "src/pages/FundingPeriods.tsx",
+        "text": "Nothing remained to roll over."
+      },
+      {
+        "file": "src/pages/FundingPeriods.tsx",
+        "text": "current"
+      },
+      {
+        "file": "supabase/migrations/20260910150000_phaseK_verification_hardening.sql",
+        "text": "no next period in this plan to roll into — rollover never crosses plans"
+      },
+      {
+        "file": "supabase/migrations/20260910150000_phaseK_verification_hardening.sql",
+        "text": "this period was already rolled over on"
+      },
+      {
+        "file": "supabase/migrations/20260910150000_phaseK_verification_hardening.sql",
+        "text": "the next period has already been rolled over itself — rolling into it would strand the money; resolve manually"
+      },
+      {
+        "file": "supabase/migrations/20260910150000_phaseK_verification_hardening.sql",
+        "text": "this period has not ended yet (ends"
+      },
+      {
+        "file": "supabase/migrations/20260910150000_phaseK_verification_hardening.sql",
+        "text": ") — rollover applies to finished tranches"
+      },
+      {
+        "file": "supabase/migrations/20260910150000_phaseK_verification_hardening.sql",
+        "text": "this period was rolled over concurrently — nothing was double-credited"
+      },
+      {
+        "file": "supabase/migrations/20260910150000_phaseK_verification_hardening.sql",
+        "text": "Fund rollover ended on 1 Feb 2027 under Act No. 66 of 2026 — unspent tranche funds no longer carry forward."
+      },
+      {
+        "file": "src/pages/FundingPeriods.tsx",
+        "text": "Couldn't load funding periods."
+      }
+    ]
+  },
+  {
     "id": "ndis-bulk-claim",
     "version": 1,
     "title": "Send NDIS claims to myplace with a bulk claim CSV",
@@ -1603,7 +1879,12 @@ export const GUIDES: HelpGuide[] = [
       "bulk payment request",
       "ndia csv",
       "import outcome",
-      "claim rejected"
+      "claim rejected",
+      "registration",
+      "registration not declared",
+      "can't claim",
+      "claim directly",
+      "registration number"
     ],
     "roles": [
       "platform_admin",
@@ -1613,7 +1894,7 @@ export const GUIDES: HelpGuide[] = [
     "modules": [],
     "surface": "desktop",
     "route": "/client-management?tab=ndis_claims",
-    "lead": "There is no direct PRODA submission. You export the file here and upload it in myplace yourself.",
+    "lead": "Exporting the bulk claim file doesn't work at the moment: every row fails with RegistrationNumber required, so Export stays greyed out. Contact ProtectorCare support. There is no direct PRODA submission either.",
     "when": [
       "Your organisation's NDIS registration is declared and verified by Protector & Care. Until then Bulk Claim CSV is greyed out.",
       "Export the claims while they are still drafts. Submitted claims are left out of the file, so export before you submit.",
@@ -1654,15 +1935,30 @@ export const GUIDES: HelpGuide[] = [
       "In the review, each row with a problem lists its errors as the field name, a colon and the message. Only rows marked valid are exported.",
       "\"Exported {n} claim line(s) to NDIA CSV\" — the file has downloaded. Each exported claim keeps its claim reference, which matches the results later. The claims stay drafts until you submit them or import their results.",
       "\"Reconciled {n} outcome(s)\" — the results are in. Paid claims show paid and rejected claims show rejected.",
-      "The file's registration number isn't taken from your verified registration. It is read from a business profile that this page can't fill in, so every row can fail with RegistrationNumber required and nothing can be exported. If that happens, contact ProtectorCare support.",
+      "Exporting the file doesn't work at the moment. The file's registration number isn't taken from your verified registration: it is read from a business profile that this page can't fill in. So every row fails with RegistrationNumber required, Export stays greyed out and nothing can be exported. Contact ProtectorCare support.",
       "Exporting doesn't mark the claims as sent. They stay drafts and are offered again, with the same claim references, the next time you click Bulk Claim CSV. Check myplace before you upload another file so the same claims aren't sent twice.",
-      "ProtectorCare can't send claims to the NDIA itself, through PRODA or otherwise. The Claims tab says \"Lodge via Bulk Claim CSV in myplace — direct PRODA submission isn't available yet.\" Export the file here and upload it in myplace yourself."
+      "ProtectorCare can't send claims to the NDIA itself, through PRODA or otherwise. The Claims tab says \"Lodge via Bulk Claim CSV in myplace — direct PRODA submission isn't available yet.\" The bulk claim file is for you to upload in myplace yourself, once it can be exported."
     ],
     "errors": [
       {
         "message": "{field} is required",
-        "meaning": "A value the NDIA file needs is empty; the field name comes first. RegistrationNumber is the one most often missing: the file takes your registration number from a business profile, not from your verified registration, and this page has nowhere to enter it.",
+        "meaning": "A value the NDIA file needs is empty; the field name comes first. RegistrationNumber is currently missing on every row: the file takes your registration number from a business profile, not from your verified registration, and this page has nowhere to enter it.",
         "fix": "For RegistrationNumber, contact ProtectorCare support. For other fields, create a corrected claim with New Claim."
+      },
+      {
+        "message": "Registration not declared for {program}.",
+        "meaning": "The banner at the top of the tab: your organisation hasn't said whether it is a registered NDIS provider or works under an umbrella provider, so Bulk Claim CSV is greyed out.",
+        "fix": "A company admin declares it with the Admin → Registration link in the banner. Managers can't open that page, so ask a company admin."
+      },
+      {
+        "message": "Your {program} registration is pending Protector & Care verification.",
+        "meaning": "You declared a registration number, but it isn't verified yet. Until it is, you can't claim NDIS directly, and your umbrella provider claims for your services.",
+        "fix": "Wait for the verification. If it is taking too long, contact ProtectorCare support."
+      },
+      {
+        "message": "Your organisation isn't {program}-registered — you can't claim {program} directly.",
+        "meaning": "Your organisation is declared as working under an umbrella provider, which claims for the NDIS services you deliver.",
+        "fix": "Nothing to export here. If your organisation is now registered, a company admin changes the declaration with Admin → Registration."
       },
       {
         "message": "NDISNumber is missing — the participant has no NDIS number on record",
@@ -1785,6 +2081,34 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/components/client-management/NDISClaimsManager.tsx",
         "text": "New Claim"
+      },
+      {
+        "file": "src/components/registration/ClaimingGate.tsx",
+        "text": "Registration not declared for"
+      },
+      {
+        "file": "src/components/registration/ClaimingGate.tsx",
+        "text": "Admin → Registration"
+      },
+      {
+        "file": "src/components/registration/ClaimingGate.tsx",
+        "text": "Your"
+      },
+      {
+        "file": "src/components/registration/ClaimingGate.tsx",
+        "text": "registration is pending Protector &amp; Care verification."
+      },
+      {
+        "file": "src/components/registration/ClaimingGate.tsx",
+        "text": "Your organisation isn't"
+      },
+      {
+        "file": "src/components/registration/ClaimingGate.tsx",
+        "text": "-registered — you can't claim"
+      },
+      {
+        "file": "src/components/registration/ClaimingGate.tsx",
+        "text": "directly."
       },
       {
         "file": "src/lib/ndis-bulk-claim.ts",
@@ -2117,7 +2441,8 @@ export const GUIDES: HelpGuide[] = [
       "If you save a report without picking columns, its scheduled email holds every column of that record, not only the ones listed under Columns. For Employees that includes home address, emergency contact, BSB, bank account name and super details. Pick the columns before you save a report you will schedule.",
       "Helpdesk Tickets lists a Ticket # column that the database doesn't have, so a run with no columns picked, or with Ticket # picked, shows \"No results found. Adjust filters and try again.\" Pick the other columns.",
       "PDF doesn't give you a printable report. Use CSV or Excel.",
-      "Nothing in the app shows when a schedule last ran or whether its emails went out. A schedule that can't run is skipped every day without a message, for example one for a report saved before scheduled emails were added in July 2026. Ask a recipient to confirm the first email arrives. If it doesn't, Run the saved report, Save it again under a new name and schedule the new one."
+      "Nothing in the app shows when a schedule last ran or whether its emails went out. A schedule that can't run is skipped every day without a message, for example one for a report saved before scheduled emails were added in July 2026. Ask a recipient to confirm the first email arrives. If it doesn't, Run the saved report, Save it again under a new name and schedule the new one.",
+      "\"Scheduled\" appears even when the schedule wasn't saved, because the page doesn't check the database's answer. After you click Save schedule, check the report's row on Saved Reports: if it doesn't show the frequency you chose, the schedule wasn't saved."
     ],
     "errors": [
       {
@@ -2127,8 +2452,8 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "message": "Couldn't schedule",
-        "meaning": "The schedule wasn't saved. The line under it says why.",
-        "fix": "Fix what it says, then click Save schedule again."
+        "meaning": "No valid recipient email was typed: the line under it reads \"Enter at least one valid recipient email\". It doesn't appear when the database refuses the save.",
+        "fix": "Type full email addresses, separated by commas, then click Save schedule again."
       },
       {
         "message": "No results found. Adjust filters and try again.",
@@ -2138,7 +2463,7 @@ export const GUIDES: HelpGuide[] = [
       {
         "message": "{module} is not switched on",
         "meaning": "The Reporting module is off for your organisation.",
-        "fix": "Ask a company admin to switch it on. Open Modules on that screen opens the module list."
+        "fix": "A company admin switches it on: for company admins and platform admins, Open Modules on that screen opens the module list. A manager who clicks it goes back to the dashboard, so ask a company admin."
       }
     ],
     "doc": "docs/platform/staff-admin/finance/reporting.md#build-save-and-schedule-a-report",
@@ -2387,7 +2712,7 @@ export const GUIDES: HelpGuide[] = [
     "modules": [],
     "surface": "desktop",
     "route": "/admin/subcontractor-claims",
-    "lead": "Your sign-off is the coordinator one. A PRTCAS operator gives the PRTCAS sign-off.",
+    "lead": "Your sign-off is the coordinator one. A PRTCAS operator in the shift's own organisation gives the PRTCAS sign-off, normally in the PRTCAS workspace.",
     "when": [
       "The shift is listed in the Shift authorisations card with an amount and an NDIS support item. If either didn't load, the buttons stay greyed out until you reload the page.",
       "Check the amount and the support item first: your sign-off covers exactly what the row shows.",
@@ -2415,7 +2740,7 @@ export const GUIDES: HelpGuide[] = [
       "\"Coordinator sign-off recorded — PRTCAS must sign next.\" — the row now shows SC ✓ and stays in the card until a PRTCAS operator signs.",
       "\"Shift authorised — {amount} added to the week's draft invoice.\" — both sign-offs are in, the shift was completed, and it was billed on the participant's weekly draft invoice. The row leaves the card.",
       "\"Shift authorised. It hasn't been billed yet.\" — both sign-offs are in, but the shift isn't completed yet. It is billed after it is completed.",
-      "You can't give the PRTCAS sign-off unless you are a PRTCAS operator: the Authorise (PRTCAS) button appears only for them. A coordinator's sign-off alone never bills the shift, so a PRTCAS operator must sign it too."
+      "You can't give the PRTCAS sign-off unless you are a PRTCAS operator who belongs to the shift's organisation: the Authorise (PRTCAS) button appears only for PRTCAS operators, and the server refuses one from another organisation. A coordinator's sign-off alone never bills the shift, so these sign-offs are given in the PRTCAS workspace, where a subcontractor's shifts normally sit."
     ],
     "errors": [
       {
@@ -2860,7 +3185,8 @@ export const GUIDES: HelpGuide[] = [
       "\"Holds released ({count} compliance fault{s} resolved) — remittances returned to pending\" — every open compliance fault of that subcontractor is marked resolved, and its held remittances can be paid.",
       "By default nothing checks that the funder has paid before you record a remittance as paid, and no screen turns that check on. Confirm the funder's payment yourself first.",
       "Billing Ops names each subcontractor only as Provider and a short code. To see the subcontractor's name, use Awaiting payment on Subcontractor Claims.",
-      "The fee percentage written in the Subcontractor Claims page description isn't confirmed. Go by the fee shown on each remittance row."
+      "The fee percentage written in the Subcontractor Claims page description isn't confirmed. Go by the fee shown on each remittance row.",
+      "Release holds asks for no MFA and no second approver, unlike paying, and it makes the held money payable straight away. Check that the subcontractor's compliance faults really are dealt with before you release."
     ],
     "errors": [
       {
@@ -3072,7 +3398,7 @@ export const GUIDES: HelpGuide[] = [
     "route": "/admin/billing-ops",
     "when": [
       "Draft entries exist. They are created when a manager or admin picks a participant in the Coordinating bar in Client Management: time counts while that participant stays selected, and each call counts from Start call to End call.",
-      "Each entry is priced when the time is logged. An entry with no price shows No rate and can't be billed."
+      "Each entry is priced when the time is logged, from the published NDIA price catalogue, not your organisation's Price Guide. An entry with no price shows No rate and can't be billed."
     ],
     "steps": [
       {
@@ -3098,7 +3424,7 @@ export const GUIDES: HelpGuide[] = [
     "errors": [
       {
         "message": "No rate",
-        "meaning": "The entry was priced at $0.00, because the price guide had no price for the item on the day the time was logged.",
+        "meaning": "The entry was priced at $0.00, because the published NDIA price catalogue had no price for support item 07_002_0106_8_3 on the day the time was logged, or the price couldn't be looked up. Your organisation's Price Guide isn't used, so adding the item there changes nothing.",
         "fix": "It can't be re-priced on this screen. Contact ProtectorCare support."
       },
       {
