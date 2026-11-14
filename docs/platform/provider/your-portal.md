@@ -45,9 +45,11 @@ sources:
   - supabase/migrations/20260722220000_retire_log_participant_shift.sql
   - supabase/migrations/20260722230000_worker_authority_tightening.sql
   - supabase/migrations/20261028150000_resync_function_text_to_repo.sql
+  - supabase/migrations/20261029120000_subcontractor_claim_two_legs.sql
+  - supabase/migrations/20260928140000_subcontractor_design.sql
   - docs/business-rules.md
 covers: [PR-01]
-gaps: [GAP-067, GAP-068, GAP-070, NEW-provider-11, NEW-provider-13, NEW-provider-15]
+gaps: [GAP-067, GAP-068, GAP-070, NEW-provider-11, NEW-provider-12, NEW-provider-13, NEW-provider-15]
 status: current
 last_verified: 444becf
 ---
@@ -72,7 +74,7 @@ Get from the Provider Portal overview to each section of your workspace, and bac
 
 ### Who can do this
 - Owners and admins of a business that works in a PRTCAS space. The workspace pages check, through the server, that your login is an active owner or admin of an approved space. Anyone else who opens a workspace page is sent back to the overview.
-- Company admins and managers of a legacy workspace. Your business has its own organisation, so the workspace pages open inside the full app, with the workspace links in the sidebar.
+- Company admins and managers of a legacy workspace. Your business has its own organisation, so the workspace pages open inside the full app. The workspace links are in the sidebar only for the business's owners and admins (its members). Another company admin or manager of the workspace can open the same pages by their address, for example `/provider-portal/clients` (NEW-provider-12).
 - Field workers see the overview only. See [Use the Provider Portal as a field worker](#use-the-provider-portal-as-a-field-worker).
 
 ### Before you start
@@ -83,7 +85,8 @@ Get from the Provider Portal overview to each section of your workspace, and bac
 | You are | How to get there |
 |---|---|
 | Owner or admin of a PRTCAS space | Signing in opens the **Provider Portal**. From a workspace page, click your business name beside **PRTCAS space** at the top left. |
-| Company admin or manager of a legacy workspace | Signing in opens your dashboard. Use the sidebar: **Care Operations** → **My clients**, and the other workspace links. |
+| Owner or admin of a legacy workspace | Signing in opens your dashboard. Use the sidebar: **Care Operations** → **My clients**, and the other workspace links. |
+| Other company admin or manager of a legacy workspace | The workspace links aren't in your sidebar. Go to `/provider-portal` in your browser, which takes you to **My clients**, and type the address of each other section, for example `/provider-portal/invoices`. |
 | Field worker in a PRTCAS space | Signing in on the web opens the **Provider Portal**. |
 
 Page: `/provider-portal`
@@ -98,7 +101,7 @@ Page: `/provider-portal`
 ### What you see after
 - The section you are on is highlighted in the menu, and its title and a short description appear under the menu.
 - The menu in a PRTCAS space has these sections, in this order: **My clients**, **Shifts & schedule**, **Care notes**, **Job board**, **Compliance**, **Invoices to PRTCAS**, **Remittance**, **Accounting**, **Messages**, **My workers**, **My portals** and **Coordination**.
-- In a legacy workspace the same sections are in the sidebar, grouped under **Care Operations**, **Finance**, **Human Resources**, **Communications**, **Portals** and **Platform**. Three have longer names there: **Care notes & wellbeing**, **Compliance documents** and **Accounting integrations**. The sidebar also has **API / MCP connections**, and it has no **Coordination** link.
+- In a legacy workspace, for the business's owners and admins, the same sections are in the sidebar, grouped under **Care Operations**, **Finance**, **Human Resources**, **Communications**, **Portals** and **Platform**. Three have longer names there: **Care notes & wellbeing**, **Compliance documents** and **Accounting integrations**. The sidebar also has **API / MCP connections**, and it has no **Coordination** link.
 - A company admin or manager of a legacy workspace who opens the **Provider Portal** is taken straight to **My clients**.
 
 ### If something goes wrong
@@ -112,7 +115,7 @@ Page: `/provider-portal`
 - Signing in sends a login that holds the provider role, and no admin or manager role, to the Provider Portal. — *Source:* `src/pages/Login.tsx` · `"if (roles.includes("provider")) return "/provider-portal";"`
 - A workspace page uses the slim PRTCAS space frame when your business works in a space, the full app for a company admin or manager of a legacy workspace, and sends everyone else back to the overview. — *Source:* `src/pages/subcontractor/SubcontractorShell.tsx` · `"if (ctx.data?.mode === "space") {"` ; `src/pages/subcontractor/SubcontractorShell.tsx` · `"if (!tenant || !isManager) return <Navigate to="/provider-portal" replace />;"`
 - The server decides which kind of workspace you have: a business with no organisation of its own is a space. — *Source:* `supabase/migrations/20261002020800_subcontractor_space_workspace.sql` · `"'mode', case when e.own_tenant_id is null then 'space' else 'tenant' end"`
-- A legacy workspace's sidebar shows only the workspace links. — *Source:* `src/components/AppSidebar.tsx` · `".filter((l) => !navCtx.isSubcontractor || l.id.startsWith("sub-"))"`
+- A legacy workspace's sidebar shows the workspace links, and only those, to a login that is a member of the business other than a field worker. Nobody else gets the links. — *Source:* `src/components/AppSidebar.tsx` · `"isSubcontractor: !!tenant && (myEntities ?? []).some((e) => e.entity_type === "provider" && e.member_role !== "field_worker"),"` ; `src/components/AppSidebar.tsx` · `".filter((l) => !navCtx.isSubcontractor || l.id.startsWith("sub-"))"`
 - The Provider Portal pages check only for the MFA step. Which participants and records you see is decided by the server for your login. — *Source:* `src/App.tsx` · `"if (mfaRequired) return <Navigate to="/mfa" state={{ from: location }} replace />;"`
 - On a phone the Provider Portal stays open in the browser. It is not swapped for the worker app. — *Source:* `src/lib/mobile-redirect.ts` · `"const PORTAL_PREFIXES = ["/family", "/family-portal", "/client", "/entity", "/auditor", "/auditor-portal", "/provider-portal"];"`
 
@@ -122,6 +125,8 @@ Page: `/provider-portal`
 > The PRTCAS space menu has no link to your business details. They are on the Organisation section of the firm portal at `/entity?s=organisation`. That portal also lists Home, Participants and Plan & budgets, which are built for support-coordination firms. (GAP-068)
 
 > A PRTCAS space has no notification bell, so the notifications sent to you, such as new job offers, compliance document reminders, client replies and the steps of leaving PRTCAS, don't show anywhere in your workspace. Check **Job board**, **Compliance** and **Messages** yourself. (NEW-provider-11)
+
+> In a legacy workspace, a company admin or manager who isn't a member of the business can open every workspace page, but the sidebar has no link to any of them. Type the page's address instead, for example `/provider-portal/clients`. (NEW-provider-12)
 
 ### Related
 - [Tell whether your business works in a PRTCAS space or its own workspace](#tell-whether-your-business-works-in-a-prtcas-space-or-its-own-workspace)
@@ -311,7 +316,7 @@ Page: `/provider-portal`
 3. Scroll to **Remittances** and read each row's **Date**, **Billed**, **Platform fee**, **Your share** and **Status**.
 
 ### What you see after
-- A claim's **Status** is *pending review* until PRTCAS checks it, then *authorized* or *rejected*.
+- A claim's **Status** is *draft* until your business submits that month's invoice on **Invoices to PRTCAS**. After that it is *pending review* until PRTCAS checks it, then *authorized* or *rejected*. A visit with no verified check-in stays *draft* when the invoice is submitted.
 - **Your remittance** shows the amount due to your business for an authorized claim, with the payment's status in brackets.
 - On **Remittances**, **Platform fee** shows the percentage recorded on that remittance and the dollar amount. **Your share** is what is left for your business.
 - "No delivery claims yet. Complete a shift for an engaged participant and it's staged for ProtectorCare to review and remit." — no visit has been staged for review yet.
@@ -323,7 +328,8 @@ Page: `/provider-portal`
 | "Couldn't load your portal. Please try again shortly." | Your participants and remittances didn't load. | Reload the page after a few minutes. |
 
 ### Rules behind it
-- A completed visit is staged for PRTCAS to review. PRTCAS authorises or rejects it, and authorising creates your remittance: the billed amount less PRTCAS's fee. — *Source:* `supabase/migrations/20260722210000_subcontractor_claim_reconciliation.sql` · `"pending_review | authorized | rejected"` ; `supabase/migrations/20260722210000_subcontractor_claim_reconciliation.sql` · `"which creates the provider remittance at gross minus"`
+- A completed visit is staged as a draft claim on that month's invoice to PRTCAS. Submitting the invoice sends the claims with a verified check-in for review, and the others stay draft. PRTCAS then authorises or rejects each claim, and authorising creates your remittance: the billed amount less PRTCAS's fee. — *Source:* `supabase/migrations/20261029120000_subcontractor_claim_two_legs.sql` · `"new.notes, 'draft', v_est)"` ; `supabase/migrations/20260928140000_subcontractor_design.sql` · `"update public.subcontractor_shift_claims set status = 'pending_review', updated_at = now() where id = any(v_verified);"` ; `supabase/migrations/20260722210000_subcontractor_claim_reconciliation.sql` · `"which creates the provider remittance at gross minus"`
+- **Delivery claims** lists every claim of your business, drafts included, and shows its status as stored. — *Source:* `supabase/migrations/20260722210000_subcontractor_claim_reconciliation.sql` · `"SELECT sc.id, cli.name, sc.shift_date, sc.hours, sc.service_type, sc.status,"` ; `src/pages/ProviderPortal.tsx` · `"{c.status.replace(/_/g, " ")}"`
 - Visits completed in a PRTCAS space are staged the same way. — *Source:* `docs/business-rules.md` · `"Completed space visits stage claims and draft invoices to PRTCAS as before."`
 - **Delivery claims** shows your business's 200 most recent claims. — *Source:* `supabase/migrations/20260722210000_subcontractor_claim_reconciliation.sql` · `"LIMIT 200;"`
 - **Remittances** shows your own provider's remittances only, and leaves out which client and shift each one covers. — *Source:* `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"The provider's OWN remittances only."`

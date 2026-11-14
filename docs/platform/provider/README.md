@@ -17,7 +17,9 @@ PRTCAS with no organisation of its own. They open the workspace from the Provide
 sections with the menu across the top. A few businesses approved before spaces existed still run a legacy
 workspace (an organisation of their own) and reach the same sections from the sidebar. In a legacy
 workspace the sections open for company admins and managers, and several actions also need a login that
-is a member of the business. Every task says where the two differ.
+is a member of the business. The sidebar links to the sections show only for members of the business, so
+another company admin or manager types the page's address (NEW-provider-12). Every task says where the two
+differ.
 
 ## Pages
 
@@ -92,7 +94,9 @@ marked *Security* need a fix, not only a docs note; entries marked *Decide* need
   and `.filter((l) => !navCtx.isSubcontractor || l.id.startsWith("sub-"))`;
   `supabase/migrations/20261002020900_subcontractor_space_workers.sql` `'provider_worker'`;
   `src/pages/subcontractor/SubcontractorShell.tsx` `if (!tenant || !isManager) return <Navigate to="/provider-portal" replace />;`.
-  Not cited.
+  Cited on Your Provider Portal, Clients, bookings and the job board, Workers and portal access,
+  Invoices, remittance and accounting, Messages, and Coordination and leaving PRTCAS (the Where rows for
+  a company admin or manager who isn't a member).
 - NEW-provider-13: Refusals of a care-log report upload or open never reach the user. Any refusal from
   `participant-reports` (not engaged with the participant, file too large, storage failure) shows the
   generic "Edge Function returned a non-2xx status code" instead of the function's reason. The same class
@@ -257,7 +261,10 @@ marked *Security* need a fix, not only a docs note; entries marked *Decide* need
   started from. Evidence: `supabase/functions/accounting-callback/index.ts`
   `let page = "/finance?tab=invoices&";` and
   `if (u.searchParams.get("error") || !code || !state) return back("", "error");` (both before the page
-  is switched to the Provider Portal). Cited on Invoices, remittance and accounting.
+  is switched to the Provider Portal). In a legacy workspace whose Finance page opens, that page's
+  accounting dialog reads the same `accounting=:error` value when it loads and shows a "connection failed"
+  toast (`src/components/finance/AccountingIntegrationDialog.tsx`, always mounted by `src/pages/Finance.tsx`).
+  Cited on Invoices, remittance and accounting.
 - NEW-provider-52: The account boxes' hint says "Nothing is posted until both are set." That is
   misleading: invoices to PRTCAS post with no accounts set, and a payment with nothing retained needs only
   the bank account. Evidence: `src/pages/subcontractor/SubAccounting.tsx` `Nothing is posted until both are set.`;
@@ -309,3 +316,13 @@ marked *Security* need a fix, not only a docs note; entries marked *Decide* need
   longer shows them. Evidence: `supabase/migrations/20261002021300_subcontractor_space_coordination.sql`
   (`get_my_space_coordination` `where ca.ended_at is null` against `get_my_space_caseload`
   `and ca.is_active`). Not cited; the page states it.
+- NEW-provider-75: A space coordinator's **Add support** fails when **Amount** is left empty, and so does
+  **Save** on a support's row after the amount is cleared. The page sends the empty box as an empty
+  string, and `space_coord_save_support` casts it to a number (in its negative-amount check) before the
+  insert's default to 0, so Postgres refuses it and the raw `invalid input syntax for type numeric: ""`
+  message is shown in the toast. Evidence: `src/components/subcontractor/SpaceCoordinatorPlans.tsx`
+  `const [sup, setSup] = useState({ support_category: "", allocated_amount: "", item_code: "" });` and
+  `_fields: sup` (the `rpc` helper strips only a `code:` prefix);
+  `supabase/migrations/20261002021400_space_coordinator_plan_writes.sql`
+  `if (_fields->>'allocated_amount')::numeric < 0` before `coalesce((_fields->>'allocated_amount')::numeric, 0)`.
+  Cited on Coordination and leaving PRTCAS.

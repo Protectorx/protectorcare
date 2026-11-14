@@ -16,7 +16,7 @@ sources:
   - supabase/migrations/20260928140000_subcontractor_design.sql
   - supabase/migrations/20261002020800_subcontractor_space_workspace.sql
 covers: [PR-08]
-gaps: [NEW-provider-11, NEW-provider-61]
+gaps: [NEW-provider-11, NEW-provider-12, NEW-provider-61]
 status: current
 last_verified: 444becf
 ---
@@ -52,7 +52,8 @@ have a conversation with that person, your message is added to it.
 | You are | How to get there |
 |---|---|
 | Owner or admin of a PRTCAS space | In the menu across the top of any workspace page, click **Messages**. |
-| Company admin or manager of a legacy workspace | Sidebar → **Communications** → **Messages** |
+| Owner or admin of a legacy workspace | Sidebar → **Communications** → **Messages** |
+| Other company admin or manager of a legacy workspace | Not in your sidebar (NEW-provider-12). Go to `/provider-portal/messages` in your browser. |
 
 Page: `/provider-portal/messages`
 
@@ -126,7 +127,8 @@ Read a conversation with PRTCAS, a client or a worker, and send a reply in it.
 | You are | How to get there |
 |---|---|
 | Owner or admin of a PRTCAS space | In the menu across the top of any workspace page, click **Messages**. |
-| Company admin or manager of a legacy workspace | Sidebar → **Communications** → **Messages** |
+| Owner or admin of a legacy workspace | Sidebar → **Communications** → **Messages** |
+| Other company admin or manager of a legacy workspace | Not in your sidebar (NEW-provider-12). Go to `/provider-portal/messages` in your browser. |
 
 Page: `/provider-portal/messages`
 

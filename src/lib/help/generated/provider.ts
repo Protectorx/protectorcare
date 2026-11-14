@@ -277,11 +277,16 @@ export const GUIDES: HelpGuide[] = [
       "visit",
       "book a visit",
       "book service",
+      "booking",
       "shift",
       "schedule",
       "roster worker",
       "repeats",
-      "recurring visit"
+      "recurring visit",
+      "greyed out",
+      "screening",
+      "cleared worker",
+      "can't book"
     ],
     "roles": [],
     "personas": [
@@ -608,6 +613,7 @@ export const GUIDES: HelpGuide[] = [
     "surface": "desktop",
     "route": "/provider-portal/shifts",
     "when": [
+      "Your business works in a PRTCAS space. A legacy workspace has no Cancel visit button.",
       "The visit is dated today or later, isn't completed or already cancelled, and the worker hasn't checked in.",
       "Have the reason ready: it needs at least 3 characters."
     ],
@@ -664,11 +670,11 @@ export const GUIDES: HelpGuide[] = [
     "checks": [
       {
         "file": "src/pages/subcontractor/SubShifts.tsx",
-        "text": "Shifts & schedule"
+        "text": "Cancel visit"
       },
       {
         "file": "src/pages/subcontractor/SubShifts.tsx",
-        "text": "Cancel visit"
+        "text": "Shifts & schedule"
       },
       {
         "file": "src/pages/subcontractor/SubShifts.tsx",
@@ -968,13 +974,18 @@ export const GUIDES: HelpGuide[] = [
     "summary": "Replace an expiring, expired or rejected compliance document with the new one, so PRTCAS has it on record.",
     "keywords": [
       "renewal",
+      "renew",
       "insurance",
       "expiring",
       "compliance document",
       "expired",
+      "expired document",
       "upload document",
       "public liability",
-      "worker screening"
+      "worker screening",
+      "suspended",
+      "suspension",
+      "reinstate"
     ],
     "roles": [],
     "personas": [
@@ -1019,7 +1030,7 @@ export const GUIDES: HelpGuide[] = [
       "\"{document} saved\" — the window closes and the list shows the new details.",
       "The document's status changes to \"Awaiting PRTCAS verification\" and stays that way until PRTCAS marks it verified.",
       "The daily expiry check uses the new expiry date straight away, whether or not PRTCAS has verified the document yet.",
-      "A renewal doesn't lift a suspension that has already happened. ProtectorCare doesn't recheck a suspended business, so PRTCAS has to reinstate it: see Get your business reinstated after an automatic suspension.",
+      "A renewal doesn't lift a suspension that has already happened. ProtectorCare doesn't recheck a suspended business, so PRTCAS has to reinstate it. Once every document is current, message PRTCAS from Messages to ask.",
       "PRTCAS has no screen yet to verify a renewal from a business it has already approved, and isn't notified of it, so a renewed document can stay \"Awaiting PRTCAS verification\". Tell PRTCAS in Messages that you've uploaded it."
     ],
     "errors": [
@@ -1476,6 +1487,82 @@ export const GUIDES: HelpGuide[] = [
     ]
   },
   {
+    "id": "provider-api-connections",
+    "version": 1,
+    "title": "Understand the API / MCP connections page",
+    "summary": "See whether your organisation has its own Claude, ChatGPT, MCP or Ollama connection, and reach your accounting software settings.",
+    "kind": "explainer",
+    "keywords": [
+      "api",
+      "mcp",
+      "api / mcp",
+      "mcp connection",
+      "ai connection",
+      "connect claude",
+      "connect chatgpt",
+      "ollama",
+      "own ai",
+      "api key"
+    ],
+    "roles": [],
+    "personas": [
+      "provider"
+    ],
+    "entityCap": "owner",
+    "modules": [],
+    "surface": "desktop",
+    "route": "/provider-portal/api",
+    "steps": [
+      {
+        "text": "See whether your organisation has its own Claude, ChatGPT, MCP or Ollama connection, and reach your accounting software settings. Only a legacy workspace can use the page."
+      },
+      {
+        "text": "The Connect your API/MCP card reads Connected or Not connected. In a legacy workspace a company admin has a Connect button on it (Manage or disconnect once connected) to add, change or remove the connection. Anyone else sees \"Your organisation’s owner manages this connection.\" on the card instead of the button."
+      },
+      {
+        "text": "The accounting card shows how many accounting connections you have, and Open Accounting integrations opens your accounting page."
+      }
+    ],
+    "notes": [
+      "In a PRTCAS space this page isn't in the menu, always shows Not connected, and has no Connect button, because a space login has no organisation of its own to hold a connection. Its accounting card also says \"Managed under Finance → Accounting integrations.\", which a space doesn't have: use Accounting in the menu across the top instead."
+    ],
+    "doc": "docs/platform/provider/coordination-and-leaving-prtcas.md#understand-the-api--mcp-connections-page",
+    "checks": [
+      {
+        "file": "src/pages/subcontractor/SubApi.tsx",
+        "text": "Connect your API/MCP"
+      },
+      {
+        "file": "src/pages/subcontractor/SubApi.tsx",
+        "text": "Connected"
+      },
+      {
+        "file": "src/pages/subcontractor/SubApi.tsx",
+        "text": "Not connected"
+      },
+      {
+        "file": "src/pages/subcontractor/SubApi.tsx",
+        "text": "Connect"
+      },
+      {
+        "file": "src/pages/subcontractor/SubApi.tsx",
+        "text": "Manage or disconnect"
+      },
+      {
+        "file": "src/pages/subcontractor/SubApi.tsx",
+        "text": "Open Accounting integrations"
+      },
+      {
+        "file": "src/pages/subcontractor/SubApi.tsx",
+        "text": "Accounting"
+      },
+      {
+        "file": "src/pages/subcontractor/SubApi.tsx",
+        "text": "Managed under Finance → Accounting integrations."
+      }
+    ]
+  },
+  {
     "id": "provider-submit-invoice",
     "version": 1,
     "title": "Submit your monthly invoice to PRTCAS",
@@ -1651,6 +1738,9 @@ export const GUIDES: HelpGuide[] = [
       "payment",
       "paid",
       "retained",
+      "retention",
+      "get paid",
+      "fee",
       "paid to you",
       "part paid",
       "what prtcas paid",
@@ -1808,7 +1898,7 @@ export const GUIDES: HelpGuide[] = [
       "\"Synced — {summary}\" — the summary counts the invoices and remittances posted. If anything didn't post or is waiting on you, it says \"Synced with problems — {summary}; {problems}. See the list below.\" instead.",
       "The second account box and the card text give a percentage for PRTCAS's retention, and so does the description of the retention entry posted to Xero, QuickBooks or MYOB. The amount posted is the retention on each PRTCAS payment.",
       "The hint under the account boxes says \"Nothing is posted until both are set.\", but invoices to PRTCAS post without them, and a payment with nothing retained needs only the bank account.",
-      "If you cancel on your accounting software's screen, or its sign-in fails, you are sent to the Finance page instead of back here, and no message appears. A PRTCAS space has no Finance page. Open the accounting page again: the card still shows Not connected, so click Connect to try again."
+      "If you cancel on your accounting software's screen, or its sign-in fails, you are sent to the Finance page instead of back here. In a legacy workspace that page may say the connection failed. A PRTCAS space has no Finance page and sees no message. Open the accounting page again: the card still shows Not connected, so click Connect to try again."
     ],
     "errors": [
       {
@@ -2307,6 +2397,145 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/pages/subcontractor/SubcontractorShell.tsx",
         "text": "Couldn't load this section. Please try again shortly."
+      }
+    ]
+  },
+  {
+    "id": "provider-worker-mobile-invite",
+    "version": 1,
+    "title": "Resend a worker's phone app invite",
+    "summary": "Send a worker a fresh link to set up the ProtectorCare worker app on their phone, when their earlier phone app invite hasn't been used yet.",
+    "keywords": [
+      "invite to mobile",
+      "phone app",
+      "mobile invite",
+      "resend invite",
+      "phone app invite",
+      "worker app invite",
+      "mobile app",
+      "setup link",
+      "copy link"
+    ],
+    "roles": [],
+    "personas": [
+      "provider"
+    ],
+    "entityCap": "owner",
+    "modules": [],
+    "surface": "desktop",
+    "route": "/provider-portal/portals",
+    "when": [
+      "The worker is listed on My portals as a Worker with the status Invited: they have no ProtectorCare login, and a phone app invite that is unused and less than 7 days old. Only those rows have the button.",
+      "The worker's record has an email address.",
+      "A worker listed as Active already has a login and doesn't need an invite: they sign in to the worker app with their email and password. Everyone you add on My workers has a login once they have joined."
+    ],
+    "steps": [
+      {
+        "text": "Open My portals.",
+        "route": "/provider-portal/portals"
+      },
+      {
+        "text": "Find the worker's row: Worker in the Portal column and Invited in the Status column."
+      },
+      {
+        "text": "Click Invite to mobile on that row. In a legacy workspace it may read Mobile: Resend invite."
+      },
+      {
+        "text": "If the message says email delivery isn't set up, click Copy link on it and send the link to the worker yourself."
+      }
+    ],
+    "notes": [
+      "\"Invite emailed to {email}\" — a new setup link was made and queued to be emailed to the worker. It opens the worker app's setup on their phone and works for 7 days. The message also has Copy link if you want to pass the link on yourself.",
+      "\"Invite created for {email}, but email delivery isn't set up yet. Copy the setup link and send it to them yourself.\" — the link exists, but no email will go out. Click Copy link while the message is showing (15 seconds), then send the link to the worker.",
+      "\"Setup link copied\" — the link is on your clipboard.",
+      "When a phone app invite is refused, the screen shows the same general message whatever the reason."
+    ],
+    "errors": [
+      {
+        "message": "Add an email to this employee first",
+        "meaning": "The worker's record has no email address, so nothing was sent.",
+        "fix": "In a PRTCAS space, ask PRTCAS to add the worker's email address. In a legacy workspace, add it to the worker's employee record."
+      },
+      {
+        "message": "We couldn't send the invite. Please try again, or email hello@prtcas.com.au if this keeps happening.",
+        "meaning": "The invite was refused or failed, and the screen doesn't say why. For example, you aren't an owner or admin of the space, or the worker isn't one of yours.",
+        "fix": "Try again. If it keeps happening, email the address in the message."
+      },
+      {
+        "message": "Couldn't copy — select the link from the console instead",
+        "meaning": "Your browser didn't let ProtectorCare copy the link.",
+        "fix": "Click the button on the worker's row again to make a new link, then try Copy link again."
+      }
+    ],
+    "doc": "docs/platform/provider/workers-and-portal-access.md#resend-a-workers-phone-app-invite",
+    "checks": [
+      {
+        "file": "src/pages/subcontractor/SubPortals.tsx",
+        "text": "My portals"
+      },
+      {
+        "file": "src/pages/subcontractor/SubWorkers.tsx",
+        "text": "Worker"
+      },
+      {
+        "file": "src/pages/subcontractor/SubPortals.tsx",
+        "text": "Invited"
+      },
+      {
+        "file": "src/pages/subcontractor/SubPortals.tsx",
+        "text": "Active"
+      },
+      {
+        "file": "src/pages/subcontractor/SubWorkers.tsx",
+        "text": "My workers"
+      },
+      {
+        "file": "src/pages/subcontractor/SubPortals.tsx",
+        "text": "Portal"
+      },
+      {
+        "file": "src/pages/subcontractor/SubWorkers.tsx",
+        "text": "Status"
+      },
+      {
+        "file": "src/components/employees/WorkerMobileInviteButton.tsx",
+        "text": "Invite to mobile"
+      },
+      {
+        "file": "src/components/employees/WorkerMobileInviteButton.tsx",
+        "text": "Mobile: Resend invite"
+      },
+      {
+        "file": "src/components/employees/WorkerMobileInviteButton.tsx",
+        "text": "Copy link"
+      },
+      {
+        "file": "src/components/employees/WorkerMobileInviteButton.tsx",
+        "text": "Invite emailed to"
+      },
+      {
+        "file": "src/components/employees/WorkerMobileInviteButton.tsx",
+        "text": "Invite created for"
+      },
+      {
+        "file": "src/components/employees/WorkerMobileInviteButton.tsx",
+        "text": ", but email delivery isn't set up yet. Copy the setup link and send it to them yourself."
+      },
+      {
+        "file": "src/components/employees/WorkerMobileInviteButton.tsx",
+        "text": "Setup link copied"
+      },
+      {
+        "file": "src/components/employees/WorkerMobileInviteButton.tsx",
+        "text": "Add an email to this employee first"
+      },
+      {
+        "file": "src/components/employees/WorkerMobileInviteButton.tsx",
+        "text": "We couldn't send the invite. Please try again, or email hello@prtcas.com.au if this keeps happening."
+      },
+      {
+        "file": "src/components/employees/WorkerMobileInviteButton.tsx",
+        "text": "Couldn't copy — select the link from the console instead"
       }
     ]
   },

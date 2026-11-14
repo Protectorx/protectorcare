@@ -25,7 +25,7 @@ sources:
   - supabase/migrations/20261028120000_worker_shift_guards_review_fixes.sql
   - supabase/migrations/20261028160000_shift_authorisation_guard.sql
 covers: [PR-02, PR-03, PR-07]
-gaps: [GAP-069, NEW-provider-11, NEW-provider-21, NEW-provider-22, NEW-provider-23]
+gaps: [GAP-069, NEW-provider-11, NEW-provider-12, NEW-provider-21, NEW-provider-22, NEW-provider-23]
 status: current
 last_verified: 444becf
 ---
@@ -53,7 +53,9 @@ and activate them. The client appears in My clients only after PRTCAS activates 
   them; field workers are sent back to the read-only overview at `/provider-portal`.
 - In an own (legacy) workspace: company admins and managers of the workspace can open the page, but the
   request can be sent only from a login that is a member of the subcontractor firm (not a field worker).
-- The server accepts the request only from an owner or admin of an active subcontractor.
+- The server accepts the request from an owner or admin of an active subcontractor, or, in a legacy
+  workspace, from its company admins and managers. The page itself enables **Send to PRTCAS** only for
+  members of the firm.
 
 ### Before you start
 - Have the client's care plan or service agreement to hand (PDF, DOCX or a photo). It is optional, but PRTCAS uses it to verify the funding.
@@ -63,7 +65,8 @@ and activate them. The client appears in My clients only after PRTCAS activates 
 | You are | How to get there |
 |---|---|
 | PRTCAS space (owner or admin) | On `/provider-portal`, click **Open my workspace**. The workspace opens on **My clients**. |
-| Own (legacy) workspace | Sidebar → **Care Operations** → **My clients**. Opening `/provider-portal` also takes you there. |
+| Own (legacy) workspace (owner or admin) | Sidebar → **Care Operations** → **My clients**. Opening `/provider-portal` also takes you there. |
+| Own (legacy) workspace (other company admin or manager) | Not in your sidebar (NEW-provider-12). Opening `/provider-portal` takes you to **My clients**, but **Send to PRTCAS** stays greyed out for you. |
 
 Page: `/provider-portal/clients`
 
@@ -77,6 +80,9 @@ Page: `/provider-portal/clients`
 7. Describe the service in **Service you’ll deliver**, and how often in **Schedule**.
 8. Fill in **Service address**, **Email (for their portal invite)**, **Phone** and **Notes for PRTCAS** as needed.
 9. Click **Send to PRTCAS**.
+
+Support at Home replaced Home Care Packages on 1 November 2025, but **Funding** still lists the old name
+(see [HCP](../_glossary.md#hcp)).
 
 ### What you see after
 - "Sent to PRTCAS — they verify funding and activate; the client then appears in My clients" — the request is listed in **My clients** with the status **Awaiting PRTCAS activation**, and PRTCAS's managers get a notification to verify and activate it.
@@ -103,6 +109,7 @@ Page: `/provider-portal/clients`
 ### Rules behind it
 - The form checks your entries before anything is sent: a name and a service of at least 2 characters, a funding type, and a valid email if you give one. — *Source:* `src/hooks/use-subcontractor-workspace.ts` · `"if (d.name.trim().length < 2)"`
 - **Send to PRTCAS** stays greyed out until your login is matched to your subcontractor firm as a member who isn't a field worker. — *Source:* `src/pages/subcontractor/SubClients.tsx` · `"disabled={submit.isPending || !entity.data}"`; `src/hooks/use-subcontractor-workspace.ts` · `"The provider (subcontractor) entity the caller owns or administers."`
+- The server takes the request from an owner or admin of the subcontractor, or from a company admin or manager of a legacy workspace's own organisation. — *Source:* `supabase/migrations/20261002020700_subcontractor_prtcas_space.sql` · `"select coalesce(public._my_subcontractor_entity(), public._my_space_entity());"` ; `supabase/migrations/20261002020800_subcontractor_space_workspace.sql` · `"or (b.own_tenant_id = public.get_user_tenant_id(auth.uid())"`
 - Reading the document only fills in the form. Nothing is saved until you click **Send to PRTCAS**. — *Source:* `src/components/plan-extraction/PlanExtractPanel.tsx` · `"nothing is saved until they press the dialog's own submit button"`
 - The server refuses the request when your subcontractor isn't active, and refuses a file that isn't stored in your firm's own folder for this request. — *Source:* `supabase/migrations/20261002020700_subcontractor_prtcas_space.sql` · `"if v_status <> 'active' then raise exception 'subcontractor_not_active'; end if;"`; `supabase/migrations/20261002020700_subcontractor_prtcas_space.sql` · `"raise exception 'invalid_file_path'"`
 - The request belongs to PRTCAS, and PRTCAS's managers and company admins are notified. — *Source:* `supabase/migrations/20261002020700_subcontractor_prtcas_space.sql` · `"Subcontractor client to activate"`
@@ -149,7 +156,8 @@ line on your invoice to PRTCAS.
 | You are | How to get there |
 |---|---|
 | PRTCAS space (owner or admin) | On `/provider-portal`, click **Open my workspace**, then click **Shifts & schedule** in the bar at the top. |
-| Own (legacy) workspace | Sidebar → **Care Operations** → **Shifts & schedule**. |
+| Own (legacy) workspace (owner or admin) | Sidebar → **Care Operations** → **Shifts & schedule**. |
+| Own (legacy) workspace (other company admin or manager) | Not in your sidebar (NEW-provider-12). Go to `/provider-portal/shifts` in your browser. |
 | Either, starting from a client | In **My clients**, click **Book service** on the client's row. The booking opens with that client already chosen. |
 
 Page: `/provider-portal/shifts`
@@ -215,7 +223,7 @@ Page: `/provider-portal/shifts`
 ```help-guide
 id: provider-book-visit
 version: 1
-keywords: [book, visit, book a visit, book service, shift, schedule, roster worker, repeats, recurring visit]
+keywords: [book, visit, book a visit, book service, booking, shift, schedule, roster worker, repeats, recurring visit, greyed out, screening, cleared worker, can't book]
 personas: [provider]
 entityCap: owner
 modules: []
@@ -234,6 +242,7 @@ change its worker, so to change a visit, cancel it and book a new one.
 - An own (legacy) workspace has no **Cancel visit** button on this page.
 
 ### Before you start
+- Your business works in a PRTCAS space. A legacy workspace has no **Cancel visit** button.
 - The visit is dated today or later, isn't completed or already cancelled, and the worker hasn't checked in.
 - Have the reason ready: it needs at least 3 characters.
 
@@ -306,7 +315,8 @@ see them for compliance.
 | You are | How to get there |
 |---|---|
 | PRTCAS space (owner or admin) | On `/provider-portal`, click **Open my workspace**, then click **Care notes** in the bar at the top. |
-| Own (legacy) workspace | Sidebar → **Care Operations** → **Care notes & wellbeing**. |
+| Own (legacy) workspace (owner or admin) | Sidebar → **Care Operations** → **Care notes & wellbeing**. |
+| Own (legacy) workspace (other company admin or manager) | Not in your sidebar (NEW-provider-12). Go to `/provider-portal/care-notes` in your browser. |
 
 Page: `/provider-portal/care-notes`
 
@@ -362,7 +372,7 @@ subcontractor to accept takes the client on. You can also decline an offer you d
 | You are | How to get there |
 |---|---|
 | PRTCAS space (owner or admin) | On `/provider-portal`, click **Open my workspace**, then click **Job board** in the bar at the top. |
-| Own (legacy) workspace | Sidebar → **Care Operations** → **Job board**. |
+| Own (legacy) workspace (owner or admin) | Sidebar → **Care Operations** → **Job board**. |
 
 Page: `/provider-portal/jobs`
 

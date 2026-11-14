@@ -35,9 +35,10 @@ sources:
   - supabase/migrations/20261002021400_space_coordinator_plan_writes.sql
   - supabase/migrations/20260929100000_coordinator_workspace.sql
   - supabase/migrations/20261028150000_resync_function_text_to_repo.sql
+  - src/test/form-feedback.test.ts
   - docs/business-rules.md
 covers: [PR-11, PR-12]
-gaps: [GAP-071, NEW-provider-11]
+gaps: [GAP-071, NEW-provider-11, NEW-provider-12, NEW-provider-75]
 status: current
 last_verified: 444becf
 ---
@@ -252,7 +253,7 @@ Page: `/provider-portal`
 6. To add a goal, type it in **New goal**, and a **Category** if you want one.
 7. Click **Add goal**.
 8. To update a goal, change its text, its status or its **Progress notes**, then click **Save** on that row.
-9. To add a funded support, type the **Support category**, and the **Item code** and **Amount** if you have them.
+9. To add a funded support, type the **Support category** and an **Amount** (enter 0 if there isn't one yet), and the **Item code** if you have it.
 10. Click **Add support**.
 11. To update a support, change it and click **Save** on that row.
 
@@ -266,6 +267,7 @@ Page: `/provider-portal`
 |---|---|---|
 | `not_your_participant` | You aren't currently this client's coordinator: the assignment has ended, or its end date has passed, or the client is no longer allocated to your business, or your business is no longer active under PRTCAS. | Close the window and reload the page. If you think you should still coordinate this client, ask your business's owner. |
 | `negative_amount` | An amount is below 0. | Enter 0 or more. |
+| `invalid input syntax for type numeric: "{value}"` | Shown with nothing between the quote marks: **Amount** was empty when you clicked **Add support** (or you cleared it on a support's row and clicked **Save**), so nothing was saved. | Enter a number in **Amount**, 0 if there isn't one yet, and click the button again. |
 
 ### Rules behind it
 - Only the client's own coordinator, while the assignment is current and the client is allocated to the coordinator's business, can read or change the plan. — *Source:* `supabase/migrations/20261002021400_space_coordinator_plan_writes.sql` · `"where ca.client_id = _client_id and ca.user_id = auth.uid() and ca.is_active and ca.ended_at is null);"`
@@ -275,6 +277,10 @@ Page: `/provider-portal`
 - **Save plan** sends only the fields you changed. — *Source:* `src/lib/space-coordination.ts` · `"Only the fields that changed"`
 - A new plan starts today and ends 365 days later unless you set the dates. — *Source:* `supabase/migrations/20261002021400_space_coordinator_plan_writes.sql` · `"coalesce((_fields->>'plan_end_date')::date, current_date + 365)"`
 - If your business's count later falls below 5, you keep this access for the clients you already coordinate. — *Source:* `supabase/migrations/20261002021400_space_coordinator_plan_writes.sql` · `"assignment keeps its write access"`
+- An empty **Amount** is sent as empty text, and the server converts it to a number before it would default to 0, so the database refuses it. — *Source:* `src/components/subcontractor/SpaceCoordinatorPlans.tsx` · `"const [sup, setSup] = useState({ support_category: "", allocated_amount: "", item_code: "" });"` ; `supabase/migrations/20261002021400_space_coordinator_plan_writes.sql` · `"if (_fields->>'allocated_amount')::numeric < 0"` ; `supabase/migrations/20261002021400_space_coordinator_plan_writes.sql` · `"coalesce((_fields->>'allocated_amount')::numeric, 0)"`
+
+### Not available
+> An empty **Amount** isn't treated as 0: leaving it empty when you add a support, or clearing it on a support's row, stops the save with a database message. Enter 0 when there isn't an amount yet. (NEW-provider-75)
 
 ### Related
 - [Assign an in-house coordinator](#assign-an-in-house-coordinator)
@@ -318,7 +324,7 @@ Page: `/provider-portal` (PRTCAS space) · `/admin?tab=registration` (legacy wor
 - "Registration verified — choose a plan to start your 30-day notice." — your registration is verified, and **Plan for your own tenancy** appears.
 - "Plan chosen — your 30-day notice has started." — the card reads "30-day notice running" and gives the date: "you move to your own tenancy on {date}".
 - During the notice the card says "Until then you keep operating under PRTCAS and can't claim on your own." Your clients who have a portal login are told you are leaving and that their supports continue through PRTCAS.
-- When the notice ends, a daily job creates your organisation on the plan you chose. Your owners and admins become its company admins, and your active workers are copied to it. Your clients stay with PRTCAS: their allocations to you end, and visits booked for after that day go back to PRTCAS to re-roster.
+- When the notice ends, a daily job creates your organisation on the plan you chose. Your owners and admins become its company admins, and your active workers are copied to it. Your clients stay with PRTCAS: their allocations to you end, and visits not yet completed that are dated on or after the day you leave go back to PRTCAS to re-roster.
 - Afterwards, the **Registration** tab of **Admin** in your new organisation reads "You've left PRTCAS and operate on your own tenancy and registration."
 - If PRTCAS can't verify your registration, the card reads "Your last request to leave PRTCAS was cancelled." The card doesn't show PRTCAS's reason. Message PRTCAS to ask, then declare again when it is sorted out.
 
@@ -339,7 +345,7 @@ Page: `/provider-portal` (PRTCAS space) · `/admin?tab=registration` (legacy wor
 - The notice is exactly 30 days from when you choose the plan. During it you keep operating under PRTCAS and can't claim on your own. — *Source:* `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"v_ends := now() + interval '30 days';"` ; `src/lib/subcontractor-eligibility.ts` · `"Until then you keep operating under PRTCAS and can't claim on your own."`
 - When the notice starts, participants you support who have a portal login are told. PRTCAS managers and the organisation that referred you are told at each step. — *Source:* `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"'Your provider is changing'"` ; `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"perform public._notify_tenant_managers(v_platform, _title"`
 - A daily job finishes notices that have ended. For a PRTCAS space it creates the organisation then, makes your owners and admins its company admins, and copies your active workers to it. — *Source:* `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"subcontractor-transitions-complete"` ; `supabase/migrations/20261002020700_subcontractor_prtcas_space.sql` · `"insert into public.user_roles (user_id, role) values (m.user_id, 'company_admin') on conflict (user_id, role) do nothing;"` ; `supabase/migrations/20261002020700_subcontractor_prtcas_space.sql` · `"and its active workers are copied there"`
-- Your clients stay with PRTCAS: their allocations to you end, and your upcoming visits are released for PRTCAS to re-roster. — *Source:* `supabase/migrations/20261002020700_subcontractor_prtcas_space.sql` · `"Its upcoming PRTCAS shifts are released for PRTCAS to re-roster: the clients stay with PRTCAS."` ; `supabase/migrations/20261002020700_subcontractor_prtcas_space.sql` · `"Ended: provider left PRTCAS (BR-1 transition)"`
+- Your clients stay with PRTCAS: their allocations to you end, and every visit dated on or after the day you leave that isn't completed or cancelled is released for PRTCAS to re-roster. — *Source:* `supabase/migrations/20261002020700_subcontractor_prtcas_space.sql` · `"Its upcoming PRTCAS shifts are released for PRTCAS to re-roster: the clients stay with PRTCAS."` ; `supabase/migrations/20261002020700_subcontractor_prtcas_space.sql` · `"where subcontractor_entity_id = e.id and shift_date >= current_date and status not in ('cancelled', 'completed');"` ; `supabase/migrations/20261002020700_subcontractor_prtcas_space.sql` · `"Ended: provider left PRTCAS (BR-1 transition)"`
 - Leaving is final: a business that has left can't become a PRTCAS subcontractor again. — *Source:* `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"this business has left PRTCAS for its own tenancy and cannot be reinstated as a subcontractor"`
 - A legacy workspace can't declare itself registered on the Provider registration card. It must leave through this card. — *Source:* `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"subcontractor_cannot_register: this workspace belongs to a PRTCAS subcontractor"`
 - Every step is written to the audit log. — *Source:* `supabase/migrations/20261002020700_subcontractor_prtcas_space.sql` · `"'br1_transition_declared'"` ; `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql` · `"'br1_transition_notice_started'"`
@@ -408,53 +414,32 @@ Page: `/provider-portal` (PRTCAS space) · `/admin?tab=registration` (legacy wor
 ### Related
 - [Leave PRTCAS after becoming registered](#leave-prtcas-after-becoming-registered)
 
-## Connect your own AI or MCP endpoint
+## Understand the API / MCP connections page
 
 ### What it's for
-See whether your own Claude, ChatGPT or MCP connection is set up, and connect one, in a legacy workspace.
+See whether your organisation has its own Claude, ChatGPT, MCP or Ollama connection, and reach your accounting software settings. Only a legacy workspace can use the page.
+
+The **Connect your API/MCP** card reads **Connected** or **Not connected**. In a legacy workspace a company admin has a **Connect** button on it (**Manage or disconnect** once connected) to add, change or remove the connection. Anyone else sees "Your organisation’s owner manages this connection." on the card instead of the button.
+
+The accounting card shows how many accounting connections you have, and **Open Accounting integrations** opens your accounting page.
 
 ### Who can do this
-- Company admins of a legacy workspace connect and disconnect.
+- Company admins of a legacy workspace can connect, change and disconnect.
 - Managers of a legacy workspace can open the page and see the status, but not connect.
-- In a PRTCAS space the page opens, but it can't connect anything (GAP-071).
-
-### Before you start
-- Your business has its own legacy workspace, and you are its company admin.
-- Have your Anthropic or OpenAI API key, or the https address of your MCP endpoint or Ollama server.
+- In a PRTCAS space the page can't connect anything (GAP-071).
 
 ### Where
 | You are | How to get there |
 |---|---|
-| Company admin or manager of a legacy workspace | Sidebar → **Platform** → **API / MCP connections** |
-| Owner or admin of a PRTCAS space | Not in the menu. Go to `/provider-portal/api` in your browser. |
+| Owner or admin of a legacy workspace | Sidebar → **Platform** → **API / MCP connections** |
+| Other company admin or manager of a legacy workspace | Not in your sidebar (NEW-provider-12). Go to `/provider-portal/api` in your browser. |
 
 Page: `/provider-portal/api`
-
-### Steps
-1. In the sidebar, open **Platform** → **API / MCP connections**. `→ /provider-portal/api`
-2. On **Connect your API/MCP**, click **Connect**. If you are already connected, the button reads **Manage or disconnect**.
-3. In **Provider**, choose **Anthropic (Claude)**, **OpenAI (ChatGPT)**, **MCP endpoint** or **Ollama (self-hosted)**.
-4. For Anthropic or OpenAI, paste your key in **API key**. For an MCP endpoint or Ollama, type its address in **Endpoint URL (https)**.
-5. Type a model name in **Model (optional)** if you want a particular one.
-6. Click **Connect**. When you are changing a connection, the button reads **Save changes**.
-7. Close the window.
-8. To go to your accounting software settings, click **Open Accounting integrations**. `→ /provider-portal/accounting`
-
-### What you see after
-- "Connection saved — it will be verified on first use" — the tag on **Connect your API/MCP** reads **Connected**. The connection is marked verified only once a real call through it works.
-- "Disconnected — your credential has been deleted" — after **Disconnect and delete credential**, your stored key is removed.
-- Your key is encrypted when it is stored, and nobody can read it back through the app.
-
-### If something goes wrong
-| You see | What it means | What to do |
-|---|---|---|
-| "endpoint URL must be https" | The address doesn't start with https://. | Use the https address of your endpoint. |
-| "Your organisation’s owner manages this connection." | Your login isn't a company admin, so there is no **Connect** button. | Ask your company admin. In a PRTCAS space, see Not available below. |
 
 ### Rules behind it
 - Only company admins and platform admins see **Connect**, and the server refuses anyone else. — *Source:* `src/pages/subcontractor/SubApi.tsx` · `"const canManage = hasRole("company_admin") || hasRole("platform_admin");"` ; `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"forbidden: company_admin required to configure an AI connection"`
 - A login with no organisation of its own always reads as not connected. — *Source:* `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"if v_tenant is null then return jsonb_build_object('connected', false); end if;"`
-- Endpoints must use https. — *Source:* `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"raise exception 'endpoint URL must be https'"`
+- An MCP or Ollama endpoint must use https. — *Source:* `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"raise exception 'endpoint URL must be https'"`
 - The key is encrypted before it is stored and can't be read back. — *Source:* `src/pages/AiConnection.tsx` · `"Your key is encrypted before it is stored and cannot be read back by anyone using"`
 - The page is a link in a legacy workspace's sidebar. — *Source:* `src/components/AppSidebar.tsx` · `"{ id: "sub-api", label: "API / MCP connections", icon: Plug, route: "/provider-portal/api", group: "platform""`
 
@@ -463,3 +448,16 @@ Page: `/provider-portal/api`
 
 ### Related
 - Guide `provider-connect-accounting` · [Connect Xero, QuickBooks or MYOB](invoices-remittance-and-accounting.md#connect-xero-quickbooks-or-myob)
+
+### Help guide
+```help-guide
+id: provider-api-connections
+version: 1
+kind: explainer
+keywords: [api, mcp, api / mcp, mcp connection, ai connection, connect claude, connect chatgpt, ollama, own ai, api key]
+personas: [provider]
+entityCap: owner
+modules: []
+surface: desktop
+route: /provider-portal/api
+```

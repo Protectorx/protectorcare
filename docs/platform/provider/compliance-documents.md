@@ -108,7 +108,7 @@ change. Try again, and contact PRTCAS if it keeps failing.
 - The daily suspension check reads only the expiry date on record, not whether PRTCAS has verified the document. — *Source:* `supabase/migrations/20261028150000_resync_function_text_to_repo.sql` · `"AND d.expires_at IS NOT NULL AND d.expires_at < current_date);"`
 
 ### Not available
-> A renewal doesn't lift a suspension that has already happened. ProtectorCare doesn't recheck a suspended business, so PRTCAS has to reinstate it: see [Get your business reinstated after an automatic suspension](#get-your-business-reinstated-after-an-automatic-suspension) (GAP-062).
+> A renewal doesn't lift a suspension that has already happened. ProtectorCare doesn't recheck a suspended business, so PRTCAS has to reinstate it. Once every document is current, message PRTCAS from **Messages** to ask. (GAP-062)
 
 > PRTCAS has no screen yet to verify a renewal from a business it has already approved, and isn't notified of it, so a renewed document can stay "Awaiting PRTCAS verification". Tell PRTCAS in **Messages** that you've uploaded it. (NEW-provider-41)
 
@@ -122,7 +122,7 @@ change. Try again, and contact PRTCAS if it keeps failing.
 ```help-guide
 id: provider-upload-renewal
 version: 1
-keywords: [renewal, insurance, expiring, compliance document, expired, upload document, public liability, worker screening]
+keywords: [renewal, renew, insurance, expiring, compliance document, expired, expired document, upload document, public liability, worker screening, suspended, suspension, reinstate]
 personas: [provider]
 entityCap: owner
 prtcasOnly: false

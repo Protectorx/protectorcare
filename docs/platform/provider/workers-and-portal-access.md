@@ -20,7 +20,7 @@ sources:
   - supabase/migrations/20261002020900_subcontractor_space_workers.sql
   - supabase/migrations/20261002021200_subcontractor_space_messages.sql
 covers: [PR-04, PR-09]
-gaps: [GAP-059, NEW-provider-31, NEW-provider-32, NEW-provider-36]
+gaps: [GAP-059, NEW-provider-12, NEW-provider-31, NEW-provider-32, NEW-provider-36]
 status: current
 last_verified: 444becf
 ---
@@ -152,7 +152,8 @@ Send a worker a fresh link to set up the ProtectorCare worker app on their phone
 | You are | How to get there |
 |---|---|
 | Owner or admin of a PRTCAS space | **Provider Portal** → **Open my workspace** → **My portals** in the bar across the top |
-| Owner, admin or manager of a legacy workspace | Sidebar → **Portals** → **My portals** |
+| Owner or admin of a legacy workspace | Sidebar → **Portals** → **My portals** |
+| Other company admin or manager of a legacy workspace | Not in your sidebar (NEW-provider-12). Go to `/provider-portal/portals` in your browser. |
 
 Page: `/provider-portal/portals`
 
@@ -190,6 +191,18 @@ Page: `/provider-portal/portals`
 - [Add a worker and get their screening recorded](#add-a-worker-and-get-their-screening-recorded)
 - [Suspend or reactivate family portal access](#suspend-or-reactivate-family-portal-access)
 
+### Help guide
+```help-guide
+id: provider-worker-mobile-invite
+version: 1
+keywords: [invite to mobile, phone app, mobile invite, resend invite, phone app invite, worker app invite, mobile app, setup link, copy link]
+personas: [provider]
+entityCap: owner
+modules: []
+surface: desktop
+route: /provider-portal/portals
+```
+
 ## Suspend or reactivate family portal access
 
 ### What it's for
@@ -210,7 +223,8 @@ The same page shows which of your clients have a portal login of their own.
 | You are | How to get there |
 |---|---|
 | Owner or admin of a PRTCAS space | **Provider Portal** → **Open my workspace** → **My portals** in the bar across the top |
-| Owner, admin or manager of a legacy workspace | Sidebar → **Portals** → **My portals** |
+| Owner or admin of a legacy workspace | Sidebar → **Portals** → **My portals** |
+| Other company admin or manager of a legacy workspace | Not in your sidebar (NEW-provider-12). Go to `/provider-portal/portals` in your browser. |
 
 Page: `/provider-portal/portals`
 

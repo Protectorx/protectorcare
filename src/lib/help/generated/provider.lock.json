@@ -7,6 +7,10 @@
     "version": 1,
     "hash": "0ad0a61b6b552b74"
   },
+  "provider-api-connections": {
+    "version": 1,
+    "hash": "57c60973a7a0747b"
+  },
   "provider-assign-coordinator": {
     "version": 1,
     "hash": "1cb697b01c1c866b"
@@ -17,7 +21,7 @@
   },
   "provider-cancel-visit": {
     "version": 1,
-    "hash": "d4d1a844c33a9963"
+    "hash": "b84753d340e8d5c6"
   },
   "provider-care-notes": {
     "version": 1,
@@ -25,7 +29,7 @@
   },
   "provider-connect-accounting": {
     "version": 1,
-    "hash": "9fe368613b239fc1"
+    "hash": "242c0bad9bc52501"
   },
   "provider-family-portal-access": {
     "version": 1,
@@ -53,6 +57,10 @@
   },
   "provider-upload-renewal": {
     "version": 1,
-    "hash": "c1abe056d56a1e2d"
+    "hash": "2576039650f21e80"
+  },
+  "provider-worker-mobile-invite": {
+    "version": 1,
+    "hash": "d8c3488732b1caf7"
   }
 }

@@ -29,7 +29,7 @@ sources:
   - supabase/functions/_shared/accounting/quickbooks.ts
   - supabase/functions/_shared/accounting/myob.ts
 covers: [PR-05, PR-10]
-gaps: [GAP-070, NEW-provider-51, NEW-provider-52]
+gaps: [GAP-070, NEW-provider-12, NEW-provider-51, NEW-provider-52]
 status: current
 last_verified: 444becf
 ---
@@ -66,7 +66,8 @@ Visits without a geofence-verified check-in are held back, not billed.
 | You are | How to get there |
 |---|---|
 | Owner or admin of a PRTCAS space | In the row of links under your business name (marked **PRTCAS space**) at the top, click **Invoices to PRTCAS** |
-| Legacy workspace | Sidebar → **Finance** → **Invoices to PRTCAS** |
+| Owner or admin of a legacy workspace | Sidebar → **Finance** → **Invoices to PRTCAS** |
+| Other company admin or manager of a legacy workspace | Not in your sidebar (NEW-provider-12). Go to `/provider-portal/invoices` in your browser. |
 
 Page: `/provider-portal/invoices`
 
@@ -135,7 +136,8 @@ A visit is billable only when its check-in was recorded inside the client's serv
 | You are | How to get there |
 |---|---|
 | Owner or admin of a PRTCAS space | In the row of links under your business name at the top, click **Invoices to PRTCAS**, then **Shifts & schedule** |
-| Legacy workspace | Sidebar → **Finance** → **Invoices to PRTCAS**, then the **Shifts & schedule** link in the sidebar |
+| Owner or admin of a legacy workspace | Sidebar → **Finance** → **Invoices to PRTCAS**, then the **Shifts & schedule** link in the sidebar |
+| Other company admin or manager of a legacy workspace | Not in your sidebar (NEW-provider-12). Go to `/provider-portal/invoices`, then `/provider-portal/shifts`, in your browser. |
 
 Page: `/provider-portal/invoices`, then `/provider-portal/shifts`
 
@@ -188,7 +190,8 @@ There is nothing to set up first. A row shows a dash where none of its billable 
 | You are | How to get there |
 |---|---|
 | Owner or admin of a PRTCAS space | In the row of links under your business name at the top, click **Invoices to PRTCAS** |
-| Legacy workspace | Sidebar → **Finance** → **Invoices to PRTCAS** |
+| Owner or admin of a legacy workspace | Sidebar → **Finance** → **Invoices to PRTCAS** |
+| Other company admin or manager of a legacy workspace | Not in your sidebar (NEW-provider-12). Go to `/provider-portal/invoices` in your browser. |
 
 Page: `/provider-portal/invoices`
 
@@ -240,7 +243,8 @@ There is one row per invoice once at least one visit on it is paid.
 | You are | How to get there |
 |---|---|
 | Owner or admin of a PRTCAS space | In the row of links under your business name at the top, click **Remittance** |
-| Legacy workspace | Sidebar → **Finance** → **Remittance** |
+| Owner or admin of a legacy workspace | Sidebar → **Finance** → **Remittance** |
+| Other company admin or manager of a legacy workspace | Not in your sidebar (NEW-provider-12). Go to `/provider-portal/remittance` in your browser. |
 
 Page: `/provider-portal/remittance`
 
@@ -278,7 +282,7 @@ Page: `/provider-portal/remittance`
 ```help-guide
 id: provider-remittance
 version: 1
-keywords: [remittance, payment, paid, retained, paid to you, part paid, what prtcas paid, payment from prtcas]
+keywords: [remittance, payment, paid, retained, retention, get paid, fee, paid to you, part paid, what prtcas paid, payment from prtcas]
 personas: [provider]
 entityCap: owner
 modules: []
@@ -306,7 +310,8 @@ You connect once, choose two accounts, then sync whenever you like.
 | You are | How to get there |
 |---|---|
 | Owner or admin of a PRTCAS space | In the row of links under your business name at the top, click **Accounting** |
-| Legacy workspace | Sidebar → **Finance** → **Accounting integrations** |
+| Owner or admin of a legacy workspace | Sidebar → **Finance** → **Accounting integrations** |
+| Other company admin or manager of a legacy workspace | Not in your sidebar (NEW-provider-12). Go to `/provider-portal/accounting` in your browser. |
 
 Page: `/provider-portal/accounting`
 
@@ -351,7 +356,7 @@ Page: `/provider-portal/accounting`
 
 > The hint under the account boxes says "Nothing is posted until both are set.", but invoices to PRTCAS post without them, and a payment with nothing retained needs only the bank account. (NEW-provider-52)
 
-> If you cancel on your accounting software's screen, or its sign-in fails, you are sent to the Finance page instead of back here, and no message appears. A PRTCAS space has no Finance page. Open the accounting page again: the card still shows **Not connected**, so click **Connect** to try again. (NEW-provider-51)
+> If you cancel on your accounting software's screen, or its sign-in fails, you are sent to the Finance page instead of back here. In a legacy workspace that page may say the connection failed. A PRTCAS space has no Finance page and sees no message. Open the accounting page again: the card still shows **Not connected**, so click **Connect** to try again. (NEW-provider-51)
 
 ### Related
 - [Check what has reached your books](#check-what-has-reached-your-books)
@@ -384,7 +389,8 @@ See which invoices to PRTCAS and which PRTCAS payments have posted to your accou
 | You are | How to get there |
 |---|---|
 | Owner or admin of a PRTCAS space | In the row of links under your business name at the top, click **Accounting** |
-| Legacy workspace | Sidebar → **Finance** → **Accounting integrations** |
+| Owner or admin of a legacy workspace | Sidebar → **Finance** → **Accounting integrations** |
+| Other company admin or manager of a legacy workspace | Not in your sidebar (NEW-provider-12). Go to `/provider-portal/accounting` in your browser. |
 
 Page: `/provider-portal/accounting`
 
@@ -438,7 +444,8 @@ What has already posted stays in your books.
 | You are | How to get there |
 |---|---|
 | Owner or admin of a PRTCAS space | In the row of links under your business name at the top, click **Accounting** |
-| Legacy workspace | Sidebar → **Finance** → **Accounting integrations** |
+| Owner or admin of a legacy workspace | Sidebar → **Finance** → **Accounting integrations** |
+| Other company admin or manager of a legacy workspace | Not in your sidebar (NEW-provider-12). Go to `/provider-portal/accounting` in your browser. |
 
 Page: `/provider-portal/accounting`
 
