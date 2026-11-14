@@ -38,7 +38,7 @@ sources:
   - supabase/functions/mportal-document-url/index.ts
   - supabase/functions/mportal-statement-resend/index.ts
 covers: [fp-invoice-statement, fp-agreement-docs]
-gaps: [GAP-027, GAP-086, NEW-participant-family-41, NEW-participant-family-42, NEW-participant-family-43]
+gaps: [GAP-027, GAP-074, GAP-086, NEW-participant-family-41, NEW-participant-family-42, NEW-participant-family-43]
 status: current
 last_verified: 444becf
 ---
@@ -52,8 +52,12 @@ and open documents the provider has shared. What appears depends on how the plan
 (self-managed, plan-managed, NDIA-managed, or Support at Home) and, for a family contact, on whether the
 participant has given them full access or care updates only.
 
-> Not available: participant and family logins have no in-app help assistant. This page is for the
-> provider's staff, so they can point people to the right screen (GAP-086).
+On this page, *your coordinator* means the coordinator your provider assigns to you, not a separate
+support-coordination business. Invoice approvals and queries, document requests and signed agreements
+are sent to your provider's team, never to a support coordinator from another business (GAP-074).
+
+> Not available: participant and family logins have no in-app help assistant (GAP-086). If you are stuck,
+> contact your provider.
 
 ## Check your budget or statements
 
@@ -152,7 +156,7 @@ Page: `/m/p/budget` (participant) · `/m/f/budget` (family)
 
 ### What you see after
 - "Approved — {provider} has been told it’s OK to be paid" — the invoice is approved for payment, and
-  your coordinators are told (or, if no coordinator is assigned, your provider's managers).
+  your coordinators are told (or, if no coordinator is assigned, your provider's managers and company admins).
 - "Query sent to {coordinator} — the invoice is on hold" — the invoice is on hold and your coordinator
   is told. In the invoice list it shows "Queried — {coordinator} notified".
 - If your coordinator marks the query resolved, you get an update called "Invoice query resolved" in
@@ -349,7 +353,7 @@ Page: `/m/p/agreement` (participant) · `/m/f/agreement` (family)
 
 ### What you see after
 - "Signed — your provider has been told" — the agreement is signed, and the participant's coordinators
-  (or the provider's managers) are told.
+  and the provider's managers and company admins are told.
 - The card now shows **Signed** and "Signed in the app by {name} on {date}."
 - When a legal nominee signs, the participant gets an update called "Your service agreement was signed".
 - If you can't sign it yourself, the screen says "Waiting for {name} to sign it (or their legal nominee,
@@ -372,6 +376,7 @@ Page: `/m/p/agreement` (participant) · `/m/f/agreement` (family)
 - The typed name is compared with the legal name only: the participant's name on record, never a preferred name, or the nominee's recorded legal name. — *Source:* `supabase/migrations/20261002030100_agreement_prices_legal_nominee.sql` · `"-- Legal name only: the participant's clients.name (never preferred_name); a nominee's recorded"`
 - Prices and the agreed value are shown to everyone who signs, plan-managed included. — *Source:* `supabase/migrations/20261002030100_agreement_prices_legal_nominee.sql` · `"'money_shown', true, 'signer', v_signer,"`
 - Signing keeps a fingerprint (hash) of exactly what was shown, with the IP address and browser when they are passed on. — *Source:* `supabase/migrations/20261002030100_agreement_prices_legal_nominee.sql` · `"v_hash := encode(digest(convert_to(v_snap::text, 'UTF8'), 'sha256'::text), 'hex');"`
+- Signing notifies the participant's coordinators, and the provider's managers and company admins every time, whether or not a coordinator is assigned. — *Source:* `supabase/migrations/20261002030100_agreement_prices_legal_nominee.sql` · `"perform public._mportal_notify_managers(a.tenant_id, 'Service agreement signed — '"`
 - The record of signing can't be changed afterwards. — *Source:* `supabase/migrations/20261002030000_participant_docs_agreement_nomination.sql` · `"raise exception 'service_agreement_acceptances is append-only';"`
 - Signing a changed agreement (a variation) replaces the earlier signed one. — *Source:* `supabase/migrations/20261002030100_agreement_prices_legal_nominee.sql` · `"update public.service_agreements set status = 'superseded', updated_at = now() where id = a.parent_id and status = 'signed';"`
 - The agreement screen shows the version waiting for a signature first. — *Source:* `supabase/migrations/20261002030100_agreement_prices_legal_nominee.sql` · `"order by (a.status = 'sent') desc, a.version desc, a.created_at desc limit 1;"`
@@ -465,7 +470,7 @@ Page: `/m/p/docs` (participant) · `/m/f/docs` (family)
 
 ### What you see after
 - "Sent — the care team will share it here" — your coordinators (or, with none assigned, the
-  provider's managers) are told.
+  provider's managers and company admins) are told.
 - The request shows under **Your requests** as **With the team**, then **Done**, **Approved** or
   **Not approved**, with the care team's note.
 - When the care team shares the document, you get an update called "Your document is ready" and the

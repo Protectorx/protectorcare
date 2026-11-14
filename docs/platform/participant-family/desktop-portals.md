@@ -28,7 +28,7 @@ sources:
   - supabase/migrations/20260805090000_coi_selection_and_fairness.sql
   - supabase/migrations/20261029130000_two_person_identity.sql
 covers: [fp-desktop-family-extras, fp-client-providers]
-gaps: [GAP-084, GAP-086, NEW-participant-family-31, NEW-participant-family-32, NEW-participant-family-61, NEW-participant-family-62, NEW-participant-family-63, NEW-participant-family-64, NEW-participant-family-65, NEW-participant-family-66]
+gaps: [GAP-074, GAP-084, GAP-086, NEW-participant-family-31, NEW-participant-family-32, NEW-participant-family-61, NEW-participant-family-62, NEW-participant-family-63, NEW-participant-family-64, NEW-participant-family-65, NEW-participant-family-66]
 status: current
 last_verified: 444becf
 ---
@@ -44,6 +44,15 @@ lodges reimbursement claims and plan reviews. Care notes, budgets, invoices, sta
 agreement, shared documents and messages with the coordinator are in the care app, which also works in
 a computer's browser: open it with the care app card on the Overview tab. This page doesn't cover
 signing in; see [Sign in on a computer](getting-access.md#sign-in-on-a-computer).
+
+Two kinds of coordinator appear on this page. *The coordinator* (with the coordinator app) is the one
+your provider assigns to you: requests and messages go to them, or to the provider's managers and
+company admins when none is assigned. A *support coordinator* is a separate support-coordination
+business that offers you a choice of providers. Requests and messages never reach a support coordinator
+from another business (GAP-074).
+
+Some screens name PRTCAS or Protector & Care. [PRTCAS](../_glossary.md#prtcas) is Protector & Care, the
+organisation behind ProtectorCare.
 
 > Not available: Participant and family logins have no in-app help assistant (GAP-086). If you are stuck,
 > contact your provider.
@@ -205,7 +214,7 @@ Page: `/family` · Tab: **Referrals**
 Send a message to the provider's team from the Family Portal and read their replies in the same window.
 
 ### Who can do this
-- Family members using the Family Portal, signed in or with an access token. Each family contact has their own chat. No one else can read it.
+- Family members using the Family Portal, signed in or with an access token. Each family contact has their own chat. Other family contacts can't read it. The provider's team reads and answers it, if the provider uses Live Chat (see Not available below).
 
 ### Before you start
 There is nothing to set up. The chat button is on every tab of the Family Portal.
@@ -238,7 +247,7 @@ Page: `/family`
 - Opening the window doesn't start a conversation. Your first message does. — *Source:* `supabase/functions/family-portal-chat/index.ts` · `"create the session on the FIRST message"`
 - A message can be up to 2,000 characters. — *Source:* `supabase/functions/family-portal-chat/index.ts` · `"const MAX_MSG_LEN = 2000;"`
 - Once the provider's team ends a chat, it takes no more messages. — *Source:* `supabase/functions/family-portal-chat/index.ts` · `"This chat has ended"`
-- A chat belongs to the family contact who started it. — *Source:* `supabase/functions/family-portal-chat/index.ts` · `"if (!data || data.family_user_id !== familyUser.id) return null;"`
+- A chat belongs to the family contact who started it: other family contacts can't open it, but the provider's staff read it. — *Source:* `supabase/functions/family-portal-chat/index.ts` · `"if (!data || data.family_user_id !== familyUser.id) return null;"`
 - The provider's staff answer in their Live Chat inbox, which only opens for providers using the Live Chat module. — *Source:* `supabase/functions/family-portal-chat/index.ts` · `"Staff answer from the Live Chat inbox (/live-chat)."` ; `src/App.tsx` · `"<Route path="/live-chat" element={<ModuleRoute moduleId="live-chat">"`
 - The window asks for new replies every 5 seconds while it is open. — *Source:* `src/components/family-portal/FamilyChatWidget.tsx` · `"}, 5000);"`
 
@@ -397,7 +406,7 @@ Page: `/client` · Tab: **Overview**
 ### Steps
 1. Open the Client Portal. `→ /client`
 2. On **Overview**, find **Choose your provider**. Each set of options shows the support it is for, and when and by whom it was offered.
-3. Read the options. **Includes a provider related to Protector & Care** marks a set with a provider related to Protector & Care. You are free to choose any option.
+3. Read the options. **Includes a provider related to Protector & Care** marks a set with a provider related to Protector & Care (PRTCAS, the organisation behind ProtectorCare). You are free to choose any option.
 4. Click **Choose** next to the provider you want. There is no confirmation step.
 
 ### What you see after
@@ -492,10 +501,11 @@ Page: `/client` · Tabs: **Overview**, **Claims & reviews**
 
 ### Steps
 1. Open the Client Portal. `→ /client`
-2. On **Overview**, in **Claims & plan review**, click **Submit a reimbursement claim** or **Apply for a plan review**. `→ /reimbursement`
-3. Fill in the form. For a claim, fill in **Your name**, **Amount (AUD)** and **What was it for?**, and attach the receipt in **Receipt or tax invoice** if you have it. For a plan review, fill in **Your name** and **What's changed / why do you need a review?**, and attach any report in **Supporting document (optional)**.
-4. Click **Submit claim** for a claim, or **Submit reassessment request** for a plan review.
-5. Go back to the Client Portal and click **Claims & reviews**. `→ /client`
+2. For a claim, on **Overview**, in **Claims & plan review**, click **Submit a reimbursement claim**. `→ /reimbursement`
+3. For a plan review, click **Apply for a plan review** there instead. `→ /request-plan-review`
+4. Fill in the form. For a claim, fill in **Your name**, **Amount (AUD)** and **What was it for?**, and attach the receipt in **Receipt or tax invoice** if you have it. For a plan review, fill in **Your name** and **What's changed / why do you need a review?**, and attach any report in **Supporting document (optional)**.
+5. Click **Submit claim** for a claim, or **Submit reassessment request** for a plan review.
+6. Go back to the Client Portal and click **Claims & reviews**. `→ /client`
 
 ### What you see after
 - "Claim received" or "Request received" — the form is sent. **Back to home** goes to the public home page, not the Client Portal.

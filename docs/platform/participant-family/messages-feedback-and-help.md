@@ -28,7 +28,7 @@ sources:
   - supabase/migrations/20261029140000_helpdesk_chatbot_fixes.sql
   - supabase/migrations/20260807104000_shift_not_taken_path.sql
 covers: [fp-messages, fp-speak-up, fp-get-help]
-gaps: [GAP-085, GAP-086, NEW-participant-family-51, NEW-participant-family-52, NEW-participant-family-53, NEW-participant-family-54]
+gaps: [GAP-074, GAP-085, GAP-086, NEW-participant-family-51, NEW-participant-family-52, NEW-participant-family-53, NEW-participant-family-54]
 status: current
 last_verified: 444becf
 ---
@@ -40,6 +40,11 @@ browser) to reach their provider: send a message to the coordinator, send a comp
 complaint or an incident report, and ask the care team for help. Everything goes to the participant's
 own provider, not to ProtectorCare. The desktop Client Portal and Family Portal have their own message
 and chat screens, covered in [The Family Portal and Client Portal on a computer](desktop-portals.md).
+
+On this page, *your coordinator* means the coordinator your provider assigns to you, not a separate
+support-coordination business. Messages to your coordinator go to your provider's assigned
+coordinators, or to its managers and company admins when none is assigned, never to a support
+coordinator from another business (GAP-074).
 
 > Not available: participant and family logins have no help assistant or chatbot. To get help, use
 > Messages or Get help from your care team, both described below. (GAP-086)

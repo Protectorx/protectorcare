@@ -21,7 +21,7 @@ sources:
   - src/lib/edge-function-error.ts
   - src/lib/intake-chain.ts
 covers: [fp-get-login, fp-request-access]
-gaps: [GAP-083, GAP-086, NEW-participant-family-11, NEW-participant-family-12, NEW-participant-family-13, NEW-participant-family-14, NEW-participant-family-15]
+gaps: [GAP-083, GAP-086, NEW-participant-family-11, NEW-participant-family-12, NEW-participant-family-13, NEW-participant-family-14, NEW-participant-family-15, NEW-participant-family-17]
 status: current
 last_verified: 444becf
 ---
@@ -230,17 +230,19 @@ can't be matched to a participant record or to an approved family contact.
 
 ### Steps
 1. If the app couldn't load, tap **Try again**.
-2. Otherwise, tap **Sign out**. The sign-in page opens.
-3. Sign in again with the email address your provider has on your record.
-4. If the same screen comes back, contact your provider and ask them to check your record and your portal access.
+2. Otherwise, tap **Sign out**. The computer sign-in page opens, even on a phone.
+3. On a phone, go to the phone sign-in page in your browser. `→ /m/login`
+4. Sign in again with the email address your provider has on your record.
+5. If the portal still shows nothing for you, contact your provider and ask them to check your record and your portal access.
 
 ### What you see after
 - When your login matches an active record, the app opens on Home. A participant may be asked first what a family contact can see.
+- If you signed in again on the computer sign-in page instead, the computer portal opens (the Client Portal or the Family Portal), not the phone app.
 
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "Nothing to show for this login" | Phone app: you are signed in, but the login isn't linked to a participant record or to an approved, active family contact. | Tap **Sign out** and sign in with the email address your provider has on record. If that doesn't help, contact your provider. |
+| "Nothing to show for this login" | Phone app: you are signed in, but the login isn't linked to a participant record or to an approved, active family contact. | Tap **Sign out**, go to `/m/login` in your browser, and sign in with the email address your provider has on record. If that doesn't help, contact your provider. |
 | "Couldn’t load your app" | Phone app: it couldn't reach the server to find out who you are. | Check your connection and tap **Try again**. |
 | "No client record is linked to your account yet. Please contact your provider." | Client Portal on a computer: no participant record matches your login. | Click **Sign out** and contact your provider. |
 | "Invalid or expired token" | Family Portal on a computer, while signed in: your login isn't linked to an active, approved family contact. The page talks about a token even though you used a password. A second line may say "Edge Function returned a non-2xx status code". | Click **Try a different token**, which signs you out. Then contact your provider. |
@@ -250,10 +252,13 @@ can't be matched to a participant record or to an approved family contact.
 - You are recognised as a family contact only when your contact record is switched on, hasn't been withdrawn, is approved, and hasn't passed its end date. — *Source:* `supabase/migrations/20261019120100_mportal_designated_coordinator.sql` · `"coalesce(fu.approval_status, 'approved') = 'approved'"` ; `supabase/migrations/20261019120100_mportal_designated_coordinator.sql` · `"(fu.expires_at is null or fu.expires_at > now())"`
 - The Family Portal on a computer checks the same things for a signed-in family member. — *Source:* `supabase/functions/family-portal-data/index.ts` · `"a withdrawn, unapproved or expired"`
 - Your login is linked to your record by email address, ignoring capital letters. If your provider has a different address on record, nothing is linked. — *Source:* `supabase/migrations/20261002020400_portal_access_suspend_remove.sql` · `"where lower(email) = lower(_email)"`
+- **Sign out** ends with the computer sign-in page, and a portal login signed in there goes to the computer portal. — *Source:* `src/contexts/AuthContext.tsx` · `"window.location.assign("/login");"` ; `src/pages/Login.tsx` · `"if (roles.includes("family")) return "/family";"` ; `src/pages/Login.tsx` · `"if (roles.includes("client")) return "/client";"`
 - If your provider removed your participant portal access, signing in again doesn't restore it. Only a new invite from the provider does. — *Source:* `supabase/functions/portal-invite/index.ts` · `"is linked again only by a new invite"`
 - A family contact your provider creates directly gets an end date 90 days away, and each access email your provider sends sets a new end date 90 days away. When the end date passes, your login stops being recognised too, until the provider sends a new access email. — *Source:* `supabase/migrations/20260925150000_portal_access_hardening.sql` · `"new.expires_at := coalesce(new.expires_at, now() + interval '90 days');"` ; `supabase/functions/send-family-access/index.ts` · `"each send issues a fresh 90-day token"` ; `supabase/migrations/20261019120100_mportal_designated_coordinator.sql` · `"(fu.expires_at is null or fu.expires_at > now())"`
 
 ### Not available
+> **Sign out** in the phone app opens the computer sign-in page (`/login`), not the phone one. To sign in to the phone app again, go to `/m/login` in your browser. (NEW-participant-family-17)
+
 > A family login stops working when the family contact's end date passes: 90 days after your provider created the contact, or after the last access email it sent you. Until then nothing warns you. Ask your provider to send a new access email. (NEW-participant-family-14)
 
 > On the Family Portal, a signed-in family login that isn't recognised sees "Invalid or expired token", although no token was used, and **Try a different token** signs you out. (NEW-participant-family-15)
@@ -266,7 +271,9 @@ can't be matched to a participant record or to an approved family contact.
 
 ### What it's for
 Open the Family Portal with an access token instead of a login. A token is a long code your provider can
-email you as a link, or that the Request Access form shows you once your access is approved.
+email you as a link, or that the Request Access form shows you when your provider has already given you
+access with an end date that hasn't passed (for example, it emailed you an access link in the last 90
+days).
 
 ### Who can do this
 - Family contacts who have a token. A token works only while your access is switched on, approved, not withdrawn and within its end date. Participants sign in with their login instead.
@@ -317,7 +324,7 @@ Ask for access to a family member's care information when you have no login and 
 you are by entering the participant's details.
 
 ### Who can do this
-- Family members without a login or a working token. Access opens only if the participant has agreed to share their information with family, and an organisation working with the participant approves your request.
+- Family members without a login or a working token. A request can be approved only if the participant has agreed to share their information with family, and an organisation working with the participant approves it. Approval by itself doesn't open access: see Not available below (NEW-participant-family-12).
 
 ### Before you start
 - You need the participant's full name as their provider has it, their date of birth, and their NDIS number or My Aged Care ID.
@@ -334,9 +341,9 @@ Page: `/family`
 ### Steps
 1. Go to the Family Portal. `→ /family`
 2. Click **Request Access**.
-3. In **Which programme is your family member supported under?**, choose **NDIS** or **Aged care (Support at Home)**.
-4. Type the participant's number in **NDIS number** (9 digits starting with 43) or **My Aged Care ID**.
-5. Type the participant's name in **Client's Full Name**, spelt as their provider has it.
+3. Type the participant's name in **Client's Full Name**, spelt as their provider has it.
+4. In **Which programme is your family member supported under?**, choose **NDIS** or **Aged care (Support at Home)**.
+5. Type the participant's number in **NDIS number** (9 digits starting with 43) or **My Aged Care ID**.
 6. Choose the date in **Client's Date of Birth**.
 7. If you like, type the street address in **Client's Address (optional — improves match)**.
 8. Type your own name in **Your Name**.
@@ -361,7 +368,7 @@ number are all filled in.
 ### Rules behind it
 - Each internet connection can try 5 times an hour. — *Source:* `supabase/functions/family-verify/index.ts` · `"if ((recentAttempts ?? 0) >= 5) {"`
 - The name must match the record exactly, ignoring capital letters and extra spaces, and the date of birth must match too. — *Source:* `supabase/functions/family-verify/index.ts` · `"if (normalizeName(c.name) !== normName) return false;"` ; `supabase/functions/family-verify/index.ts` · `"if (inputDob !== clientDob) return false;"`
-- If you give an address, its first 20 letters and numbers must appear in the address on record. — *Source:* `supabase/functions/family-verify/index.ts` · `"normalize(String(address).substring(0, 20))"`
+- If you give an address and the participant's record has one, the first 20 characters you type must appear in the address on record. Spaces and punctuation count towards the 20, and are then ignored in the comparison, as are capitals. — *Source:* `supabase/functions/family-verify/index.ts` · `"if (address && c.address) {"` ; `supabase/functions/family-verify/index.ts` · `"normalize(String(address).substring(0, 20))"`
 - A match isn't enough: the participant must have a current consent to share information with family. A missing consent gives the same answer as a wrong detail, so the form can't be used to find out who is a participant. — *Source:* `supabase/functions/family-verify/index.ts` · `"_consent_type: "share_information","` ; `supabase/functions/family-verify/index.ts` · `"ONE message, ONE status code"`
 - A token is issued only when you are already an approved family contact with a current end date. It lasts 90 days. — *Source:* `supabase/functions/family-verify/index.ts` · `"existing?.approval_status === "approved" &&"` ; `supabase/functions/family-verify/index.ts` · `"const TOKEN_LIFETIME_DAYS = 90;"`
 - Otherwise your request is saved as waiting for approval and no token is issued. A family contact record you already had is switched off while it waits, even if your login worked before. — *Source:* `supabase/functions/family-verify/index.ts` · `"Otherwise the request goes PENDING"` ; `supabase/functions/family-verify/index.ts` · `"is_active: false,"`

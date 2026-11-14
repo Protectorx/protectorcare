@@ -20,7 +20,7 @@ sources:
   - supabase/migrations/20261002030000_participant_docs_agreement_nomination.sql
   - src/pages/Requests.tsx
 covers: [fp-request-service, fp-request-change, fp-cancel-visit]
-gaps: [GAP-085, GAP-086, NEW-participant-family-31, NEW-participant-family-32]
+gaps: [GAP-074, GAP-085, GAP-086, NEW-participant-family-31, NEW-participant-family-32]
 status: current
 last_verified: 444becf
 ---
@@ -35,6 +35,11 @@ cancel. A family contact with care updates only sees visits and, once the partic
 sharing choice, care notes. They can't request, cancel or ask for changes. The desktop Family Portal
 and Client Portal have their own Requests tab, covered in
 [Make a request from the Family Portal or Client Portal](desktop-portals.md#make-a-request-from-the-family-portal-or-client-portal).
+
+On this page, *your coordinator* means the coordinator your provider assigns to you, not a separate
+support-coordination business. Requests and approvals go to your provider's assigned coordinators, or to
+its managers and company admins when none is assigned, never to a support coordinator from another
+business (GAP-074).
 
 > Not available: there is no help assistant in the participant and family app (GAP-086). To ask a
 > question, use **Get help from your care team** in Settings, which works only when your provider takes
@@ -124,7 +129,7 @@ Page: `/m/p` (participant) · `/m/f` (family contact)
 2. Under **Service**, tap the service you need.
 3. Under **When**, choose the day.
 4. Set the **From** and **To** times.
-5. Participants only: type anything the worker should know in **Anything we should know? (optional)**.
+5. Participants only: type anything your coordinator should know in **Anything we should know? (optional)**. The note stays with the request and isn't passed on to the worker.
 6. Tap **Send request**.
 
 ### What you see after
@@ -151,6 +156,7 @@ Page: `/m/p` (participant) · `/m/f` (family contact)
 - The finish time must be later than the start time. — *Source:* `supabase/migrations/20260928150000_mobile_portals.sql` · `"if _start is null or _end is null or _end <= _start then raise exception 'invalid_times'; end if;"`
 - A family contact needs full access to request. — *Source:* `supabase/migrations/20260928150000_mobile_portals.sql` · `"if _full and v.vscope <> 'full' then raise exception 'family_access_care_only'; end if;"`
 - The participant's coordinators are told; with none assigned, the provider's managers and company admins are. — *Source:* `supabase/migrations/20260928150000_mobile_portals.sql` · `"-- Notify the client's coordinators (or, with none assigned, the tenant's managers)."` ; `supabase/migrations/20260928150000_mobile_portals.sql` · `"ur.role in ('manager'::app_role, 'company_admin'::app_role)"`
+- Your note is saved on the request, for your coordinator. The visit created on approval doesn't carry it, and the worker's offer has its own fixed wording. — *Source:* `supabase/migrations/20260928150000_mobile_portals.sql` · `"nullif(btrim(_note), ''))"` ; `supabase/migrations/20261028120000_worker_shift_guards_review_fixes.sql` · `"'Requested by the client — matched on availability'"`
 - A coordinator's approval in the coordinator app creates the visit and offers it to the best eligible worker straight away. — *Source:* `supabase/migrations/20260928150000_mobile_portals.sql` · `"v_emp := public._mportal_offer_next(v_shift, auth.uid());"`
 - Workers who have recently visited the participant are offered it first. Workers on leave, unavailable, already booked, without enough hours left that week or with a compliance gap are left out. — *Source:* `supabase/migrations/20260928150000_mobile_portals.sql` · `"where p.employee_id = e.id and p.client_id = s.client_id and p.status = 'completed'"` ; `supabase/migrations/20260928150000_mobile_portals.sql` · `"public.worker_compliance_gap(e.id, s.shift_date) is null"`
 - An offer lasts 24 hours, or until the visit starts if that is sooner. A declined or lapsed offer goes to the next best match. — *Source:* `supabase/migrations/20260928150000_mobile_portals.sql` · `"least(now() + interval '24 hours', v_start)"` ; `supabase/migrations/20260928150000_mobile_portals.sql` · `"if new.status in ('declined', 'expired') and old.status = 'pending'"`
@@ -336,8 +342,8 @@ Page: `/m/p` (participant) · `/m/f` (family contact) · `/m/me` (changes)
 
 ### What it's for
 Read the news the app sends you, newest first. This includes decisions on extra-visit requests made in
-your coordinator's app, visits your coordinator cancelled, invoice queries, new documents and, for
-family contacts, incident alerts.
+your coordinator's app, decisions on document and statement requests, visits your coordinator
+cancelled, invoice queries, new documents and, for family contacts, incident alerts.
 
 ### Who can do this
 - Participants and family contacts. Which updates each person gets depends on what is shared with them (see Rules behind it).
@@ -359,6 +365,7 @@ Page: `/m/inbox`
 ### What you see after
 - Opening the screen marks every update shown as read, and the dot on the bell goes.
 - "Your request was approved" or "Your request was not approved" — your coordinator decided an extra-visit request in their app.
+- "Your request was not approved" or "Your request is done" — the care team declined or closed a document-copy or statement request you made, with their note. Only the person who made the request gets this update.
 - "Visit cancelled" — your coordinator cancelled a visit.
 - "Incident reported — {name}" — family contacts only: an incident involving the participant was recorded. The alert has no clinical detail.
 - "Invoice query resolved", "New document in your app" or "Your document is ready" — news about invoices and documents.
@@ -371,6 +378,7 @@ Page: `/m/inbox`
 
 ### Rules behind it
 - Request decisions and invoice news go only to the participant and family contacts with full access. Visit cancellations go to every approved family contact. — *Source:* `supabase/migrations/20260930020100_participant_family_review.sql` · `"case when _title = 'Visit cancelled' then 'visits' else 'full' end);"`
+- When the care team declines or closes a document-copy or statement request, the person who asked gets an update with the team's note. — *Source:* `supabase/migrations/20261002030000_participant_docs_agreement_nomination.sql` · `"case when _outcome = 'rejected' then 'Your request was not approved' else 'Your request is done' end"`
 - Incident alerts reach a family contact only after the participant has made their sharing choice. — *Source:* `supabase/migrations/20260930020100_participant_family_review.sql` · `"and f.access_scope_set_at is not null loop"`
 - For the most serious kinds of incident, no automatic alert is sent. The care team decides who in the family to tell, and tells them in person. — *Source:* `supabase/migrations/20260930020100_participant_family_review.sql` · `"Decide who in the family should be told, and tell them in person."`
 - Decisions the provider records on its office Portal Requests screen change the request's status only, so they don't appear here. — *Source:* `src/pages/Requests.tsx` · `".update({ status, reviewed_by: user?.id ?? null, reviewed_at: new Date().toISOString() })"`

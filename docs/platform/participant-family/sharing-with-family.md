@@ -19,6 +19,7 @@ sources:
   - supabase/migrations/20260930020100_participant_family_review.sql
   - supabase/migrations/20261002030000_participant_docs_agreement_nomination.sql
   - supabase/functions/family-portal-data/index.ts
+  - src/components/client-management/FamilyPortalTab.tsx
 covers: [fp-consent, fp-sharing-settings]
 gaps: [NEW-participant-family-21, NEW-participant-family-22, NEW-participant-family-23, NEW-participant-family-24]
 status: current
@@ -85,8 +86,8 @@ Page: `/m/consent`
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "That contact isn't on your record any more." | Your provider removed the contact while the screen was open. | Close the app and sign in again. If the person should still be your contact, ask your provider. |
-| "Something went wrong — try again." | Your choice wasn't saved, and the app has no more detail. | Check your connection, then tap your choice again. |
+| "That contact isn't on your record any more." | The contact's record no longer exists. | Close the app and sign in again. If the person should still be your contact, ask your provider. |
+| Any other message, shown as the server or your browser sent it, or "Something went wrong — try again." when there is no detail | Your choice wasn't saved. | Check your connection, then tap your choice again. If it keeps happening, contact your provider. |
 
 ### Rules behind it
 - While any contact is waiting for your choice, the app sends you to this screen first. Only Settings, feedback and complaints, and Updates open without it. — *Source:* `src/components/mobile/PortalLayout.tsx` · `"The first-sign-in sharing choice comes first"` ; `src/lib/mobile-portal.ts` · `"? "/m/consent" : "/m/p""`
@@ -95,6 +96,7 @@ Page: `/m/consent`
 - Full access covers visits, care notes, wellbeing, budget, invoices, approvals, requests and cancellations. Care updates only covers visits, care notes and wellbeing. — *Source:* `supabase/migrations/20260928150000_mobile_portals.sql` · `"else array['visits', 'care_notes', 'wellbeing'] end"`
 - Your choice is saved on the contact and as a consent record. A later choice closes the earlier record as superseded. — *Source:* `supabase/migrations/20260928150000_mobile_portals.sql` · `"revocation_reason = 'superseded'"`
 - Staff can't change a contact's access by editing the contact. They can only record a choice you gave them, through the same consent step. — *Source:* `supabase/migrations/20260928150000_mobile_portals.sql` · `"raise exception 'use_mportal_set_family_access'"` ; `supabase/migrations/20260928150000_mobile_portals.sql` · `"Staff recording a consent the participant gave on paper or verbally."`
+- A message the app has no wording for is shown as the server or the browser sent it. Only an empty message becomes "Something went wrong — try again." — *Source:* `src/lib/mobile-portal.ts` · `"return map[msg] ?? (msg || "Something went wrong — try again.");"`
 
 ### Not available
 > The sharing screen has no link to Settings, feedback and complaints, Updates or signing out, and it hides the header and the tab bar. Until you have chosen, you can reach those screens only by typing their address in the browser: `/m/me`, `/m/p/speak` or `/m/inbox`. (NEW-participant-family-22)
@@ -131,12 +133,13 @@ Page: `/m/me`
 ### What you see after
 - "Full access saved" or "Care updates only saved" — the choice you tapped is highlighted, and a new consent record replaces the old one.
 - From then on, the server checks the new choice on everything the contact does. With care updates only, it refuses budgets, invoices, requests, cancellations, changes and documents.
+- If your provider has switched the contact off, your choice is still saved without an error, and the contact drops off your list when it refreshes.
 
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "That contact isn't on your record any more." | Your provider removed the contact. | Close Settings and open it again to refresh the list. Ask your provider if the person should still be your contact. |
-| "Something went wrong — try again." | The change wasn't saved, and the app has no more detail. | Check your connection, then tap the choice again. |
+| "That contact isn't on your record any more." | The contact's record no longer exists. | Close Settings and open it again to refresh the list. Ask your provider if the person should still be your contact. |
+| Any other message, shown as the server or your browser sent it, or "Something went wrong — try again." when there is no detail | The change wasn't saved. | Check your connection, then tap the choice again. If it keeps happening, contact your provider. |
 
 ### Rules behind it
 - A change is accepted only from the participant the contact belongs to, or from a manager or company admin at the same provider. Anyone else is refused. — *Source:* `supabase/migrations/20260928150000_mobile_portals.sql` · `"if v.vrole = 'participant' and v.vclient = f.client_id then"` ; `supabase/migrations/20260928150000_mobile_portals.sql` · `"raise exception 'not_authorised'"`
@@ -145,7 +148,7 @@ Page: `/m/me`
 - A contact you have stopped sharing with can't be given access again. — *Source:* `supabase/migrations/20260930020100_participant_family_review.sql` · `"a withdrawn contact stays withdrawn"`
 
 ### Not available
-> If your provider stopped a contact's access while your Settings screen was open, tapping a choice for that contact shows a message written for staff, saying their access was withdrawn and "To share again, add them as a new contact so the participant can choose again." Close Settings and open it again: the contact is no longer listed. To share with them again, nominate them again. (NEW-participant-family-23)
+> If sharing with a contact was already stopped while your Settings screen was open, for example from another device, tapping a choice for that contact shows a message written for staff, saying their access was withdrawn and "To share again, add them as a new contact so the participant can choose again." Close Settings and open it again: the contact is no longer listed. To share with them again, nominate them again. (NEW-participant-family-23)
 
 ### Related
 - [Stop sharing with a family contact](#stop-sharing-with-a-family-contact)
@@ -158,8 +161,8 @@ End a family contact's access to your care in the app straight away. Use it when
 someone to see your care.
 
 ### Who can do this
-- Participants.
-- Your provider's managers and company admins can also stop sharing for you when you ask them on paper or by phone.
+- Participants. Only you can stop sharing in the app.
+- Your provider's staff have no screen to stop sharing for you. They can switch a contact off in Client Management → Family Portal, with the contact's Active switch. That blocks the contact's access and takes them off your list, but it doesn't close the consent record and isn't final: staff can switch the contact back on.
 
 ### Before you start
 - Stopping is final for that contact. To share with them again later, you nominate them again and your provider approves them again.
@@ -186,9 +189,9 @@ Page: `/m/me`
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
-| "Their access has already been stopped." | You or your provider already stopped sharing with this contact. | Nothing more is needed. Close Settings and open it again to refresh the list. |
-| "That contact isn't on your record any more." | Your provider removed the contact. | Close Settings and open it again to refresh the list. |
-| "Something went wrong — try again." | Sharing wasn't stopped, and the app has no more detail. | Check your connection, then tap **Stop sharing** again. |
+| "Their access has already been stopped." | Sharing with this contact was already stopped, for example from another device. | Nothing more is needed. Close Settings and open it again to refresh the list. |
+| "That contact isn't on your record any more." | The contact's record no longer exists. | Close Settings and open it again to refresh the list. |
+| Any other message, shown as the server or your browser sent it, or "Something went wrong — try again." when there is no detail | Sharing wasn't stopped. | Check your connection, then tap **Stop sharing** again. If it keeps happening, contact your provider. |
 
 ### Rules behind it
 - Stopping marks the contact as stopped and inactive, and closes every open consent record for them, with your reason. — *Source:* `supabase/migrations/20260930020000_participant_family_gaps.sql` · `"set revoked_at = now(), is_active = false, updated_at = now()"` ; `supabase/migrations/20260930020000_participant_family_gaps.sql` · `"revocation_reason = 'withdrawn by '"`
@@ -196,6 +199,7 @@ Page: `/m/me`
 - Nothing can switch a stopped contact back on. Sharing again means adding them as a new contact. — *Source:* `supabase/migrations/20260930020100_participant_family_review.sql` · `"To share again, add them as a new contact so the participant can choose again."`
 - The desktop Family Portal also refuses a stopped contact. — *Source:* `supabase/functions/family-portal-data/index.ts` · `".is("revoked_at", null)"`
 - The contact isn't notified. — *Source:* `src/pages/mobile/portal/Settings.tsx` · `"They aren’t sent a message about it."`
+- The staff screens only switch a contact on or off. They don't stop sharing or close the consent record. — *Source:* `src/components/client-management/FamilyPortalTab.tsx` · `".update({ is_active: active, updated_at: new Date().toISOString() })"`
 
 ### Related
 - [Nominate a family member or carer](#nominate-a-family-member-or-carer)
@@ -241,7 +245,7 @@ Page: `/m/me`
 | "Enter a valid email address — it's how they'll sign in." | The email address is missing or incomplete. | Check the email address and type it again. |
 | "That person is already a contact, or waiting for approval." | Someone with that email address is already your contact, or is already nominated and waiting. | Check your list under Sharing with your family. |
 | "You have five contacts waiting for approval — wait for those first." | Five of your nominations are already waiting. | Wait for your provider to decide them, or contact your provider. |
-| "Something went wrong — try again." | The nomination wasn't sent, and the app has no more detail. | Check your connection, then tap **Nominate** again. |
+| Any other message, shown as the server or your browser sent it, or "Something went wrong — try again." when there is no detail | The nomination wasn't sent. | Check your connection, then tap **Nominate** again. If it keeps happening, contact your provider. |
 
 ### Rules behind it
 - The server repeats the checks: a name of 2 to 120 characters, a valid email address, and a relationship of at most 60 characters. — *Source:* `supabase/migrations/20261002030000_participant_docs_agreement_nomination.sql` · `"if length(v_nm) < 2 or length(v_nm) > 120 then raise exception 'name_required'; end if;"` ; `supabase/migrations/20261002030000_participant_docs_agreement_nomination.sql` · `"raise exception 'relationship_too_long'"`
@@ -291,7 +295,7 @@ Page: `/m/me`
 | You see | What it means | What to do |
 |---|---|---|
 | "Only care updates are shared with you — ask for full access to do this." | You tried something that needs full access, such as a budget, an invoice, a request or a cancellation. | Ask the participant to choose Full access for you in their Settings. |
-| "Nothing to show for this login" | The participant stopped sharing with you, or your provider hasn't approved you yet or has removed you. | Ask the participant or their provider. |
+| "Nothing to show for this login" | The participant stopped sharing with you, or your provider hasn't approved you yet or has switched your access off. | Ask the participant or their provider. |
 
 ### Rules behind it
 - With care updates only, the server refuses budgets, statements, invoices, requests, cancellations and changes. — *Source:* `supabase/migrations/20260928150000_mobile_portals.sql` · `"if _full and v.vscope <> 'full' then raise exception 'family_access_care_only'; end if;"`

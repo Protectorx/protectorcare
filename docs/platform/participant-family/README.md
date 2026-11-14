@@ -11,8 +11,12 @@ design (GAP-086). These pages carry no `help-guide` blocks (owner decision D5), 
 writes no file for this folder. The set is internal (owner decision D6). A provider's staff can use it to
 point a participant or family member to the right screen.
 
-Childcare (the guardian branch of the Family Portal and of Request Access) is out of scope and is not
-documented here.
+Segments outside NDIS and aged care are not covered.
+
+On these pages, *your coordinator* means the coordinator the participant's provider assigns to them,
+not a separate support-coordination business. Requests, approvals and messages in the care app go to
+the provider's assigned coordinators, or to its managers and company admins when none is assigned. A
+support coordinator from another business doesn't receive them (GAP-074).
 
 ## Pages
 
@@ -68,8 +72,8 @@ were traced in code but need a live check. Entries marked *Not cited* are record
   Approval sets the record approved and active but sets no end date, so verifying again goes back to
   waiting (NEW-participant-family-11). The server's own message ("your access will be enabled once they
   do") is misleading: staff must send an access email or a login invite. Evidence:
-  `supabase/migrations/20260722130000_family_request_approval.sql` approve_family_request (its UPDATE sets no
-  `expires_at`); `supabase/functions/family-verify/index.ts` (the pending insert has no access token, so the
+  `supabase/migrations/20261029130000_two_person_identity.sql` approve_family_request, the latest
+  definition (its UPDATE sets no `expires_at`); `supabase/functions/family-verify/index.ts` (the pending insert has no access token, so the
   hashing trigger sets no `expires_at`; the comment `Re-verifying after approval issues the token` is wrong).
 - NEW-participant-family-13: The provider's own staff have no screen to approve a self-service family
   request, and nobody is told that one is waiting. Client Management → Family Portal shows Approve and
@@ -103,8 +107,9 @@ were traced in code but need a live check. Entries marked *Not cited* are record
   invite is skipped) and the existing-user fallback; the success messages in
   `src/components/client-management/ClientsTab.tsx` and
   `src/components/client-management/FamilyPortalTab.tsx`.
-- NEW-participant-family-17: *Not cited.* Sign out in the care app lands on the computer sign-in page
-  (`/login`) instead of the phone one (`/m/login`). Both sign-in pages accept a portal login. Evidence:
+- NEW-participant-family-17: Sign out in the care app lands on the computer sign-in page (`/login`)
+  instead of the phone one (`/m/login`). Signing in there opens the computer portal (`/client` or
+  `/family`), not the care app. Evidence:
   `src/components/mobile/PortalLayout.tsx` (Sign out calls the shared signOut, then `navigate("/m/login")`);
   `src/contexts/AuthContext.tsx` `window.location.assign("/login")` runs first.
 - NEW-participant-family-18: *Not verified. Not cited.* family-verify's allowed browser origins default to
@@ -130,9 +135,11 @@ were traced in code but need a live check. Entries marked *Not cited* are record
   `["/m/consent", "/m/me", "/m/p/speak", "/m/inbox"]`; `src/pages/mobile/portal/Consent.tsx` (only the two
   choice buttons).
 - NEW-participant-family-23: A participant whose screen is out of date can try to change the access of a
-  contact that staff have already stopped (the portal context is cached for 60 seconds). They then see the
-  raw database message written for staff, which ends "To share again, add them as a new contact so the
-  participant can choose again." The app has no wording for it. Evidence:
+  contact whose sharing was already stopped, for example from another device (the portal context is
+  cached for 60 seconds). They then see the raw database message written for staff, which ends "To share
+  again, add them as a new contact so the participant can choose again." The app has no wording for it.
+  A contact that staff only switched off (the Active switch) doesn't trigger it: the choice is saved and
+  the contact drops off the list. Evidence:
   `supabase/migrations/20260930020100_participant_family_review.sql` tg_family_revoked_is_final
   (`hint = 'contact_revoked'`); `src/lib/mobile-portal.ts` portalError (falls back to the raw message);
   `src/hooks/use-mobile-portal.ts` usePortalContext `staleTime: 60_000`.
