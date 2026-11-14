@@ -85,7 +85,13 @@ const SYNONYMS: Record<string, string[]> = {
 const CANON = new Map<string, string>();
 for (const [k, vs] of Object.entries(SYNONYMS)) { CANON.set(k, k); for (const v of vs) CANON.set(v, k); }
 
-const STOP = new Set(["how", "do", "i", "to", "a", "an", "the", "my", "can", "where", "is", "what", "in", "of", "for", "and", "or", "me", "we", "our", "you", "it", "with", "set", "up"]);
+// Politeness is filler too. Error messages say "Please fix the {n} highlighted fields", so as a searchable word
+// "please" made "how do I add a vehicle please" find the incident guide through its errors; "thanks" was
+// typo-corrected to "than". Checked before stemming, so "thanks" is listed as typed.
+const STOP = new Set([
+  "how", "do", "i", "to", "a", "an", "the", "my", "can", "where", "is", "what", "in", "of", "for", "and", "or", "me", "we", "our", "you", "it", "with", "set", "up",
+  "please", "thanks", "thank",
+]);
 
 /** Lower-cases, strips punctuation, drops filler words, stems simple plurals and maps synonyms. */
 export function tokenize(text: string): string[] {

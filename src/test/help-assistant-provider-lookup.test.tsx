@@ -2,6 +2,8 @@
 // design makes them — every provider guide is for the people who run the workspace (entityCap: "owner"):
 //  - a failed lookup is never "nothing has been written": the panel says the check failed, offers a person and
 //    a retry, and logs nothing as a missing guide;
+//  - with no provider guides in the library, a failed lookup decides nothing: it is said, but never given as the
+//    reason nothing can be answered, and the question is counted;
 //  - AuthContext handing over a new user object for the same person (tab refocus, token refresh) neither
 //    re-runs the lookup nor closes or resets the open panel (fix round 2: a fix-round-1 regression);
 //  - a one-character question where nothing can be answered is not counted and doesn't open the hand-over.
@@ -67,6 +69,40 @@ describe("a failed provider lookup where every provider guide is for the people 
     expect(screen.getByText(/I couldn't check which guides are yours, so I won't guess\. A person can answer instead\./)).toBeTruthy();
     expect(misses()).toHaveLength(0);
     expect(invoke).not.toHaveBeenCalled();
+  });
+});
+
+// Moved from help-assistant.test.tsx, which ran these on the real library while it had no provider guides at all.
+// Since docs phase 2 every real provider guide is for the people who run the workspace, so the real library can no
+// longer show a lookup that decides nothing. Here the library has guides, but none for providers.
+describe("a failed provider lookup where no guide depends on it (a library with no provider guides)", () => {
+  const staffOnly: HelpGuide = {
+    id: "fixture-roster-shift", version: 1, title: "Roster a shift", summary: "Roster a shift.", keywords: [], roles: ["manager"],
+    modules: [], surface: "desktop", route: "/schedule", steps: [{ text: "Do the thing." }], checks: [{ file: "src/App.tsx", text: "x" }],
+  };
+  beforeEach(() => {
+    const saved = FIXTURES.splice(0, FIXTURES.length, staffOnly);
+    return () => { FIXTURES.splice(0, FIXTURES.length, ...saved); };
+  });
+
+  it("says the check failed, without claiming any guide is hidden", async () => {
+    context = { data: null, error: { message: "timeout" } };
+    render(<MemoryRouter initialEntries={["/provider-portal"]}><HelpAssistant /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    const alert = await within(screen.getByRole("dialog")).findByRole("alert");
+    expect(alert.textContent).toBe("Couldn't check whether you run this provider's workspace (timeout).");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("is not given as the reason nothing can be answered, and the question is counted (fix round 3)", async () => {
+    context = { data: null, error: { message: "timeout" } };
+    render(<MemoryRouter initialEntries={["/provider-portal"]}><HelpAssistant /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).not.toMatch(/couldn't check which guides are yours/);
+    ask("how do I book a visit");
+    expect(await screen.findByText("I can't answer questions on this page yet.")).toBeTruthy();
+    await waitFor(() => expect(rpc.mock.calls.some((c) => c[0] === "submit_help_guide_miss")).toBe(true));
   });
 });
 

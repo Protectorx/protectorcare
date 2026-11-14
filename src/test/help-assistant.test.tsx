@@ -518,18 +518,10 @@ describe("HelpAssistant — /entity lookup failure (TC-07)", () => {
   });
 });
 
-describe("HelpAssistant — a failed provider lookup where no guide depends on it (real library)", () => {
-  it("says the check failed, without claiming any guide is hidden", async () => {
-    auth = { user: { id: "p1" }, roles: [], isReadOnly: false, tenant: null };
-    rpc.mockImplementation(async (fn: string) =>
-      fn === "get_my_subcontractor_context" ? { data: null, error: { message: "timeout" } } : { data: null, error: null });
-    renderAt("/provider-portal");
-    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
-    const alert = await within(screen.getByRole("dialog")).findByRole("alert");
-    expect(alert.textContent).toBe("Couldn't check whether you run this provider's workspace (timeout).");
-    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
-  });
-});
+// "A failed provider lookup where no guide depends on it" ran here on the real library while it had no provider
+// guides. Since docs phase 2 every real provider guide is for the people who run the workspace, so the lookup
+// always decides something here; those tests now run on a library with no provider guides, in
+// help-assistant-provider-lookup.test.tsx.
 
 describe("HelpAssistant — fix round 3: 'open after Try again' is one-shot", () => {
   let go: (to: string) => void = () => {};
@@ -569,7 +561,9 @@ describe("HelpAssistant — fix round 3: 'open after Try again' is one-shot", ()
     renderNav("/entity");
     fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
     fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
-    expect(await screen.findByText(/I can't answer questions on this page yet/)).toBeTruthy();
+    // It worked: the panel opens by itself, at its question box. What it then offers isn't what this checks (an
+    // active plan-management firm has guides since docs phase 2, so it no longer says nothing has been written).
+    expect(await screen.findByLabelText("Your question")).toBeTruthy();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     act(() => go("/knowledge")); // no assistant on the public hub: the panel unmounts
@@ -600,7 +594,7 @@ describe("HelpAssistant — fix round 3: 'open after Try again' is one-shot", ()
     renderNav("/entity");
     fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
     fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
-    expect(await screen.findByText(/I can't answer questions on this page yet/)).toBeTruthy();
+    expect(await screen.findByLabelText("Your question")).toBeTruthy(); // it worked: the panel opened by itself
     act(() => go("/knowledge"));
     act(() => go("/entity"));
     await waitFor(() => expect(r.calls()).toBe(3));
@@ -609,21 +603,5 @@ describe("HelpAssistant — fix round 3: 'open after Try again' is one-shot", ()
     const alert = await screen.findByRole("alert");
     await waitFor(() => expect(alert.textContent).toMatch(/Couldn't check which organisations you belong to \(timeout\)/));
     expect(alert.textContent).not.toMatch(/Tried again/);
-  });
-});
-
-describe("HelpAssistant — fix round 3: a failed provider lookup that decides nothing (real library)", () => {
-  it("is not given as the reason nothing can be answered, and the question is counted", async () => {
-    auth = { user: { id: "p1" }, roles: [], isReadOnly: false, tenant: null };
-    rpc.mockImplementation(async (fn: string) =>
-      fn === "get_my_subcontractor_context" ? { data: null, error: { message: "timeout" } } : { data: null, error: null });
-    renderAt("/provider-portal");
-    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
-    const dialog = screen.getByRole("dialog");
-    expect(dialog.textContent).not.toMatch(/couldn't check which guides are yours/);
-    fireEvent.change(screen.getByLabelText("Your question"), { target: { value: "how do I book a visit" } });
-    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
-    expect(await screen.findByText("I can't answer questions on this page yet.")).toBeTruthy();
-    await waitFor(() => expect(rpc.mock.calls.some((c) => c[0] === "submit_help_guide_miss")).toBe(true));
   });
 });
