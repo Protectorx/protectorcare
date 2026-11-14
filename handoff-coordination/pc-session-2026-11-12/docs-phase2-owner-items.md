@@ -78,3 +78,9 @@ From run wf_6d88c177-2c2 (149 agents, all done): 97/97 pages, 205 generated guid
 ### WP14 rejected (0)
 ### WP15 problemsLeft (0)
 ### WP15 rejected (0)
+
+## 2026-11-14 later
+
+- **WP1b fix round 3 verify (wf_9917be70-784) done:** 8 findings upheld (6 distinct, 1 medium), 2 refuted. Full text: `wp1b-fix-round-3-verify-survivors.json`. Per R-ROUNDS these go to the owner; no round 4. The medium one: a how-to question ending in "is not switched on" now gets "The message you saw" on the enable-module card (search.ts:263, regression from 1edf9d4c).
+- **Owner asked to fix 5 security leads** (messages RLS; leave approval/attendance by staff-less logins; compliance docs self-verify; login rate limit fail-open; invite-entity-worker role minting). Workflow `security-five.js` (wf_e85b9877-262, cap 3) builds on fix/sec-messages, fix/sec-leave-docs, fix/sec-app off main 8d5fab69 (worktrees pc-wt/sec-a..c); verify with mutation testing; at most 2 fix rounds; then escalate. Migrations 20261114100000/110000/120000 will need the owner's SQL paste after merge; invite-entity-worker needs a CLI deploy (owner OK).
+- **WPZ** (wpz-integration.js, wf_fe125dfd-943, cap 2) running on docs/p2-integration (pc-wt/wpz) + docs/p2-int-tests (pc-wt/wpz-tests).
