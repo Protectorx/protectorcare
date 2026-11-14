@@ -32,8 +32,9 @@ sources:
   - supabase/migrations/20260907120000_phaseC4_screening_state_machine.sql
   - supabase/migrations/20260807104000_shift_not_taken_path.sql
   - supabase/functions/worker-mobile-qualification-upload/index.ts
+  - supabase/migrations/20261029130000_two_person_identity.sql
 covers: [W07, W08]
-gaps: [GAP-049, GAP-050, NEW-worker-14, NEW-worker-15, NEW-worker-16, NEW-worker-17]
+gaps: [GAP-049, GAP-050, NEW-worker-14, NEW-worker-15, NEW-worker-16, NEW-worker-17, NEW-worker-51]
 status: current
 last_verified: 444becf
 ---
@@ -96,7 +97,7 @@ appears in an "Optional:" line while other items are still open; on the web it i
 - "Your manager asked for changes." — your manager's note is shown under it.
 - "Approved — a few things still need attention." — your manager approved you, but a required item is still open.
 - "Missing: {fields}" on the phone, or "{link} — missing {fields}" on the web — which of your date of birth, mobile and email is still missing.
-- "Sent — waiting for your manager" — shown under the bank account (on the web, also under the super fund) after you send new details. The item is ticked off once your manager approves the change.
+- "Sent — waiting for your manager" — shown under the bank account (on the web, also under the super fund) while the details you sent wait for your manager's review. Once your manager approves them, the item shows as open again until the change takes effect about 24 hours later, and is ticked off then. Don't send the details again in that time.
 - "First shift {date}" — the date of your next rostered shift, shown next to the heading.
 - On the web, each item has a tick (done), a clock (waiting for your manager) or an empty circle (still open).
 
@@ -113,11 +114,11 @@ appears in an "Optional:" line while other items are still open; on the web it i
 - The checklist is worked out on the server each time it loads. The required items are personal details, an emergency contact, a bank account, a tax file number declaration, screening and compliance documents, and your manager's approval. — *Source:* `supabase/migrations/20260930030000_worker_onboarding_readiness.sql` · `"'label', 'Personal details', 'required', true"`
 - Personal details count as done only when your date of birth, mobile and email are all on file. — *Source:* `supabase/migrations/20260930030000_worker_onboarding_readiness.sql` · `"'done', e.date_of_birth is not null and nullif(btrim(e.phone), '') is not null"`
 - An emergency contact needs both a name and a phone number. — *Source:* `supabase/migrations/20260930030000_worker_onboarding_readiness.sql` · `"'done', nullif(btrim(e.emergency_contact_name), '') is not null and nullif(btrim(e.emergency_contact_phone), '') is not null"`
-- The bank account counts only once the BSB and account number are on your record. New details you send wait for your manager, and the item shows as waiting until then. — *Source:* `supabase/migrations/20260930030000_worker_onboarding_readiness.sql` · `"'done', e.bank_bsb is not null and e.bank_account_number_mask is not null"`
+- The bank account counts only once the BSB and account number are on your record. The item shows as waiting only while the details you sent wait for review. An approved change takes effect 24 hours after approval, and until then the item shows as open again. — *Source:* `supabase/migrations/20260930030000_worker_onboarding_readiness.sql` · `"'done', e.bank_bsb is not null and e.bank_account_number_mask is not null"` ; `supabase/migrations/20260930030000_worker_onboarding_readiness.sql` · `"r.field_section = 'bank' and r.status = 'pending'"` ; `supabase/migrations/20261029130000_two_person_identity.sql` · `"v_eff := now() + interval '24 hours';"`
 - The super fund is not required. — *Source:* `supabase/migrations/20260930030000_worker_onboarding_readiness.sql` · `"else the employer"`
 - Screening is done only when no screening or compliance block applies to you and none of your qualifications is past its expiry date. — *Source:* `supabase/migrations/20260930030000_worker_onboarding_readiness.sql` · `"'done', v_gap is null and v_expired = 0"`
 - A screening clearance recorded as barred, suspended, excluded or expired blocks you, and so does a required compliance document that is not valid. — *Source:* `supabase/migrations/20260907120000_phaseC4_screening_state_machine.sql` · `"s.state in ('interim_bar', 'suspended', 'excluded', 'expired')"`
-- Uploading a renewal on the phone attaches the file for your manager to check. It does not change the qualification's details by itself. — *Source:* `supabase/functions/worker-mobile-qualification-upload/index.ts` · `"the upload stands even when nothing can read it, and a manager ticks"`
+- When a renewal you upload on the phone can be read, a later expiry date read from it replaces the one on file, the issue date read from it is saved, the number is filled in if none was on file, and your manager's tick is cleared until they check it. The checklist counts the new expiry date straight away. When nothing can be read, only the file is attached. — *Source:* `supabase/migrations/20260930030000_worker_onboarding_readiness.sql` · `"(expiry_date is null or v_exp > expiry_date)"` ; `supabase/migrations/20260930030000_worker_onboarding_readiness.sql` · `"verified_by = null, verified_at = null"` ; `supabase/migrations/20260930030000_worker_onboarding_readiness.sql` · `"count(*) filter (where q.expiry_date < v_today)"` ; `supabase/functions/worker-mobile-qualification-upload/index.ts` · `"the upload stands even when nothing can read it"`
 - The phone card lists only the items still open. It is hidden once you are approved and nothing required is outstanding, and the web panel follows the same rule. — *Source:* `src/components/mobile/ReadinessCard.tsx` · `"if (r.onboarding_status === "approved" && todo.length === 0) return null;"` ; `src/components/worker/WorkerReadinessPanel.tsx` · `"if (r.onboarding_status === "approved" && todo.length === 0) return null;"`
 
 ### Not available
@@ -142,7 +143,7 @@ approval from the phone app. Your manager reviews it and either approves you or 
 ### Before you start
 - If you set up the app from an invite, your onboarding was sent to your manager when you created your PIN. The card then says it is with your manager and has no send button: just add what is still listed.
 - You can send before every item is done, but your manager sees what is still outstanding when they review it.
-- New bank details go to your manager first. Until they approve them, the bank item shows as waiting.
+- New bank details go to your manager first. The bank item shows "Sent — waiting for your manager" until they review them, then **Add** again until the change takes effect about 24 hours after approval. Don't send them again in that time.
 
 ### Where
 | You are | How to get there |
@@ -156,7 +157,7 @@ Page: `/m/today`
 2. In the **Before your first shift** card, tap **Add** next to an item, or **Upload** next to **Screening & compliance documents**.
 3. Fill in and save the item on the Profile screen that opens.
 4. Go back to **Today** and repeat for each item still listed. `→ /m/today`
-5. Tap **Send to my manager for approval**.
+5. Tap **Send to my manager for approval**. If your manager asked for changes, the button says **Send the changes to my manager**.
 
 ### What you see after
 - "Sent to your manager for approval" — the card now says "With your manager for approval." and the send button goes away. Your organisation's managers and admins get a notification, "Onboarding ready for review".
@@ -189,7 +190,7 @@ Page: `/m/today`
 ```help-guide
 id: mobile-finish-onboarding
 version: 1
-keywords: [onboarding, before first shift, missing, send to manager, checklist, approval, ready to work]
+keywords: [onboarding, before first shift, missing, send to manager, checklist, approval, ready to work, changes requested, asked for changes, resubmit, manager feedback]
 roles: [employee]
 modules: []
 surface: mobile
@@ -226,7 +227,7 @@ Page: `/worker?tab=today`
 2. In the **Before your first shift** panel, click the link under an item that has no tick, for example **Profile tab** or **Profile tab → Tax declaration**.
 3. Complete the item on the tab that opens.
 4. Repeat for each item that still has no tick.
-5. Click **Submit for approval**.
+5. Click **Submit for approval**. If your manager asked for changes, the button says **Resubmit for approval**.
 
 ### What you see after
 - "Submitted — your manager has been notified" — the panel now says "With your manager for approval." and the button goes away. Your organisation's managers and admins get a notification, "Onboarding ready for review".
@@ -259,7 +260,7 @@ Page: `/worker?tab=today`
 ```help-guide
 id: worker-finish-onboarding-web
 version: 1
-keywords: [onboarding, before first shift, submit for approval, readiness, checklist, approval]
+keywords: [onboarding, before first shift, submit for approval, readiness, checklist, approval, changes requested, asked for changes, resubmit, manager feedback]
 personas: [worker]
 modules: []
 surface: desktop
@@ -449,6 +450,8 @@ Page: `/worker?tab=profile` · Tab: **Profile** (`?tab=profile`)
 
 ### Not available
 > If you choose **I’ve applied for one**, the form says tax is taken at the top rate of 47% after 28 days, whatever your residency. Payroll uses 45% for foreign residents and working holiday makers. (NEW-worker-16)
+>
+> If the help panel's Take me there link doesn't switch tabs, click the **Profile** tab yourself. The portal picks the tab from the link only when the page first opens. (NEW-worker-51)
 
 ### Related
 - Guide `mobile-tax-declaration` · Guide `worker-finish-onboarding-web`

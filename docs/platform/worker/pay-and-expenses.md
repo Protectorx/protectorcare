@@ -292,6 +292,8 @@ Page: `/worker?tab=payslips` · Tab: **Payslips** (`?tab=payslips`)
 
 ### Not available
 > Reporting a pay problem is on the web Worker Portal only. If you use only the phone app, message the office or tell your manager. (GAP-058)
+>
+> If the help panel's Take me there link doesn't switch tabs, click the **Payslips** tab yourself. The portal picks the tab from the link only when the page first opens. (NEW-worker-51)
 
 ### Related
 - [Download a payslip](#download-a-payslip)
@@ -441,6 +443,8 @@ Page: `/worker?tab=expenses` · Tab: **Expenses** (`?tab=expenses`)
 > A PDF receipt is attached but usually not read, so fill in the boxes yourself. A photo of the receipt is read. (NEW-worker-55)
 >
 > If your claims can't be loaded, the list shows "No expense claims yet." instead of an error. Reload the page before you claim again. (NEW-worker-43)
+>
+> If the help panel's Take me there link doesn't switch tabs, click the **Expenses** tab yourself. The portal picks the tab from the link only when the page first opens. (NEW-worker-51)
 
 ### Related
 - [Claim an expense on your phone](#claim-an-expense-on-your-phone)

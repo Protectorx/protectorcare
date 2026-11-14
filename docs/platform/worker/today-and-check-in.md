@@ -25,7 +25,7 @@ sources:
   - supabase/migrations/20260909090000_phaseG1_cancellation_two_rule_sets.sql
   - supabase/migrations/20260929050000_payroll_lock_server_pay.sql
 covers: [W14, W15, W16]
-gaps: [GAP-038, GAP-043, GAP-045, GAP-057, NEW-worker-27, NEW-worker-28, NEW-worker-29, NEW-worker-30, NEW-worker-31, NEW-worker-32, NEW-worker-33, NEW-worker-39]
+gaps: [GAP-038, GAP-043, GAP-045, GAP-057, NEW-worker-27, NEW-worker-28, NEW-worker-29, NEW-worker-30, NEW-worker-31, NEW-worker-32, NEW-worker-33, NEW-worker-39, NEW-worker-51]
 status: current
 last_verified: 444becf
 ---
@@ -67,7 +67,7 @@ Page: `/m/today`
 - Until you check in, the first card's top line reads "Next shift · {countdown}" and its button is **Check in**. Once you have checked in it reads "On shift · checked in {time}" and the button is **Continue shift**.
 - A shift you have finished shows **Submitted**, with its timesheet reference and "progress note filed".
 - Offers you accepted in the last 48 hours are listed under **Later today** with a **New** tag and "accepted from offers". They are for later days, and each shows its own date.
-- If you have already allowed location for the app, each address also shows how far away you are, for example "{distance} away". The Today screen never asks for location itself.
+- If you have already allowed location for the app, the first shift card's address also shows how far away you are, for example "{distance} away". Shifts under **Later today** don't show a distance. The Today screen never asks for location itself.
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -154,7 +154,7 @@ route: /m/today
 ## Check in to a shift
 
 ### What it's for
-Record that you have arrived at a shift, using your phone's location to show you are at the client's address. Checking in starts the shift.
+Record that you have arrived at a shift, within its check-in window, using your phone's location to show you are at the client's address. Checking in starts the shift.
 
 ### Who can do this
 - A worker signed in to the worker app, for a shift rostered to them that isn't cancelled or finished.
@@ -223,7 +223,7 @@ Page: `/m/shift/:id/checkin`
 ```help-guide
 id: mobile-check-in
 version: 1
-keywords: [check in, clock on, start shift, location, outside service area, geofence, arrived]
+keywords: [check in, clock on, start shift, location, outside service area, geofence, arrived, check in window, too early, how early, late]
 roles: [employee]
 modules: []
 surface: mobile
@@ -258,7 +258,7 @@ Page: `/m/shift/:id/on`
 ### What you see after
 - The bar at the top shows "Checked in · {client}" and the time since you checked in.
 - Each tick is saved on this phone straight away and carries into the completion steps.
-- If the care plan lists nothing for the shift, you see "No supports are listed on {client}’s care plan for this shift."
+- If the care plan lists no supports, the shift's service is shown as the one support. Only when the shift has no service either do you see "No supports are listed on {client}’s care plan for this shift."
 
 ### If something goes wrong
 | You see | What it means | What to do |
@@ -420,7 +420,7 @@ Page: `/worker?tab=today` · Tab: **Today** (`?tab=today`)
 | "Location access is required for check-in. Please enable GPS." | The browser gave no location within 10 seconds, or location is blocked for this site. | Allow location for this site and try again. |
 | "Check-in blocked: You are {distance}m from the client (max {radius}m). Admin has been notified." | You are outside the client's check-in area. The attempt is logged and the office gets a high-priority alert. | Go to the service address and try again. If the pin is wrong, ask the office to fix the client's address. |
 | "Check-in blocked: Expired documents — {documents}. Please contact admin." | A document on your record that blocks shifts has an expiry date of today or earlier. | Give the office the renewed document. |
-| "Failed to record pre-shift check" | The pre-shift check couldn't be saved, so check-in stopped. Without a connection you may see a different error instead. | Check your connection and try again. |
+| "Failed to record pre-shift check" | The pre-shift check couldn't be saved, so check-in stopped. These words show only when the error has no text of its own: usually the pop-up shows the server's own error text instead, or a network error when you have no connection. | Check your connection and try again. If it keeps happening, ask the office. |
 | "{count} need attention" | A check-in or check-out saved in this browser was refused when it was sent, so it isn't recorded. | Click it to open **Sync Queue**, read the reason, then ask the office. |
 
 ### Rules behind it
@@ -445,6 +445,8 @@ Page: `/worker?tab=today` · Tab: **Today** (`?tab=today`)
 > The web check-in doesn't check your NDIS worker screening record the way the phone app does. If the phone app says "You can’t start shifts", don't check in on the web: ask the office. (NEW-worker-30)
 >
 > The **Check In to {client}** button at the top always opens the first shift on the **Today** tab, even one you've finished. Use **Check In** on the shift itself. (NEW-worker-31)
+>
+> If the help panel's Take me there link doesn't switch tabs, click the **Today** tab yourself. The portal picks the tab from the link only when the page first opens. (NEW-worker-51)
 
 ### Related
 - Guide `worker-complete-shift-web` · [Completing a shift](completing-a-shift.md)
@@ -455,7 +457,7 @@ Page: `/worker?tab=today` · Tab: **Today** (`?tab=today`)
 ```help-guide
 id: worker-check-in-web
 version: 1
-keywords: [check in, clock on, check out, clock off, start shift, pre-shift check, finish shift]
+keywords: [check in, clock on, check out, clock off, start shift, pre-shift check, finish shift, check in window, too early, how early, late]
 personas: [worker]
 modules: []
 surface: desktop

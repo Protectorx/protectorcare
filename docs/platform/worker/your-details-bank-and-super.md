@@ -30,7 +30,7 @@ sources:
   - supabase/migrations/20261002020900_subcontractor_space_workers.sql
   - supabase/migrations/20260503133340_fca8f372-0b80-4686-b958-b45a1804d91b.sql
 covers: [W09, W10, W11]
-gaps: [GAP-042, GAP-052, GAP-059, NEW-worker-15, NEW-worker-18, NEW-worker-19, NEW-worker-20, NEW-worker-21]
+gaps: [GAP-042, GAP-052, GAP-059, NEW-worker-15, NEW-worker-18, NEW-worker-19, NEW-worker-20, NEW-worker-21, NEW-worker-51]
 status: current
 last_verified: 444becf
 ---
@@ -218,6 +218,8 @@ it and tell your manager.
 
 ### Not available
 > **Edit Contact Details** saves what you type without checking it. A mistyped mobile or email is saved as it is, and a new email also becomes the email you sign in to the worker app with. Check each box before you click **Save**. (NEW-worker-20)
+>
+> If the help panel's Take me there link doesn't switch tabs, click the **Profile** tab yourself. The portal picks the tab from the link only when the page first opens. (NEW-worker-51)
 
 ### Related
 - [Add your date of birth if it's missing (web)](#add-your-date-of-birth-if-its-missing-web)
@@ -403,6 +405,8 @@ Page: `/worker?tab=profile` · Tab: **Profile** (`?tab=profile`)
 > The form doesn't check the BSB, account number or USI before sending. (NEW-worker-19)
 >
 > The Worker Portal doesn't show you a notification when an admin approves, declines or applies your change. Check the request on the **Profile** tab. (NEW-worker-15)
+>
+> If the help panel's Take me there link doesn't switch tabs, click the **Profile** tab yourself. The portal picks the tab from the link only when the page first opens. (NEW-worker-51)
 
 ### Related
 - [Cancel a queued bank or super change (web)](#cancel-a-queued-bank-or-super-change-web)
@@ -566,6 +570,9 @@ Page: `/worker?tab=payslips` · Tab: **Payslips** (`?tab=payslips`)
 - The buttons stay greyed out until your current choice has loaded. — *Source:* `src/components/worker/WorkerPayslipsTab.tsx` · `"disabled={setSuper.isPending || !extraSuper}"`
 - Only no extra, 5%, 10% or 20% is accepted, and only through this button, which the server marks as allowed. — *Source:* `supabase/migrations/20260926160000_payslip_complete.sql` · `"if _pct is null or _pct not in (0, 5, 10, 20) then raise exception 'invalid_super_pct'; end if;"` ; `supabase/migrations/20260926160000_payslip_complete.sql` · `"perform set_config('app.voluntary_super_rpc', 'on', true);"`
 - Payroll reads your choice when it runs a pay. — *Source:* `src/lib/payroll-engine.ts` · `"id, voluntary_super_pct"`
+
+### Not available
+> If the help panel's Take me there link doesn't switch tabs, click the **Payslips** tab yourself. The portal picks the tab from the link only when the page first opens. (NEW-worker-51)
 
 ### Related
 - [Put extra money into super](#put-extra-money-into-super)

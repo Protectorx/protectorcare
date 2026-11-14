@@ -36,7 +36,7 @@ sources:
   - supabase/migrations/20261002040300_worker_documents_bucket.sql
   - supabase/migrations/20261029151000_storage_and_audit_ties.sql
 covers: [W12, W13, W34]
-gaps: [GAP-049, GAP-050, NEW-worker-15, NEW-worker-22, NEW-worker-23, NEW-worker-24, NEW-worker-25, NEW-worker-26]
+gaps: [GAP-049, GAP-050, NEW-worker-15, NEW-worker-22, NEW-worker-23, NEW-worker-24, NEW-worker-25, NEW-worker-26, NEW-worker-51]
 status: current
 last_verified: 444becf
 ---
@@ -297,6 +297,8 @@ Page: `/worker?tab=documents` · Tab: **Documents** (`?tab=documents`)
 > A file stored here isn't added to your qualifications or your compliance documents, doesn't tick off **Screening & compliance documents**, and your manager isn't notified. The web Worker Portal can't upload a qualification. Send certificates and documents your manager needs to check from the worker app: **Profile** → **Qualifications** or **Other documents**. (GAP-049, GAP-050)
 >
 > The card says only you and your administrators can see these files, but no staff screen lists them, so your administrators won't come across them. (NEW-worker-23)
+>
+> If the help panel's Take me there link doesn't switch tabs, click the **Documents** tab yourself. The portal picks the tab from the link only when the page first opens. (NEW-worker-51)
 
 ### Related
 - [Download or delete a document you stored](#download-or-delete-a-document-you-stored)

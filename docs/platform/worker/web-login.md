@@ -160,6 +160,7 @@ both, or click **Forgot password?**.
 ## Link your login to your worker record
 
 ### What it's for
+Get the Worker Portal to show your shifts when it says no employee record matches your email address.
 Your staff login is linked to your worker record automatically when you sign in, as long as both use the
 same email address. If the portal still can't find your record, ask an admin to link it for you.
 

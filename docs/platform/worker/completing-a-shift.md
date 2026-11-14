@@ -27,7 +27,7 @@ sources:
   - supabase/migrations/20260929050000_payroll_lock_server_pay.sql
   - supabase/migrations/20260906120000_phaseB2_sleepover_periods.sql
 covers: [W17, W18, W19]
-gaps: [GAP-036, GAP-043, GAP-057, GAP-058, NEW-worker-27, NEW-worker-34, NEW-worker-35, NEW-worker-36, NEW-worker-37, NEW-worker-38, NEW-worker-39]
+gaps: [GAP-036, GAP-043, GAP-057, GAP-058, NEW-worker-27, NEW-worker-34, NEW-worker-35, NEW-worker-36, NEW-worker-37, NEW-worker-38, NEW-worker-39, NEW-worker-51]
 status: current
 last_verified: 444becf
 ---
@@ -130,7 +130,7 @@ Page: `/m/shift/:id/complete`, then `/m/shift/:id/done`
 ```help-guide
 id: mobile-complete-shift
 version: 1
-keywords: [complete, complete shift, check out, checkout, progress note, dictate, incident, km, travel, declaration, supports, medication]
+keywords: [complete, complete shift, check out, checkout, progress note, dictate, incident, report incident, reportable, km, kilometres, mileage, travel, clock off, ai assist, declaration, supports, medication]
 roles: [employee]
 modules: []
 surface: mobile
@@ -144,7 +144,7 @@ Fill in the 7-step completion record for a shift in the web Worker Portal and si
 The steps are Arrival, Services, Notes, Checklist, Incidents, Exit and Sign-Off.
 
 ### Who can do this
-- A worker signed in to the web Worker Portal with a staff login linked to their employee record. The portal needs the employee role.
+- A worker signed in to the web Worker Portal with a staff login linked to their employee record. The Worker Portal admits the employee, company admin and platform admin roles.
 - Only for a shift rostered to you that hasn't been completed yet.
 
 ### Before you start
@@ -225,6 +225,8 @@ Page: `/worker?tab=today` · Tab: **Today** (`?tab=today`), or `/worker?tab=comp
 > Closing the wizard throws away everything you typed, and you have to close it to reach **Check Out**. Check out before you open the wizard. (NEW-worker-37)
 >
 > Until about 10 am AEST (11 am in daylight saving time) that morning's shifts aren't on the **Today** tab. Use **Complete Now** on the **Compliance** tab instead. For an overnight shift, the countdown shows "⏰ OVERDUE" before the shift has even ended. (NEW-worker-27, NEW-worker-39)
+>
+> If the help panel's Take me there link doesn't switch tabs, click the **Today** or **Compliance** tab yourself. The portal picks the tab from the link only when the page first opens. (NEW-worker-51)
 
 ### Related
 - [Complete a shift and check out](#complete-a-shift-and-check-out) (worker app)
@@ -235,7 +237,7 @@ Page: `/worker?tab=today` · Tab: **Today** (`?tab=today`), or `/worker?tab=comp
 ```help-guide
 id: worker-complete-shift-web
 version: 1
-keywords: [complete shift, progress note, sign off, signature, complete now, compliance, shift notes, handover, incident]
+keywords: [complete shift, progress note, sign off, signature, complete now, compliance, shift notes, handover, incident, report incident]
 roles: []
 personas: [worker]
 modules: []
@@ -289,6 +291,8 @@ Page: `/worker?tab=today` · Tab: **Today** (`?tab=today`)
 
 ### Not available
 > Sleepover active time can be logged only in the web Worker Portal. The worker app has no sleepover log. (GAP-058)
+>
+> If the help panel's Take me there link doesn't switch tabs, click the **Today** tab yourself. The portal picks the tab from the link only when the page first opens. (NEW-worker-51)
 
 ### Related
 - [Complete a shift and sign off (web)](#complete-a-shift-and-sign-off-web)

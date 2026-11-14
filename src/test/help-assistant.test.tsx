@@ -20,6 +20,7 @@ vi.mock("@/integrations/supabase/db", () => ({ dbRpc: (...a: unknown[]) => rpc(.
 
 import { HelpAssistant } from "@/components/help/HelpAssistant";
 import { HELP_GUIDES } from "@/lib/help/guides";
+import { ALL_GUIDES } from "@/lib/help/library";
 
 const renderAt = (path = "/dashboard") => render(<MemoryRouter initialEntries={[path]}><HelpAssistant /></MemoryRouter>);
 const openPanel = () => fireEvent.click(screen.getByRole("button", { name: "Open the help assistant" }));
@@ -340,10 +341,12 @@ describe("HelpAssistant — a worker on /worker gets the guides written for work
     const dialog = screen.getByRole("dialog");
     expect(description()).toBe("Step-by-step guides for this app.");
     expect(within(dialog).queryByText(/Nothing has been written|can't answer questions/)).toBeNull();
-    expect(within(dialog).getByText("Ask how to do something — for example “change my password” or “update my details”.")).toBeTruthy();
+    // The worker's own examples (HELP_EXAMPLES.worker), answered by the worker guides (docs WP9).
+    expect(within(dialog).getByText("Ask how to do something — for example “submit my timesheet” or “request leave”.")).toBeTruthy();
     expect(within(dialog).queryByText(/add prices|turn on MFA/)).toBeNull();
-    // Only guides written for workers: the account guides marked personas: ["worker"], none of the staff guides.
-    const workerGuides = HELP_GUIDES.filter((g) => g.surface === "desktop" && g.personas?.includes("worker"));
+    // Only guides written for workers: the account guides marked personas: ["worker"] and the generated worker
+    // guides (docs WP9), none of the staff guides.
+    const workerGuides = ALL_GUIDES.filter((g) => g.surface === "desktop" && g.personas?.includes("worker"));
     expect(workerGuides.length).toBeGreaterThan(0);
     expect(within(dialog).getByText(`All guides (${workerGuides.length})`)).toBeTruthy();
     ask("change my password");
@@ -369,11 +372,12 @@ describe("HelpAssistant — a worker on /worker gets the guides written for work
     openPanel();
     // Guides to answer from: a person is offered once something has been asked, not before.
     expect(screen.queryByRole("button", { name: /Talk to a person/ })).toBeNull();
-    ask("where do I see my pay slips");
+    // A question no worker guide answers (pay slips have a worker guide since docs WP9).
+    ask("how do I add prices");
     fireEvent.click(await screen.findByRole("button", { name: /Talk to a person/ }));
     fireEvent.click(await screen.findByRole("button", { name: /Send to a person/ }));
     expect(await screen.findByText(/Sent to your organisation's admins and managers/)).toBeTruthy();
-    expect(rpc.mock.calls.find((c) => c[0] === "help_conversation_start")?.[1]).toMatchObject({ _persona: "worker", _question: "where do I see my pay slips" });
+    expect(rpc.mock.calls.find((c) => c[0] === "help_conversation_start")?.[1]).toMatchObject({ _persona: "worker", _question: "how do I add prices" });
     expect(rpc.mock.calls.find((c) => c[0] === "help_handover")?.[1]).toEqual({ _conversation_id: "conv-w", _message: null });
     expect(screen.getByText(/A person will reply here and under Your questions/)).toBeTruthy();
     expect(screen.queryByText(/you'll get a notification/)).toBeNull();

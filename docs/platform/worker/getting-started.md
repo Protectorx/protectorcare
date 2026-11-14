@@ -31,7 +31,7 @@ sources:
   - supabase/migrations/20260930030000_worker_onboarding_readiness.sql
   - supabase/migrations/20261002020400_portal_access_suspend_remove.sql
 covers: [W01, W02, W03, W04, W36]
-gaps: [GAP-044, GAP-045, NEW-worker-1, NEW-worker-2, NEW-worker-3, NEW-worker-4, NEW-worker-5, NEW-worker-6, NEW-worker-7, NEW-worker-8]
+gaps: [GAP-044, GAP-045, NEW-worker-1, NEW-worker-2, NEW-worker-3, NEW-worker-4, NEW-worker-5, NEW-worker-6, NEW-worker-7, NEW-worker-8, NEW-worker-70]
 status: current
 last_verified: 444becf
 ---
@@ -55,8 +55,9 @@ on your phone.
 
 ### Who can do this
 - A support worker whose manager has invited them to the worker app. Only managers and admins of your
-  provider can send the invite (for a subcontractor's worker, the subcontractor's owner or admin), and it
-  goes to the email address on your worker record.
+  provider can send the invite, and it goes to the email address on your worker record.
+- Workers of a PRTCAS subcontractor don't get this invite: see
+  [Workers of a subcontractor space](subcontractor-space-workers.md) (NEW-worker-70).
 
 ### Before you start
 - Have your phone with you, and open the link on it.
@@ -444,7 +445,7 @@ Page: any worker app page, for example `/m/today`
 | "Email or password isn't right." | On the PIN keypad, this is what a wrong PIN shows. | Type your PIN again. After 5 wrong PINs, PIN sign-in is locked for 15 minutes. |
 | "Too many wrong attempts. Try again at {time} or ask your manager for a new invite link." | 5 wrong PINs were typed. | Wait until the time shown, or ask your manager for a new invite link. |
 | "Wrong PIN — {n} attempts left." | No worker app PIN was found for your email, for example because you signed in with a password and never created a PIN. The number isn't a real count. | Ask your manager for a new invite link and create a PIN from it. |
-| "Couldn't reach the server — check your connection." | The phone has no connection, so the PIN can't be checked. | Move to where you have signal, or use your fingerprint. |
+| "Couldn't reach the server — check your connection." | The phone has no connection, so the PIN can't be checked. | Move to where you have signal and enter your PIN again. The PIN keypad has no way back to the fingerprint prompt. |
 
 ### Rules behind it
 - The app locks only when fingerprint unlock is on and it has been unused for more than 5 minutes. — *Source:* `src/lib/biometric-unlock.ts` · `"Locked when biometric is on and the app has been idle longer than LOCK_AFTER_MS."`

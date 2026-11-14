@@ -36,7 +36,7 @@ sources:
   - supabase/migrations/20260405143252_e72dc41e-843b-4705-8a35-152b15520462.sql
   - supabase/migrations/20261029150000_cross_tenant_write_ties.sql
 covers: [W31, W32, W33, W35]
-gaps: [GAP-042, GAP-043, GAP-058, NEW-worker-4, NEW-worker-15, NEW-worker-51, NEW-worker-64, NEW-worker-65, NEW-worker-66, NEW-worker-67]
+gaps: [GAP-042, GAP-043, GAP-058, NEW-worker-4, NEW-worker-15, NEW-worker-51, NEW-worker-64, NEW-worker-65, NEW-worker-66, NEW-worker-67, NEW-worker-74]
 status: current
 last_verified: 444becf
 ---
@@ -49,7 +49,8 @@ tab has short how-to articles, and the **Referrals** tab passes on a new worker 
 app on your phone, **Profile** → **Help & how-to** has step-by-step guides for the app.
 
 Support requests and referrals are on the web Worker Portal only, which needs a staff login. For an
-incident or a safety concern, use incident reporting, not a support request.
+incident or a safety concern, don't raise a support request: report it in the incident step when you
+complete the shift, or tell your manager straight away.
 
 ## Raise a support request
 
@@ -64,7 +65,7 @@ replies in the same place.
 ### Before you start
 - You need a connection.
 - Give the request a subject of at least 3 characters.
-- Not for incidents or safety concerns: use incident reporting for those.
+- Not for incidents or safety concerns. Report an incident in the incident step when you complete the shift (**Report an incident** in the worker app, the **Incidents** step on the web), or tell your manager straight away.
 
 ### Where
 | You are | How to get there |
@@ -109,6 +110,8 @@ Page: `/worker?tab=tickets` · Tab: **Support** (`?tab=tickets`)
 
 ### Not available
 > Support requests can't be raised from the phone app. You aren't told in the portal when someone replies: open the **Support** tab to check. (GAP-058, NEW-worker-15)
+
+> The **Report an incident** link on the **Help** tab doesn't reach your organisation: it files the report with PRTCAS. (NEW-worker-64)
 
 > If the help panel's Take me there link doesn't switch tabs, click the **Support** tab yourself. The portal picks the tab from the link only when the page first opens. (NEW-worker-51)
 
@@ -308,8 +311,9 @@ checks:
 ## Work without signal on the web
 
 ### What it's for
-Know what the web Worker Portal can still do when you lose signal: your saved schedule stays on screen,
-and a check-out or a shift completion is saved in the browser, but most tabs need a connection.
+Know what the web Worker Portal can still do when you lose signal: your saved schedule stays on screen
+and a check-out is saved in the browser, but most tabs need a connection. A shift completion is saved
+for later only if you opened its wizard while you had signal.
 
 ### Who can do this
 - Workers signed in to the web Worker Portal. The portal admits the employee, company admin and platform admin roles, and needs the Client Management module.
@@ -317,6 +321,7 @@ and a check-out or a shift completion is saved in the browser, but most tabs nee
 ### Before you start
 - Open the Worker Portal while you have signal at least once, so your schedule is saved in the browser.
 - **Sign out** clears the schedule saved in the browser.
+- To be able to save a shift completion for later, check out and open the completion wizard while you still have signal. A wizard opened with no signal, or after a check-out saved offline, stays blocked until you are back online.
 
 ### Where
 | You are | How to get there |
@@ -329,28 +334,33 @@ Page: `/worker?tab=today` · Tab: **Today** (`?tab=today`)
 1. Look at the header. **Offline** shows when you have no connection, with the number of changes waiting.
 2. Use the **Today** tab to see your saved schedule.
 3. To check out of a shift, click **Check Out** as usual. The check-out is saved in the browser.
-4. To complete a shift, click **Complete** as usual and work through the steps. At the end, click **📶 Queue Completion**.
+4. If you lose signal while you are completing a shift in a wizard you opened online, finish the steps and click **📶 Queue Completion**.
 5. When you are back online, check the header chip. If it says changes need attention, click **Retry** on it, or click the chip to open **Sync Queue** and click **Sync All**.
 
 ### What you see after
 - "You're offline — showing your saved schedule" with how long ago it was saved — you are seeing the copy saved on this device.
 - "Check-out queued offline" — the check-out is saved in this browser and sent when you are back online.
-- "Shift completion queued — will sync when connected" — the completion record is saved in this browser and sent when you are back online.
+- "Shift completion queued — will sync when connected" — you lost signal in a wizard you opened online. The completion record is saved in this browser and sent when you are back online.
 - The **Timesheet**, **Availability**, **Leave**, **Expenses**, **Payslips**, **Documents** and **Offers** tabs show "{tab} needs a connection" and "You're offline. This will be available again once you're back online" until you reconnect.
 
 ### If something goes wrong
 | You see | What it means | What to do |
 |---|---|---|
 | "{count} need attention" | Something saved in the browser was refused when it was sent, so it isn't recorded. | Click the chip to open **Sync Queue**, read the reason next to the item, then tell your manager. |
+| "Arrival: no check-in record found — check in before completing" | You opened the completion wizard with no signal, so it couldn't look up your check-in. The button at the end shows **⊘ Blocked**. | Complete the shift when you are back online. |
+| "Exit: worker must check out before completing shift" | Your check-out hasn't reached the server yet, for example because you checked out with no signal, or you opened the wizard offline. | Complete the shift once you are back online and the check-out has been sent. |
 
 ### Rules behind it
 - Your shifts are loaded online first, and from the copy saved in the browser when you are offline. — *Source:* `src/pages/WorkerPortal.tsx` · `"online-first, falling back to the worker-scoped offline cache"`
 - A check-out is saved in the browser first and sent when there is a connection. — *Source:* `src/pages/WorkerPortal.tsx` · `"toast.success(navigator.onLine ? "Checked out" : "Check-out queued offline");"`
 - Tabs that need live data show an offline notice instead. — *Source:* `src/components/worker/RequiresOnline.tsx` · `"Wraps worker tabs that need a live connection"`
 - Signing out of the portal clears the saved copy. — *Source:* `src/pages/WorkerPortal.tsx` · `"onClick={async () => { await clearWorkerCache(); signOut(); }}"`
+- The completion wizard looks up your check-in and check-out only while you are online, and can't be completed without both. Offline, a complete record is queued instead of sent. — *Source:* `src/components/compliance/ShiftCompletionWizard.tsx` · `"enabled: !!shiftId && !!shift && open && navigator.onLine,"` ; `src/components/compliance/ShiftCompletionWizard.tsx` · `"const exitValid = !!clientConditionEnd && !!attendance?.check_out"` ; `src/components/compliance/ShiftCompletionWizard.tsx` · `"toast.info("Shift completion queued — will sync when connected""`
 
 ### Not available
-> The offline banner says "Clock-ons are saved and sync automatically when you're back online.", but checking in on the web needs a connection: the pre-shift check is saved to the server first. Only a check-out or a shift completion is saved for later. (GAP-043)
+> The offline banner says "Clock-ons are saved and sync automatically when you're back online.", but checking in on the web needs a connection: the pre-shift check is saved to the server first. Only a check-out is always saved for later. (GAP-043)
+>
+> A shift completion can be saved for later only if you opened the wizard while online, after your check-out reached the server. A wizard opened with no signal, or after a check-out saved offline, stays **⊘ Blocked**, so complete the shift once you are back online. (NEW-worker-74)
 >
 > The notice on tabs that need a connection says your shifts and clock-ons keep working, but a web check-in fails without signal. (NEW-worker-67)
 

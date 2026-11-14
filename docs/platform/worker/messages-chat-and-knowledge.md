@@ -29,7 +29,7 @@ sources:
   - supabase/migrations/20260930050100_team_chat.sql
   - supabase/migrations/20260930050200_knowledge_base.sql
 covers: [W29, W30]
-gaps: [GAP-001, GAP-055, NEW-worker-13, NEW-worker-51, NEW-worker-52, NEW-worker-53, NEW-worker-62, NEW-worker-63]
+gaps: [GAP-001, GAP-055, NEW-worker-13, NEW-worker-51, NEW-worker-52, NEW-worker-53, NEW-worker-62, NEW-worker-63, NEW-worker-72]
 status: current
 last_verified: 444becf
 ---
@@ -324,6 +324,7 @@ the **Help** tab.
 
 ### Before you start
 - If neither card shows, your organisation has neither switched on.
+- Use a computer. On a phone, a worker login is sent back from these pages to the Worker Portal, or to the worker app if you are signed in to it on that phone. The worker app has **Team chat** and **Knowledge** under **Messages**.
 
 ### Where
 | You are | How to get there |
@@ -359,6 +360,8 @@ Page: `/worker?tab=help` · Tab: **Help** (`?tab=help`)
 > The page shown when a module is switched off also shows **Open Modules** and **Upgrade plan** buttons. They are for admins, and don't work for workers. (GAP-055)
 >
 > If you are already in the Worker Portal, a help guide's Take me there link may not switch to the **Help** tab. Click the **Help** tab yourself. (NEW-worker-51)
+>
+> In a phone's browser, Team Chat and the Knowledge Base don't open for a worker login: the link sends you back to the Worker Portal, or to the worker app if you are signed in to it on that phone. Use a computer, or **Messages** in the worker app. (NEW-worker-72)
 
 ### Related
 - [Use Team chat on your phone](#use-team-chat-on-your-phone)

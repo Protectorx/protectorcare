@@ -41,7 +41,7 @@ sources:
   - supabase/migrations/20261002040400_shift_swap_colleague_accept.sql
   - supabase/migrations/20261002040500_swap_ask_sms_auditor_worker_documents.sql
 covers: [W20, W21, W22]
-gaps: [GAP-042, NEW-worker-32, NEW-worker-40, NEW-worker-41, NEW-worker-42, NEW-worker-43]
+gaps: [GAP-042, NEW-worker-15, NEW-worker-32, NEW-worker-40, NEW-worker-41, NEW-worker-42, NEW-worker-43, NEW-worker-51, NEW-worker-73]
 status: current
 last_verified: 444becf
 ---
@@ -113,7 +113,7 @@ Page: `/m/work?tab=offers` · Tab: **Offers** (`?tab=offers`)
 - The manager who offered the shift is notified when you accept or decline. If you decline and no other offer for the shift is open, they are told the shift is still unfilled and an alert is raised. — *Source:* `supabase/migrations/20261028120000_worker_shift_guards_review_fixes.sql` · `"'Shift still unfilled — all offers declined'"`
 - Your stated unavailability is not checked when you accept. — *Source:* `src/components/worker/WorkerShiftOffersTab.tsx` · `"A soft warning shows when the shift clashes with the worker's stated unavailability"`
 - An offer for a shift that is filled, moved to another day or time, cancelled or completed is withdrawn automatically. — *Source:* `supabase/migrations/20261028100000_worker_shift_guards.sql` · `"Pending shift offers are withdrawn (status 'expired') when the shift is filled, moved to another"`
-- An offer sent from the schedule lapses after 72 hours unless the office sets another time, and no later than the shift's start, but never sooner than 2 hours after it was sent. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"coalesce(p_expires_at, now() + interval '72 hours')"`
+- An offer sent from the schedule lapses after 72 hours, or at the time the office sets, and no later than the shift's start (or 2 hours after it was sent, if the shift starts sooner than that). — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"coalesce(p_expires_at, now() + interval '72 hours')"`
 - A visit a client asked for is offered to one free worker at a time. That offer lapses after 24 hours, or at the visit's start if that is sooner, and a declined or lapsed offer goes to the next best match. — *Source:* `supabase/migrations/20261028120000_worker_shift_guards_review_fixes.sql` · `"least(now() + interval '24 hours', v_start)"` ; `supabase/migrations/20260928150000_mobile_portals.sql` · `"A declined (or lapsed) offer on a request-created shift moves straight to the next best match."`
 - Answers given with no signal are sent in order when the phone is back online. A refused answer is dropped and you are told. — *Source:* `src/lib/worker-queue.ts` · `"Stops at the first network failure; a server refusal drops that item and"`
 - The rate on the card is your award rate for that day, and it is left off when your level or the rate isn't verified. — *Source:* `supabase/migrations/20260927190000_worker_mobile_design_b.sql` · `"Hourly rate the worker is paid on a given day, or null when the level / rate isn't verified."`
@@ -198,6 +198,8 @@ Page: `/worker?tab=offers` · Tab: **Offers** (`?tab=offers`)
 > The reason an offer can't be accepted is shown as the server words it, starting with a small letter, for example "you already have a shift booked at that time". The table above says what each one means. (GAP-042)
 >
 > The **Offers** tab also lists offers whose expiry time has passed, and accepting one fails with "this offer has expired". If the list can't be loaded, it shows "No shift offers right now." instead of an error. (NEW-worker-42, NEW-worker-43)
+>
+> If the help panel's Take me there link doesn't switch tabs, click the **Offers** tab yourself. The portal picks the tab from the link only when the page first opens. (NEW-worker-51)
 
 ### Related
 - [Accept or decline a shift offer](#accept-or-decline-a-shift-offer) (phone app)
@@ -325,7 +327,7 @@ Page: `/m/work?tab=roster` · Tab: **Roster** (`?tab=roster`)
 ```help-guide
 id: mobile-roster-next-week
 version: 1
-keywords: [roster, next week, this week, my shifts, cancelled shift, cancellation pay, paid, schedule]
+keywords: [roster, next week, this week, my shifts, cancelled shift, cancellation pay, paid, schedule, cancel, client cancelled, client cancels, paid for cancelled shift]
 roles: [employee]
 modules: []
 surface: mobile
@@ -390,7 +392,7 @@ Page: `/m/work?tab=roster` · Tab: **Roster** (`?tab=roster`)
 - The colleague list holds active workers in your organisation with no approved leave, no overlapping shift and no compliance gap on that day. It shows names only. — *Source:* `supabase/migrations/20261002040200_shift_swap_requests.sql` · `"Names only — why someone else isn't available (leave, compliance) is"`
 - Return shifts are the colleague's swappable shifts in the next 28 days that you are free and cleared for. — *Source:* `supabase/migrations/20261002040200_shift_swap_requests.sql` · `"and s.shift_date between v_today and v_today + 28"`
 - Each shift can be in only one open swap request at a time. — *Source:* `supabase/migrations/20261002040500_swap_ask_sms_auditor_worker_documents.sql` · `"raise exception 'swap_already_pending'"`
-- Your colleague is told in their app's Roster list, and with an app notice if they have a staff login. If their mobile number is on file, a text message is also queued to them, with your first name and the day and time only. — *Source:* `supabase/migrations/20261002040500_swap_ask_sms_auditor_worker_documents.sql` · `"the day and time only and the requester's first name"`
+- Your colleague sees the request in their app's Roster list, under **Shift swaps**. If their mobile number is on file, a text message is also queued to them, with your first name and the day and time only. A colleague with a staff login also gets a saved notification, but neither the worker app nor the Worker Portal shows notifications. — *Source:* `supabase/migrations/20261002040500_swap_ask_sms_auditor_worker_documents.sql` · `"the day and time only and the requester's first name"` ; `supabase/migrations/20261002040400_shift_swap_colleague_accept.sql` · `"insert into public.notifications (tenant_id, user_id, title, message, type, link)"`
 - Managers see a request only after your colleague accepts it. — *Source:* `supabase/migrations/20261002040400_shift_swap_colleague_accept.sql` · `"requests they haven't answered or declined never reach managers"`
 - The note can be up to 500 characters. Managers see it with the request; the notice and text to your colleague leave it out, and the phone app doesn't show it. — *Source:* `src/components/mobile/ShiftSwapForm.tsx` · `"maxLength={500}"` ; `src/components/provider/ShiftSwapRequests.tsx` · `"{r.note && "` ; `supabase/migrations/20261002040500_swap_ask_sms_auditor_worker_documents.sql` · `"requester's first name, day and time only — no client, no note."`
 
@@ -398,6 +400,10 @@ Page: `/m/work?tab=roster` · Tab: **Roster** (`?tab=roster`)
 > The note box is labelled **Note for your colleague and manager (optional)**, but your colleague never sees the note. Tell them anything they need to know yourself. (NEW-worker-40)
 >
 > When the return shift you chose can no longer be swapped, the message talks about your own shift instead. (NEW-worker-41)
+>
+> Managers decide swaps on the Roster builder, which needs your organisation's Rostering module. If your organisation doesn't use it, an accepted swap stays **With manager** and nobody can decide it, so ask your manager before you send one. (NEW-worker-73)
+>
+> Your colleague isn't told about your request in the app outside the **Shift swaps** list: the notification saved for a staff login doesn't show in the worker app or the Worker Portal. (NEW-worker-15)
 
 ### Related
 - [Answer or cancel a swap request](#answer-or-cancel-a-swap-request)
@@ -472,7 +478,12 @@ Page: `/m/work?tab=roster` · Tab: **Roster** (`?tab=roster`)
 - The worker who asked can cancel until the manager decides. — *Source:* `supabase/migrations/20261002040400_shift_swap_colleague_accept.sql` · `"if r.status not in ('pending_colleague', 'pending_manager') then raise exception 'swap_not_pending'"`
 - A decline reason can be up to 300 characters. — *Source:* `src/components/mobile/ShiftSwapAnswer.tsx` · `"maxLength={300}"`
 - **Shift swaps** lists open requests that involve you, plus those that changed in the last 30 days. — *Source:* `supabase/migrations/20261002040400_shift_swap_colleague_accept.sql` · `"x.updated_at > now() - interval '30 days'"`
-- Each outcome is also sent as an app notice to the workers it concerns who have a staff login, and queued as a text message to those with a mobile number on file. — *Source:* `supabase/migrations/20261002040400_shift_swap_colleague_accept.sql` · `"Tell one worker about an outcome: in-app notice and a queued SMS, each recorded truthfully."`
+- Each outcome shows on the request under **Shift swaps** for the workers it concerns, and is queued as a text message to those with a mobile number on file. A worker with a staff login also gets a saved notification, but neither the worker app nor the Worker Portal shows notifications. — *Source:* `supabase/migrations/20261002040400_shift_swap_colleague_accept.sql` · `"Tell one worker about an outcome: in-app notice and a queued SMS, each recorded truthfully."` ; `supabase/migrations/20261002040400_shift_swap_colleague_accept.sql` · `"insert into public.notifications (tenant_id, user_id, title, message, type, link)"`
+
+### Not available
+> Managers decide swaps on the Roster builder, which needs your organisation's Rostering module. If your organisation doesn't use it, a request you accept stays **With manager** and nobody can decide it. (NEW-worker-73)
+>
+> Check **Shift swaps** for news of a swap. The notification saved for a staff login doesn't show in the worker app or the Worker Portal. (NEW-worker-15)
 
 ### Related
 - [Ask a colleague to swap a shift](#ask-a-colleague-to-swap-a-shift)

@@ -257,11 +257,11 @@ Page: `/m/work?tab=leave` · Tab: **Leave** (`?tab=leave`)
 
 ### Rules behind it
 - Only approved leave comes off a balance. A request that is still waiting doesn't. — *Source:* `src/pages/mobile/work/Leave.tsx` · `"const approved = leaves.filter((l) => l.status === "approved");"`
-- For a full-time worker, annual leave builds up at 152 hours a year and personal/carer's leave at 76 hours a year, from the start date. Casual workers build up neither. These figures are quoted from the code and are waiting for a domain reviewer to confirm them (owner decision D8). — *Source:* `src/lib/leave-engine.ts` · `"annual: 4 * STANDARD_WEEK_HOURS,"` ; `src/lib/leave-engine.ts` · `"personal: 10 * STANDARD_DAY_HOURS,"` ; `src/lib/leave-engine.ts` · `"case "casual": return 0;"`
+- For a full-time worker, annual leave builds up at 152 hours a year and personal/carer's leave at 76 hours a year, from the start date. Casual workers build up neither. — *Source:* `src/lib/leave-engine.ts` · `"annual: 4 * STANDARD_WEEK_HOURS,"` ; `src/lib/leave-engine.ts` · `"personal: 10 * STANDARD_DAY_HOURS,"` ; `src/lib/leave-engine.ts` · `"case "casual": return 0;"`
 - Part-time workers are counted at half of full time until contracted hours are recorded, so their balances are approximate. — *Source:* `src/lib/leave-engine.ts` · `"return 0.5; // FLAG: proxy until contracted ordinary hours are tracked"`
 - If your record has no employment type, you are counted as full time. If it has no start date, no annual or personal/carer's leave builds up, so those balances show 0.0 h, or less once leave is approved. Ask your manager to check your record. — *Source:* `src/lib/leave-engine.ts` · `"switch ((employmentType ?? "full_time").toLowerCase()) {"` ; `src/lib/leave-engine.ts` · `"if (!hire || !asOf || asOf < hire) return 0;"`
 - Sick leave and personal leave both come out of the personal/carer's balance. — *Source:* `src/lib/leave-engine.ts` · `"case "personal": return "personal";"`
-- Family and domestic violence leave is 10 days for every 12 months, for every worker, counted from the anniversary of your start date (or from 1 January if there is no start date). It doesn't build up or carry over. This is quoted from the code for a domain reviewer to confirm (owner decision D8). — *Source:* `src/lib/leave-engine.ts` · `"export const FDV_DAYS_PER_YEAR = 10;"` ; `src/lib/leave-engine.ts` · `"windowStart = new Date(asOf.getFullYear(), 0, 1);"`
+- Family and domestic violence leave is 10 days for every 12 months, for every worker, counted from the anniversary of your start date (or from 1 January if there is no start date). It doesn't build up or carry over. — *Source:* `src/lib/leave-engine.ts` · `"export const FDV_DAYS_PER_YEAR = 10;"` ; `src/lib/leave-engine.ts` · `"windowStart = new Date(asOf.getFullYear(), 0, 1);"`
 - Workers of a subcontractor working under PRTCAS are refused before any leave is read. — *Source:* `supabase/migrations/20261002020900_subcontractor_space_workers.sql` · `"'worker_mobile_request_profile_change', 'worker_mobile_get_leave', 'worker_mobile_get_leave_basis', 'worker_mobile_get_expenses',"`
 
 ### Not available
@@ -343,7 +343,7 @@ Page: `/m/work?tab=leave` · Tab: **Leave** (`?tab=leave`)
 
 ### What it's for
 Ask your manager for leave from the web Worker Portal, choosing from five leave types, including
-confidential family and domestic violence leave.
+family and domestic violence leave.
 
 ### Who can do this
 - Workers signed in to the web Worker Portal with a staff login linked to their worker record.

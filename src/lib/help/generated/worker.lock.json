@@ -9,7 +9,7 @@
   },
   "mobile-answer-swap": {
     "version": 1,
-    "hash": "ee496a0f3d4ed1ea"
+    "hash": "ca58ef545f6af85b"
   },
   "mobile-cant-start-shifts": {
     "version": 1,
@@ -21,7 +21,7 @@
   },
   "mobile-check-in": {
     "version": 1,
-    "hash": "bba917a76b49b110"
+    "hash": "fb617d81aac88ffa"
   },
   "mobile-complete-shift": {
     "version": 1,
@@ -37,7 +37,7 @@
   },
   "mobile-finish-onboarding": {
     "version": 1,
-    "hash": "2df5b34164e34eeb"
+    "hash": "363259440f4a1425"
   },
   "mobile-manual-timesheet": {
     "version": 1,
@@ -65,7 +65,7 @@
   },
   "mobile-swap-shift": {
     "version": 1,
-    "hash": "caea3f80313e7b07"
+    "hash": "d97277e6aa4bf51b"
   },
   "mobile-tax-declaration": {
     "version": 1,
@@ -81,7 +81,7 @@
   },
   "worker-accept-offer-web": {
     "version": 1,
-    "hash": "0166a7aa3a028d1c"
+    "hash": "c525a0229f08bc79"
   },
   "worker-add-unavailability-web": {
     "version": 1,
@@ -89,35 +89,35 @@
   },
   "worker-change-bank-web": {
     "version": 1,
-    "hash": "134c5642401683be"
+    "hash": "4e199833fac66e17"
   },
   "worker-check-in-web": {
     "version": 1,
-    "hash": "ffbf33f89dec05cb"
+    "hash": "f4991aaebe54e414"
   },
   "worker-claim-expense-web": {
     "version": 1,
-    "hash": "53ecda393e8277bc"
+    "hash": "eb3168e9b646794d"
   },
   "worker-complete-shift-web": {
     "version": 1,
-    "hash": "2fe4cb26b7155799"
+    "hash": "bd588f4bf83ff3f7"
   },
   "worker-edit-contact-web": {
     "version": 1,
-    "hash": "017996f72b2f9572"
+    "hash": "36d2867c2159bafd"
   },
   "worker-extra-super-web": {
     "version": 1,
-    "hash": "df6e317d1691ed45"
+    "hash": "6ba29e5fecf57cfd"
   },
   "worker-finish-onboarding-web": {
     "version": 1,
-    "hash": "c73b36409019d45c"
+    "hash": "8a6c655daf31541c"
   },
   "worker-link-account": {
     "version": 1,
-    "hash": "503b42eab3d3d448"
+    "hash": "beb8edb2734c104d"
   },
   "worker-payslip-download": {
     "version": 1,
@@ -125,7 +125,7 @@
   },
   "worker-raise-support-request": {
     "version": 1,
-    "hash": "0732d235e9509635"
+    "hash": "064af4b98d41cdaa"
   },
   "worker-refer": {
     "version": 1,
@@ -133,30 +133,30 @@
   },
   "worker-report-pay-problem": {
     "version": 1,
-    "hash": "a5a58777ed04120a"
+    "hash": "bd414df8868bc149"
   },
   "worker-request-leave-web": {
     "version": 1,
-    "hash": "507b71c8b5dc131f"
+    "hash": "8b4848a1514bf8ac"
   },
   "worker-sleepover-active-time": {
     "version": 1,
-    "hash": "6f209233e97044a3"
+    "hash": "ba5149ec13fc30ec"
   },
   "worker-submit-timesheet": {
     "version": 1,
-    "hash": "f09e3762e39db3c3"
+    "hash": "8d8d329aac0f56cd"
   },
   "worker-tax-declaration-web": {
     "version": 1,
-    "hash": "2c6e0a62c085aeed"
+    "hash": "862663a868f00bce"
   },
   "worker-team-chat-knowledge": {
     "version": 1,
-    "hash": "c2565cf1750cd48f"
+    "hash": "fdedee770508cc0d"
   },
   "worker-upload-document-web": {
     "version": 1,
-    "hash": "29e197e162aea2bb"
+    "hash": "58d518f9a7988ace"
   }
 }

@@ -25,7 +25,7 @@ sources:
   - supabase/migrations/20260908150000_phaseF1_ops_inbox.sql
   - supabase/migrations/20260803120000_timesheet_automation.sql
 covers: [W23, W24]
-gaps: [GAP-042, GAP-053, GAP-059, NEW-worker-15, NEW-worker-45, NEW-worker-47, NEW-worker-48]
+gaps: [GAP-042, GAP-053, GAP-059, NEW-worker-15, NEW-worker-45, NEW-worker-47, NEW-worker-48, NEW-worker-51]
 status: current
 last_verified: 444becf
 ---
@@ -173,7 +173,7 @@ Page: `/m/work?tab=timesheets` · Tab: **Timesheets** (`?tab=timesheets`)
 ```help-guide
 id: mobile-manual-timesheet
 version: 1
-keywords: [timesheet, manual entry, new entry, forgot to check out, forgot to check in, wrong hours, missing hours, correct hours, add hours]
+keywords: [timesheet, manual entry, new entry, forgot to check out, forgot to check in, clock off, wrong hours, missing hours, correct hours, add hours]
 roles: [employee]
 modules: []
 surface: mobile
@@ -237,7 +237,7 @@ Page: `/worker?tab=timesheets` · Tab: **Timesheet** (`?tab=timesheets`)
 - **Submit week** stays greyed out when the week has no recorded hours, or is already submitted or approved. — *Source:* `src/components/worker/WorkerTimesheetsTab.tsx` · `"disabled={locked || att.length === 0 || submit.isPending}"`
 - A rejected week can be submitted again, and the earlier reviewer and reason are cleared. An approved week can't be submitted again. — *Source:* `supabase/migrations/20260723100000_module2_worker_timesheets.sql` · `"reviewed_by=NULL, reviewed_at=NULL, review_note=NULL, updated_at=now()"` ; `supabase/migrations/20260723100000_module2_worker_timesheets.sql` · `"IF v_status = 'approved' THEN RAISE EXCEPTION 'already_approved'; END IF;"`
 - Only a manager or admin in your organisation can approve or reject a submitted week. Approving locks that week's attendance records. — *Source:* `supabase/migrations/20261029130000_two_person_identity.sql` · `"IF NOT (public.get_user_tenant_id(v_uid) IS NOT DISTINCT FROM r.tenant_id AND public.is_tenant_staff(v_uid)) THEN"` ; `supabase/migrations/20261029130000_two_person_identity.sql` · `"SET is_locked=true, locked_at=now()"`
-- Your organisation can switch on automatic approval (rule TS-01), which is off unless switched on. A scheduled daily check then approves a submitted week whose total is within the tolerance of your completed rostered shifts, with no manager needed. — *Source:* `supabase/migrations/20260908150000_phaseF1_ops_inbox.sql` · `"every STP rule is OPT-IN"` ; `supabase/migrations/20260908150000_phaseF1_ops_inbox.sql` · `"Auto-approved by rule TS-01 v%s: attendance matched roster within %s min"` ; `supabase/migrations/20260803120000_timesheet_automation.sql` · `"cron.schedule('run-timesheet-automation'"`
+- Your organisation can switch on automatic approval, which is off unless switched on. A scheduled daily check then approves a submitted week whose total is within the tolerance of your completed rostered shifts, with no manager needed. — *Source:* `supabase/migrations/20260908150000_phaseF1_ops_inbox.sql` · `"every STP rule is OPT-IN"` ; `supabase/migrations/20260908150000_phaseF1_ops_inbox.sql` · `"Auto-approved by rule TS-01 v%s: attendance matched roster within %s min"` ; `supabase/migrations/20260803120000_timesheet_automation.sql` · `"cron.schedule('run-timesheet-automation'"`
 - Every submit is written to the audit log. — *Source:* `supabase/migrations/20260723100000_module2_worker_timesheets.sql` · `"VALUES (v_tenant, auth.uid(), 'timesheet_submitted', 'worker_timesheet', v_id,"`
 - The tab is replaced by an offline notice when you have no connection. — *Source:* `src/pages/WorkerPortal.tsx` · `"<RequiresOnline label="Timesheets"><WorkerTimesheetsTab employeeId={currentEmployee?.id} /></RequiresOnline>"`
 
@@ -245,6 +245,8 @@ Page: `/worker?tab=timesheets` · Tab: **Timesheet** (`?tab=timesheets`)
 > The worker app on your phone has no weekly submit. If you only use the phone app, ask your manager how your week is approved. (GAP-053)
 >
 > The web week starts at midnight UTC, not midnight in Australia, so a check-in in the first 10 to 11 hours of a Monday counts toward the week before. If a Monday shift is missing, look at the previous week. (NEW-worker-45)
+>
+> If the help panel's Take me there link doesn't switch tabs, click the **Timesheet** tab yourself. The portal picks the tab from the link only when the page first opens. (NEW-worker-51)
 
 ### Related
 - [Check this week's timesheet on your phone](#check-this-weeks-timesheet-on-your-phone)

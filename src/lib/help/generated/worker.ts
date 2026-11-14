@@ -378,7 +378,7 @@ export const GUIDES: HelpGuide[] = [
     "id": "worker-request-leave-web",
     "version": 1,
     "title": "Request leave (web)",
-    "summary": "Ask your manager for leave from the web Worker Portal, choosing from five leave types, including confidential family and domestic violence leave.",
+    "summary": "Ask your manager for leave from the web Worker Portal, choosing from five leave types, including family and domestic violence leave.",
     "keywords": [
       "leave",
       "request leave",
@@ -563,7 +563,11 @@ export const GUIDES: HelpGuide[] = [
       "send to manager",
       "checklist",
       "approval",
-      "ready to work"
+      "ready to work",
+      "changes requested",
+      "asked for changes",
+      "resubmit",
+      "manager feedback"
     ],
     "roles": [
       "employee"
@@ -574,7 +578,7 @@ export const GUIDES: HelpGuide[] = [
     "when": [
       "If you set up the app from an invite, your onboarding was sent to your manager when you created your PIN. The card then says it is with your manager and has no send button: just add what is still listed.",
       "You can send before every item is done, but your manager sees what is still outstanding when they review it.",
-      "New bank details go to your manager first. Until they approve them, the bank item shows as waiting."
+      "New bank details go to your manager first. The bank item shows \"Sent — waiting for your manager\" until they review them, then Add again until the change takes effect about 24 hours after approval. Don't send them again in that time."
     ],
     "steps": [
       {
@@ -592,7 +596,7 @@ export const GUIDES: HelpGuide[] = [
         "route": "/m/today"
       },
       {
-        "text": "Tap Send to my manager for approval."
+        "text": "Tap Send to my manager for approval. If your manager asked for changes, the button says Send the changes to my manager."
       }
     ],
     "notes": [
@@ -617,15 +621,15 @@ export const GUIDES: HelpGuide[] = [
     "checks": [
       {
         "file": "src/components/mobile/MobileLayout.tsx",
+        "text": "Add"
+      },
+      {
+        "file": "src/components/mobile/MobileLayout.tsx",
         "text": "Today"
       },
       {
         "file": "src/components/mobile/ReadinessCard.tsx",
         "text": "Before your first shift"
-      },
-      {
-        "file": "src/components/mobile/MobileLayout.tsx",
-        "text": "Add"
       },
       {
         "file": "src/pages/mobile/Profile.tsx",
@@ -638,6 +642,10 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/components/mobile/ReadinessCard.tsx",
         "text": "Send to my manager for approval"
+      },
+      {
+        "file": "src/components/mobile/ReadinessCard.tsx",
+        "text": "Send the changes to my manager"
       },
       {
         "file": "src/hooks/use-worker-readiness.ts",
@@ -692,7 +700,11 @@ export const GUIDES: HelpGuide[] = [
       "submit for approval",
       "readiness",
       "checklist",
-      "approval"
+      "approval",
+      "changes requested",
+      "asked for changes",
+      "resubmit",
+      "manager feedback"
     ],
     "roles": [],
     "personas": [
@@ -720,7 +732,7 @@ export const GUIDES: HelpGuide[] = [
         "text": "Repeat for each item that still has no tick."
       },
       {
-        "text": "Click Submit for approval."
+        "text": "Click Submit for approval. If your manager asked for changes, the button says Resubmit for approval."
       }
     ],
     "notes": [
@@ -753,6 +765,10 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/components/worker/WorkerReadinessPanel.tsx",
         "text": "Submit for approval"
+      },
+      {
+        "file": "src/components/worker/WorkerReadinessPanel.tsx",
+        "text": "Resubmit for approval"
       },
       {
         "file": "src/components/worker/WorkerReadinessPanel.tsx",
@@ -1105,7 +1121,7 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "\"Tax declaration saved — payroll uses it from your next pay\" — the card shows a summary of your answers, with your tax file number as its last 3 digits, and \"Signed by {name} on {date}\".",
       "The Tax file number declaration item in the Before your first shift panel is ticked.",
-      "If you choose I’ve applied for one, the form says tax is taken at the top rate of 47% after 28 days, whatever your residency. Payroll uses 45% for foreign residents and working holiday makers."
+      "If you choose I’ve applied for one, the form says tax is taken at the top rate of 47% after 28 days, whatever your residency. Payroll uses 45% for foreign residents and working holiday makers. If the help panel's Take me there link doesn't switch tabs, click the Profile tab yourself. The portal picks the tab from the link only when the page first opens."
     ],
     "errors": [
       {
@@ -1306,8 +1322,14 @@ export const GUIDES: HelpGuide[] = [
       "progress note",
       "dictate",
       "incident",
+      "report incident",
+      "reportable",
       "km",
+      "kilometres",
+      "mileage",
       "travel",
+      "clock off",
+      "ai assist",
       "declaration",
       "supports",
       "medication"
@@ -1607,7 +1629,8 @@ export const GUIDES: HelpGuide[] = [
       "compliance",
       "shift notes",
       "handover",
-      "incident"
+      "incident",
+      "report incident"
     ],
     "roles": [],
     "personas": [
@@ -1662,7 +1685,7 @@ export const GUIDES: HelpGuide[] = [
       "\"Shift completed with full compliance\" — the record is saved, the shift is marked completed and it leaves the Compliance tab.",
       "\"Added to {participant}'s invoice for the week of {week}.\" — the shift was billed on the client's weekly invoice.",
       "\"Shift completed, but it wasn't billed automatically.\" — your record is saved, but the office has to review the shift before it can be invoiced. You don't need to do anything.",
-      "The Pending Compliance count at the top of the Worker Portal, and the Compliance tab, are the shifts still waiting for you to complete them. They are not about your documents or qualifications. If you never checked in to the shift, Arrival stays blocked, and a manager can't complete a shift you never checked in to either. Tell your manager straight away. The web portal can't complete a shift the office has approved. It shows \"workers cannot approve, authorise or lock their own shift\", but by then your notes and records have already been saved, so each new try adds them again. Closing the wizard throws away everything you typed, and you have to close it to reach Check Out. Check out before you open the wizard. Until about 10 am AEST (11 am in daylight saving time) that morning's shifts aren't on the Today tab. Use Complete Now on the Compliance tab instead. For an overnight shift, the countdown shows \"⏰ OVERDUE\" before the shift has even ended."
+      "The Pending Compliance count at the top of the Worker Portal, and the Compliance tab, are the shifts still waiting for you to complete them. They are not about your documents or qualifications. If you never checked in to the shift, Arrival stays blocked, and a manager can't complete a shift you never checked in to either. Tell your manager straight away. The web portal can't complete a shift the office has approved. It shows \"workers cannot approve, authorise or lock their own shift\", but by then your notes and records have already been saved, so each new try adds them again. Closing the wizard throws away everything you typed, and you have to close it to reach Check Out. Check out before you open the wizard. Until about 10 am AEST (11 am in daylight saving time) that morning's shifts aren't on the Today tab. Use Complete Now on the Compliance tab instead. For an overnight shift, the countdown shows \"⏰ OVERDUE\" before the shift has even ended. If the help panel's Take me there link doesn't switch tabs, click the Today or Compliance tab yourself. The portal picks the tab from the link only when the page first opens."
     ],
     "errors": [
       {
@@ -2048,7 +2071,7 @@ export const GUIDES: HelpGuide[] = [
       "\"Active time started — tap again when you're back down\" — the period is running, and the card shows up since and the time you started.",
       "\"Active time ended\" — the period is listed on the card with its start, end and length.",
       "If you have no signal, the period is saved on your device and sent when you're back online.",
-      "Sleepover active time can be logged only in the web Worker Portal. The worker app has no sleepover log."
+      "Sleepover active time can be logged only in the web Worker Portal. The worker app has no sleepover log. If the help panel's Take me there link doesn't switch tabs, click the Today tab yourself. The portal picks the tab from the link only when the page first opens."
     ],
     "errors": [
       {
@@ -2577,7 +2600,8 @@ export const GUIDES: HelpGuide[] = [
     "surface": "desktop",
     "route": "/worker?tab=help",
     "when": [
-      "If neither card shows, your organisation has neither switched on."
+      "If neither card shows, your organisation has neither switched on.",
+      "Use a computer. On a phone, a worker login is sent back from these pages to the Worker Portal, or to the worker app if you are signed in to it on that phone. The worker app has Team chat and Knowledge under Messages."
     ],
     "steps": [
       {
@@ -2598,7 +2622,7 @@ export const GUIDES: HelpGuide[] = [
       "Team Chat opens the Team Chat page, with your Channels and Direct messages.",
       "\"Confirmed — thank you.\" — your confirmation of an article is saved, and the article shows \"You confirmed {date}\" instead of Read and confirm.",
       "If the article is changed into a new version, you are asked to confirm it again.",
-      "The page shown when a module is switched off also shows Open Modules and Upgrade plan buttons. They are for admins, and don't work for workers. If you are already in the Worker Portal, a help guide's Take me there link may not switch to the Help tab. Click the Help tab yourself."
+      "The page shown when a module is switched off also shows Open Modules and Upgrade plan buttons. They are for admins, and don't work for workers. If you are already in the Worker Portal, a help guide's Take me there link may not switch to the Help tab. Click the Help tab yourself. In a phone's browser, Team Chat and the Knowledge Base don't open for a worker login: the link sends you back to the Worker Portal, or to the worker app if you are signed in to it on that phone. Use a computer, or Messages in the worker app."
     ],
     "errors": [
       {
@@ -2609,6 +2633,18 @@ export const GUIDES: HelpGuide[] = [
     ],
     "doc": "docs/platform/worker/messages-chat-and-knowledge.md#open-team-chat-or-the-knowledge-base",
     "checks": [
+      {
+        "file": "src/pages/mobile/Messages.tsx",
+        "text": "Team chat"
+      },
+      {
+        "file": "src/pages/mobile/Messages.tsx",
+        "text": "Knowledge"
+      },
+      {
+        "file": "src/pages/mobile/Messages.tsx",
+        "text": "Messages"
+      },
       {
         "file": "src/components/worker/WorkerTeamLinks.tsx",
         "text": "Help"
@@ -2910,7 +2946,7 @@ export const GUIDES: HelpGuide[] = [
       "\"Shift accepted — it's now on your roster.\" — the offer leaves the list and the shift is assigned to you. The manager who offered it is notified.",
       "\"Offer declined.\" — the offer leaves the list. The manager who offered it is notified.",
       "\"This clashes with your stated unavailability — you can still accept if you're able to work it.\" — shown under an offer on a day or time you told the office you can't work. It doesn't stop you accepting.",
-      "The reason an offer can't be accepted is shown as the server words it, starting with a small letter, for example \"you already have a shift booked at that time\". The table above says what each one means. The Offers tab also lists offers whose expiry time has passed, and accepting one fails with \"this offer has expired\". If the list can't be loaded, it shows \"No shift offers right now.\" instead of an error."
+      "The reason an offer can't be accepted is shown as the server words it, starting with a small letter, for example \"you already have a shift booked at that time\". The table above says what each one means. The Offers tab also lists offers whose expiry time has passed, and accepting one fails with \"this offer has expired\". If the list can't be loaded, it shows \"No shift offers right now.\" instead of an error. If the help panel's Take me there link doesn't switch tabs, click the Offers tab yourself. The portal picks the tab from the link only when the page first opens."
     ],
     "errors": [
       {
@@ -3034,7 +3070,11 @@ export const GUIDES: HelpGuide[] = [
       "cancelled shift",
       "cancellation pay",
       "paid",
-      "schedule"
+      "schedule",
+      "cancel",
+      "client cancelled",
+      "client cancels",
+      "paid for cancelled shift"
     ],
     "roles": [
       "employee"
@@ -3207,7 +3247,7 @@ export const GUIDES: HelpGuide[] = [
       "\"Swap request sent — your colleague accepts first, then your manager decides.\" — the shift now shows Swap pending, and under Shift swaps the request says \"You asked {colleague} to take {shift}\", tagged Asked.",
       "When your colleague accepts, the request says \"{colleague} accepted — waiting for your manager\", tagged With manager. Your manager then approves or declines it.",
       "\"Approved — your roster is updated\" — the shift has moved to your colleague, and their shift to you if you chose one in return. If your colleague or your manager declines, the request ends with \"Roster unchanged.\" and any reason they gave.",
-      "The note box is labelled Note for your colleague and manager (optional), but your colleague never sees the note. Tell them anything they need to know yourself. When the return shift you chose can no longer be swapped, the message talks about your own shift instead."
+      "The note box is labelled Note for your colleague and manager (optional), but your colleague never sees the note. Tell them anything they need to know yourself. When the return shift you chose can no longer be swapped, the message talks about your own shift instead. Managers decide swaps on the Roster builder, which needs your organisation's Rostering module. If your organisation doesn't use it, an accepted swap stays With manager and nobody can decide it, so ask your manager before you send one. Your colleague isn't told about your request in the app outside the Shift swaps list: the notification saved for a staff login doesn't show in the worker app or the Worker Portal."
     ],
     "errors": [
       {
@@ -3433,7 +3473,8 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "\"Accepted — your manager decides next. Nothing changes until then.\" — the request is tagged With manager, and your organisation's managers are asked to approve or decline it.",
       "\"Declined — they keep the shift.\" — the request is tagged Declined. Your colleague sees your reason.",
-      "\"Swap request cancelled\" — your request says \"You cancelled this request\", and your colleague's says \"Withdrawn\"."
+      "\"Swap request cancelled\" — your request says \"You cancelled this request\", and your colleague's says \"Withdrawn\".",
+      "Managers decide swaps on the Roster builder, which needs your organisation's Rostering module. If your organisation doesn't use it, a request you accept stays With manager and nobody can decide it. Check Shift swaps for news of a swap. The notification saved for a staff login doesn't show in the worker app or the Worker Portal."
     ],
     "errors": [
       {
@@ -3952,7 +3993,7 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "\"Mismatch flagged — a manager has been notified\" — the report is saved and the window closes. The managers and company admins in your organisation get a notification.",
       "Under the box, a count shows how many characters you have typed against the 10 needed. Send to manager stays greyed out until you reach 10.",
-      "Reporting a pay problem is on the web Worker Portal only. If you use only the phone app, message the office or tell your manager."
+      "Reporting a pay problem is on the web Worker Portal only. If you use only the phone app, message the office or tell your manager. If the help panel's Take me there link doesn't switch tabs, click the Payslips tab yourself. The portal picks the tab from the link only when the page first opens."
     ],
     "errors": [
       {
@@ -4064,7 +4105,7 @@ export const GUIDES: HelpGuide[] = [
       "\"Pre-filled from receipt{confidence} — please check.\" — the receipt was read and the amount, date, description and category were filled in where it could read them. Check each one before you submit.",
       "A message confirms the claim is submitted, with \"Awaiting approval.\" under it. The claim shows under My expenses with the amount, category, date and description, and the Awaiting approval badge.",
       "When the claim is decided, the badge shows Approved or Rejected, and later Paid.",
-      "If your organisation hasn't set up an approval flow for expenses, a web claim notifies nobody. Tell your manager you have sent it. A PDF receipt is attached but usually not read, so fill in the boxes yourself. A photo of the receipt is read. If your claims can't be loaded, the list shows \"No expense claims yet.\" instead of an error. Reload the page before you claim again.",
+      "If your organisation hasn't set up an approval flow for expenses, a web claim notifies nobody. Tell your manager you have sent it. A PDF receipt is attached but usually not read, so fill in the boxes yourself. A photo of the receipt is read. If your claims can't be loaded, the list shows \"No expense claims yet.\" instead of an error. Reload the page before you claim again. If the help panel's Take me there link doesn't switch tabs, click the Expenses tab yourself. The portal picks the tab from the link only when the page first opens.",
       "Before about 10 am (11 am in daylight saving time), the Date box starts at yesterday's date and its calendar may not offer today, because the portal takes today's date from UTC. If you can't choose today, send the claim later in the day."
     ],
     "errors": [
@@ -4538,7 +4579,7 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "\"Document uploaded.\" — the file is listed under Uploaded documents, newest first, with the date and its size.",
       "Only you and staff of your organisation can open files in your folder.",
-      "A file stored here isn't added to your qualifications or your compliance documents, doesn't tick off Screening & compliance documents, and your manager isn't notified. The web Worker Portal can't upload a qualification. Send certificates and documents your manager needs to check from the worker app: Profile → Qualifications or Other documents. The card says only you and your administrators can see these files, but no staff screen lists them, so your administrators won't come across them."
+      "A file stored here isn't added to your qualifications or your compliance documents, doesn't tick off Screening & compliance documents, and your manager isn't notified. The web Worker Portal can't upload a qualification. Send certificates and documents your manager needs to check from the worker app: Profile → Qualifications or Other documents. The card says only you and your administrators can see these files, but no staff screen lists them, so your administrators won't come across them. If the help panel's Take me there link doesn't switch tabs, click the Documents tab yourself. The portal picks the tab from the link only when the page first opens."
     ],
     "errors": [
       {
@@ -4634,7 +4675,7 @@ export const GUIDES: HelpGuide[] = [
     "when": [
       "You need a connection.",
       "Give the request a subject of at least 3 characters.",
-      "Not for incidents or safety concerns: use incident reporting for those."
+      "Not for incidents or safety concerns. Report an incident in the incident step when you complete the shift (Report an incident in the worker app, the Incidents step on the web), or tell your manager straight away."
     ],
     "steps": [
       {
@@ -4665,6 +4706,7 @@ export const GUIDES: HelpGuide[] = [
       "\"Request {ref} sent to the helpdesk — {who} notified.\" — the request is in your organisation's Helpdesk and its managers were notified. If nobody could be notified, you see \"Request {ref} is in the helpdesk queue.\" instead.",
       "The request shows in the list with its reference, category, subject and the time you raised it. Its tag shows Received, Being looked at, Waiting on you, Resolved or Closed.",
       "Support requests can't be raised from the phone app. You aren't told in the portal when someone replies: open the Support tab to check.",
+      "The Report an incident link on the Help tab doesn't reach your organisation: it files the report with PRTCAS.",
       "If the help panel's Take me there link doesn't switch tabs, click the Support tab yourself. The portal picks the tab from the link only when the page first opens."
     ],
     "errors": [
@@ -4706,6 +4748,14 @@ export const GUIDES: HelpGuide[] = [
     ],
     "doc": "docs/platform/worker/support-help-and-offline.md#raise-a-support-request",
     "checks": [
+      {
+        "file": "src/pages/mobile/CompleteShift.tsx",
+        "text": "Report an incident"
+      },
+      {
+        "file": "src/pages/mobile/CompleteShift.tsx",
+        "text": "Incidents"
+      },
       {
         "file": "src/pages/mobile/Profile.tsx",
         "text": "Support"
@@ -4777,6 +4827,10 @@ export const GUIDES: HelpGuide[] = [
       {
         "file": "src/lib/helpdesk.ts",
         "text": "Closed"
+      },
+      {
+        "file": "src/pages/mobile/Help.tsx",
+        "text": "Help"
       },
       {
         "file": "src/components/WorkerSupportTickets.tsx",
@@ -5086,6 +5140,7 @@ export const GUIDES: HelpGuide[] = [
       "new entry",
       "forgot to check out",
       "forgot to check in",
+      "clock off",
       "wrong hours",
       "missing hours",
       "correct hours",
@@ -5323,7 +5378,7 @@ export const GUIDES: HelpGuide[] = [
       "A message confirms the timesheet is submitted, with \"Awaiting your manager's approval.\" under it.",
       "The badge at the top of Weekly timesheet changes to Awaiting approval, the line under the table reads \"Submitted — awaiting your manager.\", and Submit week is greyed out.",
       "When your manager approves the week, the badge shows Approved and the line reads \"Approved — locked.\"",
-      "The worker app on your phone has no weekly submit. If you only use the phone app, ask your manager how your week is approved. The web week starts at midnight UTC, not midnight in Australia, so a check-in in the first 10 to 11 hours of a Monday counts toward the week before. If a Monday shift is missing, look at the previous week."
+      "The worker app on your phone has no weekly submit. If you only use the phone app, ask your manager how your week is approved. The web week starts at midnight UTC, not midnight in Australia, so a check-in in the first 10 to 11 hours of a Monday counts toward the week before. If a Monday shift is missing, look at the previous week. If the help panel's Take me there link doesn't switch tabs, click the Timesheet tab yourself. The portal picks the tab from the link only when the page first opens."
     ],
     "errors": [
       {
@@ -5557,7 +5612,7 @@ export const GUIDES: HelpGuide[] = [
     "id": "mobile-check-in",
     "version": 1,
     "title": "Check in to a shift",
-    "summary": "Record that you have arrived at a shift, using your phone's location to show you are at the client's address.",
+    "summary": "Record that you have arrived at a shift, within its check-in window, using your phone's location to show you are at the client's address.",
     "keywords": [
       "check in",
       "clock on",
@@ -5565,7 +5620,11 @@ export const GUIDES: HelpGuide[] = [
       "location",
       "outside service area",
       "geofence",
-      "arrived"
+      "arrived",
+      "check in window",
+      "too early",
+      "how early",
+      "late"
     ],
     "roles": [
       "employee"
@@ -5779,7 +5838,11 @@ export const GUIDES: HelpGuide[] = [
       "clock off",
       "start shift",
       "pre-shift check",
-      "finish shift"
+      "finish shift",
+      "check in window",
+      "too early",
+      "how early",
+      "late"
     ],
     "roles": [],
     "personas": [
@@ -5821,7 +5884,7 @@ export const GUIDES: HelpGuide[] = [
       "\"Checked in ✓\" — your check-in time and location are saved. Once the check-in has reached the server, the Currently Checked In card shows the client and the time, and the Check In buttons are hidden until you check out.",
       "\"Checked out\" — your check-out is saved, with the hours from your check-in to now. Next, click Complete on the shift to fill in its completion record.",
       "\"Check-out queued offline\" — you had no signal. The check-out is saved in this browser and sent when you are back online.",
-      "Check-in on the web needs a connection. The offline banner says \"Clock-ons are saved and sync automatically when you're back online.\", but Proceed to Check-In first saves the pre-shift check to the server, so without signal you get an error and stay checked out. Check-out is saved in the browser and sent later. Until about 10 am AEST (11 am in daylight saving time), or once you have more than 50 past shifts, today's shift may not be on the Today tab, so it has no Check In button. Check in on the phone app instead. \"Checked in ✓\" shows before the server has accepted the check-in. If the server refuses it, you only see \"{count} need attention\", and clicking Check In again can record a second check-in. The web check-in doesn't check your NDIS worker screening record the way the phone app does. If the phone app says \"You can’t start shifts\", don't check in on the web: ask the office. The Check In to {client} button at the top always opens the first shift on the Today tab, even one you've finished. Use Check In on the shift itself."
+      "Check-in on the web needs a connection. The offline banner says \"Clock-ons are saved and sync automatically when you're back online.\", but Proceed to Check-In first saves the pre-shift check to the server, so without signal you get an error and stay checked out. Check-out is saved in the browser and sent later. Until about 10 am AEST (11 am in daylight saving time), or once you have more than 50 past shifts, today's shift may not be on the Today tab, so it has no Check In button. Check in on the phone app instead. \"Checked in ✓\" shows before the server has accepted the check-in. If the server refuses it, you only see \"{count} need attention\", and clicking Check In again can record a second check-in. The web check-in doesn't check your NDIS worker screening record the way the phone app does. If the phone app says \"You can’t start shifts\", don't check in on the web: ask the office. The Check In to {client} button at the top always opens the first shift on the Today tab, even one you've finished. Use Check In on the shift itself. If the help panel's Take me there link doesn't switch tabs, click the Today tab yourself. The portal picks the tab from the link only when the page first opens."
     ],
     "errors": [
       {
@@ -5851,8 +5914,8 @@ export const GUIDES: HelpGuide[] = [
       },
       {
         "message": "Failed to record pre-shift check",
-        "meaning": "The pre-shift check couldn't be saved, so check-in stopped. Without a connection you may see a different error instead.",
-        "fix": "Check your connection and try again."
+        "meaning": "The pre-shift check couldn't be saved, so check-in stopped. These words show only when the error has no text of its own: usually the pop-up shows the server's own error text instead, or a network error when you have no connection.",
+        "fix": "Check your connection and try again. If it keeps happening, ask the office."
       },
       {
         "message": "{count} need attention",
@@ -5968,7 +6031,7 @@ export const GUIDES: HelpGuide[] = [
     "id": "worker-link-account",
     "version": 1,
     "title": "Link your login to your worker record",
-    "summary": "Your staff login is linked to your worker record automatically when you sign in, as long as both use the same email address.",
+    "summary": "Get the Worker Portal to show your shifts when it says no employee record matches your email address.",
     "keywords": [
       "no employee record",
       "link account",
@@ -6278,7 +6341,7 @@ export const GUIDES: HelpGuide[] = [
     "notes": [
       "\"Profile updated\" — the new details are on your worker record straight away.",
       "To leave without saving, click Cancel instead.",
-      "Edit Contact Details saves what you type without checking it. A mistyped mobile or email is saved as it is, and a new email also becomes the email you sign in to the worker app with. Check each box before you click Save."
+      "Edit Contact Details saves what you type without checking it. A mistyped mobile or email is saved as it is, and a new email also becomes the email you sign in to the worker app with. Check each box before you click Save. If the help panel's Take me there link doesn't switch tabs, click the Profile tab yourself. The portal picks the tab from the link only when the page first opens."
     ],
     "doc": "docs/platform/worker/your-details-bank-and-super.md#update-your-phone-email-address-or-emergency-contact-web",
     "checks": [
@@ -6411,7 +6474,7 @@ export const GUIDES: HelpGuide[] = [
       "\"Change request submitted for admin approval\" — the request shows in Pending Change Requests with the status pending.",
       "After an admin approves it, the status shows \"queued (24h)\" and Takes effect shows when it applies. You can cancel it until then.",
       "Once it applies, the status shows \"applied\" and the new details show on the card. A declined request shows \"rejected\".",
-      "When a change applies, any box you left empty clears that detail on file. The account number, member number and USI start empty, so changing only the BSB or the fund name would wipe them: fill in every box. The form doesn't check the BSB, account number or USI before sending. The Worker Portal doesn't show you a notification when an admin approves, declines or applies your change. Check the request on the Profile tab."
+      "When a change applies, any box you left empty clears that detail on file. The account number, member number and USI start empty, so changing only the BSB or the fund name would wipe them: fill in every box. The form doesn't check the BSB, account number or USI before sending. The Worker Portal doesn't show you a notification when an admin approves, declines or applies your change. Check the request on the Profile tab. If the help panel's Take me there link doesn't switch tabs, click the Profile tab yourself. The portal picks the tab from the link only when the page first opens."
     ],
     "errors": [
       {
@@ -6649,7 +6712,8 @@ export const GUIDES: HelpGuide[] = [
     ],
     "notes": [
       "\"Extra super set to {n}% from your next pay\" — the button you chose is highlighted.",
-      "\"Extra super turned off from your next pay\" — after you click None."
+      "\"Extra super turned off from your next pay\" — after you click None.",
+      "If the help panel's Take me there link doesn't switch tabs, click the Payslips tab yourself. The portal picks the tab from the link only when the page first opens."
     ],
     "errors": [
       {
