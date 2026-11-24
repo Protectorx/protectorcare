@@ -16,8 +16,9 @@
 --   LL  leave flows that must keep working: worker A creates their own pending request (TimeOff), edits it while
 --       pending, withdraws it (TimeOff's cross: rejected, naming themselves or no one); manager A, company_admin A and
 --       the platform_admin approve and reject (TimeOff / HR / finaliseApproval shapes), create for another worker
---       (pending or approved) and delete - the linked manager too; review_leave (staff only, unchanged), request_leave, start_approval_workflow
---       and act_on_approval still work
+--       (pending or approved) and delete - the linked manager too; review_leave (staff only, unchanged), request_leave,
+--       start_approval_workflow, act_on_approval and the worker phone app's worker_mobile_request_leave (called as anon
+--       with a session token) still work
 --   LR  leave reads are unchanged: worker A sees only their own requests; the viewer and manager A see all of A's
 --   AA  attendance attacks: the viewer, the unlinked employee and the partner cannot check anyone out (an error, not
 --       a silent no-op), edit a closed record, check anyone in or delete; worker A cannot check out A2, edit their own
@@ -30,7 +31,8 @@
 --   C   catalog: the new policies' shape; the existing worker_self_scope and leave_no_self_approve are still there
 --   D   defence in depth (run last): with worker_self_scope and leave_no_self_approve dropped inside the rolled-back
 --       transaction, the new policies alone still refuse self-approval and every write to another worker's rows, and
---       still let a worker withdraw their own request and check themselves out
+--       still let a worker withdraw their own request and check themselves out; another worker's row does not even
+--       reach a worker's update (0 rows: the new USING clauses scope it, not only WITH CHECK)
 
 \set ON_ERROR_STOP on
 begin;
@@ -38,6 +40,7 @@ begin;
 create temp table lw_ctx (k text primary key, v uuid) on commit drop;
 create temp table lw_fail (msg text not null) on commit drop;
 create temp table lw_res (label text, got text, expect text) on commit drop;
+create temp table lw_tok (k text primary key, v text) on commit drop;
 
 -- Runs one statement as a role and login, then undoes it. Returns 'rows:<n>', 'val:<first column>' (p_val), or
 -- 'err:<sqlstate>[:perm|:rls|:auditor]:<message>'.
@@ -171,6 +174,9 @@ begin
   values (v_ta, v_wf, 'leave', pg_temp.lw_id('l_a2_pending'), 'LW leave', '[{"key": "s1", "label": "Check", "approver_role": "manager"}]'::jsonb, 0, 'pending')
   returning id into v_id;
   insert into lw_ctx values ('instance', v_id);
+
+  -- the worker phone app: a session for worker A
+  insert into lw_tok select 'worker_session', session_token from public.worker_mobile_issue_session(e_a, '{}'::jsonb);
 end $$;
 
 -- ---- LA / LL / LR: leave_requests ---------------------------------------------------------------------------------
@@ -282,6 +288,9 @@ begin
     pg_temp.lw_try(pg_temp.lw_id('mgr_linked'), format($s$delete from public.leave_requests where id = %L$s$, l_a2)), 'ok');
   perform pg_temp.lw_check('LL20 the linked manager creates an approved request for A2',
     pg_temp.lw_try(pg_temp.lw_id('mgr_linked'), format($s$insert into public.leave_requests (tenant_id, employee_id, type, status, start_date, end_date) values (%L, %L, 'annual', 'approved', current_date + 90, current_date + 95)$s$, v_ta, v_e_a2)), 'ok');
+  perform pg_temp.lw_check('LL21 worker A requests leave from the phone app (worker_mobile_request_leave, as anon)',
+    pg_temp.lw_try(null, format($s$select public.worker_mobile_request_leave(%L, 'annual', current_date + 120, current_date + 121, 'LW phone')::text$s$,
+      (select v from lw_tok where k = 'worker_session')), true, 'anon'), 'uuid');
   perform pg_temp.lw_check('LL16 manager A approves the leave instance (act_on_approval)',
     pg_temp.lw_try(pg_temp.lw_id('mgr'), format($s$select public.act_on_approval(%L::uuid, 'approve', 'LW')$s$, pg_temp.lw_id('instance')), true), 'val:approved');
 
@@ -417,13 +426,13 @@ begin
   perform pg_temp.lw_check('D2 worker A creates their own request as approved (new policies only)',
     pg_temp.lw_try(u, format($s$insert into public.leave_requests (tenant_id, employee_id, type, status, start_date, end_date) values (%L, %L, 'annual', 'approved', current_date + 90, current_date + 95)$s$, v_ta, pg_temp.lw_id('e_a'))), 'loud');
   perform pg_temp.lw_check('D3 worker A rejects A2''s pending request (new policies only)',
-    pg_temp.lw_try(u, format($s$update public.leave_requests set status = 'rejected', reviewed_by = %L where id = %L$s$, u, pg_temp.lw_id('l_a2_pending'))), 'refused');
+    pg_temp.lw_try(u, format($s$update public.leave_requests set status = 'rejected', reviewed_by = %L where id = %L$s$, u, pg_temp.lw_id('l_a2_pending'))), 'rows:0');
   perform pg_temp.lw_check('D4 worker A creates a request for A2 (new policies only)',
     pg_temp.lw_try(u, format($s$insert into public.leave_requests (tenant_id, employee_id, type, start_date, end_date) values (%L, %L, 'annual', current_date + 90, current_date + 95)$s$, v_ta, v_e_a2)), 'loud');
   perform pg_temp.lw_check('D5 worker A moves their own pending request to A2 (new policies only)',
     pg_temp.lw_try(u, format($s$update public.leave_requests set employee_id = %L where id = %L$s$, v_e_a2, pg_temp.lw_id('l_own_pending'))), 'loud');
   perform pg_temp.lw_check('D6 worker A checks A2 out (new policies only)',
-    pg_temp.lw_try(u, format($s$update public.attendances set check_out = now(), worked_hours = 4 where id = %L$s$, pg_temp.lw_id('at_a2_open'))), 'refused');
+    pg_temp.lw_try(u, format($s$update public.attendances set check_out = now(), worked_hours = 4 where id = %L$s$, pg_temp.lw_id('at_a2_open'))), 'rows:0');
   perform pg_temp.lw_check('D7 worker A checks A2 in (new policies only)',
     pg_temp.lw_try(u, format($s$insert into public.attendances (tenant_id, employee_id, check_in) values (%L, %L, now())$s$, v_ta, v_e_a2)), 'loud');
   perform pg_temp.lw_check('D8 worker A moves their own open record to A2 (new policies only)',
@@ -445,7 +454,7 @@ begin
   for r in select msg from lw_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 118 then
+  if v_n is null or v_n < 119 then
     fails := fails || format('[only %s probes ran] ', coalesce(v_n, 0));
   end if;
   if fails is distinct from '' then

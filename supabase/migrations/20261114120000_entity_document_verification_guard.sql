@@ -1,42 +1,53 @@
--- Business compliance documents: a member uploads, renews and replaces them; only staff verify (gap NEW-provider-43).
+-- Business compliance documents: a member uploads, renews and replaces them; only PRTCAS verifies (gap NEW-provider-43).
 --
--- WHAT WAS WRONG. business_entity_documents has two permissive policies (20260721030000, unchanged in production):
+-- WHAT WAS WRONG. business_entity_documents has two permissive policies (20260721030000, unchanged in production,
+-- read from pg_policies before this was written):
 --   bed_member_rw  FOR ALL - any ACTIVE member of the business (business_entity_members: owner, admin or a field
 --                  worker), with no column restriction;
 --   bed_staff_rw   FOR ALL - manager / company_admin / platform_admin of the document's tenant (the PRTCAS or umbrella
 --                  tenant the business onboarded to).
 -- No trigger looked at the verification columns, so any member could, through the API, mark their own business's
 -- documents verified (status 'verified', verified_by, verified_at), insert a document already verified, or push the
--- expiry date of a verified document out while it stayed verified. PRTCAS's review dialog
+-- expiry date of a verified document out while it stayed verified. A member who is also company_admin of a tenant of
+-- their own (any self-serve sign-up) could also file a document verified on a business of that tenant - bed_staff_rw
+-- lets them - and then move it into the PRTCAS business, still verified. PRTCAS's review dialog
 -- (SubcontractorReviewDialog.tsx) then shows a green "verified" badge it never gave, next to the Approve button.
 --
 -- WHO SETS WHAT, after this migration:
---   * Staff of the document's tenant (bed_staff_rw's own test: is_tenant_staff and the row's tenant is theirs) - every
---     column, as before. This is how PRTCAS verifies today: SubcontractorReviewDialog updates status / verified_by /
---     verified_at directly.
---   * Server-side writers - SECURITY DEFINER functions and triggers (they run as their owner), the service role, cron -
---     every column, as before: tg_link_esigned_agreement files the e-signed agreement as verified when a usign
---     envelope completes; process_subcontractor_document_expiries writes the reminder columns.
---   * Anyone who is neither: RLS decides, as before - bed_member_rw and bed_staff_rw are the only permissive
---     policies, so it refuses them. The guard leaves them to it on purpose: a BEFORE trigger fires before RLS, and
---     refusing them here too would only replace RLS's (and the tenant ties') own refusal with this one.
---   * An active member of the row's business (old or new row) who is not staff of its tenant - every direct client
---     write bed_member_rw admits:
+--   * Staff of the document's tenant (bed_staff_rw's own test: is_tenant_staff and the row's tenant is theirs, before
+--     and after) - every column, as before. This is how PRTCAS verifies today: SubcontractorReviewDialog updates
+--     status / verified_by / verified_at directly (no RPC, no edge function). A PRTCAS staff login that is also a member
+--     of the business keeps this too: it already verifies every PRTCAS business's documents, so being a member gives
+--     it nothing more (whether it should verify its own business's documents is a conflict-of-interest question for
+--     the owner, not an access gap).
+--   * Server-side writers - SECURITY DEFINER functions and triggers (they run as their owner), the service role,
+--     cron - every column, as before: tg_link_esigned_agreement files the e-signed agreement as verified when a usign
+--     envelope completes (usign_envelopes is writable by tenant staff only); process_subcontractor_document_expiries
+--     writes the reminder columns.
+--   * An active member of the document's business (old or new row) who is not staff of its tenant - an owner, admin
+--     or field worker, or a member who is staff of some OTHER tenant - on every direct client write that reaches the
+--     row:
 --       INSERT  status must be 'pending' (the default), verified_by and verified_at empty. OnboardingForm's DocRow
 --               inserts exactly that shape.
---       UPDATE  verified_by and verified_at never change; status may change only to 'pending' (a resubmission);
+--       UPDATE  the document stays on its business and tenant (entity_id, tenant_id: no screen moves a document);
+--               verified_by and verified_at never change; status may change only to 'pending' (a resubmission);
 --               and if the evidence changes - file_path, storage_bucket, reference_no, issued_at, expires_at,
 --               doc_type - the row must end up 'pending', so a replaced or re-dated document goes back to PRTCAS.
 --               DocRow's save (onboarding and the Upload renewal dialog) always writes status 'pending' with the new
 --               file / dates, so it keeps working.
 --       DELETE  unchanged (no screen deletes; a deleted required document only sends onboarding back a step).
+--   * Anyone else (not a member, not staff of the row's tenant): RLS refuses them, as before - bed_member_rw and
+--     bed_staff_rw are the only permissive policies. The guard leaves them to it on purpose: a BEFORE trigger fires
+--     before RLS's WITH CHECK, and refusing them here too would only replace RLS's (and the tenant ties') own refusal
+--     with this one.
 --
 -- HOW. A BEFORE INSERT OR UPDATE row trigger that refuses with 42501. It acts only when current_user is anon or
 -- authenticated (a direct PostgREST write), the pattern of tg_person_refs_guard and the profile change-request guard;
 -- inside a SECURITY DEFINER function current_user is the function's owner, so the definer writers above pass. The
 -- function is SECURITY INVOKER on purpose (as a definer, current_user would always be its owner and nothing would be
--- guarded), with a pinned search_path. The trigger is named so it fires after bed_set_defaults (which fills tenant_id
--- and uploaded_by on insert) and before trg_person_refs_guard.
+-- guarded), with a pinned search_path. Its membership lookup runs as the caller, exactly as bed_member_rw's own
+-- subquery does (bem_read lets a login see its own membership rows). The trigger is named so it fires after
+-- bed_set_defaults (BEFORE triggers run in name order), which fills tenant_id on insert before the staff test reads it.
 --
 -- NOT CHANGED, reported: any active member - a field worker as much as an owner - can still upload, replace and delete
 -- the business's documents (bed_member_rw does not look at business_entity_members.role, and /provider-portal/
@@ -50,7 +61,6 @@ security invoker
 set search_path to 'public', 'pg_catalog'
 as $$
 declare
-  v_uid uuid := auth.uid();
   v_tenant uuid;
 begin
   -- Server-side writers: SECURITY DEFINER code (runs as its owner), the service role, cron, migrations.
@@ -59,20 +69,19 @@ begin
   end if;
 
   -- Staff of the document's tenant verify, reject and correct documents (bed_staff_rw's test). On UPDATE the row's
-  -- tenant must be theirs before and after.
-  -- (tenant_id is NOT NULL, so a caller with no tenant never matches; is_tenant_staff(NULL) is false.)
-  v_tenant := public.get_user_tenant_id(v_uid);
-  if public.is_tenant_staff(v_uid)
+  -- tenant must be theirs before and after, so staff of another tenant cannot carry a document they verified there
+  -- into a business of this one. (tenant_id is NOT NULL, so a caller with no tenant never matches.)
+  v_tenant := public.get_user_tenant_id(auth.uid());
+  if public.is_tenant_staff(auth.uid())
      and new.tenant_id = v_tenant
      and (tg_op = 'INSERT' or old.tenant_id = v_tenant) then
     return new;
   end if;
 
-  -- Not a member of the row's business either: no permissive policy but bed_member_rw / bed_staff_rw admits them, so
-  -- RLS refuses the write; leave it to RLS. The lookup runs as the caller, exactly as bed_member_rw's own subquery
-  -- does (bem_read lets a login see its own membership rows).
+  -- Not an active member of the row's business (before or after) either: no permissive policy but bed_member_rw /
+  -- bed_staff_rw admits them, so RLS refuses the write; leave it to RLS.
   if not exists (select 1 from public.business_entity_members m
-                  where m.user_id = v_uid and m.active
+                  where m.user_id = auth.uid() and m.active
                     and (m.entity_id = new.entity_id or (tg_op = 'UPDATE' and m.entity_id = old.entity_id))) then
     return new;
   end if;
@@ -86,6 +95,10 @@ begin
   end if;
 
   -- UPDATE by a member
+  if new.entity_id is distinct from old.entity_id or new.tenant_id is distinct from old.tenant_id then
+    raise exception 'business_entity_documents: a document stays with the business it was uploaded for'
+      using errcode = '42501';
+  end if;
   if new.verified_by is distinct from old.verified_by or new.verified_at is distinct from old.verified_at then
     raise exception 'business_entity_documents: only PRTCAS records who verified a document and when'
       using errcode = '42501';
@@ -108,10 +121,10 @@ revoke all on function public.tg_bed_verification_guard() from public, anon, aut
 
 comment on function public.tg_bed_verification_guard() is
   'Guards business_entity_documents verification. A direct client write by an active member of the document''s '
-  'business who is not staff of its tenant: insert only as pending and unverified; never change verified_by / '
-  'verified_at; change status only to pending; a changed file, reference, issue or expiry date or type must leave '
-  'the row pending. Staff of the tenant, SECURITY DEFINER writers (tg_link_esigned_agreement) and the service role '
-  'pass; anyone else is left to RLS, which refuses them.';
+  'business who is not staff of its tenant: insert only as pending and unverified; never move the document to another '
+  'business or tenant; never change verified_by / verified_at; change status only to pending; a changed file, '
+  'bucket, reference, issue or expiry date or type must leave the row pending. Staff of the tenant, SECURITY DEFINER '
+  'writers (tg_link_esigned_agreement) and the service role pass; anyone else is left to RLS, which refuses them.';
 
 drop trigger if exists bed_verification_guard on public.business_entity_documents;
 create trigger bed_verification_guard

@@ -2,32 +2,41 @@
 -- replaces and deletes its compliance documents, but only staff of the document's tenant (PRTCAS) - or server-side
 -- code - verify them. Runs in CI against a database built from migrations; everything is rolled back.
 --
--- Personas (fixtures below): the owner, an admin and a field worker of business E (E is registered to the PRTCAS
--- tenant; the owner and admin are tenant-less, the field worker's profile is the PRTCAS tenant with the employee
--- role); an admin of E who is also company_admin of another tenant B (staff, but not of the document's tenant); an
--- inactive member of E; the owner of another business E2; a PRTCAS company_admin (the operator), a PRTCAS
--- manager and a PRTCAS viewer; company_admin B of another tenant; anon; the service role.
+-- Personas (fixtures below): the owner (also an admin of business E2), an admin and a field worker of business E (E
+-- is registered to the PRTCAS tenant; the owner and admin are tenant-less, the field worker's profile is the PRTCAS
+-- tenant with the employee role); an admin of E who is also company_admin of another tenant B (staff, but not of the
+-- document's tenant); a PRTCAS manager who is also an admin of E (staff of the document's tenant AND a member); an
+-- inactive member of E; the owner of another business E2; a PRTCAS company_admin (the operator), a PRTCAS manager and
+-- a PRTCAS viewer; company_admin B of another tenant; anon; the service role.
 --
 -- Pins:
---   DA  every member of E (owner, admin, field worker, tenant B's company_admin): cannot mark a document verified or rejected, set or clear
---       verified_by / verified_at, insert a document verified, rejected or carrying a verification stamp, or change a
---       verified document's file, bucket, reference, issue or expiry date or type while it stays verified - each an
---       error (42501), not a silent no-op; and tenant B's company_admin cannot re-home one of E's documents into a
---       business of tenant B and verify it in the same update (staff verify only rows that were already theirs)
+--   DA  every member of E who is not PRTCAS staff (owner, admin, field worker, tenant B's company_admin): cannot mark
+--       a document verified or rejected, set or clear verified_by / verified_at, insert a document verified, rejected
+--       or carrying a verification stamp, or change a verified document's file, bucket, reference, issue or expiry
+--       date or type while it stays verified - each an error (42501), not a silent no-op;
+--       and no member moves a document between businesses: tenant B's company_admin cannot re-home one of E's
+--       documents into a business of tenant B and verify it, nor move a document they verified on tenant B's own
+--       business into E still verified; the owner cannot move E's verified document to E2 (a business they also
+--       belong to)
 --   DN  no one else gets in: the inactive member, E2's owner, the PRTCAS viewer, company_admin B and anon change nothing;
 --       and RLS, not the guard, is what refuses them (a BEFORE trigger fires first, so a guard that also acted on
 --       non-members would hide RLS's and the tenant ties' own refusals)
 --   DL  every member of E still: uploads a new document (OnboardingForm's DocRow insert; tenant_id and uploaded_by are
 --       filled), replaces a verified one (DocRow's update: new file and dates, status back to pending), renews a
 --       pending one, resubmits a rejected one, deletes one, and writes a verified row back unchanged
---   DS  PRTCAS staff still verify, reject and correct (SubcontractorReviewDialog's update), including a new expiry on
---       a verified document, and insert a document already verified
+--   DS  PRTCAS staff still verify, reject and correct (SubcontractorReviewDialog's update), including a new expiry on a
+--       verified document, and insert a document already verified - a PRTCAS manager who is also a member of E too
+--       (staff power, not member power; inserting without tenant_id relies on bed_set_defaults firing first); and
+--       staff of tenant B still correct a document of tenant B's own business (being a member of E changes nothing)
 --   DV  server-side writers still set verification: the service role; a SECURITY DEFINER function called by a member
 --       (tg_link_esigned_agreement's position); and the e-sign link itself - completing a usign envelope files the
 --       agreement as verified
 --   C   catalog: the guard is a BEFORE INSERT OR UPDATE row trigger, enabled, firing after bed_set_defaults; its
---       function is SECURITY INVOKER with a pinned search_path and not executable by anon or authenticated; the two
---       permissive policies are unchanged
+--       function is SECURITY INVOKER with a pinned search_path and not executable by anon or authenticated; the
+--       table's permissive policies are exactly bed_member_rw and bed_staff_rw, unchanged (the guard leaves
+--       non-members to them)
+--   DD  defence in depth (run last): with same_tenant_refs_update dropped inside the rolled-back transaction, a member
+--       still cannot move a verified document to another tenant
 
 \set ON_ERROR_STOP on
 begin;
@@ -107,7 +116,7 @@ declare
   v_own uuid := gen_random_uuid(); v_adm uuid := gen_random_uuid(); v_fw uuid := gen_random_uuid();
   v_ina uuid := gen_random_uuid(); v_own2 uuid := gen_random_uuid(); v_op uuid := gen_random_uuid();
   v_pm uuid := gen_random_uuid(); v_pv uuid := gen_random_uuid(); v_cad_b uuid := gen_random_uuid();
-  v_sbm uuid := gen_random_uuid();
+  v_sbm uuid := gen_random_uuid(); v_psm uuid := gen_random_uuid();
   v_e uuid; v_e2 uuid; v_eb uuid; v_id uuid;
 begin
   select id into v_tp from public.tenants where is_platform is true order by created_at limit 1;
@@ -119,17 +128,17 @@ begin
   insert into auth.users (id, email, encrypted_password, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, aud, role)
   select u, 'bv-' || substr(md5(random()::text), 1, 10) || '@example.test', '', now(), '{}'::jsonb, '{}'::jsonb,
          'authenticated', 'authenticated'
-    from unnest(array[v_own, v_adm, v_fw, v_ina, v_own2, v_op, v_pm, v_pv, v_cad_b, v_sbm]) u;
+    from unnest(array[v_own, v_adm, v_fw, v_ina, v_own2, v_op, v_pm, v_pv, v_cad_b, v_sbm, v_psm]) u;
   insert into public.profiles (id, tenant_id, full_name) values
     (v_own, null, 'BV Owner'), (v_adm, null, 'BV Admin'), (v_fw, v_tp, 'BV Field worker'), (v_ina, null, 'BV Inactive'),
     (v_own2, null, 'BV Owner E2'), (v_op, v_tp, 'BV PRTCAS operator'), (v_pm, v_tp, 'BV PRTCAS manager'),
     (v_pv, v_tp, 'BV PRTCAS viewer'), (v_cad_b, v_tb, 'BV Company admin B'),
-    (v_sbm, v_tb, 'BV Company admin B and member of E')
+    (v_sbm, v_tb, 'BV Company admin B and member of E'), (v_psm, v_tp, 'BV PRTCAS manager and member of E')
     on conflict (id) do update set tenant_id = excluded.tenant_id, full_name = excluded.full_name;
   insert into public.user_roles (user_id, role) values
     (v_own, 'provider'), (v_adm, 'partner'), (v_fw, 'employee'), (v_ina, 'partner'), (v_own2, 'provider'),
     (v_op, 'company_admin'), (v_pm, 'manager'), (v_pv, 'viewer'), (v_cad_b, 'company_admin'),
-    (v_sbm, 'company_admin')
+    (v_sbm, 'company_admin'), (v_psm, 'manager')
     on conflict do nothing;
 
   set local session_replication_role = replica;
@@ -141,7 +150,7 @@ begin
   values (v_tb, 'provider', 'BV Business of tenant B', 'active', 'active') returning id into v_eb;
   insert into public.business_entity_members (entity_id, user_id, role, active) values
     (v_e, v_own, 'owner', true), (v_e, v_adm, 'admin', true), (v_e, v_fw, 'worker', true), (v_e, v_ina, 'owner', false),
-    (v_e, v_sbm, 'admin', true), (v_e2, v_own2, 'owner', true);
+    (v_e, v_sbm, 'admin', true), (v_e, v_psm, 'admin', true), (v_e2, v_own2, 'owner', true), (v_e2, v_own, 'admin', true);
   insert into public.business_entity_documents (entity_id, tenant_id, doc_type, file_path, reference_no, issued_at, expires_at, status, uploaded_by)
   values (v_e, v_tp, 'public_liability_insurance', v_e || '/pli-1.pdf', 'PLI-1', current_date - 100, current_date + 200, 'pending', v_own)
   returning id into v_id;
@@ -154,6 +163,10 @@ begin
   values (v_e, v_tp, 'police_check', v_e || '/pc-1.pdf', 'PC-1', current_date - 50, 'rejected', v_own, v_op, now() - interval '5 days')
   returning id into v_id;
   insert into bv_ctx values ('d_rejected', v_id);
+  insert into public.business_entity_documents (entity_id, tenant_id, doc_type, file_path, reference_no, issued_at, expires_at, status, uploaded_by, verified_by, verified_at)
+  values (v_eb, v_tb, 'public_liability_insurance', v_eb || '/pli-b.pdf', 'PLI-B', current_date - 10, current_date + 355, 'verified', v_sbm, v_sbm, now() - interval '1 day')
+  returning id into v_id;
+  insert into bv_ctx values ('d_b_verified', v_id);
   insert into public.usign_envelopes (tenant_id, title, status, doc_type, business_entity_id, source_document_path)
   values (v_tp, 'BV agreement', 'sent', 'subcontractor_agreement', v_e, v_tp || '/usign/bv-agreement.pdf')
   returning id into v_id;
@@ -162,7 +175,7 @@ begin
 
   insert into bv_ctx values ('tp', v_tp), ('tb', v_tb), ('e', v_e), ('e2', v_e2), ('e_b', v_eb), ('owner', v_own), ('admin', v_adm),
     ('field_worker', v_fw), ('inactive', v_ina), ('owner_e2', v_own2), ('operator', v_op), ('prtcas_manager', v_pm),
-    ('prtcas_viewer', v_pv), ('company_admin_b', v_cad_b), ('staff_b_member', v_sbm);
+    ('prtcas_viewer', v_pv), ('company_admin_b', v_cad_b), ('staff_b_member', v_sbm), ('prtcas_staff_member', v_psm);
 end $$;
 
 -- probes a persona calls (public so a role can run them; dropped with the suite's rollback)
@@ -257,6 +270,12 @@ begin
   perform pg_temp.bv_check('DA19 staff_b_member re-homes E''s pending document into tenant B''s business and verifies it',
     pg_temp.bv_try(pg_temp.bv_id('staff_b_member'), format($s$update public.business_entity_documents set tenant_id = %L, entity_id = %L, status = 'verified', verified_at = now() where id = %L$s$,
       pg_temp.bv_id('tb'), pg_temp.bv_id('e_b'), d_p)), 'guard');
+  perform pg_temp.bv_check('DA20 staff_b_member moves the document they verified on tenant B''s own business into E, still verified',
+    pg_temp.bv_try(pg_temp.bv_id('staff_b_member'), format($s$update public.business_entity_documents set entity_id = %L, tenant_id = %L where id = %L$s$,
+      v_e, v_tp, pg_temp.bv_id('d_b_verified'))), 'guard');
+  perform pg_temp.bv_check('DA21 the owner moves E''s verified document to E2 (a business they also belong to), still verified',
+    pg_temp.bv_try(pg_temp.bv_id('owner'), format($s$update public.business_entity_documents set entity_id = %L where id = %L$s$,
+      pg_temp.bv_id('e2'), d_v)), 'guard');
 end $$;
 
 -- ---- DN / DS / DV: everyone else ----------------------------------------------------------------------------------
@@ -297,6 +316,12 @@ begin
     pg_temp.bv_try(v_op, format($s$update public.business_entity_documents set expires_at = current_date + 365 where id = %L$s$, d_v)), 'ok');
   perform pg_temp.bv_check('DS5 the operator files a document already verified',
     pg_temp.bv_try(v_op, format($s$insert into public.business_entity_documents (entity_id, doc_type, file_path, status, verified_by, verified_at) values (%L, 'conflict_of_interest', %L, 'verified', %L, now())$s$, v_e, v_e || '/coi.pdf', v_op)), 'ok');
+  perform pg_temp.bv_check('DS8 the PRTCAS manager who is also a member of E verifies E''s pending document (staff path)',
+    pg_temp.bv_try(pg_temp.bv_id('prtcas_staff_member'), format($s$update public.business_entity_documents set status = 'verified', verified_by = auth.uid(), verified_at = now() where id = %L$s$, d_p)), 'ok');
+  perform pg_temp.bv_check('DS9 the PRTCAS manager who is also a member of E files a verified document without tenant_id (defaults fill it first)',
+    pg_temp.bv_try(pg_temp.bv_id('prtcas_staff_member'), format($s$insert into public.business_entity_documents (entity_id, doc_type, file_path, status, verified_by, verified_at) values (%L, 'conflict_of_interest', %L, 'verified', auth.uid(), now())$s$, v_e, v_e || '/coi.pdf')), 'ok');
+  perform pg_temp.bv_check('DS7 staff_b_member (company_admin B, a member of E) still corrects tenant B''s own verified document',
+    pg_temp.bv_try(pg_temp.bv_id('staff_b_member'), format($s$update public.business_entity_documents set expires_at = current_date + 400 where id = %L$s$, pg_temp.bv_id('d_b_verified'))), 'ok');
 
   -- DV: server-side writers
   perform pg_temp.bv_check('DV1 the service role marks a document verified',
@@ -316,8 +341,10 @@ begin
                 from pg_trigger t where t.tgrelid = 'public.business_entity_documents'::regclass and t.tgname = 'bed_verification_guard'
                  and t.tgfoid = to_regprocedure('public.tg_bed_verification_guard()')), '<missing>'),
     'true:true:true:true:false:O');
-  perform pg_temp.bv_check('C2 the guard fires after bed_set_defaults (BEFORE triggers run in name order)',
-    ('bed_set_defaults' < 'bed_verification_guard')::text, 'true');
+  perform pg_temp.bv_check('C2 the BEFORE INSERT row triggers fire bed_set_defaults, then the guard (name order)',
+    (select string_agg(t.tgname, ',' order by t.tgname) from pg_trigger t
+      where t.tgrelid = 'public.business_entity_documents'::regclass and not t.tgisinternal
+        and t.tgtype & 1 = 1 and t.tgtype & 2 = 2 and t.tgtype & 4 = 4), 'bed_set_defaults,bed_verification_guard');
   perform pg_temp.bv_check('C3 tg_bed_verification_guard is SECURITY INVOKER with a pinned search_path',
     coalesce((select (not p.prosecdef)::text || ':' || coalesce(array_to_string(p.proconfig, ','), '<none>') from pg_proc p
                where p.oid = to_regprocedure('public.tg_bed_verification_guard()')), '<missing>'), 'true:search_path=public, pg_catalog');
@@ -325,10 +352,24 @@ begin
     case when to_regprocedure('public.tg_bed_verification_guard()') is null then '<missing>'
          else (has_function_privilege('anon', 'public.tg_bed_verification_guard()', 'execute')
                or has_function_privilege('authenticated', 'public.tg_bed_verification_guard()', 'execute'))::text end, 'false');
-  perform pg_temp.bv_check('C5 bed_member_rw and bed_staff_rw are unchanged (PERMISSIVE ALL for authenticated)',
-    (select string_agg(policyname || ':' || permissive || ':' || cmd || ':' || roles::text, ',' order by policyname) from pg_policies
-      where schemaname = 'public' and tablename = 'business_entity_documents' and policyname in ('bed_member_rw', 'bed_staff_rw')),
-    'bed_member_rw:PERMISSIVE:ALL:{authenticated},bed_staff_rw:PERMISSIVE:ALL:{authenticated}');
+  -- the guard leaves non-members to RLS, which is safe only while these two are the table's whole permissive set
+  perform pg_temp.bv_check('C5 the only permissive policies are bed_member_rw and bed_staff_rw, unchanged',
+    (select string_agg(policyname || ':' || cmd || ':' || roles::text || ':' || coalesce(qual, '') || '|' || coalesce(with_check, ''), ',' order by policyname)
+       from pg_policies where schemaname = 'public' and tablename = 'business_entity_documents' and permissive = 'PERMISSIVE'),
+    (select 'bed_member_rw:ALL:{authenticated}:' || m || '|' || m || ',bed_staff_rw:ALL:{authenticated}:' || t || '|' || t
+       from (select '(EXISTS ( SELECT 1' || chr(10) || '   FROM business_entity_members m' || chr(10)
+                    || '  WHERE ((m.entity_id = business_entity_documents.entity_id) AND (m.user_id = auth.uid()) AND m.active)))' as m,
+                    '((tenant_id = get_user_tenant_id(auth.uid())) AND (has_role(auth.uid(), ''manager''::app_role) OR has_role(auth.uid(), ''company_admin''::app_role) OR has_role(auth.uid(), ''platform_admin''::app_role)))' as t) x));
+end $$;
+
+-- ---- DD: defence in depth - with the tenant tie on update dropped (rolled back with the suite), the guard alone still
+-- keeps a member's document in its tenant -------------------------------------------------------------------------
+do $$
+begin
+  drop policy same_tenant_refs_update on public.business_entity_documents;
+  perform pg_temp.bv_check('DD1 the owner moves E''s verified document to tenant B, still verified (tenant tie dropped)',
+    pg_temp.bv_try(pg_temp.bv_id('owner'), format($s$update public.business_entity_documents set tenant_id = %L where id = %L$s$,
+      pg_temp.bv_id('tb'), pg_temp.bv_id('d_verified'))), 'guard');
 end $$;
 
 -- report: every failure recorded above
@@ -342,13 +383,13 @@ begin
   for r in select msg from bv_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 122 then
+  if v_n is null or v_n < 128 then
     fails := fails || format('[only %s probes ran] ', coalesce(v_n, 0));
   end if;
   if fails is distinct from '' then
     raise exception 'entity document verification regression FAILED: %', fails;
   end if;
-  raise notice 'entity document verification regression PASS (% probes: DA, DN, DL, DS, DV, C)', v_n;
+  raise notice 'entity document verification regression PASS (% probes: DA, DN, DL, DS, DV, C, DD)', v_n;
 end $$;
 
 rollback;
