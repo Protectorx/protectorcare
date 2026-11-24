@@ -2212,9 +2212,12 @@ begin
     format($q$select public.create_pm_payment_batch(%L, %L::jsonb)$q$, be_a, jsonb_build_array(jsonb_build_object('invoice_id', rev_inv)))), 'err:42501');
 
   -- ---- N8 BYP-5 business_entity_documents (bed_member_rw keeps its writers; the tie stops other tenants) -------
+  -- OnboardingForm uploads the file to subcontractor-docs/<entity>/ before it files the row (bed_verification_guard
+  -- refuses a member's row naming any other file)
+  insert into storage.objects (bucket_id, name, owner, owner_id) values ('subcontractor-docs', be_a || '/xt_police-1.pdf', v_ent, v_ent::text);
   perform pg_temp.xt_check('N8 entity owner saves a new document without tenant_id (OnboardingForm insert)',
     pg_temp.xt_try('authenticated', v_ent, format($q$insert into public.business_entity_documents (entity_id, doc_type, reference_no, file_path, status, uploaded_at)
-      values (%L, 'xt_police', 'R1', 'x/y.pdf', 'pending', now())$q$, be_a)), 'rows:1');
+      values (%L, 'xt_police', 'R1', %L, 'pending', now())$q$, be_a, be_a || '/xt_police-1.pdf')), 'rows:1');
   perform pg_temp.xt_check('N8 entity owner updates its document (OnboardingForm update)',
     pg_temp.xt_try('authenticated', v_ent, format($q$update public.business_entity_documents set reference_no = 'R2', status = 'pending', uploaded_at = now() where id = %L$q$, doc_a)), 'rows:1');
   perform pg_temp.xt_check('N8 manager_a (staff of the entity''s tenant) verifies the document (SubcontractorReviewDialog)',

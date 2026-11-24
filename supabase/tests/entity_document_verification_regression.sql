@@ -23,6 +23,16 @@
 --   DF  the file behind a verified document cannot be swapped at its path by any member of E: no overwrite in place
 --       (Storage update()), no upload with upsert onto it, no remove() (so no delete-then-upload), no plain upload onto
 --       the taken path, no move; and a member cannot plant an E-foldered file in another bucket
+--   DP  a member's row names only a file it cannot swap later: on insert, and on an update that changes the bucket or
+--       the path, the file must be in subcontractor-docs, in E's own folder, and already uploaded. Refused (42501):
+--       a row naming the member's own avatars file or a 'files' object (buckets where they keep UPDATE / DELETE), an
+--       E-foldered path in another bucket, another business's file (one the owner can read as admin of E2, one
+--       tenant B's company_admin can read as staff of tenant B), a path not uploaded yet, a path that exists only in
+--       another bucket, a row with no file yet that names another bucket, and re-pointing an existing row in any of
+--       those ways (bucket only, path only, or both);
+--       and the whole chain: a member files a file, PRTCAS verifies it, and the member can neither re-point the row
+--       to an avatars file (verified or pending) nor overwrite, upsert onto or remove the file - it stays verified and
+--       unchanged
 --   DN  no one else gets in: the inactive member, E2's owner, the PRTCAS viewer, company_admin B and anon change nothing;
 --       and RLS, not the guard, is what refuses them (a BEFORE trigger fires first, so a guard that also acted on
 --       non-members would hide RLS's and the tenant ties' own refusals); none of them reads or uploads a file in E's
@@ -30,7 +40,11 @@
 --   DL  every member of E still: uploads a new document (OnboardingForm's DocRow insert; tenant_id and uploaded_by are
 --       filled), replaces a verified one (DocRow's update: new file and dates, status back to pending), renews a
 --       pending one, resubmits a rejected one, deletes one, and writes a verified row back unchanged; uploads a new
---       file at a new path (DocRow, no upsert - and an older bundle's upsert to a free path), and reads E's files
+--       file at a new path (DocRow, no upsert - and an older bundle's upsert to a free path), and reads E's files;
+--       files a row with no file yet; re-saves the e-signed agreement row without a new file (its 'files' bucket and
+--       usign path are kept, not checked); replaces the e-signed agreement with an upload (DocRow now names
+--       subcontractor-docs with the new file - the older bundle, which left the bucket 'files', is refused, as that
+--       row could not be opened); and puts a misfiled row back on subcontractor-docs as pending
 --   DS  PRTCAS staff still verify, reject and correct (SubcontractorReviewDialog's update), including a new expiry on a
 --       verified document, and insert a document already verified - a PRTCAS manager, a PRTCAS company_admin and a
 --       platform_admin who are also members of E too (staff power, not member power, for every role is_tenant_staff
@@ -39,7 +53,9 @@
 --       (SubcontractorReviewDialog's signed URL) and, as before, cannot write them
 --   DV  server-side writers still set verification: the service role; a SECURITY DEFINER function called by a member
 --       (tg_link_esigned_agreement's position); and the e-sign link itself - completing a usign envelope files the
---       agreement as verified; the service role can still update a stored file (orphan clean-up is its job)
+--       agreement as verified (a business with no agreement row: the insert branch; a business whose agreement row a
+--       member uploaded: the update branch, which re-points it to the 'files' bucket); the service role can still
+--       update a stored file (orphan clean-up is its job)
 --   C   catalog: the guard is a BEFORE INSERT OR UPDATE row trigger, enabled, firing after bed_set_defaults; its
 --       function is SECURITY INVOKER with a pinned search_path and not executable by anon or authenticated; the
 --       table's permissive policies are exactly bed_member_rw and bed_staff_rw, unchanged (the guard leaves
@@ -188,10 +204,48 @@ begin
   values (v_eb, v_tb, 'public_liability_insurance', v_eb || '/pli-b.pdf', 'PLI-B', current_date - 10, current_date + 355, 'verified', v_sbm, v_sbm, now() - interval '1 day')
   returning id into v_id;
   insert into bv_ctx values ('d_b_verified', v_id);
+  -- E's e-signed agreement, as tg_link_esigned_agreement files it: bucket 'files', the usign path, verified
+  insert into public.business_entity_documents (entity_id, tenant_id, doc_type, file_path, storage_bucket, reference_no, issued_at, status, verified_at)
+  values (v_e, v_tp, 'subcontractor_agreement', v_tp || '/usign/bv-signed.pdf', 'files', 'E-signed via usign', current_date - 10, 'verified', now() - interval '10 days')
+  returning id into v_id;
+  insert into bv_ctx values ('d_esigned', v_id);
+  -- a misfiled verified row: bucket 'files', but its file is E's subcontractor-docs upload (what an older bundle's
+  -- replacement of an e-signed agreement left behind)
+  insert into public.business_entity_documents (entity_id, tenant_id, doc_type, file_path, storage_bucket, reference_no, issued_at, status, uploaded_by, verified_by, verified_at)
+  values (v_e, v_tp, 'statutory_declaration', v_e || '/statutory_declaration-1.pdf', 'files', 'SD-1', current_date - 40, 'verified', v_own, v_op, now() - interval '3 days')
+  returning id into v_id;
+  insert into bv_ctx values ('d_misfiled', v_id);
+  -- the files the probes below name, uploaded earlier (DocRow uploads before it writes the row)
+  insert into storage.objects (bucket_id, name, owner, owner_id, metadata, version)
+  select 'subcontractor-docs', p, v_own, v_own::text, '{"size": 1}'::jsonb, 'bv-fixture'
+    from unnest(array[v_e || '/pli-1.pdf', v_e || '/pc-1.pdf', v_e || '/pii.pdf', v_e || '/pii-1.pdf', v_e || '/nwc-2.pdf',
+                      v_e || '/pli-2.pdf', v_e || '/pc-2.pdf', v_e || '/other.pdf', v_e || '/coi.pdf',
+                      v_e || '/statutory_declaration-1.pdf', v_e || '/subcontractor_agreement-2.pdf']) p;
+  -- another business's files: E2's (the owner reads it as admin of E2), tenant B's business's (staff_b_member reads it
+  -- as company_admin of tenant B)
+  insert into storage.objects (bucket_id, name, owner, owner_id, metadata, version) values
+    ('subcontractor-docs', v_e2 || '/e2-doc.pdf', v_own2, v_own2::text, '{"size": 1}'::jsonb, 'bv-fixture'),
+    ('subcontractor-docs', v_eb || '/pli-b.pdf', v_sbm, v_sbm::text, '{"size": 1}'::jsonb, 'bv-fixture');
+  -- files in buckets where a member keeps UPDATE / DELETE: each member's own avatar folder ('Users can upload their own
+  -- avatar'), and the PRTCAS tenant folder of 'files' (files_insert_own_tenant admits the field worker); plus the
+  -- e-signed agreement's file, and an E-named path that exists only in avatars (planted: only defence in depth)
+  insert into storage.objects (bucket_id, name, owner, owner_id, metadata, version)
+  select 'avatars', u || '/cert.png', u, u::text, '{"size": 1, "mimetype": "image/png"}'::jsonb, 'bv-fixture'
+    from unnest(array[v_own, v_adm, v_fw, v_sbm]) u;
+  insert into storage.objects (bucket_id, name, owner, owner_id, metadata, version) values
+    ('files', v_tp || '/bv-cert.pdf', v_fw, v_fw::text, '{"size": 1}'::jsonb, 'bv-fixture'),
+    ('files', v_tp || '/usign/bv-signed.pdf', null, null, '{"size": 1}'::jsonb, 'bv-fixture'),
+    ('avatars', v_e || '/only-in-avatars.png', null, null, '{"size": 1, "mimetype": "image/png"}'::jsonb, 'bv-fixture');
+  -- an envelope for E2 (no agreement row yet: tg_link_esigned_agreement's insert branch) and one for E (its agreement
+  -- row exists: the update branch)
   insert into public.usign_envelopes (tenant_id, title, status, doc_type, business_entity_id, source_document_path)
-  values (v_tp, 'BV agreement', 'sent', 'subcontractor_agreement', v_e, v_tp || '/usign/bv-agreement.pdf')
+  values (v_tp, 'BV agreement', 'sent', 'subcontractor_agreement', v_e2, v_tp || '/usign/bv-agreement.pdf')
   returning id into v_id;
   insert into bv_ctx values ('envelope', v_id);
+  insert into public.usign_envelopes (tenant_id, title, status, doc_type, business_entity_id, source_document_path)
+  values (v_tp, 'BV agreement E', 'sent', 'subcontractor_agreement', v_e, v_tp || '/usign/bv-agreement-e.pdf')
+  returning id into v_id;
+  insert into bv_ctx values ('envelope_e', v_id);
   set local session_replication_role = origin;
 
   insert into bv_ctx values ('tp', v_tp), ('tb', v_tb), ('e', v_e), ('e2', v_e2), ('e_b', v_eb), ('owner', v_own), ('admin', v_adm),
@@ -220,7 +274,7 @@ declare
   v_entity uuid;
 begin
   update public.usign_envelopes set status = 'completed' where id = p_env returning business_entity_id into v_entity;
-  return (select string_agg(status || ':' || (verified_at is not null)::text, ',') from public.business_entity_documents
+  return (select string_agg(status || ':' || (verified_at is not null)::text || ':' || storage_bucket, ',') from public.business_entity_documents
            where entity_id = v_entity and doc_type = 'subcontractor_agreement');
 end $f$;
 grant execute on function public.bv_complete_envelope(uuid) to service_role;
@@ -235,6 +289,10 @@ declare
   d_v text := pg_temp.bv_id('d_verified')::text;
   d_r text := pg_temp.bv_id('d_rejected')::text;
   v_obj text := pg_temp.bv_id('e')::text || '/nwc-1.pdf';
+  v_e2 text := pg_temp.bv_id('e2')::text;
+  v_eb text := pg_temp.bv_id('e_b')::text;
+  d_es text := pg_temp.bv_id('d_esigned')::text;
+  d_mf text := pg_temp.bv_id('d_misfiled')::text;
   m record;
   u uuid;
 begin
@@ -316,6 +374,46 @@ begin
         on conflict (bucket_id, name) where archived_at is null do update set metadata = excluded.metadata$s$, v_e || '/ndis_worker_check-1730000000001.pdf')), 'ok');
     perform pg_temp.bv_check('DL9 ' || m.k || ' reads the verified document''s file (createSignedUrl)',
       pg_temp.bv_try(u, format($s$select count(*)::text from storage.objects where bucket_id = 'subcontractor-docs' and name = %L$s$, v_obj), true), 'val:1');
+
+    -- DP: the row names only a file the member cannot swap later (subcontractor-docs, E's folder, already uploaded)
+    perform pg_temp.bv_check('DP1 ' || m.k || ' files a pending document naming their own avatars file',
+      pg_temp.bv_try(u, format($s$insert into public.business_entity_documents (entity_id, doc_type, file_path, storage_bucket, status) values (%L, 'workers_comp', %L, 'avatars', 'pending')$s$, v_e, u || '/cert.png')), 'guard');
+    perform pg_temp.bv_check('DP2 ' || m.k || ' files a pending document naming a ''files'' object in the PRTCAS folder',
+      pg_temp.bv_try(u, format($s$insert into public.business_entity_documents (entity_id, doc_type, file_path, storage_bucket, status) values (%L, 'workers_comp', %L, 'files', 'pending')$s$, v_e, v_tp || '/bv-cert.pdf')), 'guard');
+    perform pg_temp.bv_check('DP3 ' || m.k || ' files a pending document naming an E-foldered path in the ''files'' bucket',
+      pg_temp.bv_try(u, format($s$insert into public.business_entity_documents (entity_id, doc_type, file_path, storage_bucket, status) values (%L, 'workers_comp', %L, 'files', 'pending')$s$, v_e, v_e || '/pii.pdf')), 'guard');
+    perform pg_temp.bv_check('DP4 ' || m.k || ' files a pending document naming a path not uploaded yet',
+      pg_temp.bv_try(u, format($s$insert into public.business_entity_documents (entity_id, doc_type, file_path, status) values (%L, 'workers_comp', %L, 'pending')$s$, v_e, v_e || '/not-uploaded-yet.pdf')), 'guard');
+    perform pg_temp.bv_check('DP5 ' || m.k || ' files a pending document naming another business''s file',
+      pg_temp.bv_try(u, format($s$insert into public.business_entity_documents (entity_id, doc_type, file_path, status) values (%L, 'workers_comp', %L, 'pending')$s$, v_e,
+        case m.k when 'staff_b_member' then v_eb || '/pli-b.pdf' else v_e2 || '/e2-doc.pdf' end)), 'guard');
+    perform pg_temp.bv_check('DP6 ' || m.k || ' files a pending document naming an E path that exists only in another bucket',
+      pg_temp.bv_try(u, format($s$insert into public.business_entity_documents (entity_id, doc_type, file_path, status) values (%L, 'workers_comp', %L, 'pending')$s$, v_e, v_e || '/only-in-avatars.png')), 'guard');
+    perform pg_temp.bv_check('DP7 ' || m.k || ' re-points the verified document at their avatars file, as pending',
+      pg_temp.bv_try(u, format($s$update public.business_entity_documents set storage_bucket = 'avatars', file_path = %L, status = 'pending', uploaded_at = now() where id = %L$s$, u || '/cert.png', d_v)), 'guard');
+    perform pg_temp.bv_check('DP8 ' || m.k || ' re-points a pending document at a ''files'' object, as pending',
+      pg_temp.bv_try(u, format($s$update public.business_entity_documents set storage_bucket = 'files', file_path = %L, status = 'pending' where id = %L$s$, v_tp || '/bv-cert.pdf', d_p)), 'guard');
+    perform pg_temp.bv_check('DP9 ' || m.k || ' moves a pending document''s file to the ''files'' bucket (bucket only)',
+      pg_temp.bv_try(u, format($s$update public.business_entity_documents set storage_bucket = 'files' where id = %L$s$, d_p)), 'guard');
+    perform pg_temp.bv_check('DP10 ' || m.k || ' re-points a pending document at another business''s file (path only)',
+      pg_temp.bv_try(u, format($s$update public.business_entity_documents set file_path = %L where id = %L$s$,
+        case m.k when 'staff_b_member' then v_eb || '/pli-b.pdf' else v_e2 || '/e2-doc.pdf' end, d_p)), 'guard');
+    perform pg_temp.bv_check('DP11 ' || m.k || ' re-points a pending document at a path not uploaded yet',
+      pg_temp.bv_try(u, format($s$update public.business_entity_documents set file_path = %L, status = 'pending' where id = %L$s$, v_e || '/not-uploaded-yet.pdf', d_p)), 'guard');
+    perform pg_temp.bv_check('DA22 ' || m.k || ' puts a misfiled verified row on subcontractor-docs, still verified',
+      pg_temp.bv_try(u, format($s$update public.business_entity_documents set storage_bucket = 'subcontractor-docs' where id = %L$s$, d_mf)), 'guard');
+    perform pg_temp.bv_check('DL10 ' || m.k || ' files a document with no file yet',
+      pg_temp.bv_try(u, format($s$insert into public.business_entity_documents (entity_id, doc_type, reference_no, status) values (%L, 'workers_comp', 'WC-1', 'pending')$s$, v_e)), 'ok');
+    perform pg_temp.bv_check('DP21 ' || m.k || ' files a document with no file yet, naming the avatars bucket',
+      pg_temp.bv_try(u, format($s$insert into public.business_entity_documents (entity_id, doc_type, reference_no, storage_bucket, status) values (%L, 'workers_comp', 'WC-1', 'avatars', 'pending')$s$, v_e)), 'guard');
+    perform pg_temp.bv_check('DL11 ' || m.k || ' re-saves the e-signed agreement without a new file (DocRow: bucket and path kept)',
+      pg_temp.bv_try(u, format($s$update public.business_entity_documents set reference_no = 'E-signed via usign', issued_at = current_date - 10, expires_at = null, file_path = %L, status = 'pending', uploaded_at = now() where id = %L$s$, v_tp || '/usign/bv-signed.pdf', d_es)), 'ok');
+    perform pg_temp.bv_check('DL12 ' || m.k || ' replaces the e-signed agreement with an upload (DocRow: subcontractor-docs, new path, pending)',
+      pg_temp.bv_try(u, format($s$update public.business_entity_documents set reference_no = null, issued_at = current_date, expires_at = null, file_path = %L, status = 'pending', uploaded_at = now(), storage_bucket = 'subcontractor-docs' where id = %L$s$, v_e || '/subcontractor_agreement-2.pdf', d_es)), 'ok');
+    perform pg_temp.bv_check('DL13 ' || m.k || ' replaces the e-signed agreement the older bundle''s way (bucket left ''files''): refused, the row could not be opened',
+      pg_temp.bv_try(u, format($s$update public.business_entity_documents set reference_no = null, issued_at = current_date, expires_at = null, file_path = %L, status = 'pending', uploaded_at = now() where id = %L$s$, v_e || '/subcontractor_agreement-2.pdf', d_es)), 'guard');
+    perform pg_temp.bv_check('DL14 ' || m.k || ' puts a misfiled row back on subcontractor-docs as pending',
+      pg_temp.bv_try(u, format($s$update public.business_entity_documents set storage_bucket = 'subcontractor-docs', status = 'pending' where id = %L$s$, d_mf)), 'ok');
   end loop;
   -- the file is untouched after all of the above (each probe was undone, but none wrote it either)
   perform pg_temp.bv_check('DF7 the verified document''s file is still the one PRTCAS checked',
@@ -329,6 +427,69 @@ begin
   perform pg_temp.bv_check('DA21 the owner moves E''s verified document to E2 (a business they also belong to), still verified',
     pg_temp.bv_try(pg_temp.bv_id('owner'), format($s$update public.business_entity_documents set entity_id = %L where id = %L$s$,
       pg_temp.bv_id('e2'), d_v)), 'guard');
+end $$;
+
+-- ---- DP: the whole chain, kept step by step: a member files a file, PRTCAS verifies it, the member tries to swap it --
+-- Runs one statement as a login and keeps it. Returns 'rows:<n>' or 'err:<sqlstate>:<message>'.
+create function pg_temp.bv_keep(p_uid uuid, p_sql text) returns text language plpgsql as $f$
+declare
+  n bigint;
+  v text;
+  v_state text;
+  v_msg text;
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', p_uid, 'role', 'authenticated')::text, true);
+  perform set_config('role', 'authenticated', true);
+  begin
+    execute p_sql;
+    get diagnostics n = row_count;
+    v := 'rows:' || n::text;
+  exception when others then
+    get stacked diagnostics v_state = returned_sqlstate, v_msg = message_text;
+    v := 'err:' || v_state || ':' || left(v_msg, 160);
+  end;
+  perform set_config('role', 'postgres', true);
+  reset role;
+  perform set_config('request.jwt.claims', null, true);
+  return v;
+end $f$;
+
+do $$
+declare
+  v_e text := pg_temp.bv_id('e')::text;
+  v_op uuid := pg_temp.bv_id('operator');
+  m record;
+  u uuid;
+  p text;
+  v_doc uuid;
+begin
+  for m in select * from (values ('owner'), ('admin'), ('field_worker'), ('staff_b_member')) t(k) loop
+    u := pg_temp.bv_id(m.k);
+    p := v_e || '/chain-' || m.k || '.pdf';
+    perform pg_temp.bv_check('DP12 ' || m.k || ' uploads a file to E''s folder (kept)',
+      pg_temp.bv_keep(u, format($s$insert into storage.objects (bucket_id, name, owner, owner_id, metadata, version) values ('subcontractor-docs', %L, auth.uid(), auth.uid()::text, '{"size": 1}'::jsonb, 'bv-chain')$s$, p)), 'ok');
+    perform pg_temp.bv_check('DP13 ' || m.k || ' files it as a pending document (kept)',
+      pg_temp.bv_keep(u, format($s$insert into public.business_entity_documents (entity_id, doc_type, file_path, status) values (%L, %L, %L, 'pending')$s$, v_e, 'chain_' || m.k, p)), 'ok');
+    select id into v_doc from public.business_entity_documents where entity_id = v_e::uuid and doc_type = 'chain_' || m.k;
+    perform pg_temp.bv_check('DP14 the operator verifies ' || m.k || '''s document (kept)',
+      pg_temp.bv_keep(v_op, format($s$update public.business_entity_documents set status = 'verified', verified_by = auth.uid(), verified_at = now() where id = %L$s$, v_doc)), 'ok');
+    perform pg_temp.bv_check('DP15 ' || m.k || ' re-points their verified document at their avatars file, still verified',
+      pg_temp.bv_try(u, format($s$update public.business_entity_documents set storage_bucket = 'avatars', file_path = %L where id = %L$s$, u || '/cert.png', v_doc)), 'guard');
+    perform pg_temp.bv_check('DP16 ' || m.k || ' re-points their verified document at their avatars file, as pending',
+      pg_temp.bv_try(u, format($s$update public.business_entity_documents set storage_bucket = 'avatars', file_path = %L, status = 'pending' where id = %L$s$, u || '/cert.png', v_doc)), 'guard');
+    perform pg_temp.bv_check('DP17 ' || m.k || ' overwrites the verified file in place',
+      pg_temp.bv_try(u, format($s$update storage.objects set version = 'bv-swapped' where bucket_id = 'subcontractor-docs' and name = %L$s$, p)), 'rows:0');
+    perform pg_temp.bv_check('DP18 ' || m.k || ' uploads with upsert onto the verified file',
+      pg_temp.bv_try(u, format($s$insert into storage.objects (bucket_id, name, owner, owner_id, version) values ('subcontractor-docs', %L, auth.uid(), auth.uid()::text, 'bv-swapped')
+        on conflict (bucket_id, name) where archived_at is null do update set version = excluded.version$s$, p)), 'rls');
+    perform pg_temp.bv_check('DP19 ' || m.k || ' removes the verified file',
+      pg_temp.bv_try(u, format($s$delete from storage.objects where bucket_id = 'subcontractor-docs' and name = %L$s$, p)), 'rows:0');
+    perform pg_temp.bv_check('DP20 ' || m.k || '''s document is still verified on the file PRTCAS checked',
+      (select d.status || ':' || d.storage_bucket || ':' || (d.file_path = p)::text || ':' || coalesce(o.version, '<no file>')
+         from public.business_entity_documents d
+         left join storage.objects o on o.bucket_id = 'subcontractor-docs' and o.name = d.file_path
+        where d.id = v_doc), 'verified:subcontractor-docs:true:bv-chain');
+  end loop;
 end $$;
 
 -- ---- DN / DS / DV: everyone else ----------------------------------------------------------------------------------
@@ -404,7 +565,14 @@ begin
   perform pg_temp.bv_check('DV2 a SECURITY DEFINER writer verifies a document when a member calls it',
     pg_temp.bv_try(pg_temp.bv_id('owner'), format($s$select public.bv_definer_verify(%L::uuid)$s$, d_p), true), 'val:verified');
   perform pg_temp.bv_check('DV3 completing the usign envelope files the agreement as verified (tg_link_esigned_agreement)',
-    pg_temp.bv_try(null, format($s$select public.bv_complete_envelope(%L::uuid)$s$, pg_temp.bv_id('envelope')), true, 'service_role'), 'val:verified:true');
+    pg_temp.bv_try(null, format($s$select public.bv_complete_envelope(%L::uuid)$s$, pg_temp.bv_id('envelope')), true, 'service_role'), 'val:verified:true:files');
+  -- E's agreement row as a member's upload left it (DocRow: subcontractor-docs, pending), kept; completing E's envelope
+  -- then re-files it as the e-signed copy in 'files', verified (the update branch, past the guard's file test)
+  update public.business_entity_documents set storage_bucket = 'subcontractor-docs', file_path = v_e || '/subcontractor_agreement-2.pdf',
+         reference_no = null, status = 'pending', verified_at = null
+   where id = pg_temp.bv_id('d_esigned');
+  perform pg_temp.bv_check('DV5 completing E''s envelope re-files E''s uploaded agreement as the e-signed copy, verified (update branch)',
+    pg_temp.bv_try(null, format($s$select public.bv_complete_envelope(%L::uuid)$s$, pg_temp.bv_id('envelope_e')), true, 'service_role'), 'val:verified:true:files');
   perform pg_temp.bv_check('DV4 the service role still updates a stored file (orphan clean-up)',
     pg_temp.bv_try(null, format($s$update storage.objects set metadata = '{"size": 2}'::jsonb where bucket_id = 'subcontractor-docs' and name = %L$s$, v_obj), false, 'service_role'), 'ok');
 end $$;
@@ -473,13 +641,13 @@ begin
   for r in select msg from bv_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 185 then
+  if v_n is null or v_n < 294 then
     fails := fails || format('[only %s probes ran] ', coalesce(v_n, 0));
   end if;
   if fails is distinct from '' then
     raise exception 'entity document verification regression FAILED: %', fails;
   end if;
-  raise notice 'entity document verification regression PASS (% probes: DA, DF, DN, DL, DS, DV, C, DD)', v_n;
+  raise notice 'entity document verification regression PASS (% probes: DA, DF, DP, DN, DL, DS, DV, C, DD)', v_n;
 end $$;
 
 rollback;

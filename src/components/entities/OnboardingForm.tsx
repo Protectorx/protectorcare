@@ -195,7 +195,13 @@ export function DocRow({ entityId, req, doc, readOnly, onDone }: { entityId: str
         const { error: upErr } = await supabase.storage.from("subcontractor-docs").upload(path, file, { upsert: false });
         if (upErr) throw new Error(upErr.message);
       }
-      const row = { reference_no: ref || null, issued_at: issued || null, expires_at: expires || null, file_path: path, status: "pending", uploaded_at: new Date().toISOString() };
+      // A new file always lives in subcontractor-docs, so name that bucket with it: the e-signed agreement row names
+      // 'files', and the server refuses a member's file outside subcontractor-docs/<entity>/. Without a new file the
+      // row keeps its bucket and path.
+      const row = {
+        reference_no: ref || null, issued_at: issued || null, expires_at: expires || null, file_path: path, status: "pending", uploaded_at: new Date().toISOString(),
+        ...(file ? { storage_bucket: "subcontractor-docs" } : {}),
+      };
       const { error } = doc?.id
         ? await dbUntyped.from("business_entity_documents").update(row).eq("id", doc.id)
         : await dbUntyped.from("business_entity_documents").insert({ entity_id: entityId, doc_type: req.doc_type, ...row });

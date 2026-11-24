@@ -27,6 +27,21 @@
 --   * An active member of the document's business (old or new row) who is not staff of its tenant - an owner, admin
 --     or field worker, or a member who is staff of some OTHER tenant - on every direct client write that reaches the
 --     row:
+--       FILE    on INSERT, and on an UPDATE that changes storage_bucket or file_path, the row names a file the member
+--               cannot swap later: storage_bucket 'subcontractor-docs', and file_path either null (no file yet) or an object that
+--               is already in that bucket, in the business's own folder ('<entity_id>/...'). Without this, a member could
+--               point the row at a file in a bucket where they keep UPDATE / DELETE - their own avatars folder
+--               ('Users can update/delete their own avatar'), or, for a login in the PRTCAS tenant, 'files'
+--               (files_insert_own_tenant / files_delete_own_tenant) - let PRTCAS verify it (it can read both), then
+--               replace the bytes with the row still 'verified'. Pinning the folder also stops a row naming another
+--               business's file (a member of two businesses, or tenant staff who can read every business of their
+--               tenant), and requiring the object to exist stops a row that pre-claims a path the member fills in only
+--               after PRTCAS has verified it. The existence test runs as the caller (SECURITY INVOKER), so it also
+--               needs the member to be able to read the file (subdocs_member_read). DocRow uploads first, then writes
+--               the row; it now also sends storage_bucket 'subcontractor-docs' with a new file, so replacing the
+--               e-signed agreement (filed in 'files' by tg_link_esigned_agreement) with an upload no longer leaves a
+--               row that names the 'files' bucket and a subcontractor-docs path, which PRTCAS could not open. An edit
+--               that keeps the bucket and path (saving the e-signed agreement row without a new file) is not checked.
 --       INSERT  status must be 'pending' (the default), verified_by and verified_at empty. OnboardingForm's DocRow
 --               inserts exactly that shape.
 --       UPDATE  the document stays on its business and tenant (entity_id, tenant_id: no screen moves a document);
@@ -37,7 +52,7 @@
 --               file / dates, so it keeps working.
 --       DELETE  unchanged (no screen deletes; a deleted required document only sends onboarding back a step).
 --   The guard sees the row, not the file's bytes. So that "replaced" always means "a new file_path", the files are made
---   immutable for members too - see THE FILES below.
+--   immutable for members too - see THE FILES below - and FILE above keeps a member's row on files of that bucket.
 --   * Anyone else (not a member, not staff of the row's tenant): RLS refuses them, as before - bed_member_rw and
 --     bed_staff_rw are the only permissive policies. The guard leaves them to it on purpose: a BEFORE trigger fires
 --     before RLS's WITH CHECK, and refusing them here too would only replace RLS's (and the tenant ties') own refusal
@@ -73,7 +88,10 @@
 -- create, replace (as pending) and delete the business's document rows (bed_member_rw and subdocs_member_upload do not
 -- look at business_entity_members.role, and /provider-portal/compliance has no role gate), and update_my_onboarding
 -- lets any active member edit the business and bank details while onboarding is open. Whether non-admin members should
--- write these at all is an owner decision.
+-- write these at all is an owner decision. Also outside this migration: the e-signed agreement's file sits in the
+-- 'files' bucket ('{tenant}/usign/...'), where files_insert_own_tenant / files_delete_own_tenant (files_write_allowed)
+-- let any login whose profile is in that tenant delete it and upload another at the same path while the row stays
+-- 'verified'.
 
 create or replace function public.tg_bed_verification_guard()
 returns trigger
@@ -105,6 +123,28 @@ begin
                   where m.user_id = auth.uid() and m.active
                     and (m.entity_id = new.entity_id or (tg_op = 'UPDATE' and m.entity_id = old.entity_id))) then
     return new;
+  end if;
+
+  -- The file the row names (on insert, or when the bucket or path changes): one the member cannot swap afterwards - in
+  -- subcontractor-docs (no client UPDATE or DELETE there), in this business's folder, and already uploaded. The
+  -- existence test runs as the caller, so the member must also be able to read it (subdocs_member_read).
+  if tg_op = 'INSERT'
+     or (new.storage_bucket, new.file_path) is distinct from (old.storage_bucket, old.file_path) then
+    if new.storage_bucket is distinct from 'subcontractor-docs' then
+      raise exception 'business_entity_documents: a document''s file is uploaded to the subcontractor-docs bucket'
+        using errcode = '42501';
+    end if;
+    if new.file_path is not null then
+      if (storage.foldername(new.file_path))[1] is distinct from new.entity_id::text then
+        raise exception 'business_entity_documents: a document''s file is in its own business''s folder'
+          using errcode = '42501';
+      end if;
+      if not exists (select 1 from storage.objects o
+                      where o.bucket_id = 'subcontractor-docs' and o.name = new.file_path) then
+        raise exception 'business_entity_documents: upload the file before filing the document'
+          using errcode = '42501';
+      end if;
+    end if;
   end if;
 
   if tg_op = 'INSERT' then
@@ -142,7 +182,8 @@ revoke all on function public.tg_bed_verification_guard() from public, anon, aut
 
 comment on function public.tg_bed_verification_guard() is
   'Guards business_entity_documents verification. A direct client write by an active member of the document''s '
-  'business who is not staff of its tenant: insert only as pending and unverified; never move the document to another '
+  'business who is not staff of its tenant: a new or changed file must be an object already uploaded to '
+  'subcontractor-docs in the business''s own folder (or no file); insert only as pending and unverified; never move the document to another '
   'business or tenant; never change verified_by / verified_at; change status only to pending; a changed file, '
   'bucket, reference, issue or expiry date or type must leave the row pending. Staff of the tenant, SECURITY DEFINER '
   'writers (tg_link_esigned_agreement) and the service role pass; anyone else is left to RLS, which refuses them.';
