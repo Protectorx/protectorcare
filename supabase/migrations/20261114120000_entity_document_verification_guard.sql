@@ -36,6 +36,8 @@
 --               DocRow's save (onboarding and the Upload renewal dialog) always writes status 'pending' with the new
 --               file / dates, so it keeps working.
 --       DELETE  unchanged (no screen deletes; a deleted required document only sends onboarding back a step).
+--   The guard sees the row, not the file's bytes. So that "replaced" always means "a new file_path", the files are made
+--   immutable for members too - see THE FILES below.
 --   * Anyone else (not a member, not staff of the row's tenant): RLS refuses them, as before - bed_member_rw and
 --     bed_staff_rw are the only permissive policies. The guard leaves them to it on purpose: a BEFORE trigger fires
 --     before RLS's WITH CHECK, and refusing them here too would only replace RLS's (and the tenant ties') own refusal
@@ -49,10 +51,29 @@
 -- subquery does (bem_read lets a login see its own membership rows). The trigger is named so it fires after
 -- bed_set_defaults (BEFORE triggers run in name order), which fills tenant_id on insert before the staff test reads it.
 --
--- NOT CHANGED, reported: any active member - a field worker as much as an owner - can still upload, replace and delete
--- the business's documents (bed_member_rw does not look at business_entity_members.role, and /provider-portal/
--- compliance has no role gate), and update_my_onboarding lets any active member edit the business and bank details
--- while onboarding is open. Whether non-admin members should write these at all is an owner decision.
+-- THE FILES (storage bucket subcontractor-docs). Before this migration subdocs_member_rw on storage.objects was FOR
+-- ALL (production: the same, read from pg_policies), so any active member - a field worker as much as an owner - could
+-- overwrite the object at the path a verified row names (upload with upsert, update(), or remove() then upload again at
+-- the same path). No column of the row changes, the guard never fires, and SubcontractorReviewDialog's signed URL then
+-- shows the new file under PRTCAS's green "verified" badge. (The upload scanner keys its result on bucket and path, so
+-- an overwrite also kept the old file's scan result.) subdocs_member_rw is replaced by two narrower policies with the
+-- same membership test:
+--   subdocs_member_read    SELECT - a member reads its business's files (createSignedUrl, the Storage API's own reads);
+--   subdocs_member_upload  INSERT - a member uploads a NEW object in its business's folder.
+-- No client policy updates or deletes an object of this bucket any more (subdocs_staff_read was already read-only), so a
+-- file is never replaced in place: an upload at a taken path fails (a duplicate without upsert; a row-level security
+-- error with upsert), and update / move / remove change nothing. DocRow already writes every file to a new path
+-- ('<entity>/<doc_type>-<timestamp>.<ext>') and points the row at it, which the guard sends back to pending; it now
+-- uploads without upsert. A browser still running the older bundle (upsert: true) keeps working: an upsert to a free
+-- path takes the INSERT branch and needs no UPDATE policy. Nothing in src/, supabase/functions or the database's own
+-- functions updates or removes an object of this bucket as a client; a replaced file stays in the bucket, as it did
+-- before (DocRow never removed it), and clearing such orphans is service-role work.
+--
+-- NOT CHANGED, reported: any active member - a field worker as much as an owner - can still upload new files and
+-- create, replace (as pending) and delete the business's document rows (bed_member_rw and subdocs_member_upload do not
+-- look at business_entity_members.role, and /provider-portal/compliance has no role gate), and update_my_onboarding
+-- lets any active member edit the business and bank details while onboarding is open. Whether non-admin members should
+-- write these at all is an owner decision.
 
 create or replace function public.tg_bed_verification_guard()
 returns trigger
@@ -130,3 +151,25 @@ drop trigger if exists bed_verification_guard on public.business_entity_document
 create trigger bed_verification_guard
   before insert or update on public.business_entity_documents
   for each row execute function public.tg_bed_verification_guard();
+
+-- ---- the files: members read and upload, nobody replaces ----------------------------------------------------------
+drop policy if exists subdocs_member_rw on storage.objects;
+
+drop policy if exists subdocs_member_read on storage.objects;
+create policy subdocs_member_read on storage.objects for select to authenticated
+  using (bucket_id = 'subcontractor-docs' and exists (
+    select 1 from public.business_entity_members m
+     where m.entity_id::text = (storage.foldername(objects.name))[1] and m.user_id = auth.uid() and m.active));
+
+drop policy if exists subdocs_member_upload on storage.objects;
+create policy subdocs_member_upload on storage.objects for insert to authenticated
+  with check (bucket_id = 'subcontractor-docs' and exists (
+    select 1 from public.business_entity_members m
+     where m.entity_id::text = (storage.foldername(objects.name))[1] and m.user_id = auth.uid() and m.active));
+
+comment on policy subdocs_member_read on storage.objects is
+  'subcontractor-docs: an active member of the business named by the first folder reads its files.';
+comment on policy subdocs_member_upload on storage.objects is
+  'subcontractor-docs: an active member of the business named by the first folder uploads a new file. There is no '
+  'client UPDATE or DELETE policy on this bucket, so the file behind a verified document cannot be swapped at its path; '
+  'a replacement is a new path, which sends the document back to PRTCAS as pending (bed_verification_guard).';

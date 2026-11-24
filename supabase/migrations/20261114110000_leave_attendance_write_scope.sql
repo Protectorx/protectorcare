@@ -28,6 +28,13 @@
 --     * tenant staff: any write in their own tenant, as before (Attendances page, ClientManagement's AttendanceTab).
 --     * a worker: checks themselves in (an open record: check_out NULL), and edits / checks out their own record only
 --       while it is open. A closed record is the payroll source; only staff change it. No delete.
+--       On a worker's own write the server keeps the clock (tg_attendances_worker_clock, below): a check-in is stamped
+--       now() with worked_hours 0; a check-out is stamped now() and worked_hours is calculated from check_in and
+--       check_out (rounded to 2 places, as Attendances.tsx does); a worker cannot move the check-in of a record or set
+--       worked_hours on an open one. Without this a worker could check out claiming any worked_hours, backdate the
+--       check-in of their open record, or check in "30 days ago" and close it - and payroll-engine pays closed
+--       attendances on worked_hours. Attendances.tsx sends the browser's own clock for both times and its own hours,
+--       so the screen behaves as before (the stored values come from the server's clock instead).
 --     * everyone else: no insert, update or delete.
 --
 -- HOW. The existing policies are kept (none is loosened); new RESTRICTIVE policies are ANDed onto them:
@@ -46,8 +53,10 @@
 --     company_admin / platform_admin step; an auditor step was already refused by auditor_no_update) - staff, allowed.
 --   * review_leave, request_leave, worker_mobile_request_leave(__pre_br1), act_on_approval, start_approval_workflow,
 --     close_approval_for_entity: SECURITY DEFINER owned by postgres (BYPASSRLS), unaffected by any policy here.
---   * Attendances.tsx: check-in / check-out by a worker for themselves - allowed; by staff - allowed; by a viewer -
---     now refused with an error. AttendanceTab.tsx (route gated to MANAGER_ROLES) inserts closed records - staff.
+--   * Attendances.tsx: check-in / check-out by a worker for themselves - allowed (times and hours from the server's
+--     clock); by staff - allowed, values kept as sent; by a viewer - now refused with an error. AttendanceTab.tsx
+--     (route gated to MANAGER_ROLES) inserts closed records - staff, values kept. No database function and no edge
+--     function writes attendances (production's pg_proc and supabase/functions searched).
 --   * Readers (TimeOff, LeaveBalances, PublicHolidaysPanel, AvailabilityPopover, WorkerLeaveTab, payroll-engine,
 --     worker-allocation-engine, timeoff-payroll, cross-module-automation, Attendances): SELECT is unchanged.
 --   * supabase/functions: no edge function writes either table; the service role bypasses RLS anyway.
@@ -127,3 +136,61 @@ comment on policy worker_write_scope_insert on public.attendances is
 comment on policy worker_write_scope_update on public.attendances is
   'Restrictive: tenant staff change any attendance; a worker changes (checks out) only their own open record. USING '
   'admits an unlinked caller only so WITH CHECK refuses them loudly.';
+
+-- ---- attendances: the server keeps a worker's clock ------------------------------------------------------------
+-- A BEFORE INSERT OR UPDATE row trigger. It acts only on a direct client write (current_user anon / authenticated:
+-- inside SECURITY DEFINER code current_user is the function's owner; the service role and cron are neither) by a
+-- linked worker who is not tenant staff. Staff keep every value they send (corrections, AttendanceTab's closed
+-- records). A login with no linked employees row is left to RLS, which refuses all of its writes above - so its
+-- refusal stays RLS's own message. SECURITY INVOKER on purpose (as a definer, current_user would always be its owner),
+-- with a pinned search_path. Named so it fires before trg_attendances_dedupe (BEFORE triggers run in name order): the
+-- duplicate check must see the stamped check-in, not the one the client sent.
+create or replace function public.tg_attendances_worker_clock()
+returns trigger
+language plpgsql
+security invoker
+set search_path to 'public', 'pg_catalog'
+as $$
+begin
+  -- Server-side writers and tenant staff: values as sent.
+  if current_user not in ('anon', 'authenticated') or public.is_tenant_staff(auth.uid()) then
+    return new;
+  end if;
+  -- Not a linked worker: worker_write_scope_* refuses every write of theirs; leave it to RLS.
+  if public.my_employee_id() is null then
+    return new;
+  end if;
+
+  if tg_op = 'INSERT' then
+    new.check_in := now();
+    new.worked_hours := 0;
+    return new;
+  end if;
+
+  if new.check_in is distinct from old.check_in then
+    raise exception 'attendances: the check-in time is set by the server when you check in'
+      using errcode = '42501';
+  end if;
+  if old.check_out is null and new.check_out is not null then
+    new.check_out := now();
+    new.worked_hours := round(extract(epoch from (new.check_out - new.check_in)) / 3600, 2);
+  elsif new.worked_hours is distinct from old.worked_hours then
+    raise exception 'attendances: worked hours are calculated by the server when you check out'
+      using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function public.tg_attendances_worker_clock() from public, anon, authenticated;
+
+comment on function public.tg_attendances_worker_clock() is
+  'On a linked worker''s own direct write to attendances (not tenant staff, not server-side code): a check-in is '
+  'stamped now() with worked_hours 0; a check-out is stamped now() and worked_hours = check_out - check_in in hours, '
+  'rounded to 2 places; check_in never changes and worked_hours is not set on an open record. Staff, SECURITY '
+  'DEFINER writers and the service role keep the values they send; unlinked logins are left to RLS.';
+
+drop trigger if exists attendances_worker_clock on public.attendances;
+create trigger attendances_worker_clock
+  before insert or update on public.attendances
+  for each row execute function public.tg_attendances_worker_clock();

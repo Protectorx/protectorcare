@@ -190,7 +190,9 @@ export function DocRow({ entityId, req, doc, readOnly, onDone }: { entityId: str
       if (file) {
         const ext = file.name.split(".").pop() || "pdf";
         path = `${entityId}/${req.doc_type}-${Date.now()}.${ext}`;
-        const { error: upErr } = await supabase.storage.from("subcontractor-docs").upload(path, file, { upsert: true });
+        // Always a new path, never an overwrite: members cannot replace a stored file (a verified document's file must
+        // stay what PRTCAS checked); a new file on the row sends it back to PRTCAS as pending.
+        const { error: upErr } = await supabase.storage.from("subcontractor-docs").upload(path, file, { upsert: false });
         if (upErr) throw new Error(upErr.message);
       }
       const row = { reference_no: ref || null, issued_at: issued || null, expires_at: expires || null, file_path: path, status: "pending", uploaded_at: new Date().toISOString() };

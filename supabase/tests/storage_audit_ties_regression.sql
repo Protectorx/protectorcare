@@ -23,7 +23,8 @@
 --      onboarding hooks, OnboardingForm, Settings avatar)
 --   R  read matrix: objects planted in each shape; every persona sees exactly the ones listed with it
 --   D  deletes and updates: another tenant's objects (and agreements/) cannot be deleted or moved; the src/ removes
---      (FileUpload, WorkerDocumentsTab, QualificationDialog) and the upserts (OnboardingForm, Settings avatar) work
+--      (FileUpload, WorkerDocumentsTab, QualificationDialog) and the avatar upsert (Settings) work; a member of a
+--      business can no longer update or remove a subcontractor-docs file (OnboardingForm writes new paths only)
 --   X  the qualification-documents write and read probes again, with every row of employees, auditor_assignments and
 --      user_roles readable: the policies' subqueries run under the caller's RLS, which today already hides another tenant's
 --      employees, a colleague's row from a worker and a revoked assignment from its auditor, so without this pass
@@ -423,11 +424,15 @@ begin
       format($q$update storage.objects set name = %L where bucket_id = 'files' and name = %L$q$,
              (select v from st_ctx where k = 'tb') || '/moved/st-r.pdf', v_obj)), 'refused');
 
-  -- OnboardingForm upserts its document (insert or update in its entity's folder); it cannot move it to entity B
+  -- OnboardingForm uploads each document file to a new path (L21); since 20261114120000 a member can no longer
+  -- overwrite, remove or move a stored file (the file behind a verified document stays the one PRTCAS checked)
   select name into v_obj from st_r where id = 'R19 subcontractor-docs entity A';
-  perform pg_temp.st_check('D12 OnboardingForm upsert (update) by the entity owner',
+  perform pg_temp.st_check('D12 the entity owner overwrites its document''s file in place (no member UPDATE policy)',
     pg_temp.st_try('authenticated', (select uid from st_persona where k = 'entity'),
-      format($q$update storage.objects set metadata = '{"size": 1}' where bucket_id = 'subcontractor-docs' and name = %L$q$, v_obj)), 'rows:1');
+      format($q$update storage.objects set metadata = '{"size": 1}' where bucket_id = 'subcontractor-docs' and name = %L$q$, v_obj)), 'rows:0');
+  perform pg_temp.st_check('D12b the entity owner removes its document''s file (no member DELETE policy)',
+    pg_temp.st_try('authenticated', (select uid from st_persona where k = 'entity'),
+      format($q$delete from storage.objects where bucket_id = 'subcontractor-docs' and name = %L$q$, v_obj)), 'rows:0');
   perform pg_temp.st_check('D13 the entity owner moves its document into entity B''s folder',
     pg_temp.st_try('authenticated', (select uid from st_persona where k = 'entity'),
       format($q$update storage.objects set name = %L where bucket_id = 'subcontractor-docs' and name = %L$q$,
@@ -554,7 +559,7 @@ begin
   rev(k) as (values ('Admins can delete compliance docs|d'), ('Admins can upload compliance docs|a'),
     ('Users can delete their own avatar|d'), ('Users can update their own avatar|w'), ('Users can upload their own avatar|a'),
     ('files_delete_own_tenant|d'), ('files_insert_own_tenant|a'), ('pm_invoices_entity_write|a'), ('pm_onboarding_entity_write|a'),
-    ('qualification_docs_delete|d'), ('qualification_docs_write|a'), ('sub_onboarding_write|a'), ('subdocs_member_rw|*'))
+    ('qualification_docs_delete|d'), ('qualification_docs_write|a'), ('sub_onboarding_write|a'), ('subdocs_member_upload|a'))
   select (select string_agg(k, ', ' order by k) from (select k from cur except select k from rev) x),
          (select string_agg(k, ', ' order by k) from (select k from rev except select k from cur) y)
     into v_extra, v_missing;
@@ -571,7 +576,7 @@ begin
   rev(k) as (values ('Avatars are publicly viewable|r'), ('Avatars are viewable by authenticated users|r'),
     ('Purchasers can download compliance docs|r'), ('files_read_own_tenant|r'), ('intake_uploads_staff_read|r'),
     ('pm_invoices_entity_read|r'), ('pm_onboarding_read|r'), ('qualification_docs_read|r'), ('sub_onboarding_read|r'),
-    ('subdocs_member_rw|*'), ('subdocs_staff_read|r'), ('worker_documents_read|r'))
+    ('subdocs_member_read|r'), ('subdocs_staff_read|r'), ('worker_documents_read|r'))
   select (select string_agg(k, ', ' order by k) from (select k from cur except select k from rev) x),
          (select string_agg(k, ', ' order by k) from (select k from rev except select k from cur) y)
     into v_extra, v_missing;
