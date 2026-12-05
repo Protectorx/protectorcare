@@ -587,10 +587,10 @@ begin
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
   if v_n is null or v_n < 152 then
-    fails := fails || format('[only %s probes ran] ', coalesce(v_n, 0));
+    fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)), '[leave_attendance_write_scope probe-count failure (message had a NULL part)] ');
   end if;
   if fails is distinct from '' then
-    raise exception 'leave attendance write scope regression FAILED: %', fails;
+    raise exception 'leave attendance write scope regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'leave attendance write scope regression PASS (% probes: LA, LL, LR, AA, AL, AW, AR, C, D)', v_n;
 end $$;

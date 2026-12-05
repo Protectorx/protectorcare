@@ -642,10 +642,10 @@ begin
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
   if v_n is null or v_n < 294 then
-    fails := fails || format('[only %s probes ran] ', coalesce(v_n, 0));
+    fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)), '[entity_document_verification probe-count failure (message had a NULL part)] ');
   end if;
   if fails is distinct from '' then
-    raise exception 'entity document verification regression FAILED: %', fails;
+    raise exception 'entity document verification regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'entity document verification regression PASS (% probes: DA, DF, DP, DN, DL, DS, DV, C, DD)', v_n;
 end $$;
