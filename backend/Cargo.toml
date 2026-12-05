@@ -9,11 +9,12 @@ axum = { version = "0.8.9", features = ["json", "query"] }
 base64 = "0.23.1"
 bcrypt = "0.19.3"
 chrono = { version = "0.4.45", features = ["serde"] }
+futures-util = { version = "0.3.34", default-features = false }
 hex = "0.4.3"
 hmac = "0.13.0"
 jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
 rand = "0.10.4"
-reqwest = { version = "0.13.5", default-features = false }
+reqwest = { version = "0.13.5", default-features = false, features = ["stream"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.3"

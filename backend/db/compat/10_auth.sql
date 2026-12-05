@@ -186,26 +186,32 @@ grant usage on schema auth to authenticator;
 -- Run by the data API before every request, as the request's role. A signed-in request must carry a live session:
 -- so a token is refused there too once its session ends, even if something reaches the data API without passing
 -- the bridge. It also gives each role its statement time limit on that path.
+-- It judges the role the request is actually running as (the data API has already switched to it), not the one a
+-- token claims, so the two can never disagree.
 create or replace function auth.rest_pre_request() returns void
 language plpgsql security definer set search_path = pg_catalog as $$
 declare
-  claims jsonb := nullif(current_setting('request.jwt.claims', true), '')::jsonb;
-  role_name text := coalesce(claims ->> 'role', 'anon');
+  running_as text := current_setting('role', true);
+  claims jsonb;
 begin
-  if role_name = 'authenticated' then
-    if not coalesce(auth.session_active((claims ->> 'session_id')::uuid, (claims ->> 'sub')::uuid), false) then
+  begin
+    claims := nullif(current_setting('request.jwt.claims', true), '')::jsonb;
+    if running_as = 'authenticated' then
+      if coalesce(auth.session_active((claims ->> 'session_id')::uuid, (claims ->> 'sub')::uuid), false) then
+        perform set_config('statement_timeout', '8s', true);
+        return;
+      end if;
       raise sqlstate 'PT403' using message = 'Session not found', detail = 'session_not_found';
+    elsif running_as = 'anon' and claims ->> 'sub' is null then
+      perform set_config('statement_timeout', '3s', true);
+      return;
     end if;
-    perform set_config('statement_timeout', '8s', true);
-  elsif role_name = 'anon' and claims ->> 'sub' is null then
-    perform set_config('statement_timeout', '3s', true);
-  else
-    -- a role this API never issues, or an anonymous request that still names a user
-    raise sqlstate 'PT401' using message = 'Invalid or expired token', detail = 'bad_jwt';
-  end if;
-exception
-  when invalid_text_representation then
-    raise sqlstate 'PT401' using message = 'Invalid or expired token', detail = 'bad_jwt';
+  exception
+    -- claims that are not JSON, or ids that are not uuids
+    when invalid_text_representation then null;
+  end;
+  -- any other role, an anonymous request that names a user, or claims that could not be read
+  raise sqlstate 'PT401' using message = 'Invalid or expired token', detail = 'bad_jwt';
 end $$;
 revoke all on function auth.rest_pre_request() from public;
 grant execute on function auth.rest_pre_request() to anon, authenticated;

@@ -384,5 +384,41 @@ async fn the_api_login_reaches_no_account_table_and_only_allowed_origins_get_cor
             .get("access-control-allow-origin")
             .and_then(|v| v.to_str().ok());
         assert_eq!(header, allowed.then_some(origin), "{origin}");
+        if allowed {
+            let allow = res
+                .headers()
+                .get("access-control-allow-headers")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            for name in [
+                "authorization",
+                "content-type",
+                "apikey",
+                "x-client-info",
+                "x-supabase-api-version",
+                "prefer",
+                "range",
+                "range-unit",
+                "accept-profile",
+                "content-profile",
+            ] {
+                assert!(
+                    allow.split(',').any(|h| h.trim().eq_ignore_ascii_case(name)),
+                    "{name} is allowed: {allow}"
+                );
+            }
+            let methods = res
+                .headers()
+                .get("access-control-allow-methods")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            for method in ["GET", "POST", "PATCH", "PUT", "DELETE"] {
+                assert!(methods.contains(method), "{method}: {methods}");
+            }
+            assert!(
+                res.headers().get("access-control-allow-credentials").is_none(),
+                "no cookies are involved"
+            );
+        }
     }
 }

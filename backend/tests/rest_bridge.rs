@@ -280,8 +280,15 @@ async fn echo_upstream() -> String {
     use axum::extract::Request;
     use axum::response::IntoResponse;
     async fn handler(req: Request) -> axum::response::Response {
-        if req.uri().path().ends_with("/big") {
+        let path = req.uri().path().to_string();
+        if path.ends_with("/big") {
             return vec![b'x'; protectorcare_api::rest::MAX_RESPONSE_BYTES + 1].into_response();
+        }
+        if path.ends_with("/redirect") {
+            return (StatusCode::FOUND, [("location", "https://evil.example.test/")]).into_response();
+        }
+        if path.ends_with("/slow") {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         }
         let headers: serde_json::Map<String, Value> = req
             .headers()
@@ -384,14 +391,10 @@ async fn only_known_headers_cross_the_bridge_in_either_direction() {
     assert_ne!(seen["headers"]["host"], "evil.example.test");
 
     // back to the caller: the listed headers, nosniff, and nothing else from upstream
-    for (name, value) in [
-        ("content-range", "0-0/1"),
-        ("location", "/somewhere"),
-        ("x-content-type-options", "nosniff"),
-    ] {
+    for (name, value) in [("content-range", "0-0/1"), ("x-content-type-options", "nosniff")] {
         assert_eq!(response.get(name).and_then(|v| v.to_str().ok()), Some(value), "{name}");
     }
-    for name in ["set-cookie", "x-internal", "server"] {
+    for name in ["set-cookie", "x-internal", "server", "location"] {
         assert!(response.get(name).is_none(), "{name} must not pass back");
     }
 
@@ -422,11 +425,31 @@ async fn only_known_headers_cross_the_bridge_in_either_direction() {
         assert_eq!(status, StatusCode::NOT_FOUND, "{uri}: {body}");
     }
 
-    // a response over the size limit is refused, not buffered without end
-    let (status, _, body) = send(&state, "GET", "/rest/v1/big", &[], None).await;
+    // a redirect from upstream is never passed back
+    let (status, response, body) = send(&state, "GET", "/rest/v1/redirect", &[], None).await;
     assert_eq!(
         (status, body["error_code"].as_str()),
-        (StatusCode::BAD_GATEWAY, Some("response_too_large"))
+        (StatusCode::BAD_GATEWAY, Some("upstream_unavailable"))
+    );
+    assert!(response.get("location").is_none());
+
+    // a response over the size limit is cut off part-way, not passed through or held in memory whole
+    let req = Request::builder().uri("/rest/v1/big").body(Body::empty()).unwrap();
+    let res = protectorcare_api::app(state.clone()).oneshot(req).await.unwrap();
+    let mut body = res.into_body();
+    let (mut received, mut cut_off) = (0usize, false);
+    while let Some(frame) = body.frame().await {
+        match frame {
+            Ok(frame) => received += frame.data_ref().map_or(0, |d| d.len()),
+            Err(_) => {
+                cut_off = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        cut_off && received <= protectorcare_api::rest::MAX_RESPONSE_BYTES,
+        "cut off: {cut_off}, received {received}"
     );
 }
 
@@ -566,4 +589,137 @@ async fn the_data_api_defends_itself_without_the_bridge() {
         (can_bypass, memberships),
         (false, vec!["anon".to_string(), "authenticated".to_string()])
     );
+}
+
+#[tokio::test]
+async fn signed_out_traffic_cannot_use_up_what_signed_in_users_need() {
+    let admin = admin().await;
+    let mut config = common::config();
+    config.postgrest_url = Some(echo_upstream().await);
+    let state = common::state_with(config, 4).await;
+    let (a, session) = live_session(&admin).await;
+    let bearer = format!("Bearer {}", sign(&claims(a.id, session), common::SECRET));
+
+    // more slow anonymous requests than the anonymous allowance
+    assert_eq!(
+        (
+            protectorcare_api::rest::MAX_IN_FLIGHT_ANON,
+            protectorcare_api::rest::MAX_IN_FLIGHT_SIGNED_IN
+        ),
+        (16, 96)
+    );
+    let flood = protectorcare_api::rest::MAX_IN_FLIGHT_ANON + 6;
+    let mut tasks = Vec::new();
+    for _ in 0..flood {
+        let state = state.clone();
+        tasks.push(tokio::spawn(async move {
+            call(&state, "GET", "/rest/v1/slow", None, None).await.0
+        }));
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+
+    // while they hang, a signed-in request goes straight through
+    let started = std::time::Instant::now();
+    let (status, _, _) = send(
+        &state,
+        "GET",
+        "/rest/v1/profiles",
+        &[("authorization", bearer.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "signed-in request waited {:?}",
+        started.elapsed()
+    );
+
+    // the anonymous allowance was served; the excess waited briefly and was asked to retry
+    let (mut served, mut turned_away) = (0, 0);
+    for task in tasks {
+        match task.await.unwrap() {
+            StatusCode::OK => served += 1,
+            StatusCode::SERVICE_UNAVAILABLE => turned_away += 1,
+            other => panic!("unexpected {other}"),
+        }
+    }
+    assert_eq!((served, turned_away), (protectorcare_api::rest::MAX_IN_FLIGHT_ANON, 6));
+    // and the places come back once the responses are done
+    assert_eq!(
+        call(&state, "GET", "/rest/v1/profiles", None, None).await.0,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn the_data_api_refuses_a_request_whose_role_and_claims_disagree() {
+    let admin = admin().await;
+    let (a, session) = live_session(&admin).await;
+    // `is_valid_abn` is callable when signed out, so only the pre-request check can refuse these
+    let ok = direct(None, "/rpc/is_valid_abn?_abn=51824753556").await;
+    assert_eq!(ok.0, 200, "control, signed out: {}", ok.1);
+    let ok = direct(
+        Some(&sign(&claims(a.id, session), common::SECRET)),
+        "/rpc/is_valid_abn?_abn=51824753556",
+    )
+    .await;
+    assert_eq!(ok.0, 200, "control, signed in: {}", ok.1);
+
+    let mut anon_naming_a_user = claims(a.id, session);
+    anon_naming_a_user["role"] = json!("anon");
+    let mut no_role = claims(a.id, session);
+    no_role.as_object_mut().unwrap().remove("role");
+    let mut not_a_uuid = claims(a.id, session);
+    not_a_uuid["session_id"] = json!("not-a-uuid");
+    let cases = [
+        ("anon naming a user", anon_naming_a_user),
+        ("no role but a user", no_role),
+        ("session id not a uuid", not_a_uuid),
+    ];
+    for (name, forged) in cases {
+        let (status, body) = direct(
+            Some(&sign(&forged, common::SECRET)),
+            "/rpc/is_valid_abn?_abn=51824753556",
+        )
+        .await;
+        assert_eq!(status, 401, "{name}: {body}");
+        assert!(body.contains("bad_jwt"), "{name}: {body}");
+    }
+
+    // the time limit each role gets on this path, asked of the function itself as the data API calls it
+    let cases = [
+        ("anon", String::new(), "3s"),
+        ("authenticated", claims(a.id, session).to_string(), "8s"),
+    ];
+    for (role, claims_json, expected) in cases {
+        let mut tx = admin.begin().await.unwrap();
+        sqlx::query("select set_config('role', $1, true), set_config('request.jwt.claims', $2, true)")
+            .bind(role)
+            .bind(claims_json)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("select auth.rest_pre_request()")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let (timeout,): (String,) = sqlx::query_as("select current_setting('statement_timeout')")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        assert_eq!(timeout, expected, "{role}");
+    }
+    // a role the function was never meant to run for is refused, whatever the claims say
+    let mut tx = admin.begin().await.unwrap();
+    sqlx::query("select set_config('request.jwt.claims', $1, true)")
+        .bind(claims(a.id, session).to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let err = sqlx::query("select auth.rest_pre_request()")
+        .execute(&mut *tx)
+        .await
+        .unwrap_err();
+    assert_eq!(err.as_database_error().and_then(|e| e.code()).as_deref(), Some("PT401"));
 }

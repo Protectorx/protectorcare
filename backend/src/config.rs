@@ -212,6 +212,14 @@ mod tests {
                 "data API with a query",
                 &[("POSTGREST_URL", "http://127.0.0.1:3000/?x=1")],
             ),
+            (
+                "data API with a fragment",
+                &[("POSTGREST_URL", "http://127.0.0.1:3000/#x")],
+            ),
+            (
+                "data API with a user name",
+                &[("POSTGREST_URL", "http://user@127.0.0.1:3000")],
+            ),
             ("data API not a URL", &[("POSTGREST_URL", "127.0.0.1:3000")]),
             ("data API timeout of zero", &[("POSTGREST_TIMEOUT_SECONDS", "0")]),
         ];

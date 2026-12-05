@@ -77,17 +77,26 @@ Neither side relies on the other alone:
 - PostgREST runs `auth.rest_pre_request` before every request: a signed-in request must carry a live session,
   and each role gets its statement time limit.
 - Its schema description is off (`PGRST_OPENAPI_MODE=disabled`), and the bridge serves no bare root.
-- Request paths are passed on segment by segment, encoded; only listed headers cross in either direction; each
-  call has a time limit, at most 64 are in flight, and a response is read up to 32 MB.
+- Request paths are passed on segment by segment, encoded; only listed headers cross in either direction, and a
+  redirect from upstream is never passed back.
+- Each call has a time limit. Signed-out and signed-in callers have separate allowances of requests in flight
+  (16 and 96), so anonymous traffic cannot use up what signed-in users need; a request waits up to 3 seconds
+  for a place. A response is streamed through, not held in memory, and cut off past 32 MB.
 
 A deployment must give PostgREST the same `JWT_SECRET`, `PGRST_JWT_AUD=authenticated`, the `rest_authenticator`
 login with its own password, and the settings in `db/compose.yaml`; the passwords and secret in that file are
 development values and must never be used elsewhere. The link between the service and PostgREST is plain HTTP,
 so they must sit on the same host or a private network.
 
-Known limits: request bodies are buffered (2 MB); nothing limits how often an anonymous caller may call the
-functions granted to `anon` (per-network limits belong to the hosting layer); PostgREST's handling of a role's
-own settings is not relied on (the pre-request function sets the time limit).
+Known limits:
+
+- Request bodies are buffered (2 MB).
+- Nothing limits how often one anonymous caller may use the anonymous allowance, and the service sets no
+  connection-level read timeout: per-network limits and slow-connection protection belong to the hosting layer.
+- No test proves a place is held until the last byte of a streamed response.
+- The link to PostgREST is plain HTTP by design (same host or private network only).
+- The API's own login (`authenticator`) can still become `service_role`; no request path can ask for it, but
+  the connection string must be guarded accordingly.
 
 ## Running the frontend against this service
 

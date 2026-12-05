@@ -28,8 +28,9 @@ pub struct AppState {
     pub(crate) password_checks: Arc<Semaphore>,
     /// For the bridge to the data API.
     pub(crate) http: reqwest::Client,
-    /// Caps the bridge's requests in flight.
+    /// The bridge's requests in flight: signed-in callers, and signed-out callers separately.
     pub(crate) rest_slots: Arc<Semaphore>,
+    pub(crate) rest_slots_anon: Arc<Semaphore>,
 }
 
 impl AppState {
@@ -50,7 +51,8 @@ impl AppState {
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .expect("an HTTP client with only time limits set"),
-            rest_slots: Arc::new(Semaphore::new(rest::MAX_IN_FLIGHT)),
+            rest_slots: Arc::new(Semaphore::new(rest::MAX_IN_FLIGHT_SIGNED_IN)),
+            rest_slots_anon: Arc::new(Semaphore::new(rest::MAX_IN_FLIGHT_ANON)),
         }
     }
 }

@@ -11,17 +11,20 @@
 //!   session itself (`auth.rest_pre_request`), so neither side relies on the other alone.
 //! - The upstream address is fixed by configuration. A request path is passed on segment by segment, encoded, so
 //!   no character in it can change the host, cut off the query, or climb out of the configured base path.
-//! - Only headers the data API understands are forwarded, in either direction.
-//! - Every upstream call has a time limit, the number in flight is capped, and a response is read up to a size
-//!   limit.
+//! - Only headers the data API understands are forwarded, in either direction, and a redirect from upstream is
+//!   never passed back.
+//! - Every upstream call has a time limit. Signed-out and signed-in callers have separate allowances of
+//!   requests in flight, so anonymous traffic cannot use up what signed-in users need. A response is streamed
+//!   through, not held in memory, and cut off past a size limit.
 
 use crate::{AppState, auth::Caller, error::ApiError};
 use axum::Router;
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
+use futures_util::StreamExt;
 
 /// Request headers the data API understands. Nothing else from the caller is passed on.
 pub const FORWARDED_REQUEST_HEADERS: [&str; 8] = [
@@ -34,19 +37,21 @@ pub const FORWARDED_REQUEST_HEADERS: [&str; 8] = [
     "content-profile",
     "x-client-info",
 ];
-/// Response headers the browser client reads.
-pub const FORWARDED_RESPONSE_HEADERS: [&str; 6] = [
+/// Response headers the browser client reads. `Location` is not among them: nothing here redirects.
+pub const FORWARDED_RESPONSE_HEADERS: [&str; 5] = [
     "content-type",
     "content-range",
     "content-location",
-    "location",
     "preference-applied",
     "range-unit",
 ];
-/// The most the bridge reads of one response before giving up on it.
+/// The most the bridge passes through of one response before cutting it off.
 pub const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
-/// Requests to the data API in flight at once; beyond this a caller is asked to retry.
-pub const MAX_IN_FLIGHT: usize = 64;
+/// Requests to the data API in flight at once, for signed-in callers and for signed-out callers separately.
+pub const MAX_IN_FLIGHT_SIGNED_IN: usize = 96;
+pub const MAX_IN_FLIGHT_ANON: usize = 16;
+/// How long a request waits for a place before the caller is asked to retry.
+pub const SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 pub fn router() -> Router<AppState> {
     // No route for the bare root: that is the data API's description of every table and function.
@@ -95,14 +100,6 @@ async fn forward(
     };
     let url = upstream_url(base, &path, query.as_deref())?;
 
-    let Ok(_slot) = state.rest_slots.clone().try_acquire_owned() else {
-        return Err(ApiError::refused(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "over_request_rate_limit",
-            "Busy. Try again shortly.",
-        ));
-    };
-
     let mut request = state.http.request(method, url).body(body);
     for name in FORWARDED_REQUEST_HEADERS {
         if let Some(value) = headers.get(name) {
@@ -125,11 +122,30 @@ async fn forward(
         }
     }
 
-    let mut upstream = request.send().await.map_err(|e| {
+    // A place in the queue for this kind of caller, taken only now that nothing else can delay the request, and
+    // held until the last byte of the response has gone (it travels inside the response stream below).
+    let slots = if caller.signed_in.is_some() {
+        &state.rest_slots
+    } else {
+        &state.rest_slots_anon
+    };
+    let Ok(Ok(slot)) = tokio::time::timeout(SLOT_WAIT, slots.clone().acquire_owned()).await else {
+        return Err(ApiError::refused(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "over_request_rate_limit",
+            "Busy. Try again shortly.",
+        ));
+    };
+
+    let upstream = request.send().await.map_err(|e| {
         tracing::error!(error = %e, "data API unreachable");
         unavailable()
     })?;
     let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    if status.is_redirection() {
+        tracing::error!(%status, "data API answered with a redirect");
+        return Err(unavailable());
+    }
     let mut response_headers = HeaderMap::new();
     for name in FORWARDED_RESPONSE_HEADERS {
         if let Some(value) = upstream.headers().get(name)
@@ -141,24 +157,18 @@ async fn forward(
     // the caller chooses the response type (Accept), so the browser must not guess a different one
     response_headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
 
-    let mut body = Vec::new();
-    loop {
-        let chunk = upstream.chunk().await.map_err(|e| {
-            tracing::error!(error = %e, "data API response failed");
-            unavailable()
-        })?;
-        let Some(chunk) = chunk else { break };
-        if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
-            tracing::warn!("data API response over the size limit");
-            return Err(ApiError::refused(
-                StatusCode::BAD_GATEWAY,
-                "response_too_large",
-                "The result is too large. Ask for fewer rows or columns.",
-            ));
+    let mut passed = 0usize;
+    let stream = upstream.bytes_stream().map(move |chunk| {
+        let _held = &slot;
+        let chunk = chunk.map_err(|e| std::io::Error::other(e.to_string()))?;
+        passed += chunk.len();
+        if passed > MAX_RESPONSE_BYTES {
+            tracing::warn!("data API response over the size limit: cut off");
+            return Err(std::io::Error::other("response over the size limit"));
         }
-        body.extend_from_slice(&chunk);
-    }
-    Ok((status, response_headers, body).into_response())
+        Ok::<_, std::io::Error>(chunk)
+    });
+    Ok((status, response_headers, Body::from_stream(stream)).into_response())
 }
 
 #[cfg(test)]
