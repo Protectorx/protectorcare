@@ -1,0 +1,155 @@
+//! Shared by the integration tests: the app wired to the development database built by `db/build.sh`.
+#![allow(dead_code)]
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use jsonwebtoken::{EncodingKey, Header, encode};
+use protectorcare_api::{AppState, app, config::Config};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+pub const SECRET: &str = "test-secret-test-secret-test-secret-0123";
+pub const ISSUER: &str = "protectorcare-api";
+pub const ANON_KEY: &str = "public-anon-key-for-tests";
+pub const PASSWORD: &str = "Correct-horse-battery-9";
+
+fn env_or(name: &str, default: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| default.into())
+}
+
+pub fn config() -> Config {
+    Config {
+        database_url: env_or(
+            "DATABASE_URL",
+            "postgres://authenticator:authenticator@127.0.0.1:55432/postgres",
+        ),
+        auth_database_url: env_or(
+            "AUTH_DATABASE_URL",
+            "postgres://supabase_auth_admin:auth_admin@127.0.0.1:55432/postgres",
+        ),
+        jwt_secret: SECRET.into(),
+        jwt_issuer: ISSUER.into(),
+        anon_key: Some(ANON_KEY.into()),
+        postgrest_url: Some(env_or("POSTGREST_URL", "http://127.0.0.1:55433")),
+        postgrest_timeout_seconds: 15,
+        bind_addr: String::new(),
+        access_token_ttl: 3600,
+        session_idle_seconds: 7 * 24 * 3600,
+        session_max_seconds: 30 * 24 * 3600,
+        allowed_origins: vec!["https://app.example.test".into()],
+    }
+}
+
+pub async fn state_with(config: Config, max_connections: u32) -> AppState {
+    let pool = PgPoolOptions::new()
+        .max_connections(max_connections)
+        .connect(&config.database_url)
+        .await
+        .expect("database");
+    let auth_pool = PgPoolOptions::new()
+        .max_connections(3)
+        .connect(&config.auth_database_url)
+        .await
+        .expect("auth database");
+    AppState::new(pool, auth_pool, config)
+}
+
+pub async fn state(max_connections: u32) -> AppState {
+    state_with(config(), max_connections).await
+}
+
+/// The database owner, for fixtures only: the service itself never connects like this.
+pub async fn admin() -> PgPool {
+    let url = env_or(
+        "ADMIN_DATABASE_URL",
+        "postgres://postgres:postgres@127.0.0.1:55432/postgres",
+    );
+    PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&url)
+        .await
+        .expect("admin database")
+}
+
+pub struct Account {
+    pub id: Uuid,
+    pub email: String,
+}
+
+/// A confirmed account whose password is PASSWORD.
+pub async fn account(admin: &PgPool) -> Account {
+    let id = Uuid::new_v4();
+    let email = format!("signin-{id}@example.test");
+    sqlx::query(
+        "insert into auth.users (id, aud, role, email, encrypted_password, email_confirmed_at, raw_user_meta_data, created_at, updated_at) \
+         values ($1, 'authenticated', 'authenticated', $2, $3, now(), '{\"full_name\":\"Sign In Test\"}', now(), now())",
+    )
+    .bind(id)
+    .bind(&email)
+    .bind(bcrypt::hash(PASSWORD, 4).unwrap())
+    .execute(admin)
+    .await
+    .unwrap();
+    Account { id, email }
+}
+
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
+}
+
+pub fn sign(claims: &Value, secret: &str) -> String {
+    encode(
+        &Header::default(),
+        claims,
+        &EncodingKey::from_secret(secret.as_bytes()).unwrap(),
+    )
+    .unwrap()
+}
+
+/// The claims of a token this service would have issued for that user and session.
+pub fn claims(user: Uuid, session: Uuid) -> Value {
+    json!({ "iss": ISSUER, "sub": user, "aud": "authenticated", "exp": now() + 600, "role": "authenticated", "session_id": session })
+}
+
+/// A live session for a new account, without going through sign-in. Returns the account and the session id.
+pub async fn live_session(admin: &PgPool) -> (Account, Uuid) {
+    let a = account(admin).await;
+    let session = Uuid::new_v4();
+    sqlx::query("insert into auth.sessions (id, user_id, idle_expires_at, expires_at) values ($1, $2, now() + interval '1 day', now() + interval '7 days')")
+        .bind(session)
+        .bind(a.id)
+        .execute(admin)
+        .await
+        .unwrap();
+    (a, session)
+}
+
+/// Send one request through the whole app. Returns the status and the JSON body (`Null` when there is none).
+pub async fn call(
+    state: &AppState,
+    method: &str,
+    uri: &str,
+    bearer: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut req = Request::builder().method(method).uri(uri);
+    if let Some(token) = bearer {
+        req = req.header("authorization", format!("Bearer {token}"));
+    }
+    let body = match body {
+        Some(json) => {
+            req = req.header("content-type", "application/json");
+            Body::from(json.to_string())
+        }
+        None => Body::empty(),
+    };
+    let res = app(state.clone()).oneshot(req.body(body).unwrap()).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}

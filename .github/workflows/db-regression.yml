@@ -177,6 +177,7 @@ jobs:
             external_ids_audit_ties_regression.sql \
             storage_path_ties_regression.sql \
             cross_tenant_matrix_regression.sql \
+            secure_messages_participants_regression.sql \
             production_only_schema_backport_regression.sql \
             help_guide_misses_regression.sql \
             help_conversations_regression.sql \
@@ -186,6 +187,8 @@ jobs:
             two_person_identity_regression.sql \
             shift_authorisation_guard_regression.sql \
             subcontractor_claim_two_legs_regression.sql \
+            leave_attendance_write_scope_regression.sql \
+            entity_document_verification_regression.sql \
             ; do
             echo "Running $t…"
             # Suites end in ROLLBACK, so a DEFERRABLE INITIALLY DEFERRED check never reaches commit. Run the

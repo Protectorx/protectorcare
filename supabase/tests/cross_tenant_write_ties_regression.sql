@@ -18,12 +18,19 @@
 --       declared; a polymorphic pair per mapped type; an id array) - tenant A's row / tenant B's; a login (person) -
 --       another login of tenant A or the caller / tenant B's manager; an actor column - the caller / another login
 --       of tenant A (or NULL, where the policies require it); a pinned link - NULL / any id; a tenant id - A / B.
+--       A tie on a column no client role may update at all (a column grant leaves it out) has no legitimate writer to
+--       show; those are listed exactly (since 20261114100000: message_threads' client_id / shift_id /
+--       subcontractor_entity_id and secure_messages.thread_id), and their other value is still refused for everyone.
+--       Since 20261114100000 a message goes only into a thread its sender is in, so each fixture thread's creator is
+--       its first participant, as createThread makes it.
 --   T   every column the UPDATE guard trigger (tg_person_refs_guard) re-checks, as every persona with triggers on
 --       (the guard's refusal is told apart by its message): re-pointing the column to a value of
 --       tenant A (a login: another login of A; an actor: the caller; a business entity: A's) passes for at least
 --       one persona, re-pointing it to tenant B's value (an actor: someone else; a pinned link: anything new) is
 --       refused for every persona, by the guard itself for a persona whose own update passed; and a historical row
---       that already names tenant B's value can still be edited (the guard checks a changed value only).
+--       that already names tenant B's value can still be edited (the guard checks a changed value only). A column no
+--       client role may update at all is listed exactly instead (since 20261114100000: message_threads.created_by,
+--       secure_messages.sender_id).
 --   N1  BYP-3 profile_change_requests: no persona files a request into tenant B or for B's employee, or as someone
 --       else; worker A files one for its own employee row (WorkerPortal), the company_admin who manages requests
 --       may too, no one else
@@ -67,8 +74,8 @@
 --   N17 V6 / RT-1 notifications.user_id (no FK): no persona addresses a notification to tenant B's manager; worker A
 --       still notifies manager A, manager A still notifies the tenant-less logins linked to A (family portal, client
 --       portal, an entity A registered, an employee row) but not an unlinked one, and B's manager sees nothing
---   N18 V7 secure_messages.sender_id: no persona sends as another login (of tenant A or B); worker A still sends as
---       itself (use-secure-messaging)
+--   N18 V7 secure_messages.sender_id: no persona sends as another login (of tenant A or B); worker A, a participant of
+--       its own thread as createThread makes it, still sends as itself (use-secure-messaging)
 --   N19 RT-3 clients.user_id / family_portal_users.user_id on UPDATE: manager A cannot hand A's client record or a
 --       family-portal link to tenant B's manager (B then reads nothing); manager A still edits the client, and a
 --       client row whose portal login has since moved to tenant B (legacy) can still be edited
@@ -82,7 +89,11 @@
 --       and service_role but not by anon or PUBLIC, and refuse a relation that is not a parent in the reference
 --       map (a NULL id too); person_in_tenant_scope answers its rule (the caller, a login of the tenant, a linked
 --       tenant-less login, NULL: yes; another tenant's login, a NULL tenant: no); the gate's parts and the map are
---       not callable by clients
+--       not callable by clients; C8 (task #23) an untied client insert, update and delete planted on every
+--       RLS-enabled public table and storage.objects (a retired command's literally-false policy dropped first) is
+--       listed for each, with allowed_reason NULL except on ndis_claims, where it is task #10's reason exactly, so no
+--       exemption can name another table unseen; the nine tables the dropped #4 / #5 / #7 exemptions named are also
+--       checked by name, and the only excused rows are task #10's on ndis_claims
 
 \set ON_ERROR_STOP on
 begin;
@@ -1644,7 +1655,7 @@ declare
   v_personas text[] := array['anon', 'signup', 'family', 'client', 'partner', 'entity', 'worker_a', 'manager_a',
                              'company_admin_a', 'prtcas_operator', 'auditor'];
   v_uid uuid; v_role text; v_pers text; v_legit text; v_got text; v_sql text; v_good text; v_bad text; v_cast text;
-  v_where text; v_set jsonb;
+  v_where text; v_set jsonb; v_noclient text;
   v_actor_names text[] := array['created_by', 'user_id', 'submitted_by', 'requested_by', 'uploaded_by', 'author_id',
                                 'recorded_by', 'owner_id', 'actor_id', 'sender_id'];
 begin
@@ -1688,6 +1699,13 @@ begin
         insert into xt_fail values (format('[G fixture: cannot build a %s row to update: %s %s]', m.tbl, sqlstate, sqlerrm));
     end;
   end loop;
+  -- each fixture thread's creator is its first participant, as createThread makes it (20261114100000: a message goes
+  -- only into a thread its sender is in, and a creator adds participants while it can see the thread)
+  insert into public.thread_participants (thread_id, user_id, role)
+  select mt.id, mt.created_by, 'owner' from public.message_threads mt
+   where mt.id in (select xp.id from xt_parent xp where xp.parent = 'public.message_threads'::regclass)
+      or mt.id = (select (x.r ->> 'id')::uuid from xt_target x where x.tbl = 'message_threads')
+  on conflict (thread_id, user_id) do nothing;
   set local session_replication_role = origin;
 
   for m in select * from xt_tie order by tbl, cmd, col, parent, types::text loop
@@ -1784,13 +1802,21 @@ begin
                                            m.cmd, m.tbl, m.col, coalesce(' ' || m.types::text, ''), m.kind, v_pers, v_got));
       end if;
     end loop;
-    if v_legit is null then
+    if v_legit is null and m.cmd = 'UPDATE'
+       and not has_column_privilege('authenticated', ('public.' || m.tbl)::regclass, m.col, 'UPDATE')
+       and not has_column_privilege('anon', ('public.' || m.tbl)::regclass, m.col, 'UPDATE') then
+      -- no client role may update this column at all: the tie has no client write to see (listed exactly below)
+      v_noclient := coalesce(v_noclient || ', ', '') || m.tbl || '.' || m.col;
+    elsif v_legit is null then
       insert into xt_fail values (format('[G %s %s.%s%s: no persona''s own write passed RLS (%s)]', m.cmd, m.tbl, m.col,
         coalesce(' ' || m.types::text, ''),
         (select string_agg(x.persona || '=' || x.got, ' ') from xt_res x where x.tbl = m.tbl and x.cmd = m.cmd and x.col = m.col and x.probe = 'own')));
     end if;
     insert into xt_legit values (m.tbl, m.cmd, m.col, v_legit);
   end loop;
+  if v_noclient is distinct from 'message_threads.client_id, message_threads.shift_id, message_threads.subcontractor_entity_id, secure_messages.thread_id' then
+    insert into xt_fail values (format('[G the UPDATE ties on columns no client may update changed: %s]', coalesce(v_noclient, '(none)')));
+  end if;
 end $$;
 
 -- T: every column the UPDATE guard re-checks (tg_person_refs_guard), per persona, with triggers on (the guard is a
@@ -1805,7 +1831,7 @@ declare
   v_personas text[] := array['anon', 'signup', 'family', 'client', 'partner', 'entity', 'worker_a', 'manager_a',
                              'company_admin_a', 'prtcas_operator', 'auditor'];
   v_rel regclass; v_row jsonb; v_old text; v_n_legacy int := 0; v_held text; v_own_err text; v_overwritten text;
-  v_try text;
+  v_try text; v_noclient text;
   v_ta uuid := (select v from xt_ctx where k = 'ta');
 begin
   set local session_replication_role = replica;
@@ -1913,7 +1939,12 @@ begin
                                            m.tbl, m.col, m.kind, v_pers, v_got));
       end if;
     end loop;
-    if v_legit is null and v_own_err is not null then
+    if v_legit is null
+       and not has_column_privilege('authenticated', v_rel, m.col, 'UPDATE') and not has_column_privilege('anon', v_rel, m.col, 'UPDATE') then
+      -- no client role may update this column at all (a column grant leaves it out); listed exactly below
+      v_noclient := coalesce(v_noclient || ', ', '') || m.tbl || '.' || m.col;
+      continue;
+    elsif v_legit is null and v_own_err is not null then
       -- no client may change this column at all: another trigger refuses it (e.g. a definer RPC must be used)
       v_held := coalesce(v_held || ', ', '') || m.tbl || '.' || m.col || ' (' || left(v_own_err, 60) || ')';
       continue;
@@ -1944,6 +1975,9 @@ begin
   end loop;
   if v_n_legacy < 100 then
     insert into xt_fail values (format('[T only %s historical-row edits passed]', v_n_legacy));
+  end if;
+  if v_noclient is distinct from 'message_threads.created_by, secure_messages.sender_id' then
+    insert into xt_fail values (format('[T the guarded columns no client may update changed: %s]', coalesce(v_noclient, '(none)')));
   end if;
   -- the columns another trigger already holds, so the guard cannot be the one refusing there
   if v_held is not null then
@@ -2208,9 +2242,12 @@ begin
     format($q$select public.create_pm_payment_batch(%L, %L::jsonb)$q$, be_a, jsonb_build_array(jsonb_build_object('invoice_id', rev_inv)))), 'err:42501');
 
   -- ---- N8 BYP-5 business_entity_documents (bed_member_rw keeps its writers; the tie stops other tenants) -------
+  -- OnboardingForm uploads the file to subcontractor-docs/<entity>/ before it files the row (bed_verification_guard
+  -- refuses a member's row naming any other file)
+  insert into storage.objects (bucket_id, name, owner, owner_id) values ('subcontractor-docs', be_a || '/xt_police-1.pdf', v_ent, v_ent::text);
   perform pg_temp.xt_check('N8 entity owner saves a new document without tenant_id (OnboardingForm insert)',
     pg_temp.xt_try('authenticated', v_ent, format($q$insert into public.business_entity_documents (entity_id, doc_type, reference_no, file_path, status, uploaded_at)
-      values (%L, 'xt_police', 'R1', 'x/y.pdf', 'pending', now())$q$, be_a)), 'rows:1');
+      values (%L, 'xt_police', 'R1', %L, 'pending', now())$q$, be_a, be_a || '/xt_police-1.pdf')), 'rows:1');
   perform pg_temp.xt_check('N8 entity owner updates its document (OnboardingForm update)',
     pg_temp.xt_try('authenticated', v_ent, format($q$update public.business_entity_documents set reference_no = 'R2', status = 'pending', uploaded_at = now() where id = %L$q$, doc_a)), 'rows:1');
   perform pg_temp.xt_check('N8 manager_a (staff of the entity''s tenant) verifies the document (SubcontractorReviewDialog)',
@@ -2426,6 +2463,9 @@ begin
     format($q$insert into public.notifications (tenant_id, user_id, title) values (%L, %L, 'XT stranger')$q$, v_ta, ctx ->> 'signup')), 'err:42501');
 
   -- ---- N18 V7 secure_messages.sender_id -----------------------------------------------------------------------------
+  -- worker_a created the thread and, as createThread does, is its first participant (20261114100000: a message goes
+  -- only into a thread its sender is in)
+  insert into public.thread_participants (thread_id, user_id, role) values (th, v_wrk, 'owner') returning id into tp_w;
   perform pg_temp.xt_check('N18 worker_a sends as manager_a', pg_temp.xt_try('authenticated', v_wrk,
     format($q$insert into public.secure_messages (tenant_id, thread_id, sender_id, encrypted_content) values (%L, %L, %L, 'x')$q$, v_ta, th, v_mgr)), 'err:42501');
   foreach v_pers in array v_personas loop
@@ -2452,7 +2492,6 @@ begin
 
   -- ---- N20 thread_participants (a line table: its tenant is its thread's) ------------------------------------------
   insert into public.message_threads (tenant_id, created_by, title) values (v_tb, v_mgr_b, 'XT thread B') returning id into th_b;
-  insert into public.thread_participants (thread_id, user_id, role) values (th, v_wrk, 'member') returning id into tp_w;
   foreach v_pers in array v_personas loop
     v_uid := ctx ->> v_pers; v_role := case when v_pers = 'anon' then 'anon' else 'authenticated' end;
     perform pg_temp.xt_check(format('N20 %s adds itself to tenant B''s thread', v_pers), pg_temp.xt_try(v_role, v_uid,
@@ -2643,6 +2682,112 @@ begin
   end if;
 end $$;
 
+-- C8 (task #23, 20261112100000) the gate excuses nothing but task #10's ndis_claims rows, on any table. Untied client
+-- writes are planted on every table the gate can judge - every RLS-enabled table in public (the nine below whatever
+-- their RLS) and storage.objects: one permissive policy for authenticated per command (INSERT WITH CHECK (true),
+-- UPDATE USING (true) WITH CHECK (true), DELETE USING (true)), with the command's grant where a task revoked it (the
+-- gate judges only writes a client role holds the privilege for), after the RESTRICTIVE literally-false policies that
+-- retire a command are dropped (the gate skips a retired command, so an exemption on it could not be seen). The gate
+-- must list every probe, with allowed_reason NULL everywhere but on ndis_claims, where it must be #10's reason
+-- exactly. So an exemption naming any other table - a dropped one put back, a new one, or #10's widened - fails here
+-- even while no real row matches it. The tables the dropped #4 / #5 / #7 exemptions named are also checked by name:
+-- audit_section_reviews (matched by LIKE), user_roles, user_role_history, auditor_accounts and auditor_assignments
+-- (auditor_* by LIKE), subcontractor_shift_claims, shift_authorized_amounts, help_guide_misses,
+-- platform_support_tickets. Planted here, rolled back with the suite.
+do $$
+declare
+  r record;
+  v_t text;
+  v_txt text;
+  v_n int;
+  c_reason constant text := 'task #10 owns the ndis_claims policies (reported in #12, fixed there)';
+  v_tables text[] := array['audit_section_reviews', 'user_roles', 'user_role_history', 'auditor_accounts',
+    'auditor_assignments', 'subcontractor_shift_claims', 'shift_authorized_amounts', 'help_guide_misses',
+    'platform_support_tickets'];
+begin
+  foreach v_t in array v_tables loop
+    if to_regclass('public.' || v_t) is null then
+      insert into xt_fail values (format('[C8 probe table public.%s is missing]', v_t));
+    end if;
+  end loop;
+  create temp table xt_c8_probe on commit drop as
+    select c.oid::regclass as rel, (c.oid::regclass)::text as tablename
+      from pg_class c
+     where (c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
+            and (c.relrowsecurity or c.relname = any(v_tables)))
+        or c.oid = 'storage.objects'::regclass;
+  select count(*) into v_n from xt_c8_probe;
+  if v_n is null or v_n < 400 then
+    insert into xt_fail values (format('[C8 only %s tables to probe (every RLS-enabled public table is expected, 400+)]',
+                                       coalesce(v_n::text, '<null>')));
+  end if;
+  for r in select pl.polrelid::regclass as rel, pl.polname
+             from pg_policy pl join xt_c8_probe p on p.rel = pl.polrelid
+            where not pl.polpermissive
+              and pl.polroles && array[0::oid, 'authenticated'::regrole::oid]
+              and (pg_get_expr(pl.polqual, pl.polrelid) = 'false' or pg_get_expr(pl.polwithcheck, pl.polrelid) = 'false') loop
+    execute format('drop policy %I on %s', r.polname, r.rel);
+  end loop;
+  for r in select p.rel from xt_c8_probe p loop
+    foreach v_t in array array['insert', 'update', 'delete'] loop
+      if not has_table_privilege('authenticated', r.rel, v_t) then
+        execute format('grant %s on %s to authenticated', v_t, r.rel);
+      end if;
+    end loop;
+    execute format('create policy xt_c8_untied_probe on %s for insert to authenticated with check (true)', r.rel);
+    execute format('create policy xt_c8_untied_probe_upd on %s for update to authenticated using (true) with check (true)', r.rel);
+    execute format('create policy xt_c8_untied_probe_del on %s for delete to authenticated using (true)', r.rel);
+  end loop;
+  create temp table xt_c8_gate on commit drop as select * from public.client_write_tie_gaps();
+  -- every probe is listed, for each command
+  select count(*), string_agg(x.miss, ', ' order by x.miss) into v_n, v_txt
+    from (select p.tablename || ' ' || cm.cmd as miss
+            from xt_c8_probe p
+            cross join (values ('xt_c8_untied_probe', 'INSERT'), ('xt_c8_untied_probe_upd', 'UPDATE'),
+                               ('xt_c8_untied_probe_del', 'DELETE')) cm(pol, cmd)
+           where not exists (select 1 from xt_c8_gate g
+                              where g.tablename = p.tablename and g.policyname = cm.pol and g.cmd = cm.cmd)) x;
+  if v_n is distinct from 0 then
+    insert into xt_fail values (format('[C8 the gate does not list %s planted probes: %s]',
+                                       coalesce(v_n::text, '<null>'), coalesce(left(v_txt, 2000), '<null>')));
+  end if;
+  -- no probe is excused, except on ndis_claims, where every one carries #10's reason exactly
+  select string_agg(distinct coalesce(g.tablename, '<null table>') || ' ' || g.cmd || ': ' || coalesce(g.allowed_reason, '<none>'),
+                    '; ') into v_txt
+    from xt_c8_gate g
+   where g.policyname in ('xt_c8_untied_probe', 'xt_c8_untied_probe_upd', 'xt_c8_untied_probe_del')
+     and case when g.tablename = 'ndis_claims' then g.allowed_reason is distinct from c_reason
+              else g.allowed_reason is not null end;
+  if v_txt is not null then
+    insert into xt_fail values ('[C8 the gate excuses a planted probe off ndis_claims, or not with #10''s reason on it: '
+                                || left(v_txt, 2000) || ']');
+  end if;
+  -- the nine tables the dropped exemptions named: the planted insert is listed with no owner's reason
+  select string_agg(x.t, ', ' order by x.t) into v_txt
+    from unnest(v_tables) x(t)
+   where to_regclass('public.' || x.t) is not null
+     and not exists (select 1 from xt_c8_gate g
+                      where g.tablename = x.t and g.policyname = 'xt_c8_untied_probe' and g.cmd = 'INSERT'
+                        and g.allowed_reason is null);
+  if v_txt is not null then
+    insert into xt_fail values ('[C8 the gate does not report the planted untied insert with allowed_reason NULL on: ' || v_txt || ']');
+  end if;
+  select count(distinct g.tablename) into v_n from xt_c8_gate g
+   where g.tablename = any(v_tables) and g.policyname = 'xt_c8_untied_probe' and g.allowed_reason is null;
+  if v_n is null or v_n < cardinality(v_tables) then
+    insert into xt_fail values (format('[C8 the gate reports the planted insert with allowed_reason NULL on only %s of %s tables]',
+                                       coalesce(v_n::text, '<null>'), cardinality(v_tables)));
+  end if;
+  -- the only rows the gate excuses, planted or not, are task #10's, on ndis_claims
+  select string_agg(distinct coalesce(g.tablename, '<null table>') || ': ' || g.allowed_reason, '; ') into v_txt
+    from xt_c8_gate g
+   where g.allowed_reason is not null
+     and (g.tablename is distinct from 'ndis_claims' or g.allowed_reason is distinct from c_reason);
+  if v_txt is not null then
+    insert into xt_fail values ('[C8 the gate excuses rows with a reason other than task #10''s on ndis_claims: ' || left(v_txt, 2000) || ']');
+  end if;
+end $$;
+
 -- report: every failure recorded above, through one NULL-safe accumulator
 do $$
 declare
@@ -2652,19 +2797,19 @@ declare
 begin
   select count(*) into v_n from xt_res;
   for r in select msg from xt_fail order by msg loop
-    fails := fails || coalesce(r.msg || ' ', '[cross_tenant_write_ties_regression.sql:2655 failure (message had a NULL part)]');
+    fails := fails || coalesce(r.msg || ' ', '[cross_tenant_write_ties_regression.sql:2765 failure (message had a NULL part)]');
   end loop;
   if v_n is null or v_n < 15000 then
-    fails := fails || coalesce(format('[G ran only %s probes] ', v_n), '[cross_tenant_write_ties_regression.sql:2658 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[G ran only %s probes] ', v_n), '[cross_tenant_write_ties_regression.sql:2768 failure (message had a NULL part)]');
   end if;
   select count(*) into v_n from xt_tres;
   if v_n is null or v_n < 4000 then
-    fails := fails || coalesce(format('[T ran only %s probes] ', v_n), '[cross_tenant_write_ties_regression.sql:2662 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[T ran only %s probes] ', v_n), '[cross_tenant_write_ties_regression.sql:2772 failure (message had a NULL part)]');
   end if;
   if fails is distinct from '' then
     raise exception 'cross-tenant write ties regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
-  raise notice 'cross-tenant write ties regression PASS (G: % ties, % probes; T: % guarded columns, % probes; N1-N20; C1-C7)',
+  raise notice 'cross-tenant write ties regression PASS (G: % ties, % probes; T: % guarded columns, % probes; N1-N20; C1-C8)',
     (select count(*) from xt_tie), (select count(*) from xt_res), (select count(*) from xt_trig), (select count(*) from xt_tres);
 end $$;
 

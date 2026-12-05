@@ -1,0 +1,95 @@
+//! ProtectorCare API.
+//!
+//! Every request that touches data runs inside one transaction that first tells Postgres who is calling
+//! (`db::begin`). Row-level security and the schema's own functions then decide what the caller may see or do,
+//! exactly as they are tested in `supabase/tests`.
+
+pub mod auth;
+pub mod config;
+pub mod db;
+pub mod error;
+pub mod functions;
+pub mod rest;
+pub mod routes;
+pub mod signin;
+
+use axum::http::{HeaderName, HeaderValue, Method, header};
+use sqlx::PgPool;
+use std::sync::Arc;
+use tokio::sync::Semaphore;
+use tower_http::cors::{AllowOrigin, CorsLayer};
+
+#[derive(Clone)]
+pub struct AppState {
+    pub pool: PgPool,
+    pub config: Arc<config::Config>,
+    /// The sign-in service's connections. Private to the crate so that only `signin` can reach the account tables.
+    pub(crate) auth_pool: PgPool,
+    /// Password checks are deliberately slow; this caps how many run at once so they cannot take every core.
+    pub(crate) password_checks: Arc<Semaphore>,
+    /// For the bridge to the data API.
+    pub(crate) http: reqwest::Client,
+    /// The bridge's requests in flight: signed-in callers, and signed-out callers separately.
+    pub(crate) rest_slots: Arc<Semaphore>,
+    pub(crate) rest_slots_anon: Arc<Semaphore>,
+    pub(crate) rate_limiter: Arc<functions::RateLimiter>,
+}
+
+impl AppState {
+    pub fn new(pool: PgPool, auth_pool: PgPool, config: config::Config) -> Self {
+        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
+        let rest_timeout = std::time::Duration::from_secs(config.postgrest_timeout_seconds as u64);
+        Self {
+            pool,
+            auth_pool,
+            config: Arc::new(config),
+            password_checks: Arc::new(Semaphore::new(cores.max(2))),
+            // To a fixed private address only: a time limit on every call, no proxy from the environment, and a
+            // redirect is an answer to pass back, never one to follow.
+            http: reqwest::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(3))
+                .timeout(rest_timeout)
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("an HTTP client with only time limits set"),
+            rest_slots: Arc::new(Semaphore::new(rest::MAX_IN_FLIGHT_SIGNED_IN)),
+            rest_slots_anon: Arc::new(Semaphore::new(rest::MAX_IN_FLIGHT_ANON)),
+            rate_limiter: Arc::default(),
+        }
+    }
+}
+
+pub fn app(state: AppState) -> axum::Router {
+    signin::warm_up();
+    let origins: Vec<HeaderValue> = state
+        .config
+        .allowed_origins
+        .iter()
+        .filter_map(|o| o.parse().ok())
+        .collect();
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::list(origins))
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            HeaderName::from_static("apikey"),
+            HeaderName::from_static("x-client-info"),
+            HeaderName::from_static("x-supabase-api-version"),
+            HeaderName::from_static("prefer"),
+            HeaderName::from_static("range"),
+            HeaderName::from_static("range-unit"),
+            HeaderName::from_static("accept-profile"),
+            HeaderName::from_static("content-profile"),
+        ])
+        .expose_headers([
+            HeaderName::from_static("content-range"),
+            HeaderName::from_static("range-unit"),
+        ]);
+    routes::router()
+        .fallback(routes::not_found)
+        .with_state(state)
+        .layer(cors)
+        .layer(tower_http::trace::TraceLayer::new_for_http())
+}

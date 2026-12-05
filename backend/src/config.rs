@@ -1,0 +1,230 @@
+use anyhow::{Context, Result};
+
+/// The longest lifetime any setting may ask for: 400 days, in seconds.
+const MAX_SECONDS: i64 = 400 * 24 * 3600;
+
+pub struct Config {
+    /// Connection string for the `authenticator` login (never a superuser: it must not bypass row-level security).
+    pub database_url: String,
+    /// Connection string for the sign-in service's own login (`supabase_auth_admin`).
+    pub auth_database_url: String,
+    /// Secret that signs and verifies access tokens (HS256). Must not be shared with any other token issuer.
+    pub jwt_secret: String,
+    /// The `iss` claim this service puts in the tokens it signs, and the only one it accepts.
+    pub jwt_issuer: String,
+    /// The public key the browser client sends when nobody is signed in. A bearer token equal to it is `anon`.
+    pub anon_key: Option<String>,
+    /// Where the data API (PostgREST) listens, on a private address. Unset: `/rest/v1` is not served.
+    pub postgrest_url: Option<String>,
+    /// The longest one call to the data API may take, in seconds.
+    pub postgrest_timeout_seconds: i64,
+    pub bind_addr: String,
+    /// Lifetime of an access token, in seconds.
+    pub access_token_ttl: i64,
+    /// A session that is not refreshed for this long ends, in seconds.
+    pub session_idle_seconds: i64,
+    /// A session ends this long after sign-in whatever happens, in seconds.
+    pub session_max_seconds: i64,
+    /// Browser origins allowed to call the API. Empty means no cross-origin browser access.
+    pub allowed_origins: Vec<String>,
+}
+
+impl Config {
+    pub fn from_env() -> Result<Self> {
+        Self::from_vars(|name| std::env::var(name).ok())
+    }
+
+    /// Build and check the configuration from a lookup of named settings.
+    pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Result<Self> {
+        let required = |name: &str| {
+            var(name)
+                .filter(|v| !v.is_empty())
+                .with_context(|| format!("{name} is not set"))
+        };
+        let seconds = |name: &str, default: i64| -> Result<i64> {
+            let Some(v) = var(name) else {
+                return Ok(default);
+            };
+            let n: i64 = v
+                .parse()
+                .with_context(|| format!("{name} must be a number of seconds"))?;
+            anyhow::ensure!(
+                (1..=MAX_SECONDS).contains(&n),
+                "{name} must be between 1 second and 400 days"
+            );
+            Ok(n)
+        };
+
+        let jwt_secret = required("JWT_SECRET")?;
+        anyhow::ensure!(jwt_secret.len() >= 32, "JWT_SECRET must be at least 32 characters");
+        let jwt_issuer = var("JWT_ISSUER").unwrap_or_else(|| "protectorcare-api".into());
+        anyhow::ensure!(!jwt_issuer.trim().is_empty(), "JWT_ISSUER must not be empty");
+        let anon_key = var("ANON_KEY").filter(|k| !k.is_empty());
+        anyhow::ensure!(
+            anon_key.as_deref() != Some(jwt_secret.as_str()),
+            "ANON_KEY is public: it must not be the JWT_SECRET"
+        );
+
+        // The bridge speaks plain HTTP to the data API, so that address must be a private one beside this service.
+        let postgrest_url = var("POSTGREST_URL").filter(|u| !u.is_empty());
+        if let Some(url) = &postgrest_url {
+            let ok = reqwest::Url::parse(url).is_ok_and(|u| {
+                u.scheme() == "http"
+                    && u.host_str().is_some()
+                    && u.query().is_none()
+                    && u.fragment().is_none()
+                    && u.username().is_empty()
+                    && u.password().is_none()
+            });
+            anyhow::ensure!(
+                ok,
+                "POSTGREST_URL must be http://host[:port][/path] with no credentials, query or fragment"
+            );
+        }
+
+        let mut allowed_origins = Vec::new();
+        for origin in var("ALLOWED_ORIGINS")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|o| !o.is_empty())
+        {
+            let ok = (origin.starts_with("https://") || origin.starts_with("http://"))
+                && !origin.ends_with('/')
+                && !origin.contains('*')
+                && origin.parse::<axum::http::HeaderValue>().is_ok()
+                && origin.splitn(4, '/').count() == 3;
+            anyhow::ensure!(
+                ok,
+                "ALLOWED_ORIGINS: {origin:?} is not an origin (scheme://host[:port], no path, no wildcard)"
+            );
+            allowed_origins.push(origin.to_string());
+        }
+
+        let config = Self {
+            database_url: required("DATABASE_URL")?,
+            auth_database_url: required("AUTH_DATABASE_URL")?,
+            jwt_secret,
+            jwt_issuer,
+            anon_key,
+            postgrest_url,
+            postgrest_timeout_seconds: seconds("POSTGREST_TIMEOUT_SECONDS", 15)?,
+            bind_addr: var("BIND_ADDR").unwrap_or_else(|| "127.0.0.1:8787".into()),
+            access_token_ttl: seconds("ACCESS_TOKEN_TTL", 3600)?,
+            session_idle_seconds: seconds("SESSION_IDLE_SECONDS", 7 * 24 * 3600)?,
+            session_max_seconds: seconds("SESSION_MAX_SECONDS", 30 * 24 * 3600)?,
+            allowed_origins,
+        };
+        anyhow::ensure!(
+            config.session_idle_seconds > config.access_token_ttl,
+            "SESSION_IDLE_SECONDS must be longer than ACCESS_TOKEN_TTL"
+        );
+        anyhow::ensure!(
+            config.session_max_seconds >= config.session_idle_seconds,
+            "SESSION_MAX_SECONDS must not be shorter than SESSION_IDLE_SECONDS"
+        );
+        Ok(config)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECRET: &str = "0123456789abcdef0123456789abcdef";
+
+    fn config(overrides: &[(&str, &str)]) -> Result<Config> {
+        let mut vars = vec![
+            ("DATABASE_URL", "postgres://a"),
+            ("AUTH_DATABASE_URL", "postgres://b"),
+            ("JWT_SECRET", SECRET),
+        ];
+        for (name, value) in overrides {
+            vars.retain(|(n, _)| n != name);
+            vars.push((name, value));
+        }
+        Config::from_vars(|name| vars.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string()))
+    }
+
+    #[test]
+    fn defaults() {
+        let c = config(&[]).unwrap();
+        assert_eq!(
+            (c.access_token_ttl, c.session_idle_seconds, c.session_max_seconds),
+            (3600, 604_800, 2_592_000)
+        );
+        assert_eq!(
+            (c.jwt_issuer.as_str(), c.anon_key, c.allowed_origins.len()),
+            ("protectorcare-api", None, 0)
+        );
+    }
+
+    #[test]
+    fn accepts_a_sensible_configuration() {
+        let c = config(&[
+            ("ALLOWED_ORIGINS", "https://app.example.test, http://localhost:8080"),
+            ("ANON_KEY", "public-key"),
+            ("POSTGREST_URL", "http://127.0.0.1:3000/base"),
+            ("SESSION_IDLE_SECONDS", "7200"),
+            ("SESSION_MAX_SECONDS", "7200"),
+        ])
+        .unwrap();
+        assert_eq!(c.allowed_origins, ["https://app.example.test", "http://localhost:8080"]);
+        assert_eq!(c.anon_key.as_deref(), Some("public-key"));
+    }
+
+    #[test]
+    fn refuses_unsafe_or_meaningless_settings() {
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            ("no secret", &[("JWT_SECRET", "")]),
+            ("short secret", &[("JWT_SECRET", "too-short")]),
+            ("no database", &[("DATABASE_URL", "")]),
+            ("no sign-in database", &[("AUTH_DATABASE_URL", "")]),
+            ("empty issuer", &[("JWT_ISSUER", " ")]),
+            ("public key equals the secret", &[("ANON_KEY", SECRET)]),
+            ("wildcard origin", &[("ALLOWED_ORIGINS", "*")]),
+            ("wildcard subdomain", &[("ALLOWED_ORIGINS", "https://*.example.test")]),
+            (
+                "origin with a trailing slash",
+                &[("ALLOWED_ORIGINS", "https://app.example.test/")],
+            ),
+            (
+                "origin with a path",
+                &[("ALLOWED_ORIGINS", "https://app.example.test/app")],
+            ),
+            ("origin without a scheme", &[("ALLOWED_ORIGINS", "app.example.test")]),
+            (
+                "one bad origin among good ones",
+                &[("ALLOWED_ORIGINS", "https://app.example.test,nonsense")],
+            ),
+            ("zero ttl", &[("ACCESS_TOKEN_TTL", "0")]),
+            ("negative ttl", &[("ACCESS_TOKEN_TTL", "-5")]),
+            ("ttl not a number", &[("ACCESS_TOKEN_TTL", "1h")]),
+            ("absurd lifetime", &[("SESSION_MAX_SECONDS", "99999999999")]),
+            ("idle not longer than a token", &[("SESSION_IDLE_SECONDS", "3600")]),
+            ("absolute shorter than idle", &[("SESSION_MAX_SECONDS", "86400")]),
+            ("data API over https", &[("POSTGREST_URL", "https://rest.example.test")]),
+            (
+                "data API with credentials",
+                &[("POSTGREST_URL", "http://user:pw@127.0.0.1:3000")],
+            ),
+            (
+                "data API with a query",
+                &[("POSTGREST_URL", "http://127.0.0.1:3000/?x=1")],
+            ),
+            (
+                "data API with a fragment",
+                &[("POSTGREST_URL", "http://127.0.0.1:3000/#x")],
+            ),
+            (
+                "data API with a user name",
+                &[("POSTGREST_URL", "http://user@127.0.0.1:3000")],
+            ),
+            ("data API not a URL", &[("POSTGREST_URL", "127.0.0.1:3000")]),
+            ("data API timeout of zero", &[("POSTGREST_TIMEOUT_SECONDS", "0")]),
+        ];
+        for (name, overrides) in cases {
+            assert!(config(overrides).is_err(), "{name}");
+        }
+    }
+}
