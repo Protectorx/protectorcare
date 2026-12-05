@@ -8,6 +8,7 @@ pub mod account;
 pub mod auth;
 pub mod config;
 pub mod db;
+pub mod email_dispatch;
 pub mod error;
 pub mod functions;
 mod mail;
@@ -15,6 +16,7 @@ mod net;
 pub mod rest;
 pub mod routes;
 pub mod signin;
+mod sigv4;
 
 use axum::http::{HeaderName, HeaderValue, Method, header};
 use sqlx::PgPool;

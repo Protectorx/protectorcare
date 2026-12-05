@@ -46,6 +46,11 @@ pub fn config() -> Config {
         turnstile_secret: None,
         turnstile_verify_url: protectorcare_api::config::DEFAULT_TURNSTILE_VERIFY_URL.into(),
         client_ip_header: None,
+        ses_access_key_id: None,
+        ses_secret_access_key: None,
+        ses_region: "ap-southeast-2".into(),
+        ses_configuration_set: None,
+        ses_endpoint: None,
     }
 }
 

@@ -27,6 +27,26 @@ async fn main() -> anyhow::Result<()> {
         }
     });
     // with the address of each connection, which the public forms' rate limits are keyed on
+    // The email dispatcher: a pass over the queues every few seconds, one pass at a time.
+    let dispatcher = state.clone();
+    tokio::spawn(async move {
+        if !protectorcare_api::email_dispatch::configured(&dispatcher) {
+            tracing::warn!("SES is not configured: queued email will wait, nothing is sent");
+            return;
+        }
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(10));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            match protectorcare_api::email_dispatch::drain(&dispatcher).await {
+                Ok(outcome) if outcome.sent > 0 || outcome.stopped.is_some() => {
+                    tracing::info!(sent = outcome.sent, stopped = outcome.stopped, "email dispatch");
+                }
+                Ok(_) => {}
+                Err(e) => tracing::error!(error = %e, "email dispatch failed"),
+            }
+        }
+    });
     axum::serve(
         listener,
         app(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),

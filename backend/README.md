@@ -37,6 +37,9 @@ To start the service, set these and `cargo run` (it listens on `127.0.0.1:8787` 
 | `ALLOWED_ORIGINS` | comma-separated browser origins allowed to call the API, each `scheme://host[:port]` with no path or wildcard (default none) |
 | `SITE_URL` | the app's own address, `scheme://host[:port]`. Links in emails point here. Unset: sign-up and password reset are not served |
 | `TURNSTILE_SECRET_KEY` | the Cloudflare Turnstile secret for the sign-up form. Unset: the spam check is skipped (a warning is logged) |
+| `SES_AWS_ACCESS_KEY_ID`, `SES_AWS_SECRET_ACCESS_KEY` | Amazon SES credentials for outgoing email, set together. Unset: nothing is sent and queued email waits |
+| `SES_AWS_REGION` | the region email is sent through (default `ap-southeast-2`) |
+| `SES_CONFIGURATION_SET` | the SES configuration set for platform email (it routes bounce and complaint events) |
 | `CLIENT_IP_HEADER` | the header in which the hosting layer reports the visitor's address, for example `cf-connecting-ip` or `x-forwarded-for`. Set it only when every request passes through that layer. Unset: the connection's own address is used |
 
 Settings are checked at start-up; an unsafe or meaningless value stops the service with the reason.
@@ -89,9 +92,8 @@ no insert, delete or password privilege on the accounts table and cannot write a
 session tables, so this narrows what a mistake in the service can do; it is not a barrier against someone who
 has taken over that login.
 
-Emails are not sent by this service. A message is written to the `auth_emails` queue and `email_send_log`, the
-same ones the platform's email dispatcher reads. Until that dispatcher is ported and running, queued emails
-wait; in development, read the link from the queue:
+An account email is written to the `auth_emails` queue and `email_send_log`; the dispatcher (below) sends it.
+In development, with no SES credentials, read the link from the queue:
 `select message ->> 'text' from pgmq.q_auth_emails order by msg_id desc limit 1`.
 
 Differences from the hosted auth service this replaces, on purpose:
@@ -142,6 +144,40 @@ Known limits:
   `ca-certificates`. `tests/account.rs` has a test of the real connection to Cloudflare that runs only with
   `cargo test -- --ignored`.
 
+## Email
+
+`src/email_dispatch.rs` sends what is queued in `auth_emails` and `transactional_emails`, through Amazon SES
+(API v2, signed in `src/sigv4.rs`). It is ported from the `process-email-queue` edge function and keeps its
+rules, which are listed at the top of the file and pinned by `tests/email_dispatch.rs`. It runs inside the
+service every ten seconds; there is no endpoint that triggers it. Several instances of the service can run it
+at once: a message one of them has claimed is hidden from the others for thirty seconds.
+
+`/functions/v1/handle-email-unsubscribe` is the link and one-click header in ordinary mail. `GET` only checks
+the token; `POST` unsubscribes.
+
+Differences from the edge function, on purpose:
+
+- No endpoint and no service token: the old function was called over HTTP by a database job every two minutes.
+- "Sent" is logged and the message removed from its queue in one transaction, and so is an unsubscribe (token
+  used, address suppressed). Before, each was two separate writes.
+- A message whose recipient is not a single plain address, or that has no subject or no body, goes to the
+  dead-letter queue with the reason instead of being handed to SES.
+- Unsubscribing does not replace a stronger reason already on the suppression list (a bounce or a complaint).
+  Before, it overwrote it, after which account emails to a bounced address were sent again.
+- The unsubscribe link points at `SITE_URL`, not at the Supabase project.
+
+Known limits:
+
+- A crash between SES accepting a message and the "sent" record being written sends that message twice (once
+  the claim runs out). The idempotency key narrows this for producers that set one; nothing closes it.
+- After "slow down" from SES the pause is always 60 seconds; SES's own hint is not read.
+- Bounce and complaint events from SES (`ses-sns-events`), the tenant-domain refresh job and the email
+  preview function are not ported. Until the first is, the suppression list only grows by unsubscribes.
+- The stand-in for SES in the tests checks the shape of the signature, not its value; the signing itself is
+  checked against AWS's published test vectors. Nothing here has sent through the real SES.
+- The schema's `drain_email_queue` job still names the old function; it does nothing here and should be
+  dropped at cut-over.
+
 ## The bridge to the data API
 
 While screens still query tables directly, `/rest/v1/*` is passed to PostgREST (open source; the `rest` service
@@ -188,6 +224,7 @@ Known limits:
 | --- | --- |
 | `rate-limit` | The count the sign-in, sign-up, reset and demo forms ask before submitting. In memory per running service, as before; the limits that protect accounts are enforced in `signin`. |
 | `public-signup` | The public sign-up form: spam check, limits, an unconfirmed account and its confirmation email. See "Accounts" above. |
+| `handle-email-unsubscribe` | The unsubscribe link and one-click header. See "Email" above. |
 | `atomic-onboard` | A new login creates its organisation. One transaction, so it is all or nothing. Holds no module list or caps: `plan_default_modules` and `plan_max_modules` in the schema decide them. Sample data (`seed_demo_data`) is not ported: the organisation is created and the answer says the sample set was not loaded. |
 
 A function that must act beyond the caller's own rights runs its transaction as `service_role`, after checking
