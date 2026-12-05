@@ -35,9 +35,12 @@ fn field(text: &str, low: u32, high: u32) -> Option<u64> {
         } else if let Some((from, to)) = range.split_once('-') {
             (number(from)?, number(to)?)
         } else {
+            // a step needs a range or `*` to step through: "5/15" is not a form pg_cron takes
+            if part.contains('/') {
+                return None;
+            }
             let value = number(range)?;
-            // "5/15" means from 5 to the end, every 15
-            (value, if part.contains('/') { high } else { value })
+            (value, value)
         };
         if from < low || to > high || from > to {
             return None;
@@ -74,8 +77,9 @@ impl Schedule {
             days_of_month: field(day_of_month, 1, 31)? as u32,
             months: field(month, 1, 12)? as u16,
             days_of_week: days_of_week as u8,
-            day_of_month_restricted: *day_of_month != "*",
-            day_of_week_restricted: *day_of_week != "*",
+            // as cron has it: a field that starts with `*` (`*`, `*/2`) is not a restriction for this purpose
+            day_of_month_restricted: !day_of_month.starts_with('*'),
+            day_of_week_restricted: !day_of_week.starts_with('*'),
         })
     }
 
@@ -183,12 +187,16 @@ mod tests {
         assert!(fires("5-20/5,50 9-17 * * 1-5", at(2026, 12, 7, 17, 50)));
         assert!(!fires("5-20/5,50 9-17 * * 1-5", at(2026, 12, 7, 9, 25)));
         assert!(!fires("5-20/5,50 9-17 * * 1-5", at(2026, 12, 6, 9, 15)), "a Sunday");
-        assert!(fires("10/20 * * * *", at(2026, 12, 6, 9, 50)));
-        assert!(!fires("10/20 * * * *", at(2026, 12, 6, 9, 0)));
+        assert!(fires("10-59/20 * * * *", at(2026, 12, 6, 9, 50)));
+        assert!(!fires("10-59/20 * * * *", at(2026, 12, 6, 9, 0)));
         // both day fields given: either is enough (the 13th, or any Friday)
         assert!(fires("0 0 13 * 5", at(2026, 12, 13, 0, 0)));
         assert!(fires("0 0 13 * 5", at(2026, 12, 11, 0, 0)));
         assert!(!fires("0 0 13 * 5", at(2026, 12, 12, 0, 0)));
+        // but a stepped star is not a restriction: every other day AND a Monday, not every other day OR Mondays
+        assert!(fires("0 0 */2 * 1", at(2026, 12, 7, 0, 0)), "the 7th, a Monday");
+        assert!(!fires("0 0 */2 * 1", at(2026, 12, 9, 0, 0)), "the 9th, a Wednesday");
+        assert!(!fires("0 0 */2 * 1", at(2026, 12, 14, 0, 0)), "a Monday, but the 14th");
         // a day that some months do not have simply does not come round in them
         assert!(!fires("0 0 31 * *", at(2026, 11, 30, 0, 0)));
         assert!(fires("0 0 31 * *", at(2026, 12, 31, 0, 0)));
@@ -208,6 +216,7 @@ mod tests {
             "* * * * 8",
             "*/0 * * * *",
             "5-1 * * * *",
+            "5/15 * * * *",
             "a * * * *",
             "-1 * * * *",
             "+5 * * * *",

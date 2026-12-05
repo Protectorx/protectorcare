@@ -106,10 +106,10 @@ async fn main() -> anyhow::Result<()> {
     })
     .await?;
     let _ = tokio::time::timeout(std::time::Duration::from_secs(15), dispatching).await;
-    // The job runner starts nothing new once told to stop. A job still running then is cut off when the
-    // process exits; its run is closed as failed by the next runner.
+    // The job runner starts nothing new once told to stop, gives running jobs a few seconds, then asks the
+    // database to stop them, so each ends rolled back and recorded.
     if let Some(running_jobs) = running_jobs {
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), running_jobs).await;
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(15), running_jobs).await;
     }
     Ok(())
 }

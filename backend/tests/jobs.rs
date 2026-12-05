@@ -1,5 +1,6 @@
 //! The job runner, against the development database. Each test registers jobs of its own under a name no other
-//! test uses, and its runner looks at those alone: the platform's real jobs are never set running here.
+//! test uses, and its runner looks at those alone: the platform's real jobs are never set running here. Each test
+//! removes its jobs when it ends, and what a test that failed left behind is swept up by the next run.
 
 mod common;
 
@@ -21,31 +22,43 @@ struct World {
     prefix: String,
 }
 
-async fn world_with_timeout(seconds: i64) -> World {
+async fn world_with(timeout_seconds: i64, grace_seconds: u64) -> World {
     let admin = admin().await;
-    // tests start at the same moment: one at a time through the creation of the shared table
+    let prefix = format!("jrt-{}-", Uuid::new_v4().simple());
+    // tests start at the same moment: one at a time through the shared set-up
     let mut tx = admin.begin().await.unwrap();
     sqlx::query("select pg_advisory_xact_lock(7001)")
         .execute(&mut *tx)
         .await
         .unwrap();
-    sqlx::query(
-        "create table if not exists cron.runner_test_marks            (job text, app text, path text, who text, at timestamptz not null default now())",
-    )
-    .execute(&mut *tx)
-    .await
-    .unwrap();
+    for statement in [
+        "create table if not exists cron.runner_test_marks \
+           (job text, app text, path text, who text, at timestamptz not null default now())",
+        "create table if not exists cron.runner_test_live (prefix text primary key, started timestamptz not null default now())",
+        // what earlier test runs left registered (a test that failed never got to remove its jobs)
+        "delete from cron.runner_test_live where started < now() - interval '10 minutes'",
+        "delete from cron.job j where j.jobname like 'jrt-%' \
+            and not exists (select 1 from cron.runner_test_live l where j.jobname like l.prefix || '%')",
+        "delete from cron.runner_test_marks where at < now() - interval '1 day'",
+    ] {
+        sqlx::query(statement).execute(&mut *tx).await.unwrap();
+    }
+    sqlx::query("insert into cron.runner_test_live (prefix) values ($1)")
+        .bind(&prefix)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
-    let prefix = format!("jrt-{}-", Uuid::new_v4().simple());
-    let runner = Runner::connect(&owner_url(), seconds)
+    let runner = Runner::connect(&owner_url(), timeout_seconds)
         .await
         .unwrap()
+        .with_grace(grace_seconds)
         .limited_to(&prefix);
     World { admin, runner, prefix }
 }
 
 async fn world() -> World {
-    world_with_timeout(60).await
+    world_with(60, 30).await
 }
 
 impl World {
@@ -90,24 +103,25 @@ impl World {
     async fn pass(&self, minute: DateTime<Utc>) -> Vec<(String, Outcome)> {
         self.runner.run_due(minute).await.unwrap()
     }
-}
 
-impl Drop for World {
-    fn drop(&mut self) {
-        // leave no test job registered for a real runner to find
-        let (admin, prefix) = (self.admin.clone(), self.prefix.clone());
-        tokio::spawn(async move {
-            let _ = sqlx::query("delete from cron.job where jobname like $1 || '%'")
-                .bind(prefix)
-                .execute(&admin)
-                .await;
-        });
+    /// Remove this test's jobs, so that nothing of it is left for a real runner to find.
+    async fn done(self) {
+        sqlx::query("delete from cron.job where jobname like $1 || '%'")
+            .bind(&self.prefix)
+            .execute(&self.admin)
+            .await
+            .unwrap();
+        sqlx::query("delete from cron.runner_test_live where prefix = $1")
+            .bind(&self.prefix)
+            .execute(&self.admin)
+            .await
+            .unwrap();
     }
 }
 
 const EVERY_MINUTE: &str = "* * * * *";
 
-/// A schedule that does not fire in the minute containing `now`.
+/// A schedule that does not fire in the minute containing `now`, nor in the one after.
 fn not_now(now: DateTime<Utc>) -> String {
     format!("{} * * * *", (now.minute() + 30) % 60)
 }
@@ -117,6 +131,17 @@ fn outcome<'a>(outcomes: &'a [(String, Outcome)], job: &str) -> Option<&'a Outco
         .iter()
         .find(|(name, _)| name == job)
         .map(|(_, outcome)| outcome)
+}
+
+fn failed_with(outcomes: &[(String, Outcome)], job: &str, expected: &str) {
+    let Some(Outcome::Failed(why)) = outcome(outcomes, job) else {
+        panic!("{job}: {outcomes:?}");
+    };
+    assert!(why.contains(expected), "{job}: {why}");
+}
+
+fn as_the_runner() -> Vec<(String, String, String)> {
+    vec![("pg_cron".to_string(), "cron".to_string(), "postgres".to_string())]
 }
 
 #[tokio::test]
@@ -130,28 +155,52 @@ async fn a_due_job_runs_once_as_a_scheduled_job_and_its_run_is_recorded() {
     assert_eq!(outcome(&outcomes, &due), Some(&Outcome::Succeeded));
     assert_eq!(outcome(&outcomes, &later), None, "not due, not mentioned");
     // it ran once, on a connection the schema recognises as a scheduled job's, as the login the runner was given
-    assert_eq!(
-        w.marks(&due).await,
-        [("pg_cron".to_string(), "cron".to_string(), "postgres".to_string())]
-    );
+    assert_eq!(w.marks(&due).await, as_the_runner());
     assert!(w.marks(&later).await.is_empty());
     assert_eq!(w.runs(&due).await, [("succeeded".to_string(), None)]);
-    let (finished, command): (bool, String) = sqlx::query_as(
-        "select d.end_time >= d.start_time, d.command from cron.job_run_details d join cron.job j on j.jobid = d.jobid \
-          where j.jobname = $1",
+    let (finished, command, for_this_minute): (bool, String, bool) = sqlx::query_as(
+        "select d.end_time >= d.start_time, d.command, d.scheduled_for = date_trunc('minute', $2::timestamptz) \
+           from cron.job_run_details d join cron.job j on j.jobid = d.jobid where j.jobname = $1",
     )
     .bind(&due)
+    .bind(now)
     .fetch_one(&w.admin)
     .await
     .unwrap();
-    assert!(finished && command.contains("runner_test_marks"));
+    assert!(finished && for_this_minute && command.contains("runner_test_marks"));
 
     // another pass over the same minute (a second instance, or this one coming round again) does not run it again
     for _ in 0..3 {
         assert_eq!(outcome(&w.pass(now).await, &due), Some(&Outcome::AlreadyDone));
     }
+    // nor does one that is seconds off within the same minute, as an instance with a slightly different clock is
+    let same_minute = now.with_second((now.second() + 30) % 60).unwrap();
+    assert_eq!(outcome(&w.pass(same_minute).await, &due), Some(&Outcome::AlreadyDone));
     assert_eq!(w.marks(&due).await.len(), 1);
     assert_eq!(w.runs(&due).await.len(), 1);
+    // the next minute is another run
+    assert_eq!(
+        outcome(&w.pass(now + Duration::minutes(1)).await, &due),
+        Some(&Outcome::Succeeded)
+    );
+    assert_eq!(w.marks(&due).await.len(), 2);
+    w.done().await;
+}
+
+#[tokio::test]
+async fn a_minute_is_run_once_whatever_the_clocks_of_the_service_and_the_database_say() {
+    let w = world().await;
+    // The minute a run is for is the one the runner was asked about, not when the database says it started: a
+    // minute well in the past or the future is still run exactly once.
+    let job = w.job("skewed", EVERY_MINUTE, "{mark}").await;
+    for minute in [Utc::now() - Duration::minutes(90), Utc::now() + Duration::minutes(90)] {
+        assert_eq!(outcome(&w.pass(minute).await, &job), Some(&Outcome::Succeeded));
+        for _ in 0..2 {
+            assert_eq!(outcome(&w.pass(minute).await, &job), Some(&Outcome::AlreadyDone));
+        }
+    }
+    assert_eq!(w.marks(&job).await.len(), 2);
+    w.done().await;
 }
 
 #[tokio::test]
@@ -176,52 +225,80 @@ async fn several_instances_passing_at_once_run_a_job_once() {
     assert_eq!(ran, 1);
     assert_eq!(w.marks(&job).await.len(), 1);
     assert_eq!(w.runs(&job).await.len(), 1);
+    w.done().await;
 }
 
 #[tokio::test]
-async fn a_job_does_not_overlap_itself() {
+async fn a_slow_job_delays_nothing_but_its_own_next_run() {
     let w = world().await;
     let now = Utc::now();
-    let slow = w.job("slow", EVERY_MINUTE, "select pg_sleep(2); {mark}").await;
-    let first = {
-        let runner = w.runner.clone();
-        tokio::spawn(async move { runner.run_due(now).await.unwrap() })
-    };
+    let slow = w.job("slow", EVERY_MINUTE, "select pg_sleep(3); {mark}").await;
+    let quick = w.job("quick", EVERY_MINUTE, "{mark}").await;
+
+    // starting a minute's jobs does not wait for them
+    let before = std::time::Instant::now();
+    let first = w.runner.start_due(now).await.unwrap();
+    assert!(
+        before.elapsed() < std::time::Duration::from_secs(1),
+        "{:?}",
+        before.elapsed()
+    );
+
+    // the next minute comes round while the slow job is still running
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    // the next minute comes round while the job is still running
+    let before = std::time::Instant::now();
     let second = w.pass(now + Duration::minutes(1)).await;
+    assert!(
+        before.elapsed() < std::time::Duration::from_secs(2),
+        "the quick job did not wait behind the slow one"
+    );
+    assert_eq!(outcome(&second, &quick), Some(&Outcome::Succeeded));
+    // the slow job does not overlap itself: it sits this one out
     assert_eq!(outcome(&second, &slow), Some(&Outcome::AlreadyDone));
-    assert_eq!(outcome(&first.await.unwrap(), &slow), Some(&Outcome::Succeeded));
+
+    for started in first {
+        let (name, outcome) = started.outcome().await;
+        assert_eq!(outcome, Outcome::Succeeded, "{name}");
+    }
     assert_eq!(w.marks(&slow).await.len(), 1);
+    assert_eq!(w.marks(&quick).await.len(), 2);
+    w.done().await;
 }
 
 #[tokio::test]
 async fn a_failing_or_overlong_job_is_recorded_as_failed_and_holds_nothing_else_up() {
-    let w = world_with_timeout(1).await;
+    let w = world_with(1, 1).await;
     let now = Utc::now();
     let broken = w.job("broken", EVERY_MINUTE, "select 1 / 0").await;
     let missing = w
         .job("missing", EVERY_MINUTE, "select public.no_such_function_exists()")
         .await;
     let endless = w.job("endless", EVERY_MINUTE, "select pg_sleep(30); {mark}").await;
+    // lifts the database's limit for itself; the runner's own limit still ends it
+    let defiant = w
+        .job(
+            "defiant",
+            EVERY_MINUTE,
+            "set statement_timeout = 0; select pg_sleep(6); {mark}",
+        )
+        .await;
     let fine = w.job("fine", EVERY_MINUTE, "{mark}").await;
 
     let started = std::time::Instant::now();
     let outcomes = w.pass(now).await;
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(10),
-        "the endless job was stopped at its limit"
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "every overlong job was ended at its limit: {:?}",
+        started.elapsed()
     );
     assert_eq!(outcome(&outcomes, &fine), Some(&Outcome::Succeeded));
     for (job, expected) in [
         (&broken, "division by zero"),
         (&missing, "does not exist"),
         (&endless, "statement timeout"),
+        (&defiant, "abandoned"),
     ] {
-        let Some(Outcome::Failed(why)) = outcome(&outcomes, job) else {
-            panic!("{job}: {outcomes:?}");
-        };
-        assert!(why.contains(expected), "{job}: {why}");
+        failed_with(&outcomes, job, expected);
         let runs = w.runs(job).await;
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].0, "failed");
@@ -231,50 +308,75 @@ async fn a_failing_or_overlong_job_is_recorded_as_failed_and_holds_nothing_else_
     assert_eq!(w.marks(&fine).await.len(), 1);
     // a failed run still counts as this minute's run: it is not tried again and again within the minute
     assert_eq!(outcome(&w.pass(now).await, &broken), Some(&Outcome::AlreadyDone));
+    w.done().await;
 }
 
 #[tokio::test]
-async fn what_a_job_leaves_on_its_connection_does_not_reach_the_next_job() {
+async fn what_a_job_leaves_on_its_connection_does_not_reach_the_next_job_or_spoil_its_own_record() {
     let w = world().await;
     let now = Utc::now();
-    // drops to a weak role, changes settings, and leaves a transaction open with work in it
-    let messy = w
+    // changes settings and leaves a transaction open with work in it: nothing it did is kept, and it is not
+    // called a success
+    let open = w
         .job(
-            "messy",
+            "open",
             EVERY_MINUTE,
-            "set search_path = pg_temp; set application_name = 'something else'; set lock_timeout = '1ms'; \
-             begin; create temporary table leftover (x int); {mark}; set role anon",
+            "set search_path = pg_temp; begin; create temporary table leftover (x int); {mark}",
         )
         .await;
+    // finishes normally, but leaves a setting, a temporary table and a weaker role behind
+    let untidy = w
+        .job(
+            "untidy",
+            EVERY_MINUTE,
+            "{mark}; set application_name = 'something else'; set search_path = pg_temp; \
+             create temporary table leftover_too (x int); set role anon",
+        )
+        .await;
+    // changes who the session itself is (which only a superuser login can do)
+    let disguised = w
+        .job("disguised", EVERY_MINUTE, "{mark}; set session authorization anon")
+        .await;
+    // ends its own connection
+    let gone = w
+        .job("gone", EVERY_MINUTE, "select pg_terminate_backend(pg_backend_pid())")
+        .await;
+
     let outcomes = w.pass(now).await;
-    assert_eq!(outcome(&outcomes, &messy), Some(&Outcome::Succeeded));
-    // The run was recorded (which needs this runner's own role back, not the one the job left)...
-    assert_eq!(w.runs(&messy).await, [("succeeded".to_string(), None)]);
-    // ...and the work left in an open transaction was not kept, as with any session that ends mid-transaction.
-    assert!(w.marks(&messy).await.is_empty());
+    failed_with(&outcomes, &open, "left a transaction open");
+    assert!(w.marks(&open).await.is_empty(), "rolled back");
+    assert_eq!(outcome(&outcomes, &untidy), Some(&Outcome::Succeeded));
+    assert_eq!(outcome(&outcomes, &disguised), Some(&Outcome::Succeeded));
+    assert!(
+        matches!(outcome(&outcomes, &gone), Some(Outcome::Failed(_))),
+        "{outcomes:?}"
+    );
+    // every one of them has its outcome on record, whatever it did to the connection it ran on
+    assert_eq!(w.runs(&open).await[0].0, "failed");
+    assert_eq!(w.runs(&untidy).await, [("succeeded".to_string(), None)]);
+    assert_eq!(w.runs(&disguised).await, [("succeeded".to_string(), None)]);
+    assert_eq!(w.runs(&gone).await[0].0, "failed");
 
     // Every connection the runner has is then used by ordinary jobs: each finds itself the runner's own login,
     // announced as a scheduled job, with no leftovers.
     let mut clean = Vec::new();
-    for n in 0..8 {
+    for n in 0..12 {
         clean.push(
             w.job(
                 &format!("clean-{n}"),
                 EVERY_MINUTE,
-                "select pg_sleep(0.2); {mark}; select 1 / (case when to_regclass('pg_temp.leftover') is null then 1 else 0 end)",
+                "select pg_sleep(0.2); {mark}; select 1 / (case when to_regclass('pg_temp.leftover') is null \
+                 and to_regclass('pg_temp.leftover_too') is null and session_user = 'postgres' then 1 else 0 end)",
             )
             .await,
         );
     }
-    let outcomes = w.pass(now).await;
+    let outcomes = w.pass(now + Duration::minutes(1)).await;
     for job in &clean {
         assert_eq!(outcome(&outcomes, job), Some(&Outcome::Succeeded), "{job}");
-        assert_eq!(
-            w.marks(job).await,
-            [("pg_cron".to_string(), "cron".to_string(), "postgres".to_string())],
-            "{job}"
-        );
+        assert_eq!(w.marks(job).await, as_the_runner(), "{job}");
     }
+    w.done().await;
 }
 
 #[tokio::test]
@@ -306,23 +408,16 @@ async fn a_schedule_that_is_not_understood_and_a_job_that_posts_to_a_function_ar
         assert!(w.marks(job).await.is_empty(), "{job}");
         assert!(w.runs(job).await.is_empty(), "{job}");
     }
+    w.done().await;
 }
 
 #[tokio::test]
-async fn a_job_registered_for_another_database_user_runs_as_that_user_or_not_at_all() {
+async fn the_user_a_job_is_registered_for_is_a_label_and_every_job_runs_as_the_runners_login() {
     let w = world().await;
     let now = Utc::now();
-    let as_service = w.job("as-service", EVERY_MINUTE, "{mark}").await;
-    let as_nobody = w.job("as-nobody", EVERY_MINUTE, "{mark}").await;
-    sqlx::query("grant insert on cron.runner_test_marks to service_role")
-        .execute(&w.admin)
-        .await
-        .unwrap();
-    sqlx::query("grant usage on schema cron to service_role")
-        .execute(&w.admin)
-        .await
-        .unwrap();
-    for (job, user) in [(&as_service, "service_role"), (&as_nobody, "no_such_role_at_all")] {
+    let labelled = w.job("labelled", EVERY_MINUTE, "{mark}").await;
+    let unknown = w.job("unknown", EVERY_MINUTE, "{mark}").await;
+    for (job, user) in [(&labelled, "service_role"), (&unknown, "no_such_role_at_all")] {
         sqlx::query("update cron.job set username = $2 where jobname = $1")
             .bind(job)
             .bind(user)
@@ -331,76 +426,107 @@ async fn a_job_registered_for_another_database_user_runs_as_that_user_or_not_at_
             .unwrap();
     }
     let outcomes = w.pass(now).await;
-    sqlx::query("revoke usage on schema cron from service_role")
-        .execute(&w.admin)
-        .await
-        .unwrap();
-    assert_eq!(outcome(&outcomes, &as_service), Some(&Outcome::Succeeded));
-    assert_eq!(w.marks(&as_service).await[0].2, "service_role");
-    assert!(
-        matches!(outcome(&outcomes, &as_nobody), Some(Outcome::Failed(_))),
-        "{outcomes:?}"
-    );
-    assert!(w.marks(&as_nobody).await.is_empty());
-    assert_eq!(w.runs(&as_nobody).await[0].0, "failed");
+    for job in [&labelled, &unknown] {
+        assert_eq!(outcome(&outcomes, job), Some(&Outcome::Succeeded));
+        // not as the role named: a role switched to could be switched back by the command, so it would be no
+        // boundary, and it is not offered as one
+        assert_eq!(w.marks(job).await, as_the_runner(), "{job}");
+    }
+    w.done().await;
 }
 
 #[tokio::test]
 async fn only_the_owner_of_the_schema_can_put_a_command_where_the_runner_will_run_it() {
     let w = world().await;
     let existing = w.job("existing", &not_now(Utc::now()), "select 1").await;
+
+    // By the catalogue: no role but superusers and the owner holds any right on the schema, its tables, its
+    // sequences or its functions, directly or through PUBLIC.
+    let holders: Vec<(String, String)> = sqlx::query_as(
+        "with roles as (select rolname from pg_roles where not rolsuper and rolname !~ '^pg_') \
+         select r.rolname::text, 'schema'::text from roles r \
+          where has_schema_privilege(r.rolname, 'cron', 'usage') or has_schema_privilege(r.rolname, 'cron', 'create') \
+         union all \
+         select r.rolname::text, c.relname::text from roles r, pg_class c \
+          where c.relnamespace = 'cron'::regnamespace and c.relkind in ('r', 'S') \
+            and case c.relkind when 'r' then has_table_privilege(r.rolname, c.oid, 'select,insert,update,delete,truncate') \
+                               else has_sequence_privilege(r.rolname, c.oid, 'usage,select,update') end \
+         union all \
+         select r.rolname::text, p.oid::regprocedure::text from roles r, pg_proc p \
+          where p.pronamespace = 'cron'::regnamespace and has_function_privilege(r.rolname, p.oid, 'execute')",
+    )
+    .fetch_all(&w.admin)
+    .await
+    .unwrap();
+    // (the tests' own scratch tables in that schema are not part of the product)
+    let holders: Vec<_> = holders
+        .into_iter()
+        .filter(|(_, what)| !what.starts_with("runner_test_"))
+        .collect();
+    assert!(holders.is_empty(), "{holders:?}");
+
+    // And by trying, as each client role and as each of the service's other logins.
     let state = common::state(2).await;
-    for role in ["anon", "authenticated", "service_role"] {
-        for statement in [
-            "select cron.schedule('x-' || $1, '* * * * *', 'select 1')",
-            "select cron.schedule('* * * * *', 'select 1 -- ' || $1)",
-            "insert into cron.job (schedule, command, jobname) values ('* * * * *', 'select 1', 'x-' || $1)",
-            "update cron.job set command = 'select 2' where jobname = $1",
-            "update cron.job set username = 'postgres', active = true where jobname = $1",
-            "select cron.alter_job((select jobid from cron.job where jobname = $1), command := 'select 2')",
-            "delete from cron.job where jobname = $1",
-            "select count(*) from cron.job where jobname = $1",
-            "insert into cron.job_run_details (jobid, status) select 1, 'succeeded' where $1 <> ''",
-        ] {
+    let statements = [
+        "select cron.schedule('x-' || $1, '* * * * *', 'select 1')",
+        "select cron.schedule('* * * * *', 'select 1 -- ' || $1)",
+        "insert into cron.job (schedule, command, jobname) values ('* * * * *', 'select 1', 'x-' || $1)",
+        "update cron.job set command = 'select 2' where jobname = $1",
+        "select cron.alter_job((select jobid from cron.job where jobname = $1), command := 'select 2')",
+        "delete from cron.job where jobname = $1",
+        "select count(*) from cron.job where jobname = $1",
+        "insert into cron.job_run_details (jobid, status) select 1, 'succeeded' where $1 <> ''",
+        "delete from cron.job_run_details where $1 <> ''",
+    ];
+    for role in [None, Some("anon"), Some("authenticated"), Some("service_role")] {
+        for statement in statements {
             let mut tx = state.pool.begin().await.unwrap();
-            sqlx::query(sqlx::AssertSqlSafe(format!("set local role {role}")))
-                .execute(&mut *tx)
-                .await
-                .unwrap();
+            if let Some(role) = role {
+                sqlx::query(sqlx::AssertSqlSafe(format!("set local role {role}")))
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+            }
             let error = sqlx::query(statement)
                 .bind(&existing)
                 .execute(&mut *tx)
                 .await
-                .expect_err(&format!("{role}: {statement}"))
+                .expect_err(&format!("{role:?}: {statement}"))
                 .to_string();
-            assert!(error.contains("permission denied"), "{role}: {statement}: {error}");
+            assert!(error.contains("permission denied"), "{role:?}: {statement}: {error}");
         }
     }
-    // and the sign-in service's own login cannot either
     let auth = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
         .connect(&common::config().auth_database_url)
         .await
         .unwrap();
-    let error = sqlx::query("insert into cron.job (schedule, command) values ('* * * * *', 'select 1')")
-        .execute(&auth)
-        .await
-        .expect_err("the sign-in login")
-        .to_string();
-    assert!(error.contains("permission denied"), "{error}");
+    for statement in statements {
+        let error = sqlx::query(statement)
+            .bind(&existing)
+            .execute(&auth)
+            .await
+            .expect_err(statement)
+            .to_string();
+        assert!(
+            error.contains("permission denied"),
+            "the sign-in login: {statement}: {error}"
+        );
+    }
     let (command,): (String,) = sqlx::query_as("select command from cron.job where jobname = $1")
         .bind(&existing)
         .fetch_one(&w.admin)
         .await
         .unwrap();
     assert_eq!(command, "select 1");
+    w.done().await;
 }
 
 #[tokio::test]
 async fn a_run_left_as_running_by_a_runner_that_stopped_is_closed() {
-    let w = world_with_timeout(60).await;
+    let w = world().await;
     let job = w.job("abandoned", &not_now(Utc::now()), "select 1").await;
-    for (age, _) in [("1 hour", "long ago"), ("30 seconds", "just now")] {
+    for age in ["1 hour", "30 seconds"] {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "insert into cron.job_run_details (jobid, status, start_time) \
              select jobid, 'running', now() - interval '{age}' from cron.job where jobname = $1"
@@ -410,7 +536,7 @@ async fn a_run_left_as_running_by_a_runner_that_stopped_is_closed() {
         .await
         .unwrap();
     }
-    assert!(w.runner.close_abandoned_runs().await.unwrap() >= 1);
+    assert_eq!(w.runner.close_abandoned_runs().await.unwrap(), 1);
     let runs = w.runs(&job).await;
     assert_eq!(runs[0].0, "failed");
     assert!(
@@ -425,4 +551,52 @@ async fn a_run_left_as_running_by_a_runner_that_stopped_is_closed() {
         ("running".to_string(), None),
         "one that may still be running is left alone"
     );
+    w.done().await;
+}
+
+#[tokio::test]
+async fn when_the_service_stops_running_jobs_are_stopped_and_recorded_and_nothing_new_starts() {
+    let w = world().await;
+    let long = w.job("long", EVERY_MINUTE, "select pg_sleep(60); {mark}").await;
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let service = {
+        let runner = w.runner.clone();
+        tokio::spawn(async move {
+            runner
+                .run_forever(async move {
+                    let _ = stopped.await;
+                })
+                .await
+        })
+    };
+    // the runner's first pass starts the job
+    for _ in 0..50 {
+        if !w.runs(&long).await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(w.runs(&long).await, [("running".to_string(), None)]);
+
+    let before = std::time::Instant::now();
+    stop.send(()).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(20), service)
+        .await
+        .expect("the runner stops when asked")
+        .unwrap();
+    assert!(
+        before.elapsed() < std::time::Duration::from_secs(15),
+        "{:?}",
+        before.elapsed()
+    );
+    // the job was stopped, not left to run on unrecorded: its work is rolled back and its run says why
+    let runs = w.runs(&long).await;
+    assert_eq!(runs.len(), 1, "and nothing new was started");
+    assert_eq!(runs[0].0, "failed");
+    assert!(
+        runs[0].1.as_deref().unwrap().contains("canceling statement"),
+        "{runs:?}"
+    );
+    assert!(w.marks(&long).await.is_empty());
+    w.done().await;
 }

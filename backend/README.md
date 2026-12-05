@@ -296,33 +296,63 @@ Known limits:
 ## Scheduled jobs
 
 `src/jobs.rs` runs what the schema has scheduled in `cron.job`, in place of the `pg_cron` extension: once a
-minute it runs each command that is due and records the run in `cron.job_run_details`. Schedules are read by
+minute it starts each command that is due and records the run in `cron.job_run_details`. Schedules are read by
 `src/schedule.rs`. Its rules are at the top of `jobs.rs` and pinned by `tests/jobs.rs`.
 
 - Jobs run as the login in `JOBS_DATABASE_URL`, on connections named `pg_cron` (which is how the schema
   recognises a scheduled job's writes). That login must own the schema's functions, as the `postgres` role did
-  under `pg_cron`. It is a separate setting from `DATABASE_URL` on purpose: the API's own login must never have
-  those rights.
-- Whatever is in `cron.job` is run as written, with that login's full rights. Only the schema's owner can write
-  to that table: no client role and neither of the service's other logins can. Keep it that way.
-- Several instances can run: a job runs once per minute it is due and never overlaps itself.
-- Times are UTC, as with `pg_cron`.
+  under `pg_cron`. It must be a login of its own (start-up refuses the API's or the sign-in service's), and it
+  should not be a database superuser: with one, anything in `cron.job` could read files and run programs on the
+  database host. The service logs an error at start-up if it is.
+- Whatever is in `cron.job` is run as written, with that login's full rights. The `username` on a job is a
+  label and nothing more. Only the schema's owner can write to that table, or use the `cron` schema at all:
+  the compat layer revokes it from everyone else outright, and a test checks the catalogue for any role that
+  holds any right there. Never grant one.
+- The connection must be a direct one, or a pooler in session mode. Through a pooler in transaction mode the
+  per-job locks and settings would not hold.
+- Several instances can run. A job runs once for each minute it is due (the run history holds each job and
+  minute once, so this does not depend on anyone's clock) and never overlaps itself.
+- Jobs do not wait for one another, four run at a time, and each is stopped at the time limit.
+- Times are UTC, as `pg_cron`'s were.
+
+Before switching it on:
+
+- 12 of the schema's 47 jobs are a single call to an edge function over HTTP (`net.http_post`). They are not
+  run here, with a warning in the log once for each: nothing sends those requests, and the functions are being
+  ported one at a time. Until each is ported, this does not happen on this stack:
+  `compliance-expiry-reminders` and `qualification-expiry-reminders` (expiry notices for worker screening and
+  qualifications), `childcare-compliance-daily-checks`, `proda-refresh-keys` (PRODA device keys lapse and
+  claims stop), `deliver-webhooks` and `dlq-processor` (customer webhooks sit undelivered),
+  `load-public-holidays` and `check_rate_updates_daily` (penalty rates and the price guide, which feed billing
+  and payroll), `run-scheduled-reports`, `refresh-provider-register-quarterly`,
+  `refresh-tenant-email-domains`. `drain_email_queue` is the one that is covered: the email dispatcher runs in
+  this service.
+- Four jobs that do run post from inside their functions: `dispatch-workflow-events` (marks workflow events
+  dispatched; nothing then executes them), `sweep-unscanned-uploads` (uploads stay pending their scan),
+  `shift-swap-sms` and `billing-grace-notices`. Several triggers post too. Each such post is a row in
+  `net.http_request_queue` that nothing sends, and each row carries the service key in its headers. Keep the
+  vault's `supabase_url` and `service_role_key` unset on this stack (most of these then do nothing), and empty
+  that table before anything is ever pointed at it.
+- Decide what the login is. In the development database it is `postgres`, a superuser.
 
 Known limits:
 
-- 12 of the schema's 47 jobs call an edge function over HTTP (`net.http_post`). They are not run: nothing
-  sends those requests, and the functions are being ported one at a time. Of those, the email queue is handled
-  (the dispatcher runs in this service) and bounce events arrive by themselves; the rest (webhook delivery,
-  the dead-letter processor, reminders, rate and holiday loads, PRODA key refresh, scheduled reports, the
-  provider register and tenant-domain refreshes) do not happen until each is ported.
 - A minute is caught up only within five minutes. If the service is down at 02:00, a job due at 02:00 does not
-  run that day. `pg_cron` behaved the same way.
-- A job that was caught up late counts as the run for any minute up to when it started.
-- Only the five-field schedules the platform uses are understood. Names (`jan`, `mon`), `@daily`, intervals in
-  seconds and `$` are refused, and such a job is reported in the log and not run.
-- A job still running when the service stops is cut off; its run is recorded as failed by the next runner once
-  the time limit has passed.
-- The time limit applies to each statement of a command, not to the command as a whole.
+  run that day. (`pg_cron` did not catch up at all.)
+- A job whose previous run is still going when it comes due again is skipped that time. (`pg_cron` ran it when
+  the previous one finished.)
+- Only five-field schedules of numbers, ranges, lists and steps are understood. Names (`jan`, `mon`),
+  `@daily`, intervals in seconds, `$` and a step on a single number (`5/15`) are refused; such a job is
+  reported once in the log and never run.
+- A command that begins a transaction and does not end it is rolled back and recorded as failed.
+- When the service is asked to stop, running jobs get about four seconds and are then cancelled, so each ends
+  rolled back and recorded as failed. If the process is killed outright instead, the database lets a running
+  statement finish; that run stays recorded as running and is closed as failed later by the next runner, even
+  though its work may have been kept. The job is not run twice for that minute either way.
+- The database's time limit applies to each statement of a command. The runner's own limit (the same, plus
+  half a minute) applies to the command as a whole.
+- A job's `database` and `nodename` are ignored: every job runs in the one database.
+- The runner's catch-up, and what happens when the database is away for a minute, have no tests of their own.
 
 ## The bridge to the data API
 

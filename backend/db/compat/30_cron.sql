@@ -26,8 +26,13 @@ create table cron.job_run_details (
   status text,
   return_message text,
   start_time timestamptz,
-  end_time timestamptz
+  end_time timestamptz,
+  -- The minute this run was for. With the unique index below, it is what makes a job run once per minute it is
+  -- due, whichever instance of the runner gets there first and whatever their clocks say. (Not a pg_cron column.)
+  scheduled_for timestamptz
 );
+create unique index job_run_details_once_per_minute on cron.job_run_details (jobid, scheduled_for)
+  where scheduled_for is not null;
 
 create or replace function cron.schedule(job_name text, schedule text, command text) returns bigint
 language plpgsql as $$
@@ -68,3 +73,13 @@ begin
    where j.jobid = job_id;
   if not found then raise exception 'could not find valid entry for job %', job_id; end if;
 end $$;
+
+-- What is in cron.job is run with the rights of the job runner's login, so who can write there is the whole
+-- boundary. Stated outright rather than left to the absence of grants: nobody but the owner may use this schema,
+-- its tables, its sequences or its functions.
+revoke all on schema cron from public;
+revoke all on all tables in schema cron from public;
+revoke all on all sequences in schema cron from public;
+revoke all on all functions in schema cron from public;
+alter default privileges in schema cron revoke all on tables from public;
+alter default privileges in schema cron revoke all on functions from public;

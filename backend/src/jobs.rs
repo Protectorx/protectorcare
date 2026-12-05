@@ -1,22 +1,28 @@
 //! The job runner: runs what the schema has scheduled in `cron.job`, on schedule.
 //!
 //! This replaces the `pg_cron` extension. The schema registers its jobs with `cron.schedule(name, schedule,
-//! command)`; this reads that table once a minute, runs each command that is due, and records the run in
+//! command)`; this reads that table once a minute, starts each command that is due, and records the run in
 //! `cron.job_run_details`, as `pg_cron` did.
 //!
 //! Rules it keeps:
 //! - A job's command runs as the database login this runner was given (`JOBS_DATABASE_URL`), on a connection that
 //!   calls itself `pg_cron`: that name is how the schema recognises a change made by a scheduled job
-//!   (`public._write_path()`).
-//! - A job never runs twice for the same minute and never overlaps itself, however many instances of the service
-//!   run: each run is made under a lock on the job, and a job that already ran for a minute is skipped.
-//! - A job that runs longer than the time limit is stopped and recorded as failed. One job failing, or being
-//!   slow, does not hold up the others.
+//!   (`public._write_path()`). The `username` on a job is a label; every job runs as this one login.
+//! - A job runs once for each minute it is due, however many instances of the service run and whatever their
+//!   clocks say: a run is claimed by writing its (job, minute) to the run history, which holds each pair once.
+//! - A job never overlaps itself: each run is made under a lock on the job, and a job whose previous run is
+//!   still going when it comes due again is skipped that time.
+//! - Jobs do not wait for one another. A pass starts what is due and moves on; a slow job delays nothing but its
+//!   own next run. A few run at a time.
+//! - A job that runs longer than the time limit is stopped and recorded as failed. The limit is enforced from
+//!   this side as well as by the database, so a command cannot lift it for itself.
+//! - A command that leaves a transaction open has done nothing (the transaction is rolled back), and is recorded
+//!   as failed, not as a success.
 //! - A schedule this runner does not understand is reported, not guessed at, and the job is not run.
 //! - A command that posts to an edge function over HTTP (`net.http_post`) is not run: nothing here sends those
 //!   requests yet, and the functions they call are being ported into this service one at a time.
-//! - What a command leaves behind on its connection (a changed role, session settings, locks) is discarded
-//!   before the connection is used again.
+//! - What a command leaves behind on its connection (a changed role, session settings, temporary tables, locks)
+//!   is discarded before the connection is used again, and the outcome is recorded on a different connection.
 //!
 //! What is in `cron.job` is run as written, with the full rights of that login. Only the owner of the schema can
 //! write to that table; that is the boundary, and `tests/jobs.rs` pins it.
@@ -25,25 +31,37 @@ use crate::schedule::Schedule;
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 use sqlx::{Connection, Executor};
+use std::collections::HashSet;
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::sync::Semaphore;
+use tokio::task::JoinHandle;
 
 /// The name the schema knows a scheduled job's connection by.
 const APPLICATION_NAME: &str = "pg_cron";
 /// Jobs running at once.
 const MAX_RUNNING: usize = 4;
-/// How far back a late pass still picks up a minute it missed.
+/// How far back a pass still picks up a minute that was missed (the service was busy, or the database away).
 const CATCH_UP_MINUTES: i64 = 5;
 /// How much of an error message is kept.
 const MAX_MESSAGE_CHARS: usize = 2000;
+/// The limit on the runner's own statements (not a job's), so that it never waits forever on the database.
+const OWN_STATEMENT_SECONDS: u64 = 30;
+/// How long past a job's time limit this side waits before giving up on its connection.
+const GRACE_SECONDS: u64 = 30;
 
 #[derive(Clone)]
 pub struct Runner {
     pool: PgPool,
     /// The longest one job may run, in seconds.
     timeout_seconds: i64,
+    /// How long past that limit this side waits before giving up on a job's connection.
+    grace_seconds: u64,
     running: Arc<Semaphore>,
+    /// Database process ids of the jobs running now, so that they can be stopped when the service stops.
+    in_progress: Arc<Mutex<HashSet<i32>>>,
+    /// Jobs already reported as not runnable, so each is reported once and not every minute.
+    reported: Arc<Mutex<HashSet<i64>>>,
     /// When set, only jobs whose name starts with this are considered. For tests, which must not set the
     /// platform's real jobs running.
     only_named: Option<String>,
@@ -54,7 +72,7 @@ pub struct Runner {
 pub enum Outcome {
     Succeeded,
     Failed(String),
-    /// Not run: another run of it is in progress, or it already ran for this minute.
+    /// Not run: it already ran for this minute, or its previous run is still going.
     AlreadyDone,
     /// Not run: its schedule is not one this runner understands.
     BadSchedule,
@@ -71,20 +89,64 @@ struct Job {
     username: String,
 }
 
+/// A job started in a pass: its name, and its outcome when it is known.
+pub struct Started {
+    pub name: String,
+    task: Option<JoinHandle<Outcome>>,
+    known: Option<Outcome>,
+}
+
+impl Started {
+    /// Wait for the job to finish.
+    pub async fn outcome(self) -> (String, Outcome) {
+        let outcome = match (self.known, self.task) {
+            (Some(outcome), _) => outcome,
+            (None, Some(task)) => task
+                .await
+                .unwrap_or_else(|e| Outcome::Failed(format!("ended abnormally: {e}"))),
+            (None, None) => Outcome::Failed("was never started".into()),
+        };
+        (self.name, outcome)
+    }
+}
+
 impl Runner {
     /// Connect as the login jobs run as. Every connection announces itself as `pg_cron`.
     pub async fn connect(database_url: &str, timeout_seconds: i64) -> Result<Self, sqlx::Error> {
-        let options = PgConnectOptions::from_str(database_url)?.application_name(APPLICATION_NAME);
+        let limit = format!("{OWN_STATEMENT_SECONDS}s");
+        let options = PgConnectOptions::from_str(database_url)?
+            .application_name(APPLICATION_NAME)
+            // the runner's own statements; a job's limit is set for the job, and reset with everything else
+            .options([("statement_timeout", limit.as_str()), ("lock_timeout", limit.as_str())]);
         let pool = PgPoolOptions::new()
-            .max_connections(MAX_RUNNING as u32 + 2)
+            .max_connections(MAX_RUNNING as u32 * 2 + 2)
             .connect_with(options)
             .await?;
+        let (superuser,): (bool,) = sqlx::query_as("select rolsuper from pg_roles where rolname = current_user")
+            .fetch_one(&pool)
+            .await?;
+        if superuser {
+            // Everything in cron.job would run able to read files and run programs on the database host.
+            tracing::error!(
+                "job runner: JOBS_DATABASE_URL is a database superuser. Jobs should run as the role that owns the \
+                 schema's functions, without superuser rights."
+            );
+        }
         Ok(Self {
             pool,
             timeout_seconds,
+            grace_seconds: GRACE_SECONDS,
             running: Arc::new(Semaphore::new(MAX_RUNNING)),
+            in_progress: Arc::default(),
+            reported: Arc::default(),
             only_named: None,
         })
+    }
+
+    /// Wait this long past the time limit, instead of the usual half minute, before giving up on a job.
+    pub fn with_grace(mut self, seconds: u64) -> Self {
+        self.grace_seconds = seconds;
+        self
     }
 
     /// Consider only jobs whose name starts with `prefix`.
@@ -93,9 +155,12 @@ impl Runner {
         self
     }
 
-    /// Run every job due in the minute containing `minute`. Returns each due job's name (or id) and outcome.
-    /// Jobs run side by side, a few at a time; the call returns when all have finished.
-    pub async fn run_due(&self, minute: DateTime<Utc>) -> Result<Vec<(String, Outcome)>, sqlx::Error> {
+    fn report_once(&self, jobid: i64) -> bool {
+        self.reported.lock().map(|mut seen| seen.insert(jobid)).unwrap_or(true)
+    }
+
+    /// Start every job due in the minute containing `minute`, and return without waiting for any of them.
+    pub async fn start_due(&self, minute: DateTime<Utc>) -> Result<Vec<Started>, sqlx::Error> {
         let minute = minute.duration_trunc(Duration::minutes(1)).unwrap_or(minute);
         let jobs: Vec<Job> = sqlx::query_as(
             "select jobid, schedule, command, jobname, username::text from cron.job where active order by jobid",
@@ -113,187 +178,301 @@ impl Runner {
             {
                 continue;
             }
+            let known = |outcome| Started {
+                name: name.clone(),
+                task: None,
+                known: Some(outcome),
+            };
             let Some(schedule) = Schedule::parse(&job.schedule) else {
-                tracing::error!(
-                    job = name,
-                    schedule = job.schedule,
-                    "job runner: schedule not understood, job not run"
-                );
-                started.push((name, None, Some(Outcome::BadSchedule)));
+                if self.report_once(job.jobid) {
+                    tracing::error!(
+                        job = name,
+                        schedule = job.schedule,
+                        "job runner: schedule not understood, job never run"
+                    );
+                }
+                started.push(known(Outcome::BadSchedule));
                 continue;
             };
             if !schedule.matches(minute) {
                 continue;
             }
             if job.command.to_ascii_lowercase().contains("net.http_post") {
-                tracing::debug!(job = name, "job runner: posts to an edge function, not run here");
-                started.push((name, None, Some(Outcome::NotRunHere)));
+                if self.report_once(job.jobid) {
+                    tracing::warn!(
+                        job = name,
+                        "job runner: this job posts to an edge function and is not run here"
+                    );
+                }
+                started.push(known(Outcome::NotRunHere));
                 continue;
             }
             let runner = self.clone();
-            let task = tokio::spawn(async move { runner.run(&job, minute).await });
-            started.push((name, Some(task), None));
+            let job_name = name.clone();
+            let task = tokio::spawn(async move {
+                let outcome = runner.run(&job, minute).await;
+                if let Outcome::Failed(why) = &outcome {
+                    tracing::error!(job = job_name, why, "job runner: job failed");
+                }
+                outcome
+            });
+            started.push(Started {
+                name,
+                task: Some(task),
+                known: None,
+            });
         }
+        Ok(started)
+    }
 
+    /// Start every job due in that minute and wait for all of them. (The service itself does not wait: see
+    /// `run_forever`.)
+    pub async fn run_due(&self, minute: DateTime<Utc>) -> Result<Vec<(String, Outcome)>, sqlx::Error> {
         let mut outcomes = Vec::new();
-        for (name, task, known) in started {
-            let outcome = match (task, known) {
-                (_, Some(outcome)) => outcome,
-                (Some(task), None) => match task.await {
-                    Ok(Ok(outcome)) => outcome,
-                    Ok(Err(e)) => Outcome::Failed(format!("could not run: {e}")),
-                    Err(e) => Outcome::Failed(format!("ended abnormally: {e}")),
-                },
-                (None, None) => continue,
-            };
-            if let Outcome::Failed(why) = &outcome {
-                tracing::error!(job = name, why, "job runner: job failed");
-            }
-            outcomes.push((name, outcome));
+        for started in self.start_due(minute).await? {
+            outcomes.push(started.outcome().await);
         }
         Ok(outcomes)
     }
 
-    /// Run one job for one minute, on a connection of its own.
-    async fn run(&self, job: &Job, minute: DateTime<Utc>) -> Result<Outcome, sqlx::Error> {
-        let _turn = self.running.acquire().await.map_err(|_| sqlx::Error::PoolClosed)?;
-        let mut conn = self.pool.acquire().await?;
+    /// Run one job for one minute, on a connection of its own, and record what became of it.
+    async fn run(&self, job: &Job, minute: DateTime<Utc>) -> Outcome {
+        let Ok(_turn) = self.running.acquire().await else {
+            return Outcome::Failed("the runner is closed".into());
+        };
+        // The database may be briefly away (a restart, a failover): the job is not given up on at once.
+        let mut attempt = 0;
+        let mut conn = loop {
+            match self.pool.acquire().await {
+                Ok(conn) => break conn,
+                Err(e) if attempt >= 3 => return Outcome::Failed(format!("no connection: {e}")),
+                Err(_) => {
+                    attempt += 1;
+                    tokio::time::sleep(std::time::Duration::from_secs(5 * attempt)).await;
+                }
+            }
+        };
 
         // One run of a job at a time, across every instance: the lock lasts as long as this connection's session.
-        let (mine,): (bool,) =
+        let locked: Result<(bool,), _> =
             sqlx::query_as("select pg_try_advisory_lock(hashtextextended('job-runner:' || $1::text, 0))")
                 .bind(job.jobid)
                 .fetch_one(&mut *conn)
-                .await?;
-        if !mine {
-            return Ok(Outcome::AlreadyDone);
+                .await;
+        match locked {
+            Ok((true,)) => {}
+            Ok((false,)) => return Outcome::AlreadyDone,
+            Err(e) => return Outcome::Failed(format!("could not take the job's lock: {e}")),
         }
-        let outcome = self.run_locked(&mut conn, job, minute).await;
-        // Whatever the command left on the connection (role, settings, temporary tables, this lock) goes. If that
-        // fails, the connection is closed rather than handed to the next job in an unknown state.
-        if conn.execute("discard all").await.is_err() {
-            let _ = conn.detach().close().await;
-        }
-        outcome
-    }
-
-    async fn run_locked(
-        &self,
-        conn: &mut sqlx::PgConnection,
-        job: &Job,
-        minute: DateTime<Utc>,
-    ) -> Result<Outcome, sqlx::Error> {
-        // Already run for this minute (by another instance, or by an earlier pass)?
-        let (done,): (bool,) =
-            sqlx::query_as("select exists (select 1 from cron.job_run_details where jobid = $1 and start_time >= $2)")
-                .bind(job.jobid)
-                .bind(minute)
-                .fetch_one(&mut *conn)
-                .await?;
-        if done {
-            return Ok(Outcome::AlreadyDone);
-        }
-        let (runid,): (i64,) = sqlx::query_as(
-            "insert into cron.job_run_details (jobid, job_pid, database, username, command, status, start_time) \
-             values ($1, pg_backend_pid(), current_database(), $2, $3, 'running', now()) returning runid",
+        // Claim this minute's run. The run history holds each (job, minute) once, so whoever writes it first runs
+        // the job and everyone else, on any instance and with any clock, finds it taken.
+        let claimed: Result<Option<(i64, i32)>, _> = sqlx::query_as(
+            "insert into cron.job_run_details (jobid, scheduled_for, job_pid, database, username, command, status, start_time) \
+             values ($1, $2, pg_backend_pid(), current_database(), $3, $4, 'running', now()) \
+             on conflict (jobid, scheduled_for) where scheduled_for is not null do nothing \
+             returning runid, job_pid",
         )
         .bind(job.jobid)
+        .bind(minute)
         .bind(&job.username)
         .bind(&job.command)
-        .fetch_one(&mut *conn)
-        .await?;
-
-        let result = async {
-            sqlx::query("select set_config('statement_timeout', $1, false)")
-                .bind(format!("{}s", self.timeout_seconds))
-                .execute(&mut *conn)
-                .await?;
-            // A job registered for another database user runs as that user, if this login may become it.
-            sqlx::query("select set_config('role', $1, false) where $1 <> current_user")
-                .bind(&job.username)
-                .execute(&mut *conn)
-                .await?;
-            // The command is run exactly as stored: running what the schema scheduled is this module's purpose,
-            // and only the schema's owner can store one.
-            conn.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(job.command.clone())))
-                .await?;
-            Ok::<_, sqlx::Error>(())
-        }
+        .fetch_optional(&mut *conn)
         .await;
+        let (runid, pid) = match claimed {
+            Ok(Some(claim)) => claim,
+            Ok(None) => {
+                let _ = conn.execute("discard all").await;
+                return Outcome::AlreadyDone;
+            }
+            Err(e) => {
+                let _ = conn.execute("discard all").await;
+                return Outcome::Failed(format!("could not record the run: {e}"));
+            }
+        };
+        if let Ok(mut in_progress) = self.in_progress.lock() {
+            in_progress.insert(pid);
+        }
 
-        // Back to this runner's own role and limits before recording the result. If the command left a
-        // transaction open (or failed inside one), that is ended first.
-        let _ = conn.execute("rollback").await;
-        conn.execute("reset role").await?;
-        conn.execute("reset statement_timeout").await?;
-        let (status, message) = match &result {
-            Ok(()) => ("succeeded", None),
-            Err(e) => (
-                "failed",
-                Some(e.to_string().chars().take(MAX_MESSAGE_CHARS).collect::<String>()),
+        // The command, bounded from this side too: a command can lift the database's limit for itself, and a
+        // connection can simply stop answering.
+        let limit = std::time::Duration::from_secs(self.timeout_seconds.max(1) as u64 + self.grace_seconds);
+        let (result, abandoned) = match tokio::time::timeout(limit, self.execute(&mut conn, job)).await {
+            Ok(result) => (result, false),
+            Err(_) => (
+                Err(format!("still running after {} seconds; abandoned", limit.as_secs())),
+                true,
             ),
         };
-        sqlx::query(
+        if abandoned {
+            // the database is asked to stop it too, so that it does not run on (and hold the job's lock) unseen
+            let _ = sqlx::query("select pg_cancel_backend($1)")
+                .bind(pid)
+                .execute(&self.pool)
+                .await;
+        }
+        if let Ok(mut in_progress) = self.in_progress.lock() {
+            in_progress.remove(&pid);
+        }
+
+        // Whatever the command left on the connection (role, settings, temporary tables, the lock) goes. If the
+        // connection cannot be cleaned it is closed, not handed to the next job in an unknown state.
+        let clean = async {
+            if abandoned {
+                // its connection is not waited on any further
+                return Err(sqlx::Error::PoolClosed);
+            }
+            conn.execute("rollback").await?;
+            conn.execute("reset session authorization").await?;
+            conn.execute("discard all").await
+        };
+        if tokio::time::timeout(std::time::Duration::from_secs(OWN_STATEMENT_SECONDS), clean)
+            .await
+            .map_or(true, |cleaned| cleaned.is_err())
+        {
+            let _ = conn.detach().close_hard().await;
+        } else {
+            drop(conn);
+        }
+
+        // The outcome is recorded on another connection: nothing the command did to its own can prevent it.
+        let (status, message) = match &result {
+            Ok(()) => ("succeeded", None),
+            Err(e) => ("failed", Some(e.chars().take(MAX_MESSAGE_CHARS).collect::<String>())),
+        };
+        let recorded = sqlx::query(
             "update cron.job_run_details set status = $2, return_message = $3, end_time = now() where runid = $1",
         )
         .bind(runid)
         .bind(status)
         .bind(&message)
-        .execute(&mut *conn)
-        .await?;
-        Ok(match message {
+        .execute(&self.pool)
+        .await;
+        if let Err(e) = recorded {
+            tracing::error!(error = %e, runid, status, "job runner: the outcome of a run could not be recorded");
+        }
+        match message {
             None => Outcome::Succeeded,
             Some(message) => Outcome::Failed(message),
-        })
+        }
+    }
+
+    /// Run the command on its connection. An error is the reason the run failed.
+    async fn execute(&self, conn: &mut sqlx::PgConnection, job: &Job) -> Result<(), String> {
+        let failed = |e: sqlx::Error| e.to_string();
+        sqlx::query("select set_config('statement_timeout', $1, false), set_config('lock_timeout', '0', false)")
+            .bind(format!("{}s", self.timeout_seconds))
+            .execute(&mut *conn)
+            .await
+            .map_err(failed)?;
+        // The command is run exactly as stored: running what the schema scheduled is this module's purpose, and
+        // only the schema's owner can store one.
+        conn.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(job.command.clone())))
+            .await
+            .map_err(failed)?;
+        // A command that began a transaction and did not end it has changed nothing: say so, do not call it done.
+        // (A transaction that has written anything has an id; a statement on its own, like this one, has none.)
+        let open: Result<(bool,), _> = sqlx::query_as("select pg_current_xact_id_if_assigned() is not null")
+            .fetch_one(&mut *conn)
+            .await;
+        match open {
+            Ok((false,)) => Ok(()),
+            Ok((true,)) => Err("the command left a transaction open; what it did was rolled back".into()),
+            Err(e) => Err(format!("the command left its connection unusable: {e}")),
+        }
     }
 
     /// Mark as failed the runs still recorded as running long after any job could be: their runner stopped.
     pub async fn close_abandoned_runs(&self) -> Result<u64, sqlx::Error> {
         let done = sqlx::query(
-            "update cron.job_run_details \
+            "update cron.job_run_details d \
                 set status = 'failed', return_message = 'the job runner stopped before this run finished', \
                     end_time = now() \
-              where status = 'running' and start_time < now() - make_interval(secs => $1)",
+              where d.status = 'running' and d.start_time < now() - make_interval(secs => $1) \
+                and ($2::text is null or exists (select 1 from cron.job j where j.jobid = d.jobid and j.jobname like $2 || '%'))",
         )
-        .bind((self.timeout_seconds + 300) as f64)
+        .bind((self.timeout_seconds + self.grace_seconds as i64 + 300) as f64)
+        .bind(&self.only_named)
         .execute(&self.pool)
         .await?;
         Ok(done.rows_affected())
     }
 
-    /// Run until `stopping` resolves: once a minute, every job due since the last pass (a pass that ran long
-    /// picks up the minutes it missed, up to a few).
+    /// Ask the database to stop the jobs this runner has running now. Each then fails, and is recorded as failed,
+    /// in the ordinary way.
+    pub async fn cancel_running(&self) -> Result<usize, sqlx::Error> {
+        let pids: Vec<i32> = self
+            .in_progress
+            .lock()
+            .map(|pids| pids.iter().copied().collect())
+            .unwrap_or_default();
+        for pid in &pids {
+            sqlx::query("select pg_cancel_backend($1)")
+                .bind(pid)
+                .execute(&self.pool)
+                .await?;
+        }
+        Ok(pids.len())
+    }
+
+    fn jobs_in_progress(&self) -> usize {
+        self.in_progress.lock().map(|pids| pids.len()).unwrap_or(0)
+    }
+
+    /// Run until `stopping` resolves: once a minute, start every job due since the last pass. Then stop the jobs
+    /// still running (after giving them a moment to finish) and return.
     pub async fn run_forever(self, stopping: impl std::future::Future<Output = ()>) {
         tokio::pin!(stopping);
+        let this_minute = || {
+            Utc::now()
+                .duration_trunc(Duration::minutes(1))
+                .unwrap_or_else(|_| Utc::now())
+        };
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(20));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut last = Utc::now()
-            .duration_trunc(Duration::minutes(1))
-            .unwrap_or_else(|_| Utc::now())
-            - Duration::minutes(1);
-        loop {
+        // the last minute whose jobs were started
+        let mut last = this_minute() - Duration::minutes(1);
+        'ticks: loop {
             tokio::select! {
+                biased;
+                () = &mut stopping => break 'ticks,
                 _ = tick.tick() => {}
-                () = &mut stopping => return,
             }
-            let now = Utc::now()
-                .duration_trunc(Duration::minutes(1))
-                .unwrap_or_else(|_| Utc::now());
+            let now = this_minute();
             let mut minute = (last + Duration::minutes(1)).max(now - Duration::minutes(CATCH_UP_MINUTES));
             while minute <= now {
-                // each pass as its own task: if one ever panicked, the next would still run
-                let runner = self.clone();
-                match tokio::spawn(async move { runner.run_due(minute).await }).await {
-                    Ok(Ok(_)) => {}
-                    Ok(Err(e)) => tracing::error!(error = %e, "job runner: pass failed"),
-                    Err(e) => tracing::error!(error = %e, "job runner: pass ended abnormally"),
+                // A pass only reads the job list and starts tasks. If it fails (the database is away), the minute
+                // is not counted as done: the next tick tries it again, for as long as it is within reach.
+                match self.start_due(minute).await {
+                    Ok(_) => last = minute,
+                    Err(e) => {
+                        tracing::error!(error = %e, %minute, "job runner: could not start this minute's jobs");
+                        continue 'ticks;
+                    }
                 }
-                last = minute;
                 minute += Duration::minutes(1);
             }
             if let Err(e) = self.close_abandoned_runs().await {
                 tracing::error!(error = %e, "job runner: could not close abandoned runs");
             }
+        }
+
+        // Stopping: nothing new is started. Jobs under way get a few seconds to finish, then are asked to stop,
+        // so that each ends with its work rolled back and its run recorded, not cut off unrecorded.
+        for _ in 0..16 {
+            if self.jobs_in_progress() == 0 {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+        match self.cancel_running().await {
+            Ok(stopped) => tracing::warn!(stopped, "job runner: stopping, running jobs were asked to stop"),
+            Err(e) => tracing::error!(error = %e, "job runner: stopping, running jobs could not be asked to stop"),
+        }
+        for _ in 0..20 {
+            if self.jobs_in_progress() == 0 {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
     }
 }
