@@ -20,6 +20,8 @@ struct Ses {
     /// (status, body) answers to give, in order; when empty, every request succeeds.
     script: Mutex<Vec<(u16, Value)>>,
     seen: Mutex<Vec<(HeaderMap, Value)>>,
+    /// How long each answer takes.
+    delay_ms: std::sync::atomic::AtomicU64,
 }
 
 impl Ses {
@@ -41,11 +43,15 @@ async fn ses_stub(ses: Arc<Ses>) -> String {
                     seen.push((headers, serde_json::from_str(&body).unwrap()));
                     seen.len()
                 };
-                let mut script = ses.script.lock().unwrap();
-                let (status, answer) = if script.is_empty() {
-                    (200, json!({ "MessageId": format!("ses-{n}") }))
-                } else {
-                    script.remove(0)
+                let delay = ses.delay_ms.load(std::sync::atomic::Ordering::Relaxed);
+                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                let (status, answer) = {
+                    let mut script = ses.script.lock().unwrap();
+                    if script.is_empty() {
+                        (200, json!({ "MessageId": format!("ses-{n}") }))
+                    } else {
+                        script.remove(0)
+                    }
                 };
                 (StatusCode::from_u16(status).unwrap(), axum::Json(answer))
             }
@@ -185,6 +191,24 @@ async fn release(admin: &PgPool, queue: &str) {
         .unwrap();
 }
 
+async fn clear_pause(admin: &PgPool) {
+    sqlx::query("update public.email_send_state set retry_after_until = null where id = 1")
+        .execute(admin)
+        .await
+        .unwrap();
+}
+
+/// How many seconds from now sending is paused for (0 when it is not).
+async fn paused_for(admin: &PgPool) -> f64 {
+    let (seconds,): (Option<f64>,) = sqlx::query_as(
+        "select extract(epoch from retry_after_until - now())::float8 from public.email_send_state where id = 1",
+    )
+    .fetch_one(admin)
+    .await
+    .unwrap();
+    seconds.unwrap_or(0.0).max(0.0)
+}
+
 #[tokio::test]
 async fn a_queued_email_is_signed_sent_logged_and_removed() {
     let w = world_with(|c| c.ses_configuration_set = Some("platform-events".into())).await;
@@ -212,7 +236,10 @@ async fn a_queued_email_is_signed_sent_logged_and_removed() {
         "{authorization}"
     );
     assert!(!authorization.contains("test-secret-access-key"));
-    assert_eq!(body["FromEmailAddress"], "ProtectorCare <noreply@notify.prtcas.com.au>");
+    assert_eq!(
+        body["FromEmailAddress"],
+        "\"ProtectorCare\" <noreply@notify.prtcas.com.au>"
+    );
     assert_eq!(body["Destination"]["ToAddresses"], json!([to]));
     assert_eq!(body["Content"]["Simple"]["Subject"]["Data"], "Reset your password");
     assert_eq!(body["Content"]["Simple"]["Body"]["Html"]["Data"], "<p>Hello</p>");
@@ -457,6 +484,53 @@ async fn mail_goes_out_under_a_tenants_domain_only_when_the_database_says_it_is_
 }
 
 #[tokio::test]
+async fn nothing_in_a_message_can_add_a_recipient_a_header_or_a_second_line() {
+    let w = world().await;
+    let (tenant, domain) = tenant_with_domain(&w.admin, "verified", false).await;
+    let to = address();
+    let cases = [
+        // a usable reply-to of the message's own wins over the tenant's
+        (
+            json!({ "tenant_id": tenant, "reply_to": "desk@elsewhere.example.test" }),
+            json!(["desk@elsewhere.example.test"]),
+        ),
+        // one that is a list, or carries a line break, is dropped, and the tenant's is used
+        (
+            json!({ "tenant_id": tenant, "reply_to": "a@x.example.test, b@y.example.test" }),
+            json!([format!("office@{domain}")]),
+        ),
+        (
+            json!({ "tenant_id": tenant, "reply_to": "a@x.example.test\r\nBcc: b@y.example.test" }),
+            json!([format!("office@{domain}")]),
+        ),
+        // and with no tenant there is then none
+        (json!({ "reply_to": "Someone <a@x.example.test>" }), Value::Null),
+    ];
+    for (extra, _) in &cases {
+        let mut extra = extra.clone();
+        extra["subject"] = json!("Hello\r\nBcc: b@y.example.test\tthere");
+        extra["unsubscribe_token"] = json!("x>\r\nBcc: <b@y.example.test");
+        enqueue(&w.admin, "transactional_emails", &to, extra).await;
+    }
+    assert_eq!(drain(&w.state).await.unwrap().sent, cases.len());
+    for (body, (extra, reply_to)) in w.ses.bodies().iter().zip(&cases) {
+        assert_eq!(
+            body.get("ReplyToAddresses").cloned().unwrap_or(Value::Null),
+            *reply_to,
+            "{extra}"
+        );
+        assert_eq!(
+            body["Content"]["Simple"]["Subject"]["Data"],
+            "Hello  Bcc: b@y.example.test there"
+        );
+        // a token that is not made of token characters is not put in a header
+        assert!(body["Content"]["Simple"].get("Headers").is_none(), "{body}");
+        let all = body.to_string();
+        assert!(!all.contains("\\r") && !all.contains("\\n"), "{all}");
+    }
+}
+
+#[tokio::test]
 async fn mail_for_a_paused_tenant_domain_is_held_not_sent() {
     let w = world().await;
     let (paused, _) = tenant_with_domain(&w.admin, "verified", true).await;
@@ -475,7 +549,7 @@ async fn mail_for_a_paused_tenant_domain_is_held_not_sent() {
     assert_eq!(w.ses.bodies().len(), 1);
     assert_eq!(
         w.ses.bodies()[0]["FromEmailAddress"],
-        "ProtectorCare <noreply@notify.prtcas.com.au>"
+        "\"ProtectorCare\" <noreply@notify.prtcas.com.au>"
     );
     assert_eq!(queued(&w.admin, "transactional_emails").await, 0);
     assert!(!logged(&w.admin, &campaign).await.contains(&"sent".to_string()));
@@ -565,79 +639,273 @@ async fn a_message_that_is_too_old_unsendable_or_failed_too_often_is_set_aside_w
 }
 
 #[tokio::test]
-async fn a_failed_send_is_counted_and_tried_again_and_a_request_to_slow_down_stops_sending() {
+async fn trouble_on_sess_side_pauses_sending_and_is_not_held_against_any_message() {
     let w = world().await;
     let to = address();
     let id = enqueue(&w.admin, "transactional_emails", &to, json!({})).await;
-
-    // SES is having a bad moment: the message stays, the failure is counted
-    *w.ses.script.lock().unwrap() = vec![(500, json!({ "message": "InternalFailure" }))];
-    assert_eq!(drain(&w.state).await.unwrap(), Outcome::default());
-    assert_eq!(logged(&w.admin, &id).await, ["failed"]);
-    assert_eq!(queued(&w.admin, "transactional_emails").await, 1);
-    // while it is claimed, another pass leaves it alone
-    assert_eq!(drain(&w.state).await.unwrap(), Outcome::default());
-    assert_eq!(w.ses.bodies().len(), 1);
-
-    // "slow down": sending stops, the message is not counted as failed, and nothing is tried until the pause ends
-    release(&w.admin, "transactional_emails").await;
     let behind = enqueue(&w.admin, "transactional_emails", &to, json!({})).await;
-    *w.ses.script.lock().unwrap() = vec![(429, json!({ "message": "Too Many Requests" }))];
-    assert_eq!(
-        drain(&w.state).await.unwrap(),
-        Outcome {
-            sent: 0,
-            stopped: Some("rate_limited")
-        }
-    );
-    assert_eq!(logged(&w.admin, &id).await, ["failed", "rate_limited"]);
-    assert!(
-        logged(&w.admin, &behind).await.is_empty(),
-        "the one behind it was not attempted"
-    );
+
+    // A server error, "slow down" in each of SES's ways of saying it: sending stops, nothing is counted as a
+    // failure, nothing is set aside, and nothing more is tried until the pause is over.
+    let troubles = [
+        (500, json!({ "message": "InternalFailure" }), "ses_unavailable", vec![]),
+        (503, json!({}), "ses_unavailable", vec![]),
+        (
+            429,
+            json!({ "message": "Too Many Requests" }),
+            "rate_limited",
+            vec!["rate_limited"],
+        ),
+        (
+            400,
+            json!({ "__type": "TooManyRequestsException", "message": "Maximum sending rate exceeded." }),
+            "rate_limited",
+            vec!["rate_limited", "rate_limited"],
+        ),
+        (
+            400,
+            json!({ "__type": "com.amazonaws.ses#ThrottlingException" }),
+            "rate_limited",
+            vec!["rate_limited"; 3],
+        ),
+    ];
+    let mut requests = 0;
+    for (status, answer, why, log) in troubles {
+        clear_pause(&w.admin).await;
+        release(&w.admin, "transactional_emails").await;
+        *w.ses.script.lock().unwrap() = vec![(status, answer.clone())];
+        assert_eq!(
+            drain(&w.state).await.unwrap(),
+            Outcome {
+                sent: 0,
+                stopped: Some(why)
+            },
+            "{status} {answer}"
+        );
+        requests += 1;
+        assert_eq!(logged(&w.admin, &id).await, log, "{status} {answer}");
+        assert!(
+            logged(&w.admin, &behind).await.is_empty(),
+            "the one behind it was not attempted"
+        );
+        assert_eq!(queued(&w.admin, "transactional_emails").await, 2);
+        let pause = paused_for(&w.admin).await;
+        assert!((50.0..=61.0).contains(&pause), "{pause}");
+        // paused: no request at all, even for a message that is visible again
+        release(&w.admin, "transactional_emails").await;
+        assert_eq!(
+            drain(&w.state).await.unwrap(),
+            Outcome {
+                sent: 0,
+                stopped: Some("paused")
+            }
+        );
+        assert_eq!(w.ses.bodies().len(), requests);
+    }
+
+    // the pause over, both go: five rounds of trouble cost neither message anything
+    clear_pause(&w.admin).await;
     release(&w.admin, "transactional_emails").await;
-    assert_eq!(
-        drain(&w.state).await.unwrap(),
-        Outcome {
-            sent: 0,
-            stopped: Some("rate_limited")
-        }
-    );
-    assert_eq!(w.ses.bodies().len(), 2, "no request while paused");
-
-    // the pause over, both go
-    sqlx::query("update public.email_send_state set retry_after_until = now() - interval '1 second' where id = 1")
-        .execute(&w.admin)
-        .await
-        .unwrap();
     assert_eq!(drain(&w.state).await.unwrap().sent, 2);
-    assert_eq!(logged(&w.admin, &id).await, ["failed", "rate_limited", "sent"]);
-
-    // SES's other way of saying it: a 400 that mentions throttling
-    let throttled = enqueue(&w.admin, "transactional_emails", &to, json!({})).await;
-    *w.ses.script.lock().unwrap() = vec![(400, json!({ "message": "Maximum sending rate exceeded. Throttling" }))];
-    assert_eq!(drain(&w.state).await.unwrap().stopped, Some("rate_limited"));
-    assert_eq!(logged(&w.admin, &throttled).await, ["rate_limited"]);
+    assert_eq!(logged(&w.admin, &behind).await, ["sent"]);
+    assert_eq!(dead_letters(&w.admin, "transactional_emails", &id).await, 0);
 }
 
 #[tokio::test]
-async fn when_ses_refuses_the_account_the_message_is_set_aside_and_sending_stops() {
-    let w = world().await;
-    let to = address();
-    let refused = enqueue(&w.admin, "auth_emails", &to, json!({})).await;
-    let behind = enqueue(&w.admin, "auth_emails", &to, json!({})).await;
-    *w.ses.script.lock().unwrap() = vec![(403, json!({ "message": "AccountSendingPausedException" }))];
+async fn when_ses_cannot_be_reached_sending_pauses_and_the_message_waits() {
+    // a port nothing listens on
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let dead = format!("http://{}", listener.local_addr().unwrap());
+    drop(listener);
+    let w = world_with(|c| c.ses_endpoint = Some(dead)).await;
+    let id = enqueue(&w.admin, "auth_emails", &address(), json!({})).await;
     assert_eq!(
         drain(&w.state).await.unwrap(),
         Outcome {
             sent: 0,
-            stopped: Some("emails_disabled")
+            stopped: Some("ses_unavailable")
         }
     );
-    assert_eq!(logged(&w.admin, &refused).await, ["dlq"]);
-    assert_eq!(dead_letters(&w.admin, "auth_emails", &refused).await, 1);
-    assert!(logged(&w.admin, &behind).await.is_empty());
+    assert!(logged(&w.admin, &id).await.is_empty());
+    assert_eq!(queued(&w.admin, "auth_emails").await, 1);
+    assert!(paused_for(&w.admin).await > 50.0);
+}
+
+#[tokio::test]
+async fn a_message_ses_rejects_is_counted_and_tried_again_later_without_holding_up_the_rest() {
+    let w = world().await;
+    let to = address();
+    let bad = enqueue(&w.admin, "transactional_emails", &to, json!({})).await;
+    let good = enqueue(&w.admin, "transactional_emails", &to, json!({})).await;
+    // The answer mentions throttling in its text (an address can contain anything); what counts is its type.
+    *w.ses.script.lock().unwrap() = vec![(
+        400,
+        json!({ "__type": "MessageRejected", "message": "Address throttle@example.test is not verified" }),
+    )];
+    assert_eq!(drain(&w.state).await.unwrap(), Outcome { sent: 1, stopped: None });
+    assert_eq!(logged(&w.admin, &bad).await, ["failed"]);
+    assert_eq!(logged(&w.admin, &good).await, ["sent"]);
+    assert_eq!(paused_for(&w.admin).await, 0.0);
+    // while it is claimed, a pass straight after leaves it alone
+    assert_eq!(drain(&w.state).await.unwrap(), Outcome::default());
+    assert_eq!(w.ses.bodies().len(), 2);
+
+    // it is tried five times in all
+    for failure in 2..=5 {
+        release(&w.admin, "transactional_emails").await;
+        *w.ses.script.lock().unwrap() = vec![(400, json!({ "__type": "BadRequestException" }))];
+        assert_eq!(drain(&w.state).await.unwrap(), Outcome::default());
+        assert_eq!(logged(&w.admin, &bad).await.len(), failure);
+    }
+    assert_eq!(
+        dead_letters(&w.admin, "transactional_emails", &bad).await,
+        0,
+        "five tries, not four"
+    );
+    release(&w.admin, "transactional_emails").await;
+    let before = w.ses.bodies().len();
+    drain(&w.state).await.unwrap();
+    assert_eq!(w.ses.bodies().len(), before, "no sixth try");
+    assert_eq!(dead_letters(&w.admin, "transactional_emails", &bad).await, 1);
+}
+
+#[tokio::test]
+async fn two_workers_never_send_the_same_message() {
+    let w = world().await;
+    let id = enqueue(&w.admin, "auth_emails", &address(), json!({})).await;
+    // SES is slow. While the first worker waits for it, the message's claim runs out and a second worker (another
+    // instance, or the next pass) reads it too.
+    w.ses.delay_ms.store(1500, std::sync::atomic::Ordering::Relaxed);
+    let first = {
+        let state = w.state.clone();
+        tokio::spawn(async move { drain(&state).await.unwrap() })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    release(&w.admin, "auth_emails").await;
+    let second = drain(&w.state).await.unwrap();
+    assert_eq!(second, Outcome::default(), "the second worker leaves it to the first");
+    assert_eq!(first.await.unwrap(), Outcome { sent: 1, stopped: None });
     assert_eq!(w.ses.bodies().len(), 1);
+    assert_eq!(logged(&w.admin, &id).await, ["sent"]);
+
+    // The same for a message that came without an id: it is logged under its place in the queue, so a worker
+    // that reads it late still finds it was sent.
+    let to = address();
+    enqueue(&w.admin, "auth_emails", &to, json!({ "message_id": null })).await;
+    let first = {
+        let state = w.state.clone();
+        tokio::spawn(async move { drain(&state).await.unwrap() })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    release(&w.admin, "auth_emails").await;
+    assert_eq!(drain(&w.state).await.unwrap(), Outcome::default());
+    assert_eq!(first.await.unwrap().sent, 1);
+    let ids: Vec<(Option<String>, String)> =
+        sqlx::query_as("select message_id, status from public.email_send_log where recipient_email = $1")
+            .bind(&to)
+            .fetch_all(&w.admin)
+            .await
+            .unwrap();
+    assert_eq!(ids.len(), 1);
+    assert!(
+        ids[0].0.as_deref().is_some_and(|id| id.starts_with("auth_emails#")) && ids[0].1 == "sent",
+        "{ids:?}"
+    );
+    assert_eq!(w.ses.bodies().len(), 2);
+
+    // many passes at once over many messages: each message exactly once
+    w.ses.delay_ms.store(30, std::sync::atomic::Ordering::Relaxed);
+    let mut ids = Vec::new();
+    for _ in 0..12 {
+        ids.push(enqueue(&w.admin, "transactional_emails", &address(), json!({})).await);
+    }
+    let passes: Vec<_> = (0..4)
+        .map(|_| {
+            let (state, admin) = (w.state.clone(), w.admin.clone());
+            tokio::spawn(async move {
+                let mut sent = 0;
+                for _ in 0..4 {
+                    release(&admin, "transactional_emails").await;
+                    sent += drain(&state).await.unwrap().sent;
+                }
+                sent
+            })
+        })
+        .collect();
+    let mut total = 0;
+    for pass in passes {
+        total += pass.await.unwrap();
+    }
+    assert_eq!(total, 12);
+    assert_eq!(w.ses.bodies().len(), 14);
+    for id in &ids {
+        assert_eq!(logged(&w.admin, id).await, ["sent"]);
+    }
+}
+
+#[tokio::test]
+async fn when_ses_refuses_the_account_everything_waits_and_nothing_is_thrown_away() {
+    let w = world().await;
+    let to = address();
+    // a 403 (wrong or rotated key, a clock far off, a missing permission), and the two ways SES says an account
+    // may not send
+    for answer in [
+        (
+            403,
+            json!({ "message": "The security token included in the request is invalid." }),
+        ),
+        (400, json!({ "__type": "AccountSuspendedException" })),
+        (400, json!({ "__type": "SendingPausedException" })),
+    ] {
+        clear_pause(&w.admin).await;
+        for queue in ["auth_emails", "transactional_emails"] {
+            sqlx::query("select pgmq.purge_queue($1)")
+                .bind(queue)
+                .execute(&w.admin)
+                .await
+                .unwrap();
+        }
+        let refused = enqueue(&w.admin, "auth_emails", &to, json!({})).await;
+        let behind = enqueue(&w.admin, "transactional_emails", &to, json!({})).await;
+        let before = w.ses.bodies().len();
+        *w.ses.script.lock().unwrap() = vec![answer.clone()];
+        assert_eq!(
+            drain(&w.state).await.unwrap(),
+            Outcome {
+                sent: 0,
+                stopped: Some("ses_refused")
+            },
+            "{answer:?}"
+        );
+        // not set aside, not counted, and the wait is long: this needs a person
+        assert!(logged(&w.admin, &refused).await.is_empty());
+        assert_eq!(dead_letters(&w.admin, "auth_emails", &refused).await, 0);
+        assert!(logged(&w.admin, &behind).await.is_empty());
+        assert_eq!(
+            queued(&w.admin, "auth_emails").await + queued(&w.admin, "transactional_emails").await,
+            2
+        );
+        assert_eq!(w.ses.bodies().len(), before + 1);
+        let pause = paused_for(&w.admin).await;
+        assert!((590.0..=601.0).contains(&pause), "{pause}");
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_for_one_tenants_domain_counts_against_that_message_only() {
+    let w = world().await;
+    let (tenant, _) = tenant_with_domain(&w.admin, "verified", false).await;
+    let to = address();
+    let theirs = enqueue(&w.admin, "transactional_emails", &to, json!({ "tenant_id": tenant })).await;
+    let other = enqueue(&w.admin, "transactional_emails", &to, json!({})).await;
+    *w.ses.script.lock().unwrap() = vec![(
+        403,
+        json!({ "message": "User is not authorized to perform ses:SendEmail on that identity" }),
+    )];
+    assert_eq!(drain(&w.state).await.unwrap(), Outcome { sent: 1, stopped: None });
+    assert_eq!(logged(&w.admin, &theirs).await, ["failed"]);
+    assert_eq!(logged(&w.admin, &other).await, ["sent"]);
+    assert_eq!(paused_for(&w.admin).await, 0.0);
 }
 
 #[tokio::test]
@@ -772,6 +1040,14 @@ async fn ordinary_mail_carries_a_one_click_unsubscribe_that_works_once() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = call(&w.state, "POST", "/functions/v1/handle-email-unsubscribe", None, None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    // something that is not a token never reaches the database
+    for not_a_token in ["%00", "a%00b", "a%20b", "a'b", &"a".repeat(201)] {
+        for method in ["GET", "POST"] {
+            let path = format!("/functions/v1/handle-email-unsubscribe?token={not_a_token}");
+            let (status, _) = call(&w.state, method, &path, None, None).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{method} {not_a_token}");
+        }
+    }
 }
 
 #[tokio::test]

@@ -40,6 +40,9 @@ pub struct AppState {
     pub(crate) rest_slots: Arc<Semaphore>,
     pub(crate) rest_slots_anon: Arc<Semaphore>,
     pub(crate) rate_limiter: Arc<functions::RateLimiter>,
+    /// Set when the service has been asked to stop: background work finishes what it is doing and starts
+    /// nothing new.
+    pub(crate) shutting_down: Arc<std::sync::atomic::AtomicBool>,
     /// Spam-check answers being verified at once.
     pub(crate) turnstile_checks: Arc<Semaphore>,
     /// Reset emails being prepared after their request was answered.
@@ -73,9 +76,17 @@ impl AppState {
             rest_slots: Arc::new(Semaphore::new(rest::MAX_IN_FLIGHT_SIGNED_IN)),
             rest_slots_anon: Arc::new(Semaphore::new(rest::MAX_IN_FLIGHT_ANON)),
             rate_limiter: Arc::default(),
+            shutting_down: Arc::default(),
             turnstile_checks: Arc::new(Semaphore::new(net::MAX_TURNSTILE_CHECKS)),
             reset_emails: Arc::new(Semaphore::new(account::MAX_RESET_EMAILS_IN_PROGRESS)),
         }
+    }
+}
+
+impl AppState {
+    /// Tell background work (the email dispatcher) to stop after the message in hand.
+    pub fn begin_shutdown(&self) {
+        self.shutting_down.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

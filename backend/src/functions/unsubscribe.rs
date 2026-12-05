@@ -1,6 +1,8 @@
 //! `handle-email-unsubscribe`: the link in an email's footer and the one-click header mail apps use (RFC 8058).
 //!
-//! Ported from `supabase/functions/handle-email-unsubscribe`. Same requests, same answers. `GET` only says
+//! Ported from `supabase/functions/handle-email-unsubscribe`. Same requests and answers (one wording differs: a
+//! `POST` with a used token answers `success: false` where the function sometimes answered `valid: false`; the
+//! page reads both). `GET` only says
 //! whether a token is good (a mail scanner following the link unsubscribes nobody); `POST` unsubscribes. One
 //! difference: marking the token used and putting the address on the suppression list are one transaction, so
 //! a token can never be spent without the address being suppressed.
@@ -20,7 +22,10 @@ pub(crate) struct TokenQuery {
 }
 
 fn usable(token: Option<String>) -> Option<String> {
-    token.filter(|t| !t.is_empty() && t.len() <= 200)
+    // only the characters a token is ever made of; anything else is not one
+    token.filter(|t| {
+        !t.is_empty() && t.len() <= 200 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    })
 }
 
 async fn begin(state: &AppState) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, sqlx::Error> {

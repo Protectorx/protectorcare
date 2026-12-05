@@ -147,34 +147,60 @@ Known limits:
 ## Email
 
 `src/email_dispatch.rs` sends what is queued in `auth_emails` and `transactional_emails`, through Amazon SES
-(API v2, signed in `src/sigv4.rs`). It is ported from the `process-email-queue` edge function and keeps its
-rules, which are listed at the top of the file and pinned by `tests/email_dispatch.rs`. It runs inside the
-service every ten seconds; there is no endpoint that triggers it. Several instances of the service can run it
-at once: a message one of them has claimed is hidden from the others for thirty seconds.
+(API v2, signed in `src/sigv4.rs`). It is ported from the `process-email-queue` edge function. Its rules are
+listed at the top of the file and pinned by `tests/email_dispatch.rs`. It runs inside the service every ten
+seconds; there is no endpoint that triggers it. Several instances of the service can run it at once: each
+message is handled under a lock of its own, so two workers never send the same one.
 
 `/functions/v1/handle-email-unsubscribe` is the link and one-click header in ordinary mail. `GET` only checks
 the token; `POST` unsubscribes.
 
 Differences from the edge function, on purpose:
 
-- No endpoint and no service token: the old function was called over HTTP by a database job every two minutes.
-- "Sent" is logged and the message removed from its queue in one transaction, and so is an unsubscribe (token
-  used, address suppressed). Before, each was two separate writes.
+- No endpoint and no service token. The old function was called over HTTP by a database job every two minutes;
+  this runs every ten seconds.
+- Trouble on SES's side pauses all sending and costs no message anything: unreachable or a server error (60
+  seconds), "slow down" (60 seconds), the account refused (10 minutes: a 403 means wrong or rotated
+  credentials, a missing permission or a clock far off; SES also says so when an account is suspended or its
+  sending paused). Before, a server error counted against each message, and a 403 moved a message to the
+  dead-letter queue on every run. Only a message SES rejects as itself unacceptable is counted as failed, and
+  it is set aside after five failures. A 403 for a message sent from a tenant's own domain counts against that
+  message alone, since it may be about that one domain.
+- What kind of error SES returned is read from its error type, not searched for in the text of the answer.
+- "Sent" is logged and the message removed from its queue in one transaction, retried if it fails; and so is
+  an unsubscribe (token used, address suppressed). Before, each was two separate writes.
+- The `From` of a platform message is always rebuilt from one address and a display name, never passed through
+  as the message wrote it, and a reply-to must be one plain address.
 - A message whose recipient is not a single plain address, or that has no subject or no body, goes to the
-  dead-letter queue with the reason instead of being handed to SES.
+  dead-letter queue with the reason instead of being handed to SES. Line breaks in a subject become spaces.
+- A message that came without an id is logged under its place in the queue (`auth_emails#123`).
 - Unsubscribing does not replace a stronger reason already on the suppression list (a bounce or a complaint).
   Before, it overwrote it, after which account emails to a bounced address were sent again.
-- The unsubscribe link points at `SITE_URL`, not at the Supabase project.
+- The unsubscribe link points at `SITE_URL`, not at the Supabase project. A token is only ever letters,
+  digits, `-` and `_`; anything else in a message's `unsubscribe_token` means no unsubscribe header.
 
 Known limits:
 
-- A crash between SES accepting a message and the "sent" record being written sends that message twice (once
-  the claim runs out). The idempotency key narrows this for producers that set one; nothing closes it.
-- After "slow down" from SES the pause is always 60 seconds; SES's own hint is not read.
+- If SES accepts a message and the answer never arrives (a timeout), or the service is killed before "sent" is
+  recorded, or recording fails five times running, the message is sent again later. The idempotency key does
+  not help here, because nothing was recorded. On a normal stop the dispatcher finishes the message in hand.
+- A rejected message is tried again as soon as its claim runs out (about 30 seconds), five times, so within
+  about three minutes. There is no growing wait: the service's database role cannot change a queued message's
+  visibility, and adding that would need a migration.
+- One message SES keeps refusing with a 403 while sent from the platform's address pauses everything for ten
+  minutes each time it is tried. That is the right call when the credentials are wrong; it would be the wrong
+  one if SES ever refused a single platform message that way.
+- The trust sits with whoever writes to the queues: a message's `tenant_id` selects that tenant's verified
+  domain, its `reply_to` can be any single address, its display name is free text, and idempotency keys are
+  shared across tenants. The dispatcher checks shapes, not intentions.
+- Up to 600 characters of an SES error are kept in `email_send_log.error_message`; that can include an
+  address or identity name. Nothing secret is in it.
+- A long non-ASCII display name is encoded as one word, longer than the 75 characters the standard allows.
 - Bounce and complaint events from SES (`ses-sns-events`), the tenant-domain refresh job and the email
   preview function are not ported. Until the first is, the suppression list only grows by unsubscribes.
 - The stand-in for SES in the tests checks the shape of the signature, not its value; the signing itself is
-  checked against AWS's published test vectors. Nothing here has sent through the real SES.
+  checked against AWS's published test vectors. Nothing here has sent through the real SES: do that, with one
+  message, before relying on it.
 - The schema's `drain_email_queue` job still names the old function; it does nothing here and should be
   dropped at cut-over.
 
