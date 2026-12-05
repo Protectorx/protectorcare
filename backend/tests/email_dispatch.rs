@@ -53,7 +53,13 @@ async fn ses_stub(ses: Arc<Ses>) -> String {
                         script.remove(0)
                     }
                 };
-                (StatusCode::from_u16(status).unwrap(), axum::Json(answer))
+                // an answer's "header_type" is sent as SES's error-type header, not in the body
+                let mut headers = HeaderMap::new();
+                let mut answer = answer;
+                if let Some(kind) = answer.as_object_mut().and_then(|o| o.remove("header_type")) {
+                    headers.insert("x-amzn-errortype", kind.as_str().unwrap().parse().unwrap());
+                }
+                (StatusCode::from_u16(status).unwrap(), headers, axum::Json(answer))
             }
         }),
     );
@@ -648,29 +654,26 @@ async fn trouble_on_sess_side_pauses_sending_and_is_not_held_against_any_message
     // A server error, "slow down" in each of SES's ways of saying it: sending stops, nothing is counted as a
     // failure, nothing is set aside, and nothing more is tried until the pause is over.
     let troubles = [
-        (500, json!({ "message": "InternalFailure" }), "ses_unavailable", vec![]),
-        (503, json!({}), "ses_unavailable", vec![]),
-        (
-            429,
-            json!({ "message": "Too Many Requests" }),
-            "rate_limited",
-            vec!["rate_limited"],
-        ),
+        (500, json!({ "message": "InternalFailure" }), "ses_unavailable"),
+        (429, json!({ "message": "Too Many Requests" }), "rate_limited"),
         (
             400,
             json!({ "__type": "TooManyRequestsException", "message": "Maximum sending rate exceeded." }),
             "rate_limited",
-            vec!["rate_limited", "rate_limited"],
         ),
         (
             400,
             json!({ "__type": "com.amazonaws.ses#ThrottlingException" }),
             "rate_limited",
-            vec!["rate_limited"; 3],
+        ),
+        // the kind named only in SES's header
+        (
+            400,
+            json!({ "header_type": "TooManyRequestsException:http://internal.amazon.com/coral/" }),
+            "rate_limited",
         ),
     ];
-    let mut requests = 0;
-    for (status, answer, why, log) in troubles {
+    for (round, (status, answer, why)) in troubles.into_iter().enumerate() {
         clear_pause(&w.admin).await;
         release(&w.admin, "transactional_emails").await;
         *w.ses.script.lock().unwrap() = vec![(status, answer.clone())];
@@ -682,8 +685,12 @@ async fn trouble_on_sess_side_pauses_sending_and_is_not_held_against_any_message
             },
             "{status} {answer}"
         );
-        requests += 1;
-        assert_eq!(logged(&w.admin, &id).await, log, "{status} {answer}");
+        // each pause is noted against the message that was in front, never as a failure
+        assert_eq!(
+            logged(&w.admin, &id).await,
+            vec!["rate_limited"; round + 1],
+            "{status} {answer}"
+        );
         assert!(
             logged(&w.admin, &behind).await.is_empty(),
             "the one behind it was not attempted"
@@ -700,7 +707,7 @@ async fn trouble_on_sess_side_pauses_sending_and_is_not_held_against_any_message
                 stopped: Some("paused")
             }
         );
-        assert_eq!(w.ses.bodies().len(), requests);
+        assert_eq!(w.ses.bodies().len(), round + 1);
     }
 
     // the pause over, both go: five rounds of trouble cost neither message anything
@@ -708,7 +715,93 @@ async fn trouble_on_sess_side_pauses_sending_and_is_not_held_against_any_message
     release(&w.admin, "transactional_emails").await;
     assert_eq!(drain(&w.state).await.unwrap().sent, 2);
     assert_eq!(logged(&w.admin, &behind).await, ["sent"]);
+    assert_eq!(logged(&w.admin, &id).await.last().map(String::as_str), Some("sent"));
     assert_eq!(dead_letters(&w.admin, "transactional_emails", &id).await, 0);
+}
+
+#[tokio::test]
+async fn a_message_that_is_in_front_every_time_sending_pauses_stops_holding_up_the_others() {
+    let w = world().await;
+    let (suspect_to, other_to) = (address(), address());
+    // five pauses with this message in front: perhaps it is what SES chokes on
+    let suspect = enqueue(&w.admin, "transactional_emails", &suspect_to, json!({})).await;
+    for _ in 0..5 {
+        sqlx::query("insert into public.email_send_log (message_id, template_name, recipient_email, status) values ($1, 'test', $2, 'rate_limited')")
+            .bind(&suspect)
+            .bind(&suspect_to)
+            .execute(&w.admin)
+            .await
+            .unwrap();
+    }
+    let other = enqueue(&w.admin, "transactional_emails", &other_to, json!({})).await;
+    // SES takes the first message it is given and fails on the second
+    *w.ses.script.lock().unwrap() = vec![(200, json!({ "MessageId": "ok" })), (500, json!({}))];
+    assert_eq!(
+        drain(&w.state).await.unwrap(),
+        Outcome {
+            sent: 1,
+            stopped: Some("ses_unavailable")
+        }
+    );
+    assert_eq!(
+        w.ses.bodies()[0]["Destination"]["ToAddresses"],
+        json!([other_to]),
+        "the other one went first"
+    );
+    assert_eq!(logged(&w.admin, &other).await, ["sent"]);
+    assert_eq!(logged(&w.admin, &suspect).await, ["rate_limited"; 6]);
+    assert_eq!(queued(&w.admin, "transactional_emails").await, 1);
+}
+
+#[tokio::test]
+async fn several_platform_messages_rejected_in_a_row_pause_sending_before_the_queue_is_used_up() {
+    let w = world().await;
+    let mut ids = Vec::new();
+    for _ in 0..5 {
+        ids.push(enqueue(&w.admin, "transactional_emails", &address(), json!({})).await);
+    }
+    // the platform's own address is not verified where the mail is being sent from: every message is "rejected"
+    let not_verified = json!({ "__type": "MessageRejected", "message": "Email address is not verified." });
+    *w.ses.script.lock().unwrap() = vec![(400, not_verified.clone()); 5];
+    assert_eq!(
+        drain(&w.state).await.unwrap(),
+        Outcome {
+            sent: 0,
+            stopped: Some("ses_refused")
+        }
+    );
+    assert_eq!(w.ses.bodies().len(), 3, "it stopped at the third");
+    for id in &ids[..3] {
+        assert_eq!(logged(&w.admin, id).await, ["failed"]);
+    }
+    for id in &ids[3..] {
+        assert!(logged(&w.admin, id).await.is_empty());
+    }
+    let pause = paused_for(&w.admin).await;
+    assert!((590.0..=601.0).contains(&pause), "{pause}");
+    assert_eq!(queued(&w.admin, "transactional_emails").await, 5);
+
+    // one accepted in between means it is the messages, not the set-up: no pause
+    clear_pause(&w.admin).await;
+    for queue in ["auth_emails", "transactional_emails"] {
+        sqlx::query("select pgmq.purge_queue($1)")
+            .bind(queue)
+            .execute(&w.admin)
+            .await
+            .unwrap();
+    }
+    for _ in 0..5 {
+        enqueue(&w.admin, "transactional_emails", &address(), json!({})).await;
+    }
+    *w.ses.script.lock().unwrap() = vec![
+        (400, not_verified.clone()),
+        (400, not_verified.clone()),
+        (200, json!({ "MessageId": "ok" })),
+        (400, not_verified.clone()),
+        (400, not_verified.clone()),
+    ];
+    assert_eq!(drain(&w.state).await.unwrap(), Outcome { sent: 1, stopped: None });
+    assert_eq!(paused_for(&w.admin).await, 0.0);
 }
 
 #[tokio::test]
@@ -726,7 +819,11 @@ async fn when_ses_cannot_be_reached_sending_pauses_and_the_message_waits() {
             stopped: Some("ses_unavailable")
         }
     );
-    assert!(logged(&w.admin, &id).await.is_empty());
+    assert_eq!(
+        logged(&w.admin, &id).await,
+        ["rate_limited"],
+        "noted, not counted as a failure"
+    );
     assert_eq!(queued(&w.admin, "auth_emails").await, 1);
     assert!(paused_for(&w.admin).await > 50.0);
 }
@@ -847,15 +944,37 @@ async fn two_workers_never_send_the_same_message() {
 async fn when_ses_refuses_the_account_everything_waits_and_nothing_is_thrown_away() {
     let w = world().await;
     let to = address();
-    // a 403 (wrong or rotated key, a clock far off, a missing permission), and the two ways SES says an account
-    // may not send
-    for answer in [
+    // A 403 (wrong or rotated key, a clock far off, a missing permission), the ways SES says an account may not
+    // send, a platform set-up that is wrong, and the day's quota used up.
+    for (answer, why) in [
         (
-            403,
-            json!({ "message": "The security token included in the request is invalid." }),
+            (
+                403,
+                json!({ "message": "The security token included in the request is invalid." }),
+            ),
+            "ses_refused",
         ),
-        (400, json!({ "__type": "AccountSuspendedException" })),
-        (400, json!({ "__type": "SendingPausedException" })),
+        ((403, json!({ "__type": "InvalidClientTokenId" })), "ses_refused"),
+        ((400, json!({ "__type": "AccountSuspendedException" })), "ses_refused"),
+        ((400, json!({ "__type": "SendingPausedException" })), "ses_refused"),
+        (
+            (
+                404,
+                json!({ "__type": "NotFoundException", "message": "Configuration set does not exist" }),
+            ),
+            "ses_refused",
+        ),
+        (
+            (400, json!({ "__type": "MailFromDomainNotVerifiedException" })),
+            "ses_refused",
+        ),
+        (
+            (
+                400,
+                json!({ "__type": "LimitExceededException", "message": "Daily message quota exceeded." }),
+            ),
+            "quota_exceeded",
+        ),
     ] {
         clear_pause(&w.admin).await;
         for queue in ["auth_emails", "transactional_emails"] {
@@ -873,12 +992,12 @@ async fn when_ses_refuses_the_account_everything_waits_and_nothing_is_thrown_awa
             drain(&w.state).await.unwrap(),
             Outcome {
                 sent: 0,
-                stopped: Some("ses_refused")
+                stopped: Some(why)
             },
             "{answer:?}"
         );
-        // not set aside, not counted, and the wait is long: this needs a person
-        assert!(logged(&w.admin, &refused).await.is_empty());
+        // not set aside, not counted as a failure, and the wait is long: this needs a person
+        assert_eq!(logged(&w.admin, &refused).await, ["rate_limited"], "{answer:?}");
         assert_eq!(dead_letters(&w.admin, "auth_emails", &refused).await, 0);
         assert!(logged(&w.admin, &behind).await.is_empty());
         assert_eq!(
@@ -889,23 +1008,103 @@ async fn when_ses_refuses_the_account_everything_waits_and_nothing_is_thrown_awa
         let pause = paused_for(&w.admin).await;
         assert!((590.0..=601.0).contains(&pause), "{pause}");
     }
+
+    // A short pause never shortens a long one already in force: a server error met while the ten-minute pause
+    // stands (by a worker that had already checked) leaves the ten minutes standing.
+    sqlx::query("update public.email_send_state set retry_after_until = now() + interval '10 minutes' where id = 1")
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    let reader = {
+        // this pass reads the pause before it is in force...
+        clear_pause(&w.admin).await;
+        *w.ses.script.lock().unwrap() = vec![(500, json!({}))];
+        w.ses.delay_ms.store(600, std::sync::atomic::Ordering::Relaxed);
+        release(&w.admin, "auth_emails").await;
+        let state = w.state.clone();
+        tokio::spawn(async move { drain(&state).await.unwrap() })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    // ...and meanwhile the long pause is set
+    sqlx::query("update public.email_send_state set retry_after_until = now() + interval '10 minutes' where id = 1")
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    assert_eq!(reader.await.unwrap().stopped, Some("ses_unavailable"));
+    let pause = paused_for(&w.admin).await;
+    assert!(pause > 590.0, "{pause}");
 }
 
 #[tokio::test]
-async fn a_refusal_for_one_tenants_domain_counts_against_that_message_only() {
+async fn a_refusal_about_one_tenants_domain_counts_against_that_message_only() {
     let w = world().await;
     let (tenant, _) = tenant_with_domain(&w.admin, "verified", false).await;
     let to = address();
+    // no permission to send from that tenant's domain, or that domain's sending switched off
+    for answer in [
+        (
+            403,
+            json!({ "__type": "AccessDeniedException", "message": "User is not authorized to perform ses:SendEmail on that identity" }),
+        ),
+        (400, json!({ "__type": "SendingPausedException" })),
+    ] {
+        let theirs = enqueue(&w.admin, "transactional_emails", &to, json!({ "tenant_id": tenant })).await;
+        let other = enqueue(&w.admin, "transactional_emails", &to, json!({})).await;
+        *w.ses.script.lock().unwrap() = vec![answer.clone()];
+        assert_eq!(
+            drain(&w.state).await.unwrap(),
+            Outcome { sent: 1, stopped: None },
+            "{answer:?}"
+        );
+        assert_eq!(logged(&w.admin, &theirs).await, ["failed"]);
+        assert_eq!(logged(&w.admin, &other).await, ["sent"]);
+        assert_eq!(paused_for(&w.admin).await, 0.0);
+        sqlx::query("select pgmq.purge_queue('transactional_emails')")
+            .execute(&w.admin)
+            .await
+            .unwrap();
+    }
+
+    // but a 403 that is about the credentials is everyone's problem, whoever's message met it first
     let theirs = enqueue(&w.admin, "transactional_emails", &to, json!({ "tenant_id": tenant })).await;
-    let other = enqueue(&w.admin, "transactional_emails", &to, json!({})).await;
-    *w.ses.script.lock().unwrap() = vec![(
-        403,
-        json!({ "message": "User is not authorized to perform ses:SendEmail on that identity" }),
-    )];
-    assert_eq!(drain(&w.state).await.unwrap(), Outcome { sent: 1, stopped: None });
-    assert_eq!(logged(&w.admin, &theirs).await, ["failed"]);
-    assert_eq!(logged(&w.admin, &other).await, ["sent"]);
-    assert_eq!(paused_for(&w.admin).await, 0.0);
+    *w.ses.script.lock().unwrap() = vec![(403, json!({ "__type": "SignatureDoesNotMatch" }))];
+    assert_eq!(
+        drain(&w.state).await.unwrap(),
+        Outcome {
+            sent: 0,
+            stopped: Some("ses_refused")
+        }
+    );
+    assert_eq!(logged(&w.admin, &theirs).await, ["rate_limited"]);
+    assert!(paused_for(&w.admin).await > 590.0);
+}
+
+#[tokio::test]
+async fn two_messages_with_one_idempotency_key_handled_at_the_same_moment_send_once() {
+    let w = world().await;
+    let to = address();
+    let key = format!("invoice-{}", Uuid::new_v4());
+    let first = enqueue(&w.admin, "transactional_emails", &to, json!({ "idempotency_key": key })).await;
+    let second = enqueue(&w.admin, "transactional_emails", &to, json!({ "idempotency_key": key })).await;
+    // SES is slow; while one worker is sending the first, another reads both
+    w.ses.delay_ms.store(1500, std::sync::atomic::Ordering::Relaxed);
+    let one = {
+        let state = w.state.clone();
+        tokio::spawn(async move { drain(&state).await.unwrap() })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    release(&w.admin, "transactional_emails").await;
+    let other = drain(&w.state).await.unwrap();
+    assert_eq!(
+        other,
+        Outcome::default(),
+        "the second worker sends neither: one is being sent, the other shares its key"
+    );
+    assert_eq!(one.await.unwrap().sent, 1);
+    assert_eq!(w.ses.bodies().len(), 1);
+    assert_eq!(logged(&w.admin, &first).await, ["sent"]);
+    assert_eq!(logged(&w.admin, &second).await, ["duplicate"]);
+    assert_eq!(queued(&w.admin, "transactional_emails").await, 0);
 }
 
 #[tokio::test]

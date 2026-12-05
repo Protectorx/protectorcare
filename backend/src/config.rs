@@ -172,7 +172,13 @@ impl Config {
         );
         let ses_endpoint = var("SES_ENDPOINT").filter(|u| !u.is_empty());
         if let Some(url) = &ses_endpoint {
-            anyhow::ensure!(is_origin(url), "SES_ENDPOINT must be scheme://host[:port], no path");
+            // Mail and its signature go wherever this points: only HTTPS, or this machine (tests).
+            let local = reqwest::Url::parse(url)
+                .is_ok_and(|u| matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")));
+            anyhow::ensure!(
+                is_origin(url) && (url.starts_with("https://") || local),
+                "SES_ENDPOINT must be https://host[:port] (or a local address), no path"
+            );
         }
 
         let config = Self {
@@ -306,6 +312,7 @@ mod tests {
             vec![("SES_AWS_REGION", "us-east-1.evil.example.test/")],
             vec![("SES_ENDPOINT", "https://email.example.test/path")],
             vec![("SES_ENDPOINT", "email.example.test")],
+            vec![("SES_ENDPOINT", "http://email.example.test")],
         ] {
             assert!(config(&bad).is_err(), "{bad:?}");
         }

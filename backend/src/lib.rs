@@ -43,6 +43,7 @@ pub struct AppState {
     /// Set when the service has been asked to stop: background work finishes what it is doing and starts
     /// nothing new.
     pub(crate) shutting_down: Arc<std::sync::atomic::AtomicBool>,
+    stop: Arc<tokio::sync::Notify>,
     /// Spam-check answers being verified at once.
     pub(crate) turnstile_checks: Arc<Semaphore>,
     /// Reset emails being prepared after their request was answered.
@@ -77,6 +78,7 @@ impl AppState {
             rest_slots_anon: Arc::new(Semaphore::new(rest::MAX_IN_FLIGHT_ANON)),
             rate_limiter: Arc::default(),
             shutting_down: Arc::default(),
+            stop: Arc::default(),
             turnstile_checks: Arc::new(Semaphore::new(net::MAX_TURNSTILE_CHECKS)),
             reset_emails: Arc::new(Semaphore::new(account::MAX_RESET_EMAILS_IN_PROGRESS)),
         }
@@ -87,6 +89,18 @@ impl AppState {
     /// Tell background work (the email dispatcher) to stop after the message in hand.
     pub fn begin_shutdown(&self) {
         self.shutting_down.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.stop.notify_waiters();
+    }
+
+    /// Resolves once the service has been asked to stop.
+    pub async fn stopping(&self) {
+        let notified = self.stop.notified();
+        tokio::pin!(notified);
+        // register first, then look: a stop between the two is not missed
+        notified.as_mut().enable();
+        if !self.shutting_down.load(std::sync::atomic::Ordering::Relaxed) {
+            notified.await;
+        }
     }
 }
 

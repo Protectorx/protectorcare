@@ -1,5 +1,55 @@
-use protectorcare_api::{AppState, app, config::Config};
+use protectorcare_api::{AppState, app, config::Config, email_dispatch};
 use sqlx::postgres::PgPoolOptions;
+
+/// Resolves when the service is asked to stop: Ctrl-C, or the termination signal a container runtime or service
+/// manager sends.
+async fn stop_requested() {
+    let interrupt = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        () = interrupt => {}
+        () = terminate => {}
+    }
+}
+
+/// The email dispatcher: a pass over the queues every few seconds, one pass at a time, until the service is asked
+/// to stop. Each pass runs as its own task, so that if one ever panicked the next would still run.
+async fn dispatch_email(state: AppState) {
+    if !email_dispatch::configured(&state) {
+        tracing::warn!("SES is not configured: queued email will wait, nothing is sent");
+        return;
+    }
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(10));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {}
+            () = state.stopping() => return,
+        }
+        let pass = state.clone();
+        match tokio::spawn(async move { email_dispatch::drain(&pass).await }).await {
+            Ok(Ok(outcome)) if outcome.stopped == Some("shutting_down") => return,
+            Ok(Ok(outcome)) if outcome.sent > 0 || outcome.stopped.is_some() => {
+                tracing::info!(sent = outcome.sent, stopped = outcome.stopped, "email dispatch");
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => tracing::error!(error = %e, "email dispatch failed"),
+            Err(e) => tracing::error!(error = %e, "email dispatch pass ended abnormally"),
+        }
+    }
+}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -26,65 +76,21 @@ async fn main() -> anyhow::Result<()> {
             }
         }
     });
-    // with the address of each connection, which the public forms' rate limits are keyed on
-    // The email dispatcher: a pass over the queues every few seconds, one pass at a time. Each pass runs as its
-    // own task, so that if one ever panicked the next would still run.
-    let dispatcher = state.clone();
-    let dispatching = tokio::spawn(async move {
-        use protectorcare_api::email_dispatch;
-        if !email_dispatch::configured(&dispatcher) {
-            tracing::warn!("SES is not configured: queued email will wait, nothing is sent");
-            return;
-        }
-        let mut tick = tokio::time::interval(std::time::Duration::from_secs(10));
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            tick.tick().await;
-            let pass = dispatcher.clone();
-            let outcome = tokio::spawn(async move { email_dispatch::drain(&pass).await }).await;
-            match outcome {
-                Ok(Ok(outcome)) if outcome.stopped == Some("shutting_down") => return,
-                Ok(Ok(outcome)) if outcome.sent > 0 || outcome.stopped.is_some() => {
-                    tracing::info!(sent = outcome.sent, stopped = outcome.stopped, "email dispatch");
-                }
-                Ok(Ok(_)) => {}
-                Ok(Err(e)) => tracing::error!(error = %e, "email dispatch failed"),
-                Err(e) => tracing::error!(error = %e, "email dispatch pass ended abnormally"),
-            }
-        }
-    });
+    let dispatching = tokio::spawn(dispatch_email(state.clone()));
+
     let stopping = state.clone();
-    // with the address of each connection, which the public forms' rate limits are keyed on
-    // The email dispatcher: a pass over the queues every few seconds, one pass at a time.
-    let dispatcher = state.clone();
-    tokio::spawn(async move {
-        if !protectorcare_api::email_dispatch::configured(&dispatcher) {
-            tracing::warn!("SES is not configured: queued email will wait, nothing is sent");
-            return;
-        }
-        let mut tick = tokio::time::interval(std::time::Duration::from_secs(10));
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            tick.tick().await;
-            match protectorcare_api::email_dispatch::drain(&dispatcher).await {
-                Ok(outcome) if outcome.sent > 0 || outcome.stopped.is_some() => {
-                    tracing::info!(sent = outcome.sent, stopped = outcome.stopped, "email dispatch");
-                }
-                Ok(_) => {}
-                Err(e) => tracing::error!(error = %e, "email dispatch failed"),
-            }
-        }
-    });
     axum::serve(
         listener,
+        // with the address of each connection, which the public forms' rate limits are keyed on
         app(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
-    .with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
+    .with_graceful_shutdown(async move {
+        stop_requested().await;
+        // Background work is told first, while requests in flight are still being answered: the dispatcher starts
+        // nothing new and finishes the message in hand (so it is recorded as sent, not sent again on restart).
+        stopping.begin_shutdown();
     })
     .await?;
-    // Let the dispatcher finish the message in hand (so it is recorded as sent, not sent again on restart).
-    stopping.begin_shutdown();
     let _ = tokio::time::timeout(std::time::Duration::from_secs(15), dispatching).await;
     Ok(())
 }

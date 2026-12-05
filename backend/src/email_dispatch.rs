@@ -43,6 +43,10 @@ const CLAIM_SECONDS: i32 = 30;
 /// (wrong or rotated credentials, a clock far off, sending paused), which needs a person.
 const SHORT_PAUSE_SECONDS: i64 = 60;
 const LONG_PAUSE_SECONDS: i64 = 600;
+/// This many platform messages rejected one after another, none accepted in between, pauses sending.
+const REJECTIONS_BEFORE_PAUSE: u32 = 3;
+/// A message in front this many times when sending paused goes to the back of its batch.
+const PAUSES_BEFORE_SUSPECT: i64 = 5;
 /// The platform's own sending address, and the domains a platform message may be sent from.
 const PLATFORM_SENDER_ADDRESS: &str = "noreply@notify.prtcas.com.au";
 const PLATFORM_FROM_DOMAINS: [&str; 2] = ["prtcas.com.au", "protectorcare.com.au"];
@@ -98,13 +102,28 @@ fn single_address(to: &str) -> bool {
             .any(|c| c.is_control() || c.is_whitespace() || ",;:<>()[]\"\\".contains(c))
 }
 
-/// A `From` header for a display name and an address. The name can carry no line break or angle bracket.
+/// The longest display name sent. Longer ones are cut.
+const MAX_DISPLAY_NAME_CHARS: usize = 60;
+
+/// A `From` header for a display name and an address. The name can carry no line break or angle bracket, cannot
+/// look like an address of its own, and cannot smuggle an encoded word that a mail app would decode into any of
+/// those.
 fn format_from(name: &str, address: &str) -> String {
     let clean: String = name
+        .replace("=?", " ")
+        .replace("?=", " ")
         .chars()
-        .map(|c| if matches!(c, '\r' | '\n' | '<' | '>') { ' ' } else { c })
+        .map(|c| {
+            if c.is_control() || matches!(c, '<' | '>' | '@') {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect();
     let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    let clean: String = clean.chars().take(MAX_DISPLAY_NAME_CHARS).collect();
+    let clean = clean.trim_end();
     if clean.is_empty() {
         return address.to_string();
     }
@@ -296,28 +315,40 @@ async fn send(state: &AppState, mail: &Outgoing<'_>, tenant_sender: bool) -> Res
         .take(600)
         .collect();
     let is = |names: &[&str]| names.iter().any(|n| kind.contains(n));
-    Err(
-        if status == 429 || is(&["toomanyrequests", "throttl", "limitexceeded"]) {
-            SendError::Pause {
-                seconds: SHORT_PAUSE_SECONDS,
-                why: "rate_limited",
-                detail,
-            }
-        } else if status >= 500 {
-            unavailable(detail)
-        } else if is(&["accountsuspended", "sendingpaused"]) || (status == 403 && !tenant_sender) {
-            // Refused for the whole account, or (a 403) the credentials, their permissions or the clock are wrong.
-            // Nothing will be accepted until a person fixes it, and no message is to blame.
-            SendError::Pause {
-                seconds: LONG_PAUSE_SECONDS,
-                why: "ses_refused",
-                detail,
-            }
-        } else {
-            // This message, or (a 403 on a tenant's domain) this sender, is not acceptable.
-            SendError::Rejected(detail)
-        },
-    )
+    Err(if status == 429 || is(&["toomanyrequests", "throttl"]) {
+        SendError::Pause {
+            seconds: SHORT_PAUSE_SECONDS,
+            why: "rate_limited",
+            detail,
+        }
+    } else if is(&["limitexceeded"]) {
+        // a quota (the day's allowance), not a rate: a minute's wait will not help
+        SendError::Pause {
+            seconds: LONG_PAUSE_SECONDS,
+            why: "quota_exceeded",
+            detail,
+        }
+    } else if status >= 500 {
+        unavailable(detail)
+    } else if tenant_sender && is(&["accessdenied", "sendingpaused"]) {
+        // About this tenant's own domain: permission to send from it, or its sending switched off. That is
+        // this message's problem, not everyone's.
+        SendError::Rejected(detail)
+    } else if status == 403
+        || is(&["accountsuspended", "sendingpaused"])
+        || (!tenant_sender && is(&["notfound", "mailfromdomainnotverified"]))
+    {
+        // Refused for the whole account; or (any other 403) the credentials, their permissions or the clock
+        // are wrong; or the platform's own sending set-up is. Nothing will be accepted until a person fixes
+        // it, and no message is to blame.
+        SendError::Pause {
+            seconds: LONG_PAUSE_SECONDS,
+            why: "ses_refused",
+            detail,
+        }
+    } else {
+        SendError::Rejected(detail)
+    })
 }
 
 async fn log(
@@ -347,7 +378,8 @@ async fn log(
     Ok(())
 }
 
-/// Record why a message will not be sent and move it to the dead-letter queue.
+/// Record why a message will not be sent and move it to the dead-letter queue. Does nothing when the message is
+/// no longer in its queue (another worker dealt with it after this one read it).
 async fn set_aside(
     tx: &mut Transaction<'_, Postgres>,
     queue: &str,
@@ -355,24 +387,41 @@ async fn set_aside(
     payload: &Value,
     reason: &str,
 ) -> Result<(), sqlx::Error> {
+    if !remove(tx, queue, msg_id).await? {
+        return Ok(());
+    }
     log(tx, queue, payload, "dlq", Some(reason)).await?;
-    sqlx::query("select public.move_to_dlq($1, $2, $3, $4)")
-        .bind(queue)
+    sqlx::query("select public.enqueue_email($1, $2)")
         .bind(format!("{queue}_dlq"))
-        .bind(msg_id)
         .bind(payload)
         .execute(&mut **tx)
         .await?;
     Ok(())
 }
 
-async fn remove(tx: &mut Transaction<'_, Postgres>, queue: &str, msg_id: i64) -> Result<(), sqlx::Error> {
-    sqlx::query("select public.delete_email($1, $2)")
+/// Take a message out of its queue. False when it was not there any more.
+async fn remove(tx: &mut Transaction<'_, Postgres>, queue: &str, msg_id: i64) -> Result<bool, sqlx::Error> {
+    let (removed,): (Option<bool>,) = sqlx::query_as("select public.delete_email($1, $2)")
         .bind(queue)
         .bind(msg_id)
-        .execute(&mut **tx)
+        .fetch_one(&mut **tx)
         .await?;
-    Ok(())
+    Ok(removed.unwrap_or(false))
+}
+
+/// The same lock for anything that must not be sent twice under one name: a message id, an idempotency key.
+/// False when another worker holds it right now.
+async fn try_lock(tx: &mut Transaction<'_, Postgres>, kind: &str, name: Option<&str>) -> Result<bool, sqlx::Error> {
+    let Some(name) = name else {
+        return Ok(true);
+    };
+    let (mine,): (bool,) =
+        sqlx::query_as("select pg_try_advisory_xact_lock(hashtextextended('email-dispatch:' || $1 || ':' || $2, 0))")
+            .bind(kind)
+            .bind(name)
+            .fetch_one(&mut **tx)
+            .await?;
+    Ok(mine)
 }
 
 /// The unsubscribe token for an address: the one it already has, or a new one. `None` when the address has
@@ -398,10 +447,13 @@ async fn unsubscribe_token(tx: &mut Transaction<'_, Postgres>, email: &str) -> R
 /// Stop all sending until `seconds` from now. Its own transaction: the pause must hold whatever else fails.
 async fn pause(state: &AppState, seconds: i64) -> Result<(), sqlx::Error> {
     let mut tx = service(state).await?;
-    sqlx::query("update public.email_send_state set retry_after_until = $1, updated_at = now() where id = 1")
-        .bind(Utc::now() + Duration::seconds(seconds))
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "update public.email_send_state \
+            set retry_after_until = greatest(coalesce(retry_after_until, $1), $1), updated_at = now() where id = 1",
+    )
+    .bind(Utc::now() + Duration::seconds(seconds))
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await
 }
 
@@ -440,6 +492,7 @@ pub async fn drain(state: &AppState) -> Result<Outcome, sqlx::Error> {
     let batch_size = batch_size.unwrap_or(10).clamp(1, 50);
     let delay = std::time::Duration::from_millis(delay_ms.unwrap_or(200).clamp(0, 2000) as u64);
 
+    let mut rejected_in_a_row = 0;
     for queue in QUEUES {
         let ttl_minutes = i64::from(if queue == "auth_emails" {
             auth_ttl.unwrap_or(15)
@@ -454,6 +507,7 @@ pub async fn drain(state: &AppState) -> Result<Outcome, sqlx::Error> {
                 continue;
             }
         };
+        let batch = suspects_last(state, batch).await;
         let count = batch.len();
         for (index, (msg_id, payload)) in batch.into_iter().enumerate() {
             if state.shutting_down.load(Ordering::Relaxed) {
@@ -461,8 +515,25 @@ pub async fn drain(state: &AppState) -> Result<Outcome, sqlx::Error> {
                 return Ok(outcome);
             }
             match deliver(state, queue, ttl_minutes, msg_id, &payload).await {
-                Ok(Delivered::Sent) => outcome.sent += 1,
+                Ok(Delivered::Sent) => {
+                    outcome.sent += 1;
+                    rejected_in_a_row = 0;
+                }
                 Ok(Delivered::NotSent) => {}
+                Ok(Delivered::Rejected { platform_sender }) => {
+                    // Several platform messages refused one after another, with none accepted in between, is
+                    // not several bad messages: the platform's own sending is set up wrongly (an address not
+                    // verified, the wrong region). Stop before the whole queue is used up on it.
+                    rejected_in_a_row = if platform_sender { rejected_in_a_row + 1 } else { 0 };
+                    if rejected_in_a_row >= REJECTIONS_BEFORE_PAUSE {
+                        tracing::error!("email: every platform message is being rejected: sending paused");
+                        if let Err(e) = pause(state, LONG_PAUSE_SECONDS).await {
+                            tracing::error!(error = %e, "email: the pause could not be recorded");
+                        }
+                        outcome.stopped = Some("ses_refused");
+                        return Ok(outcome);
+                    }
+                }
                 Ok(Delivered::Stop(why)) => {
                     outcome.stopped = Some(why);
                     return Ok(outcome);
@@ -476,6 +547,39 @@ pub async fn drain(state: &AppState) -> Result<Outcome, sqlx::Error> {
         }
     }
     Ok(outcome)
+}
+
+/// Put last the messages that were in front the last several times sending paused. If one of them is what makes
+/// SES fail (a message SES chokes on rather than rejects), the others are no longer stuck behind it.
+async fn suspects_last(state: &AppState, mut batch: Vec<(i64, Value)>) -> Vec<(i64, Value)> {
+    let ids: Vec<String> = batch
+        .iter()
+        .filter_map(|(_, payload)| text(payload, "message_id").map(str::to_string))
+        .collect();
+    let suspects = async {
+        let mut tx = service(state).await?;
+        let rows: Vec<(String,)> = sqlx::query_as(
+            "select message_id from public.email_send_log \
+              where message_id = any($1) and status = 'rate_limited' \
+              group by message_id having count(*) >= $2",
+        )
+        .bind(&ids)
+        .bind(PAUSES_BEFORE_SUSPECT)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok::<_, sqlx::Error>(rows)
+    };
+    match suspects.await {
+        Ok(rows) => {
+            let is_suspect =
+                |payload: &Value| text(payload, "message_id").is_some_and(|id| rows.iter().any(|(s,)| s == id));
+            // a stable sort: everything else keeps its order
+            batch.sort_by_key(|(_, payload)| is_suspect(payload));
+        }
+        Err(e) => tracing::error!(error = %e, "email: could not look up earlier pauses"),
+    }
+    batch
 }
 
 async fn read_batch(state: &AppState, queue: &str, batch_size: i32) -> Result<Vec<(i64, Value)>, sqlx::Error> {
@@ -493,6 +597,10 @@ async fn read_batch(state: &AppState, queue: &str, batch_size: i32) -> Result<Ve
 enum Delivered {
     Sent,
     NotSent,
+    /// SES would not take this message as it is.
+    Rejected {
+        platform_sender: bool,
+    },
     Stop(&'static str),
 }
 
@@ -530,7 +638,9 @@ async fn deliver(
     .bind(msg_id)
     .fetch_one(&mut *tx)
     .await?;
-    if !mine {
+    // Two entries in the queue can carry the same message id or the same idempotency key. Whoever holds these
+    // decides for all of them; the other worker leaves its entry for a later pass, when the outcome is on record.
+    if !mine || !try_lock(&mut tx, "id", message_id).await? || !try_lock(&mut tx, "key", idempotency_key).await? {
         return Ok(Delivered::NotSent);
     }
 
@@ -593,21 +703,25 @@ async fn deliver(
         return Ok(Delivered::NotSent);
     }
     if already_sent {
-        remove(&mut tx, queue, msg_id).await?;
+        if remove(&mut tx, queue, msg_id).await? {
+            tracing::warn!(queue, msg_id, "email: already logged as sent, dropped");
+        }
         tx.commit().await?;
         return Ok(Delivered::NotSent);
     }
     if key_sent {
         let why = "an email with this idempotency key was already sent";
-        log(&mut tx, queue, payload, "duplicate", Some(why)).await?;
-        remove(&mut tx, queue, msg_id).await?;
+        if remove(&mut tx, queue, msg_id).await? {
+            log(&mut tx, queue, payload, "duplicate", Some(why)).await?;
+        }
         tx.commit().await?;
         return Ok(Delivered::NotSent);
     }
     if let Some(reason) = suppressed.filter(|reason| queue != "auth_emails" || reason != "unsubscribe") {
         let why = format!("recipient suppressed ({reason})");
-        log(&mut tx, queue, payload, "suppressed", Some(&why)).await?;
-        remove(&mut tx, queue, msg_id).await?;
+        if remove(&mut tx, queue, msg_id).await? {
+            log(&mut tx, queue, payload, "suppressed", Some(&why)).await?;
+        }
         tx.commit().await?;
         return Ok(Delivered::NotSent);
     }
@@ -727,7 +841,7 @@ async fn deliver(
                 sender_kind,
             };
             // "sent" and the removal from the queue stand or fall together, under the message's lock
-            let recorded = match record_sent(&mut tx, &sent).await {
+            let recorded = match record_sent_keeping_lock(&mut tx, &sent).await {
                 Ok(()) => tx.commit().await,
                 Err(e) => Err(e),
             };
@@ -740,7 +854,7 @@ async fn deliver(
                     tokio::time::sleep(std::time::Duration::from_millis(300 * attempt)).await;
                     let again = async {
                         let mut tx = service(state).await?;
-                        record_sent(&mut tx, &sent).await?;
+                        record_sent_keeping_lock(&mut tx, &sent).await?;
                         tx.commit().await
                     };
                     match again.await {
@@ -759,11 +873,26 @@ async fn deliver(
             // Not this message's fault: it is not counted against it. Everything waits.
             tracing::error!(queue, msg_id, why, detail, "email: sending paused");
             drop(tx);
-            pause(state, seconds).await?;
-            if why == "rate_limited" {
+            // The pass stops whatever happens to the bookkeeping below.
+            if let Err(e) = pause(state, seconds).await {
+                tracing::error!(error = %e, "email: the pause could not be recorded");
+            }
+            // Noted against the message, not as a failure: a message that is in front every time sending pauses
+            // is moved to the back of its batch (see `drain`).
+            let noted = async {
                 let mut tx = service(state).await?;
-                log(&mut tx, queue, payload, "rate_limited", Some(&detail)).await?;
-                tx.commit().await?;
+                log(
+                    &mut tx,
+                    queue,
+                    payload,
+                    "rate_limited",
+                    Some(&format!("{why}: {detail}")),
+                )
+                .await?;
+                tx.commit().await
+            };
+            if let Err(e) = noted.await {
+                tracing::error!(error = %e, "email: the pause could not be noted against the message");
             }
             Ok(Delivered::Stop(why))
         }
@@ -772,7 +901,9 @@ async fn deliver(
             log(&mut tx, queue, payload, "failed", Some(&detail)).await?;
             // it stays claimed, becomes visible again, and is tried again
             tx.commit().await?;
-            Ok(Delivered::NotSent)
+            Ok(Delivered::Rejected {
+                platform_sender: sender_kind == "platform",
+            })
         }
     }
 }
@@ -787,6 +918,37 @@ struct SentRecord<'a> {
     tenant_id: Option<Uuid>,
     provider_message_id: &'a str,
     sender_kind: &'a str,
+}
+
+/// Record "sent" inside the transaction that holds the message's locks, trying again there if it fails (the locks
+/// are kept across a savepoint). A "sent" row that already exists for this id or key counts as recorded.
+async fn record_sent_keeping_lock(
+    tx: &mut Transaction<'_, Postgres>,
+    sent: &SentRecord<'_>,
+) -> Result<(), sqlx::Error> {
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        sqlx::query("savepoint record_sent").execute(&mut **tx).await?;
+        let error = match record_sent(tx, sent).await {
+            Ok(()) => return Ok(()),
+            Err(e) => e,
+        };
+        sqlx::query("rollback to savepoint record_sent")
+            .execute(&mut **tx)
+            .await?;
+        let already = error
+            .as_database_error()
+            .is_some_and(|e| e.code().as_deref() == Some("23505"));
+        if already {
+            remove(tx, sent.queue, sent.msg_id).await?;
+            return Ok(());
+        }
+        if attempt >= 3 {
+            return Err(error);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200 * attempt)).await;
+    }
 }
 
 async fn record_sent(tx: &mut Transaction<'_, Postgres>, sent: &SentRecord<'_>) -> Result<(), sqlx::Error> {
@@ -804,7 +966,8 @@ async fn record_sent(tx: &mut Transaction<'_, Postgres>, sent: &SentRecord<'_>) 
     .bind(sent.sender_kind)
     .execute(&mut **tx)
     .await?;
-    remove(tx, sent.queue, sent.msg_id).await
+    remove(tx, sent.queue, sent.msg_id).await?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -879,9 +1042,26 @@ mod tests {
         );
         assert_eq!(
             format_from("A\r\nBcc: <b@y.test>", "a@x.test"),
-            "\"A Bcc: b@y.test\" <a@x.test>"
+            "\"A Bcc: b y.test\" <a@x.test>"
         );
         assert_eq!(format_from("Café", "a@x.test"), "=?UTF-8?B?Q2Fmw6k=?= <a@x.test>");
+        // a name cannot look like an address, or carry an encoded word for a mail app to decode into one
+        assert_eq!(
+            format_from("billing@bank.example", "a@x.test"),
+            "\"billing bank.example\" <a@x.test>"
+        );
+        let smuggled = format_from("=?UTF-8?B?PGJAeS50ZXN0Pg==?=", "a@x.test");
+        assert!(
+            !smuggled.contains("=?") && !smuggled.contains("?=") && smuggled.ends_with("\" <a@x.test>"),
+            "{smuggled}"
+        );
+        // and it is cut at a sensible length
+        let long = format_from(&"Acme Care ".repeat(20), "a@x.test");
+        assert!(long.len() <= MAX_DISPLAY_NAME_CHARS + "\"\" <a@x.test>".len(), "{long}");
+        assert!(
+            long.ends_with("Care\" <a@x.test>") || long.ends_with("Acme\" <a@x.test>"),
+            "{long}"
+        );
     }
 
     #[test]
