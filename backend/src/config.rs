@@ -16,6 +16,8 @@ pub struct Config {
     pub anon_key: Option<String>,
     /// Where the data API (PostgREST) listens, on a private address. Unset: `/rest/v1` is not served.
     pub postgrest_url: Option<String>,
+    /// The longest one call to the data API may take, in seconds.
+    pub postgrest_timeout_seconds: i64,
     pub bind_addr: String,
     /// Lifetime of an access token, in seconds.
     pub access_token_ttl: i64,
@@ -63,6 +65,23 @@ impl Config {
             "ANON_KEY is public: it must not be the JWT_SECRET"
         );
 
+        // The bridge speaks plain HTTP to the data API, so that address must be a private one beside this service.
+        let postgrest_url = var("POSTGREST_URL").filter(|u| !u.is_empty());
+        if let Some(url) = &postgrest_url {
+            let ok = reqwest::Url::parse(url).is_ok_and(|u| {
+                u.scheme() == "http"
+                    && u.host_str().is_some()
+                    && u.query().is_none()
+                    && u.fragment().is_none()
+                    && u.username().is_empty()
+                    && u.password().is_none()
+            });
+            anyhow::ensure!(
+                ok,
+                "POSTGREST_URL must be http://host[:port][/path] with no credentials, query or fragment"
+            );
+        }
+
         let mut allowed_origins = Vec::new();
         for origin in var("ALLOWED_ORIGINS")
             .unwrap_or_default()
@@ -88,7 +107,8 @@ impl Config {
             jwt_secret,
             jwt_issuer,
             anon_key,
-            postgrest_url: var("POSTGREST_URL").filter(|u| !u.is_empty()),
+            postgrest_url,
+            postgrest_timeout_seconds: seconds("POSTGREST_TIMEOUT_SECONDS", 15)?,
             bind_addr: var("BIND_ADDR").unwrap_or_else(|| "127.0.0.1:8787".into()),
             access_token_ttl: seconds("ACCESS_TOKEN_TTL", 3600)?,
             session_idle_seconds: seconds("SESSION_IDLE_SECONDS", 7 * 24 * 3600)?,
@@ -144,6 +164,7 @@ mod tests {
         let c = config(&[
             ("ALLOWED_ORIGINS", "https://app.example.test, http://localhost:8080"),
             ("ANON_KEY", "public-key"),
+            ("POSTGREST_URL", "http://127.0.0.1:3000/base"),
             ("SESSION_IDLE_SECONDS", "7200"),
             ("SESSION_MAX_SECONDS", "7200"),
         ])
@@ -182,6 +203,17 @@ mod tests {
             ("absurd lifetime", &[("SESSION_MAX_SECONDS", "99999999999")]),
             ("idle not longer than a token", &[("SESSION_IDLE_SECONDS", "3600")]),
             ("absolute shorter than idle", &[("SESSION_MAX_SECONDS", "86400")]),
+            ("data API over https", &[("POSTGREST_URL", "https://rest.example.test")]),
+            (
+                "data API with credentials",
+                &[("POSTGREST_URL", "http://user:pw@127.0.0.1:3000")],
+            ),
+            (
+                "data API with a query",
+                &[("POSTGREST_URL", "http://127.0.0.1:3000/?x=1")],
+            ),
+            ("data API not a URL", &[("POSTGREST_URL", "127.0.0.1:3000")]),
+            ("data API timeout of zero", &[("POSTGREST_TIMEOUT_SECONDS", "0")]),
         ];
         for (name, overrides) in cases {
             assert!(config(overrides).is_err(), "{name}");

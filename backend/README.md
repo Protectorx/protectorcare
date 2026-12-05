@@ -29,7 +29,8 @@ To start the service, set these and `cargo run` (it listens on `127.0.0.1:8787` 
 | `JWT_SECRET` | signs access tokens (32+ characters). Use a new secret: never one another issuer has used |
 | `JWT_ISSUER` | the `iss` of tokens this service signs and accepts (default `protectorcare-api`) |
 | `ANON_KEY` | the public key the browser client sends when nobody is signed in; a bearer token equal to it is treated as not signed in |
-| `POSTGREST_URL` | where the data API listens, on a private address; unset, `/rest/v1` is not served |
+| `POSTGREST_URL` | where the data API listens: plain `http://` on a private address beside this service; unset, `/rest/v1` is not served |
+| `POSTGREST_TIMEOUT_SECONDS` | the longest one call to the data API may take (default 15) |
 | `ACCESS_TOKEN_TTL` | seconds an access token lasts (default 3600) |
 | `SESSION_IDLE_SECONDS` | a session not refreshed for this long ends (default 7 days) |
 | `SESSION_MAX_SECONDS` | a session ends this long after sign-in regardless (default 30 days) |
@@ -64,10 +65,29 @@ Known limits:
 
 While screens still query tables directly, `/rest/v1/*` is passed to PostgREST (open source; the `rest` service
 in `db/compose.yaml`), which turns each request into SQL under the caller's role. It is never exposed on its own:
-`src/rest.rs` applies the same token and live-session checks first, forwards only the headers the data API
-understands, and sends a signed-out caller with no token. PostgREST must be given the same `JWT_SECRET` and
-`PGRST_JWT_AUD=authenticated`. The bridge shrinks as endpoints move into this service and is removed when no
-screen uses it.
+`src/rest.rs` applies the same token and live-session checks first. The bridge shrinks as endpoints move into
+this service and is removed when no screen uses it.
+
+Neither side relies on the other alone:
+
+- The service passes on only tokens it accepts, and those always name the `authenticated` role. A signed-out
+  caller is sent with no token.
+- PostgREST connects as `rest_authenticator`, a login that can become `anon` or `authenticated` and nothing
+  else, so no token can make it run as a role that bypasses row-level security.
+- PostgREST runs `auth.rest_pre_request` before every request: a signed-in request must carry a live session,
+  and each role gets its statement time limit.
+- Its schema description is off (`PGRST_OPENAPI_MODE=disabled`), and the bridge serves no bare root.
+- Request paths are passed on segment by segment, encoded; only listed headers cross in either direction; each
+  call has a time limit, at most 64 are in flight, and a response is read up to 32 MB.
+
+A deployment must give PostgREST the same `JWT_SECRET`, `PGRST_JWT_AUD=authenticated`, the `rest_authenticator`
+login with its own password, and the settings in `db/compose.yaml`; the passwords and secret in that file are
+development values and must never be used elsewhere. The link between the service and PostgREST is plain HTTP,
+so they must sit on the same host or a private network.
+
+Known limits: request bodies are buffered (2 MB); nothing limits how often an anonymous caller may call the
+functions granted to `anon` (per-network limits belong to the hosting layer); PostgREST's handling of a role's
+own settings is not relied on (the pre-request function sets the time limit).
 
 ## Running the frontend against this service
 

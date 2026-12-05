@@ -14,7 +14,9 @@ export default defineConfig(({ mode }) => {
 
   return {
     server: {
-      host: "::",
+      // With the API proxied (below) the dev server stays on this machine: the proxy would otherwise put the
+      // loopback-only API on the local network.
+      host: env.API_PROXY_TARGET ? "localhost" : "::",
       port: 8080,
       hmr: {
         overlay: false,

@@ -96,14 +96,33 @@ async fn a_valid_token_is_that_user_in_the_database() {
 }
 
 #[tokio::test]
-async fn a_token_cannot_ask_for_a_stronger_role() {
+async fn a_token_naming_any_role_but_authenticated_is_refused() {
+    let state = state(2).await;
     let (a, session) = live_session(&admin().await).await;
+    for role in [
+        json!("service_role"),
+        json!("anon"),
+        json!("postgres"),
+        json!("AUTHENTICATED"),
+        json!(""),
+        json!(null),
+        json!(["authenticated"]),
+    ] {
+        let mut c = claims(a.id, session);
+        c["role"] = role.clone();
+        let (status, body) = call(&state, "GET", "/v1/whoami", Some(&sign(&c, SECRET)), None).await;
+        assert_eq!(
+            (status, body.to_string().as_str()),
+            (StatusCode::UNAUTHORIZED, BAD_TOKEN),
+            "{role}"
+        );
+    }
     let mut c = claims(a.id, session);
-    c["role"] = json!("service_role");
-    let (status, body) = call(&state(2).await, "GET", "/v1/whoami", Some(&sign(&c, SECRET)), None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["role"], "authenticated");
-    assert_eq!(body["database_role"], "authenticated");
+    c.as_object_mut().unwrap().remove("role");
+    assert_eq!(
+        call(&state, "GET", "/v1/whoami", Some(&sign(&c, SECRET)), None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
 }
 
 #[tokio::test]

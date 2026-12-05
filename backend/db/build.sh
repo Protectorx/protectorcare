@@ -16,7 +16,7 @@ for f in "$HERE"/compat/*.sql; do
     || { echo "FAIL compat/$(basename "$f")"; printf '%s\n' "$out" | grep -E 'ERROR|LINE|DETAIL|HINT' | head -6; exit 1; }
 done
 # Development logins for the API and its sign-in service. A deployment sets its own passwords; these only ever exist on 127.0.0.1.
-psql -c "alter role authenticator password 'authenticator'" -c "alter role supabase_auth_admin password 'auth_admin'" >/dev/null || exit 1
+psql -c "alter role authenticator password 'authenticator'" -c "alter role supabase_auth_admin password 'auth_admin'" -c "alter role rest_authenticator password 'rest_authenticator'" >/dev/null || exit 1
 echo "compat layer applied"
 
 # The four platform extensions are replaced by the compat layer; their CREATE EXTENSION lines are skipped.

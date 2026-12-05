@@ -36,6 +36,7 @@ pub fn config() -> Config {
         jwt_issuer: ISSUER.into(),
         anon_key: Some(ANON_KEY.into()),
         postgrest_url: Some(env_or("POSTGREST_URL", "http://127.0.0.1:55433")),
+        postgrest_timeout_seconds: 15,
         bind_addr: String::new(),
         access_token_ttl: 3600,
         session_idle_seconds: 7 * 24 * 3600,
