@@ -113,7 +113,10 @@ alter role supabase_auth_admin login nosuperuser nobypassrls nocreaterole nocrea
 alter role supabase_auth_admin set statement_timeout = '5s';
 alter role supabase_auth_admin set lock_timeout = '3s';
 grant usage on schema auth to supabase_auth_admin;
-grant select on auth.users to supabase_auth_admin;
+-- only the columns sign-in reads: not the confirmation, recovery or email-change tokens
+grant select (id, email, encrypted_password, email_confirmed_at, banned_until, phone, last_sign_in_at,
+              raw_app_meta_data, raw_user_meta_data, created_at, updated_at, is_anonymous, is_sso_user, deleted_at)
+  on auth.users to supabase_auth_admin;
 grant update (last_sign_in_at) on auth.users to supabase_auth_admin;
 create policy sign_in_service on auth.users for all to supabase_auth_admin using (true) with check (true);
 create index users_lower_email_idx on auth.users (lower(email));
@@ -144,8 +147,9 @@ create table auth.refresh_tokens (
 );
 create index refresh_tokens_session_id_idx on auth.refresh_tokens (session_id);
 
--- Failed password attempts, keyed by a hash of the email typed (whether or not such an account exists).
+-- Password attempts that failed (a row is written before the check and removed if the password was right), keyed by a hash of the email typed (whether or not such an account exists).
 create table auth.sign_in_failures (
+  id bigint generated always as identity primary key,
   key bytea not null,
   failed_at timestamptz not null default now()
 );
@@ -157,7 +161,8 @@ alter table auth.sign_in_failures enable row level security;
 create policy sign_in_service on auth.sessions for all to supabase_auth_admin using (true) with check (true);
 create policy sign_in_service on auth.refresh_tokens for all to supabase_auth_admin using (true) with check (true);
 create policy sign_in_service on auth.sign_in_failures for all to supabase_auth_admin using (true) with check (true);
-grant select, insert, update on auth.sessions to supabase_auth_admin;
+grant select, insert, delete on auth.sessions to supabase_auth_admin;
+grant update (refreshed_at, idle_expires_at, ended_at) on auth.sessions to supabase_auth_admin;
 grant select, insert, update, delete on auth.refresh_tokens to supabase_auth_admin;
 grant select, insert, delete on auth.sign_in_failures to supabase_auth_admin;
 

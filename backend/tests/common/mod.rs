@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 pub const SECRET: &str = "test-secret-test-secret-test-secret-0123";
 pub const ISSUER: &str = "protectorcare-api";
+pub const ANON_KEY: &str = "public-anon-key-for-tests";
 pub const PASSWORD: &str = "Correct-horse-battery-9";
 
 fn env_or(name: &str, default: &str) -> String {
@@ -45,6 +46,7 @@ pub async fn state(max_connections: u32) -> AppState {
         auth_database_url,
         jwt_secret: SECRET.into(),
         jwt_issuer: ISSUER.into(),
+        anon_key: Some(ANON_KEY.into()),
         bind_addr: String::new(),
         access_token_ttl: 3600,
         session_idle_seconds: 7 * 24 * 3600,
@@ -90,10 +92,7 @@ pub async fn account(admin: &PgPool) -> Account {
 }
 
 pub fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
 }
 
 pub fn sign(claims: &Value, secret: &str) -> String {
@@ -142,14 +141,8 @@ pub async fn call(
         }
         None => Body::empty(),
     };
-    let res = app(state.clone())
-        .oneshot(req.body(body).unwrap())
-        .await
-        .unwrap();
+    let res = app(state.clone()).oneshot(req.body(body).unwrap()).await.unwrap();
     let status = res.status();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
-    (
-        status,
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-    )
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }

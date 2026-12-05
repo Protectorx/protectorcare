@@ -28,6 +28,14 @@ impl Role {
             Role::Authenticated => "authenticated",
         }
     }
+
+    /// The longest one statement may run for this role.
+    pub fn statement_timeout(self) -> &'static str {
+        match self {
+            Role::Anon => "3s",
+            Role::Authenticated => "8s",
+        }
+    }
 }
 
 /// A signed-in caller: the user and the session their token names.
@@ -70,18 +78,14 @@ impl Caller {
                 .and_then(Value::as_str)
                 .and_then(|s| Uuid::parse_str(s).ok())
         };
-        let (Some(user_id), Some(session_id)) = (uuid_claim("sub"), uuid_claim("session_id"))
-        else {
+        let (Some(user_id), Some(session_id)) = (uuid_claim("sub"), uuid_claim("session_id")) else {
             return Err(ApiError::bad_token());
         };
         // The role is decided here, not by the token: a token cannot ask for service_role.
         claims["role"] = json!("authenticated");
         Ok(Self {
             role: Role::Authenticated,
-            signed_in: Some(SignedIn {
-                user_id,
-                session_id,
-            }),
+            signed_in: Some(SignedIn { user_id, session_id }),
             claims,
         })
     }
@@ -95,10 +99,7 @@ impl Caller {
 impl FromRequestParts<AppState> for Caller {
     type Rejection = ApiError;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
         let Some(header) = parts.headers.get(AUTHORIZATION) else {
             return Ok(Caller::anon());
         };
@@ -107,6 +108,10 @@ impl FromRequestParts<AppState> for Caller {
             .ok()
             .and_then(|v| v.strip_prefix("Bearer "))
             .ok_or(ApiError::bad_token())?;
+        // The browser client sends its public key as the bearer token while nobody is signed in.
+        if state.config.anon_key.as_deref().is_some_and(|key| key == token) {
+            return Ok(Caller::anon());
+        }
         Caller::from_token(token, &state.config.jwt_secret, &state.config.jwt_issuer)
     }
 }

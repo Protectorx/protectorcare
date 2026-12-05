@@ -25,7 +25,10 @@ async fn whoami(State(state): State<AppState>, caller: Caller) -> Result<Json<Va
             .fetch_one(&mut *tx)
             .await?;
     tx.commit().await?;
-    Ok(Json(
-        json!({ "user_id": uid, "role": role, "database_role": db_user }),
-    ))
+    Ok(Json(json!({ "user_id": uid, "role": role, "database_role": db_user })))
+}
+
+/// Unknown paths get the same JSON error shape as everything else.
+pub async fn not_found() -> ApiError {
+    ApiError::refused(axum::http::StatusCode::NOT_FOUND, "not_found", "Not found")
 }

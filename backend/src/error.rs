@@ -20,27 +20,15 @@ pub enum ApiError {
 
 impl ApiError {
     pub const fn refused(status: StatusCode, code: &'static str, message: &'static str) -> Self {
-        ApiError::Refused {
-            status,
-            code,
-            message,
-        }
+        ApiError::Refused { status, code, message }
     }
     /// The token is missing where one is needed, or is not one this service signed, or has expired.
     pub const fn bad_token() -> Self {
-        Self::refused(
-            StatusCode::UNAUTHORIZED,
-            "bad_jwt",
-            "Invalid or expired token",
-        )
+        Self::refused(StatusCode::UNAUTHORIZED, "bad_jwt", "Invalid or expired token")
     }
     /// The token is genuine but its session has ended. The browser's auth client clears its stored session on this.
     pub const fn session_ended() -> Self {
-        Self::refused(
-            StatusCode::FORBIDDEN,
-            "session_not_found",
-            "Session not found",
-        )
+        Self::refused(StatusCode::FORBIDDEN, "session_not_found", "Session not found")
     }
 }
 
@@ -48,11 +36,7 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         // One shape for every error: the one the browser's auth client reads.
         let (status, code, message) = match &self {
-            ApiError::Refused {
-                status,
-                code,
-                message,
-            } => (*status, *code, *message),
+            ApiError::Refused { status, code, message } => (*status, *code, *message),
             ApiError::Database(e) => {
                 // The cause goes to the log, never to the caller.
                 tracing::error!(error = %e, "database error");

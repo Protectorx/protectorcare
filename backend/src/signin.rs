@@ -36,6 +36,10 @@ const REUSE_WINDOW_SECONDS: i64 = 10;
 /// This many failed passwords for one email inside the window, and further attempts are refused until it passes.
 const MAX_FAILURES: i64 = 10;
 const FAILURE_WINDOW_MINUTES: i64 = 15;
+/// And this many inside 24 hours, so staying just under the short limit does not buy unlimited guesses.
+const MAX_FAILURES_PER_DAY: i64 = 50;
+/// How long a sign-in waits for its turn at a password check before it is turned away.
+const PASSWORD_CHECK_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 /// bcrypt reads at most this many bytes of a password; longer input is refused rather than silently cut.
 const MAX_PASSWORD_BYTES: usize = 72;
 const MAX_EMAIL_CHARS: usize = 320;
@@ -43,9 +47,8 @@ const BCRYPT_COST: u32 = 10;
 
 /// A real bcrypt hash of a throwaway value. Verifying against it when there is no usable stored hash makes that
 /// case do the same work as a wrong password.
-static DUMMY_HASH: LazyLock<String> = LazyLock::new(|| {
-    bcrypt::hash(random_token(), BCRYPT_COST).expect("bcrypt can hash a short string")
-});
+static DUMMY_HASH: LazyLock<String> =
+    LazyLock::new(|| bcrypt::hash(random_token(), BCRYPT_COST).expect("bcrypt can hash a short string"));
 
 /// Compute the dummy hash at start-up, not during the first sign-in.
 pub(crate) fn warm_up() {
@@ -62,6 +65,9 @@ pub fn router() -> Router<AppState> {
 const fn bad_request(code: &'static str, message: &'static str) -> ApiError {
     ApiError::refused(StatusCode::BAD_REQUEST, code, message)
 }
+fn too_many(message: &'static str) -> ApiError {
+    ApiError::refused(StatusCode::TOO_MANY_REQUESTS, "over_request_rate_limit", message)
+}
 fn invalid_credentials() -> ApiError {
     bad_request("invalid_credentials", "Invalid login credentials")
 }
@@ -71,7 +77,7 @@ fn invalid_refresh_token() -> ApiError {
 
 #[derive(Deserialize)]
 struct GrantQuery {
-    grant_type: String,
+    grant_type: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -137,18 +143,12 @@ async fn token(
     body: Result<Json<TokenBody>, JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
     let Ok(Json(body)) = body else {
-        return Err(bad_request(
-            "validation_failed",
-            "The request body must be JSON",
-        ));
+        return Err(bad_request("validation_failed", "The request body must be JSON"));
     };
-    match grant.grant_type.as_str() {
+    match grant.grant_type.as_deref().unwrap_or_default() {
         "password" => password_grant(&state, body, &headers).await,
         "refresh_token" => refresh_grant(&state, body).await,
-        _ => Err(bad_request(
-            "unsupported_grant_type",
-            "Unsupported grant type",
-        )),
+        _ => Err(bad_request("unsupported_grant_type", "Unsupported grant type")),
     }
 }
 
@@ -159,22 +159,12 @@ fn failure_key(email: &str) -> Vec<u8> {
 
 /// A stored hash bcrypt can verify. Anything else is treated as "no usable password".
 fn usable_hash(hash: &str) -> bool {
-    hash.len() == 60
-        && ["$2a$", "$2b$", "$2x$", "$2y$"]
-            .iter()
-            .any(|p| hash.starts_with(p))
+    hash.len() == 60 && ["$2a$", "$2b$", "$2x$", "$2y$"].iter().any(|p| hash.starts_with(p))
 }
 
-async fn password_grant(
-    state: &AppState,
-    body: TokenBody,
-    headers: &HeaderMap,
-) -> Result<Json<Value>, ApiError> {
+async fn password_grant(state: &AppState, body: TokenBody, headers: &HeaderMap) -> Result<Json<Value>, ApiError> {
     let (Some(email), Some(password)) = (body.email, body.password) else {
-        return Err(bad_request(
-            "validation_failed",
-            "Email and password are required",
-        ));
+        return Err(bad_request("validation_failed", "Email and password are required"));
     };
     let email = email.trim().to_lowercase();
     // Input no account could have is still counted and still costs a password check, like any wrong guess.
@@ -187,20 +177,31 @@ async fn password_grant(
     let key = failure_key(&email);
     let now = Utc::now();
 
-    let (recent_failures,): (i64,) = sqlx::query_as(
-        "select count(*) from auth.sign_in_failures where key = $1 and failed_at > $2",
+    // Record the attempt first, then count: attempts sent at the same moment all see each other, so the limit
+    // holds however many arrive together. The row is removed again if the password turns out to be right.
+    let (attempt_id,): (i64,) =
+        sqlx::query_as("insert into auth.sign_in_failures (key, failed_at) values ($1, $2) returning id")
+            .bind(&key)
+            .bind(now)
+            .fetch_one(&state.auth_pool)
+            .await?;
+    let (recent, today): (i64, i64) = sqlx::query_as(
+        "select count(*) filter (where failed_at > $2), count(*) from auth.sign_in_failures \
+          where key = $1 and failed_at > $3",
     )
     .bind(&key)
     .bind(now - Duration::minutes(FAILURE_WINDOW_MINUTES))
+    .bind(now - Duration::hours(24))
     .fetch_one(&state.auth_pool)
     .await?;
-    if recent_failures >= MAX_FAILURES {
+    if recent > MAX_FAILURES || today > MAX_FAILURES_PER_DAY {
+        // a refused attempt is not itself counted, or the lock would never lift while someone keeps trying
+        sqlx::query("delete from auth.sign_in_failures where id = $1")
+            .bind(attempt_id)
+            .execute(&state.auth_pool)
+            .await?;
         tracing::warn!(key = %hex::encode(&key[..6]), "sign-in refused: too many failed attempts");
-        return Err(ApiError::refused(
-            StatusCode::TOO_MANY_REQUESTS,
-            "over_request_rate_limit",
-            "Too many sign-in attempts. Try again later.",
-        ));
+        return Err(too_many("Too many sign-in attempts. Try again later."));
     }
 
     let account: Option<Account> = if plausible {
@@ -217,35 +218,48 @@ async fn password_grant(
         None
     };
 
-    // Always one bcrypt verification, against the stored hash or the dummy, with a cap on how many run at once.
+    // Always one full bcrypt verification, against the stored hash or the dummy. A bounded number run at once,
+    // and a request that cannot get a turn in time is turned away instead of queueing without end.
     let stored = account
         .as_ref()
         .and_then(|a| a.encrypted_password.clone())
         .filter(|h| usable_hash(h));
-    let hash = stored.clone().unwrap_or_else(|| DUMMY_HASH.clone());
+    let has_password = stored.is_some();
+    let hash = stored.unwrap_or_else(|| DUMMY_HASH.clone());
     let candidate = if plausible { password } else { String::new() };
-    let permit = state
-        .password_checks
-        .clone()
-        .acquire_owned()
-        .await
-        .map_err(|_| ApiError::Internal)?;
+    let permit = tokio::time::timeout(PASSWORD_CHECK_WAIT, state.password_checks.clone().acquire_owned()).await;
+    let Ok(Ok(permit)) = permit else {
+        sqlx::query("delete from auth.sign_in_failures where id = $1")
+            .bind(attempt_id)
+            .execute(&state.auth_pool)
+            .await?;
+        return Err(ApiError::refused(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "over_request_rate_limit",
+            "Busy. Try again shortly.",
+        ));
+    };
     let password_ok = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        bcrypt::verify(candidate, &hash).unwrap_or(false)
+        match bcrypt::verify(&candidate, &hash) {
+            Ok(matched) => matched,
+            // a stored value that looks like a hash but is not one: still spend the time, then refuse
+            Err(_) => bcrypt::verify(&candidate, &DUMMY_HASH).is_ok_and(|_| false),
+        }
     })
     .await
     .unwrap_or(false);
 
-    let Some(account) = account.filter(|_| password_ok && stored.is_some()) else {
-        sqlx::query("insert into auth.sign_in_failures (key, failed_at) values ($1, $2)")
-            .bind(&key)
-            .bind(now)
-            .execute(&state.auth_pool)
-            .await?;
+    let Some(account) = account.filter(|_| password_ok && has_password) else {
         tracing::warn!(key = %hex::encode(&key[..6]), "sign-in failed");
         return Err(invalid_credentials());
     };
+    // The password was right: this attempt was not a failure. Earlier failures stay counted until they age out
+    // (clearing them here would tell someone parking failures when the real owner signed in).
+    sqlx::query("delete from auth.sign_in_failures where id = $1")
+        .bind(attempt_id)
+        .execute(&state.auth_pool)
+        .await?;
 
     // Only someone who knows the password learns these.
     if account.banned(now) {
@@ -270,7 +284,7 @@ async fn password_grant(
     .bind(session_id)
     .bind(account.id)
     .bind(now)
-    .bind(now + Duration::seconds(state.config.session_idle_seconds))
+    .bind(now + Duration::seconds(state.config.session_idle_seconds.min(state.config.session_max_seconds)))
     .bind(now + Duration::seconds(state.config.session_max_seconds))
     .bind(user_agent)
     .execute(&mut *tx)
@@ -284,10 +298,6 @@ async fn password_grant(
     .bind(now)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query("delete from auth.sign_in_failures where key = $1")
-        .bind(&key)
-        .execute(&mut *tx)
-        .await?;
     // Build the answer before committing: if signing fails, no session is left behind.
     let response = session_response(state, &account, session_id, "aal1", refresh_token, now)?;
     tx.commit().await?;
@@ -304,14 +314,8 @@ struct SessionRow {
 }
 
 async fn refresh_grant(state: &AppState, body: TokenBody) -> Result<Json<Value>, ApiError> {
-    let Some(presented) = body
-        .refresh_token
-        .filter(|t| !t.is_empty() && t.len() <= 200)
-    else {
-        return Err(bad_request(
-            "validation_failed",
-            "A refresh token is required",
-        ));
+    let Some(presented) = body.refresh_token.filter(|t| !t.is_empty() && t.len() <= 200) else {
+        return Err(bad_request("validation_failed", "A refresh token is required"));
     };
     let presented_hash = hash_token(&presented);
     let now = Utc::now();
@@ -343,13 +347,12 @@ async fn refresh_grant(state: &AppState, body: TokenBody) -> Result<Json<Value>,
         return Err(invalid_refresh_token());
     }
 
-    let stored: Option<(i64, Option<DateTime<Utc>>)> = sqlx::query_as(
-        "select id, used_at from auth.refresh_tokens where token_hash = $1 and session_id = $2",
-    )
-    .bind(&presented_hash)
-    .bind(session_id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let stored: Option<(i64, Option<DateTime<Utc>>)> =
+        sqlx::query_as("select id, used_at from auth.refresh_tokens where token_hash = $1 and session_id = $2")
+            .bind(&presented_hash)
+            .bind(session_id)
+            .fetch_optional(&mut *tx)
+            .await?;
     let Some((token_id, used_at)) = stored else {
         return Err(invalid_refresh_token());
     };
@@ -388,20 +391,14 @@ async fn refresh_grant(state: &AppState, body: TokenBody) -> Result<Json<Value>,
     // The successor is a function of the presented token, so a repeat inside the window gets the same one.
     let successor = successor_token(&state.config.jwt_secret, &presented);
     store_refresh_token(&mut tx, &successor, session_id, Some(token_id)).await?;
-    let idle_expires_at =
-        (now + Duration::seconds(state.config.session_idle_seconds)).min(session.expires_at);
+    let idle_expires_at = (now + Duration::seconds(state.config.session_idle_seconds)).min(session.expires_at);
     sqlx::query("update auth.sessions set refreshed_at = $2, idle_expires_at = $3 where id = $1")
         .bind(session_id)
         .bind(now)
         .bind(idle_expires_at)
         .execute(&mut *tx)
         .await?;
-    // Used tokens are only needed long enough to notice a replay.
-    sqlx::query("delete from auth.refresh_tokens where session_id = $1 and used_at < $2")
-        .bind(session_id)
-        .bind(now - Duration::days(1))
-        .execute(&mut *tx)
-        .await?;
+    // Used tokens are kept for as long as the session lives: a copy presented at any point ends it.
     let response = session_response(state, &account, session_id, &session.aal, successor, now)?;
     tx.commit().await?;
     Ok(response)
@@ -425,9 +422,7 @@ async fn user(State(state): State<AppState>, caller: Caller) -> Result<Json<Valu
     .bind(who.user_id)
     .fetch_optional(&state.auth_pool)
     .await?;
-    account
-        .map(|a| Json(a.to_json()))
-        .ok_or(ApiError::session_ended())
+    account.map(|a| Json(a.to_json())).ok_or(ApiError::session_ended())
 }
 
 #[derive(Deserialize)]
@@ -446,6 +441,15 @@ async fn logout(
     let scope = query.scope.as_deref().unwrap_or("global");
     if !["global", "local", "others"].contains(&scope) {
         return Err(bad_request("validation_failed", "Unknown sign-out scope"));
+    }
+    // a token whose own session is over cannot sign anyone out
+    let (active,): (bool,) = sqlx::query_as("select auth.session_active($1, $2)")
+        .bind(who.session_id)
+        .bind(who.user_id)
+        .fetch_one(&state.auth_pool)
+        .await?;
+    if !active {
+        return Err(ApiError::session_ended());
     }
     let now = Utc::now();
     let mut tx = state.auth_pool.begin().await?;
@@ -506,12 +510,10 @@ fn random_token() -> String {
 /// The refresh token that follows `presented`: an HMAC of it under a key derived from the service secret. Without
 /// that key a token says nothing about its successor.
 fn successor_token(secret: &str, presented: &str) -> String {
-    let mut chain_key =
-        Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC takes a key of any length");
+    let mut chain_key = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC takes a key of any length");
     chain_key.update(b"protectorcare refresh-token chain v1");
     let chain_key = chain_key.finalize().into_bytes();
-    let mut mac =
-        Hmac::<Sha256>::new_from_slice(&chain_key).expect("HMAC takes a key of any length");
+    let mut mac = Hmac::<Sha256>::new_from_slice(&chain_key).expect("HMAC takes a key of any length");
     mac.update(presented.as_bytes());
     url_safe(&mac.finalize().into_bytes())
 }
@@ -560,8 +562,7 @@ fn session_response(
         "iat": now.timestamp(),
         "exp": expires_at,
     });
-    let key = EncodingKey::from_secret(state.config.jwt_secret.as_bytes())
-        .map_err(|_| ApiError::Internal)?;
+    let key = EncodingKey::from_secret(state.config.jwt_secret.as_bytes()).map_err(|_| ApiError::Internal)?;
     let access_token = encode(&Header::default(), &claims, &key).map_err(|_| ApiError::Internal)?;
     Ok(Json(json!({
         "access_token": access_token,
@@ -571,4 +572,64 @@ fn session_response(
         "refresh_token": refresh_token,
         "user": account.to_json(),
     })))
+}
+
+/// Remove what is no longer needed: failure rows older than the longest window, and sessions that ended or
+/// expired more than a month ago (their refresh tokens go with them). Run periodically by `main`.
+pub async fn housekeeping(state: &AppState) -> Result<(), ApiError> {
+    let now = Utc::now();
+    sqlx::query("delete from auth.sign_in_failures where failed_at < $1")
+        .bind(now - Duration::hours(25))
+        .execute(&state.auth_pool)
+        .await?;
+    sqlx::query("delete from auth.sessions where coalesce(ended_at, least(expires_at, idle_expires_at)) < $1")
+        .bind(now - Duration::days(30))
+        .execute(&state.auth_pool)
+        .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_successor_cannot_be_computed_without_the_service_secret() {
+        let token = "kq3mDqk0bZ0m0v4hQ4o3y8n0b1r5c7e9g1i3k5m7o9q";
+        let next = successor_token("secret-one-secret-one-secret-one-1234", token);
+        assert_eq!(
+            next,
+            successor_token("secret-one-secret-one-secret-one-1234", token),
+            "the same every time"
+        );
+        assert_ne!(
+            next,
+            successor_token("secret-two-secret-two-secret-two-1234", token),
+            "depends on the secret"
+        );
+        assert_ne!(
+            next,
+            successor_token("secret-one-secret-one-secret-one-1234", &format!("{token}x"))
+        );
+        assert_ne!(
+            next,
+            url_safe(&Sha256::digest(token.as_bytes())),
+            "not a plain hash of the token"
+        );
+        assert_eq!(next.len(), 43);
+        assert_ne!(next, token);
+    }
+
+    #[test]
+    fn only_real_bcrypt_hashes_are_usable() {
+        assert!(usable_hash(&bcrypt::hash("x", 4).unwrap()));
+        for bad in [
+            "",
+            "not-a-bcrypt-hash",
+            "$argon2id$v=19$m=65536,t=3,p=4$abc$def",
+            "$2a$10$short",
+        ] {
+            assert!(!usable_hash(bad), "{bad}");
+        }
+    }
 }

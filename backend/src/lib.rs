@@ -29,9 +29,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(pool: PgPool, auth_pool: PgPool, config: config::Config) -> Self {
-        let cores = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(2);
+        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
         Self {
             pool,
             auth_pool,
@@ -51,20 +49,16 @@ pub fn app(state: AppState) -> axum::Router {
         .collect();
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::list(origins))
-        .allow_methods([
-            Method::GET,
-            Method::POST,
-            Method::PUT,
-            Method::PATCH,
-            Method::DELETE,
-        ])
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
         .allow_headers([
             header::AUTHORIZATION,
             header::CONTENT_TYPE,
             HeaderName::from_static("apikey"),
             HeaderName::from_static("x-client-info"),
+            HeaderName::from_static("x-supabase-api-version"),
         ]);
     routes::router()
+        .fallback(routes::not_found)
         .with_state(state)
         .layer(cors)
         .layer(tower_http::trace::TraceLayer::new_for_http())

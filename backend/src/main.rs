@@ -15,7 +15,18 @@ async fn main() -> anyhow::Result<()> {
         .await?;
     let listener = tokio::net::TcpListener::bind(&config.bind_addr).await?;
     tracing::info!("listening on {}", config.bind_addr);
-    axum::serve(listener, app(AppState::new(pool, auth_pool, config)))
+    let state = AppState::new(pool, auth_pool, config);
+    let housekeeper = state.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
+        loop {
+            tick.tick().await;
+            if let Err(e) = protectorcare_api::signin::housekeeping(&housekeeper).await {
+                tracing::error!(error = %e, "sign-in housekeeping failed");
+            }
+        }
+    });
+    axum::serve(listener, app(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
