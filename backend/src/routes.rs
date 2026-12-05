@@ -1,12 +1,15 @@
-use crate::{auth::Caller, db, error::ApiError, AppState};
+use crate::{AppState, auth::Caller, db, error::ApiError};
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/health", get(health)).route("/v1/whoami", get(whoami))
+    Router::new()
+        .route("/health", get(health))
+        .route("/v1/whoami", get(whoami))
+        .nest("/auth/v1", crate::signin::router())
 }
 
 async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
@@ -18,7 +21,11 @@ async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiError> 
 async fn whoami(State(state): State<AppState>, caller: Caller) -> Result<Json<Value>, ApiError> {
     let mut tx = db::begin(&state.pool, &caller).await?;
     let (uid, role, db_user): (Option<Uuid>, Option<String>, String) =
-        sqlx::query_as("select auth.uid(), auth.role(), current_user::text").fetch_one(&mut *tx).await?;
+        sqlx::query_as("select auth.uid(), auth.role(), current_user::text")
+            .fetch_one(&mut *tx)
+            .await?;
     tx.commit().await?;
-    Ok(Json(json!({ "user_id": uid, "role": role, "database_role": db_user })))
+    Ok(Json(
+        json!({ "user_id": uid, "role": role, "database_role": db_user }),
+    ))
 }

@@ -2,11 +2,11 @@
 //! `authenticated` and carries the token's claims. A token that is present but invalid is refused: it is never
 //! downgraded to `anon`.
 
-use crate::{error::ApiError, AppState};
+use crate::{AppState, error::ApiError};
 use axum::extract::FromRequestParts;
 use axum::http::{header::AUTHORIZATION, request::Parts};
-use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
-use serde_json::{json, Value};
+use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 /// The database role a request runs as. Only these two can be reached from a request; `service_role` is used by
@@ -36,14 +36,19 @@ pub struct Caller {
 
 impl Caller {
     pub fn anon() -> Self {
-        Self { role: Role::Anon, user_id: None, claims: json!({ "role": "anon" }) }
+        Self {
+            role: Role::Anon,
+            user_id: None,
+            claims: json!({ "role": "anon" }),
+        }
     }
 
     pub fn from_token(token: &str, secret: &str) -> Result<Self, ApiError> {
         let mut validation = Validation::new(Algorithm::HS256);
         validation.set_required_spec_claims(&["exp", "sub"]);
         validation.set_audience(&["authenticated"]);
-        let key = DecodingKey::from_secret(secret.as_bytes()).map_err(|_| ApiError::Unauthorized)?;
+        let key =
+            DecodingKey::from_secret(secret.as_bytes()).map_err(|_| ApiError::Unauthorized)?;
         let data = decode::<Value>(token, &key, &validation).map_err(|_| ApiError::Unauthorized)?;
         let mut claims = data.claims;
         let user_id = claims
@@ -53,14 +58,21 @@ impl Caller {
             .ok_or(ApiError::Unauthorized)?;
         // The role is decided here, not by the token: a token cannot ask for service_role.
         claims["role"] = json!("authenticated");
-        Ok(Self { role: Role::Authenticated, user_id: Some(user_id), claims })
+        Ok(Self {
+            role: Role::Authenticated,
+            user_id: Some(user_id),
+            claims,
+        })
     }
 }
 
 impl FromRequestParts<AppState> for Caller {
     type Rejection = ApiError;
 
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
         let Some(header) = parts.headers.get(AUTHORIZATION) else {
             return Ok(Caller::anon());
         };

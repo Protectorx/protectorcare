@@ -102,3 +102,41 @@ create table auth.mfa_factors (
   last_webauthn_challenge_data jsonb
 );
 alter table auth.mfa_factors enable row level security;
+
+-- ---- the sign-in service -------------------------------------------------------------------------------------------
+-- It connects as its own login, supabase_auth_admin (created in 00_roles.sql). The schema reads that session user
+-- to tell an account change made by the sign-in service from any other write (public._write_path()).
+alter role supabase_auth_admin login;
+grant usage on schema auth to supabase_auth_admin;
+grant select, insert, update, delete on auth.users, auth.identities, auth.mfa_factors to supabase_auth_admin;
+
+-- One row per signed-in device. Signing out, or presenting a refresh token that was already used, ends it.
+create table auth.sessions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  refreshed_at timestamptz,
+  ended_at timestamptz,
+  aal text not null default 'aal1' check (aal in ('aal1', 'aal2')),
+  user_agent text,
+  ip inet
+);
+create index sessions_user_id_idx on auth.sessions (user_id);
+
+-- Refresh tokens are single use. Only the SHA-256 of a token is stored, so a copy of this table signs nobody in.
+create table auth.refresh_tokens (
+  id bigint generated always as identity primary key,
+  token_hash bytea not null unique,
+  session_id uuid not null references auth.sessions (id) on delete cascade,
+  parent_id bigint references auth.refresh_tokens (id) on delete set null,
+  created_at timestamptz not null default now(),
+  used_at timestamptz
+);
+create index refresh_tokens_session_id_idx on auth.refresh_tokens (session_id);
+
+alter table auth.sessions enable row level security;
+alter table auth.refresh_tokens enable row level security;
+grant select, insert, update, delete on auth.sessions, auth.refresh_tokens to supabase_auth_admin;
+-- supabase_auth_admin reads and writes these tables whatever their row-level security says; no client role has
+-- any grant on them.
+alter role supabase_auth_admin bypassrls;
