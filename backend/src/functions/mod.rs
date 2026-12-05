@@ -4,9 +4,11 @@
 
 mod onboard;
 mod rate_limit;
+mod ses_feedback;
 mod unsubscribe;
 
 pub(crate) use rate_limit::RateLimiter;
+pub(crate) use ses_feedback::MAX_CERTIFICATE_FETCHES;
 
 use crate::AppState;
 use axum::http::StatusCode;
@@ -20,6 +22,7 @@ pub fn router() -> Router<AppState> {
         .route("/rate-limit", post(rate_limit::handle))
         .route("/atomic-onboard", post(onboard::handle))
         .route("/public-signup", post(crate::account::sign_up))
+        .route("/ses-sns-events", post(ses_feedback::handle))
         .route(
             "/handle-email-unsubscribe",
             get(unsubscribe::check).post(unsubscribe::unsubscribe),
