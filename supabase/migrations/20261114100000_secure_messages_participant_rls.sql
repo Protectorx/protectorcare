@@ -54,7 +54,9 @@ comment on function public.is_message_thread_participant(uuid) is
 
 -- A thread row is visible to a participant, and to its creator while it has no participants yet. _created_by is the
 -- row's own column (an INSERT ... RETURNING checks the new row before it is in the table, so the thread cannot be
--- looked up by id here).
+-- looked up by id here). The last clause is for a direct call only: in a policy _created_by IS the stored creator, but
+-- a login calling the helper itself could pass its own id for another login's thread and learn whether that thread
+-- has anyone in it yet; a stored thread with another creator answers false.
 create or replace function public.message_thread_visible(_thread_id uuid, _created_by uuid)
 returns boolean
 language sql
@@ -64,7 +66,9 @@ set search_path = public, pg_catalog
 as $$
   select exists (select 1 from public.thread_participants p where p.thread_id = _thread_id and p.user_id = auth.uid())
       or (_created_by = auth.uid()
-          and not exists (select 1 from public.thread_participants p where p.thread_id = _thread_id));
+          and not exists (select 1 from public.thread_participants p where p.thread_id = _thread_id)
+          and not exists (select 1 from public.message_threads t
+                           where t.id = _thread_id and t.created_by is distinct from auth.uid()));
 $$;
 comment on function public.message_thread_visible(uuid, uuid) is
   'RLS helper (secure messages): a message thread row is visible to its participants, and to its creator (_created_by = the caller) only while it has no participants yet.';

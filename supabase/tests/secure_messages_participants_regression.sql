@@ -179,15 +179,18 @@ begin
   if t5 is not null then
     perform pg_temp.sm_check('L1 worker_a adds itself, manager_a and viewer_a in one insert', pg_temp.sm_try(v_wrk,
       format($q$insert into public.thread_participants (thread_id, user_id, role) values (%L, %L, 'owner'), (%L, %L, 'member'), (%L, %L, 'member')$q$,
-             t5, v_wrk, t5, v_mgr, t5, v_vw)), 'rows:3');
+             t5, v_wrk, t5, v_mgr, t5, v_vw), true), 'rows:3');
+    -- the creator, once it is in its thread, still adds someone later ("Thread creator can add participants", unchanged)
+    perform pg_temp.sm_check('L1 worker_a (creator, a participant) adds worker_a2 to the group later', pg_temp.sm_try(v_wrk,
+      format($q$insert into public.thread_participants (thread_id, user_id, role) values (%L, %L, 'member')$q$, t5, v_wrk2)), 'rows:1');
   end if;
 
   -- L2 the thread list: own participations, then the threads
   perform pg_temp.sm_check('L2 manager_a lists its participations', pg_temp.sm_try(v_mgr,
     format($q$select count(*) from public.thread_participants where user_id = %L and thread_id in (%L, %L)$q$, v_mgr, t1, tf), false, true), 'val:2');
-  perform pg_temp.sm_check('L2 manager_a lists its threads', pg_temp.sm_try(v_mgr,
+  perform pg_temp.sm_check('L2 manager_a lists its threads (T1, TF and the group)', pg_temp.sm_try(v_mgr,
     format($q$select count(*) from public.message_threads where id in (select thread_id from public.thread_participants where user_id = %L)$q$, v_mgr),
-    false, true), 'val:2');
+    false, true), case when t5 is null then 'val:2' else 'val:3' end);
   perform pg_temp.sm_check('L2 worker_a lists its threads', pg_temp.sm_try(v_wrk,
     format($q$select count(*) from public.message_threads where id in (%L, %L)$q$, t1, t5), false, true),
     case when t5 is null then 'val:1' else 'val:2' end);
@@ -403,6 +406,11 @@ begin
     format($q$select public.is_message_thread_participant(%L)$q$, t1), false, true), 'val:true');
   perform pg_temp.sm_check('A9 viewer_a claims to have created T1', pg_temp.sm_try(v_vw,
     format($q$select public.message_thread_visible(%L, %L)$q$, t1, v_vw), false, true), 'val:false');
+  -- T4 (L9) is worker A's thread with nobody in it yet: claiming to be its creator does not reveal that it is empty
+  perform pg_temp.sm_check('A9 manager_a claims to have created worker_a''s empty T4', pg_temp.sm_try(v_mgr,
+    format($q$select public.message_thread_visible(%L, %L)$q$, pg_temp.sm_id('t4'), v_mgr), false, true), 'val:false');
+  perform pg_temp.sm_check('A9 worker_a asks about its own empty T4', pg_temp.sm_try(v_wrk,
+    format($q$select public.message_thread_visible(%L, %L)$q$, pg_temp.sm_id('t4'), v_wrk), false, true), 'val:true');
   perform pg_temp.sm_check('A9 anon calls the helper', pg_temp.sm_try(null,
     format($q$select public.is_message_thread_participant(%L)$q$, t1), false, true), 'err:42501:perm');
 end $$;
