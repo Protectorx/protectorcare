@@ -51,6 +51,8 @@ pub fn config() -> Config {
         ses_region: "ap-southeast-2".into(),
         ses_configuration_set: None,
         ses_endpoint: None,
+        ses_sns_topic_arn: None,
+        sns_endpoint: None,
     }
 }
 

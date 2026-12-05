@@ -48,6 +48,11 @@ pub struct Config {
     pub ses_configuration_set: Option<String>,
     /// Where SES is reached, instead of the region's own address. Only tests set it.
     pub ses_endpoint: Option<String>,
+    /// The one SNS topic bounce and complaint events are accepted from. Unset: they are all refused.
+    pub ses_sns_topic_arn: Option<String>,
+    /// Where Amazon SNS is reached (certificates, subscription confirmation), instead of the address a message
+    /// names. Only tests set it.
+    pub sns_endpoint: Option<String>,
 }
 
 impl Config {
@@ -181,6 +186,23 @@ impl Config {
             );
         }
 
+        let ses_sns_topic_arn = var("SES_SNS_TOPIC_ARN").filter(|a| !a.is_empty());
+        if let Some(arn) = &ses_sns_topic_arn {
+            anyhow::ensure!(
+                arn.starts_with("arn:aws") && arn.contains(":sns:") && !arn.chars().any(char::is_whitespace),
+                "SES_SNS_TOPIC_ARN must be the ARN of an SNS topic"
+            );
+        }
+        let sns_endpoint = var("SNS_ENDPOINT").filter(|u| !u.is_empty());
+        if let Some(url) = &sns_endpoint {
+            let local = reqwest::Url::parse(url)
+                .is_ok_and(|u| matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")));
+            anyhow::ensure!(
+                is_origin(url) && local,
+                "SNS_ENDPOINT is for tests: it must be a local address, scheme://host[:port]"
+            );
+        }
+
         let config = Self {
             database_url: required("DATABASE_URL")?,
             auth_database_url: required("AUTH_DATABASE_URL")?,
@@ -203,6 +225,8 @@ impl Config {
             ses_region,
             ses_configuration_set: var("SES_CONFIGURATION_SET").filter(|s| !s.is_empty()),
             ses_endpoint,
+            ses_sns_topic_arn,
+            sns_endpoint,
         };
         anyhow::ensure!(
             config.session_idle_seconds > config.access_token_ttl,
@@ -313,6 +337,10 @@ mod tests {
             vec![("SES_ENDPOINT", "https://email.example.test/path")],
             vec![("SES_ENDPOINT", "email.example.test")],
             vec![("SES_ENDPOINT", "http://email.example.test")],
+            vec![("SES_SNS_TOPIC_ARN", "ses-feedback")],
+            vec![("SES_SNS_TOPIC_ARN", "arn:aws:sqs:ap-southeast-2:123456789012:queue")],
+            vec![("SNS_ENDPOINT", "https://sns.example.test")],
+            vec![("SNS_ENDPOINT", "http://127.0.0.1:1/path")],
         ] {
             assert!(config(&bad).is_err(), "{bad:?}");
         }

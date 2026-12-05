@@ -89,7 +89,7 @@ fn text<'a>(payload: &'a Value, field: &str) -> Option<&'a str> {
 
 /// One recipient address and nothing else: no list, no display name, nothing a mail system could read as more
 /// than one mailbox.
-fn single_address(to: &str) -> bool {
+pub(crate) fn single_address(to: &str) -> bool {
     let mut parts = to.split('@');
     let (Some(local), Some(domain), None) = (parts.next(), parts.next(), parts.next()) else {
         return false;

@@ -17,6 +17,7 @@ pub mod rest;
 pub mod routes;
 pub mod signin;
 mod sigv4;
+mod sns;
 
 use axum::http::{HeaderName, HeaderValue, Method, header};
 use sqlx::PgPool;
@@ -44,6 +45,8 @@ pub struct AppState {
     /// nothing new.
     pub(crate) shutting_down: Arc<std::sync::atomic::AtomicBool>,
     stop: Arc<tokio::sync::Notify>,
+    /// Public keys of Amazon SNS signing certificates already fetched, by the address they came from.
+    pub(crate) sns_keys: Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>>,
     /// Spam-check answers being verified at once.
     pub(crate) turnstile_checks: Arc<Semaphore>,
     /// Reset emails being prepared after their request was answered.
@@ -79,6 +82,7 @@ impl AppState {
             rate_limiter: Arc::default(),
             shutting_down: Arc::default(),
             stop: Arc::default(),
+            sns_keys: Arc::default(),
             turnstile_checks: Arc::new(Semaphore::new(net::MAX_TURNSTILE_CHECKS)),
             reset_emails: Arc::new(Semaphore::new(account::MAX_RESET_EMAILS_IN_PROGRESS)),
         }

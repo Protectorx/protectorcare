@@ -40,6 +40,7 @@ To start the service, set these and `cargo run` (it listens on `127.0.0.1:8787` 
 | `SES_AWS_ACCESS_KEY_ID`, `SES_AWS_SECRET_ACCESS_KEY` | Amazon SES credentials for outgoing email, set together. Unset: nothing is sent and queued email waits |
 | `SES_AWS_REGION` | the region email is sent through (default `ap-southeast-2`) |
 | `SES_ENDPOINT` | where SES is reached, instead of the region's own address. For tests: must be HTTPS or a local address |
+| `SES_SNS_TOPIC_ARN` | the one SNS topic bounce and complaint events are accepted from. Unset: they are all refused |
 | `SES_CONFIGURATION_SET` | the SES configuration set for platform email (it routes bounce and complaint events) |
 | `CLIENT_IP_HEADER` | the header in which the hosting layer reports the visitor's address, for example `cf-connecting-ip` or `x-forwarded-for`. Set it only when every request passes through that layer. Unset: the connection's own address is used |
 
@@ -156,8 +157,20 @@ message is handled under a lock of its own, so two workers never send the same o
 `/functions/v1/handle-email-unsubscribe` is the link and one-click header in ordinary mail. `GET` only checks
 the token; `POST` unsubscribes.
 
+`/functions/v1/ses-sns-events` (`src/functions/ses_feedback.rs`, `src/sns.rs`) is where Amazon SES reports,
+through an SNS topic, that a message bounced or was reported as spam. A permanent bounce or a complaint puts
+each recipient on the suppression list and records the feedback against the sending tenant (which is what
+pauses a tenant's sending domain when too much of its mail bounces). Anyone can post to it, so a message is
+believed only when it names the configured topic and its signature verifies against a certificate fetched
+over HTTPS from Amazon's own SNS address. Set-up on the AWS side: an SNS topic subscribed to this address over
+HTTPS, SES bounce and complaint events published to it, and `SES_SNS_TOPIC_ARN` set to that topic.
+Pinned by `tests/ses_feedback.rs`, whose signing keys are made when the tests run.
+
 Differences from the edge function, on purpose:
 
+- Suppressing the recipients and recording the feedback are one transaction; a failure of either answers 500
+  and SNS delivers the event again. Before, a recipient could be suppressed with the feedback unrecorded.
+- A bounce or complaint acts on at most 50 recipients, and only on values that are one plain address.
 - No endpoint and no service token. The old function was called over HTTP by a database job every two minutes;
   this runs every ten seconds.
 - Trouble on SES's side pauses all sending and costs no message anything. Unreachable, a server error or "slow
@@ -219,8 +232,12 @@ Known limits:
 - Up to 600 characters of an SES error are kept in `email_send_log.error_message`; that can include an
   address or identity name. Nothing secret is in it.
 - A long non-ASCII display name is encoded as one word, longer than the 75 characters the standard allows.
-- Bounce and complaint events from SES (`ses-sns-events`), the tenant-domain refresh job and the email
-  preview function are not ported. Until the first is, the suppression list only grows by unsubscribes.
+- An SNS message is not checked for age: a captured genuine message can be posted again later. Handling one
+  twice changes nothing, so the effect is nil, but an address taken off the suppression list by hand could be
+  put back by replaying its old bounce.
+- The signing certificate is trusted because of where it was fetched from (Amazon's SNS address over HTTPS);
+  its own chain and dates are not checked. The certificate's key is kept in memory until restart.
+- The tenant-domain refresh job and the email preview function are not ported.
 - The stand-in for SES in the tests checks the shape of the signature, not its value; the signing itself is
   checked against AWS's published test vectors. Nothing here has sent through the real SES: do that, with one
   message, before relying on it.
@@ -273,6 +290,7 @@ Known limits:
 | --- | --- |
 | `rate-limit` | The count the sign-in, sign-up, reset and demo forms ask before submitting. In memory per running service, as before; the limits that protect accounts are enforced in `signin`. |
 | `public-signup` | The public sign-up form: spam check, limits, an unconfirmed account and its confirmation email. See "Accounts" above. |
+| `ses-sns-events` | Bounce and complaint events from Amazon SES via SNS. See "Email" above. |
 | `handle-email-unsubscribe` | The unsubscribe link and one-click header. See "Email" above. |
 | `atomic-onboard` | A new login creates its organisation. One transaction, so it is all or nothing. Holds no module list or caps: `plan_default_modules` and `plan_max_modules` in the schema decide them. Sample data (`seed_demo_data`) is not ported: the organisation is created and the answer says the sample set was not loaded. |
 
