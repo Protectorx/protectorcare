@@ -69,7 +69,7 @@ impl Caller {
         validation.set_issuer(&[issuer]);
         validation.leeway = 0;
         let key = DecodingKey::from_secret(secret.as_bytes()).map_err(|_| ApiError::bad_token())?;
-        let mut claims = decode::<Value>(token, &key, &validation)
+        let claims = decode::<Value>(token, &key, &validation)
             .map_err(|_| ApiError::bad_token())?
             .claims;
         let uuid_claim = |name: &str| {
@@ -81,8 +81,11 @@ impl Caller {
         let (Some(user_id), Some(session_id)) = (uuid_claim("sub"), uuid_claim("session_id")) else {
             return Err(ApiError::bad_token());
         };
-        // The role is decided here, not by the token: a token cannot ask for service_role.
-        claims["role"] = json!("authenticated");
+        // A token this service signed always names the `authenticated` role. One that names anything else was not
+        // minted by sign-in, and it must not be passed to anything that would act on its role claim.
+        if claims.get("role").and_then(Value::as_str) != Some("authenticated") {
+            return Err(ApiError::bad_token());
+        }
         Ok(Self {
             role: Role::Authenticated,
             signed_in: Some(SignedIn { user_id, session_id }),

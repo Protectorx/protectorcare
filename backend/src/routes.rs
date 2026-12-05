@@ -10,6 +10,7 @@ pub fn router() -> Router<AppState> {
         .route("/health", get(health))
         .route("/v1/whoami", get(whoami))
         .nest("/auth/v1", crate::signin::router())
+        .nest("/rest/v1", crate::rest::router())
 }
 
 async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {

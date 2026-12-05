@@ -96,14 +96,33 @@ async fn a_valid_token_is_that_user_in_the_database() {
 }
 
 #[tokio::test]
-async fn a_token_cannot_ask_for_a_stronger_role() {
+async fn a_token_naming_any_role_but_authenticated_is_refused() {
+    let state = state(2).await;
     let (a, session) = live_session(&admin().await).await;
+    for role in [
+        json!("service_role"),
+        json!("anon"),
+        json!("postgres"),
+        json!("AUTHENTICATED"),
+        json!(""),
+        json!(null),
+        json!(["authenticated"]),
+    ] {
+        let mut c = claims(a.id, session);
+        c["role"] = role.clone();
+        let (status, body) = call(&state, "GET", "/v1/whoami", Some(&sign(&c, SECRET)), None).await;
+        assert_eq!(
+            (status, body.to_string().as_str()),
+            (StatusCode::UNAUTHORIZED, BAD_TOKEN),
+            "{role}"
+        );
+    }
     let mut c = claims(a.id, session);
-    c["role"] = json!("service_role");
-    let (status, body) = call(&state(2).await, "GET", "/v1/whoami", Some(&sign(&c, SECRET)), None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["role"], "authenticated");
-    assert_eq!(body["database_role"], "authenticated");
+    c.as_object_mut().unwrap().remove("role");
+    assert_eq!(
+        call(&state, "GET", "/v1/whoami", Some(&sign(&c, SECRET)), None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
 }
 
 #[tokio::test]
@@ -365,5 +384,41 @@ async fn the_api_login_reaches_no_account_table_and_only_allowed_origins_get_cor
             .get("access-control-allow-origin")
             .and_then(|v| v.to_str().ok());
         assert_eq!(header, allowed.then_some(origin), "{origin}");
+        if allowed {
+            let allow = res
+                .headers()
+                .get("access-control-allow-headers")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            for name in [
+                "authorization",
+                "content-type",
+                "apikey",
+                "x-client-info",
+                "x-supabase-api-version",
+                "prefer",
+                "range",
+                "range-unit",
+                "accept-profile",
+                "content-profile",
+            ] {
+                assert!(
+                    allow.split(',').any(|h| h.trim().eq_ignore_ascii_case(name)),
+                    "{name} is allowed: {allow}"
+                );
+            }
+            let methods = res
+                .headers()
+                .get("access-control-allow-methods")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            for method in ["GET", "POST", "PATCH", "PUT", "DELETE"] {
+                assert!(methods.contains(method), "{method}: {methods}");
+            }
+            assert!(
+                res.headers().get("access-control-allow-credentials").is_none(),
+                "no cookies are involved"
+            );
+        }
     }
 }

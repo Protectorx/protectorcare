@@ -22,38 +22,45 @@ fn env_or(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.into())
 }
 
-pub async fn state(max_connections: u32) -> AppState {
-    let database_url = env_or(
-        "DATABASE_URL",
-        "postgres://authenticator:authenticator@127.0.0.1:55432/postgres",
-    );
-    let auth_database_url = env_or(
-        "AUTH_DATABASE_URL",
-        "postgres://supabase_auth_admin:auth_admin@127.0.0.1:55432/postgres",
-    );
-    let pool = PgPoolOptions::new()
-        .max_connections(max_connections)
-        .connect(&database_url)
-        .await
-        .expect("database");
-    let auth_pool = PgPoolOptions::new()
-        .max_connections(3)
-        .connect(&auth_database_url)
-        .await
-        .expect("auth database");
-    let config = Config {
-        database_url,
-        auth_database_url,
+pub fn config() -> Config {
+    Config {
+        database_url: env_or(
+            "DATABASE_URL",
+            "postgres://authenticator:authenticator@127.0.0.1:55432/postgres",
+        ),
+        auth_database_url: env_or(
+            "AUTH_DATABASE_URL",
+            "postgres://supabase_auth_admin:auth_admin@127.0.0.1:55432/postgres",
+        ),
         jwt_secret: SECRET.into(),
         jwt_issuer: ISSUER.into(),
         anon_key: Some(ANON_KEY.into()),
+        postgrest_url: Some(env_or("POSTGREST_URL", "http://127.0.0.1:55433")),
+        postgrest_timeout_seconds: 15,
         bind_addr: String::new(),
         access_token_ttl: 3600,
         session_idle_seconds: 7 * 24 * 3600,
         session_max_seconds: 30 * 24 * 3600,
         allowed_origins: vec!["https://app.example.test".into()],
-    };
+    }
+}
+
+pub async fn state_with(config: Config, max_connections: u32) -> AppState {
+    let pool = PgPoolOptions::new()
+        .max_connections(max_connections)
+        .connect(&config.database_url)
+        .await
+        .expect("database");
+    let auth_pool = PgPoolOptions::new()
+        .max_connections(3)
+        .connect(&config.auth_database_url)
+        .await
+        .expect("auth database");
     AppState::new(pool, auth_pool, config)
+}
+
+pub async fn state(max_connections: u32) -> AppState {
+    state_with(config(), max_connections).await
 }
 
 /// The database owner, for fixtures only: the service itself never connects like this.

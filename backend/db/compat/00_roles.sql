@@ -14,6 +14,19 @@ begin
 end $$;
 
 grant anon, authenticated, service_role to authenticator;
+
+-- The data API (PostgREST, behind the bridge) has its own login. It can become anon or authenticated and nothing
+-- else: whatever a token says, a request through it can never run as a role that bypasses row-level security.
+do $$
+begin
+  if not exists (select 1 from pg_roles where rolname = 'rest_authenticator') then
+    create role rest_authenticator login noinherit;
+  end if;
+end $$;
+alter role rest_authenticator login noinherit nosuperuser nobypassrls nocreaterole nocreatedb;
+grant anon, authenticated to rest_authenticator;
+alter role rest_authenticator set statement_timeout = '8s';
+alter role rest_authenticator set lock_timeout = '8s';
 alter role anon set statement_timeout = '3s';
 alter role authenticated set statement_timeout = '8s';
 alter role authenticator set statement_timeout = '8s';

@@ -29,6 +29,8 @@ To start the service, set these and `cargo run` (it listens on `127.0.0.1:8787` 
 | `JWT_SECRET` | signs access tokens (32+ characters). Use a new secret: never one another issuer has used |
 | `JWT_ISSUER` | the `iss` of tokens this service signs and accepts (default `protectorcare-api`) |
 | `ANON_KEY` | the public key the browser client sends when nobody is signed in; a bearer token equal to it is treated as not signed in |
+| `POSTGREST_URL` | where the data API listens: plain `http://` on a private address beside this service; unset, `/rest/v1` is not served |
+| `POSTGREST_TIMEOUT_SECONDS` | the longest one call to the data API may take (default 15) |
 | `ACCESS_TOKEN_TTL` | seconds an access token lasts (default 3600) |
 | `SESSION_IDLE_SECONDS` | a session not refreshed for this long ends (default 7 days) |
 | `SESSION_MAX_SECONDS` | a session ends this long after sign-in regardless (default 30 days) |
@@ -58,7 +60,60 @@ Known limits:
 - The 3-second wait for a password-check turn has no test of its own.
 - Not built: sign-up, email confirmation, password reset and change, MFA, Google and SSO sign-in, and the admin
   calls edge functions make (create, invite, list and delete users).
-- Not yet run against the real frontend.
+
+## The bridge to the data API
+
+While screens still query tables directly, `/rest/v1/*` is passed to PostgREST (open source; the `rest` service
+in `db/compose.yaml`), which turns each request into SQL under the caller's role. It is never exposed on its own:
+`src/rest.rs` applies the same token and live-session checks first. The bridge shrinks as endpoints move into
+this service and is removed when no screen uses it.
+
+Neither side relies on the other alone:
+
+- The service passes on only tokens it accepts, and those always name the `authenticated` role. A signed-out
+  caller is sent with no token.
+- PostgREST connects as `rest_authenticator`, a login that can become `anon` or `authenticated` and nothing
+  else, so no token can make it run as a role that bypasses row-level security.
+- PostgREST runs `auth.rest_pre_request` before every request: a signed-in request must carry a live session,
+  and each role gets its statement time limit.
+- Its schema description is off (`PGRST_OPENAPI_MODE=disabled`), and the bridge serves no bare root.
+- Request paths are passed on segment by segment, encoded; only listed headers cross in either direction, and a
+  redirect from upstream is never passed back.
+- Each call has a time limit. Signed-out and signed-in callers have separate allowances of requests in flight
+  (16 and 96), so anonymous traffic cannot use up what signed-in users need; a request waits up to 3 seconds
+  for a place. A response is streamed through, not held in memory, and cut off past 32 MB.
+
+A deployment must give PostgREST the same `JWT_SECRET`, `PGRST_JWT_AUD=authenticated`, the `rest_authenticator`
+login with its own password, and the settings in `db/compose.yaml`; the passwords and secret in that file are
+development values and must never be used elsewhere. The link between the service and PostgREST is plain HTTP,
+so they must sit on the same host or a private network.
+
+Known limits:
+
+- Request bodies are buffered (2 MB).
+- Nothing limits how often one anonymous caller may use the anonymous allowance, and the service sets no
+  connection-level read timeout: per-network limits and slow-connection protection belong to the hosting layer.
+- No test proves a place is held until the last byte of a streamed response.
+- The link to PostgREST is plain HTTP by design (same host or private network only).
+- The API's own login (`authenticator`) can still become `service_role`; no request path can ask for it, but
+  the connection string must be guarded accordingly.
+
+## Running the frontend against this service
+
+The API is served from the frontend's own origin, as it will be in production, so the page's content security
+policy needs no exception and no cross-origin setup is involved. Put this in `.env.rustdev.local` at the repo
+root (ignored by git), start this service, then run `npx vite --mode rustdev --port 5180`:
+
+```
+VITE_SUPABASE_URL=http://localhost:5180
+VITE_SUPABASE_PUBLISHABLE_KEY=<the service's ANON_KEY>
+VITE_SUPABASE_PROJECT_ID=local-rust
+API_PROXY_TARGET=http://127.0.0.1:8787
+```
+
+Checked this way on 2026-12-05: the unmodified app signs in and loads its profile, roles, MFA status and
+auditor check through the service. Anything that calls an edge function (`/functions/v1/*`), storage or
+realtime gets a 404 until those are built.
 
 ## Database requirements
 
