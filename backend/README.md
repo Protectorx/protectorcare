@@ -66,16 +66,28 @@ Known limits:
 
 ## Accounts: sign-up, emailed links, password reset
 
-The `public-signup` function, `/auth/v1/verify` (GET shows a page, POST uses the link), `POST /auth/v1/recover`
-and `PUT /auth/v1/user` (password only). What they guarantee is listed at the top of `src/account.rs` and pinned
-by `tests/account.rs`.
+The `public-signup` function, `/auth/v1/verify` (GET shows a page, POST uses the link),
+`POST /auth/v1/recover`, `POST /auth/v1/token?grant_type=pkce` and `PUT /auth/v1/user` (password only). What they
+guarantee is listed at the top of `src/account.rs` and pinned by `tests/account.rs`.
 
-An account is created, a link issued or spent, and a password set only by database functions
-(`auth.register_account`, `auth.issue_one_time_token`, `auth.redeem_one_time_token`, `auth.set_password` in
-`db/compat/10_auth.sql`), which only the sign-in service's login may call. That login has no insert, delete or
-password privilege on the accounts table and cannot write a link directly. It does own the session tables, so
-this narrows what a mistake in the service can do; it is not a barrier against someone who has taken over that
-login.
+How the two flows run:
+
+- **Sign-up.** The form posts to `public-signup`. The browser gets a cookie marking it, and an email goes out.
+  The link in the email shows a page naming the account; its button confirms the address and sends the browser
+  to `/login`. Nobody is signed in by the link. If the button is pressed in a different browser from the one
+  that signed up, the address is still confirmed, but the account keeps nothing that was typed (no password,
+  name, company or terms acceptance) and the browser goes to `/forgot-password`.
+- **Password reset.** The app's auth client sends a challenge with the request and keeps the matching secret.
+  The emailed link shows the same kind of page; its button sends the browser to `/reset-password?code=...`.
+  The auth client exchanges that code, with its secret, for a session, and the page then sets the password.
+  In any other browser the code is worth nothing, and the page says the link is invalid.
+
+An account is created, a link issued or spent, a code exchanged and a password set only by database functions
+(`auth.register_account`, `auth.issue_one_time_token`, `auth.redeem_one_time_token`, `auth.exchange_code`,
+`auth.set_password` in `db/compat/10_auth.sql`), which only the sign-in service's login may call. That login has
+no insert, delete or password privilege on the accounts table and cannot write a link directly. It does own the
+session tables, so this narrows what a mistake in the service can do; it is not a barrier against someone who
+has taken over that login.
 
 Emails are not sent by this service. A message is written to the `auth_emails` queue and `email_send_log`, the
 same ones the platform's email dispatcher reads. Until that dispatcher is ported and running, queued emails
@@ -84,28 +96,29 @@ wait; in development, read the link from the queue:
 
 Differences from the hosted auth service this replaces, on purpose:
 
-- Following an emailed link changes nothing. It shows a page naming the account, with one button; pressing the
-  button uses the link. A mail scanner that fetches every link no longer confirms an account or spends a link.
-- The password typed at sign-up takes effect only when the link is used in the browser that signed up (a
-  cookie marks it). Used in any other browser, the link confirms the address and the person lands on the
-  "choose a password" page instead. Before, whoever typed an address first chose the password its owner would
-  later confirm. The cost: someone who signs up on one device and opens the email on another is asked to choose
-  their password again.
-- A reset link used on a never-confirmed account removes the password typed at sign-up.
-- A link ends on one fixed page per kind (`/dashboard` after sign-up, `/reset-password` after a reset), on the
-  app's own address or an allowed origin. The `redirect_to` a request sends contributes its origin only.
+- Following an emailed link changes nothing; a button on the page it shows uses it. A mail scanner that fetches
+  every link no longer confirms an account or spends a link.
+- A sign-up link signs nobody in, and no session ever travels in an address. (The hosted service put a session
+  after the `#`, which the app's auth client, set to PKCE, refuses anyway.)
+- What is typed at sign-up takes effect only in the browser that signed up. Before, whoever typed an address
+  first chose the password its owner would later confirm. The cost: someone who signs up on one device and
+  opens the email on another is sent to ask for a password reset, and the onboarding wizard asks for their name
+  and company again; their terms acceptance at sign-up is not kept.
+- A reset link used on a never-confirmed account removes what was typed at sign-up.
+- A link ends on a fixed page, on the app's own address or an allowed origin. The `redirect_to` a request sends
+  contributes its origin only.
 - A password change ends every other session of the account, and a sign-in with the old password that was
   under way at that moment gets no session.
-- A link carries the session after the `#` of the address. The browser client's code exchange (PKCE) for reset
-  links is not used, so a reset link works in any browser, not only the one that asked for it.
-- Addresses are accepted in a narrow plain form only (letters, digits and `._%+'-` before the `@`).
+- New accounts are accepted only with an address in a narrow plain form (letters, digits and `._%+'-` before
+  the `@`). Existing accounts with other addresses can still sign in and reset.
 - The spam check must say the answer was solved on the sign-up form (`action = signup`).
+- A reset request without an S256 challenge is refused.
 
 Known limits:
 
-- Someone can send their own valid link to another person. If that person presses the button they are signed
-  in to the sender's account (the page names the account, which is the only warning). Binding reset links to
-  the requesting browser would close it and was given up for the any-browser behaviour above.
+- The sign-up cookie is stored only when the sign-up request goes to the same origin as `SITE_URL` (the API is
+  served from the app's origin). Signing up from another allowed origin, such as a preview deployment, always
+  takes the "different browser" path. Over plain HTTP (development) the cookie has no `__Host-` protection.
 - The sign-up answer says whether an address already has a confirmed account, as before; the form shows it.
   The spam check and the limits are what stand in the way of using that to test many addresses.
 - Five sign-ups or three resets an hour per email address: someone who knows an address can use up its
@@ -121,10 +134,10 @@ Known limits:
 - `Settings` changes a password with a live session alone; the current password is not asked for (as before).
   A stolen access token is enough, within its hour, to change the password five times an hour.
 - With `TURNSTILE_SECRET_KEY` unset the spam check is skipped, with a warning in the log for each sign-up.
-- The session travels in the `Location` header of the redirect: whatever sits in front of this service must
-  not log response headers. The link's token is in the query of the request that shows the page, so it can
-  appear in access logs; it is spent by the button press, and expires.
-- A session begun from a link reports `amr` "password" after its first refresh.
+- A link's token is in the query of the request that shows its page, and a reset code is in the query of the
+  app page it lands on, so both can appear in access logs. The token is spent by the button and expires; the
+  code lasts five minutes, works once and needs the browser's secret.
+- A session begun from a reset reports `amr` "password" after its first refresh.
 - The HTTPS client checks certificates against the operating system's store: the container image needs
   `ca-certificates`. `tests/account.rs` has a test of the real connection to Cloudflare that runs only with
   `cargo test -- --ignored`.
