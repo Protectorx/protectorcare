@@ -98,6 +98,19 @@ Known limits:
 - The API's own login (`authenticator`) can still become `service_role`; no request path can ask for it, but
   the connection string must be guarded accordingly.
 
+## Server-side functions
+
+`/functions/v1/<name>` serves the functions the app calls by name, ported one at a time from
+`supabase/functions` with the same request and response shapes. A name not ported yet answers 404.
+
+| Function | Notes |
+| --- | --- |
+| `rate-limit` | The count the sign-in, sign-up, reset and demo forms ask before submitting. In memory per running service, as before; the limits that protect accounts are enforced in `signin`. |
+| `atomic-onboard` | A new login creates its organisation. One transaction, so it is all or nothing. Holds no module list or caps: `plan_default_modules` and `plan_max_modules` in the schema decide them. Sample data (`seed_demo_data`) is not ported: the organisation is created and the answer says the sample set was not loaded. |
+
+A function that must act beyond the caller's own rights runs its transaction as `service_role`, after checking
+the caller's token and live session itself. That is the only way a request reaches that role.
+
 ## Running the frontend against this service
 
 The API is served from the frontend's own origin, as it will be in production, so the page's content security
@@ -111,9 +124,10 @@ VITE_SUPABASE_PROJECT_ID=local-rust
 API_PROXY_TARGET=http://127.0.0.1:8787
 ```
 
-Checked this way on 2026-12-05: the unmodified app signs in and loads its profile, roles, MFA status and
-auditor check through the service. Anything that calls an edge function (`/functions/v1/*`), storage or
-realtime gets a 404 until those are built.
+Checked this way on 2026-12-05: the unmodified app signs in, completes its onboarding wizard (creating an
+organisation through `atomic-onboard`), records the registration, refreshes its session and loads the
+dashboard, all through the service. Anything that calls a function not yet ported, storage or realtime gets a
+404 until those are built.
 
 ## Database requirements
 
