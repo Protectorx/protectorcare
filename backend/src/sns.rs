@@ -29,33 +29,68 @@ pub(crate) struct SnsMessage {
     pub token: Option<String>,
 }
 
-/// An `https://sns.<region>.amazonaws.com[.cn]` address with no credentials and the standard port.
-fn sns_address(raw: &str) -> Option<reqwest::Url> {
-    let url = reqwest::Url::parse(raw).ok()?;
-    let host = url.host_str()?;
-    let region = host.strip_prefix("sns.").and_then(|rest| {
-        rest.strip_suffix(".amazonaws.com.cn")
-            .or_else(|| rest.strip_suffix(".amazonaws.com"))
-    })?;
-    let ok = url.scheme() == "https"
-        && !region.is_empty()
-        && region
+/// The one host Amazon SNS serves a topic's certificates and confirmations from: `sns.<region>.amazonaws.com`
+/// (`.cn` in the China partition), with the region taken from the topic's own ARN. `None` when the text is not
+/// the ARN of an SNS topic.
+///
+/// The host is derived, never matched by pattern: other names under `amazonaws.com` (a storage bucket that
+/// happens to be called `sns`, for one) serve whatever their owner puts there.
+pub(crate) fn host_for_topic(topic_arn: &str) -> Option<String> {
+    let parts: Vec<&str> = topic_arn.split(':').collect();
+    let [arn, partition, service, region, account, name] = parts.as_slice() else {
+        return None;
+    };
+    let plain = |text: &str| {
+        !text.is_empty()
+            && text
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    };
+    let ok = *arn == "arn"
+        && *service == "sns"
+        && plain(region)
+        && region.contains('-')
+        && account.len() == 12
+        && account.chars().all(|c| c.is_ascii_digit())
+        && !name.is_empty()
+        && name
             .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
+    let suffix = match *partition {
+        "aws" | "aws-us-gov" => "amazonaws.com",
+        "aws-cn" => "amazonaws.com.cn",
+        _ => return None,
+    };
+    ok.then(|| format!("sns.{region}.{suffix}"))
+}
+
+/// An HTTPS address on exactly that host, with no credentials, the standard port and nothing after a `#`.
+fn on_host(raw: &str, host: &str) -> Option<reqwest::Url> {
+    let url = reqwest::Url::parse(raw).ok()?;
+    let ok = url.scheme() == "https"
+        && url.host_str() == Some(host)
         && url.username().is_empty()
         && url.password().is_none()
-        && matches!(url.port(), None | Some(443));
+        && matches!(url.port(), None | Some(443))
+        && url.fragment().is_none();
     ok.then_some(url)
 }
 
-/// Where a signing certificate may be fetched from.
-pub(crate) fn certificate_address(raw: &str) -> Option<reqwest::Url> {
-    sns_address(raw).filter(|url| url.path().ends_with(".pem"))
+/// Where a signing certificate may be fetched from: the topic's SNS host, at the path SNS publishes its
+/// certificates under, and nothing else (no query, so one certificate has one address).
+pub(crate) fn certificate_address(raw: &str, host: &str) -> Option<reqwest::Url> {
+    let url = on_host(raw, host)?;
+    let id = url
+        .path()
+        .strip_prefix("/SimpleNotificationService-")
+        .and_then(|rest| rest.strip_suffix(".pem"))?;
+    let ok = url.query().is_none() && !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_hexdigit());
+    ok.then_some(url)
 }
 
-/// Where a subscription may be confirmed.
-pub(crate) fn subscribe_address(raw: &str) -> Option<reqwest::Url> {
-    sns_address(raw)
+/// Where a subscription may be confirmed: the topic's SNS host, at its root.
+pub(crate) fn subscribe_address(raw: &str, host: &str) -> Option<reqwest::Url> {
+    on_host(raw, host).filter(|url| url.path() == "/")
 }
 
 /// The string SNS signs for this message, or `None` for a type it does not sign or a message missing a field.
@@ -152,6 +187,11 @@ pub(crate) fn certificate_der(pem: &str) -> Option<Vec<u8>> {
     base64::engine::general_purpose::STANDARD.decode(compact).ok()
 }
 
+/// Whether this (`SubjectPublicKeyInfo`, DER) is an RSA key signatures can be checked with.
+pub(crate) fn usable_key(public_key: &[u8]) -> bool {
+    rsa::PublicKey::from_public_key_der(public_key).is_ok()
+}
+
 /// Whether the message's signature is good under this public key (`SubjectPublicKeyInfo`, DER).
 pub(crate) fn signature_is_good(m: &SnsMessage, public_key: &[u8]) -> bool {
     let (Some(signed), Some(signature)) = (string_to_sign(m), m.signature.as_deref()) else {
@@ -191,8 +231,6 @@ pub(crate) struct Feedback {
     /// Addresses to suppress: the recipients of a permanent bounce, or of a complaint.
     pub suppress: Vec<String>,
     pub ses_message_id: Option<String>,
-    /// The `tenant_id` tag the message was sent with, when SES passes tags on.
-    pub tenant_tag: Option<String>,
     pub detail: Value,
 }
 
@@ -200,13 +238,14 @@ pub(crate) struct Feedback {
 pub(crate) fn feedback(message: &str) -> Feedback {
     let event: Value = serde_json::from_str(message).unwrap_or(Value::Null);
     let text = |v: &Value| v.as_str().map(str::to_string);
+    // a detail kept for the record: a short string, or nothing
+    let short = |v: &Value| v.as_str().map(|s| s.chars().take(100).collect::<String>());
     let kind = event
         .get("notificationType")
         .or_else(|| event.get("eventType"))
         .and_then(Value::as_str)
         .unwrap_or_default();
     let ses_message_id = text(&event["mail"]["messageId"]);
-    let tenant_tag = text(&event["mail"]["tags"]["tenant_id"][0]);
     let recipients = |list: &Value| {
         let mut out: Vec<String> = Vec::new();
         for recipient in list.as_array().into_iter().flatten() {
@@ -233,11 +272,10 @@ pub(crate) fn feedback(message: &str) -> Feedback {
                     Vec::new()
                 },
                 ses_message_id,
-                tenant_tag,
                 detail: json!({
-                    "bounce_type": bounce["bounceType"],
-                    "bounce_sub_type": bounce["bounceSubType"],
-                    "feedback_id": bounce["feedbackId"],
+                    "bounce_type": short(&bounce["bounceType"]),
+                    "bounce_sub_type": short(&bounce["bounceSubType"]),
+                    "feedback_id": short(&bounce["feedbackId"]),
                 }),
             }
         }
@@ -247,10 +285,9 @@ pub(crate) fn feedback(message: &str) -> Feedback {
                 kind: Kind::Complaint,
                 suppress: recipients(&complaint["complainedRecipients"]),
                 ses_message_id,
-                tenant_tag,
                 detail: json!({
-                    "complaint_feedback_type": complaint["complaintFeedbackType"],
-                    "feedback_id": complaint["feedbackId"],
+                    "complaint_feedback_type": short(&complaint["complaintFeedbackType"]),
+                    "feedback_id": short(&complaint["feedbackId"]),
                 }),
             }
         }
@@ -258,8 +295,7 @@ pub(crate) fn feedback(message: &str) -> Feedback {
             kind: Kind::Other,
             suppress: Vec::new(),
             ses_message_id,
-            tenant_tag,
-            detail: json!({ "type": other }),
+            detail: json!({ "type": other.chars().take(100).collect::<String>() }),
         },
     }
 }
@@ -268,36 +304,88 @@ pub(crate) fn feedback(message: &str) -> Feedback {
 mod tests {
     use super::*;
 
+    const HOST: &str = "sns.ap-southeast-2.amazonaws.com";
+
     #[test]
-    fn only_amazons_own_sns_addresses_are_accepted() {
-        for good in [
-            "https://sns.ap-southeast-2.amazonaws.com/SimpleNotificationService-abc.pem",
-            "https://sns.us-east-1.amazonaws.com:443/x.pem",
-            "https://sns.cn-north-1.amazonaws.com.cn/x.pem",
+    fn the_host_comes_from_the_topic_and_nothing_else() {
+        assert_eq!(
+            host_for_topic("arn:aws:sns:ap-southeast-2:123456789012:ses-feedback").as_deref(),
+            Some(HOST)
+        );
+        assert_eq!(
+            host_for_topic("arn:aws-cn:sns:cn-north-1:123456789012:t").as_deref(),
+            Some("sns.cn-north-1.amazonaws.com.cn")
+        );
+        for bad in [
+            "",
+            "ses-feedback",
+            "arn:aws:sqs:ap-southeast-2:123456789012:queue",
+            "arn:aws:sns:ap-southeast-2:123456789012",
+            "arn:aws:sns:ap-southeast-2:123456789012:t:extra",
+            "arn:aws:sns::123456789012:t",
+            "arn:aws:sns:s3:123456789012:t",
+            "arn:aws:sns:ap-southeast-2.evil.example.test:123456789012:t",
+            "arn:aws:sns:ap-southeast-2/x:123456789012:t",
+            "arn:aws:sns:ap-southeast-2:12345:t",
+            "arn:other:sns:ap-southeast-2:123456789012:t",
         ] {
-            assert!(certificate_address(good).is_some(), "{good}");
+            assert_eq!(host_for_topic(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_certificate_is_only_ever_fetched_from_the_topics_own_sns_host() {
+        for good in [
+            "https://sns.ap-southeast-2.amazonaws.com/SimpleNotificationService-0123456789abcdef.pem",
+            "https://sns.ap-southeast-2.amazonaws.com:443/SimpleNotificationService-abc.pem",
+            "https://SNS.AP-SOUTHEAST-2.AMAZONAWS.COM/SimpleNotificationService-abc.pem",
+        ] {
+            assert!(certificate_address(good, HOST).is_some(), "{good}");
         }
         for bad in [
-            "http://sns.ap-southeast-2.amazonaws.com/x.pem",
-            "https://sns.ap-southeast-2.amazonaws.com.evil.example.test/x.pem",
-            "https://evil.example.test/sns.ap-southeast-2.amazonaws.com/x.pem",
-            "https://sns.ap-southeast-2.amazonaws.com@evil.example.test/x.pem",
-            "https://user:pw@sns.ap-southeast-2.amazonaws.com/x.pem",
-            "https://sns.ap-southeast-2.amazonaws.com:8443/x.pem",
-            "https://sns..amazonaws.com/x.pem",
-            "https://sns.a.b.amazonaws.com/x.pem",
-            "https://xsns.ap-southeast-2.amazonaws.com/x.pem",
-            "https://s3.ap-southeast-2.amazonaws.com/bucket/x.pem",
-            "https://sns.ap-southeast-2.amazonaws.com/x.pem.exe",
+            // Other names under amazonaws.com serve their owner's content. A storage bucket called "sns" answers
+            // at the first three of these.
+            "https://sns.s3.amazonaws.com/SimpleNotificationService-abc.pem",
+            "https://sns.s3-accelerate.amazonaws.com/SimpleNotificationService-abc.pem",
+            "https://sns.s3-ap-southeast-2.amazonaws.com/SimpleNotificationService-abc.pem",
+            // SNS itself, but another region than the topic's
+            "https://sns.us-east-1.amazonaws.com/SimpleNotificationService-abc.pem",
+            "http://sns.ap-southeast-2.amazonaws.com/SimpleNotificationService-abc.pem",
+            "https://sns.ap-southeast-2.amazonaws.com.evil.example.test/SimpleNotificationService-abc.pem",
+            "https://evil.example.test/sns.ap-southeast-2.amazonaws.com/SimpleNotificationService-abc.pem",
+            "https://sns.ap-southeast-2.amazonaws.com@evil.example.test/SimpleNotificationService-abc.pem",
+            "https://user:pw@sns.ap-southeast-2.amazonaws.com/SimpleNotificationService-abc.pem",
+            "https://sns.ap-southeast-2.amazonaws.com:8443/SimpleNotificationService-abc.pem",
+            "https://sns.ap-southeast-2.amazonaws.com./SimpleNotificationService-abc.pem",
+            // the right host, but not where it keeps certificates, or with something added
+            "https://sns.ap-southeast-2.amazonaws.com/x.pem",
+            "https://sns.ap-southeast-2.amazonaws.com/SimpleNotificationService-.pem",
+            "https://sns.ap-southeast-2.amazonaws.com/SimpleNotificationService-xyz.pem",
+            "https://sns.ap-southeast-2.amazonaws.com/a/../SimpleNotificationService-abc.pem.exe",
+            "https://sns.ap-southeast-2.amazonaws.com/dir/SimpleNotificationService-abc.pem",
+            "https://sns.ap-southeast-2.amazonaws.com/SimpleNotificationService-abc.pem?n=1",
+            "https://sns.ap-southeast-2.amazonaws.com/SimpleNotificationService-abc.pem#2",
             "not a url",
             "",
         ] {
-            assert!(certificate_address(bad).is_none(), "{bad}");
+            assert!(certificate_address(bad, HOST).is_none(), "{bad}");
         }
         assert!(
-            subscribe_address("https://sns.ap-southeast-2.amazonaws.com/?Action=ConfirmSubscription&Token=x").is_some()
+            subscribe_address(
+                "https://sns.ap-southeast-2.amazonaws.com/?Action=ConfirmSubscription&Token=x",
+                HOST
+            )
+            .is_some()
         );
-        assert!(subscribe_address("https://evil.example.test/?Action=ConfirmSubscription").is_none());
+        for bad in [
+            "https://evil.example.test/?Action=ConfirmSubscription",
+            "https://sns.s3.amazonaws.com/?Action=ConfirmSubscription",
+            "https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription",
+            "http://sns.ap-southeast-2.amazonaws.com/?Action=ConfirmSubscription",
+            "https://sns.ap-southeast-2.amazonaws.com/other/path?Action=ConfirmSubscription",
+        ] {
+            assert!(subscribe_address(bad, HOST).is_none(), "{bad}");
+        }
     }
 
     fn message(kind: &str) -> SnsMessage {
@@ -309,7 +397,7 @@ mod tests {
             "Timestamp": "2026-12-06T00:00:00.000Z",
             "SignatureVersion": "2",
             "Signature": "AAAA",
-            "SigningCertURL": "https://sns.ap-southeast-2.amazonaws.com/x.pem",
+            "SigningCertURL": "https://sns.ap-southeast-2.amazonaws.com/SimpleNotificationService-abc.pem",
             "SubscribeURL": "https://sns.ap-southeast-2.amazonaws.com/?Action=ConfirmSubscription",
             "Token": "tok",
         }))
@@ -366,10 +454,7 @@ mod tests {
         );
         assert_eq!(bounce.kind, Kind::Bounce);
         assert_eq!(bounce.suppress, ["gone@example.test"]);
-        assert_eq!(
-            (bounce.ses_message_id.as_deref(), bounce.tenant_tag.as_deref()),
-            (Some("ses-1"), Some("t-1"))
-        );
+        assert_eq!(bounce.ses_message_id.as_deref(), Some("ses-1"));
         assert_eq!(bounce.detail["bounce_type"], "Permanent");
 
         // a mailbox that is only full today is not suppressed

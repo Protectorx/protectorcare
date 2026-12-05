@@ -8,6 +8,7 @@ mod ses_feedback;
 mod unsubscribe;
 
 pub(crate) use rate_limit::RateLimiter;
+pub(crate) use ses_feedback::MAX_CERTIFICATE_FETCHES;
 
 use crate::AppState;
 use axum::http::StatusCode;

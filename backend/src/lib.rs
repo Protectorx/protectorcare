@@ -47,6 +47,10 @@ pub struct AppState {
     stop: Arc<tokio::sync::Notify>,
     /// Public keys of Amazon SNS signing certificates already fetched, by the address they came from.
     pub(crate) sns_keys: Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>>,
+    /// Certificate addresses that could not be fetched or read, and when.
+    pub(crate) sns_failures: Arc<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>>,
+    /// Certificate fetches in flight.
+    pub(crate) sns_fetches: Arc<Semaphore>,
     /// Spam-check answers being verified at once.
     pub(crate) turnstile_checks: Arc<Semaphore>,
     /// Reset emails being prepared after their request was answered.
@@ -83,6 +87,8 @@ impl AppState {
             shutting_down: Arc::default(),
             stop: Arc::default(),
             sns_keys: Arc::default(),
+            sns_failures: Arc::default(),
+            sns_fetches: Arc::new(Semaphore::new(functions::MAX_CERTIFICATE_FETCHES)),
             turnstile_checks: Arc::new(Semaphore::new(net::MAX_TURNSTILE_CHECKS)),
             reset_emails: Arc::new(Semaphore::new(account::MAX_RESET_EMAILS_IN_PROGRESS)),
         }

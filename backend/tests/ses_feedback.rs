@@ -20,7 +20,12 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 const TOPIC: &str = "arn:aws:sns:ap-southeast-2:123456789012:ses-feedback";
-const CERT_URL: &str = "https://sns.ap-southeast-2.amazonaws.com/SimpleNotificationService-test.pem";
+const SNS: &str = "https://sns.ap-southeast-2.amazonaws.com";
+const CERT_PATH: &str = "/SimpleNotificationService-0a1b2c3d4e5f.pem";
+
+fn cert_url() -> String {
+    format!("{SNS}{CERT_PATH}")
+}
 
 /// The key the stand-in's certificate carries, and one it does not.
 fn keys() -> &'static (PrivateKey, PrivateKey) {
@@ -40,15 +45,14 @@ fn der(tag: u8, content: &[u8]) -> Vec<u8> {
 }
 
 /// A certificate in the X.509 layout around a public key. Its other fields are empty: only the key is read.
-fn certificate_pem(key: &PrivateKey) -> String {
-    let public = key.to_public_key().to_public_key_der().unwrap();
+fn certificate_pem(public_key: &[u8]) -> String {
     let empty = der(0x30, &[]);
     let mut to_be_signed = der(0xa0, &der(0x02, &[2]));
     to_be_signed.extend(der(0x02, &[1]));
     for _ in 0..4 {
         to_be_signed.extend(&empty);
     }
-    to_be_signed.extend(public.as_bytes());
+    to_be_signed.extend(public_key);
     let mut certificate = der(0x30, &to_be_signed);
     certificate.extend(&empty);
     certificate.extend(der(0x03, &[0]));
@@ -59,29 +63,49 @@ fn certificate_pem(key: &PrivateKey) -> String {
 #[derive(Default)]
 struct Sns {
     certificate_fetches: AtomicUsize,
+    other_fetches: AtomicUsize,
     confirmations: Mutex<Vec<String>>,
+    /// What a subscription confirmation is answered with (200 when unset).
+    confirmation_status: Mutex<Option<u16>>,
 }
 
 async fn sns_stub(sns: Arc<Sns>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
-    let (for_cert, for_confirm) = (sns.clone(), sns);
+    let (for_cert, for_other, for_confirm) = (sns.clone(), sns.clone(), sns);
     let router = axum::Router::new()
         .route(
-            "/SimpleNotificationService-test.pem",
+            CERT_PATH,
             axum::routing::get(move || {
                 let sns = for_cert.clone();
                 async move {
                     sns.certificate_fetches.fetch_add(1, Ordering::Relaxed);
-                    certificate_pem(&keys().0)
+                    certificate_pem(keys().0.to_public_key().to_public_key_der().unwrap().as_bytes())
                 }
             }),
         )
         .route(
-            "/broken.pem",
-            axum::routing::get(|| async { (StatusCode::INTERNAL_SERVER_ERROR, "no") }),
+            "/{other}",
+            axum::routing::get(move |axum::extract::Path(other): axum::extract::Path<String>| {
+                let sns = for_other.clone();
+                async move {
+                    sns.other_fetches.fetch_add(1, Ordering::Relaxed);
+                    match other.as_str() {
+                        // an error from the server
+                        "SimpleNotificationService-bad1.pem" => (StatusCode::INTERNAL_SERVER_ERROR, String::new()),
+                        // not a certificate at all
+                        "SimpleNotificationService-bad2.pem" => (StatusCode::OK, "hello".to_string()),
+                        // a redirect, which is neither followed nor taken as the certificate
+                        "SimpleNotificationService-bad3.pem" => (StatusCode::FOUND, certificate_pem(&[0x30, 0])),
+                        // a certificate whose key is not an RSA key
+                        "SimpleNotificationService-bad4.pem" => (StatusCode::OK, certificate_pem(&der(0x30, &[]))),
+                        // far larger than any certificate
+                        "SimpleNotificationService-bad5.pem" => (StatusCode::OK, "A".repeat(200_000)),
+                        _ => (StatusCode::NOT_FOUND, String::new()),
+                    }
+                }
+            }),
         )
-        .route("/not-a-certificate.pem", axum::routing::get(|| async { "hello" }))
         .route(
             "/",
             axum::routing::get(move |uri: axum::http::Uri| {
@@ -91,7 +115,8 @@ async fn sns_stub(sns: Arc<Sns>) -> String {
                         .lock()
                         .unwrap()
                         .push(uri.query().unwrap_or_default().to_string());
-                    "<ConfirmSubscriptionResponse/>"
+                    let status = sns.confirmation_status.lock().unwrap().unwrap_or(200);
+                    (StatusCode::from_u16(status).unwrap(), "<ConfirmSubscriptionResponse/>")
                 }
             }),
         );
@@ -119,6 +144,24 @@ async fn world() -> World {
 
 fn address() -> String {
     format!("fb-{}@example.test", Uuid::new_v4())
+}
+
+/// Our record of having sent a message: SES's id for it, and who it went to. Returns that id.
+async fn sent_to(admin: &PgPool, to: &str, tenant: Option<Uuid>) -> String {
+    let ses_id = format!("ses-{}", Uuid::new_v4());
+    sqlx::query(
+        "insert into public.email_send_log (message_id, template_name, recipient_email, status, provider_message_id, \
+                                            tenant_id, sender_kind) \
+         values ($1, 'test', $2, 'sent', $3, $4, 'platform')",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(to)
+    .bind(&ses_id)
+    .bind(tenant)
+    .execute(admin)
+    .await
+    .unwrap();
+    ses_id
 }
 
 /// The string SNS signs, built here independently of the service's own.
@@ -168,22 +211,31 @@ fn notification(event: &Value) -> Value {
         "Message": event.to_string(),
         "Timestamp": "2026-12-06T00:00:00.000Z",
         "SignatureVersion": "2",
-        "SigningCertURL": CERT_URL,
+        "SigningCertURL": cert_url(),
     });
     sign(&mut m, &keys().0);
     m
 }
 
-fn bounce(recipients: &[&str]) -> Value {
+/// A permanent bounce of the message SES knows as `ses_id`, naming these recipients.
+fn bounce(ses_id: &str, recipients: &[&str]) -> Value {
     json!({
         "eventType": "Bounce",
-        "mail": { "messageId": format!("ses-{}", Uuid::new_v4()) },
+        "mail": { "messageId": ses_id, "tags": { "tenant_id": [Uuid::new_v4().to_string()] } },
         "bounce": {
             "bounceType": "Permanent",
             "bounceSubType": "General",
             "feedbackId": "feedback-1",
             "bouncedRecipients": recipients.iter().map(|r| json!({ "emailAddress": r })).collect::<Vec<_>>(),
         },
+    })
+}
+
+fn complaint(ses_id: &str, recipient: &str) -> Value {
+    json!({
+        "notificationType": "Complaint",
+        "mail": { "messageId": ses_id },
+        "complaint": { "complaintFeedbackType": "abuse", "complainedRecipients": [{ "emailAddress": recipient }] },
     })
 }
 
@@ -212,74 +264,174 @@ async fn suppressed(admin: &PgPool, email: &str) -> Option<(String, Value)> {
         .unwrap()
 }
 
-async fn feedback_rows(admin: &PgPool, email: &str) -> Vec<String> {
-    sqlx::query_as::<_, (String,)>(
-        "select status from public.email_send_log where recipient_email = $1 and status in ('bounced', 'complained') order by created_at",
+async fn feedback_rows(admin: &PgPool, email: &str) -> Vec<(String, Option<Uuid>)> {
+    sqlx::query_as(
+        "select status, tenant_id from public.email_send_log \
+          where recipient_email = $1 and status in ('bounced', 'complained') order by created_at",
     )
     .bind(email)
     .fetch_all(admin)
     .await
     .unwrap()
-    .into_iter()
-    .map(|(s,)| s)
-    .collect()
+}
+
+async fn tenant(admin: &PgPool) -> Uuid {
+    let id = Uuid::new_v4();
+    let mut tx = admin.begin().await.unwrap();
+    // fixture only: the guards on this table are not what is under test
+    sqlx::query("set local session_replication_role = replica")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("insert into public.tenants (id, name, slug) values ($1, 'Acme Care', $2)")
+        .bind(id)
+        .bind(format!("acme-{}", id.simple()))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    id
 }
 
 #[tokio::test]
-async fn a_permanent_bounce_suppresses_its_recipients_and_handling_it_twice_changes_nothing() {
+async fn a_permanent_bounce_suppresses_who_the_message_went_to_and_handling_it_twice_changes_nothing() {
     let w = world().await;
-    let (one, two) = (address(), address());
-    let message = notification(&bounce(&[&one.to_uppercase(), &two]));
+    let sender = tenant(&w.admin).await;
+    let to = address();
+    let ses_id = sent_to(&w.admin, &to, Some(sender)).await;
+    // SES reports the address in whatever case the mail server used
+    let message = notification(&bounce(&ses_id, &[&to.to_uppercase()]));
 
     assert_eq!(
         post(&w.state, &message).await,
         (StatusCode::OK, "suppressed".to_string())
     );
-    for email in [&one, &two] {
-        let (reason, metadata) = suppressed(&w.admin, email).await.expect("suppressed, lower-cased");
-        assert_eq!(reason, "bounce");
-        assert_eq!(
-            (&metadata["source"], &metadata["bounce_type"]),
-            (&json!("ses-sns"), &json!("Permanent"))
-        );
-        assert_eq!(metadata["sns_message_id"], message["MessageId"]);
-        assert_eq!(feedback_rows(&w.admin, email).await, ["bounced"]);
-    }
+    let (reason, metadata) = suppressed(&w.admin, &to).await.expect("suppressed, lower-cased");
+    assert_eq!(reason, "bounce");
+    assert_eq!(
+        (
+            &metadata["source"],
+            &metadata["bounce_type"],
+            &metadata["ses_message_id"]
+        ),
+        (&json!("ses-sns"), &json!("Permanent"), &json!(ses_id))
+    );
+    assert_eq!(metadata["sns_message_id"], message["MessageId"]);
+    // recorded against the tenant that sent it, by our own record, not by the tag the event carries
+    assert_eq!(
+        feedback_rows(&w.admin, &to).await,
+        [("bounced".to_string(), Some(sender))]
+    );
+
     // SNS delivers at least once: the same message again is accepted and adds nothing
     assert_eq!(post(&w.state, &message).await.0, StatusCode::OK);
-    assert_eq!(feedback_rows(&w.admin, &one).await, ["bounced"]);
+    assert_eq!(feedback_rows(&w.admin, &to).await.len(), 1);
     // the certificate was fetched once and kept
     assert_eq!(w.sns.certificate_fetches.load(Ordering::Relaxed), 1);
 }
 
 #[tokio::test]
-async fn a_complaint_suppresses_and_an_address_that_only_unsubscribed_is_marked_with_the_stronger_reason() {
+async fn an_event_changes_nothing_for_anyone_we_have_no_record_of_sending_that_message_to() {
     let w = world().await;
-    let (complainer, unsubscribed) = (address(), address());
+    let victim_tenant = tenant(&w.admin).await;
+    let (ours, bystander) = (address(), address());
+    let ses_id = sent_to(&w.admin, &ours, None).await;
+
+    // Genuinely signed (so: from someone able to publish to the topic, or SES relaying what a hostile mail
+    // server claimed), but about a message we never sent, with a tag naming a tenant to pin it on.
+    let mut foreign = bounce("ses-never-sent-by-us", &[&bystander]);
+    foreign["mail"]["tags"]["tenant_id"] = json!([victim_tenant.to_string()]);
+    assert_eq!(
+        post(&w.state, &notification(&foreign)).await,
+        (StatusCode::OK, "ignored".to_string())
+    );
+    // about a message we did send, but naming someone it did not go to as well
+    let mut widened = bounce(&ses_id, &[&bystander, &ours]);
+    widened["mail"]["tags"]["tenant_id"] = json!([victim_tenant.to_string()]);
+    assert_eq!(
+        post(&w.state, &notification(&widened)).await,
+        (StatusCode::OK, "suppressed".to_string())
+    );
+    // no id at all
+    let mut anonymous = bounce(&ses_id, &[&bystander]);
+    anonymous["mail"].as_object_mut().unwrap().remove("messageId");
+    assert_eq!(
+        post(&w.state, &notification(&anonymous)).await,
+        (StatusCode::OK, "ignored".to_string())
+    );
+
+    assert!(
+        suppressed(&w.admin, &bystander).await.is_none(),
+        "the bystander is untouched"
+    );
+    assert!(feedback_rows(&w.admin, &bystander).await.is_empty());
+    assert!(
+        suppressed(&w.admin, &ours).await.is_some(),
+        "the real recipient is suppressed"
+    );
+    // and nothing was pinned on the tenant the tags named
+    let (pinned,): (i64,) = sqlx::query_as("select count(*) from public.email_send_log where tenant_id = $1")
+        .bind(victim_tenant)
+        .fetch_one(&w.admin)
+        .await
+        .unwrap();
+    assert_eq!(pinned, 0);
+    assert_eq!(feedback_rows(&w.admin, &ours).await, [("bounced".to_string(), None)]);
+}
+
+#[tokio::test]
+async fn a_reason_on_the_list_is_only_ever_made_stronger() {
+    let w = world().await;
+    // an address that only unsubscribed: account emails still go to it, so a bounce must re-mark it
+    let unsubscribed = address();
     sqlx::query("insert into public.suppressed_emails (email, reason) values ($1, 'unsubscribe')")
         .bind(&unsubscribed)
         .execute(&w.admin)
         .await
         .unwrap();
-    let complaint = json!({
-        "notificationType": "Complaint",
-        "mail": { "messageId": format!("ses-{}", Uuid::new_v4()) },
-        "complaint": { "complaintFeedbackType": "abuse", "complainedRecipients": [{ "emailAddress": complainer }] },
-    });
-    assert_eq!(post(&w.state, &notification(&complaint)).await.0, StatusCode::OK);
-    assert_eq!(suppressed(&w.admin, &complainer).await.unwrap().0, "complaint");
-    assert_eq!(feedback_rows(&w.admin, &complainer).await, ["complained"]);
-
-    // account emails ignore a plain unsubscribe; they must not ignore a bounce
+    let id = sent_to(&w.admin, &unsubscribed, None).await;
     assert_eq!(
-        post(&w.state, &notification(&bounce(&[&unsubscribed]))).await.0,
+        post(&w.state, &notification(&bounce(&id, &[&unsubscribed]))).await.0,
         StatusCode::OK
     );
     assert_eq!(suppressed(&w.admin, &unsubscribed).await.unwrap().0, "bounce");
 
-    // the older signature scheme (SHA-1) is still what some topics use
+    // a complaint outranks a bounce, and a later bounce does not take it back
+    let to = address();
+    let first = sent_to(&w.admin, &to, None).await;
+    let second = sent_to(&w.admin, &to, None).await;
+    let third = sent_to(&w.admin, &to, None).await;
+    assert_eq!(
+        post(&w.state, &notification(&bounce(&first, &[&to]))).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(suppressed(&w.admin, &to).await.unwrap().0, "bounce");
+    assert_eq!(
+        post(&w.state, &notification(&complaint(&second, &to))).await.0,
+        StatusCode::OK
+    );
+    let (reason, metadata) = suppressed(&w.admin, &to).await.unwrap();
+    assert_eq!(
+        (reason.as_str(), &metadata["complaint_feedback_type"]),
+        ("complaint", &json!("abuse"))
+    );
+    assert_eq!(
+        post(&w.state, &notification(&bounce(&third, &[&to]))).await.0,
+        StatusCode::OK
+    );
+    let (reason, metadata) = suppressed(&w.admin, &to).await.unwrap();
+    assert_eq!(
+        (reason.as_str(), &metadata["complaint_feedback_type"]),
+        ("complaint", &json!("abuse"))
+    );
+    // each event is still on record
+    let statuses: Vec<String> = feedback_rows(&w.admin, &to).await.into_iter().map(|(s, _)| s).collect();
+    assert_eq!(statuses, ["bounced", "complained", "bounced"]);
+
+    // the older signature scheme (SHA-1) is still what a topic uses unless it is changed
     let old_scheme = address();
-    let mut message = notification(&bounce(&[&old_scheme]));
+    let id = sent_to(&w.admin, &old_scheme, None).await;
+    let mut message = notification(&bounce(&id, &[&old_scheme]));
     message["SignatureVersion"] = json!("1");
     sign(&mut message, &keys().0);
     assert_eq!(post(&w.state, &message).await.0, StatusCode::OK);
@@ -290,20 +442,24 @@ async fn a_complaint_suppresses_and_an_address_that_only_unsubscribed_is_marked_
 async fn events_that_are_not_a_permanent_bounce_or_a_complaint_suppress_nobody() {
     let w = world().await;
     let to = address();
-    let mut transient = bounce(&[&to]);
+    let id = sent_to(&w.admin, &to, None).await;
+    let mut transient = bounce(&id, &[&to]);
     transient["bounce"]["bounceType"] = json!("Transient");
     let events = [
         transient,
-        json!({ "eventType": "Delivery", "mail": { "messageId": "x" }, "delivery": { "recipients": [to] } }),
-        json!({ "eventType": "Open", "mail": { "messageId": "x" } }),
+        json!({ "eventType": "Delivery", "mail": { "messageId": id }, "delivery": { "recipients": [to] } }),
+        json!({ "eventType": "Open", "mail": { "messageId": id } }),
         // a permanent bounce naming nobody, or nothing that is one plain address
-        bounce(&[]),
-        bounce(&[
-            "",
-            "not an address",
-            "a@example.test, b@example.test",
-            "<script>@example.test",
-        ]),
+        bounce(&id, &[]),
+        bounce(
+            &id,
+            &[
+                "",
+                "not an address",
+                &format!("{to}, b@example.test"),
+                "<script>@example.test",
+            ],
+        ),
         json!("not an event"),
     ];
     for event in events {
@@ -314,24 +470,36 @@ async fn events_that_are_not_a_permanent_bounce_or_a_complaint_suppress_nobody()
         );
     }
     assert!(suppressed(&w.admin, &to).await.is_none());
-    let (odd,): (i64,) = sqlx::query_as(
-        "select count(*) from public.suppressed_emails where email like '%script%' or email like '%, %' or email = 'not an address'",
-    )
-    .fetch_one(&w.admin)
-    .await
-    .unwrap();
-    assert_eq!(odd, 0);
 
-    // one usable address among unusable ones is still acted on, and a very long list is cut
-    let good = address();
+    // what an event carries beyond the addresses is kept short, whatever it is
+    let mut bloated = bounce(&id, &[&to]);
+    bloated["bounce"]["bounceSubType"] = json!("x".repeat(5000));
+    bloated["bounce"]["feedbackId"] = json!({ "nested": vec!["a"; 100] });
+    assert_eq!(post(&w.state, &notification(&bloated)).await.0, StatusCode::OK);
+    let (_, metadata) = suppressed(&w.admin, &to).await.unwrap();
+    assert_eq!(metadata["bounce_sub_type"].as_str().map(str::len), Some(100));
+    assert!(metadata["feedback_id"].is_null());
+
+    // a very long list is cut (the first fifty named are the ones considered)
+    let many: Vec<String> = (0..80).map(|_| address()).collect();
+    let id = sent_to(&w.admin, &many[0], None).await;
+    for other in &many[1..] {
+        sqlx::query(
+            "insert into public.email_send_log (message_id, template_name, recipient_email, status, provider_message_id) \
+             values ($1, 'test', $2, 'sent', $3)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(other)
+        .bind(&id)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    }
+    let refs: Vec<&str> = many.iter().map(String::as_str).collect();
     assert_eq!(
-        post(&w.state, &notification(&bounce(&["nope", &good]))).await.0,
+        post(&w.state, &notification(&bounce(&id, &refs))).await.0,
         StatusCode::OK
     );
-    assert!(suppressed(&w.admin, &good).await.is_some());
-    let many: Vec<String> = (0..80).map(|_| address()).collect();
-    let refs: Vec<&str> = many.iter().map(String::as_str).collect();
-    assert_eq!(post(&w.state, &notification(&bounce(&refs))).await.0, StatusCode::OK);
     let (listed,): (i64,) = sqlx::query_as("select count(*) from public.suppressed_emails where email = any($1)")
         .bind(&many)
         .fetch_one(&w.admin)
@@ -344,7 +512,8 @@ async fn events_that_are_not_a_permanent_bounce_or_a_complaint_suppress_nobody()
 async fn nothing_is_believed_unless_it_is_proven_to_come_from_the_one_topic() {
     let w = world().await;
     let to = address();
-    let genuine = notification(&bounce(&[&to]));
+    let id = sent_to(&w.admin, &to, None).await;
+    let genuine = notification(&bounce(&id, &[&to]));
     let with = |change: &dyn Fn(&mut Value)| {
         let mut m = genuine.clone();
         change(&mut m);
@@ -356,13 +525,19 @@ async fn nothing_is_believed_unless_it_is_proven_to_come_from_the_one_topic() {
         sign(&mut m, key);
         m
     };
-    let other_victim = address();
+    let other = address();
+    let other_id = sent_to(&w.admin, &other, None).await;
+    let certificate_at = |url: &str| {
+        let url = url.to_string();
+        // signed by the attacker's own key, as it would be if they controlled what that address serves
+        resigned(&move |m: &mut Value| m["SigningCertURL"] = json!(url), &keys().1)
+    };
     let cases: Vec<(&str, StatusCode, Value)> = vec![
         // the event swapped after signing
         (
             "a changed message",
             StatusCode::FORBIDDEN,
-            with(&|m| m["Message"] = json!(bounce(&[&other_victim]).to_string())),
+            with(&|m| m["Message"] = json!(bounce(&other_id, &[&other]).to_string())),
         ),
         (
             "a changed id",
@@ -410,26 +585,54 @@ async fn nothing_is_believed_unless_it_is_proven_to_come_from_the_one_topic() {
             StatusCode::FORBIDDEN,
             with(&|m| m["SignatureVersion"] = json!("3")),
         ),
-        // a certificate from anywhere but Amazon's SNS
+        // A certificate from anywhere but the topic's own SNS host. The first three are a storage bucket named
+        // "sns", which anyone could own: its owner signs with their own key and serves the matching certificate.
         (
-            "a certificate from elsewhere",
+            "a bucket named sns",
             StatusCode::FORBIDDEN,
-            with(&|m| m["SigningCertURL"] = json!("https://evil.example.test/cert.pem")),
+            certificate_at(&format!("https://sns.s3.amazonaws.com{CERT_PATH}")),
         ),
         (
-            "a certificate from a lookalike host",
+            "a bucket named sns, accelerated",
             StatusCode::FORBIDDEN,
-            with(&|m| {
-                m["SigningCertURL"] = json!("https://sns.ap-southeast-2.amazonaws.com.evil.example.test/cert.pem")
-            }),
+            certificate_at(&format!("https://sns.s3-accelerate.amazonaws.com{CERT_PATH}")),
         ),
         (
-            "a certificate over plain http",
+            "a bucket named sns, by region",
             StatusCode::FORBIDDEN,
-            with(&|m| {
-                m["SigningCertURL"] =
-                    json!("http://sns.ap-southeast-2.amazonaws.com/SimpleNotificationService-test.pem")
-            }),
+            certificate_at(&format!("https://sns.s3-ap-southeast-2.amazonaws.com{CERT_PATH}")),
+        ),
+        (
+            "SNS in another region",
+            StatusCode::FORBIDDEN,
+            certificate_at(&format!("https://sns.us-east-1.amazonaws.com{CERT_PATH}")),
+        ),
+        (
+            "somewhere else entirely",
+            StatusCode::FORBIDDEN,
+            certificate_at(&format!("https://evil.example.test{CERT_PATH}")),
+        ),
+        (
+            "a lookalike host",
+            StatusCode::FORBIDDEN,
+            certificate_at(&format!(
+                "https://sns.ap-southeast-2.amazonaws.com.evil.example.test{CERT_PATH}"
+            )),
+        ),
+        (
+            "plain http",
+            StatusCode::FORBIDDEN,
+            certificate_at(&format!("http://sns.ap-southeast-2.amazonaws.com{CERT_PATH}")),
+        ),
+        (
+            "another path on the right host",
+            StatusCode::FORBIDDEN,
+            certificate_at(&format!("{SNS}/uploads/cert.pem")),
+        ),
+        (
+            "the right path with a query",
+            StatusCode::FORBIDDEN,
+            certificate_at(&format!("{SNS}{CERT_PATH}?v=2")),
         ),
         (
             "not an SNS message",
@@ -455,22 +658,66 @@ async fn nothing_is_believed_unless_it_is_proven_to_come_from_the_one_topic() {
     }
     assert_eq!(post_raw(&w.state, "not json".into()).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(post_raw(&w.state, String::new()).await.0, StatusCode::BAD_REQUEST);
+    // the same field twice: which one was signed and which one would be acted on is not a question to be asked
+    let twice = genuine.to_string().replacen(
+        '{',
+        &format!("{{\"Message\":{},", json!(bounce(&other_id, &[&other]).to_string())),
+        1,
+    );
+    assert_eq!(post_raw(&w.state, twice).await.0, StatusCode::BAD_REQUEST);
+    // none of that fetched anything: every refusal above was made before any address was visited
+    assert_eq!(
+        w.sns.certificate_fetches.load(Ordering::Relaxed) + w.sns.other_fetches.load(Ordering::Relaxed),
+        1
+    );
 
-    // a certificate that cannot be fetched or read: refused, as an error for SNS to retry
-    for path in ["broken.pem", "not-a-certificate.pem", "missing.pem"] {
-        let message =
-            with(&|m| m["SigningCertURL"] = json!(format!("https://sns.ap-southeast-2.amazonaws.com/{path}")));
-        assert_eq!(
-            post(&w.state, &message).await.0,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "{path}"
-        );
-    }
     assert!(suppressed(&w.admin, &to).await.is_none());
-    assert!(suppressed(&w.admin, &other_victim).await.is_none());
+    assert!(suppressed(&w.admin, &other).await.is_none());
     // and the genuine one still works after all that
     assert_eq!(post(&w.state, &genuine).await.0, StatusCode::OK);
     assert!(suppressed(&w.admin, &to).await.is_some());
+}
+
+#[tokio::test]
+async fn a_certificate_that_cannot_be_fetched_or_read_is_refused_and_not_asked_for_again_at_once() {
+    let w = world().await;
+    let to = address();
+    let id = sent_to(&w.admin, &to, None).await;
+    let genuine = notification(&bounce(&id, &[&to]));
+    for (what, path) in [
+        ("a server error", "bad1"),
+        ("not a certificate", "bad2"),
+        ("a redirect", "bad3"),
+        ("a key that is not RSA", "bad4"),
+        ("far too large", "bad5"),
+        ("not there", "0000"),
+    ] {
+        let mut message = genuine.clone();
+        message["SigningCertURL"] = json!(format!("{SNS}/SimpleNotificationService-{path}.pem"));
+        sign(&mut message, &keys().0);
+        let before = w.sns.other_fetches.load(Ordering::Relaxed);
+        // an error, so that SNS tries again later
+        assert_eq!(
+            post(&w.state, &message).await.0,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{what}"
+        );
+        assert_eq!(w.sns.other_fetches.load(Ordering::Relaxed), before + 1, "{what}");
+        // asked again straight away (as a stranger hammering the endpoint would), it is refused without a fetch
+        for _ in 0..3 {
+            assert_eq!(
+                post(&w.state, &message).await.0,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "{what}"
+            );
+        }
+        assert_eq!(
+            w.sns.other_fetches.load(Ordering::Relaxed),
+            before + 1,
+            "{what}: fetched once only"
+        );
+    }
+    assert!(suppressed(&w.admin, &to).await.is_none());
 }
 
 #[tokio::test]
@@ -480,7 +727,8 @@ async fn with_no_topic_configured_everything_is_refused() {
     let state = common::state_with(config, 2).await;
     let admin = admin().await;
     let to = address();
-    let (status, body) = post(&state, &notification(&bounce(&[&to]))).await;
+    let id = sent_to(&admin, &to, None).await;
+    let (status, body) = post(&state, &notification(&bounce(&id, &[&to]))).await;
     assert_eq!(
         (status, body.as_str()),
         (StatusCode::SERVICE_UNAVAILABLE, "not configured")
@@ -489,7 +737,7 @@ async fn with_no_topic_configured_everything_is_refused() {
 }
 
 #[tokio::test]
-async fn a_subscription_is_confirmed_only_at_amazons_own_address() {
+async fn a_subscription_is_confirmed_only_at_the_topics_own_sns_host() {
     let w = world().await;
     let confirmation = |subscribe_url: &str, key: &PrivateKey| {
         let mut m = json!({
@@ -499,7 +747,7 @@ async fn a_subscription_is_confirmed_only_at_amazons_own_address() {
             "Message": "You have chosen to subscribe to the topic",
             "Timestamp": "2026-12-06T00:00:00.000Z",
             "SignatureVersion": "2",
-            "SigningCertURL": CERT_URL,
+            "SigningCertURL": cert_url(),
             "SubscribeURL": subscribe_url,
             "Token": "token-123",
         });
@@ -507,7 +755,7 @@ async fn a_subscription_is_confirmed_only_at_amazons_own_address() {
         m
     };
     let genuine = confirmation(
-        "https://sns.ap-southeast-2.amazonaws.com/?Action=ConfirmSubscription&TopicArn=x&Token=token-123",
+        &format!("{SNS}/?Action=ConfirmSubscription&TopicArn=x&Token=token-123"),
         &keys().0,
     );
     assert_eq!(
@@ -519,12 +767,15 @@ async fn a_subscription_is_confirmed_only_at_amazons_own_address() {
         ["Action=ConfirmSubscription&TopicArn=x&Token=token-123"]
     );
 
-    // Even properly signed, an address that is not Amazon's is never visited (the service must not be made to
-    // fetch addresses of someone's choosing).
+    // Even properly signed, an address anywhere else is never visited (the service must not be made to fetch
+    // addresses of someone's choosing).
     for elsewhere in [
         "https://evil.example.test/?Action=ConfirmSubscription",
         "http://sns.ap-southeast-2.amazonaws.com/?Action=ConfirmSubscription",
         "https://sns.ap-southeast-2.amazonaws.com.evil.example.test/",
+        "https://sns.s3.amazonaws.com/?Action=ConfirmSubscription",
+        "https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription",
+        "https://sns.ap-southeast-2.amazonaws.com/some/other/path",
         "http://169.254.169.254/latest/meta-data/",
     ] {
         let (status, _) = post(&w.state, &confirmation(elsewhere, &keys().0)).await;
@@ -532,19 +783,32 @@ async fn a_subscription_is_confirmed_only_at_amazons_own_address() {
     }
     // the address changed after signing, or signed by someone else: refused before anything is visited
     let mut swapped = genuine.clone();
-    swapped["SubscribeURL"] = json!("https://sns.ap-southeast-2.amazonaws.com/?Action=ConfirmSubscription&Token=other");
+    swapped["SubscribeURL"] = json!(format!("{SNS}/?Action=ConfirmSubscription&Token=other"));
     assert_eq!(post(&w.state, &swapped).await.0, StatusCode::FORBIDDEN);
-    let forged = confirmation(
-        "https://sns.ap-southeast-2.amazonaws.com/?Action=ConfirmSubscription",
-        &keys().1,
-    );
+    let forged = confirmation(&format!("{SNS}/?Action=ConfirmSubscription"), &keys().1);
     assert_eq!(post(&w.state, &forged).await.0, StatusCode::FORBIDDEN);
     assert_eq!(w.sns.confirmations.lock().unwrap().len(), 1);
 
+    // a redirect, or an error, from SNS is not "confirmed"
+    for status in [302, 403, 500] {
+        *w.sns.confirmation_status.lock().unwrap() = Some(status);
+        let again = confirmation(
+            &format!("{SNS}/?Action=ConfirmSubscription&Token=t-{status}"),
+            &keys().0,
+        );
+        assert_eq!(
+            post(&w.state, &again).await,
+            (StatusCode::BAD_GATEWAY, "confirmation failed".to_string()),
+            "{status}"
+        );
+    }
+    *w.sns.confirmation_status.lock().unwrap() = None;
+
     // being unsubscribed is acknowledged and nothing else
+    let before = w.sns.confirmations.lock().unwrap().len();
     let mut unsubscribed = genuine.clone();
     unsubscribed["Type"] = json!("UnsubscribeConfirmation");
     sign(&mut unsubscribed, &keys().0);
     assert_eq!(post(&w.state, &unsubscribed).await, (StatusCode::OK, "ok".to_string()));
-    assert_eq!(w.sns.confirmations.lock().unwrap().len(), 1);
+    assert_eq!(w.sns.confirmations.lock().unwrap().len(), before);
 }

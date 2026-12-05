@@ -159,18 +159,46 @@ the token; `POST` unsubscribes.
 
 `/functions/v1/ses-sns-events` (`src/functions/ses_feedback.rs`, `src/sns.rs`) is where Amazon SES reports,
 through an SNS topic, that a message bounced or was reported as spam. A permanent bounce or a complaint puts
-each recipient on the suppression list and records the feedback against the sending tenant (which is what
-pauses a tenant's sending domain when too much of its mail bounces). Anyone can post to it, so a message is
-believed only when it names the configured topic and its signature verifies against a certificate fetched
-over HTTPS from Amazon's own SNS address. Set-up on the AWS side: an SNS topic subscribed to this address over
-HTTPS, SES bounce and complaint events published to it, and `SES_SNS_TOPIC_ARN` set to that topic.
+its recipient on the suppression list and records the feedback against the tenant that sent the message (which
+is what pauses a tenant's sending domain when too much of its mail bounces). Anyone can post to it, so:
+
+- a message is believed only when it names the configured topic and its signature verifies against a
+  certificate fetched over HTTPS from that topic's own SNS host (`sns.<the topic's region>.amazonaws.com`, at
+  the path SNS keeps certificates under). The host is derived from `SES_SNS_TOPIC_ARN`, never matched by
+  pattern: other names under `amazonaws.com` serve whatever their owner puts there;
+- an event is acted on only for an address we have a record of sending that very message to (SES's id for it,
+  kept when it was sent). An event about a message we did not send, or naming someone it did not go to, changes
+  nothing, and the tenant is the one our record names, not one the event names.
+
+Set-up on the AWS side, all of it required:
+
+1. An SNS topic in the same account and region as SES, subscribed to this address over HTTPS, with
+   `SignatureVersion` set to 2.
+2. A topic policy that lets only SES publish, and only for this account (`Principal: ses.amazonaws.com` with
+   `aws:SourceAccount`, and `aws:SourceArn` where possible). Without it, another AWS customer's SES could
+   publish to the topic; the "only what we sent" rule above is the second line of defence, not the first.
+3. SES bounce and complaint events published to the topic (a configuration-set event destination, named in
+   `SES_CONFIGURATION_SET`, or identity notifications).
+4. `SES_SNS_TOPIC_ARN` set to the topic. Until then the endpoint answers 503.
+
 Pinned by `tests/ses_feedback.rs`, whose signing keys are made when the tests run.
 
 Differences from the edge function, on purpose:
 
-- Suppressing the recipients and recording the feedback are one transaction; a failure of either answers 500
-  and SNS delivers the event again. Before, a recipient could be suppressed with the feedback unrecorded.
-- A bounce or complaint acts on at most 50 recipients, and only on values that are one plain address.
+- The certificate host is the topic's own, derived from its ARN, with a fixed path and no query. The function
+  accepted any `sns.<label>.amazonaws.com`, which includes a storage bucket named `sns`.
+- An event only affects addresses our send log says that message went to, and the tenant comes from that log
+  alone. The function suppressed whoever an event named and, for a message it had no record of, believed the
+  tenant tag the event carried.
+- A reason on the suppression list is only made stronger (unsubscribe, then bounce, then complaint). The
+  function let a later bounce replace a complaint.
+- A bounce or complaint acts on at most 50 recipients, and what it stores besides addresses is cut to short
+  strings.
+- A certificate that could not be fetched or read is not asked for again for a minute, and at most two are
+  fetched at a time: the fetch happens before a signature can be checked, so it has to cost a stranger little.
+- A redirect from SNS is not a success, for a certificate or a confirmation.
+- If recording the feedback fails because the data itself is unacceptable, the answer is 200 (the address is
+  already suppressed), so SNS does not redeliver a hopeless event for days.
 - No endpoint and no service token. The old function was called over HTTP by a database job every two minutes;
   this runs every ten seconds.
 - Trouble on SES's side pauses all sending and costs no message anything. Unreachable, a server error or "slow
@@ -232,11 +260,18 @@ Known limits:
 - Up to 600 characters of an SES error are kept in `email_send_log.error_message`; that can include an
   address or identity name. Nothing secret is in it.
 - A long non-ASCII display name is encoded as one word, longer than the 75 characters the standard allows.
-- An SNS message is not checked for age: a captured genuine message can be posted again later. Handling one
-  twice changes nothing, so the effect is nil, but an address taken off the suppression list by hand could be
-  put back by replaying its old bounce.
-- The signing certificate is trusted because of where it was fetched from (Amazon's SNS address over HTTPS);
-  its own chain and dates are not checked. The certificate's key is kept in memory until restart.
+- An SNS message is not checked for age: a captured genuine event can be posted again later. Its feedback is
+  not counted twice, but an address taken off the suppression list by hand would be put back by replaying its
+  old bounce.
+- The signing certificate is trusted because of where it was fetched from (the topic's SNS host, over HTTPS);
+  its own chain and dates are not checked. Its key is kept in memory until restart.
+- SHA-1 signatures (`SignatureVersion` 1, what a topic uses unless changed) are accepted. Set the topic to 2.
+- A hard bounce of mail sent before SES ids were recorded, or by anything that does not write the send log, is
+  ignored.
+- Nothing here has received a real event from Amazon: the tests sign with their own key and use a certificate
+  built by hand. Run one bounce and one complaint from the SES mailbox simulator through a real topic before
+  relying on it.
+- `SNS_ENDPOINT` (tests only: where SNS is reached instead of Amazon) is refused in a release build.
 - The tenant-domain refresh job and the email preview function are not ported.
 - The stand-in for SES in the tests checks the shape of the signature, not its value; the signing itself is
   checked against AWS's published test vectors. Nothing here has sent through the real SES: do that, with one

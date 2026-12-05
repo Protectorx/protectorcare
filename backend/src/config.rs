@@ -189,12 +189,17 @@ impl Config {
         let ses_sns_topic_arn = var("SES_SNS_TOPIC_ARN").filter(|a| !a.is_empty());
         if let Some(arn) = &ses_sns_topic_arn {
             anyhow::ensure!(
-                arn.starts_with("arn:aws") && arn.contains(":sns:") && !arn.chars().any(char::is_whitespace),
-                "SES_SNS_TOPIC_ARN must be the ARN of an SNS topic"
+                crate::sns::host_for_topic(arn).is_some(),
+                "SES_SNS_TOPIC_ARN must be the ARN of an SNS topic: arn:aws:sns:<region>:<account>:<name>"
             );
         }
         let sns_endpoint = var("SNS_ENDPOINT").filter(|u| !u.is_empty());
         if let Some(url) = &sns_endpoint {
+            // With this set, the certificates that events are checked against come from wherever it points.
+            anyhow::ensure!(
+                cfg!(debug_assertions),
+                "SNS_ENDPOINT is for tests and is refused in a release build"
+            );
             let local = reqwest::Url::parse(url)
                 .is_ok_and(|u| matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")));
             anyhow::ensure!(
@@ -339,6 +344,7 @@ mod tests {
             vec![("SES_ENDPOINT", "http://email.example.test")],
             vec![("SES_SNS_TOPIC_ARN", "ses-feedback")],
             vec![("SES_SNS_TOPIC_ARN", "arn:aws:sqs:ap-southeast-2:123456789012:queue")],
+            vec![("SES_SNS_TOPIC_ARN", "arn:aws:sns:s3:123456789012:topic")],
             vec![("SNS_ENDPOINT", "https://sns.example.test")],
             vec![("SNS_ENDPOINT", "http://127.0.0.1:1/path")],
         ] {
