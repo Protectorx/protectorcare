@@ -108,6 +108,11 @@ async fn sns_stub(sns: Arc<Sns>) -> String {
                         "SimpleNotificationService-bad4.pem" => (StatusCode::OK, certificate_pem(&der(0x30, &[]))),
                         // far larger than any certificate
                         "SimpleNotificationService-bad5.pem" => (StatusCode::OK, "A".repeat(200_000)),
+                        // the same, sent in pieces with no length stated up front
+                        "SimpleNotificationService-bad6.pem" => {
+                            let pieces = (0..50).map(|_| Ok::<_, std::io::Error>("A".repeat(4000)));
+                            return Body::from_stream(futures_util::stream::iter(pieces)).into_response();
+                        }
                         _ => (StatusCode::NOT_FOUND, String::new()),
                     };
                     answer.into_response()
@@ -788,6 +793,7 @@ async fn a_certificate_that_cannot_be_fetched_or_read_is_refused_and_not_asked_f
         ("a redirect", "bad3"),
         ("a key that is not RSA", "bad4"),
         ("far too large", "bad5"),
+        ("far too large, with no length stated", "bad6"),
         ("not there", "0000"),
     ] {
         let mut message = genuine.clone();
