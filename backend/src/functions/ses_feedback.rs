@@ -4,28 +4,32 @@
 //! until it is proven to come from the one topic this service is set up for, and even then only as far as our
 //! own records bear it out:
 //!
+//! - The address SNS is subscribed with carries a secret (`?key=`, `SES_SNS_URL_KEY`). A request without it is
+//!   answered 404 before anything is read or fetched, so a stranger cannot make this service do any work.
 //! - `SES_SNS_TOPIC_ARN` names the topic. Unset, everything is refused; a message naming another topic is refused.
-//! - The message's signature must verify against a certificate fetched over HTTPS from that topic's own SNS host,
-//!   `sns.<the topic's region>.amazonaws.com`, at the path SNS keeps its certificates under (`src/sns.rs`). No
-//!   other host is ever fetched from, whatever a message names.
+//! - The message's signature (SHA-256; the older SHA-1 scheme is refused) must verify against a certificate
+//!   fetched over HTTPS from that topic's own SNS host, `sns.<the topic's region>.amazonaws.com`, at the path SNS
+//!   keeps its certificates under (`src/sns.rs`). No other host is ever fetched from, whatever a message names.
 //! - A subscription is confirmed only by visiting that same host, at an address that is part of what was signed.
-//! - A bounce or complaint is acted on only for addresses we have a record of sending that very message to (SES's
-//!   id for it, kept when it was sent). An event about a message we did not send, or naming someone it did not go
-//!   to, changes nothing. So even a party able to publish to the topic cannot suppress an address of its choosing
-//!   or pin bounces on a tenant.
+//! - A bounce or complaint is acted on only for a message we have a record of sending (SES's id for it, kept when
+//!   it was sent), and it suppresses the address our record says that message went to, not whatever address the
+//!   event names. So even a party able to publish to the topic cannot suppress an address of its choosing or pin
+//!   bounces on a tenant.
 //!
-//! A permanent bounce or a complaint puts each such recipient on the suppression list (the dispatcher then sends
-//! them nothing) and records the feedback against the tenant that sent the message, which is what pauses a
-//! tenant's sending domain when too much of its mail bounces. The suppression is kept even if recording the
-//! feedback fails; that failure answers 500, so SNS delivers the event again. Handling an event twice changes
-//! nothing.
+//! A permanent bounce or a complaint puts that recipient on the suppression list (the dispatcher then sends them
+//! nothing) and records the feedback against the tenant that sent the message, which is what pauses a tenant's
+//! sending domain when too much of its mail bounces. The suppression is kept even if recording the feedback
+//! fails; that failure answers 500, so SNS delivers the event again (unless the data itself is malformed, which
+//! no retry would cure). Handling an event twice changes nothing.
 
 use crate::sns::{self, Kind, SnsMessage};
 use crate::{AppState, email_dispatch};
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
+use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
 /// A message names at most this many recipients that are acted on.
@@ -37,8 +41,12 @@ const FETCH_SECONDS: u64 = 10;
 /// Certificates fetched at once. A request that cannot get a turn promptly is asked to come back (SNS retries).
 pub(crate) const MAX_CERTIFICATE_FETCHES: usize = 2;
 const FETCH_TURN_WAIT: Duration = Duration::from_secs(2);
-/// After a certificate could not be fetched or read, how long before its address is tried again.
-const RETRY_FAILED_CERTIFICATE_AFTER: Duration = Duration::from_secs(60);
+/// After a certificate could not be fetched or read, how long before its address is tried again. Shorter than
+/// the gap between SNS's own retries, so one hiccup does not cost an event.
+const RETRY_FAILED_CERTIFICATE_AFTER: Duration = Duration::from_secs(10);
+/// An event about a message we have no record of sending is asked for again (503) while it is this fresh: the
+/// record of sending may simply not be written yet.
+const RECORD_MAY_BE_LATE_SECONDS: i64 = 300;
 
 type Answer = (StatusCode, &'static str);
 
@@ -141,16 +149,31 @@ async fn signing_key(state: &AppState, address: &reqwest::Url) -> Result<Vec<u8>
     }
 }
 
-pub(crate) async fn handle(State(state): State<AppState>, body: Bytes) -> Answer {
-    let Some((topic, host)) = state
-        .config
-        .ses_sns_topic_arn
-        .as_deref()
-        .and_then(|topic| Some((topic, sns::host_for_topic(topic)?)))
-    else {
-        tracing::error!("ses-sns-events: SES_SNS_TOPIC_ARN is not configured, refusing SNS traffic");
+#[derive(Deserialize)]
+pub(crate) struct Key {
+    key: Option<String>,
+}
+
+pub(crate) async fn handle(State(state): State<AppState>, Query(given): Query<Key>, body: Bytes) -> Answer {
+    let configured = (
+        state.config.ses_sns_topic_arn.as_deref(),
+        state.config.ses_sns_url_key.as_deref(),
+    );
+    let (Some(topic), Some(key)) = configured else {
+        tracing::error!(
+            "ses-sns-events: SES_SNS_TOPIC_ARN and SES_SNS_URL_KEY are not configured, refusing SNS traffic"
+        );
         return (StatusCode::SERVICE_UNAVAILABLE, "not configured");
     };
+    let Some(host) = sns::host_for_topic(topic) else {
+        return (StatusCode::SERVICE_UNAVAILABLE, "not configured");
+    };
+    // The secret in the subscribed address, compared by digest so that how long the comparison takes says
+    // nothing about the secret. Without it this is just a page that does not exist.
+    let given = Sha256::digest(given.key.unwrap_or_default().as_bytes());
+    if given != Sha256::digest(key.as_bytes()) {
+        return (StatusCode::NOT_FOUND, "not found");
+    }
     let Ok(message) = serde_json::from_slice::<SnsMessage>(&body) else {
         return (StatusCode::BAD_REQUEST, "invalid JSON");
     };
@@ -165,7 +188,10 @@ pub(crate) async fn handle(State(state): State<AppState>, body: Bytes) -> Answer
         tracing::warn!("ses-sns-events: message from an unexpected topic");
         return (StatusCode::FORBIDDEN, "unexpected topic");
     }
+    // Refusals from here on are logged: SNS does not retry a 4xx, so a refusal of genuine traffic (a set-up
+    // mistake) would otherwise lose every event without a trace.
     let Some(certificate) = sns::certificate_address(certificate, &host) else {
+        tracing::warn!("ses-sns-events: refused, the signing certificate is not on the topic's own SNS host");
         return (StatusCode::FORBIDDEN, "untrusted signing certificate URL");
     };
     let key = match signing_key(&state, &certificate).await {
@@ -176,6 +202,10 @@ pub(crate) async fn handle(State(state): State<AppState>, body: Bytes) -> Answer
         }
     };
     if !sns::signature_is_good(&message, &key) {
+        tracing::warn!(
+            version = message.signature_version.as_deref(),
+            "ses-sns-events: refused, the signature does not verify (the topic must use SignatureVersion 2)"
+        );
         return (StatusCode::FORBIDDEN, "invalid signature");
     }
 
@@ -227,14 +257,10 @@ async fn notification(state: &AppState, message: &SnsMessage) -> Answer {
         // deliveries, opens and the like
         Kind::Other => return (StatusCode::OK, "ignored"),
     };
-    // only what is one plain address is considered, and only so many of them
-    let named: Vec<String> = feedback
-        .suppress
-        .iter()
-        .filter(|address| email_dispatch::single_address(address))
-        .take(MAX_RECIPIENTS)
-        .cloned()
-        .collect();
+    // a bounce that is not permanent names nobody to suppress
+    if feedback.suppress.is_empty() {
+        return (StatusCode::OK, "ignored");
+    }
     let Some(ses_message_id) = feedback
         .ses_message_id
         .as_deref()
@@ -242,10 +268,6 @@ async fn notification(state: &AppState, message: &SnsMessage) -> Answer {
     else {
         return (StatusCode::OK, "ignored");
     };
-    if named.is_empty() {
-        // a bounce that is not permanent, or one naming nobody usable
-        return (StatusCode::OK, "ignored");
-    }
     let mut metadata = json!({
         "source": "ses-sns",
         "sns_message_id": message.message_id,
@@ -258,16 +280,22 @@ async fn notification(state: &AppState, message: &SnsMessage) -> Answer {
     // First the suppression, committed on its own: whatever happens next, mail stops going to these addresses.
     let suppressed = async {
         let mut tx = service(state).await?;
-        // Of the addresses the event names, those this very message was sent to, by our own record of sending it.
+        // Who that very message went to, by our own record of sending it. The address the event names is not
+        // used: a mail server reports the mailbox that finally refused the message, which after an alias or a
+        // forward is not the address we sent to (and must stop sending to), and is whatever it cares to say.
         let recipients: Vec<(String,)> = sqlx::query_as(
             "select distinct lower(l.recipient_email) from public.email_send_log l \
-              where l.provider_message_id = $1 and l.status = 'sent' and lower(l.recipient_email) = any($2)",
+              where l.provider_message_id = $1 and l.status = 'sent' limit $2",
         )
         .bind(ses_message_id)
-        .bind(&named)
+        .bind(MAX_RECIPIENTS as i64)
         .fetch_all(&mut *tx)
         .await?;
-        let recipients: Vec<String> = recipients.into_iter().map(|(r,)| r).collect();
+        let recipients: Vec<String> = recipients
+            .into_iter()
+            .map(|(r,)| r)
+            .filter(|r| email_dispatch::single_address(r))
+            .collect();
         if !recipients.is_empty() {
             // A plain unsubscribe is re-marked (account emails ignore unsubscribes, and must not keep going to
             // an address that bounces or complains), and a complaint outranks a bounce. Nothing is ever
@@ -296,7 +324,21 @@ async fn notification(state: &AppState, message: &SnsMessage) -> Answer {
         }
     };
     if recipients.is_empty() {
-        tracing::warn!("ses-sns-events: an event about a message, or a recipient, we have no record of sending");
+        // No record of sending that message. If the event is fresh, the record may not be written yet (SES can
+        // report a bounce within the second): ask SNS to bring it back. Otherwise it is not ours to act on.
+        let fresh = message
+            .timestamp
+            .as_deref()
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+            .is_some_and(|at| {
+                let age = chrono::Utc::now().signed_duration_since(at).num_seconds();
+                (-RECORD_MAY_BE_LATE_SECONDS..=RECORD_MAY_BE_LATE_SECONDS).contains(&age)
+            });
+        if fresh {
+            tracing::warn!("ses-sns-events: no record yet of sending the message an event is about; asked again");
+            return (StatusCode::SERVICE_UNAVAILABLE, "no record of that message yet");
+        }
+        tracing::warn!("ses-sns-events: an event about a message we have no record of sending, ignored");
         return (StatusCode::OK, "ignored");
     }
 
@@ -324,10 +366,11 @@ async fn notification(state: &AppState, message: &SnsMessage) -> Answer {
             (StatusCode::OK, "suppressed")
         }
         Err(e) => {
-            // Bad data will be just as bad the next time: there is no point having SNS send it again for days.
+            // Malformed data (SQLSTATE class 22) will be just as malformed the next time; anything else is
+            // worth SNS trying again.
             let hopeless = e
                 .as_database_error()
-                .and_then(|d| d.code().map(|code| code.starts_with("22") || code.starts_with("23")))
+                .and_then(|d| d.code().map(|code| code.starts_with("22")))
                 .unwrap_or(false);
             tracing::error!(error = %e, hopeless, "ses-sns-events: suppressed, but the feedback was not recorded");
             if hopeless {

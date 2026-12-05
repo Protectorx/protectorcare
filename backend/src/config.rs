@@ -50,6 +50,8 @@ pub struct Config {
     pub ses_endpoint: Option<String>,
     /// The one SNS topic bounce and complaint events are accepted from. Unset: they are all refused.
     pub ses_sns_topic_arn: Option<String>,
+    /// The secret in the address SNS is subscribed with (`...?key=<this>`). Required with the topic.
+    pub ses_sns_url_key: Option<String>,
     /// Where Amazon SNS is reached (certificates, subscription confirmation), instead of the address a message
     /// names. Only tests set it.
     pub sns_endpoint: Option<String>,
@@ -193,6 +195,17 @@ impl Config {
                 "SES_SNS_TOPIC_ARN must be the ARN of an SNS topic: arn:aws:sns:<region>:<account>:<name>"
             );
         }
+        let ses_sns_url_key = var("SES_SNS_URL_KEY").filter(|k| !k.is_empty());
+        anyhow::ensure!(
+            ses_sns_topic_arn.is_some() == ses_sns_url_key.is_some(),
+            "SES_SNS_TOPIC_ARN and SES_SNS_URL_KEY must be set together"
+        );
+        if let Some(key) = &ses_sns_url_key {
+            anyhow::ensure!(
+                key.len() >= 32 && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+                "SES_SNS_URL_KEY must be at least 32 letters, digits, - or _"
+            );
+        }
         let sns_endpoint = var("SNS_ENDPOINT").filter(|u| !u.is_empty());
         if let Some(url) = &sns_endpoint {
             // With this set, the certificates that events are checked against come from wherever it points.
@@ -231,6 +244,7 @@ impl Config {
             ses_configuration_set: var("SES_CONFIGURATION_SET").filter(|s| !s.is_empty()),
             ses_endpoint,
             ses_sns_topic_arn,
+            ses_sns_url_key,
             sns_endpoint,
         };
         anyhow::ensure!(
@@ -343,6 +357,26 @@ mod tests {
             vec![("SES_ENDPOINT", "email.example.test")],
             vec![("SES_ENDPOINT", "http://email.example.test")],
             vec![("SES_SNS_TOPIC_ARN", "ses-feedback")],
+            // the topic and the key in its address go together
+            vec![(
+                "SES_SNS_TOPIC_ARN",
+                "arn:aws:sns:ap-southeast-2:123456789012:ses-feedback",
+            )],
+            vec![("SES_SNS_URL_KEY", "0123456789abcdef0123456789abcdef")],
+            vec![
+                (
+                    "SES_SNS_TOPIC_ARN",
+                    "arn:aws:sns:ap-southeast-2:123456789012:ses-feedback",
+                ),
+                ("SES_SNS_URL_KEY", "too-short"),
+            ],
+            vec![
+                (
+                    "SES_SNS_TOPIC_ARN",
+                    "arn:aws:sns:s3-accelerate:123456789012:ses-feedback",
+                ),
+                ("SES_SNS_URL_KEY", "0123456789abcdef0123456789abcdef"),
+            ],
             vec![("SES_SNS_TOPIC_ARN", "arn:aws:sqs:ap-southeast-2:123456789012:queue")],
             vec![("SES_SNS_TOPIC_ARN", "arn:aws:sns:s3:123456789012:topic")],
             vec![("SNS_ENDPOINT", "https://sns.example.test")],

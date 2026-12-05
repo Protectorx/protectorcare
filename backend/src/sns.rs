@@ -2,8 +2,8 @@
 //!
 //! Ported from `supabase/functions/_shared/sns.ts`. A message is trusted only when its signature verifies against
 //! a certificate fetched over HTTPS from an `sns.<region>.amazonaws.com` address: the canonical string is built
-//! from the documented fields in their documented order, and the signature is RSA PKCS#1 v1.5 over SHA-1
-//! (`SignatureVersion` 1) or SHA-256 (`SignatureVersion` 2).
+//! from the documented fields in their documented order, and the signature is RSA PKCS#1 v1.5 over SHA-256
+//! (`SignatureVersion` 2; the SHA-1 scheme, version 1, is refused).
 
 use base64::Engine;
 use rsa::pkcs8::DecodePublicKey;
@@ -40,27 +40,31 @@ pub(crate) fn host_for_topic(topic_arn: &str) -> Option<String> {
     let [arn, partition, service, region, account, name] = parts.as_slice() else {
         return None;
     };
-    let plain = |text: &str| {
-        !text.is_empty()
-            && text
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    // A region is letters, then one or more words, then a number: ap-southeast-2, us-gov-west-1, cn-north-1.
+    // Anything else (s3-accelerate, execute-api) would name some other service's host.
+    let words: Vec<&str> = region.split('-').collect();
+    let region_shaped = words.len() >= 3
+        && words[0].len() == 2
+        && words[..words.len() - 1]
+            .iter()
+            .all(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase()))
+        && words[words.len() - 1].chars().all(|c| c.is_ascii_digit())
+        && !words[words.len() - 1].is_empty();
+    let suffix = match *partition {
+        "aws" if !region.starts_with("cn-") && !region.starts_with("us-gov-") => "amazonaws.com",
+        "aws-us-gov" if region.starts_with("us-gov-") => "amazonaws.com",
+        "aws-cn" if region.starts_with("cn-") => "amazonaws.com.cn",
+        _ => return None,
     };
     let ok = *arn == "arn"
         && *service == "sns"
-        && plain(region)
-        && region.contains('-')
+        && region_shaped
         && account.len() == 12
         && account.chars().all(|c| c.is_ascii_digit())
         && !name.is_empty()
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
-    let suffix = match *partition {
-        "aws" | "aws-us-gov" => "amazonaws.com",
-        "aws-cn" => "amazonaws.com.cn",
-        _ => return None,
-    };
     ok.then(|| format!("sns.{region}.{suffix}"))
 }
 
@@ -206,15 +210,12 @@ pub(crate) fn signature_is_good(m: &SnsMessage, public_key: &[u8]) -> bool {
     let Ok(key) = rsa::PublicKey::from_public_key_der(public_key) else {
         return false;
     };
-    match m.signature_version.as_deref() {
-        Some("1") => rsa::pkcs1v15::VerifyingKey::<sha1::Sha1>::new(key)
+    // SHA-256 only. A topic signs with SHA-1 (version 1) unless it is set to version 2; SHA-1 is not a hash to
+    // rest this on, so such a topic has to be changed rather than accommodated.
+    m.signature_version.as_deref() == Some("2")
+        && rsa::pkcs1v15::VerifyingKey::<sha2::Sha256>::new(key)
             .verify(signed.as_bytes(), &signature)
-            .is_ok(),
-        Some("2") => rsa::pkcs1v15::VerifyingKey::<sha2::Sha256>::new(key)
-            .verify(signed.as_bytes(), &signature)
-            .is_ok(),
-        _ => false,
-    }
+            .is_ok()
 }
 
 #[derive(Debug, PartialEq)]
@@ -316,6 +317,10 @@ mod tests {
             host_for_topic("arn:aws-cn:sns:cn-north-1:123456789012:t").as_deref(),
             Some("sns.cn-north-1.amazonaws.com.cn")
         );
+        assert_eq!(
+            host_for_topic("arn:aws-us-gov:sns:us-gov-west-1:123456789012:t").as_deref(),
+            Some("sns.us-gov-west-1.amazonaws.com")
+        );
         for bad in [
             "",
             "ses-feedback",
@@ -324,6 +329,17 @@ mod tests {
             "arn:aws:sns:ap-southeast-2:123456789012:t:extra",
             "arn:aws:sns::123456789012:t",
             "arn:aws:sns:s3:123456789012:t",
+            // other services' hosts that a region-like word would otherwise name
+            "arn:aws:sns:s3-accelerate:123456789012:t",
+            "arn:aws:sns:s3-ap-southeast-2:123456789012:t",
+            "arn:aws:sns:s3-fips-us-gov-west-1:123456789012:t",
+            "arn:aws:sns:execute-api:123456789012:t",
+            "arn:aws:sns:ap-southeast:123456789012:t",
+            "arn:aws:sns:ap-southeast-2a:123456789012:t",
+            // a region of one partition under another
+            "arn:aws:sns:cn-north-1:123456789012:t",
+            "arn:aws-cn:sns:ap-southeast-2:123456789012:t",
+            "arn:aws:sns:us-gov-west-1:123456789012:t",
             "arn:aws:sns:ap-southeast-2.evil.example.test:123456789012:t",
             "arn:aws:sns:ap-southeast-2/x:123456789012:t",
             "arn:aws:sns:ap-southeast-2:12345:t",

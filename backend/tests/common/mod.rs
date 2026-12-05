@@ -52,6 +52,7 @@ pub fn config() -> Config {
         ses_configuration_set: None,
         ses_endpoint: None,
         ses_sns_topic_arn: None,
+        ses_sns_url_key: None,
         sns_endpoint: None,
     }
 }
