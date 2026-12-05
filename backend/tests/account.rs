@@ -1247,7 +1247,7 @@ async fn an_account_whose_address_is_outside_the_plain_form_can_still_reset_its_
     let (state, admin) = (state().await, admin().await);
     // made before this service existed: sign-up here would refuse this address
     let id = Uuid::new_v4();
-    let email = format!("old!style#{id}@example.test");
+    let email = format!("old!style#<b>&{id}@example.test");
     sqlx::query(
         "insert into auth.users (id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at) \
          values ($1, 'authenticated', 'authenticated', $2, $3, now(), now(), now())",
@@ -1259,7 +1259,20 @@ async fn an_account_whose_address_is_outside_the_plain_form_can_still_reset_its_
     .await
     .unwrap();
     assert_eq!(sign_up(&state, &email, PASSWORD).await.status, StatusCode::BAD_REQUEST);
-    let session = reset_session(&state, &admin, &email, 0).await;
+    let verifier = ask_for_reset(&state, &email).await;
+    let sent = emails_when(&admin, &email, 1).await;
+    let (path, _) = link_in(&sent[0]);
+    // the page names the account with nothing in the address read as markup
+    let page = follow(&state, &path).await;
+    assert!(
+        page.text
+            .contains(&format!("old!style#&lt;b&gt;&amp;{id}@example.test")),
+        "{}",
+        page.text
+    );
+    assert!(!page.text.contains("<b>"));
+    let (status, session) = exchange(&state, &code_in(&press(&state, &path, None).await), &verifier).await;
+    assert_eq!(status, StatusCode::OK);
     assert_eq!(session["user"]["id"], json!(id));
 }
 
@@ -1399,10 +1412,16 @@ async fn password_changes_are_limited_per_account() {
     let (state, admin) = (state().await, admin().await);
     let (account, session) = common::live_session(&admin).await;
     let token = common::sign(&common::claims(account.id, session), common::SECRET);
+    // a reset link asked for earlier stops working once the password has been changed
+    let verifier = ask_for_reset(&state, &account.email).await;
+    let link = link_in(&emails_when(&admin, &account.email, 1).await[0]).0;
     for round in 0..5 {
         let password = format!("Changed-password-{round}");
         assert_eq!(set_password(&state, &token, &password).await.0, StatusCode::OK);
     }
+    refused(&follow(&state, &link).await);
+    refused(&press(&state, &link, None).await);
+    let _ = verifier;
     let (status, body) = set_password(&state, &token, OTHER_PASSWORD).await;
     assert_eq!(
         (status, &body["error_code"]),
@@ -1715,6 +1734,12 @@ async fn with_the_spam_check_configured_a_sign_up_without_a_good_answer_is_refus
         ),
         (json!({ "success": "true" }), StatusCode::FORBIDDEN, "captcha_failed"),
         (json!({}), StatusCode::FORBIDDEN, "captcha_failed"),
+        // not solved, even though it names this form
+        (
+            json!({ "success": false, "action": "signup" }),
+            StatusCode::FORBIDDEN,
+            "captcha_failed",
+        ),
         // solved, but the answer does not say on which form
         (json!({ "success": true }), StatusCode::FORBIDDEN, "captcha_failed"),
         (
@@ -2136,6 +2161,31 @@ async fn the_sign_in_login_itself_changes_accounts_only_through_the_account_func
     }
     assert!(issue(unconfirmed, "signup", "1 day", h, None).await.is_ok());
     assert!(issue(account.id, "recovery", "1 hour", None, c).await.is_ok());
+
+    // A sign-up link stored without a browser mark, used by a browser that sends none: that is not "the same
+    // browser", and its password is not put in place.
+    let unmarked = Uuid::new_v4();
+    sqlx::query("insert into auth.users (id, aud, role, email, created_at, updated_at) values ($1, 'authenticated', 'authenticated', $2, now(), now())")
+        .bind(unmarked)
+        .bind(new_email())
+        .execute(&admin)
+        .await
+        .unwrap();
+    sqlx::query("select auth.issue_one_time_token($1, 'signup', sha256(convert_to($2, 'UTF8')), interval '1 hour', $3, null, null, null)")
+        .bind(unmarked)
+        .bind(unmarked.to_string())
+        .bind(&hash)
+        .execute(&service)
+        .await
+        .unwrap();
+    let redeemed: (Uuid, bool) = sqlx::query_as(
+        "select account_id, has_password from auth.redeem_one_time_token(sha256(convert_to($1, 'UTF8')), 'signup', null, null)",
+    )
+    .bind(unmarked.to_string())
+    .fetch_one(&service)
+    .await
+    .unwrap();
+    assert_eq!(redeemed, (unmarked, false));
 
     let (unchanged,): (bool,) = sqlx::query_as("select encrypted_password <> $2 from auth.users where id = $1")
         .bind(account.id)
