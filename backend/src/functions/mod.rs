@@ -4,13 +4,14 @@
 
 mod onboard;
 mod rate_limit;
+mod unsubscribe;
 
 pub(crate) use rate_limit::RateLimiter;
 
 use crate::AppState;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 
@@ -19,6 +20,10 @@ pub fn router() -> Router<AppState> {
         .route("/rate-limit", post(rate_limit::handle))
         .route("/atomic-onboard", post(onboard::handle))
         .route("/public-signup", post(crate::account::sign_up))
+        .route(
+            "/handle-email-unsubscribe",
+            get(unsubscribe::check).post(unsubscribe::unsubscribe),
+        )
 }
 
 /// An answer in the shape the edge functions used: a status and a JSON body, usually `{ error, detail }`.

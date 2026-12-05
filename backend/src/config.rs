@@ -39,6 +39,15 @@ pub struct Config {
     /// `cf-connecting-ip` or `x-forwarded-for`). Set it only when every request really passes through that layer:
     /// anyone else could put any address in it. Unset: the address of the connection itself is used.
     pub client_ip_header: Option<String>,
+    /// Amazon SES credentials for outgoing email. Unset: nothing is sent, and queued email waits.
+    pub ses_access_key_id: Option<String>,
+    pub ses_secret_access_key: Option<String>,
+    /// The AWS region email is sent through.
+    pub ses_region: String,
+    /// The SES configuration set platform email is sent with (it routes bounce and complaint events).
+    pub ses_configuration_set: Option<String>,
+    /// Where SES is reached, instead of the region's own address. Only tests set it.
+    pub ses_endpoint: Option<String>,
 }
 
 impl Config {
@@ -145,6 +154,33 @@ impl Config {
             );
         }
 
+        let ses_access_key_id = var("SES_AWS_ACCESS_KEY_ID").filter(|k| !k.is_empty());
+        let ses_secret_access_key = var("SES_AWS_SECRET_ACCESS_KEY").filter(|k| !k.is_empty());
+        anyhow::ensure!(
+            ses_access_key_id.is_some() == ses_secret_access_key.is_some(),
+            "SES_AWS_ACCESS_KEY_ID and SES_AWS_SECRET_ACCESS_KEY must be set together"
+        );
+        let ses_region = var("SES_AWS_REGION")
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| "ap-southeast-2".into());
+        anyhow::ensure!(
+            ses_region.len() <= 30
+                && ses_region
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
+            "SES_AWS_REGION must be an AWS region name"
+        );
+        let ses_endpoint = var("SES_ENDPOINT").filter(|u| !u.is_empty());
+        if let Some(url) = &ses_endpoint {
+            // Mail and its signature go wherever this points: only HTTPS, or this machine (tests).
+            let local = reqwest::Url::parse(url)
+                .is_ok_and(|u| matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")));
+            anyhow::ensure!(
+                is_origin(url) && (url.starts_with("https://") || local),
+                "SES_ENDPOINT must be https://host[:port] (or a local address), no path"
+            );
+        }
+
         let config = Self {
             database_url: required("DATABASE_URL")?,
             auth_database_url: required("AUTH_DATABASE_URL")?,
@@ -162,6 +198,11 @@ impl Config {
             turnstile_secret: var("TURNSTILE_SECRET_KEY").filter(|k| !k.is_empty()),
             turnstile_verify_url,
             client_ip_header,
+            ses_access_key_id,
+            ses_secret_access_key,
+            ses_region,
+            ses_configuration_set: var("SES_CONFIGURATION_SET").filter(|s| !s.is_empty()),
+            ses_endpoint,
         };
         anyhow::ensure!(
             config.session_idle_seconds > config.access_token_ttl,
@@ -246,6 +287,34 @@ mod tests {
             ("CLIENT_IP_HEADER", "bad header"),
         ] {
             assert!(config(&[bad]).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_email_settings() {
+        let c = config(&[]).unwrap();
+        assert!(c.ses_access_key_id.is_none() && c.ses_secret_access_key.is_none() && c.ses_endpoint.is_none());
+        assert_eq!(c.ses_region, "ap-southeast-2");
+        let c = config(&[
+            ("SES_AWS_ACCESS_KEY_ID", "AKIDEXAMPLE"),
+            ("SES_AWS_SECRET_ACCESS_KEY", "secret"),
+            ("SES_AWS_REGION", "us-east-1"),
+            ("SES_CONFIGURATION_SET", "platform"),
+        ])
+        .unwrap();
+        assert_eq!(
+            (c.ses_region.as_str(), c.ses_configuration_set.as_deref()),
+            ("us-east-1", Some("platform"))
+        );
+        for bad in [
+            vec![("SES_AWS_ACCESS_KEY_ID", "AKIDEXAMPLE")],
+            vec![("SES_AWS_SECRET_ACCESS_KEY", "secret")],
+            vec![("SES_AWS_REGION", "us-east-1.evil.example.test/")],
+            vec![("SES_ENDPOINT", "https://email.example.test/path")],
+            vec![("SES_ENDPOINT", "email.example.test")],
+            vec![("SES_ENDPOINT", "http://email.example.test")],
+        ] {
+            assert!(config(&bad).is_err(), "{bad:?}");
         }
     }
 

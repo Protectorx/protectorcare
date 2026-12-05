@@ -8,6 +8,7 @@ pub mod account;
 pub mod auth;
 pub mod config;
 pub mod db;
+pub mod email_dispatch;
 pub mod error;
 pub mod functions;
 mod mail;
@@ -15,6 +16,7 @@ mod net;
 pub mod rest;
 pub mod routes;
 pub mod signin;
+mod sigv4;
 
 use axum::http::{HeaderName, HeaderValue, Method, header};
 use sqlx::PgPool;
@@ -38,6 +40,10 @@ pub struct AppState {
     pub(crate) rest_slots: Arc<Semaphore>,
     pub(crate) rest_slots_anon: Arc<Semaphore>,
     pub(crate) rate_limiter: Arc<functions::RateLimiter>,
+    /// Set when the service has been asked to stop: background work finishes what it is doing and starts
+    /// nothing new.
+    pub(crate) shutting_down: Arc<std::sync::atomic::AtomicBool>,
+    stop: Arc<tokio::sync::Notify>,
     /// Spam-check answers being verified at once.
     pub(crate) turnstile_checks: Arc<Semaphore>,
     /// Reset emails being prepared after their request was answered.
@@ -71,8 +77,29 @@ impl AppState {
             rest_slots: Arc::new(Semaphore::new(rest::MAX_IN_FLIGHT_SIGNED_IN)),
             rest_slots_anon: Arc::new(Semaphore::new(rest::MAX_IN_FLIGHT_ANON)),
             rate_limiter: Arc::default(),
+            shutting_down: Arc::default(),
+            stop: Arc::default(),
             turnstile_checks: Arc::new(Semaphore::new(net::MAX_TURNSTILE_CHECKS)),
             reset_emails: Arc::new(Semaphore::new(account::MAX_RESET_EMAILS_IN_PROGRESS)),
+        }
+    }
+}
+
+impl AppState {
+    /// Tell background work (the email dispatcher) to stop after the message in hand.
+    pub fn begin_shutdown(&self) {
+        self.shutting_down.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.stop.notify_waiters();
+    }
+
+    /// Resolves once the service has been asked to stop.
+    pub async fn stopping(&self) {
+        let notified = self.stop.notified();
+        tokio::pin!(notified);
+        // register first, then look: a stop between the two is not missed
+        notified.as_mut().enable();
+        if !self.shutting_down.load(std::sync::atomic::Ordering::Relaxed) {
+            notified.await;
         }
     }
 }

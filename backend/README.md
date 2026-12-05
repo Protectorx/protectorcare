@@ -37,6 +37,10 @@ To start the service, set these and `cargo run` (it listens on `127.0.0.1:8787` 
 | `ALLOWED_ORIGINS` | comma-separated browser origins allowed to call the API, each `scheme://host[:port]` with no path or wildcard (default none) |
 | `SITE_URL` | the app's own address, `scheme://host[:port]`. Links in emails point here. Unset: sign-up and password reset are not served |
 | `TURNSTILE_SECRET_KEY` | the Cloudflare Turnstile secret for the sign-up form. Unset: the spam check is skipped (a warning is logged) |
+| `SES_AWS_ACCESS_KEY_ID`, `SES_AWS_SECRET_ACCESS_KEY` | Amazon SES credentials for outgoing email, set together. Unset: nothing is sent and queued email waits |
+| `SES_AWS_REGION` | the region email is sent through (default `ap-southeast-2`) |
+| `SES_ENDPOINT` | where SES is reached, instead of the region's own address. For tests: must be HTTPS or a local address |
+| `SES_CONFIGURATION_SET` | the SES configuration set for platform email (it routes bounce and complaint events) |
 | `CLIENT_IP_HEADER` | the header in which the hosting layer reports the visitor's address, for example `cf-connecting-ip` or `x-forwarded-for`. Set it only when every request passes through that layer. Unset: the connection's own address is used |
 
 Settings are checked at start-up; an unsafe or meaningless value stops the service with the reason.
@@ -89,9 +93,8 @@ no insert, delete or password privilege on the accounts table and cannot write a
 session tables, so this narrows what a mistake in the service can do; it is not a barrier against someone who
 has taken over that login.
 
-Emails are not sent by this service. A message is written to the `auth_emails` queue and `email_send_log`, the
-same ones the platform's email dispatcher reads. Until that dispatcher is ported and running, queued emails
-wait; in development, read the link from the queue:
+An account email is written to the `auth_emails` queue and `email_send_log`; the dispatcher (below) sends it.
+In development, with no SES credentials, read the link from the queue:
 `select message ->> 'text' from pgmq.q_auth_emails order by msg_id desc limit 1`.
 
 Differences from the hosted auth service this replaces, on purpose:
@@ -142,6 +145,88 @@ Known limits:
   `ca-certificates`. `tests/account.rs` has a test of the real connection to Cloudflare that runs only with
   `cargo test -- --ignored`.
 
+## Email
+
+`src/email_dispatch.rs` sends what is queued in `auth_emails` and `transactional_emails`, through Amazon SES
+(API v2, signed in `src/sigv4.rs`). It is ported from the `process-email-queue` edge function. Its rules are
+listed at the top of the file and pinned by `tests/email_dispatch.rs`. It runs inside the service every ten
+seconds; there is no endpoint that triggers it. Several instances of the service can run it at once: each
+message is handled under a lock of its own, so two workers never send the same one.
+
+`/functions/v1/handle-email-unsubscribe` is the link and one-click header in ordinary mail. `GET` only checks
+the token; `POST` unsubscribes.
+
+Differences from the edge function, on purpose:
+
+- No endpoint and no service token. The old function was called over HTTP by a database job every two minutes;
+  this runs every ten seconds.
+- Trouble on SES's side pauses all sending and costs no message anything. Unreachable, a server error or "slow
+  down": 60 seconds. The account refused, the day's quota used up, or the platform's own set-up wrong (a
+  configuration set that does not exist, a mail-from domain not verified): 10 minutes. A 403 means wrong or
+  rotated credentials, a missing permission or a clock far off, and pauses too. Before, a server error counted
+  against each message, and a 403 moved a message to the dead-letter queue on every run. Only a message SES
+  rejects as itself unacceptable is counted as failed, and it is set aside after five failures.
+- Three platform messages rejected one after another, with none accepted in between, also pause sending for 10
+  minutes: that pattern is a set-up fault (the platform's address not verified where mail is sent from), not
+  three bad messages.
+- A refusal that is about one tenant's own domain (no permission for it, its sending switched off) counts
+  against that message alone.
+- A message that was in front the last five times sending paused goes to the back of its batch, so that if it
+  is what SES chokes on, the others are not stuck behind it. Each pause is noted against the message in front
+  (`rate_limited` in the send log), never as a failure.
+- What kind of error SES returned is read from its error type, not searched for in the text of the answer.
+- Each message is handled under locks on its place in the queue, its id and its idempotency key, held while
+  SES is called. "Sent" is logged and the message removed from its queue in that same transaction, retried
+  there if it fails; an unsubscribe (token used, address suppressed) is one transaction too. Before, each was
+  two separate writes and nothing stopped two runs sending the same message.
+- A display name is cut at 60 characters and cannot contain `@` or an encoded word.
+- The `From` of a platform message is always rebuilt from one address and a display name, never passed through
+  as the message wrote it, and a reply-to must be one plain address.
+- A message whose recipient is not a single plain address, or that has no subject or no body, goes to the
+  dead-letter queue with the reason instead of being handed to SES. Line breaks in a subject become spaces.
+- A message that came without an id is logged under its place in the queue (`auth_emails#123`).
+- Unsubscribing does not replace a stronger reason already on the suppression list (a bounce or a complaint).
+  Before, it overwrote it, after which account emails to a bounced address were sent again.
+- The unsubscribe link points at `SITE_URL`, not at the Supabase project. A token is only ever letters,
+  digits, `-` and `_`; anything else in a message's `unsubscribe_token` means no unsubscribe header.
+
+Known limits:
+
+- If SES accepts a message and the answer never arrives (a timeout), or the service is killed before "sent" is
+  recorded, or recording fails repeatedly, the message is sent again later. The idempotency key does not help
+  here, because nothing was recorded. When asked to stop (Ctrl-C or a termination signal) the dispatcher
+  finishes the message in hand, within 15 seconds.
+- A rejected message is tried again as soon as its claim runs out (about 30 seconds), five times, so within
+  about three minutes. There is no growing wait: the service's database role cannot change a queued message's
+  visibility, and adding that would need a migration.
+- A message that makes SES fail every time (rather than reject it) is never counted and never set aside. It
+  goes to the back of its batch after five pauses, but each time its turn comes sending pauses again, until
+  its time limit passes. A message with no `queued_at` has no time limit.
+- A pause is global even when its cause might not be. A 403 on one platform message, or a quota error on one
+  oversized message, pauses everything; so does a pause set by one instance for the others.
+- Two messages for the same new recipient handled at the same moment: the second waits for the first one's
+  unsubscribe token for up to three seconds, then is left for the next pass.
+- If the database ends transactions that sit idle for under about ten seconds (`idle_in_transaction_session_
+  timeout`), a slow call to SES loses its locks and its record: do not set that below 15 seconds for this
+  service's role.
+- A message that came without an id is logged under its place in the queue. If a queue is ever dropped and
+  recreated, those places start again and such a message could match an old record and be dropped.
+- Which error type SES returns for a tenant whose sending is switched off, and for an exhausted daily quota,
+  is from the documentation, not from a run against SES.
+- The trust sits with whoever writes to the queues: a message's `tenant_id` selects that tenant's verified
+  domain, its `reply_to` can be any single address, its display name is free text, and idempotency keys are
+  shared across tenants. The dispatcher checks shapes, not intentions.
+- Up to 600 characters of an SES error are kept in `email_send_log.error_message`; that can include an
+  address or identity name. Nothing secret is in it.
+- A long non-ASCII display name is encoded as one word, longer than the 75 characters the standard allows.
+- Bounce and complaint events from SES (`ses-sns-events`), the tenant-domain refresh job and the email
+  preview function are not ported. Until the first is, the suppression list only grows by unsubscribes.
+- The stand-in for SES in the tests checks the shape of the signature, not its value; the signing itself is
+  checked against AWS's published test vectors. Nothing here has sent through the real SES: do that, with one
+  message, before relying on it.
+- The schema's `drain_email_queue` job still names the old function; it does nothing here and should be
+  dropped at cut-over.
+
 ## The bridge to the data API
 
 While screens still query tables directly, `/rest/v1/*` is passed to PostgREST (open source; the `rest` service
@@ -188,6 +273,7 @@ Known limits:
 | --- | --- |
 | `rate-limit` | The count the sign-in, sign-up, reset and demo forms ask before submitting. In memory per running service, as before; the limits that protect accounts are enforced in `signin`. |
 | `public-signup` | The public sign-up form: spam check, limits, an unconfirmed account and its confirmation email. See "Accounts" above. |
+| `handle-email-unsubscribe` | The unsubscribe link and one-click header. See "Email" above. |
 | `atomic-onboard` | A new login creates its organisation. One transaction, so it is all or nothing. Holds no module list or caps: `plan_default_modules` and `plan_max_modules` in the schema decide them. Sample data (`seed_demo_data`) is not ported: the organisation is created and the answer says the sample set was not loaded. |
 
 A function that must act beyond the caller's own rights runs its transaction as `service_role`, after checking
