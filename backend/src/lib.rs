@@ -8,6 +8,7 @@ pub mod auth;
 pub mod config;
 pub mod db;
 pub mod error;
+pub mod functions;
 pub mod rest;
 pub mod routes;
 pub mod signin;
@@ -31,6 +32,7 @@ pub struct AppState {
     /// The bridge's requests in flight: signed-in callers, and signed-out callers separately.
     pub(crate) rest_slots: Arc<Semaphore>,
     pub(crate) rest_slots_anon: Arc<Semaphore>,
+    pub(crate) rate_limiter: Arc<functions::RateLimiter>,
 }
 
 impl AppState {
@@ -53,6 +55,7 @@ impl AppState {
                 .expect("an HTTP client with only time limits set"),
             rest_slots: Arc::new(Semaphore::new(rest::MAX_IN_FLIGHT_SIGNED_IN)),
             rest_slots_anon: Arc::new(Semaphore::new(rest::MAX_IN_FLIGHT_ANON)),
+            rate_limiter: Arc::default(),
         }
     }
 }
