@@ -156,7 +156,7 @@ async fn each_plan_gets_its_own_entitlements_and_enterprise_is_never_self_served
         ("business", "business", -1, 41, 2, Some("business")),
         ("multi_segment", "business", -1, 41, 3, Some("multi_segment")),
         ("enterprise", "professional", 24, 29, 2, Some("professional")),
-        ("platinum", "free", 4, 9, 3, None),
+        ("platinum", "free", 4, 9, 1, None),
     ];
     for (asked, tenant_plan, cap, modules, segments, plan_code) in cases {
         let a = account(&admin).await;
@@ -519,5 +519,276 @@ async fn the_rate_limit_check_counts_per_action_and_identifier() {
     assert_eq!(
         (status, body["error_code"].as_str()),
         (StatusCode::NOT_FOUND, Some("not_found"))
+    );
+}
+
+#[tokio::test]
+async fn every_kind_of_provisioned_login_is_refused() {
+    let (state, admin) = (state(2).await, admin().await);
+    // a member of a business (a subcontractor's or firm's login): written without its parent rows, then removed
+    let member = account(&admin).await;
+    let mut tx = admin.begin().await.unwrap();
+    sqlx::query("set local session_replication_role = replica")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into public.business_entity_members (entity_id, user_id, role) values (gen_random_uuid(), $1, 'owner')",
+    )
+    .bind(member.id)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    // a dedicated auditor login that holds no role row
+    let auditor = account(&admin).await;
+    sqlx::query("insert into public.auditor_accounts (user_id, source) values ($1, 'auditor_role')")
+        .bind(auditor.id)
+        .execute(&admin)
+        .await
+        .unwrap();
+
+    for (name, who) in [("business member", &member), ("auditor login", &auditor)] {
+        let bearer = token(&state, who).await;
+        let company = unique("Escape");
+        let (status, out) = onboard(&state, Some(&bearer), json!({ "company_name": company })).await;
+        assert_eq!(
+            (status, out["error"].as_str()),
+            (StatusCode::FORBIDDEN, Some("portal_account_cannot_onboard")),
+            "{name}"
+        );
+        // the wizard reloads when it sees these words in a refusal; this one must not trigger that
+        let detail = out["detail"].as_str().unwrap().to_lowercase();
+        assert!(
+            !detail.contains("already") && !detail.contains("exists"),
+            "{name}: {detail}"
+        );
+        let (made,): (i64,) = sqlx::query_as("select count(*) from public.tenants where name = $1")
+            .bind(&company)
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+        assert_eq!(made, 0, "{name}");
+        assert_eq!(
+            count(
+                &admin,
+                "select count(*) from public.user_roles where user_id = $1",
+                who.id
+            )
+            .await,
+            0,
+            "{name}"
+        );
+    }
+    sqlx::query("delete from public.business_entity_members where user_id = $1")
+        .bind(member.id)
+        .execute(&admin)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn input_is_bounded_and_read_as_the_wizard_sends_it() {
+    let (state, admin) = (state(2).await, admin().await);
+    let a = account(&admin).await;
+    let bearer = token(&state, &a).await;
+    let too_long = "x".repeat(201);
+    let refused = [
+        (
+            "201 characters",
+            json!({ "company_name": too_long }),
+            "Company name is too long or has characters that can't be used",
+        ),
+        (
+            "a control character",
+            json!({ "company_name": "Acme\u{0}Care" }),
+            "Company name is too long or has characters that can't be used",
+        ),
+        (
+            "only spaces",
+            json!({ "company_name": "     " }),
+            "Company name required (min 2 chars)",
+        ),
+        (
+            "one character of several bytes",
+            json!({ "company_name": "日" }),
+            "Company name required (min 2 chars)",
+        ),
+        (
+            "one character after trimming",
+            json!({ "company_name": "  A  " }),
+            "Company name required (min 2 chars)",
+        ),
+        (
+            "a fractional ABN",
+            json!({ "company_name": "Acme", "abn": 5182475355.6 }),
+            "invalid_abn",
+        ),
+        (
+            "a negative ABN",
+            json!({ "company_name": "Acme", "abn": -51824753556i64 }),
+            "invalid_abn",
+        ),
+    ];
+    for (name, body, error) in refused {
+        let (status, out) = onboard(&state, Some(&bearer), body).await;
+        assert_eq!(
+            (status, out["error"].as_str()),
+            (StatusCode::BAD_REQUEST, Some(error)),
+            "{name}"
+        );
+    }
+    // two characters that are several bytes each are two characters; the name is stored trimmed; a plan that is
+    // not text is the free plan; a whole-number ABN written with a decimal point is that ABN; the residential
+    // segment is never switched on at sign-up, even when asked for first
+    let body = json!({
+        "company_name": "  日本  ",
+        "plan": 7,
+        "abn": 51824753556.0,
+        "selected_capabilities": ["care.aged_care_residential", "care.aged_care"],
+    });
+    let (status, out) = onboard(&state, Some(&bearer), body).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(out["plan"], "free");
+    let tenant: Uuid = out["tenant_id"].as_str().unwrap().parse().unwrap();
+    let (name, abn, trial_matches): (String, Option<String>, bool) = sqlx::query_as(
+        "select t.name, t.abn, (select s.trial_ends_at = t.trial_ends_at from public.subscriptions s where s.tenant_id = t.id) \
+           from public.tenants t where t.id = $1",
+    )
+    .bind(tenant)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        (name.as_str(), abn.as_deref(), trial_matches),
+        ("日本", Some("51824753556"), true)
+    );
+    assert_eq!(
+        count(
+            &admin,
+            "select count(*) from public.tenant_capabilities where tenant_id = $1 and enabled",
+            tenant
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            &admin,
+            "select count(*) from public.tenant_capabilities where tenant_id = $1",
+            tenant
+        )
+        .await,
+        4
+    );
+}
+
+#[tokio::test]
+async fn a_step_that_may_fail_does_not_undo_the_organisation_and_the_service_role_does_not_linger() {
+    let (state, admin) = (state(1).await, admin().await); // one pooled connection: whatever is left on it would show
+    let a = account(&admin).await;
+    let bearer = token(&state, &a).await;
+    let company = unique("No Subscription");
+    let fn_name = format!("fail_sub_{}", a.id.simple());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "create function public.{fn_name}() returns trigger language plpgsql as $$ begin \
+           if new.created_by = '{}' then raise exception 'forced failure for a test'; end if; return new; end $$; \
+         create trigger {fn_name} before insert on public.subscriptions for each row execute function public.{fn_name}();",
+        a.id
+    )))
+    .execute(&admin)
+    .await
+    .unwrap();
+    let (status, out) = onboard(&state, Some(&bearer), json!({ "company_name": company })).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "drop trigger {fn_name} on public.subscriptions; drop function public.{fn_name}();"
+    )))
+    .execute(&admin)
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let tenant: Uuid = out["tenant_id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(
+        count(
+            &admin,
+            "select count(*) from public.subscriptions where tenant_id = $1",
+            tenant
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            &admin,
+            "select count(*) from public.tenant_capabilities where tenant_id = $1",
+            tenant
+        )
+        .await,
+        4,
+        "the next step still ran"
+    );
+    assert_eq!(
+        count(
+            &admin,
+            "select count(*) from public.user_roles where user_id = $1",
+            a.id
+        )
+        .await,
+        1
+    );
+
+    // the one connection the service has, after a success and after a refusal: plain login role, no limits left
+    onboard(&state, Some(&bearer), json!({ "company_name": "A" })).await;
+    onboard(&state, Some(&bearer), json!({ "company_name": unique("Again") })).await;
+    let (role, user, lock_timeout): (String, String, String) =
+        sqlx::query_as("select current_setting('role'), current_user::text, current_setting('lock_timeout')")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        (role.as_str(), user.as_str(), lock_timeout.as_str()),
+        ("none", "authenticator", "8s")
+    );
+}
+
+#[tokio::test]
+async fn the_rate_limit_check_reads_its_input_leniently() {
+    let state = state(1).await;
+    let ask = |body: Value| {
+        let state = state.clone();
+        async move { call(&state, "POST", "/functions/v1/rate-limit", None, Some(body)).await }
+    };
+    // no identifier, an empty one and one of the wrong type are all counted together as "anonymous"
+    let who = Uuid::new_v4();
+    let first = ask(json!({ "action": "password_reset" })).await.1["remaining"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(
+        ask(json!({ "action": "demo_request", "identifier": "" })).await.1["remaining"],
+        first - 1
+    );
+    assert_eq!(
+        ask(json!({ "action": "login", "identifier": 7 })).await.1["remaining"],
+        first - 2
+    );
+    // an action of the wrong type is an ordinary action, still counted
+    let (status, body) = ask(json!({ "action": ["login"], "identifier": format!("odd-{who}") })).await;
+    assert_eq!(
+        (status, &body),
+        (StatusCode::OK, &json!({ "allowed": true, "remaining": 99 }))
+    );
+    // identifiers that differ only past the length limit share a count
+    let long = format!("{who}{}", "x".repeat(400));
+    assert_eq!(
+        ask(json!({ "action": "login", "identifier": format!("{long}A") }))
+            .await
+            .1["remaining"],
+        19
+    );
+    assert_eq!(
+        ask(json!({ "action": "login", "identifier": format!("{long}B") }))
+            .await
+            .1["remaining"],
+        18
     );
 }

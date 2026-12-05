@@ -18,27 +18,37 @@ const WINDOW: Duration = Duration::from_secs(60);
 const AUTH_ACTIONS: [&str; 4] = ["login", "signup", "password_reset", "demo_request"];
 const AUTH_MAX: u32 = 20;
 const DEFAULT_MAX: u32 = 100;
-/// The identifier is whatever the caller sends, so the table is bounded: past this many keys the expired ones
-/// are dropped, and if that is not enough the table starts again.
+/// The identifier is whatever the caller sends, so the table is bounded. When it is full, expired keys are dropped
+/// (at most once a window); if it is still full, a key not already in it is simply not counted. Counts already
+/// being kept are never thrown away, so nobody can reset them by flooding the table.
 const MAX_KEYS: usize = 50_000;
 const MAX_IDENTIFIER_CHARS: usize = 320;
 
 #[derive(Default)]
+struct Counts {
+    by_key: HashMap<String, (u32, Instant)>,
+    swept_at: Option<Instant>,
+}
+
+#[derive(Default)]
 pub(crate) struct RateLimiter {
-    counts: Mutex<HashMap<String, (u32, Instant)>>,
+    counts: Mutex<Counts>,
 }
 
 impl RateLimiter {
     /// Count one more for `key` and say whether it is still within `max` for the current window.
     fn hit(&self, key: String, max: u32, now: Instant) -> (bool, u32) {
         let mut counts = self.counts.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if counts.len() >= MAX_KEYS {
-            counts.retain(|_, (_, resets_at)| *resets_at > now);
-            if counts.len() >= MAX_KEYS {
-                counts.clear();
+        if counts.by_key.len() >= MAX_KEYS && !counts.by_key.contains_key(&key) {
+            if counts.swept_at.is_none_or(|at| now.duration_since(at) >= WINDOW) {
+                counts.by_key.retain(|_, (_, resets_at)| *resets_at >= now);
+                counts.swept_at = Some(now);
+            }
+            if counts.by_key.len() >= MAX_KEYS {
+                return (true, max.saturating_sub(1));
             }
         }
-        let entry = counts.entry(key).or_insert((0, now + WINDOW));
+        let entry = counts.by_key.entry(key).or_insert((0, now + WINDOW));
         if now > entry.1 {
             *entry = (0, now + WINDOW);
         }
@@ -49,8 +59,9 @@ impl RateLimiter {
 
 #[derive(Deserialize)]
 pub(crate) struct Body {
-    action: Option<String>,
-    identifier: Option<String>,
+    // read leniently: a field of the wrong type is treated as absent, never as a reason to skip the count
+    action: Option<Value>,
+    identifier: Option<Value>,
 }
 
 pub(crate) async fn handle(
@@ -64,7 +75,11 @@ pub(crate) async fn handle(
             Json(json!({ "allowed": true, "remaining": DEFAULT_MAX })),
         );
     };
-    let is_auth = body.action.as_deref().is_some_and(|a| AUTH_ACTIONS.contains(&a));
+    let is_auth = body
+        .action
+        .as_ref()
+        .and_then(Value::as_str)
+        .is_some_and(|a| AUTH_ACTIONS.contains(&a));
     let (category, max) = if is_auth {
         ("auth", AUTH_MAX)
     } else {
@@ -72,8 +87,10 @@ pub(crate) async fn handle(
     };
     let identifier: String = body
         .identifier
+        .as_ref()
+        .and_then(Value::as_str)
         .filter(|i| !i.is_empty())
-        .unwrap_or_else(|| "anonymous".into())
+        .unwrap_or("anonymous")
         .chars()
         .take(MAX_IDENTIFIER_CHARS)
         .collect();
@@ -117,25 +134,27 @@ mod tests {
     }
 
     #[test]
-    fn the_table_cannot_grow_without_bound() {
+    fn a_full_table_never_loses_a_count_it_is_keeping() {
         let limiter = RateLimiter::default();
         let start = Instant::now();
+        // a login already at its limit, then a flood of other keys fills the table
+        for _ in 0..4 {
+            limiter.hit("victim".into(), 3, start);
+        }
         for n in 0..MAX_KEYS {
-            limiter.hit(format!("k{n}"), 1, start);
+            limiter.hit(format!("flood{n}"), 3, start);
         }
-        assert_eq!(limiter.counts.lock().unwrap().len(), MAX_KEYS);
-        // a newcomer while every key is still live: the table starts again rather than growing
-        limiter.hit("newcomer".into(), 1, start);
-        assert_eq!(limiter.counts.lock().unwrap().len(), 1);
-        // expired keys are dropped first, live ones kept
-        for n in 0..MAX_KEYS - 1 {
-            limiter.hit(format!("old{n}"), 1, start);
-        }
-        limiter.hit("late".into(), 1, start + WINDOW + Duration::from_secs(1));
-        assert_eq!(
-            limiter.counts.lock().unwrap().len(),
-            1,
-            "everything from the first window was dropped"
-        );
+        assert_eq!(limiter.counts.lock().unwrap().by_key.len(), MAX_KEYS);
+        // the flood did not reset it, and it is still counted
+        assert_eq!(limiter.hit("victim".into(), 3, start), (false, 0));
+        // a key the full table has no room for is let through and not stored
+        assert_eq!(limiter.hit("newcomer".into(), 3, start), (true, 2));
+        assert_eq!(limiter.hit("newcomer".into(), 3, start), (true, 2));
+        assert_eq!(limiter.counts.lock().unwrap().by_key.len(), MAX_KEYS);
+        // once the window has passed, the expired keys make room
+        let later = start + WINDOW + Duration::from_secs(1);
+        assert_eq!(limiter.hit("newcomer".into(), 3, later), (true, 2));
+        assert_eq!(limiter.counts.lock().unwrap().by_key.len(), 1);
+        assert_eq!(limiter.hit("newcomer".into(), 3, later), (true, 1));
     }
 }

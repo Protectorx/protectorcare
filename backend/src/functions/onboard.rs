@@ -33,12 +33,13 @@ const ALL_CAPABILITIES: [&str; 4] = [
 ];
 const STARTS_DISABLED: &str = "care.aged_care_residential";
 const DEFAULT_CAPABILITIES: [&str; 2] = ["care.ndis", "care.aged_care"];
+const MAX_COMPANY_NAME_CHARS: usize = 200;
 
 #[derive(Deserialize)]
 pub(crate) struct Body {
     company_name: Option<String>,
     full_name: Option<String>,
-    plan: Option<String>,
+    plan: Option<Value>,
     #[serde(default)]
     seed_demo_data: bool,
     selected_capabilities: Option<Vec<Value>>,
@@ -86,10 +87,14 @@ fn resolve_plan(requested: &str) -> Plan {
             clamped_from_enterprise: true,
         };
     }
-    // an unknown code gets the free plan's entitlements, and keeps its code for the record as before
+    // an unknown code is the free plan in every respect, its one-segment limit included
     Plan {
         tenant_plan: mapped.unwrap_or("free"),
-        billing_code: requested.to_string(),
+        billing_code: if mapped.is_some() {
+            requested.to_string()
+        } else {
+            "free".into()
+        },
         clamped_from_enterprise: false,
     }
 }
@@ -162,7 +167,14 @@ pub(crate) async fn handle(
         }
         _ => DEFAULT_CAPABILITIES.to_vec(),
     };
-    let company_name = body.company_name.unwrap_or_default();
+    let company_name = body.company_name.unwrap_or_default().trim().to_string();
+    if company_name.chars().count() > MAX_COMPANY_NAME_CHARS || company_name.chars().any(char::is_control) {
+        return Err(FnError::new(
+            StatusCode::BAD_REQUEST,
+            "Company name is too long or has characters that can't be used",
+            None,
+        ));
+    }
     if company_name.chars().count() < 2 {
         return Err(FnError::new(
             StatusCode::BAD_REQUEST,
@@ -171,7 +183,7 @@ pub(crate) async fn handle(
         ));
     }
     let full_name = body.full_name.filter(|n| !n.is_empty());
-    let plan = resolve_plan(body.plan.as_deref().unwrap_or("free"));
+    let plan = resolve_plan(body.plan.as_ref().and_then(Value::as_str).unwrap_or("free"));
     let enabled: Vec<&'static str> = match capability_limit(&plan.billing_code) {
         Some(limit) => selected.iter().copied().take(limit).collect(),
         None => selected.clone(),
@@ -179,7 +191,16 @@ pub(crate) async fn handle(
     // digits only: people paste "51 824 753 556" and "ABN 51824753556"
     let abn: String = match &body.abn {
         Some(Value::String(s)) => s.chars().filter(char::is_ascii_digit).collect(),
-        Some(Value::Number(n)) => n.to_string().chars().filter(char::is_ascii_digit).collect(),
+        // a whole number however the client wrote it (51824753556 or 51824753556.0); anything else is not an ABN
+        Some(Value::Number(n)) => n
+            .as_u64()
+            .map(|v| v.to_string())
+            .or_else(|| {
+                n.as_f64()
+                    .filter(|f| f.fract() == 0.0 && *f >= 0.0)
+                    .map(|f| format!("{f:.0}"))
+            })
+            .unwrap_or_else(|| "0".into()),
         _ => String::new(),
     };
 
@@ -193,9 +214,14 @@ pub(crate) async fn handle(
     if !active {
         return Err(FnError::unauthorized());
     }
-    sqlx::query("select set_config('role', 'service_role', true)")
-        .execute(&mut *tx)
-        .await?;
+    // As the service, with its own time limits: a request that waits on a lock or runs long gives up instead of
+    // holding a connection.
+    sqlx::query(
+        "select set_config('role', 'service_role', true), set_config('statement_timeout', '15s', true), \
+                set_config('lock_timeout', '5s', true)",
+    )
+    .execute(&mut *tx)
+    .await?;
 
     // The profile row is locked: two onboarding requests for one login are decided one after the other.
     let profile: Option<(Option<Uuid>,)> =
@@ -225,7 +251,8 @@ pub(crate) async fn handle(
     // admin of a new organisation. A genuinely new sign-up has neither yet.
     let (provisioned,): (bool,) = sqlx::query_as(
         "select exists (select 1 from public.user_roles where user_id = $1) \
-             or exists (select 1 from public.business_entity_members where user_id = $1)",
+             or exists (select 1 from public.business_entity_members where user_id = $1) \
+             or public._is_auditor_account($1)",
     )
     .bind(who.user_id)
     .fetch_one(&mut *tx)
@@ -234,7 +261,8 @@ pub(crate) async fn handle(
         return Err(FnError::new(
             StatusCode::FORBIDDEN,
             "portal_account_cannot_onboard",
-            Some("This account already belongs to a business or portal and can't create a new workspace."),
+            // worded without "already" or "exists": the wizard reads those words as "your workspace is ready" and reloads
+            Some("This account belongs to a business or portal and can't create a new workspace."),
         ));
     }
 
@@ -395,8 +423,8 @@ mod tests {
             ("business", "business", "business", false),
             ("multi_segment", "business", "multi_segment", false),
             ("enterprise", "professional", "professional", true),
-            ("platinum", "free", "platinum", false),
-            ("", "free", "", false),
+            ("platinum", "free", "free", false),
+            ("", "free", "free", false),
         ];
         for (asked, tenant_plan, billing_code, clamped) in cases {
             let plan = resolve_plan(asked);
@@ -419,9 +447,11 @@ mod tests {
         for (code, limit) in limits {
             assert_eq!(capability_limit(code), limit, "{code}");
         }
+        assert_eq!(capability_limit("multi_segment"), Some(3));
         assert_eq!(
-            (capability_limit("multi_segment"), capability_limit("platinum")),
-            (Some(3), None)
+            capability_limit(&resolve_plan("platinum").billing_code),
+            Some(1),
+            "an unknown code has the free limit"
         );
     }
 
