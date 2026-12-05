@@ -33,7 +33,7 @@ impl Kind {
 }
 
 /// Text made safe to place inside HTML, in element content or a quoted attribute.
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
@@ -48,7 +48,7 @@ fn escape(text: &str) -> String {
     out
 }
 
-/// The subject, HTML and plain-text bodies of an account email. `link` is the one-time link.
+/// The HTML and plain-text bodies of an account email. `link` is the one-time link.
 fn compose(kind: Kind, to: &str, link: &str) -> (String, String) {
     let (heading, lead, button, footer) = match kind {
         Kind::Signup => (

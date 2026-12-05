@@ -107,9 +107,10 @@ alter table auth.mfa_factors enable row level security;
 -- It connects as its own login, supabase_auth_admin (created in 00_roles.sql). The schema reads that session user
 -- to tell an account change made by the sign-in service from any other write (public._write_path()).
 -- The login holds only what sign-in needs: it reads accounts, stamps last_sign_in_at, and owns the rows of the
--- tables below. It has no insert, delete or password privilege on accounts: an account is created, confirmed or
--- given a new password only through the three functions at the end of this file, each of which does one of those
--- things under its own conditions. It does not bypass row-level security.
+-- session tables below. It has no insert, delete or password privilege on accounts, and cannot write an emailed
+-- link directly: an account is created, a link issued or spent, and a password set only through the functions at
+-- the end of this file, each of which does one of those things under its own conditions. It does not bypass
+-- row-level security.
 -- (roles outlive a rebuilt database, so the attributes are stated in full, not assumed)
 alter role supabase_auth_admin login nosuperuser nobypassrls nocreaterole nocreatedb;
 alter role supabase_auth_admin set statement_timeout = '5s';
@@ -221,24 +222,43 @@ grant execute on function auth.rest_pre_request() to anon, authenticated;
 -- ---- accounts: sign-up, email confirmation, password reset ---------------------------------------------------------
 -- A link sent by email, good once: it confirms a new account ('signup') or lets its holder set a new password
 -- ('recovery'). Only the SHA-256 of the token in the link is stored.
--- A sign-up link carries the password typed with that sign-up. It becomes the account's password when that link
--- is opened, so the password that works is the one chosen by whoever received the email, not one set earlier by
--- someone else who typed the same address.
+-- A sign-up link carries what was typed with that sign-up: the password (as a hash) and the name, company and
+-- terms acceptance. It also carries the hash of a value left in the browser that signed up. The password takes
+-- effect only when the link is opened in that same browser. Opened anywhere else, the link still confirms the
+-- address, but the account is left with no password and its holder is asked to choose one. So a password typed
+-- by someone who cannot read the inbox never becomes the account's password, whichever email is opened.
 create table auth.one_time_tokens (
   id bigint generated always as identity primary key,
   user_id uuid not null references auth.users (id) on delete cascade,
   purpose text not null check (purpose in ('signup', 'recovery')),
-  token_hash bytea not null unique,
-  pending_password_hash text check (pending_password_hash is null or purpose = 'signup'),
+  token_hash bytea not null unique check (octet_length(token_hash) = 32),
+  pending_password_hash text,
+  pending_meta jsonb,
+  browser_hash bytea check (browser_hash is null or octet_length(browser_hash) = 32),
   created_at timestamptz not null default now(),
   expires_at timestamptz not null,
-  used_at timestamptz
+  used_at timestamptz,
+  check (purpose = 'signup' or (pending_password_hash is null and pending_meta is null and browser_hash is null))
 );
 create index one_time_tokens_user_idx on auth.one_time_tokens (user_id, purpose);
 alter table auth.one_time_tokens enable row level security;
 create policy sign_in_service on auth.one_time_tokens for all to supabase_auth_admin using (true) with check (true);
--- it writes and clears links; a link is spent only through auth.redeem_one_time_token
-grant select, insert, delete on auth.one_time_tokens to supabase_auth_admin;
+-- it reads and clears links; one is written only by auth.issue_one_time_token and spent only by
+-- auth.redeem_one_time_token
+grant select, delete on auth.one_time_tokens to supabase_auth_admin;
+
+-- The shape of an address this service will create an account for or write to: a narrow, plain form, so that
+-- nothing in an address can be read as a second recipient or a display name by whatever sends the email.
+create or replace function auth.plain_email(_email text) returns boolean
+language sql immutable set search_path = pg_catalog as $$
+  select _email is not null and length(_email) <= 255
+     and _email ~ '^[a-z0-9._%+''-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$'
+$$;
+
+create or replace function auth.bcrypt_hash(_hash text) returns boolean
+language sql immutable set search_path = pg_catalog as $$
+  select _hash is not null and _hash ~ '^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$'
+$$;
 
 -- A new, unconfirmed account for an address that has none. For an address that already has one, nothing changes
 -- and the answer says which kind: 'confirmed', 'pending' (never confirmed) or 'blocked' (banned or deleted).
@@ -250,11 +270,10 @@ declare
   v_confirmed timestamptz;
   v_blocked boolean;
 begin
-  if _email is null or _email <> lower(btrim(_email)) or length(_email) > 255
-     or _email !~ '^[^@[:space:][:cntrl:]]+@[^@[:space:][:cntrl:]]+\.[^@[:space:][:cntrl:]]+$' then
+  if not auth.plain_email(_email) then
     raise exception 'register_account: not an email address' using errcode = '22023';
   end if;
-  if _password_hash is null or _password_hash !~ '^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$' then
+  if not auth.bcrypt_hash(_password_hash) then
     raise exception 'register_account: not a password hash' using errcode = '22023';
   end if;
   if _meta is not null and jsonb_typeof(_meta) <> 'object' then
@@ -283,47 +302,108 @@ begin
   return query select v_id, 'created'::text;
 end $$;
 
--- Spend a link. Returns the account it was for, or null when the link is unknown, used, expired, of the other
--- kind, or its account is banned, deleted or (for a sign-up link) already confirmed.
--- A sign-up link confirms the address and puts in place the password typed with it. A recovery link also confirms
--- the address (opening it proves the inbox is theirs); if the account had never been confirmed, its password is
--- removed, so nothing typed before by anyone signs in until the holder of the link sets one.
+-- Write a link for an account that is neither banned nor deleted. A sign-up link must carry its password hash
+-- and may only be written for an account nobody has confirmed. A link lasts at most a day.
+create or replace function auth.issue_one_time_token(
+  _user_id uuid, _purpose text, _token_hash bytea, _lifetime interval,
+  _pending_password_hash text, _pending_meta jsonb, _browser_hash bytea
+) returns void
+language plpgsql security definer set search_path = pg_catalog as $$
+begin
+  if _lifetime is null or _lifetime <= interval '0' or _lifetime > interval '1 day' then
+    raise exception 'issue_one_time_token: lifetime out of range' using errcode = '22023';
+  end if;
+  if _purpose = 'signup' then
+    if not auth.bcrypt_hash(_pending_password_hash) then
+      raise exception 'issue_one_time_token: a sign-up link carries a password hash' using errcode = '22023';
+    end if;
+    if _pending_meta is not null and jsonb_typeof(_pending_meta) <> 'object' then
+      raise exception 'issue_one_time_token: metadata must be an object' using errcode = '22023';
+    end if;
+  elsif _purpose = 'recovery' then
+    if _pending_password_hash is not null or _pending_meta is not null or _browser_hash is not null then
+      raise exception 'issue_one_time_token: a recovery link carries nothing' using errcode = '22023';
+    end if;
+  else
+    raise exception 'issue_one_time_token: unknown purpose' using errcode = '22023';
+  end if;
+  perform 1 from auth.users u
+    where u.id = _user_id and u.deleted_at is null and u.is_sso_user = false
+      and not coalesce(u.banned_until > now(), false)
+      and (_purpose <> 'signup' or u.email_confirmed_at is null);
+  if not found then
+    raise exception 'issue_one_time_token: no such account for this kind of link' using errcode = '22023';
+  end if;
+  insert into auth.one_time_tokens (user_id, purpose, token_hash, pending_password_hash, pending_meta,
+                                    browser_hash, expires_at)
+  values (_user_id, _purpose, _token_hash, _pending_password_hash, _pending_meta, _browser_hash,
+          now() + _lifetime);
+end $$;
+
+-- Spend a link. No row comes back when the link is unknown, used, expired, of the other kind, or its account is
+-- banned, deleted or (for a sign-up link) already confirmed. Otherwise: the account, and whether it now has a
+-- password.
+-- A sign-up link confirms the address and records what was typed with it. Its password is put in place only when
+-- _browser_hash matches the one stored with the link; otherwise the account is left with no password.
+-- A recovery link also confirms the address (opening it proves the inbox is theirs); if the account had never
+-- been confirmed, its password is removed, so nothing typed before by anyone signs in until the holder of the
+-- link sets one.
 -- Either way every other outstanding link for the account stops working.
-create or replace function auth.redeem_one_time_token(_token_hash bytea, _purpose text) returns uuid
+-- The account row is locked before the link is touched, the same order as auth.set_password, so two links for
+-- one account, or a link and a password change, are decided one after the other.
+create or replace function auth.redeem_one_time_token(_token_hash bytea, _purpose text, _browser_hash bytea)
+returns table (account_id uuid, has_password boolean)
 language plpgsql security definer set search_path = pg_catalog as $$
 declare
   v_user uuid;
   v_pending text;
+  v_meta jsonb;
+  v_browser bytea;
+  v_same_browser boolean;
+  v_has_password boolean;
 begin
-  update auth.one_time_tokens t set used_at = now()
-   where t.token_hash = _token_hash and t.purpose = _purpose and t.used_at is null and t.expires_at > now()
-   returning t.user_id, t.pending_password_hash into v_user, v_pending;
+  select t.user_id into v_user from auth.one_time_tokens t
+   where t.token_hash = _token_hash and t.purpose = _purpose and t.used_at is null and t.expires_at > now();
   if v_user is null then
-    return null;
+    return;
   end if;
   perform 1 from auth.users u
     where u.id = v_user and u.deleted_at is null and not coalesce(u.banned_until > now(), false)
       for update;
   if not found then
-    return null;
+    return;
+  end if;
+  update auth.one_time_tokens t set used_at = now()
+   where t.token_hash = _token_hash and t.purpose = _purpose and t.used_at is null and t.expires_at > now()
+   returning t.pending_password_hash, t.pending_meta, t.browser_hash into v_pending, v_meta, v_browser;
+  if not found then
+    return;
   end if;
   if _purpose = 'signup' then
+    v_same_browser := v_browser is not null and _browser_hash is not null and v_browser = _browser_hash;
     update auth.users u
-       set email_confirmed_at = now(), encrypted_password = coalesce(v_pending, u.encrypted_password),
+       set email_confirmed_at = now(),
+           encrypted_password = case when v_same_browser then v_pending else null end,
+           raw_user_meta_data = coalesce(v_meta, u.raw_user_meta_data),
            updated_at = now()
-     where u.id = v_user and u.email_confirmed_at is null;
+     where u.id = v_user and u.email_confirmed_at is null
+    returning u.encrypted_password is not null into v_has_password;
     if not found then
-      return null;
+      return;
+    end if;
+    if v_meta ? 'full_name' then
+      update public.profiles p set full_name = v_meta ->> 'full_name' where p.id = v_user;
     end if;
   else
     update auth.users u
        set encrypted_password = case when u.email_confirmed_at is null then null else u.encrypted_password end,
            email_confirmed_at = coalesce(u.email_confirmed_at, now()),
            updated_at = now()
-     where u.id = v_user;
+     where u.id = v_user
+    returning u.encrypted_password is not null into v_has_password;
   end if;
   delete from auth.one_time_tokens t where t.user_id = v_user and t.token_hash <> _token_hash;
-  return v_user;
+  return query select v_user, v_has_password;
 end $$;
 
 -- A new password for the account that holds this live session. Every other session of the account ends and every
@@ -331,11 +411,11 @@ end $$;
 create or replace function auth.set_password(_user_id uuid, _session_id uuid, _password_hash text) returns boolean
 language plpgsql security definer set search_path = pg_catalog as $$
 begin
-  if _password_hash is null or _password_hash !~ '^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$' then
+  if not auth.bcrypt_hash(_password_hash) then
     raise exception 'set_password: not a password hash' using errcode = '22023';
   end if;
-  -- the session row first, as every path that changes sessions does
-  perform 1 from auth.sessions s where s.id = _session_id and s.user_id = _user_id for update;
+  -- the account row first: sign-in, a link and a password change are decided one after the other
+  perform 1 from auth.users u where u.id = _user_id for update;
   if not found or not coalesce(auth.session_active(_session_id, _user_id), false) then
     return false;
   end if;
@@ -350,9 +430,14 @@ begin
   return true;
 end $$;
 
+revoke all on function auth.plain_email(text) from public;
+revoke all on function auth.bcrypt_hash(text) from public;
 revoke all on function auth.register_account(text, text, jsonb) from public;
-revoke all on function auth.redeem_one_time_token(bytea, text) from public;
+revoke all on function auth.issue_one_time_token(uuid, text, bytea, interval, text, jsonb, bytea) from public;
+revoke all on function auth.redeem_one_time_token(bytea, text, bytea) from public;
 revoke all on function auth.set_password(uuid, uuid, text) from public;
+grant execute on function auth.plain_email(text) to supabase_auth_admin;
 grant execute on function auth.register_account(text, text, jsonb) to supabase_auth_admin;
-grant execute on function auth.redeem_one_time_token(bytea, text) to supabase_auth_admin;
+grant execute on function auth.issue_one_time_token(uuid, text, bytea, interval, text, jsonb, bytea) to supabase_auth_admin;
+grant execute on function auth.redeem_one_time_token(bytea, text, bytea) to supabase_auth_admin;
 grant execute on function auth.set_password(uuid, uuid, text) to supabase_auth_admin;

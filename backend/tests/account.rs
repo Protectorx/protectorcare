@@ -17,6 +17,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 const SITE: &str = "https://app.example.test";
+const PREVIEW: &str = "https://preview.example.test";
 const IP_HEADER: &str = "x-test-client-ip";
 const OTHER_PASSWORD: &str = "Another-good-pass-7";
 
@@ -24,6 +25,7 @@ fn config() -> protectorcare_api::config::Config {
     let mut config = common::config();
     // each test sends its own address, so one test's sign-ups never use up another's allowance
     config.client_ip_header = Some(IP_HEADER.into());
+    config.allowed_origins.push(PREVIEW.into());
     config
 }
 
@@ -31,14 +33,13 @@ async fn state() -> AppState {
     common::state_with(config(), 4).await
 }
 
-/// An address no other test uses.
+/// An address on a network no other test uses.
 fn ip() -> String {
     let b = Uuid::new_v4().into_bytes();
     format!(
-        "2001:db8:{:x}:{:x}:{:x}:{:x}::1",
+        "2001:db8:{:x}:{:x}::{:x}",
         u16::from(b[0]) << 8 | u16::from(b[1]),
-        b[2],
-        b[3],
+        u16::from(b[2]) << 8 | u16::from(b[3]),
         b[4]
     )
 }
@@ -50,7 +51,40 @@ fn new_email() -> String {
 struct Reply {
     status: StatusCode,
     location: Option<String>,
+    /// `name=value` of the cookie the reply set, if any.
+    cookie: Option<String>,
+    cookie_attributes: String,
+    headers: axum::http::HeaderMap,
+    text: String,
     body: Value,
+}
+
+async fn request(state: &AppState, method: &str, uri: &str, headers: &[(&str, &str)], body: Option<String>) -> Reply {
+    let mut req = Request::builder().method(method).uri(uri);
+    for (name, value) in headers {
+        req = req.header(*name, *value);
+    }
+    let body = body.map_or_else(Body::empty, Body::from);
+    let res = app(state.clone()).oneshot(req.body(body).unwrap()).await.unwrap();
+    let status = res.status();
+    let headers = res.headers().clone();
+    let header = |name: &str| headers.get(name).map(|v| v.to_str().unwrap().to_string());
+    let set_cookie = header("set-cookie").unwrap_or_default();
+    let location = header("location");
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    Reply {
+        status,
+        location,
+        cookie: set_cookie
+            .split(';')
+            .next()
+            .filter(|c| !c.is_empty())
+            .map(str::to_string),
+        cookie_attributes: set_cookie,
+        headers,
+        text: String::from_utf8_lossy(&bytes).into_owned(),
+        body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    }
 }
 
 async fn send(
@@ -61,29 +95,18 @@ async fn send(
     bearer: Option<&str>,
     body: Option<Value>,
 ) -> Reply {
-    let mut req = Request::builder().method(method).uri(uri);
+    let bearer = bearer.map(|token| format!("Bearer {token}"));
+    let mut headers = Vec::new();
     if let Some(ip) = ip {
-        req = req.header(IP_HEADER, ip);
+        headers.push((IP_HEADER, ip));
     }
-    if let Some(token) = bearer {
-        req = req.header("authorization", format!("Bearer {token}"));
+    if let Some(bearer) = &bearer {
+        headers.push(("authorization", bearer.as_str()));
     }
-    let body = match body {
-        Some(json) => {
-            req = req.header("content-type", "application/json");
-            Body::from(json.to_string())
-        }
-        None => Body::empty(),
-    };
-    let res = app(state.clone()).oneshot(req.body(body).unwrap()).await.unwrap();
-    let status = res.status();
-    let location = res.headers().get("location").map(|v| v.to_str().unwrap().to_string());
-    let bytes = res.into_body().collect().await.unwrap().to_bytes();
-    Reply {
-        status,
-        location,
-        body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    if body.is_some() {
+        headers.push(("content-type", "application/json"));
     }
+    request(state, method, uri, &headers, body.map(|b| b.to_string())).await
 }
 
 fn signup_body(email: &str, password: &str) -> Value {
@@ -95,11 +118,12 @@ fn signup_body(email: &str, password: &str) -> Value {
         "terms_accepted": true,
         "terms_version": "v3",
         "privacy_version": "v2",
-        "redirect_to": format!("{SITE}/onboarding"),
+        "redirect_to": format!("{SITE}/dashboard"),
         "selected_plan_code": "starter",
     })
 }
 
+/// Sign up from a browser of its own. The reply's `cookie` is what that browser now holds.
 async fn sign_up(state: &AppState, email: &str, password: &str) -> Reply {
     send(
         state,
@@ -150,7 +174,7 @@ fn link_in(email: &Value) -> (String, HashMap<String, String>) {
 
 /// What came back after the `#` of a redirect.
 fn fragment(reply: &Reply) -> HashMap<String, String> {
-    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.text);
     let location = Url::parse(reply.location.as_deref().expect("a redirect")).unwrap();
     Url::parse(&format!("http://x/?{}", location.fragment().unwrap_or_default()))
         .unwrap()
@@ -159,8 +183,48 @@ fn fragment(reply: &Reply) -> HashMap<String, String> {
         .collect()
 }
 
+/// Follow a link without pressing anything, as a program reading the email would.
+async fn follow(state: &AppState, path: &str) -> Reply {
+    request(state, "GET", path, &[], None).await
+}
+
+/// Press the button on a link's page, from a browser holding `cookie`.
+async fn press(state: &AppState, path: &str, cookie: Option<&str>) -> Reply {
+    let mut headers = vec![("content-type", "application/x-www-form-urlencoded")];
+    if let Some(cookie) = cookie {
+        headers.push(("cookie", cookie));
+    }
+    let form = path
+        .split_once('?')
+        .map(|(_, query)| query.to_string())
+        .unwrap_or_default();
+    request(state, "POST", "/auth/v1/verify", &headers, Some(form)).await
+}
+
+/// Use a link as a person does: follow it, and if it shows its page, press the button.
+async fn open_in(state: &AppState, path: &str, cookie: Option<&str>) -> Reply {
+    let page = follow(state, path).await;
+    if page.status != StatusCode::OK {
+        return page;
+    }
+    assert!(
+        page.text.contains("<form method=\"post\" action=\"/auth/v1/verify\">"),
+        "{}",
+        page.text
+    );
+    press(state, path, cookie).await
+}
+
 async fn open(state: &AppState, path: &str) -> Reply {
-    send(state, "GET", path, None, None, None).await
+    open_in(state, path, None).await
+}
+
+fn refused(reply: &Reply) {
+    let f = fragment(reply);
+    assert!(reply.location.as_deref().unwrap().starts_with(&format!("{SITE}/")));
+    assert_eq!(f.get("error").map(String::as_str), Some("access_denied"));
+    assert_eq!(f.get("error_code").map(String::as_str), Some("otp_expired"));
+    assert!(!f.contains_key("access_token") && !f.contains_key("refresh_token"));
 }
 
 async fn password_sign_in(state: &AppState, email: &str, password: &str) -> (StatusCode, Value) {
@@ -170,6 +234,17 @@ async fn password_sign_in(state: &AppState, email: &str, password: &str) -> (Sta
         "/auth/v1/token?grant_type=password",
         None,
         Some(json!({ "email": email, "password": password })),
+    )
+    .await
+}
+
+async fn set_password(state: &AppState, access_token: &str, password: &str) -> (StatusCode, Value) {
+    call(
+        state,
+        "PUT",
+        "/auth/v1/user",
+        Some(access_token),
+        Some(json!({ "password": password })),
     )
     .await
 }
@@ -184,16 +259,41 @@ async fn user_row(admin: &PgPool, email: &str) -> Option<(Uuid, bool, Option<Str
     .unwrap()
 }
 
+async fn sessions_of(admin: &PgPool, email: &str) -> i64 {
+    let (n,): (i64,) =
+        sqlx::query_as("select count(*) from auth.sessions s join auth.users u on u.id = s.user_id where u.email = $1")
+            .bind(email)
+            .fetch_one(admin)
+            .await
+            .unwrap();
+    n
+}
+
 // ---- sign-up and confirmation --------------------------------------------------------------------------------------
 
 #[tokio::test]
-async fn a_sign_up_cannot_sign_in_until_its_link_is_opened_and_the_link_works_once() {
+async fn a_sign_up_cannot_sign_in_until_its_link_is_used_and_the_link_works_once() {
     let (state, admin) = (state().await, admin().await);
     let email = new_email();
 
-    let reply = sign_up(&state, &email.to_uppercase(), PASSWORD).await;
-    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
-    assert_eq!(reply.body, json!({ "ok": true, "already_registered": false }));
+    let signed_up = sign_up(&state, &email.to_uppercase(), PASSWORD).await;
+    assert_eq!(signed_up.status, StatusCode::OK, "{}", signed_up.body);
+    assert_eq!(signed_up.body, json!({ "ok": true, "already_registered": false }));
+    // the browser is marked, and the mark goes back only to the link's own path, never to scripts
+    let cookie = signed_up.cookie.clone().expect("the browser is marked");
+    for attribute in [
+        "Path=/auth/v1/verify",
+        "HttpOnly",
+        "SameSite=Lax",
+        "Secure",
+        "Max-Age=86400",
+    ] {
+        assert!(
+            signed_up.cookie_attributes.contains(attribute),
+            "{}",
+            signed_up.cookie_attributes
+        );
+    }
 
     // the account exists, unconfirmed, with its profile, and cannot sign in
     let (user_id, confirmed, _) = user_row(&admin, &email).await.expect("stored lower-cased");
@@ -238,28 +338,53 @@ async fn a_sign_up_cannot_sign_in_until_its_link_is_opened_and_the_link_works_on
     .unwrap();
     assert_eq!(logged, 1);
 
-    // the link: only its hash is stored
+    // the link: only hashes are stored, of its token and of the browser's mark
     let (path, params) = link_in(&sent[0]);
     assert_eq!(params["type"], "signup");
-    assert_eq!(params["redirect_to"], format!("{SITE}/onboarding"));
-    let stored: Vec<(Vec<u8>,)> = sqlx::query_as("select token_hash from auth.one_time_tokens where user_id = $1")
-        .bind(user_id)
-        .fetch_all(&admin)
-        .await
-        .unwrap();
+    assert_eq!(params["redirect_to"], format!("{SITE}/dashboard"));
+    let stored: Vec<(Vec<u8>, Option<Vec<u8>>)> =
+        sqlx::query_as("select token_hash, browser_hash from auth.one_time_tokens where user_id = $1")
+            .bind(user_id)
+            .fetch_all(&admin)
+            .await
+            .unwrap();
     assert_eq!(stored.len(), 1);
     assert_eq!(stored[0].0, Sha256::digest(params["token"].as_bytes()).to_vec());
-    assert_ne!(stored[0].0, params["token"].as_bytes());
+    let mark = cookie.split_once('=').unwrap().1;
+    assert_eq!(stored[0].1, Some(Sha256::digest(mark.as_bytes()).to_vec()));
 
-    // opening it signs the holder in at the address asked for
-    let reply = open(&state, &path).await;
+    // Following the link, however often and by whatever method, changes nothing: it shows a page naming the
+    // account. (Mail scanners follow every link in a message.)
+    for method in ["GET", "HEAD", "GET"] {
+        let page = request(&state, method, &path, &[("cookie", cookie.as_str())], None).await;
+        assert_eq!(page.status, StatusCode::OK);
+        assert!(method == "HEAD" || page.text.contains(&email), "{}", page.text);
+        assert!(page.location.is_none());
+        let policy = page.headers["content-security-policy"].to_str().unwrap();
+        assert!(
+            policy.contains("default-src 'none'") && policy.contains("frame-ancestors 'none'"),
+            "{policy}"
+        );
+        assert_eq!(page.headers["cache-control"], "no-store");
+    }
+    assert!(!user_row(&admin, &email).await.unwrap().1);
+    assert_eq!(sessions_of(&admin, &email).await, 0);
+    assert_eq!(
+        password_sign_in(&state, &email, PASSWORD).await.0,
+        StatusCode::BAD_REQUEST
+    );
+
+    // pressing the button, in the browser that signed up, signs the holder in on the app's page for it
+    let reply = open_in(&state, &path, Some(&cookie)).await;
     assert!(
         reply
             .location
             .as_deref()
             .unwrap()
-            .starts_with(&format!("{SITE}/onboarding#"))
+            .starts_with(&format!("{SITE}/dashboard#"))
     );
+    assert_eq!(reply.headers["cache-control"], "no-store");
+    assert_eq!(reply.headers["referrer-policy"], "no-referrer");
     let session = fragment(&reply);
     assert_eq!(
         (session["type"].as_str(), session["token_type"].as_str()),
@@ -278,13 +403,64 @@ async fn a_sign_up_cannot_sign_in_until_its_link_is_opened_and_the_link_works_on
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (status, _) = password_sign_in(&state, &email, PASSWORD).await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(password_sign_in(&state, &email, PASSWORD).await.0, StatusCode::OK);
 
-    // a second opening signs nobody in
-    let again = fragment(&open(&state, &path).await);
-    assert_eq!(again.get("error_code").map(String::as_str), Some("otp_expired"));
-    assert!(!again.contains_key("access_token"));
+    // a second use signs nobody in, by either step
+    refused(&follow(&state, &path).await);
+    refused(&press(&state, &path, Some(&cookie)).await);
+    assert_eq!(
+        sessions_of(&admin, &email).await,
+        2,
+        "the link's one session and the password sign-in"
+    );
+}
+
+#[tokio::test]
+async fn a_sign_up_link_used_in_another_browser_confirms_the_address_but_not_the_password() {
+    let (state, admin) = (state().await, admin().await);
+    for other_browser in [
+        None,
+        Some("pc_signup=a-mark-from-some-other-sign-up"),
+        Some("unrelated=1; pc_signup="),
+    ] {
+        let email = new_email();
+        sign_up(&state, &email, PASSWORD).await;
+        let (path, _) = link_in(&emails(&admin, &email).await[0]);
+
+        let reply = open_in(&state, &path, other_browser).await;
+        // confirmed and signed in, but on the page that asks for a password, as after a reset link
+        assert!(
+            reply
+                .location
+                .as_deref()
+                .unwrap()
+                .starts_with(&format!("{SITE}/reset-password#")),
+            "{:?}",
+            reply.location
+        );
+        let session = fragment(&reply);
+        assert_eq!(session["type"], "recovery");
+        let (_, confirmed, stored_password) = user_row(&admin, &email).await.unwrap();
+        assert!(confirmed);
+        assert_eq!(
+            stored_password, None,
+            "the password typed at sign-up was not put in place"
+        );
+        assert_eq!(
+            password_sign_in(&state, &email, PASSWORD).await.0,
+            StatusCode::BAD_REQUEST
+        );
+
+        assert_eq!(
+            set_password(&state, &session["access_token"], OTHER_PASSWORD).await.0,
+            StatusCode::OK
+        );
+        assert_eq!(password_sign_in(&state, &email, OTHER_PASSWORD).await.0, StatusCode::OK);
+        assert_eq!(
+            password_sign_in(&state, &email, PASSWORD).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
 }
 
 #[tokio::test]
@@ -299,6 +475,8 @@ async fn a_sign_up_that_breaks_a_rule_creates_nothing() {
     let cases = [
         ("invalid_email", with("email", json!("not-an-address"))),
         ("invalid_email", with("email", json!("a@b@example.test"))),
+        ("invalid_email", with("email", json!("x<victim@example.test>"))),
+        ("invalid_email", with("email", json!("a,victim@example.test"))),
         ("weak_password", with("password", json!("Short-1a"))),
         ("weak_password", with("password", json!("nouppercase-123"))),
         (
@@ -325,6 +503,7 @@ async fn a_sign_up_that_breaks_a_rule_creates_nothing() {
             (reply.status, &reply.body["error"]),
             (StatusCode::BAD_REQUEST, &json!(error))
         );
+        assert!(reply.cookie.is_none());
     }
     let reply = send(&state, "POST", "/functions/v1/public-signup", Some(&ip()), None, None).await;
     assert_eq!(
@@ -370,46 +549,80 @@ async fn signing_up_with_a_confirmed_address_changes_nothing_about_that_account(
 }
 
 #[tokio::test]
-async fn when_two_people_sign_up_with_one_address_the_link_that_is_opened_decides_the_password() {
+async fn a_password_typed_by_someone_who_cannot_read_the_inbox_never_becomes_the_accounts_password() {
     let (state, admin) = (state().await, admin().await);
-    for opened_first in [0usize, 1] {
+    // Someone types the owner's address with their own password. Then the owner signs up too, from their own
+    // browser. Two emails arrive; the owner may use either.
+    for owner_uses in [0usize, 1] {
         let email = new_email();
-        // someone types the address first with their own password; then the owner of the inbox signs up
-        assert_eq!(sign_up(&state, &email, OTHER_PASSWORD).await.status, StatusCode::OK);
-        let second = sign_up(&state, &email, PASSWORD).await;
-        assert_eq!(second.body, json!({ "ok": true, "already_registered": false }));
+        let mut theirs = signup_body(&email, OTHER_PASSWORD);
+        theirs["full_name"] = json!("Someone Else");
+        theirs["company_name"] = json!("Not The Owner Pty");
+        send(
+            &state,
+            "POST",
+            "/functions/v1/public-signup",
+            Some(&ip()),
+            None,
+            Some(theirs),
+        )
+        .await;
+        let owner = sign_up(&state, &email, PASSWORD).await;
+        assert_eq!(owner.body, json!({ "ok": true, "already_registered": false }));
+        let owner_browser = owner.cookie.unwrap();
         let sent = emails(&admin, &email).await;
         assert_eq!(sent.len(), 2);
-        let passwords = [OTHER_PASSWORD, PASSWORD];
 
-        let session = fragment(&open(&state, &link_in(&sent[opened_first]).0).await);
+        let reply = open_in(&state, &link_in(&sent[owner_uses]).0, Some(&owner_browser)).await;
+        let session = fragment(&reply);
         assert!(session.contains_key("access_token"));
         assert_eq!(
-            password_sign_in(&state, &email, passwords[opened_first]).await.0,
-            StatusCode::OK,
-            "the password typed with the opened link works"
-        );
-        assert_eq!(
-            password_sign_in(&state, &email, passwords[1 - opened_first]).await.0,
+            password_sign_in(&state, &email, OTHER_PASSWORD).await.0,
             StatusCode::BAD_REQUEST,
-            "the other one never does"
+            "whichever email was used, the other person's password does not sign in"
         );
-        // and the other link is dead: it cannot swap the password afterwards
-        let other = fragment(&open(&state, &link_in(&sent[1 - opened_first]).0).await);
-        assert_eq!(other.get("error_code").map(String::as_str), Some("otp_expired"));
+        let own_link = owner_uses == 1;
         assert_eq!(
-            password_sign_in(&state, &email, passwords[1 - opened_first]).await.0,
+            password_sign_in(&state, &email, PASSWORD).await.0,
+            if own_link {
+                StatusCode::OK
+            } else {
+                StatusCode::BAD_REQUEST
+            },
+            "the owner's password works when the owner used the link of their own sign-up"
+        );
+        assert_eq!(session["type"], if own_link { "signup" } else { "recovery" });
+        // the account records what was typed with the link that was used
+        let (user_id, _, _) = user_row(&admin, &email).await.unwrap();
+        let (meta, full_name): (Value, Option<String>) = sqlx::query_as(
+            "select u.raw_user_meta_data, p.full_name from auth.users u join public.profiles p on p.id = u.id where u.id = $1",
+        )
+        .bind(user_id)
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+        let expected = if own_link {
+            ("Ada Lovelace", "Analytical Engines")
+        } else {
+            ("Someone Else", "Not The Owner Pty")
+        };
+        assert_eq!(
+            (full_name.as_deref(), meta["company_name"].as_str()),
+            (Some(expected.0), Some(expected.1))
+        );
+
+        // the other link is dead: it cannot put its password in place afterwards
+        refused(&open_in(&state, &link_in(&sent[1 - owner_uses]).0, Some(&owner_browser)).await);
+        refused(&open(&state, &link_in(&sent[1 - owner_uses]).0).await);
+        assert_eq!(
+            password_sign_in(&state, &email, OTHER_PASSWORD).await.0,
             StatusCode::BAD_REQUEST
-        );
-        assert_eq!(
-            password_sign_in(&state, &email, passwords[opened_first]).await.0,
-            StatusCode::OK
         );
     }
 }
 
 #[tokio::test]
-async fn a_link_only_sends_the_browser_to_the_app_or_an_allowed_origin() {
+async fn a_link_ends_on_one_fixed_page_of_the_app_or_of_an_allowed_origin() {
     let (state, admin) = (state().await, admin().await);
     let elsewhere = [
         "https://evil.example.test/steal",
@@ -420,13 +633,15 @@ async fn a_link_only_sends_the_browser_to_the_app_or_an_allowed_origin() {
         "javascript:alert(1)",
         "/relative",
         "",
+        // the app's own address, but a page or parameters of the requester's choosing
+        "https://app.example.test/some/other/page?next=https://evil.example.test#access_token=forged",
     ];
     for target in elsewhere {
-        // asked for at sign-up: the email's link carries the app's own address instead
+        // asked for at sign-up: the email's link carries the app's own page instead
         let email = new_email();
         let mut body = signup_body(&email, PASSWORD);
         body["redirect_to"] = json!(target);
-        let reply = send(
+        let signed_up = send(
             &state,
             "POST",
             "/functions/v1/public-signup",
@@ -435,29 +650,43 @@ async fn a_link_only_sends_the_browser_to_the_app_or_an_allowed_origin() {
             Some(body),
         )
         .await;
-        assert_eq!(reply.status, StatusCode::OK, "{target}: {}", reply.body);
+        assert_eq!(signed_up.status, StatusCode::OK, "{target}: {}", signed_up.body);
         let (_, params) = link_in(&emails(&admin, &email).await[0]);
-        assert_eq!(params["redirect_to"], format!("{SITE}/"), "{target}");
+        assert_eq!(params["redirect_to"], format!("{SITE}/dashboard"), "{target}");
 
-        // and a link edited afterwards: the session never leaves for another address
+        // and a link edited afterwards: neither the page shown nor the session leaves for another address
         let encoded = Url::parse_with_params("http://x/", [("r", target)]).unwrap();
         let tampered = format!(
             "/auth/v1/verify?token={}&type=signup&redirect_to={}",
             params["token"],
             &encoded.query().unwrap()[2..]
         );
-        let reply = open(&state, &tampered).await;
+        let page = follow(&state, &tampered).await;
+        assert!(
+            page.text
+                .contains(&format!("name=\"redirect_to\" value=\"{SITE}/dashboard\"")),
+            "{target}: {}",
+            page.text
+        );
+        let policy = page.headers["content-security-policy"].to_str().unwrap();
+        assert!(
+            policy.contains(&format!("form-action 'self' {SITE};")),
+            "{target}: {policy}"
+        );
+        let reply = press(&state, &tampered, signed_up.cookie.as_deref()).await;
         let location = reply.location.clone().unwrap();
         assert!(
-            location.starts_with(&format!("{SITE}/#access_token=")),
+            location.starts_with(&format!("{SITE}/dashboard#access_token=")),
             "{target}: {location}"
         );
+        assert_ne!(fragment(&reply)["access_token"], "forged");
     }
-    // a fragment in the requested address is dropped, a path and query are kept
+
+    // an allowed origin other than the app's own (a preview deployment) keeps its origin and gets the same page
     let email = new_email();
     let mut body = signup_body(&email, PASSWORD);
-    body["redirect_to"] = json!(format!("{SITE}/welcome?plan=starter#access_token=forged"));
-    send(
+    body["redirect_to"] = json!(format!("{PREVIEW}/anything?x=1"));
+    let signed_up = send(
         &state,
         "POST",
         "/functions/v1/public-signup",
@@ -467,20 +696,19 @@ async fn a_link_only_sends_the_browser_to_the_app_or_an_allowed_origin() {
     )
     .await;
     let (path, params) = link_in(&emails(&admin, &email).await[0]);
-    assert_eq!(params["redirect_to"], format!("{SITE}/welcome?plan=starter"));
-    let session = fragment(&open(&state, &path).await);
-    assert_ne!(session["access_token"], "forged");
+    assert_eq!(params["redirect_to"], format!("{PREVIEW}/dashboard"));
+    let reply = open_in(&state, &path, signed_up.cookie.as_deref()).await;
+    assert!(
+        reply
+            .location
+            .unwrap()
+            .starts_with(&format!("{PREVIEW}/dashboard#access_token="))
+    );
 }
 
 #[tokio::test]
 async fn a_link_that_is_unknown_expired_of_the_other_kind_or_for_a_banned_account_signs_nobody_in() {
     let (state, admin) = (state().await, admin().await);
-    let refused = |reply: &Reply| {
-        let f = fragment(reply);
-        assert!(reply.location.as_deref().unwrap().starts_with(&format!("{SITE}/")));
-        assert_eq!(f.get("error").map(String::as_str), Some("access_denied"));
-        assert!(!f.contains_key("access_token") && !f.contains_key("refresh_token"));
-    };
     for path in [
         "/auth/v1/verify",
         "/auth/v1/verify?token=&type=signup",
@@ -488,20 +716,17 @@ async fn a_link_that_is_unknown_expired_of_the_other_kind_or_for_a_banned_accoun
         "/auth/v1/verify?token=never-issued&type=magiclink",
         "/auth/v1/verify?token=never-issued",
     ] {
-        refused(&open(&state, path).await);
+        refused(&follow(&state, path).await);
+        refused(&press(&state, path, None).await);
     }
 
     // a sign-up link presented as a recovery link is refused and is not spent by that
     let email = new_email();
-    sign_up(&state, &email, PASSWORD).await;
+    let cookie = sign_up(&state, &email, PASSWORD).await.cookie.unwrap();
     let (path, params) = link_in(&emails(&admin, &email).await[0]);
-    refused(
-        &open(
-            &state,
-            &format!("/auth/v1/verify?token={}&type=recovery", params["token"]),
-        )
-        .await,
-    );
+    let as_recovery = format!("/auth/v1/verify?token={}&type=recovery", params["token"]);
+    refused(&follow(&state, &as_recovery).await);
+    refused(&press(&state, &as_recovery, Some(&cookie)).await);
     assert!(!user_row(&admin, &email).await.unwrap().1);
 
     // expired
@@ -510,68 +735,99 @@ async fn a_link_that_is_unknown_expired_of_the_other_kind_or_for_a_banned_accoun
         .execute(&admin)
         .await
         .unwrap();
-    refused(&open(&state, &path).await);
+    refused(&follow(&state, &path).await);
+    refused(&press(&state, &path, Some(&cookie)).await);
     assert!(!user_row(&admin, &email).await.unwrap().1);
 
-    // banned between sign-up and opening the link
+    // banned between sign-up and using the link
     let email = new_email();
-    sign_up(&state, &email, PASSWORD).await;
+    let cookie = sign_up(&state, &email, PASSWORD).await.cookie.unwrap();
     let (path, _) = link_in(&emails(&admin, &email).await[0]);
     sqlx::query("update auth.users set banned_until = now() + interval '1 day' where email = $1")
         .bind(&email)
         .execute(&admin)
         .await
         .unwrap();
-    refused(&open(&state, &path).await);
+    refused(&follow(&state, &path).await);
+    refused(&press(&state, &path, Some(&cookie)).await);
     assert!(!user_row(&admin, &email).await.unwrap().1);
-    let (sessions,): (i64,) =
-        sqlx::query_as("select count(*) from auth.sessions s join auth.users u on u.id = s.user_id where u.email = $1")
-            .bind(&email)
-            .fetch_one(&admin)
-            .await
-            .unwrap();
-    assert_eq!(sessions, 0);
+    assert_eq!(sessions_of(&admin, &email).await, 0);
 }
 
 #[tokio::test]
-async fn a_link_opened_many_times_at_once_signs_in_once() {
+async fn links_used_at_the_same_moment_sign_in_once_and_none_fails_on_a_deadlock() {
     let (state, admin) = (common::state_with(config(), 10).await, admin().await);
+    // one link, pressed eight times at once
     let email = new_email();
-    sign_up(&state, &email, PASSWORD).await;
+    let cookie = sign_up(&state, &email, PASSWORD).await.cookie.unwrap();
     let (path, _) = link_in(&emails(&admin, &email).await[0]);
     let mut attempts = Vec::new();
     for _ in 0..8 {
-        let (state, path) = (state.clone(), path.clone());
-        attempts.push(tokio::spawn(async move { fragment(&open(&state, &path).await) }));
+        let (state, path, cookie) = (state.clone(), path.clone(), cookie.clone());
+        attempts.push(tokio::spawn(async move {
+            fragment(&press(&state, &path, Some(&cookie)).await)
+        }));
     }
     let mut signed_in = 0;
     for attempt in attempts {
-        if attempt.await.unwrap().contains_key("access_token") {
-            signed_in += 1;
-        }
+        let outcome = attempt.await.unwrap();
+        assert_ne!(outcome.get("error").map(String::as_str), Some("server_error"));
+        signed_in += usize::from(outcome.contains_key("access_token"));
     }
     assert_eq!(signed_in, 1);
-    let (sessions,): (i64,) =
-        sqlx::query_as("select count(*) from auth.sessions s join auth.users u on u.id = s.user_id where u.email = $1")
-            .bind(&email)
-            .fetch_one(&admin)
+    assert_eq!(sessions_of(&admin, &email).await, 1);
+
+    // several different links for one account, all pressed at once: exactly one wins, the rest are refused
+    // cleanly (each locks the account before touching any link, so they queue instead of deadlocking)
+    for _ in 0..3 {
+        let email = new_email();
+        for _ in 0..4 {
+            sign_up(&state, &email, PASSWORD).await;
+        }
+        let paths: Vec<String> = emails(&admin, &email)
             .await
-            .unwrap();
-    assert_eq!(sessions, 1);
+            .iter()
+            .map(|sent| link_in(sent).0)
+            .collect();
+        assert_eq!(paths.len(), 4);
+        let attempts: Vec<_> = paths
+            .into_iter()
+            .map(|path| {
+                let state = state.clone();
+                tokio::spawn(async move { fragment(&press(&state, &path, None).await) })
+            })
+            .collect();
+        let mut signed_in = 0;
+        for attempt in attempts {
+            let outcome = attempt.await.unwrap();
+            assert_ne!(
+                outcome.get("error").map(String::as_str),
+                Some("server_error"),
+                "{outcome:?}"
+            );
+            signed_in += usize::from(outcome.contains_key("access_token"));
+        }
+        assert_eq!(signed_in, 1);
+        assert_eq!(sessions_of(&admin, &email).await, 1);
+    }
 }
 
 // ---- password reset and change -------------------------------------------------------------------------------------
 
-async fn recover(state: &AppState, email: &str) -> Reply {
+async fn recover_from(state: &AppState, email: &str, ip: &str) -> Reply {
     send(
         state,
         "POST",
         &format!("/auth/v1/recover?redirect_to={SITE}/reset-password"),
-        Some(&ip()),
+        Some(ip),
         None,
         Some(json!({ "email": email, "code_challenge": "ignored", "code_challenge_method": "s256" })),
     )
     .await
+}
+
+async fn recover(state: &AppState, email: &str) -> Reply {
+    recover_from(state, email, &ip()).await
 }
 
 #[tokio::test]
@@ -582,9 +838,12 @@ async fn a_reset_link_lets_its_holder_set_a_new_password_and_ends_every_other_se
     let (_, elsewhere) = password_sign_in(&state, &account.email, PASSWORD).await;
     let elsewhere_token = elsewhere["access_token"].as_str().unwrap().to_string();
 
+    // two reset emails are asked for
     let reply = recover(&state, &account.email.to_uppercase()).await;
     assert_eq!((reply.status, &reply.body), (StatusCode::OK, &json!({})));
-    let sent = emails_when(&admin, &account.email, 1).await;
+    emails_when(&admin, &account.email, 1).await;
+    recover(&state, &account.email).await;
+    let sent = emails_when(&admin, &account.email, 2).await;
     assert_eq!(
         (&sent[0]["label"], &sent[0]["subject"]),
         (&json!("recovery"), &json!("Reset your password"))
@@ -595,6 +854,9 @@ async fn a_reset_link_lets_its_holder_set_a_new_password_and_ends_every_other_se
         ("recovery", "https://app.example.test/reset-password")
     );
 
+    // following it shows the page and changes nothing; pressing the button signs the holder in
+    let page = follow(&state, &path).await;
+    assert!(page.status == StatusCode::OK && page.text.contains(&account.email));
     let reply = open(&state, &path).await;
     assert!(
         reply
@@ -605,20 +867,21 @@ async fn a_reset_link_lets_its_holder_set_a_new_password_and_ends_every_other_se
     );
     let session = fragment(&reply);
     assert_eq!(session["type"], "recovery");
-    // opening the link alone changes no password
+    // using the link alone changes no password
     assert_eq!(
         password_sign_in(&state, &account.email, PASSWORD).await.0,
         StatusCode::OK
     );
+    // it worked once: a second use is refused even though no password has been set yet
+    let sessions = sessions_of(&admin, &account.email).await;
+    refused(&open(&state, &path).await);
+    refused(&press(&state, &path, None).await);
+    // and the other reset link stopped working when this one was used
+    refused(&open(&state, &link_in(&sent[1]).0).await);
+    refused(&press(&state, &link_in(&sent[1]).0, None).await);
+    assert_eq!(sessions_of(&admin, &account.email).await, sessions);
 
-    let (status, user) = call(
-        &state,
-        "PUT",
-        "/auth/v1/user",
-        Some(&session["access_token"]),
-        Some(json!({ "password": OTHER_PASSWORD })),
-    )
-    .await;
+    let (status, user) = set_password(&state, &session["access_token"], OTHER_PASSWORD).await;
     assert_eq!(status, StatusCode::OK, "{user}");
     assert_eq!(user["id"], json!(account.id));
     assert!(user.get("encrypted_password").is_none());
@@ -631,7 +894,7 @@ async fn a_reset_link_lets_its_holder_set_a_new_password_and_ends_every_other_se
         password_sign_in(&state, &account.email, OTHER_PASSWORD).await.0,
         StatusCode::OK
     );
-    // the session that set the password lives on; the one from before is over, tokens and all
+    // the session that set the password lives on; the ones from before are over, tokens and all
     assert_eq!(
         call(&state, "GET", "/auth/v1/user", Some(&session["access_token"]), None)
             .await
@@ -652,13 +915,6 @@ async fn a_reset_link_lets_its_holder_set_a_new_password_and_ends_every_other_se
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    // the link is spent
-    assert_eq!(
-        fragment(&open(&state, &path).await)
-            .get("error_code")
-            .map(String::as_str),
-        Some("otp_expired")
-    );
 }
 
 #[tokio::test]
@@ -672,20 +928,37 @@ async fn asking_for_a_reset_answers_the_same_for_an_address_with_no_account_and_
         .execute(&admin)
         .await
         .unwrap();
+    let deleted = common::account(&admin).await;
+    sqlx::query("update auth.users set deleted_at = now() where id = $1")
+        .bind(deleted.id)
+        .execute(&admin)
+        .await
+        .unwrap();
+    let sso = common::account(&admin).await;
+    sqlx::query("update auth.users set is_sso_user = true where id = $1")
+        .bind(sso.id)
+        .execute(&admin)
+        .await
+        .unwrap();
 
-    let a = recover(&state, &unknown).await;
-    let b = recover(&state, &banned.email).await;
-    let c = recover(&state, &known.email).await;
-    for reply in [&a, &b, &c] {
+    for address in [&unknown, &banned.email, &deleted.email, &sso.email, &known.email] {
+        let reply = recover(&state, address).await;
         assert_eq!((reply.status, &reply.body), (StatusCode::OK, &json!({})));
+        assert!(reply.cookie.is_none());
     }
     // the known address's email arrives; by then the others would have too
     emails_when(&admin, &known.email, 1).await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    assert!(emails(&admin, &unknown).await.is_empty());
-    assert!(emails(&admin, &banned.email).await.is_empty());
+    for address in [&unknown, &banned.email, &deleted.email, &sso.email] {
+        assert!(emails(&admin, address).await.is_empty(), "{address}");
+    }
 
-    for bad in [json!({ "email": "nope" }), json!({}), json!({ "email": 7 })] {
+    for bad in [
+        json!({ "email": "nope" }),
+        json!({}),
+        json!({ "email": 7 }),
+        json!({ "email": "a,b@example.test" }),
+    ] {
         let reply = send(&state, "POST", "/auth/v1/recover", Some(&ip()), None, Some(bad)).await;
         assert_eq!(
             (reply.status, &reply.body["error_code"]),
@@ -699,9 +972,9 @@ async fn a_reset_on_a_never_confirmed_account_removes_the_password_someone_else_
     let (state, admin) = (state().await, admin().await);
     let email = new_email();
     // someone else signs up with the owner's address and their own password, and never sees the email
-    sign_up(&state, &email, OTHER_PASSWORD).await;
+    let their_browser = sign_up(&state, &email, OTHER_PASSWORD).await.cookie.unwrap();
 
-    // the owner asks for a reset and opens that link
+    // the owner asks for a reset and uses that link
     recover(&state, &email).await;
     let sent = emails_when(&admin, &email, 2).await;
     let reset = sent.iter().find(|m| m["label"] == "recovery").unwrap();
@@ -716,24 +989,15 @@ async fn a_reset_on_a_never_confirmed_account_removes_the_password_someone_else_
         password_sign_in(&state, &email, OTHER_PASSWORD).await.0,
         StatusCode::BAD_REQUEST
     );
-    // nor does the sign-up link still work
+    // nor does the sign-up link still work, even from the browser that signed up
     let signup = sent.iter().find(|m| m["label"] == "signup").unwrap();
-    assert_eq!(
-        fragment(&open(&state, &link_in(signup).0).await)
-            .get("error_code")
-            .map(String::as_str),
-        Some("otp_expired")
-    );
+    refused(&open_in(&state, &link_in(signup).0, Some(&their_browser)).await);
+    refused(&press(&state, &link_in(signup).0, Some(&their_browser)).await);
 
-    let (status, _) = call(
-        &state,
-        "PUT",
-        "/auth/v1/user",
-        Some(&session["access_token"]),
-        Some(json!({ "password": PASSWORD })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        set_password(&state, &session["access_token"], PASSWORD).await.0,
+        StatusCode::OK
+    );
     assert_eq!(password_sign_in(&state, &email, PASSWORD).await.0, StatusCode::OK);
     assert_eq!(
         password_sign_in(&state, &email, OTHER_PASSWORD).await.0,
@@ -802,19 +1066,102 @@ async fn a_password_change_needs_a_live_session_a_strong_password_and_nothing_el
     );
     assert_eq!(password_sign_in(&state, &other.email, PASSWORD).await.0, StatusCode::OK);
 
-    // a session that has ended cannot change it either
+    // A session that has ended cannot change it either, and is turned away before any slow or counted work:
+    // it uses none of the account's allowance of changes.
     sqlx::query("update auth.sessions set ended_at = now() where id = $1")
         .bind(session)
         .execute(&admin)
         .await
         .unwrap();
-    let (status, body) = put(Some(token), json!({ "password": OTHER_PASSWORD })).await;
-    assert_eq!(
-        (status, &body["error_code"]),
-        (StatusCode::FORBIDDEN, &json!("session_not_found"))
-    );
+    for _ in 0..8 {
+        let (status, body) = put(Some(token.clone()), json!({ "password": OTHER_PASSWORD })).await;
+        assert_eq!(
+            (status, &body["error_code"]),
+            (StatusCode::FORBIDDEN, &json!("session_not_found"))
+        );
+    }
+    let (counted,): (i64,) = sqlx::query_as(
+        "select count(*) from public.rate_limit_log where identifier = $1 and endpoint = 'password:account'",
+    )
+    .bind(account.id.to_string())
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert_eq!(counted, 0);
     assert_eq!(
         password_sign_in(&state, &account.email, PASSWORD).await.0,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn password_changes_are_limited_per_account() {
+    let (state, admin) = (state().await, admin().await);
+    let (account, session) = common::live_session(&admin).await;
+    let token = common::sign(&common::claims(account.id, session), common::SECRET);
+    for round in 0..5 {
+        let password = format!("Changed-password-{round}");
+        assert_eq!(set_password(&state, &token, &password).await.0, StatusCode::OK);
+    }
+    let (status, body) = set_password(&state, &token, OTHER_PASSWORD).await;
+    assert_eq!(
+        (status, &body["error_code"]),
+        (StatusCode::TOO_MANY_REQUESTS, &json!("over_request_rate_limit"))
+    );
+    assert_eq!(
+        password_sign_in(&state, &account.email, "Changed-password-4").await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        password_sign_in(&state, &account.email, OTHER_PASSWORD).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    // another account is unaffected
+    let (other, other_session) = common::live_session(&admin).await;
+    let other_token = common::sign(&common::claims(other.id, other_session), common::SECRET);
+    assert_eq!(
+        set_password(&state, &other_token, OTHER_PASSWORD).await.0,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn a_sign_in_with_the_old_password_that_is_overtaken_by_a_password_change_gets_no_session() {
+    let (state, admin) = (state().await, admin().await);
+    let account = common::account(&admin).await;
+    // Hold the account row, as a password change does, while a sign-in with the current password is under way.
+    let mut change = admin.begin().await.unwrap();
+    sqlx::query("select 1 from auth.users where id = $1 for update")
+        .bind(account.id)
+        .execute(&mut *change)
+        .await
+        .unwrap();
+    let signing_in = {
+        let (state, email) = (state.clone(), account.email.clone());
+        tokio::spawn(async move { password_sign_in(&state, &email, PASSWORD).await })
+    };
+    // the sign-in has checked the password by now and is waiting for the row
+    tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+    assert!(
+        !signing_in.is_finished(),
+        "it waits for the account row before opening a session"
+    );
+    sqlx::query("update auth.users set encrypted_password = $2 where id = $1")
+        .bind(account.id)
+        .bind(bcrypt::hash(OTHER_PASSWORD, 4).unwrap())
+        .execute(&mut *change)
+        .await
+        .unwrap();
+    change.commit().await.unwrap();
+
+    let (status, body) = signing_in.await.unwrap();
+    assert_eq!(
+        (status, &body["error_code"]),
+        (StatusCode::BAD_REQUEST, &json!("invalid_credentials"))
+    );
+    assert_eq!(sessions_of(&admin, &account.email).await, 0);
+    assert_eq!(
+        password_sign_in(&state, &account.email, OTHER_PASSWORD).await.0,
         StatusCode::OK
     );
 }
@@ -857,7 +1204,16 @@ async fn sign_ups_and_resets_are_limited_per_email_address() {
 #[tokio::test]
 async fn sign_ups_are_limited_per_network_address_and_that_address_cannot_be_chosen_by_the_sender() {
     let (state, admin) = (state().await, admin().await);
-    let from = ip();
+    // one network: its addresses differ only in the half a subscriber picks freely
+    let network = ip();
+    let network = network.split("::").next().unwrap().to_string();
+    let neighbour = || {
+        format!(
+            "{network}:{:x}:{:x}:1:2",
+            Uuid::new_v4().as_bytes()[0],
+            Uuid::new_v4().as_bytes()[1]
+        )
+    };
     let post = |ip_header: String, email: String| {
         let state = state.clone();
         async move {
@@ -873,12 +1229,13 @@ async fn sign_ups_are_limited_per_network_address_and_that_address_cannot_be_cho
         }
     };
     for _ in 0..10 {
-        // a different made-up address in front each time: only the last one, written by the hosting layer, counts
-        let reply = post(format!("{}, {from}", ip()), new_email()).await;
+        // A different made-up address in front each time: only the last one, written by the hosting layer,
+        // counts. And a different address of the same network each time: they share one allowance.
+        let reply = post(format!("{}, {}", ip(), neighbour()), new_email()).await;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     }
     let refused_email = new_email();
-    let reply = post(format!("{}, {from}", ip()), refused_email.clone()).await;
+    let reply = post(format!("{}, {}", ip(), neighbour()), refused_email.clone()).await;
     assert_eq!(
         (reply.status, &reply.body["error"]),
         (StatusCode::TOO_MANY_REQUESTS, &json!("rate_limited"))
@@ -915,6 +1272,66 @@ async fn sign_ups_are_limited_per_network_address_and_that_address_cannot_be_cho
         reply.status,
         reply.body
     );
+}
+
+#[tokio::test]
+async fn a_network_over_its_own_limit_cannot_use_up_an_email_addresss_allowance() {
+    let (state, admin) = (state().await, admin().await);
+    let victim = common::account(&admin).await;
+    let flooder = ip();
+    for _ in 0..10 {
+        assert_eq!(
+            recover_from(&state, &new_email(), &flooder).await.status,
+            StatusCode::OK
+        );
+    }
+    // over its limit now: these are refused, and the victim's allowance is not touched by them
+    for _ in 0..5 {
+        assert_eq!(
+            recover_from(&state, &victim.email, &flooder).await.status,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+    }
+    let (counted,): (i64,) = sqlx::query_as(
+        "select count(*) from public.rate_limit_log where identifier = $1 and endpoint = 'recover:email'",
+    )
+    .bind(&victim.email)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert_eq!(counted, 0);
+    // the victim, from their own network, still gets all three of their reset emails
+    for _ in 0..3 {
+        assert_eq!(recover(&state, &victim.email).await.status, StatusCode::OK);
+    }
+    assert_eq!(emails_when(&admin, &victim.email, 3).await.len(), 3);
+
+    // the same on sign-up: a network over its limit does not count against the address it names
+    let (flooder, target) = (ip(), new_email());
+    for _ in 0..10 {
+        send(
+            &state,
+            "POST",
+            "/functions/v1/public-signup",
+            Some(&flooder),
+            None,
+            Some(signup_body(&new_email(), PASSWORD)),
+        )
+        .await;
+    }
+    for _ in 0..6 {
+        let reply = send(
+            &state,
+            "POST",
+            "/functions/v1/public-signup",
+            Some(&flooder),
+            None,
+            Some(signup_body(&target, PASSWORD)),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::TOO_MANY_REQUESTS);
+    }
+    assert_eq!(sign_up(&state, &target, PASSWORD).await.status, StatusCode::OK);
 }
 
 // ---- the spam check ------------------------------------------------------------------------------------------------
@@ -998,6 +1415,13 @@ async fn with_the_spam_check_configured_a_sign_up_without_a_good_answer_is_refus
         ),
         (json!({ "success": "true" }), StatusCode::FORBIDDEN, "captcha_failed"),
         (json!({}), StatusCode::FORBIDDEN, "captcha_failed"),
+        // solved, but the answer does not say on which form
+        (json!({ "success": true }), StatusCode::FORBIDDEN, "captcha_failed"),
+        (
+            json!({ "success": true, "action": "" }),
+            StatusCode::FORBIDDEN,
+            "captcha_failed",
+        ),
         // solved, but on another form
         (
             json!({ "success": true, "action": "demo_request" }),
@@ -1137,7 +1561,8 @@ async fn no_client_role_can_reach_the_account_functions_or_the_links() {
         let statements = [
             "select * from auth.register_account('x@example.test', $1, '{}')",
             "select auth.set_password($2, $2, $1)",
-            "select auth.redeem_one_time_token(convert_to($1, 'UTF8'), 'signup')",
+            "select * from auth.redeem_one_time_token(sha256(convert_to($1, 'UTF8')), 'signup', null)",
+            "select auth.issue_one_time_token($2, 'recovery', sha256(convert_to($1, 'UTF8')), interval '1 hour', null, null, null)",
             "select count(*) from auth.one_time_tokens where pending_password_hash = $1 or user_id = $2",
         ];
         for statement in statements {
@@ -1178,6 +1603,8 @@ async fn the_sign_in_login_itself_changes_accounts_only_through_the_three_functi
         "insert into auth.users (id, email, encrypted_password) values ($2, 'direct@example.test', $1)",
         "delete from auth.users where id = $2 and $1 <> ''",
         "update auth.one_time_tokens set used_at = null where user_id = $2 and $1 <> ''",
+        "insert into auth.one_time_tokens (user_id, purpose, token_hash, pending_password_hash, expires_at) \
+         values ($2, 'signup', sha256(convert_to($1, 'UTF8')), $1, now() + interval '1 hour')",
     ] {
         let error = sqlx::query(statement)
             .bind(&hash)
@@ -1219,6 +1646,8 @@ async fn the_sign_in_login_itself_changes_accounts_only_through_the_three_functi
     }
     for (email, hash) in [
         ("Upper@example.test", hash.as_str()),
+        ("x<victim@example.test>", hash.as_str()),
+        ("a,b@example.test", hash.as_str()),
         ("no-at-sign", hash.as_str()),
         ("ok@example.test", "plain"),
     ] {
@@ -1229,6 +1658,67 @@ async fn the_sign_in_login_itself_changes_accounts_only_through_the_three_functi
             .await;
         assert!(result.is_err(), "{email} {hash}");
     }
+    // a link is written only under the function's conditions
+    let unconfirmed = Uuid::new_v4();
+    sqlx::query("insert into auth.users (id, aud, role, email, created_at, updated_at) values ($1, 'authenticated', 'authenticated', $2, now(), now())")
+        .bind(unconfirmed)
+        .bind(new_email())
+        .execute(&admin)
+        .await
+        .unwrap();
+    let issue = |user: Uuid, purpose: &'static str, lifetime: &'static str, pending: Option<String>| {
+        let service = service.clone();
+        async move {
+            sqlx::query("select auth.issue_one_time_token($1, $2, sha256(convert_to($3, 'UTF8')), $4::text::interval, $5, null, null)")
+                .bind(user)
+                .bind(purpose)
+                .bind(Uuid::new_v4().to_string())
+                .bind(lifetime)
+                .bind(pending)
+                .execute(&service)
+                .await
+        }
+    };
+    let cases = [
+        ("a sign-up link with no password", unconfirmed, "signup", "1 hour", None),
+        (
+            "a sign-up link with a plain password",
+            unconfirmed,
+            "signup",
+            "1 hour",
+            Some(OTHER_PASSWORD.to_string()),
+        ),
+        (
+            "a sign-up link for a confirmed account",
+            account.id,
+            "signup",
+            "1 hour",
+            Some(hash.clone()),
+        ),
+        (
+            "a recovery link that carries a password",
+            account.id,
+            "recovery",
+            "1 hour",
+            Some(hash.clone()),
+        ),
+        ("a link that lasts a week", account.id, "recovery", "7 days", None),
+        (
+            "a link that has already expired",
+            account.id,
+            "recovery",
+            "-1 hour",
+            None,
+        ),
+        ("an unknown kind of link", account.id, "magiclink", "1 hour", None),
+        ("a link for nobody", Uuid::new_v4(), "recovery", "1 hour", None),
+    ];
+    for (what, user, purpose, lifetime, pending) in cases {
+        assert!(issue(user, purpose, lifetime, pending).await.is_err(), "{what}");
+    }
+    assert!(issue(unconfirmed, "signup", "1 day", Some(hash.clone())).await.is_ok());
+    assert!(issue(account.id, "recovery", "1 hour", None).await.is_ok());
+
     let (unchanged,): (bool,) = sqlx::query_as("select encrypted_password <> $2 from auth.users where id = $1")
         .bind(account.id)
         .bind(&hash)
@@ -1246,28 +1736,34 @@ async fn the_sign_in_login_itself_changes_accounts_only_through_the_three_functi
 async fn housekeeping_removes_links_long_past_their_expiry() {
     let (state, admin) = (state().await, admin().await);
     let account = common::account(&admin).await;
-    for (hash, expires) in [
+    for (name, expires) in [
         ("old", "now() - interval '2 days'"),
         ("recent", "now() - interval '1 hour'"),
         ("live", "now() + interval '1 hour'"),
     ] {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "insert into auth.one_time_tokens (user_id, purpose, token_hash, expires_at) \
-             values ($1, 'recovery', convert_to($2, 'UTF8'), {expires})"
+             values ($1, 'recovery', sha256(convert_to($2, 'UTF8')), {expires})"
         )))
         .bind(account.id)
-        .bind(format!("{hash}-{}", account.id))
+        .bind(format!("{name}-{}", account.id))
         .execute(&admin)
         .await
         .unwrap();
     }
     protectorcare_api::signin::housekeeping(&state).await.unwrap();
-    let left: Vec<(String,)> = sqlx::query_as(
-        "select split_part(convert_from(token_hash, 'UTF8'), '-', 1) from auth.one_time_tokens where user_id = $1 order by 1",
-    )
-    .bind(account.id)
-    .fetch_all(&admin)
-    .await
-    .unwrap();
-    assert_eq!(left.into_iter().map(|(h,)| h).collect::<Vec<_>>(), ["live", "recent"]);
+    let mut left = Vec::new();
+    for name in ["old", "recent", "live"] {
+        let (there,): (bool,) = sqlx::query_as(
+            "select exists (select 1 from auth.one_time_tokens where token_hash = sha256(convert_to($1, 'UTF8')))",
+        )
+        .bind(format!("{name}-{}", account.id))
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+        if there {
+            left.push(name);
+        }
+    }
+    assert_eq!(left, ["recent", "live"]);
 }

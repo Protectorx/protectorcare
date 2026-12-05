@@ -60,7 +60,7 @@ pub fn router() -> Router<AppState> {
         .route("/token", post(token))
         .route("/user", get(user).put(crate::account::change_password))
         .route("/logout", post(logout))
-        .route("/verify", get(crate::account::verify))
+        .route("/verify", get(crate::account::verify).post(crate::account::confirm))
         .route("/recover", post(crate::account::recover))
 }
 
@@ -228,6 +228,7 @@ async fn password_grant(state: &AppState, body: TokenBody, headers: &HeaderMap) 
         .filter(|h| usable_hash(h));
     let has_password = stored.is_some();
     let hash = stored.unwrap_or_else(|| DUMMY_HASH.clone());
+    let checked = hash.clone();
     let candidate = if plausible { password } else { String::new() };
     let permit = tokio::time::timeout(PASSWORD_CHECK_WAIT, state.password_checks.clone().acquire_owned()).await;
     let Ok(Ok(permit)) = permit else {
@@ -243,7 +244,7 @@ async fn password_grant(state: &AppState, body: TokenBody, headers: &HeaderMap) 
     };
     let password_ok = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        match bcrypt::verify(&candidate, &hash) {
+        match bcrypt::verify(&candidate, &checked) {
             Ok(matched) => matched,
             // a stored value that looks like a hash but is not one: still spend the time, then refuse
             Err(_) => bcrypt::verify(&candidate, &DUMMY_HASH).is_ok_and(|_| false),
@@ -271,7 +272,22 @@ async fn password_grant(state: &AppState, body: TokenBody, headers: &HeaderMap) 
         return Err(bad_request("email_not_confirmed", "Email not confirmed"));
     }
 
+    // The account row is locked and read again: if the password was changed (or the account banned) while this
+    // one was being checked, the check no longer counts. A password change locks the same row, so the two are
+    // decided one after the other and a change always ends a session opened with the old password.
     let mut tx = state.auth_pool.begin().await?;
+    let current: Option<(Option<String>, bool)> = sqlx::query_as(
+        "select u.encrypted_password::text, \
+                (u.deleted_at is null and u.email_confirmed_at is not null \
+                 and (u.banned_until is null or u.banned_until <= now())) \
+           from auth.users u where u.id = $1 for update",
+    )
+    .bind(account.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if current != Some((Some(hash), true)) {
+        return Err(invalid_credentials());
+    }
     let (account, session_id, refresh_token) = open_session(&mut tx, state, account.id, headers, now).await?;
     // Build the answer before committing: if signing fails, no session is left behind.
     let response = session_response(state, &account, session_id, "aal1", "password", refresh_token, now)?;

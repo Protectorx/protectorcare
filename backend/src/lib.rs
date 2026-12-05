@@ -38,6 +38,10 @@ pub struct AppState {
     pub(crate) rest_slots: Arc<Semaphore>,
     pub(crate) rest_slots_anon: Arc<Semaphore>,
     pub(crate) rate_limiter: Arc<functions::RateLimiter>,
+    /// Spam-check answers being verified at once.
+    pub(crate) turnstile_checks: Arc<Semaphore>,
+    /// Reset emails being prepared after their request was answered.
+    pub(crate) reset_emails: Arc<Semaphore>,
 }
 
 impl AppState {
@@ -67,6 +71,8 @@ impl AppState {
             rest_slots: Arc::new(Semaphore::new(rest::MAX_IN_FLIGHT_SIGNED_IN)),
             rest_slots_anon: Arc::new(Semaphore::new(rest::MAX_IN_FLIGHT_ANON)),
             rate_limiter: Arc::default(),
+            turnstile_checks: Arc::new(Semaphore::new(net::MAX_TURNSTILE_CHECKS)),
+            reset_emails: Arc::new(Semaphore::new(account::MAX_RESET_EMAILS_IN_PROGRESS)),
         }
     }
 }

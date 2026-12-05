@@ -10,16 +10,37 @@ use serde_json::{Value, json};
 use std::convert::Infallible;
 use std::net::{IpAddr, SocketAddr};
 
-/// The visitor's address, for rate limits. `unknown` when it cannot be told, so such requests share one allowance
-/// instead of escaping the limit.
-pub(crate) struct ClientIp(pub String);
+/// The visitor's address. `unknown` when it cannot be told, so such requests share one allowance instead of
+/// escaping the limit.
+pub(crate) struct ClientIp {
+    /// The address itself, for the spam check.
+    pub address: String,
+    /// What rate limits count under: the address, or for IPv6 its /64 network (one subscriber holds a whole /64,
+    /// so counting single addresses there would count nothing).
+    pub bucket: String,
+}
+
+/// The same address always in the same form: an IPv4 address written as IPv6 is that IPv4 address.
+fn canonical(ip: IpAddr) -> IpAddr {
+    ip.to_canonical()
+}
+
+fn bucket(ip: IpAddr) -> String {
+    match ip {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+    }
+}
 
 pub(crate) const UNKNOWN_IP: &str = "unknown";
 
 /// The address the hosting layer reported in `value`: the last entry of a comma-separated list, which is the one
 /// written by the layer nearest to this service. Earlier entries are whatever the sender typed.
 fn reported_address(value: &str) -> Option<IpAddr> {
-    value.rsplit(',').next()?.trim().parse().ok()
+    value.rsplit(',').next()?.trim().parse().ok().map(canonical)
 }
 
 impl FromRequestParts<AppState> for ClientIp {
@@ -40,9 +61,18 @@ impl FromRequestParts<AppState> for ClientIp {
             None => parts
                 .extensions
                 .get::<ConnectInfo<SocketAddr>>()
-                .map(|ConnectInfo(addr)| addr.ip()),
+                .map(|ConnectInfo(addr)| canonical(addr.ip())),
         };
-        Ok(Self(ip.map_or_else(|| UNKNOWN_IP.into(), |ip| ip.to_string())))
+        Ok(match ip {
+            Some(ip) => Self {
+                address: ip.to_string(),
+                bucket: bucket(ip),
+            },
+            None => Self {
+                address: UNKNOWN_IP.into(),
+                bucket: UNKNOWN_IP.into(),
+            },
+        })
     }
 }
 
@@ -52,9 +82,14 @@ fn refused(status: StatusCode, error: &str, message: &str) -> FnError {
 
 const TRY_AGAIN: &str = "The verification check failed. Please complete it again and resubmit.";
 
+/// How many answers are checked with Cloudflare at once; a request that cannot get a turn in time is refused.
+pub(crate) const MAX_TURNSTILE_CHECKS: usize = 32;
+const TURNSTILE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Check a Turnstile answer with Cloudflare. With no secret configured the check is skipped (the form stays open
 /// and its rate limits still apply). With one, it fails closed: no token, Cloudflare unreachable, or a token
-/// Cloudflare does not accept for this form, and the request is refused with a message the visitor can act on.
+/// Cloudflare does not say was solved on this very form, and the request is refused with a message the visitor
+/// can act on.
 pub(crate) async fn verify_turnstile(
     state: &AppState,
     token: Option<&Value>,
@@ -85,6 +120,9 @@ pub(crate) async fn verify_turnstile(
             "We couldn't verify the spam check just now. Please try again in a minute. \
              Please email hello@prtcas.com.au and we'll help directly.",
         )
+    };
+    let Ok(Ok(_turn)) = tokio::time::timeout(TURNSTILE_WAIT, state.turnstile_checks.acquire()).await else {
+        return Err(unavailable());
     };
     let answer = state
         .outbound
@@ -119,12 +157,8 @@ pub(crate) async fn verify_turnstile(
             },
         ));
     }
-    // a token solved on another form is not an answer for this one
-    if body
-        .get("action")
-        .and_then(Value::as_str)
-        .is_some_and(|action| !action.is_empty() && action != expected_action)
-    {
+    // a token solved on another form, or one that does not say which form, is not an answer for this one
+    if body.get("action").and_then(Value::as_str) != Some(expected_action) {
         return Err(refused(StatusCode::FORBIDDEN, "captcha_failed", TRY_AGAIN));
     }
     Ok(())
@@ -144,5 +178,17 @@ mod tests {
         for bad in ["", "unknown", "203.0.113.9, ", "203.0.113.9:1234", "not an address"] {
             assert_eq!(ip(bad), None, "{bad:?}");
         }
+        // one address, one form
+        assert_eq!(ip("::ffff:203.0.113.9").as_deref(), Some("203.0.113.9"));
+    }
+
+    #[test]
+    fn limits_count_an_ipv6_network_not_each_of_its_addresses() {
+        let of = |v: &str| bucket(reported_address(v).unwrap());
+        assert_eq!(of("203.0.113.9"), "203.0.113.9");
+        assert_eq!(of("::ffff:203.0.113.9"), "203.0.113.9");
+        assert_eq!(of("2001:db8:1:2:aaaa:bbbb:cccc:dddd"), "2001:db8:1:2::/64");
+        assert_eq!(of("2001:db8:1:2::1"), of("2001:db8:1:2:ffff:ffff:ffff:ffff"));
+        assert_ne!(of("2001:db8:1:2::1"), of("2001:db8:1:3::1"));
     }
 }

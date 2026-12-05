@@ -66,13 +66,16 @@ Known limits:
 
 ## Accounts: sign-up, emailed links, password reset
 
-The `public-signup` function, `GET /auth/v1/verify`, `POST /auth/v1/recover` and `PUT /auth/v1/user` (password
-only). What they guarantee is listed at the top of `src/account.rs` and pinned by `tests/account.rs`.
+The `public-signup` function, `/auth/v1/verify` (GET shows a page, POST uses the link), `POST /auth/v1/recover`
+and `PUT /auth/v1/user` (password only). What they guarantee is listed at the top of `src/account.rs` and pinned
+by `tests/account.rs`.
 
-An account is created, confirmed or given a new password only by three database functions
-(`auth.register_account`, `auth.redeem_one_time_token`, `auth.set_password` in `db/compat/10_auth.sql`), which
-only the sign-in service's login may call. That login has no insert, delete or password privilege on the
-accounts table itself.
+An account is created, a link issued or spent, and a password set only by database functions
+(`auth.register_account`, `auth.issue_one_time_token`, `auth.redeem_one_time_token`, `auth.set_password` in
+`db/compat/10_auth.sql`), which only the sign-in service's login may call. That login has no insert, delete or
+password privilege on the accounts table and cannot write a link directly. It does own the session tables, so
+this narrows what a mistake in the service can do; it is not a barrier against someone who has taken over that
+login.
 
 Emails are not sent by this service. A message is written to the `auth_emails` queue and `email_send_log`, the
 same ones the platform's email dispatcher reads. Until that dispatcher is ported and running, queued emails
@@ -81,25 +84,47 @@ wait; in development, read the link from the queue:
 
 Differences from the hosted auth service this replaces, on purpose:
 
-- The password typed at sign-up takes effect when that sign-up's own link is opened. Before, a second sign-up
-  for an unconfirmed address did not change the stored password, so whoever typed an address first chose the
-  password its owner would later confirm.
-- A reset link opened on a never-confirmed account removes the password typed at sign-up.
-- A password change ends every other session of the account.
+- Following an emailed link changes nothing. It shows a page naming the account, with one button; pressing the
+  button uses the link. A mail scanner that fetches every link no longer confirms an account or spends a link.
+- The password typed at sign-up takes effect only when the link is used in the browser that signed up (a
+  cookie marks it). Used in any other browser, the link confirms the address and the person lands on the
+  "choose a password" page instead. Before, whoever typed an address first chose the password its owner would
+  later confirm. The cost: someone who signs up on one device and opens the email on another is asked to choose
+  their password again.
+- A reset link used on a never-confirmed account removes the password typed at sign-up.
+- A link ends on one fixed page per kind (`/dashboard` after sign-up, `/reset-password` after a reset), on the
+  app's own address or an allowed origin. The `redirect_to` a request sends contributes its origin only.
+- A password change ends every other session of the account, and a sign-in with the old password that was
+  under way at that moment gets no session.
 - A link carries the session after the `#` of the address. The browser client's code exchange (PKCE) for reset
   links is not used, so a reset link works in any browser, not only the one that asked for it.
+- Addresses are accepted in a narrow plain form only (letters, digits and `._%+'-` before the `@`).
+- The spam check must say the answer was solved on the sign-up form (`action = signup`).
 
 Known limits:
 
-- Opening a link spends it. Mail scanners that open every link in a message will spend it before the person
-  does (the hosted service behaved the same way). A confirmation page with a button would fix it.
+- Someone can send their own valid link to another person. If that person presses the button they are signed
+  in to the sender's account (the page names the account, which is the only warning). Binding reset links to
+  the requesting browser would close it and was given up for the any-browser behaviour above.
 - The sign-up answer says whether an address already has a confirmed account, as before; the form shows it.
-  The spam check and the per-address limits are what stand in the way of using that to test many addresses.
+  The spam check and the limits are what stand in the way of using that to test many addresses.
 - Five sign-ups or three resets an hour per email address: someone who knows an address can use up its
-  allowance and delay that person's own email for up to an hour.
+  allowance, from several networks, and delay that person's own email for up to an hour. One network can do it
+  for at most ten addresses an hour. Password reset has no spam check.
+- Limits count an IPv4 address or an IPv6 /64. Someone with a larger IPv6 allocation has more allowances.
 - With `CLIENT_IP_HEADER` unset behind a proxy, every visitor shares the proxy's address and so one allowance.
-  With it set where requests can bypass the proxy, the address can be forged.
+  With it set where requests can bypass the proxy, the address can be forged. The last entry of the header is
+  used, which is right when exactly one trusted layer writes it; behind two, name a header the outer one sets
+  alone (for example `cf-connecting-ip`).
+- Accounts that never confirm are not removed, and their rows in `rate_limit_log` are cleaned only by the
+  schema's existing job, which nothing runs yet.
 - `Settings` changes a password with a live session alone; the current password is not asked for (as before).
+  A stolen access token is enough, within its hour, to change the password five times an hour.
+- With `TURNSTILE_SECRET_KEY` unset the spam check is skipped, with a warning in the log for each sign-up.
+- The session travels in the `Location` header of the redirect: whatever sits in front of this service must
+  not log response headers. The link's token is in the query of the request that shows the page, so it can
+  appear in access logs; it is spent by the button press, and expires.
+- A session begun from a link reports `amr` "password" after its first refresh.
 - The HTTPS client checks certificates against the operating system's store: the container image needs
   `ca-certificates`. `tests/account.rs` has a test of the real connection to Cloudflare that runs only with
   `cargo test -- --ignored`.
