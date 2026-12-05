@@ -35,6 +35,9 @@ To start the service, set these and `cargo run` (it listens on `127.0.0.1:8787` 
 | `SESSION_IDLE_SECONDS` | a session not refreshed for this long ends (default 7 days) |
 | `SESSION_MAX_SECONDS` | a session ends this long after sign-in regardless (default 30 days) |
 | `ALLOWED_ORIGINS` | comma-separated browser origins allowed to call the API, each `scheme://host[:port]` with no path or wildcard (default none) |
+| `SITE_URL` | the app's own address, `scheme://host[:port]`. Links in emails point here. Unset: sign-up and password reset are not served |
+| `TURNSTILE_SECRET_KEY` | the Cloudflare Turnstile secret for the sign-up form. Unset: the spam check is skipped (a warning is logged) |
+| `CLIENT_IP_HEADER` | the header in which the hosting layer reports the visitor's address, for example `cf-connecting-ip` or `x-forwarded-for`. Set it only when every request passes through that layer. Unset: the connection's own address is used |
 
 Settings are checked at start-up; an unsafe or meaningless value stops the service with the reason.
 
@@ -58,8 +61,48 @@ Known limits:
   both the secret and an old refresh token of a live session could compute the current one.
 - Two accounts whose emails differ only by letter case: the older one is the one that signs in.
 - The 3-second wait for a password-check turn has no test of its own.
-- Not built: sign-up, email confirmation, password reset and change, MFA, Google and SSO sign-in, and the admin
-  calls edge functions make (create, invite, list and delete users).
+- Not built: MFA, Google and SSO sign-in, email change, and the admin calls edge functions make (create,
+  invite, list and delete users).
+
+## Accounts: sign-up, emailed links, password reset
+
+The `public-signup` function, `GET /auth/v1/verify`, `POST /auth/v1/recover` and `PUT /auth/v1/user` (password
+only). What they guarantee is listed at the top of `src/account.rs` and pinned by `tests/account.rs`.
+
+An account is created, confirmed or given a new password only by three database functions
+(`auth.register_account`, `auth.redeem_one_time_token`, `auth.set_password` in `db/compat/10_auth.sql`), which
+only the sign-in service's login may call. That login has no insert, delete or password privilege on the
+accounts table itself.
+
+Emails are not sent by this service. A message is written to the `auth_emails` queue and `email_send_log`, the
+same ones the platform's email dispatcher reads. Until that dispatcher is ported and running, queued emails
+wait; in development, read the link from the queue:
+`select message ->> 'text' from pgmq.q_auth_emails order by msg_id desc limit 1`.
+
+Differences from the hosted auth service this replaces, on purpose:
+
+- The password typed at sign-up takes effect when that sign-up's own link is opened. Before, a second sign-up
+  for an unconfirmed address did not change the stored password, so whoever typed an address first chose the
+  password its owner would later confirm.
+- A reset link opened on a never-confirmed account removes the password typed at sign-up.
+- A password change ends every other session of the account.
+- A link carries the session after the `#` of the address. The browser client's code exchange (PKCE) for reset
+  links is not used, so a reset link works in any browser, not only the one that asked for it.
+
+Known limits:
+
+- Opening a link spends it. Mail scanners that open every link in a message will spend it before the person
+  does (the hosted service behaved the same way). A confirmation page with a button would fix it.
+- The sign-up answer says whether an address already has a confirmed account, as before; the form shows it.
+  The spam check and the per-address limits are what stand in the way of using that to test many addresses.
+- Five sign-ups or three resets an hour per email address: someone who knows an address can use up its
+  allowance and delay that person's own email for up to an hour.
+- With `CLIENT_IP_HEADER` unset behind a proxy, every visitor shares the proxy's address and so one allowance.
+  With it set where requests can bypass the proxy, the address can be forged.
+- `Settings` changes a password with a live session alone; the current password is not asked for (as before).
+- The HTTPS client checks certificates against the operating system's store: the container image needs
+  `ca-certificates`. `tests/account.rs` has a test of the real connection to Cloudflare that runs only with
+  `cargo test -- --ignored`.
 
 ## The bridge to the data API
 
@@ -106,6 +149,7 @@ Known limits:
 | Function | Notes |
 | --- | --- |
 | `rate-limit` | The count the sign-in, sign-up, reset and demo forms ask before submitting. In memory per running service, as before; the limits that protect accounts are enforced in `signin`. |
+| `public-signup` | The public sign-up form: spam check, limits, an unconfirmed account and its confirmation email. See "Accounts" above. |
 | `atomic-onboard` | A new login creates its organisation. One transaction, so it is all or nothing. Holds no module list or caps: `plan_default_modules` and `plan_max_modules` in the schema decide them. Sample data (`seed_demo_data`) is not ported: the organisation is created and the answer says the sample set was not loaded. |
 
 A function that must act beyond the caller's own rights runs its transaction as `service_role`, after checking

@@ -18,6 +18,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/rate-limit", post(rate_limit::handle))
         .route("/atomic-onboard", post(onboard::handle))
+        .route("/public-signup", post(crate::account::sign_up))
 }
 
 /// An answer in the shape the edge functions used: a status and a JSON body, usually `{ error, detail }`.

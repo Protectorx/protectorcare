@@ -4,11 +4,14 @@
 //! (`db::begin`). Row-level security and the schema's own functions then decide what the caller may see or do,
 //! exactly as they are tested in `supabase/tests`.
 
+pub mod account;
 pub mod auth;
 pub mod config;
 pub mod db;
 pub mod error;
 pub mod functions;
+mod mail;
+mod net;
 pub mod rest;
 pub mod routes;
 pub mod signin;
@@ -29,6 +32,8 @@ pub struct AppState {
     pub(crate) password_checks: Arc<Semaphore>,
     /// For the bridge to the data API.
     pub(crate) http: reqwest::Client,
+    /// For calls to services outside (the spam check). HTTPS, with certificates checked against the system's.
+    pub(crate) outbound: reqwest::Client,
     /// The bridge's requests in flight: signed-in callers, and signed-out callers separately.
     pub(crate) rest_slots: Arc<Semaphore>,
     pub(crate) rest_slots_anon: Arc<Semaphore>,
@@ -50,6 +55,12 @@ impl AppState {
                 .connect_timeout(std::time::Duration::from_secs(3))
                 .timeout(rest_timeout)
                 .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("an HTTP client with only time limits set"),
+            outbound: reqwest::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(3))
+                .timeout(std::time::Duration::from_secs(8))
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .expect("an HTTP client with only time limits set"),

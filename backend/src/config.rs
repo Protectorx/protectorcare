@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 
 /// The longest lifetime any setting may ask for: 400 days, in seconds.
 const MAX_SECONDS: i64 = 400 * 24 * 3600;
+pub const DEFAULT_TURNSTILE_VERIFY_URL: &str = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
 pub struct Config {
     /// Connection string for the `authenticator` login (never a superuser: it must not bypass row-level security).
@@ -27,6 +28,17 @@ pub struct Config {
     pub session_max_seconds: i64,
     /// Browser origins allowed to call the API. Empty means no cross-origin browser access.
     pub allowed_origins: Vec<String>,
+    /// The app's own address (scheme://host[:port]). Links in emails point here, and it is where a link sends the
+    /// browser when the request named no allowed address. Unset: sign-up and password reset are not served.
+    pub site_url: Option<String>,
+    /// The secret for Cloudflare Turnstile, the spam check on the public sign-up form. Unset: the check is skipped.
+    pub turnstile_secret: Option<String>,
+    /// Where a Turnstile answer is verified. Only tests change it.
+    pub turnstile_verify_url: String,
+    /// The request header in which the hosting layer reports the visitor's address (for example
+    /// `cf-connecting-ip` or `x-forwarded-for`). Set it only when every request really passes through that layer:
+    /// anyone else could put any address in it. Unset: the address of the connection itself is used.
+    pub client_ip_header: Option<String>,
 }
 
 impl Config {
@@ -101,6 +113,38 @@ impl Config {
             allowed_origins.push(origin.to_string());
         }
 
+        let is_origin = |origin: &str| {
+            (origin.starts_with("https://") || origin.starts_with("http://"))
+                && !origin.ends_with('/')
+                && !origin.contains('*')
+                && origin.parse::<axum::http::HeaderValue>().is_ok()
+                && origin.splitn(4, '/').count() == 3
+                && reqwest::Url::parse(origin).is_ok_and(|u| u.host_str().is_some() && u.username().is_empty())
+        };
+        let site_url = var("SITE_URL").filter(|u| !u.is_empty());
+        if let Some(url) = &site_url {
+            anyhow::ensure!(
+                is_origin(url),
+                "SITE_URL must be the app's address: scheme://host[:port], no path"
+            );
+        }
+        let turnstile_verify_url = var("TURNSTILE_VERIFY_URL")
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| DEFAULT_TURNSTILE_VERIFY_URL.into());
+        anyhow::ensure!(
+            reqwest::Url::parse(&turnstile_verify_url).is_ok_and(|u| matches!(u.scheme(), "https" | "http")),
+            "TURNSTILE_VERIFY_URL must be an http(s) address"
+        );
+        let client_ip_header = var("CLIENT_IP_HEADER")
+            .filter(|h| !h.is_empty())
+            .map(|h| h.to_ascii_lowercase());
+        if let Some(name) = &client_ip_header {
+            anyhow::ensure!(
+                axum::http::HeaderName::from_bytes(name.as_bytes()).is_ok(),
+                "CLIENT_IP_HEADER must be a header name"
+            );
+        }
+
         let config = Self {
             database_url: required("DATABASE_URL")?,
             auth_database_url: required("AUTH_DATABASE_URL")?,
@@ -114,6 +158,10 @@ impl Config {
             session_idle_seconds: seconds("SESSION_IDLE_SECONDS", 7 * 24 * 3600)?,
             session_max_seconds: seconds("SESSION_MAX_SECONDS", 30 * 24 * 3600)?,
             allowed_origins,
+            site_url,
+            turnstile_secret: var("TURNSTILE_SECRET_KEY").filter(|k| !k.is_empty()),
+            turnstile_verify_url,
+            client_ip_header,
         };
         anyhow::ensure!(
             config.session_idle_seconds > config.access_token_ttl,
@@ -171,6 +219,34 @@ mod tests {
         .unwrap();
         assert_eq!(c.allowed_origins, ["https://app.example.test", "http://localhost:8080"]);
         assert_eq!(c.anon_key.as_deref(), Some("public-key"));
+    }
+
+    #[test]
+    fn the_site_address_spam_check_and_client_address_settings() {
+        let c = config(&[]).unwrap();
+        assert_eq!((c.site_url, c.turnstile_secret, c.client_ip_header), (None, None, None));
+        assert_eq!(c.turnstile_verify_url, DEFAULT_TURNSTILE_VERIFY_URL);
+        let c = config(&[
+            ("SITE_URL", "https://app.example.test"),
+            ("TURNSTILE_SECRET_KEY", "s3cret"),
+            ("CLIENT_IP_HEADER", "CF-Connecting-IP"),
+        ])
+        .unwrap();
+        assert_eq!(c.site_url.as_deref(), Some("https://app.example.test"));
+        assert_eq!(c.turnstile_secret.as_deref(), Some("s3cret"));
+        assert_eq!(c.client_ip_header.as_deref(), Some("cf-connecting-ip"));
+        for bad in [
+            ("SITE_URL", "app.example.test"),
+            ("SITE_URL", "https://app.example.test/"),
+            ("SITE_URL", "https://app.example.test/path"),
+            ("SITE_URL", "https://user@app.example.test"),
+            ("SITE_URL", "javascript://x"),
+            ("TURNSTILE_VERIFY_URL", "ftp://example.test"),
+            ("TURNSTILE_VERIFY_URL", "not a url"),
+            ("CLIENT_IP_HEADER", "bad header"),
+        ] {
+            assert!(config(&[bad]).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
