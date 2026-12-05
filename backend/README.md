@@ -39,6 +39,7 @@ To start the service, set these and `cargo run` (it listens on `127.0.0.1:8787` 
 | `TURNSTILE_SECRET_KEY` | the Cloudflare Turnstile secret for the sign-up form. Unset: the spam check is skipped (a warning is logged) |
 | `SES_AWS_ACCESS_KEY_ID`, `SES_AWS_SECRET_ACCESS_KEY` | Amazon SES credentials for outgoing email, set together. Unset: nothing is sent and queued email waits |
 | `SES_AWS_REGION` | the region email is sent through (default `ap-southeast-2`) |
+| `SES_ENDPOINT` | where SES is reached, instead of the region's own address. For tests: must be HTTPS or a local address |
 | `SES_CONFIGURATION_SET` | the SES configuration set for platform email (it routes bounce and complaint events) |
 | `CLIENT_IP_HEADER` | the header in which the hosting layer reports the visitor's address, for example `cf-connecting-ip` or `x-forwarded-for`. Set it only when every request passes through that layer. Unset: the connection's own address is used |
 
@@ -159,16 +160,26 @@ Differences from the edge function, on purpose:
 
 - No endpoint and no service token. The old function was called over HTTP by a database job every two minutes;
   this runs every ten seconds.
-- Trouble on SES's side pauses all sending and costs no message anything: unreachable or a server error (60
-  seconds), "slow down" (60 seconds), the account refused (10 minutes: a 403 means wrong or rotated
-  credentials, a missing permission or a clock far off; SES also says so when an account is suspended or its
-  sending paused). Before, a server error counted against each message, and a 403 moved a message to the
-  dead-letter queue on every run. Only a message SES rejects as itself unacceptable is counted as failed, and
-  it is set aside after five failures. A 403 for a message sent from a tenant's own domain counts against that
-  message alone, since it may be about that one domain.
+- Trouble on SES's side pauses all sending and costs no message anything. Unreachable, a server error or "slow
+  down": 60 seconds. The account refused, the day's quota used up, or the platform's own set-up wrong (a
+  configuration set that does not exist, a mail-from domain not verified): 10 minutes. A 403 means wrong or
+  rotated credentials, a missing permission or a clock far off, and pauses too. Before, a server error counted
+  against each message, and a 403 moved a message to the dead-letter queue on every run. Only a message SES
+  rejects as itself unacceptable is counted as failed, and it is set aside after five failures.
+- Three platform messages rejected one after another, with none accepted in between, also pause sending for 10
+  minutes: that pattern is a set-up fault (the platform's address not verified where mail is sent from), not
+  three bad messages.
+- A refusal that is about one tenant's own domain (no permission for it, its sending switched off) counts
+  against that message alone.
+- A message that was in front the last five times sending paused goes to the back of its batch, so that if it
+  is what SES chokes on, the others are not stuck behind it. Each pause is noted against the message in front
+  (`rate_limited` in the send log), never as a failure.
 - What kind of error SES returned is read from its error type, not searched for in the text of the answer.
-- "Sent" is logged and the message removed from its queue in one transaction, retried if it fails; and so is
-  an unsubscribe (token used, address suppressed). Before, each was two separate writes.
+- Each message is handled under locks on its place in the queue, its id and its idempotency key, held while
+  SES is called. "Sent" is logged and the message removed from its queue in that same transaction, retried
+  there if it fails; an unsubscribe (token used, address suppressed) is one transaction too. Before, each was
+  two separate writes and nothing stopped two runs sending the same message.
+- A display name is cut at 60 characters and cannot contain `@` or an encoded word.
 - The `From` of a platform message is always rebuilt from one address and a display name, never passed through
   as the message wrote it, and a reply-to must be one plain address.
 - A message whose recipient is not a single plain address, or that has no subject or no body, goes to the
@@ -182,14 +193,26 @@ Differences from the edge function, on purpose:
 Known limits:
 
 - If SES accepts a message and the answer never arrives (a timeout), or the service is killed before "sent" is
-  recorded, or recording fails five times running, the message is sent again later. The idempotency key does
-  not help here, because nothing was recorded. On a normal stop the dispatcher finishes the message in hand.
+  recorded, or recording fails repeatedly, the message is sent again later. The idempotency key does not help
+  here, because nothing was recorded. When asked to stop (Ctrl-C or a termination signal) the dispatcher
+  finishes the message in hand, within 15 seconds.
 - A rejected message is tried again as soon as its claim runs out (about 30 seconds), five times, so within
   about three minutes. There is no growing wait: the service's database role cannot change a queued message's
   visibility, and adding that would need a migration.
-- One message SES keeps refusing with a 403 while sent from the platform's address pauses everything for ten
-  minutes each time it is tried. That is the right call when the credentials are wrong; it would be the wrong
-  one if SES ever refused a single platform message that way.
+- A message that makes SES fail every time (rather than reject it) is never counted and never set aside. It
+  goes to the back of its batch after five pauses, but each time its turn comes sending pauses again, until
+  its time limit passes. A message with no `queued_at` has no time limit.
+- A pause is global even when its cause might not be. A 403 on one platform message, or a quota error on one
+  oversized message, pauses everything; so does a pause set by one instance for the others.
+- Two messages for the same new recipient handled at the same moment: the second waits for the first one's
+  unsubscribe token for up to three seconds, then is left for the next pass.
+- If the database ends transactions that sit idle for under about ten seconds (`idle_in_transaction_session_
+  timeout`), a slow call to SES loses its locks and its record: do not set that below 15 seconds for this
+  service's role.
+- A message that came without an id is logged under its place in the queue. If a queue is ever dropped and
+  recreated, those places start again and such a message could match an old record and be dropped.
+- Which error type SES returns for a tenant whose sending is switched off, and for an exhausted daily quota,
+  is from the documentation, not from a run against SES.
 - The trust sits with whoever writes to the queues: a message's `tenant_id` selects that tenant's verified
   domain, its `reply_to` can be any single address, its display name is free text, and idempotency keys are
   shared across tenants. The dispatcher checks shapes, not intentions.
