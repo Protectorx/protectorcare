@@ -13,3 +13,22 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # The data API behind the bridge (backend/src/rest.rs). Open-source PostgREST; reachable from this machine only,
+  # and in a deployment only from the API service. The JWT secret here is the development one the tests use.
+  rest:
+    image: public.ecr.aws/supabase/postgrest:v16.5
+    container_name: protectorcare_rest
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGRST_DB_URI: postgres://authenticator:authenticator@db:5432/postgres
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_EXTRA_SEARCH_PATH: public,extensions
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_DB_MAX_ROWS: "1000"
+      PGRST_JWT_SECRET: test-secret-test-secret-test-secret-0123
+      PGRST_JWT_AUD: authenticated
+    ports:
+      - "127.0.0.1:55433:3000"

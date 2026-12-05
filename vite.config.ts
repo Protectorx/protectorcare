@@ -19,6 +19,14 @@ export default defineConfig(({ mode }) => {
       hmr: {
         overlay: false,
       },
+      // Local development against the Rust backend (backend/README.md): with API_PROXY_TARGET set, the API is
+      // served from this same origin, as it will be in production, so the page's content security policy
+      // ('self') and the browser's same-origin rules need no exceptions.
+      proxy: env.API_PROXY_TARGET
+        ? Object.fromEntries(
+            ["/auth/v1", "/rest/v1", "/v1"].map((path) => [path, { target: env.API_PROXY_TARGET, changeOrigin: false }]),
+          )
+        : undefined,
     },
     build: {
       target: "es2022",

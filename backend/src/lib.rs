@@ -8,6 +8,7 @@ pub mod auth;
 pub mod config;
 pub mod db;
 pub mod error;
+pub mod rest;
 pub mod routes;
 pub mod signin;
 
@@ -25,6 +26,8 @@ pub struct AppState {
     pub(crate) auth_pool: PgPool,
     /// Password checks are deliberately slow; this caps how many run at once so they cannot take every core.
     pub(crate) password_checks: Arc<Semaphore>,
+    /// For the bridge to the data API.
+    pub(crate) http: reqwest::Client,
 }
 
 impl AppState {
@@ -35,6 +38,7 @@ impl AppState {
             auth_pool,
             config: Arc::new(config),
             password_checks: Arc::new(Semaphore::new(cores.max(2))),
+            http: reqwest::Client::new(),
         }
     }
 }

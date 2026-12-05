@@ -14,6 +14,8 @@ pub struct Config {
     pub jwt_issuer: String,
     /// The public key the browser client sends when nobody is signed in. A bearer token equal to it is `anon`.
     pub anon_key: Option<String>,
+    /// Where the data API (PostgREST) listens, on a private address. Unset: `/rest/v1` is not served.
+    pub postgrest_url: Option<String>,
     pub bind_addr: String,
     /// Lifetime of an access token, in seconds.
     pub access_token_ttl: i64,
@@ -86,6 +88,7 @@ impl Config {
             jwt_secret,
             jwt_issuer,
             anon_key,
+            postgrest_url: var("POSTGREST_URL").filter(|u| !u.is_empty()),
             bind_addr: var("BIND_ADDR").unwrap_or_else(|| "127.0.0.1:8787".into()),
             access_token_ttl: seconds("ACCESS_TOKEN_TTL", 3600)?,
             session_idle_seconds: seconds("SESSION_IDLE_SECONDS", 7 * 24 * 3600)?,

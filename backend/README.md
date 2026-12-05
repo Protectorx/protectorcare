@@ -29,6 +29,7 @@ To start the service, set these and `cargo run` (it listens on `127.0.0.1:8787` 
 | `JWT_SECRET` | signs access tokens (32+ characters). Use a new secret: never one another issuer has used |
 | `JWT_ISSUER` | the `iss` of tokens this service signs and accepts (default `protectorcare-api`) |
 | `ANON_KEY` | the public key the browser client sends when nobody is signed in; a bearer token equal to it is treated as not signed in |
+| `POSTGREST_URL` | where the data API listens, on a private address; unset, `/rest/v1` is not served |
 | `ACCESS_TOKEN_TTL` | seconds an access token lasts (default 3600) |
 | `SESSION_IDLE_SECONDS` | a session not refreshed for this long ends (default 7 days) |
 | `SESSION_MAX_SECONDS` | a session ends this long after sign-in regardless (default 30 days) |
@@ -58,7 +59,32 @@ Known limits:
 - The 3-second wait for a password-check turn has no test of its own.
 - Not built: sign-up, email confirmation, password reset and change, MFA, Google and SSO sign-in, and the admin
   calls edge functions make (create, invite, list and delete users).
-- Not yet run against the real frontend.
+
+## The bridge to the data API
+
+While screens still query tables directly, `/rest/v1/*` is passed to PostgREST (open source; the `rest` service
+in `db/compose.yaml`), which turns each request into SQL under the caller's role. It is never exposed on its own:
+`src/rest.rs` applies the same token and live-session checks first, forwards only the headers the data API
+understands, and sends a signed-out caller with no token. PostgREST must be given the same `JWT_SECRET` and
+`PGRST_JWT_AUD=authenticated`. The bridge shrinks as endpoints move into this service and is removed when no
+screen uses it.
+
+## Running the frontend against this service
+
+The API is served from the frontend's own origin, as it will be in production, so the page's content security
+policy needs no exception and no cross-origin setup is involved. Put this in `.env.rustdev.local` at the repo
+root (ignored by git), start this service, then run `npx vite --mode rustdev --port 5180`:
+
+```
+VITE_SUPABASE_URL=http://localhost:5180
+VITE_SUPABASE_PUBLISHABLE_KEY=<the service's ANON_KEY>
+VITE_SUPABASE_PROJECT_ID=local-rust
+API_PROXY_TARGET=http://127.0.0.1:8787
+```
+
+Checked this way on 2026-12-05: the unmodified app signs in and loads its profile, roles, MFA status and
+auditor check through the service. Anything that calls an edge function (`/functions/v1/*`), storage or
+realtime gets a 404 until those are built.
 
 ## Database requirements
 
