@@ -42,6 +42,8 @@ To start the service, set these and `cargo run` (it listens on `127.0.0.1:8787` 
 | `SES_ENDPOINT` | where SES is reached, instead of the region's own address. For tests: must be HTTPS or a local address |
 | `SES_SNS_TOPIC_ARN`, `SES_SNS_URL_KEY` | the one SNS topic bounce and complaint events are accepted from, and the secret (32 or more letters, digits, `-`, `_`) in the address it is subscribed with. Set together. Unset: every event is refused |
 | `SES_CONFIGURATION_SET` | the SES configuration set for platform email (it routes bounce and complaint events) |
+| `JOBS_DATABASE_URL` | connection string for the login scheduled jobs run as: the owner of the schema's functions. Unset: no scheduled job runs |
+| `JOB_TIMEOUT_SECONDS` | the longest one scheduled job may run (default 600) |
 | `CLIENT_IP_HEADER` | the header in which the hosting layer reports the visitor's address, for example `cf-connecting-ip` or `x-forwarded-for`. Set it only when every request passes through that layer. Unset: the connection's own address is used |
 
 Settings are checked at start-up; an unsafe or meaningless value stops the service with the reason.
@@ -291,6 +293,37 @@ Known limits:
 - The schema's `drain_email_queue` job still names the old function; it does nothing here and should be
   dropped at cut-over.
 
+## Scheduled jobs
+
+`src/jobs.rs` runs what the schema has scheduled in `cron.job`, in place of the `pg_cron` extension: once a
+minute it runs each command that is due and records the run in `cron.job_run_details`. Schedules are read by
+`src/schedule.rs`. Its rules are at the top of `jobs.rs` and pinned by `tests/jobs.rs`.
+
+- Jobs run as the login in `JOBS_DATABASE_URL`, on connections named `pg_cron` (which is how the schema
+  recognises a scheduled job's writes). That login must own the schema's functions, as the `postgres` role did
+  under `pg_cron`. It is a separate setting from `DATABASE_URL` on purpose: the API's own login must never have
+  those rights.
+- Whatever is in `cron.job` is run as written, with that login's full rights. Only the schema's owner can write
+  to that table: no client role and neither of the service's other logins can. Keep it that way.
+- Several instances can run: a job runs once per minute it is due and never overlaps itself.
+- Times are UTC, as with `pg_cron`.
+
+Known limits:
+
+- 12 of the schema's 47 jobs call an edge function over HTTP (`net.http_post`). They are not run: nothing
+  sends those requests, and the functions are being ported one at a time. Of those, the email queue is handled
+  (the dispatcher runs in this service) and bounce events arrive by themselves; the rest (webhook delivery,
+  the dead-letter processor, reminders, rate and holiday loads, PRODA key refresh, scheduled reports, the
+  provider register and tenant-domain refreshes) do not happen until each is ported.
+- A minute is caught up only within five minutes. If the service is down at 02:00, a job due at 02:00 does not
+  run that day. `pg_cron` behaved the same way.
+- A job that was caught up late counts as the run for any minute up to when it started.
+- Only the five-field schedules the platform uses are understood. Names (`jan`, `mon`), `@daily`, intervals in
+  seconds and `$` are refused, and such a job is reported in the log and not run.
+- A job still running when the service stops is cut off; its run is recorded as failed by the next runner once
+  the time limit has passed.
+- The time limit applies to each statement of a command, not to the command as a whole.
+
 ## The bridge to the data API
 
 While screens still query tables directly, `/rest/v1/*` is passed to PostgREST (open source; the `rest` service
@@ -370,6 +403,5 @@ needed. The `app.vault_key` setting must be supplied by the deployment.
 
 ## Not built yet
 
-File storage, the job scheduler that runs `cron.job`, the dispatcher that sends
-`net.http_request_queue`, and the change feed for `supabase_realtime`. Until each exists, its tables fill but
-nothing acts on them.
+File storage, the dispatcher that sends `net.http_request_queue` (see "Scheduled jobs"), and the change feed
+for `supabase_realtime`. Until each exists, its tables fill but nothing acts on them.

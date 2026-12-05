@@ -77,6 +77,20 @@ async fn main() -> anyhow::Result<()> {
         }
     });
     let dispatching = tokio::spawn(dispatch_email(state.clone()));
+    // Scheduled jobs, when a login for them is configured.
+    let running_jobs = match state.config.jobs_database_url.as_deref() {
+        Some(url) => {
+            let runner = protectorcare_api::jobs::Runner::connect(url, state.config.job_timeout_seconds).await?;
+            let stopping = state.clone();
+            Some(tokio::spawn(async move {
+                runner.run_forever(async move { stopping.stopping().await }).await
+            }))
+        }
+        None => {
+            tracing::warn!("JOBS_DATABASE_URL is not set: no scheduled job will run");
+            None
+        }
+    };
 
     let stopping = state.clone();
     axum::serve(
@@ -92,5 +106,10 @@ async fn main() -> anyhow::Result<()> {
     })
     .await?;
     let _ = tokio::time::timeout(std::time::Duration::from_secs(15), dispatching).await;
+    // The job runner starts nothing new once told to stop. A job still running then is cut off when the
+    // process exits; its run is closed as failed by the next runner.
+    if let Some(running_jobs) = running_jobs {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), running_jobs).await;
+    }
     Ok(())
 }

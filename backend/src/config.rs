@@ -48,6 +48,11 @@ pub struct Config {
     pub ses_configuration_set: Option<String>,
     /// Where SES is reached, instead of the region's own address. Only tests set it.
     pub ses_endpoint: Option<String>,
+    /// Connection string for the login scheduled jobs run as: the owner of the schema's functions. Unset: no
+    /// scheduled job runs.
+    pub jobs_database_url: Option<String>,
+    /// The longest one scheduled job may run, in seconds.
+    pub job_timeout_seconds: i64,
     /// The one SNS topic bounce and complaint events are accepted from. Unset: they are all refused.
     pub ses_sns_topic_arn: Option<String>,
     /// The secret in the address SNS is subscribed with (`...?key=<this>`). Required with the topic.
@@ -243,6 +248,8 @@ impl Config {
             ses_region,
             ses_configuration_set: var("SES_CONFIGURATION_SET").filter(|s| !s.is_empty()),
             ses_endpoint,
+            jobs_database_url: var("JOBS_DATABASE_URL").filter(|u| !u.is_empty()),
+            job_timeout_seconds: seconds("JOB_TIMEOUT_SECONDS", 600)?,
             ses_sns_topic_arn,
             ses_sns_url_key,
             sns_endpoint,
