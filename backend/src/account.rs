@@ -7,16 +7,20 @@
 //! - A new account cannot sign in until the link sent to its address has been used.
 //! - Following a link changes nothing. It shows a page naming the account, and the link is spent only when the
 //!   button on that page is pressed. A program that fetches every link in an email spends nothing.
-//! - The password typed at sign-up takes effect only when that sign-up's link is used in the browser that signed
-//!   up. Used anywhere else, the link confirms the address and its holder is asked to choose a password. So a
-//!   password typed by someone who cannot read the inbox never becomes the account's password. A recovery link
-//!   on a never-confirmed account likewise removes whatever password was typed before.
+//! - A sign-up link signs nobody in. It confirms the address and sends the browser to the sign-in page.
+//! - What was typed at sign-up (password, name, company, terms) takes effect only when that sign-up's link is
+//!   used in the browser that signed up. Used anywhere else, the link confirms the address, the account keeps
+//!   none of it, and its holder is sent to ask for a password reset. So nothing typed by someone who cannot read
+//!   the inbox stays on the account. A reset link on a never-confirmed account does the same.
+//! - A reset link signs in only the browser that asked for the reset: using it yields a short-lived code, and the
+//!   code becomes a session only together with the secret that browser kept (PKCE). A link or code handed to
+//!   someone else's browser signs nobody in.
 //! - A link works once, for a limited time, and using one cancels the account's other links. Only the hash of
-//!   its token is stored.
+//!   its token is stored. No session ever travels in an address.
 //! - Asking for a password reset gets the same answer whether or not the address has an account, and the work
 //!   that differs happens after the answer has gone.
-//! - A link sends the browser to one fixed page of the app per kind of link, on the app's own address or an
-//!   allowed origin. The request chooses nothing else about where the session goes.
+//! - A link sends the browser to a fixed page of the app, on the app's own address or an allowed origin. The
+//!   request chooses nothing else about where it goes.
 //! - Changing a password needs a live session, ends every other session of the account and cancels its links.
 //! - Sign-up and reset requests are limited per network and per email address; password changes per account.
 
@@ -50,9 +54,24 @@ const RESETS_PER_EMAIL: i32 = 3;
 const PASSWORD_CHANGES_PER_ACCOUNT: i32 = 5;
 /// Reset emails being prepared at once after their requests were answered; beyond this a request is dropped.
 pub(crate) const MAX_RESET_EMAILS_IN_PROGRESS: usize = 64;
-/// The cookie that marks the browser a sign-up was made in. Sent back only to the link's own path.
-const BROWSER_COOKIE: &str = "pc_signup";
 const VERIFY_PATH: &str = "/auth/v1/verify";
+/// Where a sign-up link ends: the sign-in page when the password typed at sign-up is in place, the page that
+/// asks for a reset email when the account was left without one.
+const SIGN_IN_PAGE: &str = "/login";
+const ASK_FOR_RESET_PAGE: &str = "/forgot-password";
+/// Where a reset link ends, with the code the app's auth client exchanges.
+const NEW_PASSWORD_PAGE: &str = "/reset-password";
+
+/// The cookie that marks the browser a sign-up was made in, as (name, attributes).
+/// Over HTTPS it carries the `__Host-` prefix: a browser accepts such a cookie only from this exact host, so no
+/// other site under the same parent domain can put a mark of its choosing in someone's browser.
+fn browser_cookie(site: &str) -> (&'static str, &'static str) {
+    if site.starts_with("https://") {
+        ("__Host-pc_signup", "; Path=/; Secure")
+    } else {
+        ("pc_signup", "; Path=/auth/v1/verify")
+    }
+}
 const HOUR: i32 = 3600;
 const PLAN_CODES: [&str; 5] = ["free", "starter", "professional", "business", "enterprise"];
 
@@ -86,11 +105,11 @@ impl Purpose {
             Purpose::Recovery => Duration::minutes(RECOVERY_LINK_MINUTES),
         }
     }
-    /// The one page of the app this kind of link ends on.
+    /// The page of the app this kind of link ends on when all goes well.
     const fn landing_path(self) -> &'static str {
         match self {
-            Purpose::Signup => "/dashboard",
-            Purpose::Recovery => "/reset-password",
+            Purpose::Signup => SIGN_IN_PAGE,
+            Purpose::Recovery => NEW_PASSWORD_PAGE,
         }
     }
 }
@@ -124,6 +143,31 @@ fn normal_email(typed: &str) -> Option<String> {
             .iter()
             .all(|l| !l.is_empty() && l.chars().all(|c| plain(c) || c == '-'));
     ok.then_some(email)
+}
+
+/// An address typed to find an existing account (password reset): trimmed, lower-cased, bounded, with no spaces
+/// or control characters. Wider than `normal_email`, because accounts made before this service may hold
+/// addresses outside the narrow form; no account is created from it and mail goes only to an address already on
+/// an account.
+fn lookup_email(typed: &str) -> Option<String> {
+    let email = typed.trim().to_lowercase();
+    let ok = email.len() <= MAX_EMAIL_CHARS
+        && email.contains('@')
+        && !email.chars().any(|c| c.is_control() || c.is_whitespace());
+    ok.then_some(email)
+}
+
+/// The challenge the browser's auth client sends with a reset request: the SHA-256 of a secret it keeps, as 43
+/// URL-safe characters.
+fn code_challenge(body: &Value) -> Option<&str> {
+    let method = body.get("code_challenge_method").and_then(Value::as_str)?;
+    let challenge = body.get("code_challenge").and_then(Value::as_str)?;
+    let ok = method.eq_ignore_ascii_case("s256")
+        && challenge.len() == 43
+        && challenge
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    ok.then_some(challenge)
 }
 
 /// Where a link sends the browser afterwards: the fixed page for that kind of link, on the origin the request
@@ -226,9 +270,10 @@ async fn issue_link(
     user_id: Uuid,
     purpose: Purpose,
     pending: Option<Pending<'_>>,
+    code_challenge: Option<&str>,
 ) -> Result<String, sqlx::Error> {
     let token = signin::random_token();
-    sqlx::query("select auth.issue_one_time_token($1, $2, $3, $4::text::interval, $5, $6, $7)")
+    sqlx::query("select auth.issue_one_time_token($1, $2, $3, $4::text::interval, $5, $6, $7, $8)")
         .bind(user_id)
         .bind(purpose.name())
         .bind(signin::hash_token(&token))
@@ -236,6 +281,7 @@ async fn issue_link(
         .bind(pending.as_ref().map(|p| p.password_hash))
         .bind(pending.as_ref().map(|p| p.meta))
         .bind(pending.as_ref().map(|p| p.browser_hash.as_slice()))
+        .bind(code_challenge)
         .execute(&state.auth_pool)
         .await?;
     Ok(token)
@@ -254,16 +300,20 @@ fn text<'a>(body: &'a Value, field: &str) -> &'a str {
         .unwrap_or_default()
 }
 
-/// The value this browser was given at sign-up, if it sent one back.
-fn browser_mark(headers: &HeaderMap) -> Option<String> {
-    headers
+/// The value this browser was given at sign-up, if it sent exactly one back under the expected name. Two
+/// different values mean something else also wrote one: then neither is believed.
+fn browser_mark(headers: &HeaderMap, name: &str) -> Option<String> {
+    let mut marks = headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, value)| *name == BROWSER_COOKIE && !value.is_empty() && value.len() <= 100)
-        .map(|(_, value)| value.to_string())
+        .filter(|(cookie, _)| *cookie == name)
+        .map(|(_, value)| value);
+    let first = marks.next()?;
+    let usable = !first.is_empty() && first.len() <= 100 && marks.all(|other| other == first);
+    usable.then(|| first.to_string())
 }
 
 /// `public-signup`: the public sign-up form. Creates an unconfirmed account and emails its confirmation link. The
@@ -391,7 +441,7 @@ pub(crate) async fn sign_up(
         meta: &meta,
         browser_hash: signin::hash_token(&mark),
     };
-    let token = issue_link(&state, user_id, Purpose::Signup, Some(pending)).await?;
+    let token = issue_link(&state, user_id, Purpose::Signup, Some(pending), None).await?;
     if let Err(e) = mail::enqueue(
         &state.pool,
         mail::Kind::Signup,
@@ -407,9 +457,9 @@ pub(crate) async fn sign_up(
             "We couldn't send the confirmation email just now. Please try again in a minute.",
         ));
     }
-    let secure = if site.starts_with("https://") { "; Secure" } else { "" };
+    let (name, scope) = browser_cookie(&site);
     let cookie = format!(
-        "{BROWSER_COOKIE}={mark}; Path={VERIFY_PATH}; Max-Age={}; HttpOnly; SameSite=Lax{secure}",
+        "{name}={mark}; Max-Age={}; HttpOnly; SameSite=Lax{scope}",
         SIGNUP_LINK_HOURS * 3600
     );
     let mut response = Json(json!({ "ok": true, "already_registered": false })).into_response();
@@ -428,11 +478,8 @@ pub(crate) struct LinkParams {
     redirect_to: Option<String>,
 }
 
-/// Send the browser on, with the outcome after the `#`: that part of an address is not sent to the server it
-/// names. (It is in this response's `Location` header, so whatever sits in front of this service must not log
-/// response headers.)
-fn redirect(mut destination: Url, pairs: &[(&str, &str)]) -> Response {
-    destination.set_fragment(Some(&encode_pairs(pairs)));
+/// Send the browser on to a page of the app. Never cached, and the address it came from is not passed along.
+fn send_on(destination: &Url) -> Response {
     let Ok(location) = HeaderValue::from_str(destination.as_str()) else {
         return ApiError::Internal.into_response();
     };
@@ -445,6 +492,12 @@ fn redirect(mut destination: Url, pairs: &[(&str, &str)]) -> Response {
         ],
     )
         .into_response()
+}
+
+/// Send the browser on with an error after the `#`, where the app's auth client reads it.
+fn redirect(mut destination: Url, pairs: &[(&str, &str)]) -> Response {
+    destination.set_fragment(Some(&encode_pairs(pairs)));
+    send_on(&destination)
 }
 
 fn link_refused(destination: Url) -> Response {
@@ -547,66 +600,45 @@ pub(crate) async fn verify(State(state): State<AppState>, Query(params): Query<L
     response
 }
 
-/// `POST /auth/v1/verify`: the button on the link's page was pressed. A good link confirms the address, signs its
-/// holder in and sends the browser to the app with the session; anything else sends it there with an error.
-/// A sign-up link used outside the browser that signed up leaves the account without a password, and its holder
-/// lands on the page that asks for one.
+/// `POST /auth/v1/verify`: the button on the link's page was pressed. Nobody is signed in here.
+///
+/// A good sign-up link confirms the address and sends the browser to the sign-in page; used outside the browser
+/// that signed up, the account is left without a password and the browser goes to the page that asks for a reset
+/// email instead. A good reset link sends the browser to the new-password page with a code that only the browser
+/// which asked for the reset can exchange (`exchange_code`). Anything else goes to the app with an error.
 pub(crate) async fn confirm(
     State(state): State<AppState>,
     headers: HeaderMap,
     Form(params): Form<LinkParams>,
 ) -> Response {
-    let (destination, purpose, token) = match link_parts(&state, params) {
+    let (mut destination, purpose, token) = match link_parts(&state, params) {
         Ok(parts) => parts,
         Err(response) => return response,
     };
-    let browser_hash = browser_mark(&headers).map(|mark| signin::hash_token(&mark));
+    let cookie_name = browser_cookie(state.config.site_url.as_deref().unwrap_or_default()).0;
+    let browser_hash = browser_mark(&headers, cookie_name).map(|mark| signin::hash_token(&mark));
+    // the code a reset link leaves behind; only its hash is stored
+    let code = (purpose == Purpose::Recovery).then(signin::random_token);
 
-    let used = async {
-        let now = Utc::now();
-        let mut tx = state.auth_pool.begin().await?;
-        let redeemed: Option<(Uuid, bool)> =
-            sqlx::query_as("select account_id, has_password from auth.redeem_one_time_token($1, $2, $3)")
-                .bind(signin::hash_token(&token))
-                .bind(purpose.name())
-                .bind(browser_hash)
-                .fetch_optional(&mut *tx)
-                .await?;
-        let Some((user_id, has_password)) = redeemed else {
-            return Ok(None);
-        };
-        let (account, session_id, refresh_token) =
-            signin::open_session(&mut tx, &state, user_id, &headers, now).await?;
-        // Built before committing: if signing fails the link is not spent and no session is left behind.
-        let session =
-            signin::session_response(&state, &account, session_id, "aal1", purpose.name(), refresh_token, now)?;
-        tx.commit().await?;
-        Ok::<_, ApiError>(Some((session, has_password)))
-    };
-    match used.await {
-        Ok(Some((session, has_password))) => {
-            let field = |name: &str| match &session[name] {
-                Value::String(s) => s.clone(),
-                other => other.to_string(),
-            };
-            // an account with no password yet goes to the page that sets one, as after a reset link
-            let (mut destination, kind) = (destination, purpose);
-            let kind = if has_password { kind } else { Purpose::Recovery };
-            destination.set_path(kind.landing_path());
-            redirect(
-                destination,
-                &[
-                    ("access_token", &field("access_token")),
-                    ("expires_at", &field("expires_at")),
-                    ("expires_in", &field("expires_in")),
-                    ("refresh_token", &field("refresh_token")),
-                    ("token_type", "bearer"),
-                    ("type", kind.name()),
-                ],
-            )
+    let redeemed: Result<Option<(Uuid, bool)>, sqlx::Error> =
+        sqlx::query_as("select account_id, has_password from auth.redeem_one_time_token($1, $2, $3, $4)")
+            .bind(signin::hash_token(&token))
+            .bind(purpose.name())
+            .bind(browser_hash)
+            .bind(code.as_deref().map(signin::hash_token))
+            .fetch_optional(&state.auth_pool)
+            .await;
+    match (redeemed, code) {
+        (Ok(Some(_)), Some(code)) => {
+            destination.set_query(Some(&encode_pairs(&[("code", &code)])));
+            send_on(&destination)
         }
-        Ok(None) => link_refused(destination),
-        Err(e) => {
+        (Ok(Some((_, has_password))), None) => {
+            destination.set_path(if has_password { SIGN_IN_PAGE } else { ASK_FOR_RESET_PAGE });
+            send_on(&destination)
+        }
+        (Ok(None), _) => link_refused(destination),
+        (Err(e), _) => {
             tracing::error!(error = %e, "verify: failed");
             redirect(
                 destination,
@@ -618,6 +650,53 @@ pub(crate) async fn confirm(
             )
         }
     }
+}
+
+/// `POST /auth/v1/token?grant_type=pkce`: the app's auth client, back on the new-password page, exchanges the code
+/// from a reset link for a session. It must present the secret whose challenge it sent when it asked for the
+/// reset, so the code is worth nothing in any other browser. A code is spent by the first attempt, right or
+/// wrong.
+pub(crate) async fn exchange_code(
+    state: &AppState,
+    auth_code: Option<String>,
+    code_verifier: Option<String>,
+    headers: &HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let refused = || {
+        ApiError::refused(
+            StatusCode::BAD_REQUEST,
+            "flow_state_not_found",
+            "Invalid or expired code",
+        )
+    };
+    let (Some(code), Some(verifier)) = (
+        auth_code.filter(|c| !c.is_empty() && c.len() <= 200),
+        code_verifier.filter(|v| v.len() <= 200),
+    ) else {
+        return Err(ApiError::refused(
+            StatusCode::BAD_REQUEST,
+            "validation_failed",
+            "A code and its verifier are required",
+        ));
+    };
+    let now = Utc::now();
+    // Spending the code is committed on its own: a wrong verifier must not leave the code usable.
+    let (user_id,): (Option<Uuid>,) = sqlx::query_as("select auth.exchange_code($1, $2)")
+        .bind(signin::hash_token(&code))
+        .bind(&verifier)
+        .fetch_one(&state.auth_pool)
+        .await?;
+    let Some(user_id) = user_id else {
+        return Err(refused());
+    };
+    let mut tx = state.auth_pool.begin().await?;
+    let (account, session_id, refresh_token) = signin::open_session(&mut tx, state, user_id, headers, now).await?;
+    if account.banned(now) {
+        return Err(refused());
+    }
+    let session = signin::session_response(state, &account, session_id, "aal1", "recovery", refresh_token, now)?;
+    tx.commit().await?;
+    Ok(Json(session))
 }
 
 // ---- password reset ------------------------------------------------------------------------------------------------
@@ -651,8 +730,16 @@ pub(crate) async fn recover(
     let Ok(Json(body)) = body else {
         return Err(invalid());
     };
-    let Some(email) = normal_email(text(&body, "email")) else {
+    let Some(email) = lookup_email(text(&body, "email")) else {
         return Err(invalid());
+    };
+    // The session a reset link leads to is bound to the browser asking now, by the challenge it sends.
+    let Some(challenge) = code_challenge(&body).map(str::to_string) else {
+        return Err(ApiError::refused(
+            StatusCode::BAD_REQUEST,
+            "validation_failed",
+            "A code challenge (S256) is required",
+        ));
     };
     // the network's allowance first: once it is used up, the email address's allowance is not touched
     let limits = [
@@ -687,7 +774,7 @@ pub(crate) async fn recover(
             let Some((user_id,)) = account else {
                 return Ok(());
             };
-            let token = issue_link(&state, user_id, Purpose::Recovery, None).await?;
+            let token = issue_link(&state, user_id, Purpose::Recovery, None, Some(&challenge)).await?;
             mail::enqueue(
                 &state.pool,
                 mail::Kind::Recovery,
@@ -840,6 +927,70 @@ Bcc: x@example.test",
             assert_eq!(normal_email(bad), None, "{bad:?}");
         }
         assert_eq!(normal_email(&format!("{}@example.test", "a".repeat(250))), None);
+    }
+
+    #[test]
+    fn a_browser_mark_counts_only_when_there_is_exactly_one() {
+        let with = |cookies: &[&str]| {
+            let mut headers = HeaderMap::new();
+            for c in cookies {
+                headers.append(header::COOKIE, HeaderValue::from_str(c).unwrap());
+            }
+            browser_mark(&headers, "__Host-pc_signup")
+        };
+        assert_eq!(with(&["a=1; __Host-pc_signup=mark; b=2"]).as_deref(), Some("mark"));
+        assert_eq!(
+            with(&["__Host-pc_signup=mark", "__Host-pc_signup=mark"]).as_deref(),
+            Some("mark")
+        );
+        // a second, different value: something else wrote one too, so neither is believed
+        assert_eq!(with(&["__Host-pc_signup=mark; __Host-pc_signup=planted"]), None);
+        assert_eq!(with(&["__Host-pc_signup=planted", "__Host-pc_signup=mark"]), None);
+        // the name without the prefix is a different cookie (any site under the parent domain could set it)
+        assert_eq!(with(&["pc_signup=planted"]), None);
+        assert_eq!(with(&["__Host-pc_signup="]), None);
+        assert_eq!(with(&[]), None);
+        assert_eq!(
+            browser_cookie("https://app.example.test"),
+            ("__Host-pc_signup", "; Path=/; Secure")
+        );
+        assert_eq!(browser_cookie("http://localhost:5180").0, "pc_signup");
+    }
+
+    #[test]
+    fn the_reset_challenge_must_be_a_sha256_one() {
+        let good = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+        assert_eq!(
+            code_challenge(&json!({ "code_challenge": good, "code_challenge_method": "s256" })),
+            Some(good)
+        );
+        assert_eq!(
+            code_challenge(&json!({ "code_challenge": good, "code_challenge_method": "S256" })),
+            Some(good)
+        );
+        for bad in [
+            json!({ "code_challenge": good }),
+            json!({ "code_challenge": good, "code_challenge_method": "plain" }),
+            json!({ "code_challenge": &good[1..], "code_challenge_method": "s256" }),
+            json!({ "code_challenge": format!("{}=", &good[1..]), "code_challenge_method": "s256" }),
+            json!({ "code_challenge": null, "code_challenge_method": "s256" }),
+            json!({}),
+        ] {
+            assert_eq!(code_challenge(&bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_address_typed_to_find_an_account() {
+        assert_eq!(lookup_email(" Ada@Example.Test ").as_deref(), Some("ada@example.test"));
+        assert_eq!(
+            lookup_email("\"odd\"<x>@example.test").as_deref(),
+            Some("\"odd\"<x>@example.test")
+        );
+        for bad in ["", "ada", "a b@example.test", "a@example.test\r\nBcc: x@example.test"] {
+            assert_eq!(lookup_email(bad), None, "{bad:?}");
+        }
+        assert_eq!(lookup_email(&format!("{}@example.test", "a".repeat(250))), None);
     }
 
     #[test]

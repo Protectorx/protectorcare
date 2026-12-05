@@ -87,6 +87,8 @@ struct TokenBody {
     email: Option<String>,
     password: Option<String>,
     refresh_token: Option<String>,
+    auth_code: Option<String>,
+    code_verifier: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -150,6 +152,7 @@ async fn token(
     match grant.grant_type.as_deref().unwrap_or_default() {
         "password" => password_grant(&state, body, &headers).await,
         "refresh_token" => refresh_grant(&state, body).await,
+        "pkce" => crate::account::exchange_code(&state, body.auth_code, body.code_verifier, &headers).await,
         _ => Err(bad_request("unsupported_grant_type", "Unsupported grant type")),
     }
 }
@@ -280,7 +283,7 @@ async fn password_grant(state: &AppState, body: TokenBody, headers: &HeaderMap) 
         "select u.encrypted_password::text, \
                 (u.deleted_at is null and u.email_confirmed_at is not null \
                  and (u.banned_until is null or u.banned_until <= now())) \
-           from auth.users u where u.id = $1 for update",
+           from auth.users u where u.id = $1 for no key update",
     )
     .bind(account.id)
     .fetch_optional(&mut *tx)
@@ -487,7 +490,13 @@ async fn logout(
     }
     let now = Utc::now();
     let mut tx = state.auth_pool.begin().await?;
-    // sessions first (see refresh_grant), and only ever this user's
+    // The account row first, as a password change does: the two end overlapping sets of sessions, and with a
+    // common first lock they are decided one after the other instead of deadlocking.
+    sqlx::query("select 1 from auth.users where id = $1 for no key update")
+        .bind(who.user_id)
+        .execute(&mut *tx)
+        .await?;
+    // then the sessions, and only ever this user's
     let ended: Vec<(Uuid,)> = sqlx::query_as(
         "update auth.sessions set ended_at = $3 \
           where user_id = $1 and ended_at is null \
