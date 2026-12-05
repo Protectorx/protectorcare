@@ -14,6 +14,7 @@ import { exportToCsv } from "@/lib/export-csv";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { formatDateTime } from "@/lib/display-format";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { reportSaveError } from "@/lib/form-feedback";
 
 export default function Attendances() {
   const [selectedEmployee, setSelectedEmployee] = useState<string>("");
@@ -38,7 +39,8 @@ export default function Attendances() {
       await insertMutation("attendances", { tenant_id: tenant.id, employee_id: employeeId, check_in: new Date().toISOString() });
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["attendances"] }); toast.success("Checked in"); },
-    onError: (e) => toast.error(e.message),
+    // A refusal (e.g. a login with no linked staff record checking someone in) reads as a permission message.
+    onError: (e) => reportSaveError(e, { entity: "check-in", verb: "record" }),
   });
 
   const checkOutMut = useMutation({
@@ -50,7 +52,7 @@ export default function Attendances() {
       await updateMutation("attendances", id, { check_out: now.toISOString(), worked_hours: hours });
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["attendances"] }); toast.success("Checked out"); },
-    onError: (e) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "attendance record", verb: "check out" }),
   });
 
   if (isLoading) return <div className="flex items-center justify-center h-64"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;

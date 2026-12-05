@@ -290,7 +290,7 @@ was reviewed against the paths its writers in `src/` and `supabase/functions/` b
 | `pm-invoices` | PmInvoiceIntakePanel → `{entity}/{intake}/{file}` (upsert) | pm-invoice-email-inbound → same shape | insert: owner/admin member of the entity in the first folder | owner/admin members of that entity (not infected; email intakes only once clean) | reviewed, unchanged |
 | `pm-onboarding` | use-pm-workspace → `{entity}/{request}/{file}` | none | `pm_onboarding_upload_allowed`: owner/admin of the active plan-management entity in the first folder, second folder a uuid | the entity's members; staff of the tenant a request was sent to (`submit_pm_onboarding` checks the path prefix) | reviewed, unchanged |
 | `sub-onboarding` | use-subcontractor-workspace → `{entity}/{request}/{file}` | none | first folder = `_my_subcontractor_entity()` | the entity; staff of the request's tenant (`submit_sub_client_onboarding` checks the prefix) | reviewed, unchanged |
-| `subcontractor-docs` | OnboardingForm → `{entity}/{doc_type}-{ts}.{ext}` (upsert) | none | all commands: active member of the entity in the first folder | members; staff of the entity's tenant | reviewed, unchanged |
+| `subcontractor-docs` | OnboardingForm → `{entity}/{doc_type}-{ts}.{ext}` (a new path each time, no upsert) | none | insert only (`subdocs_member_upload`): active member of the entity in the first folder; no client update or delete, so a verified document's file cannot be swapped at its path (20261114120000) | members (`subdocs_member_read`); staff of the entity's tenant | narrowed in 20261114120000 (was FOR ALL `subdocs_member_rw`) |
 | `worker-documents` | none | worker-mobile-document-upload → `{tenant}/{employee}/…` | none for clients | first folder = caller's tenant, and staff or the caller's own employee row second | reviewed, unchanged |
 
 The other `storage` tables (`buckets`, multipart uploads, …) have RLS on and no client policy. The suite's catalog
@@ -746,7 +746,7 @@ them; seeded fuzz, 274,686 cut paths in SQL and 141,868 in TS, 0 differences; `s
   (J2-STORAGE-OBJECTS). The header says where the probes cannot show a namespace check: three buckets have no client
   write policy, and no persona of the matrix's world holds the write branch of `pm-onboarding` (an active plan-management
   firm's owner) or `sub-onboarding` (an activated subcontractor space's owner), whose own / other checks
-  `storage_audit_ties_regression.sql` pins (O09-O12); only `avatars` and `subcontractor-docs` have a client UPDATE branch;
+  `storage_audit_ties_regression.sql` pins (O09-O12); only `avatars` has a client UPDATE branch (`subcontractor-docs` lost its member UPDATE branch in 20261114120000);
 - a run-time coverage check: the relations a client role can write through RLS must be exactly the ones the suite covers
   or lists as not covered;
 - the actor rule on tables with no tenant (J2-TENANTLESS-K3): `integration_status.updated_by` gets a RESTRICTIVE insert
