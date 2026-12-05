@@ -4,19 +4,25 @@
 //! `/auth/v1/user`, `/auth/v1/logout`), so the app signs in against this service without a client change.
 //!
 //! Rules this module keeps:
-//! - A wrong email and a wrong password get the same answer, after the same amount of work.
-//! - A refresh token works once. Presenting a used one ends the whole session (it means the token was copied),
-//!   except within a short window that covers two tabs refreshing at the same moment.
+//! - A wrong email and a wrong password get the same answer, after the same kind of work.
+//! - After too many failures for one email, further attempts are refused for a while, whether or not that email
+//!   has an account.
+//! - A refresh token works once. Its successor is derived from it, so a client repeating a refresh it never got
+//!   the answer to receives the same successor instead of a second line of tokens. Presenting a used token after
+//!   that short window ends the whole session: it means the token was copied.
 //! - Only the hash of a refresh token is stored.
+//! - A session ends on sign-out, when idle too long, and at a fixed age.
 //! - All of it runs on the sign-in service's own database login; no client role can read these tables.
 
 use crate::{AppState, auth::Caller, error::ApiError};
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode, header::USER_AGENT};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine;
 use chrono::{DateTime, Duration, Utc};
+use hmac::{Hmac, KeyInit, Mac};
 use jsonwebtoken::{EncodingKey, Header, encode};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -25,14 +31,26 @@ use sqlx::{Postgres, Transaction};
 use std::sync::LazyLock;
 use uuid::Uuid;
 
-/// Two requests carrying the same refresh token inside this window are treated as one client racing itself.
+/// A client that repeats a refresh within this window is answered as if it were the first time.
 const REUSE_WINDOW_SECONDS: i64 = 10;
+/// This many failed passwords for one email inside the window, and further attempts are refused until it passes.
+const MAX_FAILURES: i64 = 10;
+const FAILURE_WINDOW_MINUTES: i64 = 15;
+/// bcrypt reads at most this many bytes of a password; longer input is refused rather than silently cut.
+const MAX_PASSWORD_BYTES: usize = 72;
+const MAX_EMAIL_CHARS: usize = 320;
+const BCRYPT_COST: u32 = 10;
 
-/// A real bcrypt hash of a throwaway value, at the cost the stored hashes use. Verifying against it when the email
-/// is unknown makes that case do the same work as a wrong password.
+/// A real bcrypt hash of a throwaway value. Verifying against it when there is no usable stored hash makes that
+/// case do the same work as a wrong password.
 static DUMMY_HASH: LazyLock<String> = LazyLock::new(|| {
-    bcrypt::hash(new_refresh_token(), 10).expect("bcrypt can hash a short string")
+    bcrypt::hash(random_token(), BCRYPT_COST).expect("bcrypt can hash a short string")
 });
+
+/// Compute the dummy hash at start-up, not during the first sign-in.
+pub(crate) fn warm_up() {
+    LazyLock::force(&DUMMY_HASH);
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -41,28 +59,14 @@ pub fn router() -> Router<AppState> {
         .route("/logout", post(logout))
 }
 
-fn refuse(status: StatusCode, code: &'static str, message: &'static str) -> ApiError {
-    ApiError::Auth {
-        status,
-        code,
-        message,
-    }
+const fn bad_request(code: &'static str, message: &'static str) -> ApiError {
+    ApiError::refused(StatusCode::BAD_REQUEST, code, message)
 }
-
 fn invalid_credentials() -> ApiError {
-    refuse(
-        StatusCode::BAD_REQUEST,
-        "invalid_credentials",
-        "Invalid login credentials",
-    )
+    bad_request("invalid_credentials", "Invalid login credentials")
 }
-
 fn invalid_refresh_token() -> ApiError {
-    refuse(
-        StatusCode::BAD_REQUEST,
-        "refresh_token_not_found",
-        "Invalid Refresh Token",
-    )
+    bad_request("refresh_token_not_found", "Invalid Refresh Token")
 }
 
 #[derive(Deserialize)]
@@ -96,7 +100,8 @@ struct Account {
 // A macro, not a const: every statement here is a compile-time string, so no request data can reach SQL text.
 macro_rules! account_columns {
     () => {
-        "id, email::text, encrypted_password::text, email_confirmed_at, banned_until, phone, last_sign_in_at,          raw_app_meta_data, raw_user_meta_data, created_at, updated_at, is_anonymous"
+        "u.id, u.email::text, u.encrypted_password::text, u.email_confirmed_at, u.banned_until, u.phone, \
+         u.last_sign_in_at, u.raw_app_meta_data, u.raw_user_meta_data, u.created_at, u.updated_at, u.is_anonymous"
     };
 }
 
@@ -128,213 +133,342 @@ impl Account {
 async fn token(
     State(state): State<AppState>,
     Query(grant): Query<GrantQuery>,
-    Json(body): Json<TokenBody>,
+    headers: HeaderMap,
+    body: Result<Json<TokenBody>, JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
+    let Ok(Json(body)) = body else {
+        return Err(bad_request(
+            "validation_failed",
+            "The request body must be JSON",
+        ));
+    };
     match grant.grant_type.as_str() {
-        "password" => password_grant(&state, body).await,
+        "password" => password_grant(&state, body, &headers).await,
         "refresh_token" => refresh_grant(&state, body).await,
-        _ => Err(refuse(
-            StatusCode::BAD_REQUEST,
+        _ => Err(bad_request(
             "unsupported_grant_type",
             "Unsupported grant type",
         )),
     }
 }
 
-async fn password_grant(state: &AppState, body: TokenBody) -> Result<Json<Value>, ApiError> {
+/// The key failures are counted under: a hash of the email as typed, so the table holds no addresses.
+fn failure_key(email: &str) -> Vec<u8> {
+    Sha256::digest(format!("sign-in:{email}").as_bytes()).to_vec()
+}
+
+/// A stored hash bcrypt can verify. Anything else is treated as "no usable password".
+fn usable_hash(hash: &str) -> bool {
+    hash.len() == 60
+        && ["$2a$", "$2b$", "$2x$", "$2y$"]
+            .iter()
+            .any(|p| hash.starts_with(p))
+}
+
+async fn password_grant(
+    state: &AppState,
+    body: TokenBody,
+    headers: &HeaderMap,
+) -> Result<Json<Value>, ApiError> {
     let (Some(email), Some(password)) = (body.email, body.password) else {
-        return Err(refuse(
-            StatusCode::BAD_REQUEST,
+        return Err(bad_request(
             "validation_failed",
             "Email and password are required",
         ));
     };
     let email = email.trim().to_lowercase();
+    // Input no account could have is still counted and still costs a password check, like any wrong guess.
+    let plausible = !email.is_empty()
+        && email.chars().count() <= MAX_EMAIL_CHARS
+        && !email.chars().any(char::is_control)
+        && !password.is_empty()
+        && password.len() <= MAX_PASSWORD_BYTES
+        && !password.contains('\0');
+    let key = failure_key(&email);
+    let now = Utc::now();
 
-    let account: Option<Account> = sqlx::query_as(concat!(
-        "select ",
-        account_columns!(),
-        " from auth.users where lower(email) = $1 and is_sso_user = false and deleted_at is null"
-    ))
-    .bind(&email)
-    .fetch_optional(&state.auth_pool)
+    let (recent_failures,): (i64,) = sqlx::query_as(
+        "select count(*) from auth.sign_in_failures where key = $1 and failed_at > $2",
+    )
+    .bind(&key)
+    .bind(now - Duration::minutes(FAILURE_WINDOW_MINUTES))
+    .fetch_one(&state.auth_pool)
     .await?;
+    if recent_failures >= MAX_FAILURES {
+        tracing::warn!(key = %hex::encode(&key[..6]), "sign-in refused: too many failed attempts");
+        return Err(ApiError::refused(
+            StatusCode::TOO_MANY_REQUESTS,
+            "over_request_rate_limit",
+            "Too many sign-in attempts. Try again later.",
+        ));
+    }
 
-    // Always do one bcrypt verification, whether or not the account exists or has a password.
+    let account: Option<Account> = if plausible {
+        sqlx::query_as(concat!(
+            "select ",
+            account_columns!(),
+            " from auth.users u where lower(u.email) = $1 and u.is_sso_user = false and u.deleted_at is null \
+              order by u.created_at limit 1"
+        ))
+        .bind(&email)
+        .fetch_optional(&state.auth_pool)
+        .await?
+    } else {
+        None
+    };
+
+    // Always one bcrypt verification, against the stored hash or the dummy, with a cap on how many run at once.
     let stored = account
         .as_ref()
         .and_then(|a| a.encrypted_password.clone())
-        .filter(|h| !h.is_empty());
+        .filter(|h| usable_hash(h));
     let hash = stored.clone().unwrap_or_else(|| DUMMY_HASH.clone());
-    let password_ok =
-        tokio::task::spawn_blocking(move || bcrypt::verify(password, &hash).unwrap_or(false))
-            .await
-            .unwrap_or(false);
+    let candidate = if plausible { password } else { String::new() };
+    let permit = state
+        .password_checks
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| ApiError::Internal)?;
+    let password_ok = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        bcrypt::verify(candidate, &hash).unwrap_or(false)
+    })
+    .await
+    .unwrap_or(false);
+
     let Some(account) = account.filter(|_| password_ok && stored.is_some()) else {
+        sqlx::query("insert into auth.sign_in_failures (key, failed_at) values ($1, $2)")
+            .bind(&key)
+            .bind(now)
+            .execute(&state.auth_pool)
+            .await?;
+        tracing::warn!(key = %hex::encode(&key[..6]), "sign-in failed");
         return Err(invalid_credentials());
     };
 
     // Only someone who knows the password learns these.
-    let now = Utc::now();
     if account.banned(now) {
-        return Err(refuse(
-            StatusCode::BAD_REQUEST,
-            "user_banned",
-            "User is banned",
-        ));
+        return Err(bad_request("user_banned", "User is banned"));
     }
     if account.email_confirmed_at.is_none() {
-        return Err(refuse(
-            StatusCode::BAD_REQUEST,
-            "email_not_confirmed",
-            "Email not confirmed",
-        ));
+        return Err(bad_request("email_not_confirmed", "Email not confirmed"));
     }
 
+    let session_id = Uuid::new_v4();
+    let refresh_token = random_token();
+    let user_agent: Option<String> = headers
+        .get(USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.chars().take(400).collect());
+
     let mut tx = state.auth_pool.begin().await?;
-    let (session_id,): (Uuid,) =
-        sqlx::query_as("insert into auth.sessions (user_id) values ($1) returning id")
-            .bind(account.id)
-            .fetch_one(&mut *tx)
-            .await?;
-    let refresh_token = issue_refresh_token(&mut tx, session_id, None).await?;
+    sqlx::query(
+        "insert into auth.sessions (id, user_id, created_at, idle_expires_at, expires_at, user_agent) \
+         values ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(session_id)
+    .bind(account.id)
+    .bind(now)
+    .bind(now + Duration::seconds(state.config.session_idle_seconds))
+    .bind(now + Duration::seconds(state.config.session_max_seconds))
+    .bind(user_agent)
+    .execute(&mut *tx)
+    .await?;
+    store_refresh_token(&mut tx, &refresh_token, session_id, None).await?;
     let account: Account = sqlx::query_as(concat!(
-        "update auth.users set last_sign_in_at = $2 where id = $1 returning ",
+        "update auth.users u set last_sign_in_at = $2 where u.id = $1 returning ",
         account_columns!()
     ))
     .bind(account.id)
     .bind(now)
     .fetch_one(&mut *tx)
     .await?;
+    sqlx::query("delete from auth.sign_in_failures where key = $1")
+        .bind(&key)
+        .execute(&mut *tx)
+        .await?;
+    // Build the answer before committing: if signing fails, no session is left behind.
+    let response = session_response(state, &account, session_id, "aal1", refresh_token, now)?;
     tx.commit().await?;
-
-    session_response(state, &account, session_id, "aal1", refresh_token, now)
+    Ok(response)
 }
 
 #[derive(sqlx::FromRow)]
-struct StoredToken {
-    id: i64,
-    session_id: Uuid,
-    used_at: Option<DateTime<Utc>>,
+struct SessionRow {
     user_id: Uuid,
     aal: String,
     ended_at: Option<DateTime<Utc>>,
+    idle_expires_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
 }
 
 async fn refresh_grant(state: &AppState, body: TokenBody) -> Result<Json<Value>, ApiError> {
-    let Some(presented) = body.refresh_token.filter(|t| !t.is_empty()) else {
-        return Err(refuse(
-            StatusCode::BAD_REQUEST,
+    let Some(presented) = body
+        .refresh_token
+        .filter(|t| !t.is_empty() && t.len() <= 200)
+    else {
+        return Err(bad_request(
             "validation_failed",
             "A refresh token is required",
         ));
     };
+    let presented_hash = hash_token(&presented);
     let now = Utc::now();
-    let mut tx = state.auth_pool.begin().await?;
 
-    // Lock the token row: two requests with the same token are decided one after the other.
-    let stored: Option<StoredToken> = sqlx::query_as(
-        "select t.id, t.session_id, t.used_at, s.user_id, s.aal, s.ended_at \
-           from auth.refresh_tokens t join auth.sessions s on s.id = t.session_id \
-          where t.token_hash = $1 for update of t",
-    )
-    .bind(hash_token(&presented))
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(stored) = stored else {
+    let session_id: Option<(Uuid,)> =
+        sqlx::query_as("select session_id from auth.refresh_tokens where token_hash = $1")
+            .bind(&presented_hash)
+            .fetch_optional(&state.auth_pool)
+            .await?;
+    let Some((session_id,)) = session_id else {
         return Err(invalid_refresh_token());
     };
-    if stored.ended_at.is_some() {
+
+    // Every path that changes a session locks the session row first, so sign-out and a refresh never deadlock and
+    // two refreshes of the same session are decided one after the other.
+    let mut tx = state.auth_pool.begin().await?;
+    let session: Option<SessionRow> = sqlx::query_as(
+        "select user_id, aal, ended_at, idle_expires_at, expires_at from auth.sessions where id = $1 for update",
+    )
+    .bind(session_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(session) = session.filter(|s| s.ended_at.is_none()) else {
+        return Err(invalid_refresh_token());
+    };
+    if now >= session.idle_expires_at || now >= session.expires_at {
+        end_session(&mut tx, session_id, now).await?;
+        tx.commit().await?;
         return Err(invalid_refresh_token());
     }
-    if let Some(used_at) = stored.used_at {
-        if now - used_at > Duration::seconds(REUSE_WINDOW_SECONDS) {
+
+    let stored: Option<(i64, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "select id, used_at from auth.refresh_tokens where token_hash = $1 and session_id = $2",
+    )
+    .bind(&presented_hash)
+    .bind(session_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((token_id, used_at)) = stored else {
+        return Err(invalid_refresh_token());
+    };
+    match used_at {
+        Some(used_at) if now - used_at > Duration::seconds(REUSE_WINDOW_SECONDS) => {
             // A used token came back: someone holds a copy. End the session for everyone holding its tokens.
-            end_session(&mut tx, stored.session_id, now).await?;
+            end_session(&mut tx, session_id, now).await?;
             tx.commit().await?;
+            tracing::warn!(%session_id, "refresh token reuse: session ended");
             return Err(invalid_refresh_token());
         }
-    } else {
-        sqlx::query("update auth.refresh_tokens set used_at = $2 where id = $1")
-            .bind(stored.id)
-            .bind(now)
-            .execute(&mut *tx)
-            .await?;
+        Some(_) => {}
+        None => {
+            sqlx::query("update auth.refresh_tokens set used_at = $2 where id = $1")
+                .bind(token_id)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+        }
     }
 
     let account: Option<Account> = sqlx::query_as(concat!(
         "select ",
         account_columns!(),
-        " from auth.users where id = $1 and deleted_at is null"
+        " from auth.users u where u.id = $1 and u.deleted_at is null"
     ))
-    .bind(stored.user_id)
+    .bind(session.user_id)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(account) = account.filter(|a| !a.banned(now)) else {
-        end_session(&mut tx, stored.session_id, now).await?;
+        end_session(&mut tx, session_id, now).await?;
         tx.commit().await?;
         return Err(invalid_refresh_token());
     };
 
-    let refresh_token = issue_refresh_token(&mut tx, stored.session_id, Some(stored.id)).await?;
-    sqlx::query("update auth.sessions set refreshed_at = $2 where id = $1")
-        .bind(stored.session_id)
+    // The successor is a function of the presented token, so a repeat inside the window gets the same one.
+    let successor = successor_token(&state.config.jwt_secret, &presented);
+    store_refresh_token(&mut tx, &successor, session_id, Some(token_id)).await?;
+    let idle_expires_at =
+        (now + Duration::seconds(state.config.session_idle_seconds)).min(session.expires_at);
+    sqlx::query("update auth.sessions set refreshed_at = $2, idle_expires_at = $3 where id = $1")
+        .bind(session_id)
         .bind(now)
+        .bind(idle_expires_at)
         .execute(&mut *tx)
         .await?;
+    // Used tokens are only needed long enough to notice a replay.
+    sqlx::query("delete from auth.refresh_tokens where session_id = $1 and used_at < $2")
+        .bind(session_id)
+        .bind(now - Duration::days(1))
+        .execute(&mut *tx)
+        .await?;
+    let response = session_response(state, &account, session_id, &session.aal, successor, now)?;
     tx.commit().await?;
-
-    session_response(
-        state,
-        &account,
-        stored.session_id,
-        &stored.aal,
-        refresh_token,
-        now,
-    )
+    Ok(response)
 }
 
 async fn user(State(state): State<AppState>, caller: Caller) -> Result<Json<Value>, ApiError> {
-    let (user_id, session_id) = signed_in(&caller)?;
-    let account: Option<Account> = sqlx::query_as(concat!("select ", account_columns!(), " from auth.users u where u.id = $1 and u.deleted_at is null \
-            and exists (select 1 from auth.sessions s where s.id = $2 and s.user_id = u.id and s.ended_at is null)"))
-    .bind(user_id)
-    .bind(session_id)
+    let who = caller.require_signed_in()?;
+    let (active,): (bool,) = sqlx::query_as("select auth.session_active($1, $2)")
+        .bind(who.session_id)
+        .bind(who.user_id)
+        .fetch_one(&state.auth_pool)
+        .await?;
+    if !active {
+        return Err(ApiError::session_ended());
+    }
+    let account: Option<Account> = sqlx::query_as(concat!(
+        "select ",
+        account_columns!(),
+        " from auth.users u where u.id = $1"
+    ))
+    .bind(who.user_id)
     .fetch_optional(&state.auth_pool)
     .await?;
-    match account.filter(|a| !a.banned(Utc::now())) {
-        Some(account) => Ok(Json(account.to_json())),
-        None => Err(ApiError::Unauthorized),
-    }
+    account
+        .map(|a| Json(a.to_json()))
+        .ok_or(ApiError::session_ended())
 }
 
-async fn logout(State(state): State<AppState>, caller: Caller) -> Result<StatusCode, ApiError> {
-    let (user_id, session_id) = signed_in(&caller)?;
+#[derive(Deserialize)]
+struct LogoutQuery {
+    scope: Option<String>,
+}
+
+/// `scope=global` (the default) signs the user out everywhere, `local` only on this device, `others` everywhere
+/// but this device.
+async fn logout(
+    State(state): State<AppState>,
+    Query(query): Query<LogoutQuery>,
+    caller: Caller,
+) -> Result<StatusCode, ApiError> {
+    let who = caller.require_signed_in()?;
+    let scope = query.scope.as_deref().unwrap_or("global");
+    if !["global", "local", "others"].contains(&scope) {
+        return Err(bad_request("validation_failed", "Unknown sign-out scope"));
+    }
+    let now = Utc::now();
     let mut tx = state.auth_pool.begin().await?;
-    sqlx::query("update auth.sessions set ended_at = now() where id = $1 and user_id = $2 and ended_at is null")
-        .bind(session_id)
-        .bind(user_id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("delete from auth.refresh_tokens where session_id = $1 and exists (select 1 from auth.sessions s where s.id = $1 and s.user_id = $2)")
-        .bind(session_id)
-        .bind(user_id)
+    // sessions first (see refresh_grant), and only ever this user's
+    let ended: Vec<(Uuid,)> = sqlx::query_as(
+        "update auth.sessions set ended_at = $3 \
+          where user_id = $1 and ended_at is null \
+            and case $4 when 'local' then id = $2 when 'others' then id <> $2 else true end \
+          returning id",
+    )
+    .bind(who.user_id)
+    .bind(who.session_id)
+    .bind(now)
+    .bind(scope)
+    .fetch_all(&mut *tx)
+    .await?;
+    let ids: Vec<Uuid> = ended.into_iter().map(|(id,)| id).collect();
+    sqlx::query("delete from auth.refresh_tokens where session_id = any($1)")
+        .bind(&ids)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-/// The user and session a token names. A token without both was not issued by this service.
-fn signed_in(caller: &Caller) -> Result<(Uuid, Uuid), ApiError> {
-    let user_id = caller.user_id.ok_or(ApiError::Unauthorized)?;
-    let session_id = caller
-        .claims
-        .get("session_id")
-        .and_then(Value::as_str)
-        .and_then(|s| Uuid::parse_str(s).ok())
-        .ok_or(ApiError::Unauthorized)?;
-    Ok((user_id, session_id))
 }
 
 async fn end_session(
@@ -358,28 +492,47 @@ fn hash_token(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
-/// 32 random bytes from the operating system, as URL-safe text.
-fn new_refresh_token() -> String {
-    let mut bytes = [0u8; 32];
-    rand::fill(&mut bytes);
+fn url_safe(bytes: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
-async fn issue_refresh_token(
+/// 32 bytes from the thread's cryptographic random generator, as URL-safe text.
+fn random_token() -> String {
+    let mut bytes = [0u8; 32];
+    rand::fill(&mut bytes);
+    url_safe(&bytes)
+}
+
+/// The refresh token that follows `presented`: an HMAC of it under a key derived from the service secret. Without
+/// that key a token says nothing about its successor.
+fn successor_token(secret: &str, presented: &str) -> String {
+    let mut chain_key =
+        Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC takes a key of any length");
+    chain_key.update(b"protectorcare refresh-token chain v1");
+    let chain_key = chain_key.finalize().into_bytes();
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(&chain_key).expect("HMAC takes a key of any length");
+    mac.update(presented.as_bytes());
+    url_safe(&mac.finalize().into_bytes())
+}
+
+async fn store_refresh_token(
     tx: &mut Transaction<'_, Postgres>,
+    token: &str,
     session_id: Uuid,
     parent_id: Option<i64>,
-) -> Result<String, sqlx::Error> {
-    let token = new_refresh_token();
+) -> Result<(), sqlx::Error> {
+    // "do nothing": a repeat inside the reuse window stores the same successor again
     sqlx::query(
-        "insert into auth.refresh_tokens (token_hash, session_id, parent_id) values ($1, $2, $3)",
+        "insert into auth.refresh_tokens (token_hash, session_id, parent_id) values ($1, $2, $3) \
+         on conflict (token_hash) do nothing",
     )
-    .bind(hash_token(&token))
+    .bind(hash_token(token))
     .bind(session_id)
     .bind(parent_id)
     .execute(&mut **tx)
     .await?;
-    Ok(token)
+    Ok(())
 }
 
 fn session_response(
@@ -392,6 +545,7 @@ fn session_response(
 ) -> Result<Json<Value>, ApiError> {
     let expires_at = now.timestamp() + state.config.access_token_ttl;
     let claims = json!({
+        "iss": state.config.jwt_issuer,
         "sub": account.id,
         "aud": "authenticated",
         "role": "authenticated",
@@ -407,9 +561,8 @@ fn session_response(
         "exp": expires_at,
     });
     let key = EncodingKey::from_secret(state.config.jwt_secret.as_bytes())
-        .map_err(|_| ApiError::Unauthorized)?;
-    let access_token =
-        encode(&Header::default(), &claims, &key).map_err(|_| ApiError::Unauthorized)?;
+        .map_err(|_| ApiError::Internal)?;
+    let access_token = encode(&Header::default(), &claims, &key).map_err(|_| ApiError::Internal)?;
     Ok(Json(json!({
         "access_token": access_token,
         "token_type": "bearer",

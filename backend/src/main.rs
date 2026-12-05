@@ -1,6 +1,5 @@
 use protectorcare_api::{AppState, app, config::Config};
 use sqlx::postgres::PgPoolOptions;
-use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -16,17 +15,10 @@ async fn main() -> anyhow::Result<()> {
         .await?;
     let listener = tokio::net::TcpListener::bind(&config.bind_addr).await?;
     tracing::info!("listening on {}", config.bind_addr);
-    axum::serve(
-        listener,
-        app(AppState {
-            pool,
-            auth_pool,
-            config: Arc::new(config),
-        }),
-    )
-    .with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
-    })
-    .await?;
+    axum::serve(listener, app(AppState::new(pool, auth_pool, config)))
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
     Ok(())
 }

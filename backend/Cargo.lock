@@ -1348,6 +1348,7 @@ dependencies = [
  "bcrypt",
  "chrono",
  "hex",
+ "hmac",
  "http-body-util",
  "jsonwebtoken",
  "rand",

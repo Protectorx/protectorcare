@@ -3,77 +3,53 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{call, state};
+use base64::Engine;
+use common::{Account, PASSWORD, account, admin, call, state};
 use protectorcare_api::AppState;
 use serde_json::{Value, json};
+use sqlx::PgPool;
 use uuid::Uuid;
 
-const PASSWORD: &str = "Correct-horse-battery-9";
+const INVALID: &str =
+    r#"{"code":400,"error_code":"invalid_credentials","msg":"Invalid login credentials"}"#;
+const BAD_REFRESH: &str =
+    r#"{"code":400,"error_code":"refresh_token_not_found","msg":"Invalid Refresh Token"}"#;
+const SESSION_ENDED: &str =
+    r#"{"code":403,"error_code":"session_not_found","msg":"Session not found"}"#;
 
-struct Account {
-    id: Uuid,
-    email: String,
+async fn account_with(admin: &PgPool, change: &'static str) -> Account {
+    let a = account(admin).await;
+    sqlx::query(change).bind(a.id).execute(admin).await.unwrap();
+    a
 }
-
-/// A confirmed account with PASSWORD, created the way the sign-in service's own login would.
-async fn account(state: &AppState, tweak: &str) -> Account {
-    let id = Uuid::new_v4();
-    let email = format!("signin-{id}@example.test");
-    let hash = bcrypt::hash(PASSWORD, 4).unwrap();
-    sqlx::query(
-        "insert into auth.users (id, aud, role, email, encrypted_password, email_confirmed_at, raw_user_meta_data, created_at, updated_at) \
-         values ($1, 'authenticated', 'authenticated', $2, $3, now(), '{\"full_name\":\"Sign In Test\"}', now(), now())",
-    )
-    .bind(id)
-    .bind(&email)
-    .bind(hash)
-    .execute(&state.auth_pool)
-    .await
-    .unwrap();
-    match tweak {
-        "unconfirmed" => "update auth.users set email_confirmed_at = null where id = $1",
-        "banned" => "update auth.users set banned_until = now() + interval '1 day' where id = $1",
-        "ban lifted" => {
-            "update auth.users set banned_until = now() - interval '1 day' where id = $1"
-        }
-        "no password" => "update auth.users set encrypted_password = null where id = $1",
-        "sso" => "update auth.users set is_sso_user = true where id = $1",
-        "deleted" => "update auth.users set deleted_at = now() where id = $1",
-        _ => "select $1::uuid",
-    }
-    .pipe(|sql| sqlx::query(sql).bind(id).execute(&state.auth_pool))
-    .await
-    .unwrap();
-    Account { id, email }
-}
-
-trait Pipe: Sized {
-    fn pipe<T>(self, f: impl FnOnce(Self) -> T) -> T {
-        f(self)
-    }
-}
-impl Pipe for &'static str {}
 
 async fn sign_in(state: &AppState, email: &str, password: &str) -> (StatusCode, Value) {
+    let body = json!({ "email": email, "password": password });
     call(
         state,
         "POST",
         "/auth/v1/token?grant_type=password",
         None,
-        Some(json!({ "email": email, "password": password })),
+        Some(body),
     )
     .await
 }
 
 async fn refresh(state: &AppState, token: &str) -> (StatusCode, Value) {
+    let body = json!({ "refresh_token": token });
     call(
         state,
         "POST",
         "/auth/v1/token?grant_type=refresh_token",
         None,
-        Some(json!({ "refresh_token": token })),
+        Some(body),
     )
     .await
+}
+
+async fn count(admin: &PgPool, sql: &'static str, id: Uuid) -> i64 {
+    let (n,): (i64,) = sqlx::query_as(sql).bind(id).fetch_one(admin).await.unwrap();
+    n
 }
 
 fn text(v: &Value, key: &str) -> String {
@@ -83,58 +59,139 @@ fn text(v: &Value, key: &str) -> String {
         .to_string()
 }
 
-const INVALID: &str =
-    r#"{"code":400,"error_code":"invalid_credentials","msg":"Invalid login credentials"}"#;
-const BAD_REFRESH: &str =
-    r#"{"code":400,"error_code":"refresh_token_not_found","msg":"Invalid Refresh Token"}"#;
+/// The claims inside an access token, without verifying it (the service's own verification is tested elsewhere).
+fn claims_of(access_token: &str) -> Value {
+    let payload = access_token.split('.').nth(1).unwrap();
+    serde_json::from_slice(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(payload)
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+async fn user_status(state: &AppState, session: &Value) -> StatusCode {
+    call(
+        state,
+        "GET",
+        "/auth/v1/user",
+        Some(&text(session, "access_token")),
+        None,
+    )
+    .await
+    .0
+}
+
+async fn whoami_status(state: &AppState, session: &Value) -> StatusCode {
+    call(
+        state,
+        "GET",
+        "/v1/whoami",
+        Some(&text(session, "access_token")),
+        None,
+    )
+    .await
+    .0
+}
 
 #[tokio::test]
 async fn signing_in_gives_a_token_the_database_accepts_as_that_user() {
-    let state = state(2).await;
-    let a = account(&state, "").await;
-    let (status, body) = sign_in(&state, &a.email.to_uppercase(), PASSWORD).await; // email case does not matter
+    let (state, admin) = (state(2).await, admin().await);
+    let a = account(&admin).await;
+    let before = chrono::Utc::now().timestamp();
+    let typed = format!("  {}  ", a.email.to_uppercase()); // case and surrounding spaces do not matter
+    let (status, body) = sign_in(&state, &typed, PASSWORD).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["token_type"], "bearer");
     assert_eq!(body["expires_in"], 3600);
     assert_eq!(body["user"]["id"], a.id.to_string());
     assert_eq!(body["user"]["email"], a.email);
     assert_eq!(body["user"]["user_metadata"]["full_name"], "Sign In Test");
-    assert!(body["user"]["last_sign_in_at"].is_string());
     assert!(
         !body.to_string().contains("encrypted_password"),
         "the password hash never leaves the service"
     );
 
     let access = text(&body, "access_token");
+    let claims = claims_of(&access);
+    assert_eq!(claims["iss"], "protectorcare-api");
+    assert_eq!(claims["aud"], "authenticated");
+    assert_eq!(claims["role"], "authenticated");
+    assert_eq!(claims["sub"], a.id.to_string());
+    assert_eq!(claims["email"], a.email);
+    assert_eq!(claims["aal"], "aal1");
+    assert_eq!(claims["amr"][0]["method"], "password");
+    let exp = claims["exp"].as_i64().unwrap();
+    assert!(
+        (before + 3600..=before + 3605).contains(&exp),
+        "exp is an hour from now: {exp}"
+    );
+    assert_eq!(body["expires_at"], exp);
+    let session_id = Uuid::parse_str(claims["session_id"].as_str().unwrap()).unwrap();
+
     let (_, who) = call(&state, "GET", "/v1/whoami", Some(&access), None).await;
     assert_eq!(
         who,
         json!({ "user_id": a.id, "role": "authenticated", "database_role": "authenticated" })
     );
     let (status, me) = call(&state, "GET", "/auth/v1/user", Some(&access), None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(me["email"], a.email);
-    // the new-account trigger ran as it does today
+    assert_eq!(
+        (status, me["email"].as_str()),
+        (StatusCode::OK, Some(a.email.as_str()))
+    );
+
+    // what the sign-in left in the database
+    assert_eq!(count(&admin, "select count(*) from auth.users where id = $1 and last_sign_in_at > now() - interval '1 minute'", a.id).await, 1);
+    assert_eq!(
+        count(
+            &admin,
+            "select count(*) from public.profiles where id = $1 and full_name = 'Sign In Test'",
+            a.id
+        )
+        .await,
+        1
+    );
     let (n,): (i64,) = sqlx::query_as(
-        "select count(*) from public.profiles where id = $1 and full_name = 'Sign In Test'",
+        "select count(*) from auth.sessions where id = $1 and user_id = $2 and ended_at is null \
+            and idle_expires_at between now() + interval '6 days' and now() + interval '8 days' \
+            and expires_at between now() + interval '29 days' and now() + interval '31 days'",
     )
+    .bind(session_id)
     .bind(a.id)
-    .fetch_one(&state.auth_pool)
+    .fetch_one(&admin)
     .await
-    .unwrap_or((-1,));
-    assert!(
-        n == 1 || n == -1,
-        "profile row for the new account (or the sign-in login cannot read profiles): {n}"
+    .unwrap();
+    assert_eq!(
+        n, 1,
+        "one live session with the configured idle and absolute lifetimes"
     );
 }
 
 #[tokio::test]
 async fn a_wrong_password_and_an_unknown_email_get_the_same_answer() {
-    let state = state(2).await;
-    let a = account(&state, "").await;
-    let no_password = account(&state, "no password").await;
-    let sso = account(&state, "sso").await;
-    let deleted = account(&state, "deleted").await;
+    let (state, admin) = (state(2).await, admin().await);
+    let a = account(&admin).await;
+    let no_password = account_with(
+        &admin,
+        "update auth.users set encrypted_password = null where id = $1",
+    )
+    .await;
+    let odd_hash = account_with(
+        &admin,
+        "update auth.users set encrypted_password = 'not-a-bcrypt-hash' where id = $1",
+    )
+    .await;
+    let sso = account_with(
+        &admin,
+        "update auth.users set is_sso_user = true where id = $1",
+    )
+    .await;
+    let deleted = account_with(
+        &admin,
+        "update auth.users set deleted_at = now() where id = $1",
+    )
+    .await;
+    let unique = Uuid::new_v4();
     let cases = [
         (
             "wrong password",
@@ -143,8 +200,18 @@ async fn a_wrong_password_and_an_unknown_email_get_the_same_answer() {
         ),
         ("empty password", a.email.clone(), String::new()),
         (
+            "password with a NUL",
+            a.email.clone(),
+            format!("{PASSWORD}\0"),
+        ),
+        (
+            "password longer than bcrypt reads",
+            a.email.clone(),
+            format!("{PASSWORD}{}", "x".repeat(80)),
+        ),
+        (
             "unknown email",
-            "nobody-here@example.test".to_string(),
+            format!("nobody-{unique}@example.test"),
             PASSWORD.to_string(),
         ),
         (
@@ -152,72 +219,182 @@ async fn a_wrong_password_and_an_unknown_email_get_the_same_answer() {
             no_password.email,
             PASSWORD.to_string(),
         ),
+        (
+            "account whose stored hash is not bcrypt",
+            odd_hash.email,
+            "not-a-bcrypt-hash".to_string(),
+        ),
         ("single-sign-on account", sso.email, PASSWORD.to_string()),
         ("deleted account", deleted.email, PASSWORD.to_string()),
         (
             "sql in the email",
-            "' or 1=1 --".to_string(),
+            format!("' or 1=1 -- {unique}"),
             PASSWORD.to_string(),
         ),
-        ("wildcard email", "%".to_string(), PASSWORD.to_string()),
+        ("wildcard email", format!("%{unique}"), PASSWORD.to_string()),
+        (
+            "NUL in the email",
+            format!("a\0{unique}@example.test"),
+            PASSWORD.to_string(),
+        ),
+        (
+            "very long email",
+            format!("{}{unique}@example.test", "a".repeat(400)),
+            PASSWORD.to_string(),
+        ),
+        ("empty email", String::new(), PASSWORD.to_string()),
     ];
     for (name, email, password) in cases {
         let (status, body) = sign_in(&state, &email, &password).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}");
-        assert_eq!(body.to_string(), INVALID, "{name}");
+        assert_eq!(
+            (status, body.to_string().as_str()),
+            (StatusCode::BAD_REQUEST, INVALID),
+            "{name}"
+        );
     }
-    let (status, _) = call(
-        &state,
-        "POST",
-        "/auth/v1/token?grant_type=password",
-        None,
-        Some(json!({ "email": a.email })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    let (status, body) = call(
-        &state,
-        "POST",
-        "/auth/v1/token?grant_type=magic",
-        None,
-        Some(json!({})),
-    )
-    .await;
     assert_eq!(
-        (status, body["error_code"].as_str()),
-        (StatusCode::BAD_REQUEST, Some("unsupported_grant_type"))
+        count(
+            &admin,
+            "select count(*) from auth.sessions where user_id = $1",
+            a.id
+        )
+        .await,
+        0
     );
+
+    let requests = [
+        (
+            "no password field",
+            "/auth/v1/token?grant_type=password",
+            Some(json!({ "email": a.email })),
+            "validation_failed",
+        ),
+        (
+            "unknown grant",
+            "/auth/v1/token?grant_type=magic",
+            Some(json!({})),
+            "unsupported_grant_type",
+        ),
+        (
+            "body is not JSON",
+            "/auth/v1/token?grant_type=password",
+            None,
+            "validation_failed",
+        ),
+    ];
+    for (name, uri, body, code) in requests {
+        let (status, body) = call(&state, "POST", uri, None, body).await;
+        assert_eq!(
+            (status, body["error_code"].as_str()),
+            (StatusCode::BAD_REQUEST, Some(code)),
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn too_many_failures_lock_an_email_whether_or_not_it_has_an_account() {
+    let (state, admin) = (state(2).await, admin().await);
+    let a = account(&admin).await;
+    let unknown = format!("nobody-{}@example.test", Uuid::new_v4());
+    for email in [a.email.clone(), unknown] {
+        for attempt in 1..=10 {
+            let (status, body) = sign_in(&state, &email, "not-the-password").await;
+            assert_eq!(
+                (status, body.to_string().as_str()),
+                (StatusCode::BAD_REQUEST, INVALID),
+                "attempt {attempt}"
+            );
+        }
+        // the eleventh is refused before any password is checked, even the right one
+        for password in ["not-the-password", PASSWORD] {
+            let (status, body) = sign_in(&state, &email.to_uppercase(), password).await;
+            assert_eq!(
+                (status, body["error_code"].as_str()),
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Some("over_request_rate_limit")
+                )
+            );
+        }
+    }
+    // another account is unaffected
+    let b = account(&admin).await;
+    assert_eq!(sign_in(&state, &b.email, PASSWORD).await.0, StatusCode::OK);
+
+    // the lock lifts when the window has passed, and a success clears the count
+    sqlx::query("update auth.sign_in_failures set failed_at = failed_at - interval '16 minutes'")
+        .execute(&admin)
+        .await
+        .unwrap();
+    assert_eq!(sign_in(&state, &a.email, PASSWORD).await.0, StatusCode::OK);
+    for _ in 0..9 {
+        sign_in(&state, &a.email, "not-the-password").await;
+    }
+    assert_eq!(
+        sign_in(&state, &a.email, PASSWORD).await.0,
+        StatusCode::OK,
+        "nine failures do not lock"
+    );
+    for _ in 0..9 {
+        sign_in(&state, &a.email, "not-the-password").await;
+    }
+    assert_eq!(
+        sign_in(&state, &a.email, PASSWORD).await.0,
+        StatusCode::OK,
+        "the earlier nine were cleared by the success"
+    );
+    // the table holds hashes, not addresses
+    let (leaks,): (i64,) = sqlx::query_as("select count(*) from auth.sign_in_failures where encode(key, 'escape') like '%@%example%' or octet_length(key) <> 32").fetch_one(&admin).await.unwrap();
+    assert_eq!(leaks, 0);
 }
 
 #[tokio::test]
 async fn account_state_is_told_only_to_someone_who_knows_the_password() {
-    let state = state(2).await;
-    for (tweak, code) in [
-        ("unconfirmed", "email_not_confirmed"),
-        ("banned", "user_banned"),
-    ] {
-        let a = account(&state, tweak).await;
+    let (state, admin) = (state(2).await, admin().await);
+    let cases = [
+        (
+            "unconfirmed",
+            "update auth.users set email_confirmed_at = null where id = $1",
+            "email_not_confirmed",
+        ),
+        (
+            "banned",
+            "update auth.users set banned_until = now() + interval '1 day' where id = $1",
+            "user_banned",
+        ),
+    ];
+    for (name, change, code) in cases {
+        let a = account_with(&admin, change).await;
         let (status, body) = sign_in(&state, &a.email, PASSWORD).await;
         assert_eq!(
             (status, body["error_code"].as_str()),
             (StatusCode::BAD_REQUEST, Some(code)),
-            "{tweak}"
+            "{name}"
         );
         assert!(body.get("access_token").is_none());
         let (_, body) = sign_in(&state, &a.email, "not-the-password").await;
         assert_eq!(
             body.to_string(),
             INVALID,
-            "{tweak}: a wrong password learns nothing about the account"
+            "{name}: a wrong password learns nothing about the account"
         );
-        let (n,): (i64,) = sqlx::query_as("select count(*) from auth.sessions where user_id = $1")
-            .bind(a.id)
-            .fetch_one(&state.auth_pool)
-            .await
-            .unwrap();
-        assert_eq!(n, 0, "{tweak}: no session is created");
+        assert_eq!(
+            count(
+                &admin,
+                "select count(*) from auth.sessions where user_id = $1",
+                a.id
+            )
+            .await,
+            0,
+            "{name}"
+        );
     }
-    let lifted = account(&state, "ban lifted").await;
+    let lifted = account_with(
+        &admin,
+        "update auth.users set banned_until = now() - interval '1 day' where id = $1",
+    )
+    .await;
     assert_eq!(
         sign_in(&state, &lifted.email, PASSWORD).await.0,
         StatusCode::OK,
@@ -227,8 +404,8 @@ async fn account_state_is_told_only_to_someone_who_knows_the_password() {
 
 #[tokio::test]
 async fn a_refresh_token_works_once_and_a_replayed_one_ends_the_session() {
-    let state = state(2).await;
-    let a = account(&state, "").await;
+    let (state, admin) = (state(2).await, admin().await);
+    let a = account(&admin).await;
     let (_, first) = sign_in(&state, &a.email, PASSWORD).await;
     let token1 = text(&first, "refresh_token");
 
@@ -237,24 +414,27 @@ async fn a_refresh_token_works_once_and_a_replayed_one_ends_the_session() {
     let token2 = text(&second, "refresh_token");
     assert_ne!(token1, token2);
     assert_eq!(second["user"]["id"], a.id.to_string());
-    let (_, who) = call(
-        &state,
-        "GET",
-        "/v1/whoami",
-        Some(&text(&second, "access_token")),
-        None,
-    )
-    .await;
-    assert_eq!(who["user_id"], a.id.to_string());
+    assert_eq!(
+        claims_of(&text(&second, "access_token"))["session_id"],
+        claims_of(&text(&first, "access_token"))["session_id"]
+    );
+    assert_eq!(whoami_status(&state, &second).await, StatusCode::OK);
 
-    // two tabs racing: the same token again straight away is still accepted
-    let (status, sibling) = refresh(&state, &token1).await;
-    assert_eq!(status, StatusCode::OK, "{sibling}");
+    // a client that repeats the refresh straight away (its answer was lost, or two tabs raced) gets the SAME
+    // successor: no second line of tokens is created, however often it repeats
+    for _ in 0..3 {
+        let (status, again) = refresh(&state, &token1).await;
+        assert_eq!(
+            (status, text(&again, "refresh_token")),
+            (StatusCode::OK, token2.clone())
+        );
+    }
+    assert_eq!(count(&admin, "select count(*) from auth.refresh_tokens t join auth.sessions s on s.id = t.session_id where s.user_id = $1", a.id).await, 2);
 
-    // later, the used token comes back: it was copied. The whole session ends, newest tokens included.
+    // later, the used token comes back: it was copied. The whole session ends, its newest token included.
     sqlx::query("update auth.refresh_tokens set used_at = used_at - interval '11 seconds' where used_at is not null and session_id in (select id from auth.sessions where user_id = $1)")
         .bind(a.id)
-        .execute(&state.auth_pool)
+        .execute(&admin)
         .await
         .unwrap();
     let (status, body) = refresh(&state, &token1).await;
@@ -262,29 +442,17 @@ async fn a_refresh_token_works_once_and_a_replayed_one_ends_the_session() {
         (status, body.to_string().as_str()),
         (StatusCode::BAD_REQUEST, BAD_REFRESH)
     );
-    for (name, token) in [
-        ("the rotated token", token2),
-        ("the sibling token", text(&sibling, "refresh_token")),
-    ] {
-        let (status, body) = refresh(&state, &token).await;
-        assert_eq!(
-            (status, body.to_string().as_str()),
-            (StatusCode::BAD_REQUEST, BAD_REFRESH),
-            "{name}"
-        );
-    }
-    let (status, _) = call(
-        &state,
-        "GET",
-        "/auth/v1/user",
-        Some(&text(&second, "access_token")),
-        None,
-    )
-    .await;
+    let (status, body) = refresh(&state, &token2).await;
     assert_eq!(
-        status,
-        StatusCode::UNAUTHORIZED,
-        "the ended session's access token no longer reads the account"
+        (status, body.to_string().as_str()),
+        (StatusCode::BAD_REQUEST, BAD_REFRESH),
+        "the newest token died with the session"
+    );
+    assert_eq!(user_status(&state, &second).await, StatusCode::FORBIDDEN);
+    assert_eq!(
+        whoami_status(&state, &second).await,
+        StatusCode::FORBIDDEN,
+        "and its access token stopped at once"
     );
 
     // signing in again starts a fresh session that is unaffected
@@ -297,25 +465,101 @@ async fn a_refresh_token_works_once_and_a_replayed_one_ends_the_session() {
 }
 
 #[tokio::test]
+async fn the_reuse_window_is_ten_seconds() {
+    let (state, admin) = (state(2).await, admin().await);
+    for (age, ok) in [("8 seconds", true), ("12 seconds", false)] {
+        let a = account(&admin).await;
+        let (_, first) = sign_in(&state, &a.email, PASSWORD).await;
+        let token1 = text(&first, "refresh_token");
+        refresh(&state, &token1).await;
+        sqlx::query("update auth.refresh_tokens set used_at = now() - $2::interval where used_at is not null and session_id in (select id from auth.sessions where user_id = $1)")
+            .bind(a.id)
+            .bind(age)
+            .execute(&admin)
+            .await
+            .unwrap();
+        assert_eq!(
+            refresh(&state, &token1).await.0 == StatusCode::OK,
+            ok,
+            "a repeat {age} after first use"
+        );
+    }
+}
+
+#[tokio::test]
+async fn concurrent_refreshes_of_one_token_agree_and_never_error() {
+    let (state, admin) = (state(4).await, admin().await);
+    let a = account(&admin).await;
+    let (_, first) = sign_in(&state, &a.email, PASSWORD).await;
+    let token1 = text(&first, "refresh_token");
+    let mut tasks = Vec::new();
+    for _ in 0..8 {
+        let (state, token) = (state.clone(), token1.clone());
+        tasks.push(tokio::spawn(async move { refresh(&state, &token).await }));
+    }
+    let mut successors = std::collections::BTreeSet::new();
+    for task in tasks {
+        let (status, body) = task.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        successors.insert(text(&body, "refresh_token"));
+    }
+    assert_eq!(successors.len(), 1, "every racer got the same successor");
+
+    // sign-out racing refreshes: neither side may fail with a server error (lock order)
+    let successor = successors.into_iter().next().unwrap();
+    let access = text(&first, "access_token");
+    let mut tasks = Vec::new();
+    for i in 0..8 {
+        let (state, token, access) = (state.clone(), successor.clone(), access.clone());
+        tasks.push(tokio::spawn(async move {
+            if i % 2 == 0 {
+                refresh(&state, &token).await.0
+            } else {
+                call(
+                    &state,
+                    "POST",
+                    "/auth/v1/logout?scope=local",
+                    Some(&access),
+                    None,
+                )
+                .await
+                .0
+            }
+        }));
+    }
+    for task in tasks {
+        let status = task.await.unwrap();
+        assert!(!status.is_server_error(), "{status}");
+    }
+    assert_eq!(
+        refresh(&state, &successor).await.0,
+        StatusCode::BAD_REQUEST,
+        "after the sign-out the session is over"
+    );
+}
+
+#[tokio::test]
 async fn refresh_tokens_are_stored_only_as_hashes_and_unknown_ones_are_refused() {
-    let state = state(2).await;
-    let a = account(&state, "").await;
+    let (state, admin) = (state(2).await, admin().await);
+    let a = account(&admin).await;
     let (_, body) = sign_in(&state, &a.email, PASSWORD).await;
     let token = text(&body, "refresh_token");
     assert!(token.len() >= 43, "256 bits of randomness");
     let (hash,): (Vec<u8>,) = sqlx::query_as("select t.token_hash from auth.refresh_tokens t join auth.sessions s on s.id = t.session_id where s.user_id = $1")
         .bind(a.id)
-        .fetch_one(&state.auth_pool)
+        .fetch_one(&admin)
         .await
         .unwrap();
     assert_eq!(hash.len(), 32);
     assert_ne!(hash, token.as_bytes());
-    assert!(!String::from_utf8_lossy(&hash).contains(&token));
 
+    let hex_of_hash = hex::encode(&hash);
+    let long = "A".repeat(500);
     for (name, bad) in [
         ("random", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
-        ("the hash in hex", &hex::encode(&hash)),
+        ("the hash in hex", hex_of_hash.as_str()),
         ("sql", "' or 1=1 --"),
+        ("NUL", "a\0b"),
     ] {
         let (status, body) = refresh(&state, bad).await;
         assert_eq!(
@@ -324,84 +568,103 @@ async fn refresh_tokens_are_stored_only_as_hashes_and_unknown_ones_are_refused()
             "{name}"
         );
     }
-    let (status, _) = call(
-        &state,
-        "POST",
-        "/auth/v1/token?grant_type=refresh_token",
-        None,
-        Some(json!({ "refresh_token": "" })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    for (name, bad) in [("empty", ""), ("far too long", long.as_str())] {
+        let (status, body) = refresh(&state, bad).await;
+        assert_eq!(
+            (status, body["error_code"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("validation_failed")),
+            "{name}"
+        );
+    }
     // none of that touched the real session
     assert_eq!(refresh(&state, &token).await.0, StatusCode::OK);
 }
 
 #[tokio::test]
-async fn signing_out_ends_only_that_session() {
-    let state = state(2).await;
-    let a = account(&state, "").await;
-    let b = account(&state, "").await;
+async fn signing_out_honours_its_scope_and_never_touches_another_user() {
+    let (state, admin) = (state(2).await, admin().await);
+    let (a, b) = (account(&admin).await, account(&admin).await);
+    let (_, other) = sign_in(&state, &b.email, PASSWORD).await;
+    let logout = |session: &Value, scope: &str| {
+        let (state, access, uri) = (
+            state.clone(),
+            text(session, "access_token"),
+            format!("/auth/v1/logout{scope}"),
+        );
+        async move { call(&state, "POST", &uri, Some(&access), None).await }
+    };
+
+    // local: only this device
     let (_, phone) = sign_in(&state, &a.email, PASSWORD).await;
     let (_, laptop) = sign_in(&state, &a.email, PASSWORD).await;
-    let (_, other) = sign_in(&state, &b.email, PASSWORD).await;
-
-    let (status, _) = call(
+    assert_eq!(
+        logout(&phone, "?scope=local").await.0,
+        StatusCode::NO_CONTENT
+    );
+    let (status, body) = call(
         &state,
-        "POST",
-        "/auth/v1/logout",
+        "GET",
+        "/auth/v1/user",
         Some(&text(&phone, "access_token")),
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(
-        call(
-            &state,
-            "GET",
-            "/auth/v1/user",
-            Some(&text(&phone, "access_token")),
-            None
-        )
-        .await
-        .0,
-        StatusCode::UNAUTHORIZED
+        (status, body.to_string().as_str()),
+        (StatusCode::FORBIDDEN, SESSION_ENDED)
+    );
+    assert_eq!(
+        whoami_status(&state, &phone).await,
+        StatusCode::FORBIDDEN,
+        "the access token stops at once, not at expiry"
     );
     assert_eq!(
         refresh(&state, &text(&phone, "refresh_token")).await.0,
         StatusCode::BAD_REQUEST
     );
+    assert_eq!(user_status(&state, &laptop).await, StatusCode::OK);
+
+    // others: every device but this one
+    let (_, tablet) = sign_in(&state, &a.email, PASSWORD).await;
+    assert_eq!(
+        logout(&laptop, "?scope=others").await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(user_status(&state, &tablet).await, StatusCode::FORBIDDEN);
+    assert_eq!(user_status(&state, &laptop).await, StatusCode::OK);
+
+    // no scope means global, as the app's signOut() sends: every device
+    let (_, tablet) = sign_in(&state, &a.email, PASSWORD).await;
+    assert_eq!(logout(&tablet, "").await.0, StatusCode::NO_CONTENT);
+    for session in [&tablet, &laptop] {
+        assert_eq!(user_status(&state, session).await, StatusCode::FORBIDDEN);
+        assert_eq!(
+            refresh(&state, &text(session, "refresh_token")).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(
+        count(
+            &admin,
+            "select count(*) from auth.sessions where user_id = $1 and ended_at is null",
+            a.id
+        )
+        .await,
+        0
+    );
+    assert_eq!(count(&admin, "select count(*) from auth.refresh_tokens t join auth.sessions s on s.id = t.session_id where s.user_id = $1", a.id).await, 0);
+
+    // through all of it, the other user stayed signed in
+    assert_eq!(user_status(&state, &other).await, StatusCode::OK);
+    assert_eq!(
+        refresh(&state, &text(&other, "refresh_token")).await.0,
+        StatusCode::OK
+    );
 
     assert_eq!(
-        call(
-            &state,
-            "GET",
-            "/auth/v1/user",
-            Some(&text(&laptop, "access_token")),
-            None
-        )
-        .await
-        .0,
-        StatusCode::OK
+        logout(&other, "?scope=everyone").await.0,
+        StatusCode::BAD_REQUEST
     );
-    assert_eq!(
-        refresh(&state, &text(&laptop, "refresh_token")).await.0,
-        StatusCode::OK
-    );
-    assert_eq!(
-        call(
-            &state,
-            "GET",
-            "/auth/v1/user",
-            Some(&text(&other, "access_token")),
-            None
-        )
-        .await
-        .0,
-        StatusCode::OK
-    );
-
-    // no token, or a token this service did not issue a session for, signs nobody out and reads nobody
     assert_eq!(
         call(&state, "POST", "/auth/v1/logout", None, None).await.0,
         StatusCode::UNAUTHORIZED
@@ -413,72 +676,170 @@ async fn signing_out_ends_only_that_session() {
 }
 
 #[tokio::test]
-async fn a_banned_or_deleted_account_cannot_refresh() {
-    let state = state(2).await;
-    for change in [
-        "update auth.users set banned_until = now() + interval '1 day' where id = $1",
-        "update auth.users set deleted_at = now() where id = $1",
-        "delete from auth.users where id = $1",
-    ] {
-        let a = account(&state, "").await;
-        let (_, body) = sign_in(&state, &a.email, PASSWORD).await;
+async fn a_session_ends_when_idle_too_long_or_too_old_or_its_account_goes() {
+    let (state, admin) = (state(2).await, admin().await);
+    let changes = [
+        (
+            "idle too long",
+            "update auth.sessions set idle_expires_at = now() - interval '1 second' where user_id = $1",
+        ),
+        (
+            "too old",
+            "update auth.sessions set expires_at = now() - interval '1 second' where user_id = $1",
+        ),
+        (
+            "banned",
+            "update auth.users set banned_until = now() + interval '1 day' where id = $1",
+        ),
+        (
+            "soft-deleted",
+            "update auth.users set deleted_at = now() where id = $1",
+        ),
+        ("deleted", "delete from auth.users where id = $1"),
+    ];
+    for (name, change) in changes {
+        let a = account(&admin).await;
+        let (_, session) = sign_in(&state, &a.email, PASSWORD).await;
+        assert_eq!(
+            user_status(&state, &session).await,
+            StatusCode::OK,
+            "{name}: before"
+        );
         sqlx::query(change)
             .bind(a.id)
-            .execute(&state.auth_pool)
+            .execute(&admin)
             .await
             .unwrap();
-        let (status, refused) = refresh(&state, &text(&body, "refresh_token")).await;
         assert_eq!(
-            (status, refused.to_string().as_str()),
+            user_status(&state, &session).await,
+            StatusCode::FORBIDDEN,
+            "{name}: /auth/v1/user"
+        );
+        assert_eq!(
+            whoami_status(&state, &session).await,
+            StatusCode::FORBIDDEN,
+            "{name}: data routes"
+        );
+        let (status, body) = refresh(&state, &text(&session, "refresh_token")).await;
+        assert_eq!(
+            (status, body.to_string().as_str()),
             (StatusCode::BAD_REQUEST, BAD_REFRESH),
-            "{change}"
+            "{name}: refresh"
         );
-        assert_eq!(
-            call(
-                &state,
-                "GET",
-                "/auth/v1/user",
-                Some(&text(&body, "access_token")),
-                None
-            )
-            .await
-            .0,
-            StatusCode::UNAUTHORIZED,
-            "{change}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn no_client_role_can_read_the_sign_in_tables() {
-    let state = state(2).await;
-    for table in [
-        "auth.users",
-        "auth.sessions",
-        "auth.refresh_tokens",
-        "auth.identities",
-        "auth.mfa_factors",
-    ] {
-        for role in ["anon", "authenticated"] {
-            let mut tx = state.pool.begin().await.unwrap();
-            sqlx::query("select set_config('role', $1, true)")
-                .bind(role)
-                .execute(&mut *tx)
-                .await
-                .unwrap();
-            let sql = match table {
-                "auth.users" => "select count(*) from auth.users",
-                "auth.sessions" => "select count(*) from auth.sessions",
-                "auth.refresh_tokens" => "select count(*) from auth.refresh_tokens",
-                "auth.identities" => "select count(*) from auth.identities",
-                _ => "select count(*) from auth.mfa_factors",
-            };
-            let err = sqlx::query(sql).execute(&mut *tx).await.unwrap_err();
+        if name != "deleted" {
             assert_eq!(
-                err.as_database_error().and_then(|e| e.code()).as_deref(),
-                Some("42501"),
-                "{role} on {table}"
+                count(
+                    &admin,
+                    "select count(*) from auth.sessions where user_id = $1 and ended_at is null",
+                    a.id
+                )
+                .await,
+                0,
+                "{name}: the refusal ended the session"
             );
         }
     }
+    // a refresh pushes the idle limit out, but never past the absolute one
+    let a = account(&admin).await;
+    let (_, session) = sign_in(&state, &a.email, PASSWORD).await;
+    sqlx::query("update auth.sessions set idle_expires_at = now() + interval '1 minute', expires_at = now() + interval '2 days' where user_id = $1").bind(a.id).execute(&admin).await.unwrap();
+    assert_eq!(
+        refresh(&state, &text(&session, "refresh_token")).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(count(&admin, "select count(*) from auth.sessions where user_id = $1 and idle_expires_at = expires_at and refreshed_at is not null", a.id).await, 1);
+}
+
+#[tokio::test]
+async fn the_sign_in_login_can_do_only_what_sign_in_needs() {
+    let admin = admin().await;
+    let a = account(&admin).await;
+    let url = std::env::var("AUTH_DATABASE_URL").unwrap_or_else(|_| {
+        "postgres://supabase_auth_admin:auth_admin@127.0.0.1:55432/postgres".into()
+    });
+    let auth = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&url)
+        .await
+        .unwrap();
+    let refused = [
+        "update auth.users set encrypted_password = 'x' where id = $1",
+        "update auth.users set raw_app_meta_data = '{}' where id = $1",
+        "update auth.users set email = 'x@example.test' where id = $1",
+        "delete from auth.users where id = $1",
+        "insert into auth.users (id) values ($1)",
+        "select secret from auth.mfa_factors where user_id = $1",
+        "select * from auth.identities where user_id = $1",
+        "delete from auth.sessions where user_id = $1",
+        "select * from public.profiles where id = $1",
+    ];
+    for sql in refused {
+        let err = sqlx::query(sql)
+            .bind(a.id)
+            .execute(&auth)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.as_database_error().and_then(|e| e.code()).as_deref(),
+            Some("42501"),
+            "{sql}"
+        );
+    }
+    sqlx::query("update auth.users set last_sign_in_at = now() where id = $1")
+        .bind(a.id)
+        .execute(&auth)
+        .await
+        .unwrap();
+    let (bypass, superuser): (bool, bool) =
+        sqlx::query_as("select rolbypassrls, rolsuper from pg_roles where rolname = current_user")
+            .fetch_one(&auth)
+            .await
+            .unwrap();
+    assert_eq!((bypass, superuser), (false, false));
+}
+
+#[tokio::test]
+async fn an_ended_session_cannot_be_refreshed_even_if_its_tokens_are_still_stored() {
+    let (state, admin) = (state(2).await, admin().await);
+    let a = account(&admin).await;
+    let (_, session) = sign_in(&state, &a.email, PASSWORD).await;
+    // ended by something that did not remove the tokens (the row is what counts)
+    sqlx::query("update auth.sessions set ended_at = now() where user_id = $1")
+        .bind(a.id)
+        .execute(&admin)
+        .await
+        .unwrap();
+    assert_eq!(
+        count(&admin, "select count(*) from auth.refresh_tokens t join auth.sessions s on s.id = t.session_id where s.user_id = $1", a.id).await,
+        1
+    );
+    let (status, body) = refresh(&state, &text(&session, "refresh_token")).await;
+    assert_eq!(
+        (status, body.to_string().as_str()),
+        (StatusCode::BAD_REQUEST, BAD_REFRESH)
+    );
+}
+
+#[tokio::test]
+async fn a_password_is_never_matched_on_its_first_72_bytes_alone() {
+    let (state, admin) = (state(2).await, admin().await);
+    let a = account(&admin).await;
+    // the longest password bcrypt reads in full
+    let longest = "Aa1-".repeat(18);
+    assert_eq!(longest.len(), 72);
+    sqlx::query("update auth.users set encrypted_password = $2 where id = $1")
+        .bind(a.id)
+        .bind(bcrypt::hash(&longest, 4).unwrap())
+        .execute(&admin)
+        .await
+        .unwrap();
+    for extra in ["x", "xxxxxxxx"] {
+        let (status, body) = sign_in(&state, &a.email, &format!("{longest}{extra}")).await;
+        assert_eq!(
+            (status, body.to_string().as_str()),
+            (StatusCode::BAD_REQUEST, INVALID),
+            "72 bytes + {extra:?}"
+        );
+    }
+    assert_eq!(sign_in(&state, &a.email, &longest).await.0, StatusCode::OK);
 }

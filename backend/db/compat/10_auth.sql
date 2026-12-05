@@ -106,20 +106,30 @@ alter table auth.mfa_factors enable row level security;
 -- ---- the sign-in service -------------------------------------------------------------------------------------------
 -- It connects as its own login, supabase_auth_admin (created in 00_roles.sql). The schema reads that session user
 -- to tell an account change made by the sign-in service from any other write (public._write_path()).
-alter role supabase_auth_admin login;
+-- The login holds only what sign-in needs: it reads accounts, stamps last_sign_in_at, and owns the rows of the
+-- three tables below. It cannot create, delete or re-password an account, and it does not bypass row-level security.
+-- (roles outlive a rebuilt database, so the attributes are stated in full, not assumed)
+alter role supabase_auth_admin login nosuperuser nobypassrls nocreaterole nocreatedb;
+alter role supabase_auth_admin set statement_timeout = '5s';
+alter role supabase_auth_admin set lock_timeout = '3s';
 grant usage on schema auth to supabase_auth_admin;
-grant select, insert, update, delete on auth.users, auth.identities, auth.mfa_factors to supabase_auth_admin;
+grant select on auth.users to supabase_auth_admin;
+grant update (last_sign_in_at) on auth.users to supabase_auth_admin;
+create policy sign_in_service on auth.users for all to supabase_auth_admin using (true) with check (true);
+create index users_lower_email_idx on auth.users (lower(email));
 
--- One row per signed-in device. Signing out, or presenting a refresh token that was already used, ends it.
+-- One row per signed-in device. It ends when the user signs out, when a used refresh token is presented again,
+-- when it has not been refreshed by idle_expires_at, or at expires_at whatever happens.
 create table auth.sessions (
-  id uuid primary key default gen_random_uuid(),
+  id uuid primary key,
   user_id uuid not null references auth.users (id) on delete cascade,
   created_at timestamptz not null default now(),
   refreshed_at timestamptz,
+  idle_expires_at timestamptz not null,
+  expires_at timestamptz not null,
   ended_at timestamptz,
   aal text not null default 'aal1' check (aal in ('aal1', 'aal2')),
-  user_agent text,
-  ip inet
+  user_agent text
 );
 create index sessions_user_id_idx on auth.sessions (user_id);
 
@@ -134,9 +144,36 @@ create table auth.refresh_tokens (
 );
 create index refresh_tokens_session_id_idx on auth.refresh_tokens (session_id);
 
+-- Failed password attempts, keyed by a hash of the email typed (whether or not such an account exists).
+create table auth.sign_in_failures (
+  key bytea not null,
+  failed_at timestamptz not null default now()
+);
+create index sign_in_failures_key_idx on auth.sign_in_failures (key, failed_at);
+
 alter table auth.sessions enable row level security;
 alter table auth.refresh_tokens enable row level security;
-grant select, insert, update, delete on auth.sessions, auth.refresh_tokens to supabase_auth_admin;
--- supabase_auth_admin reads and writes these tables whatever their row-level security says; no client role has
--- any grant on them.
-alter role supabase_auth_admin bypassrls;
+alter table auth.sign_in_failures enable row level security;
+create policy sign_in_service on auth.sessions for all to supabase_auth_admin using (true) with check (true);
+create policy sign_in_service on auth.refresh_tokens for all to supabase_auth_admin using (true) with check (true);
+create policy sign_in_service on auth.sign_in_failures for all to supabase_auth_admin using (true) with check (true);
+grant select, insert, update on auth.sessions to supabase_auth_admin;
+grant select, insert, update, delete on auth.refresh_tokens to supabase_auth_admin;
+grant select, insert, delete on auth.sign_in_failures to supabase_auth_admin;
+
+-- Asked by the API at the start of every signed-in request: is this session still good for this user. A session
+-- that was signed out, expired, or whose account was banned or deleted stops working at once, not when its access
+-- token runs out. Only the API's login may ask.
+create or replace function auth.session_active(_session_id uuid, _user_id uuid) returns boolean
+language sql stable security definer set search_path = pg_catalog as $$
+  select exists (
+    select 1
+      from auth.sessions s join auth.users u on u.id = s.user_id
+     where s.id = _session_id and s.user_id = _user_id
+       and s.ended_at is null and now() < s.expires_at and now() < s.idle_expires_at
+       and u.deleted_at is null and (u.banned_until is null or u.banned_until <= now())
+  );
+$$;
+revoke all on function auth.session_active(uuid, uuid) from public;
+grant execute on function auth.session_active(uuid, uuid) to authenticator, supabase_auth_admin;
+grant usage on schema auth to authenticator;
