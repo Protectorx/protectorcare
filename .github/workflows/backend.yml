@@ -1,0 +1,49 @@
+name: Backend (Rust)
+
+# The Rust API and the database it runs on: build the schema on plain Postgres 17 through backend/db/compat,
+# run every SQL regression suite against it, then the API's own tests.
+on:
+  pull_request:
+    paths:
+      - "backend/**"
+      - "supabase/migrations/**"
+      - "supabase/tests/**"
+      - ".github/workflows/backend.yml"
+      - ".github/workflows/db-regression.yml"
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "supabase/migrations/**"
+      - "supabase/tests/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Plain-Postgres build, SQL suites, API tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the database (compat layer + every migration)
+        run: bash backend/db/build.sh
+      - name: SQL regression suites
+        run: bash backend/db/test.sh
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend
+      - name: Lint
+        working-directory: backend
+        run: cargo clippy --all-targets -- -D warnings
+      - name: API tests
+        working-directory: backend
+        run: cargo test

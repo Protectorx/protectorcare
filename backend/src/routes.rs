@@ -1,0 +1,24 @@
+use crate::{auth::Caller, db, error::ApiError, AppState};
+use axum::extract::State;
+use axum::routing::get;
+use axum::{Json, Router};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+pub fn router() -> Router<AppState> {
+    Router::new().route("/health", get(health)).route("/v1/whoami", get(whoami))
+}
+
+async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    sqlx::query("select 1").execute(&state.pool).await?;
+    Ok(Json(json!({ "status": "ok" })))
+}
+
+/// What the database itself believes about the caller. Used to prove the request context end to end.
+async fn whoami(State(state): State<AppState>, caller: Caller) -> Result<Json<Value>, ApiError> {
+    let mut tx = db::begin(&state.pool, &caller).await?;
+    let (uid, role, db_user): (Option<Uuid>, Option<String>, String) =
+        sqlx::query_as("select auth.uid(), auth.role(), current_user::text").fetch_one(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Json(json!({ "user_id": uid, "role": role, "database_role": db_user })))
+}
