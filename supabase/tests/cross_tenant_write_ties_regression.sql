@@ -18,12 +18,19 @@
 --       declared; a polymorphic pair per mapped type; an id array) - tenant A's row / tenant B's; a login (person) -
 --       another login of tenant A or the caller / tenant B's manager; an actor column - the caller / another login
 --       of tenant A (or NULL, where the policies require it); a pinned link - NULL / any id; a tenant id - A / B.
+--       A tie on a column no client role may update at all (a column grant leaves it out) has no legitimate writer to
+--       show; those are listed exactly (since 20261114100000: message_threads' client_id / shift_id /
+--       subcontractor_entity_id and secure_messages.thread_id), and their other value is still refused for everyone.
+--       Since 20261114100000 a message goes only into a thread its sender is in, so each fixture thread's creator is
+--       its first participant, as createThread makes it.
 --   T   every column the UPDATE guard trigger (tg_person_refs_guard) re-checks, as every persona with triggers on
 --       (the guard's refusal is told apart by its message): re-pointing the column to a value of
 --       tenant A (a login: another login of A; an actor: the caller; a business entity: A's) passes for at least
 --       one persona, re-pointing it to tenant B's value (an actor: someone else; a pinned link: anything new) is
 --       refused for every persona, by the guard itself for a persona whose own update passed; and a historical row
---       that already names tenant B's value can still be edited (the guard checks a changed value only).
+--       that already names tenant B's value can still be edited (the guard checks a changed value only). A column no
+--       client role may update at all is listed exactly instead (since 20261114100000: message_threads.created_by,
+--       secure_messages.sender_id).
 --   N1  BYP-3 profile_change_requests: no persona files a request into tenant B or for B's employee, or as someone
 --       else; worker A files one for its own employee row (WorkerPortal), the company_admin who manages requests
 --       may too, no one else
@@ -67,8 +74,8 @@
 --   N17 V6 / RT-1 notifications.user_id (no FK): no persona addresses a notification to tenant B's manager; worker A
 --       still notifies manager A, manager A still notifies the tenant-less logins linked to A (family portal, client
 --       portal, an entity A registered, an employee row) but not an unlinked one, and B's manager sees nothing
---   N18 V7 secure_messages.sender_id: no persona sends as another login (of tenant A or B); worker A still sends as
---       itself (use-secure-messaging)
+--   N18 V7 secure_messages.sender_id: no persona sends as another login (of tenant A or B); worker A, a participant of
+--       its own thread as createThread makes it, still sends as itself (use-secure-messaging)
 --   N19 RT-3 clients.user_id / family_portal_users.user_id on UPDATE: manager A cannot hand A's client record or a
 --       family-portal link to tenant B's manager (B then reads nothing); manager A still edits the client, and a
 --       client row whose portal login has since moved to tenant B (legacy) can still be edited
@@ -1648,7 +1655,7 @@ declare
   v_personas text[] := array['anon', 'signup', 'family', 'client', 'partner', 'entity', 'worker_a', 'manager_a',
                              'company_admin_a', 'prtcas_operator', 'auditor'];
   v_uid uuid; v_role text; v_pers text; v_legit text; v_got text; v_sql text; v_good text; v_bad text; v_cast text;
-  v_where text; v_set jsonb;
+  v_where text; v_set jsonb; v_noclient text;
   v_actor_names text[] := array['created_by', 'user_id', 'submitted_by', 'requested_by', 'uploaded_by', 'author_id',
                                 'recorded_by', 'owner_id', 'actor_id', 'sender_id'];
 begin
@@ -1692,6 +1699,13 @@ begin
         insert into xt_fail values (format('[G fixture: cannot build a %s row to update: %s %s]', m.tbl, sqlstate, sqlerrm));
     end;
   end loop;
+  -- each fixture thread's creator is its first participant, as createThread makes it (20261114100000: a message goes
+  -- only into a thread its sender is in, and a creator adds participants while it can see the thread)
+  insert into public.thread_participants (thread_id, user_id, role)
+  select mt.id, mt.created_by, 'owner' from public.message_threads mt
+   where mt.id in (select xp.id from xt_parent xp where xp.parent = 'public.message_threads'::regclass)
+      or mt.id = (select (x.r ->> 'id')::uuid from xt_target x where x.tbl = 'message_threads')
+  on conflict (thread_id, user_id) do nothing;
   set local session_replication_role = origin;
 
   for m in select * from xt_tie order by tbl, cmd, col, parent, types::text loop
@@ -1788,13 +1802,21 @@ begin
                                            m.cmd, m.tbl, m.col, coalesce(' ' || m.types::text, ''), m.kind, v_pers, v_got));
       end if;
     end loop;
-    if v_legit is null then
+    if v_legit is null and m.cmd = 'UPDATE'
+       and not has_column_privilege('authenticated', ('public.' || m.tbl)::regclass, m.col, 'UPDATE')
+       and not has_column_privilege('anon', ('public.' || m.tbl)::regclass, m.col, 'UPDATE') then
+      -- no client role may update this column at all: the tie has no client write to see (listed exactly below)
+      v_noclient := coalesce(v_noclient || ', ', '') || m.tbl || '.' || m.col;
+    elsif v_legit is null then
       insert into xt_fail values (format('[G %s %s.%s%s: no persona''s own write passed RLS (%s)]', m.cmd, m.tbl, m.col,
         coalesce(' ' || m.types::text, ''),
         (select string_agg(x.persona || '=' || x.got, ' ') from xt_res x where x.tbl = m.tbl and x.cmd = m.cmd and x.col = m.col and x.probe = 'own')));
     end if;
     insert into xt_legit values (m.tbl, m.cmd, m.col, v_legit);
   end loop;
+  if v_noclient is distinct from 'message_threads.client_id, message_threads.shift_id, message_threads.subcontractor_entity_id, secure_messages.thread_id' then
+    insert into xt_fail values (format('[G the UPDATE ties on columns no client may update changed: %s]', coalesce(v_noclient, '(none)')));
+  end if;
 end $$;
 
 -- T: every column the UPDATE guard re-checks (tg_person_refs_guard), per persona, with triggers on (the guard is a
@@ -1809,7 +1831,7 @@ declare
   v_personas text[] := array['anon', 'signup', 'family', 'client', 'partner', 'entity', 'worker_a', 'manager_a',
                              'company_admin_a', 'prtcas_operator', 'auditor'];
   v_rel regclass; v_row jsonb; v_old text; v_n_legacy int := 0; v_held text; v_own_err text; v_overwritten text;
-  v_try text;
+  v_try text; v_noclient text;
   v_ta uuid := (select v from xt_ctx where k = 'ta');
 begin
   set local session_replication_role = replica;
@@ -1917,7 +1939,12 @@ begin
                                            m.tbl, m.col, m.kind, v_pers, v_got));
       end if;
     end loop;
-    if v_legit is null and v_own_err is not null then
+    if v_legit is null
+       and not has_column_privilege('authenticated', v_rel, m.col, 'UPDATE') and not has_column_privilege('anon', v_rel, m.col, 'UPDATE') then
+      -- no client role may update this column at all (a column grant leaves it out); listed exactly below
+      v_noclient := coalesce(v_noclient || ', ', '') || m.tbl || '.' || m.col;
+      continue;
+    elsif v_legit is null and v_own_err is not null then
       -- no client may change this column at all: another trigger refuses it (e.g. a definer RPC must be used)
       v_held := coalesce(v_held || ', ', '') || m.tbl || '.' || m.col || ' (' || left(v_own_err, 60) || ')';
       continue;
@@ -1948,6 +1975,9 @@ begin
   end loop;
   if v_n_legacy < 100 then
     insert into xt_fail values (format('[T only %s historical-row edits passed]', v_n_legacy));
+  end if;
+  if v_noclient is distinct from 'message_threads.created_by, secure_messages.sender_id' then
+    insert into xt_fail values (format('[T the guarded columns no client may update changed: %s]', coalesce(v_noclient, '(none)')));
   end if;
   -- the columns another trigger already holds, so the guard cannot be the one refusing there
   if v_held is not null then
@@ -2433,6 +2463,9 @@ begin
     format($q$insert into public.notifications (tenant_id, user_id, title) values (%L, %L, 'XT stranger')$q$, v_ta, ctx ->> 'signup')), 'err:42501');
 
   -- ---- N18 V7 secure_messages.sender_id -----------------------------------------------------------------------------
+  -- worker_a created the thread and, as createThread does, is its first participant (20261114100000: a message goes
+  -- only into a thread its sender is in)
+  insert into public.thread_participants (thread_id, user_id, role) values (th, v_wrk, 'owner') returning id into tp_w;
   perform pg_temp.xt_check('N18 worker_a sends as manager_a', pg_temp.xt_try('authenticated', v_wrk,
     format($q$insert into public.secure_messages (tenant_id, thread_id, sender_id, encrypted_content) values (%L, %L, %L, 'x')$q$, v_ta, th, v_mgr)), 'err:42501');
   foreach v_pers in array v_personas loop
@@ -2459,7 +2492,6 @@ begin
 
   -- ---- N20 thread_participants (a line table: its tenant is its thread's) ------------------------------------------
   insert into public.message_threads (tenant_id, created_by, title) values (v_tb, v_mgr_b, 'XT thread B') returning id into th_b;
-  insert into public.thread_participants (thread_id, user_id, role) values (th, v_wrk, 'member') returning id into tp_w;
   foreach v_pers in array v_personas loop
     v_uid := ctx ->> v_pers; v_role := case when v_pers = 'anon' then 'anon' else 'authenticated' end;
     perform pg_temp.xt_check(format('N20 %s adds itself to tenant B''s thread', v_pers), pg_temp.xt_try(v_role, v_uid,
