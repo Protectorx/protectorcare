@@ -1187,6 +1187,21 @@ async fn ordinary_mail_carries_a_one_click_unsubscribe_that_works_once() {
     assert_eq!(drain(&w.state).await.unwrap().sent, 0);
     assert_eq!(logged(&w.admin, &after).await, ["suppressed"]);
 
+    // If the address is later taken off the suppression list (by support, say), mail goes again, but the spent
+    // token is not handed out a second time: the mail carries no unsubscribe header rather than a dead one.
+    sqlx::query("delete from public.suppressed_emails where email = $1")
+        .bind(&to)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    enqueue(&w.admin, "transactional_emails", &to, json!({})).await;
+    assert_eq!(drain(&w.state).await.unwrap().sent, 1);
+    assert!(
+        w.ses.bodies().last().unwrap()["Content"]["Simple"]
+            .get("Headers")
+            .is_none()
+    );
+
     // the token in a JSON body or a form field works the same; an unknown or missing one does not
     for (content_type, body_of) in [
         (
