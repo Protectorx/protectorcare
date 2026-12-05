@@ -1,12 +1,16 @@
 //! Who is calling. A request with no `Authorization` header is `anon`; one with a valid access token is
 //! `authenticated` and carries the token's claims. A token that is present but invalid is refused: it is never
 //! downgraded to `anon`.
+//!
+//! Only tokens this service signed are accepted: HS256 under its secret, with its issuer, the `authenticated`
+//! audience, an expiry, a user and a session. Whether that session is still alive is checked when the request
+//! opens its database transaction (`db::begin`) or, for the sign-in routes, by the route itself.
 
-use crate::{error::ApiError, AppState};
+use crate::{AppState, error::ApiError};
 use axum::extract::FromRequestParts;
 use axum::http::{header::AUTHORIZATION, request::Parts};
-use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
-use serde_json::{json, Value};
+use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 /// The database role a request runs as. Only these two can be reached from a request; `service_role` is used by
@@ -24,36 +28,71 @@ impl Role {
             Role::Authenticated => "authenticated",
         }
     }
+
+    /// The longest one statement may run for this role.
+    pub fn statement_timeout(self) -> &'static str {
+        match self {
+            Role::Anon => "3s",
+            Role::Authenticated => "8s",
+        }
+    }
+}
+
+/// A signed-in caller: the user and the session their token names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignedIn {
+    pub user_id: Uuid,
+    pub session_id: Uuid,
 }
 
 #[derive(Debug, Clone)]
 pub struct Caller {
     pub role: Role,
-    pub user_id: Option<Uuid>,
+    pub signed_in: Option<SignedIn>,
     /// What `auth.jwt()` returns inside the database for this request.
     pub claims: Value,
 }
 
 impl Caller {
     pub fn anon() -> Self {
-        Self { role: Role::Anon, user_id: None, claims: json!({ "role": "anon" }) }
+        Self {
+            role: Role::Anon,
+            signed_in: None,
+            claims: json!({ "role": "anon" }),
+        }
     }
 
-    pub fn from_token(token: &str, secret: &str) -> Result<Self, ApiError> {
+    pub fn from_token(token: &str, secret: &str, issuer: &str) -> Result<Self, ApiError> {
         let mut validation = Validation::new(Algorithm::HS256);
-        validation.set_required_spec_claims(&["exp", "sub"]);
+        validation.set_required_spec_claims(&["exp", "sub", "aud", "iss"]);
         validation.set_audience(&["authenticated"]);
-        let key = DecodingKey::from_secret(secret.as_bytes()).map_err(|_| ApiError::Unauthorized)?;
-        let data = decode::<Value>(token, &key, &validation).map_err(|_| ApiError::Unauthorized)?;
-        let mut claims = data.claims;
-        let user_id = claims
-            .get("sub")
-            .and_then(Value::as_str)
-            .and_then(|s| Uuid::parse_str(s).ok())
-            .ok_or(ApiError::Unauthorized)?;
+        validation.set_issuer(&[issuer]);
+        validation.leeway = 0;
+        let key = DecodingKey::from_secret(secret.as_bytes()).map_err(|_| ApiError::bad_token())?;
+        let mut claims = decode::<Value>(token, &key, &validation)
+            .map_err(|_| ApiError::bad_token())?
+            .claims;
+        let uuid_claim = |name: &str| {
+            claims
+                .get(name)
+                .and_then(Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok())
+        };
+        let (Some(user_id), Some(session_id)) = (uuid_claim("sub"), uuid_claim("session_id")) else {
+            return Err(ApiError::bad_token());
+        };
         // The role is decided here, not by the token: a token cannot ask for service_role.
         claims["role"] = json!("authenticated");
-        Ok(Self { role: Role::Authenticated, user_id: Some(user_id), claims })
+        Ok(Self {
+            role: Role::Authenticated,
+            signed_in: Some(SignedIn { user_id, session_id }),
+            claims,
+        })
+    }
+
+    /// The signed-in user and session, or a refusal for an anonymous caller.
+    pub fn require_signed_in(&self) -> Result<SignedIn, ApiError> {
+        self.signed_in.ok_or(ApiError::bad_token())
     }
 }
 
@@ -68,7 +107,11 @@ impl FromRequestParts<AppState> for Caller {
             .to_str()
             .ok()
             .and_then(|v| v.strip_prefix("Bearer "))
-            .ok_or(ApiError::Unauthorized)?;
-        Caller::from_token(token, &state.config.jwt_secret)
+            .ok_or(ApiError::bad_token())?;
+        // The browser client sends its public key as the bearer token while nobody is signed in.
+        if state.config.anon_key.as_deref().is_some_and(|key| key == token) {
+            return Ok(Caller::anon());
+        }
+        Caller::from_token(token, &state.config.jwt_secret, &state.config.jwt_issuer)
     }
 }

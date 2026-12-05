@@ -1,71 +1,106 @@
 //! The request context, end to end, against the database built by `db/build.sh`.
-//! Run: `bash db/build.sh && cargo test`   (DATABASE_URL overrides the default development database)
+//! Run: `bash db/build.sh && cargo test`
 
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use http_body_util::BodyExt;
-use jsonwebtoken::{encode, EncodingKey, Header};
-use protectorcare_api::{app, auth::Caller, config::Config, db, AppState};
-use serde_json::{json, Value};
-use sqlx::postgres::PgPoolOptions;
-use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
-use tower::ServiceExt;
+mod common;
 
-const SECRET: &str = "test-secret-test-secret-test-secret-0123";
-const USER: &str = "7b0c7a7e-5a1f-4a53-9c57-2f0f3b8a9d11";
+use axum::http::StatusCode;
+use common::{ANON_KEY, ISSUER, SECRET, admin, call, claims, live_session, now, sign, state};
+use protectorcare_api::{auth::Caller, db};
+use serde_json::json;
+use uuid::Uuid;
 
-async fn state(max_connections: u32) -> AppState {
-    let database_url = std::env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://authenticator:authenticator@127.0.0.1:55432/postgres".into());
-    let pool = PgPoolOptions::new().max_connections(max_connections).connect(&database_url).await.expect("database");
-    AppState { pool, config: Arc::new(Config { database_url, jwt_secret: SECRET.into(), bind_addr: String::new() }) }
-}
-
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
-}
-
-fn token(claims: Value, secret: &str) -> String {
-    encode(&Header::default(), &claims, &EncodingKey::from_secret(secret.as_bytes()).unwrap()).unwrap()
-}
-
-fn good_claims() -> Value {
-    json!({ "sub": USER, "aud": "authenticated", "exp": now() + 600, "role": "authenticated" })
-}
-
-async fn whoami(state: &AppState, authorization: Option<&str>) -> (StatusCode, Value) {
-    let mut req = Request::builder().uri("/v1/whoami");
-    if let Some(value) = authorization {
-        req = req.header("authorization", value);
-    }
-    let res = app(state.clone()).oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
-    let status = res.status();
-    let body = res.into_body().collect().await.unwrap().to_bytes();
-    (status, serde_json::from_slice(&body).unwrap())
-}
+const BAD_TOKEN: &str = r#"{"code":401,"error_code":"bad_jwt","msg":"Invalid or expired token"}"#;
+const SESSION_ENDED: &str = r#"{"code":403,"error_code":"session_not_found","msg":"Session not found"}"#;
 
 #[tokio::test]
 async fn no_token_is_anon_in_the_database() {
-    let (status, body) = whoami(&state(2).await, None).await;
+    let (status, body) = call(&state(2).await, "GET", "/v1/whoami", None, None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, json!({ "user_id": null, "role": "anon", "database_role": "anon" }));
+    assert_eq!(
+        body,
+        json!({ "user_id": null, "role": "anon", "database_role": "anon" })
+    );
+}
+
+#[tokio::test]
+async fn the_public_key_as_a_bearer_token_is_anon_and_other_header_shapes_are_refused() {
+    use axum::body::Body;
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    let state = state(2).await;
+    // what the browser client sends while nobody is signed in
+    let (status, body) = call(&state, "GET", "/v1/whoami", Some(ANON_KEY), None).await;
+    assert_eq!(
+        (status, &body),
+        (
+            StatusCode::OK,
+            &json!({ "user_id": null, "role": "anon", "database_role": "anon" })
+        )
+    );
+    for header in [
+        "Basic abc",
+        "bearer lowercase-scheme",
+        ANON_KEY,
+        "Bearer",
+        "Bearer  public-anon-key-for-tests",
+    ] {
+        let req = Request::builder()
+            .uri("/v1/whoami")
+            .header("authorization", header)
+            .body(Body::empty())
+            .unwrap();
+        let res = protectorcare_api::app(state.clone()).oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{header:?}");
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(String::from_utf8_lossy(&body), BAD_TOKEN, "{header:?}");
+    }
+    // unknown paths answer in the same JSON shape
+    let (status, body) = call(&state, "GET", "/v1/nothing-here", None, None).await;
+    assert_eq!(
+        (status, body["error_code"].as_str()),
+        (StatusCode::NOT_FOUND, Some("not_found"))
+    );
+}
+
+#[tokio::test]
+async fn each_role_gets_its_statement_timeout_inside_the_request() {
+    let state = state(2).await;
+    let (a, session) = live_session(&admin().await).await;
+    let signed_in = Caller::from_token(&sign(&claims(a.id, session), SECRET), SECRET, ISSUER).unwrap();
+    for (caller, expected) in [(Caller::anon(), "3s"), (signed_in, "8s")] {
+        let mut tx = db::begin(&state.pool, &caller).await.unwrap();
+        let (timeout,): (String,) = sqlx::query_as("select current_setting('statement_timeout')")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        assert_eq!(timeout, expected);
+        // and it really cuts a slow statement off
+        if expected == "3s" {
+            let err = sqlx::query("select pg_sleep(4)").execute(&mut *tx).await.unwrap_err();
+            assert_eq!(err.as_database_error().and_then(|e| e.code()).as_deref(), Some("57014"));
+        }
+    }
 }
 
 #[tokio::test]
 async fn a_valid_token_is_that_user_in_the_database() {
-    let bearer = format!("Bearer {}", token(good_claims(), SECRET));
-    let (status, body) = whoami(&state(2).await, Some(&bearer)).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, json!({ "user_id": USER, "role": "authenticated", "database_role": "authenticated" }));
+    let (a, session) = live_session(&admin().await).await;
+    let token = sign(&claims(a.id, session), SECRET);
+    let (status, body) = call(&state(2).await, "GET", "/v1/whoami", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({ "user_id": a.id, "role": "authenticated", "database_role": "authenticated" })
+    );
 }
 
 #[tokio::test]
 async fn a_token_cannot_ask_for_a_stronger_role() {
-    let mut claims = good_claims();
-    claims["role"] = json!("service_role");
-    let bearer = format!("Bearer {}", token(claims, SECRET));
-    let (status, body) = whoami(&state(2).await, Some(&bearer)).await;
+    let (a, session) = live_session(&admin().await).await;
+    let mut c = claims(a.id, session);
+    c["role"] = json!("service_role");
+    let (status, body) = call(&state(2).await, "GET", "/v1/whoami", Some(&sign(&c, SECRET)), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["role"], "authenticated");
     assert_eq!(body["database_role"], "authenticated");
@@ -74,42 +109,158 @@ async fn a_token_cannot_ask_for_a_stronger_role() {
 #[tokio::test]
 async fn bad_tokens_are_refused_not_downgraded() {
     let state = state(2).await;
-    let mut expired = good_claims();
-    expired["exp"] = json!(now() - 600);
-    let mut wrong_audience = good_claims();
-    wrong_audience["aud"] = json!("something-else");
-    let mut no_subject = good_claims();
-    no_subject.as_object_mut().unwrap().remove("sub");
-    let mut subject_not_a_uuid = good_claims();
-    subject_not_a_uuid["sub"] = json!("admin");
+    let (a, session) = live_session(&admin().await).await;
+    let good = || claims(a.id, session);
+    let without = |name: &str| {
+        let mut c = good();
+        c.as_object_mut().unwrap().remove(name);
+        c
+    };
+    let with = |name: &str, value: serde_json::Value| {
+        let mut c = good();
+        c[name] = value;
+        c
+    };
+    assert_eq!(
+        call(&state, "GET", "/v1/whoami", Some(&sign(&good(), SECRET)), None)
+            .await
+            .0,
+        StatusCode::OK,
+        "control"
+    );
+
     let unsigned = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiI3YjBjN2E3ZS01YTFmLTRhNTMtOWM1Ny0yZjBmM2I4YTlkMTEiLCJhdWQiOiJhdXRoZW50aWNhdGVkIiwiZXhwIjo0MTAyNDQ0ODAwfQ.";
     let cases = [
-        ("wrong signing secret", format!("Bearer {}", token(good_claims(), "another-secret-another-secret-012345"))),
-        ("expired", format!("Bearer {}", token(expired, SECRET))),
-        ("wrong audience", format!("Bearer {}", token(wrong_audience, SECRET))),
-        ("no subject", format!("Bearer {}", token(no_subject, SECRET))),
-        ("subject is not a uuid", format!("Bearer {}", token(subject_not_a_uuid, SECRET))),
-        ("alg none", format!("Bearer {unsigned}")),
-        ("not a token", "Bearer abc".to_string()),
-        ("not a bearer header", "Basic abc".to_string()),
-        ("empty bearer", "Bearer ".to_string()),
+        (
+            "wrong signing secret",
+            sign(&good(), "another-secret-another-secret-012345"),
+        ),
+        ("expired a minute ago", sign(&with("exp", json!(now() - 60)), SECRET)),
+        (
+            "expired a second ago (no leeway)",
+            sign(&with("exp", json!(now() - 2)), SECRET),
+        ),
+        ("no expiry", sign(&without("exp"), SECRET)),
+        ("wrong audience", sign(&with("aud", json!("something-else")), SECRET)),
+        ("no audience", sign(&without("aud"), SECRET)),
+        (
+            "another issuer (a token from the old platform)",
+            sign(&with("iss", json!("https://x.supabase.co/auth/v1")), SECRET),
+        ),
+        ("no issuer", sign(&without("iss"), SECRET)),
+        ("no subject", sign(&without("sub"), SECRET)),
+        ("subject is not a uuid", sign(&with("sub", json!("admin")), SECRET)),
+        ("no session", sign(&without("session_id"), SECRET)),
+        ("session is not a uuid", sign(&with("session_id", json!("1")), SECRET)),
+        ("alg none", unsigned.to_string()),
+        ("not a token", "abc".to_string()),
+        ("empty", String::new()),
     ];
-    for (name, header) in cases {
-        let (status, body) = whoami(&state, Some(&header)).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED, "{name}");
-        assert_eq!(body, json!({ "error": "invalid or expired token" }), "{name}");
+    for (name, token) in cases {
+        let (status, body) = call(&state, "GET", "/v1/whoami", Some(&token), None).await;
+        assert_eq!(
+            (status, body.to_string().as_str()),
+            (StatusCode::UNAUTHORIZED, BAD_TOKEN),
+            "{name}"
+        );
     }
+    assert_eq!(ISSUER, "protectorcare-api");
+}
+
+#[tokio::test]
+async fn a_genuine_token_stops_working_the_moment_its_session_or_account_does() {
+    let state = state(2).await;
+    let admin = admin().await;
+    let changes = [
+        ("signed out", "update auth.sessions set ended_at = now() where id = $1"),
+        (
+            "idle too long",
+            "update auth.sessions set idle_expires_at = now() - interval '1 second' where id = $1",
+        ),
+        (
+            "too old",
+            "update auth.sessions set expires_at = now() - interval '1 second' where id = $1",
+        ),
+        (
+            "account banned",
+            "update auth.users set banned_until = now() + interval '1 hour' where id = (select user_id from auth.sessions where id = $1)",
+        ),
+        (
+            "account soft-deleted",
+            "update auth.users set deleted_at = now() where id = (select user_id from auth.sessions where id = $1)",
+        ),
+        (
+            "account deleted",
+            "delete from auth.users where id = (select user_id from auth.sessions where id = $1)",
+        ),
+    ];
+    for (name, change) in changes {
+        let (a, session) = live_session(&admin).await;
+        let token = sign(&claims(a.id, session), SECRET);
+        assert_eq!(
+            call(&state, "GET", "/v1/whoami", Some(&token), None).await.0,
+            StatusCode::OK,
+            "{name}: before"
+        );
+        sqlx::query(change).bind(session).execute(&admin).await.unwrap();
+        let (status, body) = call(&state, "GET", "/v1/whoami", Some(&token), None).await;
+        assert_eq!(
+            (status, body.to_string().as_str()),
+            (StatusCode::FORBIDDEN, SESSION_ENDED),
+            "{name}: after"
+        );
+    }
+    // a session id that belongs to someone else, or to nobody
+    let (a, _) = live_session(&admin).await;
+    let (_, other_session) = live_session(&admin).await;
+    for (name, session) in [
+        ("another user's session", other_session),
+        ("no such session", Uuid::new_v4()),
+    ] {
+        let (status, _) = call(
+            &state,
+            "GET",
+            "/v1/whoami",
+            Some(&sign(&claims(a.id, session), SECRET)),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{name}");
+    }
+    // a ban that has ended no longer blocks
+    let (a, session) = live_session(&admin).await;
+    sqlx::query("update auth.users set banned_until = now() - interval '1 hour' where id = $1")
+        .bind(a.id)
+        .execute(&admin)
+        .await
+        .unwrap();
+    assert_eq!(
+        call(
+            &state,
+            "GET",
+            "/v1/whoami",
+            Some(&sign(&claims(a.id, session), SECRET)),
+            None
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
 }
 
 #[tokio::test]
 async fn the_caller_does_not_leak_to_the_next_request_on_the_same_connection() {
     let state = state(1).await; // one connection: every request reuses it
-    let bearer = format!("Bearer {}", token(good_claims(), SECRET));
+    let (a, session) = live_session(&admin().await).await;
+    let token = sign(&claims(a.id, session), SECRET);
     for _ in 0..3 {
-        let (_, body) = whoami(&state, Some(&bearer)).await;
-        assert_eq!(body["user_id"], USER);
-        let (_, body) = whoami(&state, None).await;
-        assert_eq!(body, json!({ "user_id": null, "role": "anon", "database_role": "anon" }));
+        let (_, body) = call(&state, "GET", "/v1/whoami", Some(&token), None).await;
+        assert_eq!(body["user_id"], a.id.to_string());
+        let (_, body) = call(&state, "GET", "/v1/whoami", None, None).await;
+        assert_eq!(
+            body,
+            json!({ "user_id": null, "role": "anon", "database_role": "anon" })
+        );
     }
     // and outside any request context the connection is the login role with no caller left on it
     let (user, claims): (String, Option<String>) =
@@ -123,18 +274,96 @@ async fn the_caller_does_not_leak_to_the_next_request_on_the_same_connection() {
 #[tokio::test]
 async fn row_level_security_applies_inside_the_request_transaction() {
     let state = state(2).await;
-    let caller = Caller::from_token(&token(good_claims(), SECRET), SECRET).unwrap();
+    let (a, session) = live_session(&admin().await).await;
+    let caller = Caller::from_token(&sign(&claims(a.id, session), SECRET), SECRET, ISSUER).unwrap();
     // an account table no client role is granted: refused by the database, not by the API
     let mut tx = db::begin(&state.pool, &caller).await.unwrap();
-    let err = sqlx::query("select count(*) from auth.users").execute(&mut *tx).await.unwrap_err();
+    let err = sqlx::query("select count(*) from auth.users")
+        .execute(&mut *tx)
+        .await
+        .unwrap_err();
     assert_eq!(err.as_database_error().and_then(|e| e.code()).as_deref(), Some("42501"));
     drop(tx);
     // a row-secured table: a login with no organisation sees none of its rows
     let mut tx = db::begin(&state.pool, &caller).await.unwrap();
-    let (n,): (i64,) = sqlx::query_as("select count(*) from public.secure_messages").fetch_one(&mut *tx).await.unwrap();
+    let (n,): (i64,) = sqlx::query_as("select count(*) from public.secure_messages")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
     assert_eq!(n, 0);
-    // the login role cannot make itself a role that bypasses row-level security from request input:
-    // set_config('role', ...) only accepts what db::begin passes, which is a fixed enum
-    let (role,): (String,) = sqlx::query_as("select current_user::text").fetch_one(&mut *tx).await.unwrap();
+    let (role,): (String,) = sqlx::query_as("select current_user::text")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
     assert_eq!(role, "authenticated");
+}
+
+#[tokio::test]
+async fn the_api_login_reaches_no_account_table_and_only_allowed_origins_get_cors() {
+    let state = state(2).await;
+    for sql in [
+        "select count(*) from auth.users",
+        "select count(*) from auth.sessions",
+        "select count(*) from auth.refresh_tokens",
+        "select count(*) from auth.sign_in_failures",
+        "select count(*) from auth.mfa_factors",
+    ] {
+        for role in ["authenticator", "anon", "authenticated"] {
+            let mut tx = state.pool.begin().await.unwrap();
+            if role != "authenticator" {
+                sqlx::query("select set_config('role', $1, true)")
+                    .bind(role)
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+            }
+            let err = sqlx::query(sql).execute(&mut *tx).await.unwrap_err();
+            assert_eq!(
+                err.as_database_error().and_then(|e| e.code()).as_deref(),
+                Some("42501"),
+                "{role}: {sql}"
+            );
+        }
+    }
+    // client roles cannot ask whether someone else's session is alive
+    for role in ["anon", "authenticated"] {
+        let mut tx = state.pool.begin().await.unwrap();
+        sqlx::query("select set_config('role', $1, true)")
+            .bind(role)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let err = sqlx::query("select auth.session_active(gen_random_uuid(), gen_random_uuid())")
+            .execute(&mut *tx)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.as_database_error().and_then(|e| e.code()).as_deref(),
+            Some("42501"),
+            "{role}"
+        );
+    }
+
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+    for (origin, allowed) in [("https://app.example.test", true), ("https://evil.example.test", false)] {
+        let req = Request::builder()
+            .method("OPTIONS")
+            .uri("/auth/v1/token?grant_type=password")
+            .header("origin", origin)
+            .header("access-control-request-method", "POST")
+            .header(
+                "access-control-request-headers",
+                "authorization,content-type,apikey,x-client-info,x-supabase-api-version",
+            )
+            .body(Body::empty())
+            .unwrap();
+        let res = protectorcare_api::app(state.clone()).oneshot(req).await.unwrap();
+        let header = res
+            .headers()
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok());
+        assert_eq!(header, allowed.then_some(origin), "{origin}");
+    }
 }

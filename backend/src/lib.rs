@@ -9,16 +9,57 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod routes;
+pub mod signin;
 
+use axum::http::{HeaderName, HeaderValue, Method, header};
 use sqlx::PgPool;
 use std::sync::Arc;
+use tokio::sync::Semaphore;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
     pub config: Arc<config::Config>,
+    /// The sign-in service's connections. Private to the crate so that only `signin` can reach the account tables.
+    pub(crate) auth_pool: PgPool,
+    /// Password checks are deliberately slow; this caps how many run at once so they cannot take every core.
+    pub(crate) password_checks: Arc<Semaphore>,
+}
+
+impl AppState {
+    pub fn new(pool: PgPool, auth_pool: PgPool, config: config::Config) -> Self {
+        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
+        Self {
+            pool,
+            auth_pool,
+            config: Arc::new(config),
+            password_checks: Arc::new(Semaphore::new(cores.max(2))),
+        }
+    }
 }
 
 pub fn app(state: AppState) -> axum::Router {
-    routes::router().with_state(state).layer(tower_http::trace::TraceLayer::new_for_http())
+    signin::warm_up();
+    let origins: Vec<HeaderValue> = state
+        .config
+        .allowed_origins
+        .iter()
+        .filter_map(|o| o.parse().ok())
+        .collect();
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::list(origins))
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            HeaderName::from_static("apikey"),
+            HeaderName::from_static("x-client-info"),
+            HeaderName::from_static("x-supabase-api-version"),
+        ]);
+    routes::router()
+        .fallback(routes::not_found)
+        .with_state(state)
+        .layer(cors)
+        .layer(tower_http::trace::TraceLayer::new_for_http())
 }
