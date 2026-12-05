@@ -4,11 +4,14 @@
 //! (`db::begin`). Row-level security and the schema's own functions then decide what the caller may see or do,
 //! exactly as they are tested in `supabase/tests`.
 
+pub mod account;
 pub mod auth;
 pub mod config;
 pub mod db;
 pub mod error;
 pub mod functions;
+mod mail;
+mod net;
 pub mod rest;
 pub mod routes;
 pub mod signin;
@@ -29,10 +32,16 @@ pub struct AppState {
     pub(crate) password_checks: Arc<Semaphore>,
     /// For the bridge to the data API.
     pub(crate) http: reqwest::Client,
+    /// For calls to services outside (the spam check). HTTPS, with certificates checked against the system's.
+    pub(crate) outbound: reqwest::Client,
     /// The bridge's requests in flight: signed-in callers, and signed-out callers separately.
     pub(crate) rest_slots: Arc<Semaphore>,
     pub(crate) rest_slots_anon: Arc<Semaphore>,
     pub(crate) rate_limiter: Arc<functions::RateLimiter>,
+    /// Spam-check answers being verified at once.
+    pub(crate) turnstile_checks: Arc<Semaphore>,
+    /// Reset emails being prepared after their request was answered.
+    pub(crate) reset_emails: Arc<Semaphore>,
 }
 
 impl AppState {
@@ -53,9 +62,17 @@ impl AppState {
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .expect("an HTTP client with only time limits set"),
+            outbound: reqwest::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(3))
+                .timeout(std::time::Duration::from_secs(8))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("an HTTP client with only time limits set"),
             rest_slots: Arc::new(Semaphore::new(rest::MAX_IN_FLIGHT_SIGNED_IN)),
             rest_slots_anon: Arc::new(Semaphore::new(rest::MAX_IN_FLIGHT_ANON)),
             rate_limiter: Arc::default(),
+            turnstile_checks: Arc::new(Semaphore::new(net::MAX_TURNSTILE_CHECKS)),
+            reset_emails: Arc::new(Semaphore::new(account::MAX_RESET_EMAILS_IN_PROGRESS)),
         }
     }
 }

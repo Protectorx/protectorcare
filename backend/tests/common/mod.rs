@@ -42,6 +42,10 @@ pub fn config() -> Config {
         session_idle_seconds: 7 * 24 * 3600,
         session_max_seconds: 30 * 24 * 3600,
         allowed_origins: vec!["https://app.example.test".into()],
+        site_url: Some("https://app.example.test".into()),
+        turnstile_secret: None,
+        turnstile_verify_url: protectorcare_api::config::DEFAULT_TURNSTILE_VERIFY_URL.into(),
+        client_ip_header: None,
     }
 }
 
