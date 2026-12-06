@@ -327,16 +327,26 @@ minute it starts each command that is due and records the run in `cron.job_run_d
 
 Before switching it on:
 
-- 12 of the schema's 47 jobs are a single call to an edge function over HTTP (`net.http_post`). They are not
-  run here, with a warning in the log once for each: nothing sends those requests, and the functions are being
-  ported one at a time. Until each is ported, this does not happen on this stack:
-  `compliance-expiry-reminders` and `qualification-expiry-reminders` (expiry notices for worker screening and
-  qualifications), `childcare-compliance-daily-checks`, `proda-refresh-keys` (PRODA device keys lapse and
-  claims stop), `deliver-webhooks` and `dlq-processor` (customer webhooks sit undelivered),
-  `load-public-holidays` and `check_rate_updates_daily` (penalty rates and the price guide, which feed billing
-  and payroll), `run-scheduled-reports`, `refresh-provider-register-quarterly`,
-  `refresh-tenant-email-domains`. `drain_email_queue` is the one that is covered: the email dispatcher runs in
-  this service.
+- 12 of the schema's 47 jobs are a single call to an edge function over HTTP (`net.http_post`). The post is
+  never sent. When the function it names has been ported into this service (`src/scheduled.rs`), the runner
+  calls that in this process in place of the post, under the same claim, time limit and recorded outcome as
+  any job; the ported function has no HTTP address at all, so there is no caller to check. A job is read as
+  "a post to function X" only if the post is its whole command (one statement, one address ending in the
+  function's name); otherwise, and for functions not ported yet, it is not run, with a warning in the log once.
+  What the job would have posted as a body is not passed on (none of the ported ones read it).
+  - **Ported:** `compliance-expiry-reminders` (emails to workers 90, 60 and 30 days before a compliance
+    document expires and on the day; what people typed is now escaped in the email, which it was not),
+    `qualification-expiry-reminders` (all of it is the database's `run_qualification_expiry_reminders()`), and
+    `drain_email_queue` (one more pass of the email dispatcher, which also runs on its own timer).
+  - **Not yet, so this does not happen on this stack:** `childcare-compliance-daily-checks`,
+    `proda-refresh-keys` (PRODA device keys lapse and claims stop), `deliver-webhooks` and `dlq-processor`
+    (customer webhooks sit undelivered), `load-public-holidays` and `check_rate_updates_daily` (penalty rates
+    and the price guide, which feed billing and payroll), `refresh-provider-register-quarterly`,
+    `refresh-tenant-email-domains` (its command posts only when a condition holds, so it is not read as a
+    plain post either).
+  - **Deliberately not ported as it stands:** `run-scheduled-reports`. It reads any table a saved report
+    names, with the service's rights and only a tenant filter, and emails the rows to whatever addresses the
+    schedule lists. Who may define such a report and what it may read needs deciding before it runs here.
 - Four jobs that do run post from inside their functions: `dispatch-workflow-events` (marks workflow events
   dispatched; nothing then executes them), `sweep-unscanned-uploads` (uploads stay pending their scan),
   `shift-swap-sms` and `billing-grace-notices`. Several triggers post too. Each such post is a row in

@@ -21,8 +21,10 @@
 //! - A command that leaves a transaction open has done nothing (the transaction is rolled back), and is recorded
 //!   as failed, not as a success.
 //! - A schedule this runner does not understand is reported, not guessed at, and the job is not run.
-//! - A command that posts to an edge function over HTTP (`net.http_post`) is not run: nothing here sends those
-//!   requests yet, and the functions they call are being ported into this service one at a time.
+//! - A command that posts to an edge function over HTTP (`net.http_post`) is never run as written: nothing here
+//!   sends those requests. If the function it names has been ported into this service (`scheduled`), that is
+//!   called in its place, under the same claim, time limit and record as any job. Otherwise the job is reported
+//!   and not run.
 //! - What a command leaves behind on its connection (a changed role, session settings, temporary tables, locks)
 //!   is discarded before the connection is used again, and the outcome is recorded on a different connection.
 //!
@@ -76,6 +78,74 @@ pub struct Runner {
     /// When set, only jobs whose name starts with this are considered. For tests, which must not set the
     /// platform's real jobs running.
     only_named: Option<String>,
+    /// The edge functions that have been ported into this service, for jobs that post to one.
+    functions: Option<Arc<dyn PortedFunctions>>,
+}
+
+/// Work that used to be an edge function and now runs in this process when its job is due.
+pub trait PortedFunctions: Send + Sync {
+    /// Whether the function of that name is one of them.
+    fn has(&self, name: &str) -> bool;
+    /// Run it. An error is the reason the run failed.
+    fn call(&self, name: &str) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>>;
+}
+
+/// The edge function a command posts to, if the command is exactly one such post: one `net.http_post`, naming
+/// one `/functions/v1/<name>`. Anything else (two posts, a post among other statements' addresses, a name with
+/// anything but lower-case letters, digits and `-`) is not recognised.
+pub fn posted_function(command: &str) -> Option<&str> {
+    let lower = command.to_ascii_lowercase();
+    if lower.matches("net.http_post").count() != 1 {
+        return None;
+    }
+    // The post must be the whole command: one statement that selects the post and nothing beside it. Anything
+    // else the command did would be lost when the post is replaced by a call.
+    let statement: Vec<&str> = lower.split_whitespace().collect();
+    let statement = statement.join(" ");
+    let statement = statement.trim_end_matches(';').trim_end();
+    if !statement.starts_with("select net.http_post(") || statement.contains(';') {
+        return None;
+    }
+    // and the post's closing bracket is where the statement ends (apart from a name given to its result)
+    let mut depth = 0usize;
+    let mut closed_at = None;
+    for (at, c) in statement.char_indices().skip("select net.http_post".len()) {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    closed_at = Some(at);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let after = statement[closed_at? + 1..].trim();
+    if !(after.is_empty()
+        || (after.starts_with("as ") && after[3..].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')))
+    {
+        return None;
+    }
+    const MARK: &str = "/functions/v1/";
+    if command.matches(MARK).count() != 1 {
+        return None;
+    }
+    let rest = &command[command.find(MARK)? + MARK.len()..];
+    let end = rest.find('\'')?;
+    let name = &rest[..end];
+    // the address ends with the name: nothing is joined on after it
+    let next = rest[end + 1..].trim_start();
+    if !(next.starts_with(',') || next.starts_with(')')) {
+        return None;
+    }
+    let plain = !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    plain.then_some(name)
 }
 
 /// What became of one job in a pass.
@@ -157,6 +227,7 @@ impl Runner {
             stopping: Arc::default(),
             reported: Arc::default(),
             only_named: None,
+            functions: None,
         })
     }
 
@@ -164,6 +235,18 @@ impl Runner {
     pub fn with_grace(mut self, seconds: u64) -> Self {
         self.grace_seconds = seconds;
         self
+    }
+
+    /// Call these in place of a job's post to the edge function of the same name.
+    pub fn with_functions(mut self, functions: Arc<dyn PortedFunctions>) -> Self {
+        self.functions = Some(functions);
+        self
+    }
+
+    /// The ported function a job's command posts to, if it is one this runner will call.
+    fn ported<'a>(&self, command: &'a str) -> Option<&'a str> {
+        let name = posted_function(command)?;
+        self.functions.as_ref().is_some_and(|f| f.has(name)).then_some(name)
     }
 
     /// Consider only jobs whose name starts with `prefix`.
@@ -217,7 +300,7 @@ impl Runner {
             if !schedule.matches(minute) {
                 continue;
             }
-            if job.command.to_ascii_lowercase().contains("net.http_post") {
+            if job.command.to_ascii_lowercase().contains("net.http_post") && self.ported(&job.command).is_none() {
                 if self.report_once(job.jobid) {
                     tracing::warn!(
                         job = name,
@@ -408,6 +491,14 @@ impl Runner {
     /// Run the command on its connection. An error is the reason the run failed.
     async fn execute(&self, conn: &mut sqlx::PgConnection, job: &Job) -> Result<(), String> {
         let failed = |e: sqlx::Error| e.to_string();
+        // A post to an edge function is never sent. A job is only started for one when the function has been
+        // ported, and then that is what runs: here, not on this connection (which holds the job's lock and claim).
+        if job.command.to_ascii_lowercase().contains("net.http_post") {
+            let (Some(name), Some(functions)) = (self.ported(&job.command), self.functions.as_ref()) else {
+                return Err("posts to an edge function that is not run here".into());
+            };
+            return functions.call(name).await;
+        }
         sqlx::query("select set_config('statement_timeout', $1, false), set_config('lock_timeout', '0', false)")
             .bind(format!("{}s", self.timeout_seconds))
             .execute(&mut *conn)
