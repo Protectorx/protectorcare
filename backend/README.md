@@ -42,6 +42,8 @@ To start the service, set these and `cargo run` (it listens on `127.0.0.1:8787` 
 | `SES_ENDPOINT` | where SES is reached, instead of the region's own address. For tests: must be HTTPS or a local address |
 | `SES_SNS_TOPIC_ARN`, `SES_SNS_URL_KEY` | the one SNS topic bounce and complaint events are accepted from, and the secret (32 or more letters, digits, `-`, `_`) in the address it is subscribed with. Set together. Unset: every event is refused |
 | `SES_CONFIGURATION_SET` | the SES configuration set for platform email (it routes bounce and complaint events) |
+| `JOBS_DATABASE_URL` | connection string for the login scheduled jobs run as: the owner of the schema's functions. Unset: no scheduled job runs |
+| `JOB_TIMEOUT_SECONDS` | the longest one scheduled job may run (default 600) |
 | `CLIENT_IP_HEADER` | the header in which the hosting layer reports the visitor's address, for example `cf-connecting-ip` or `x-forwarded-for`. Set it only when every request passes through that layer. Unset: the connection's own address is used |
 
 Settings are checked at start-up; an unsafe or meaningless value stops the service with the reason.
@@ -291,6 +293,80 @@ Known limits:
 - The schema's `drain_email_queue` job still names the old function; it does nothing here and should be
   dropped at cut-over.
 
+## Scheduled jobs
+
+`src/jobs.rs` runs what the schema has scheduled in `cron.job`, in place of the `pg_cron` extension: once a
+minute it starts each command that is due and records the run in `cron.job_run_details`. Schedules are read by
+`src/schedule.rs`. Its rules are at the top of `jobs.rs` and pinned by `tests/jobs.rs`.
+
+- Jobs run as the login in `JOBS_DATABASE_URL`, on connections named `pg_cron` (which is how the schema
+  recognises a scheduled job's writes). That login must own the schema's functions, as the `postgres` role did
+  under `pg_cron`. It must be a role of its own, different from the API's and the sign-in service's: start-up
+  refuses the same connection string, but only you can make sure it is not the same role under another one.
+  It should not be a database superuser: with one, anything in `cron.job` could read files and run programs on
+  the database host. The service logs an error at start-up if it is.
+- Whatever is in `cron.job` is run as written, with that login's full rights. The `username` on a job is a
+  label and nothing more. Only the schema's owner can write to that table, or use the `cron` schema at all:
+  the compat layer takes it away from PUBLIC outright and grants it to nobody, and a test checks the catalogue
+  for any role that holds any right there. Never grant one.
+- The connection must be a direct one, or a pooler in session mode. Through a pooler in transaction mode the
+  per-job locks and settings would not hold.
+- Several instances can run. A job runs once for each minute it is due (the run history holds each job and
+  minute once, so this does not depend on anyone's clock) and never overlaps itself.
+- A pass starts what is due and does not wait for it. Four jobs run at a time; the rest wait their turn, and one
+  that has waited more than five minutes is not started.
+- Each job is stopped at the time limit.
+- At start-up the runner goes back over the last five minutes, so a restart that spans 02:00 does not cost the
+  jobs due at 02:00.
+- Times are UTC, as `pg_cron`'s were.
+
+Before switching it on:
+
+- 12 of the schema's 47 jobs are a single call to an edge function over HTTP (`net.http_post`). They are not
+  run here, with a warning in the log once for each: nothing sends those requests, and the functions are being
+  ported one at a time. Until each is ported, this does not happen on this stack:
+  `compliance-expiry-reminders` and `qualification-expiry-reminders` (expiry notices for worker screening and
+  qualifications), `childcare-compliance-daily-checks`, `proda-refresh-keys` (PRODA device keys lapse and
+  claims stop), `deliver-webhooks` and `dlq-processor` (customer webhooks sit undelivered),
+  `load-public-holidays` and `check_rate_updates_daily` (penalty rates and the price guide, which feed billing
+  and payroll), `run-scheduled-reports`, `refresh-provider-register-quarterly`,
+  `refresh-tenant-email-domains`. `drain_email_queue` is the one that is covered: the email dispatcher runs in
+  this service.
+- Four jobs that do run post from inside their functions: `dispatch-workflow-events` (marks workflow events
+  dispatched; nothing then executes them), `sweep-unscanned-uploads` (uploads stay pending their scan),
+  `shift-swap-sms` and `billing-grace-notices`. Several triggers post too. Each such post is a row in
+  `net.http_request_queue` that nothing sends, and each row carries the service key in its headers. Keep the
+  vault's `supabase_url` and `service_role_key` unset on this stack (most of these then do nothing), and empty
+  that table before anything is ever pointed at it.
+- Decide what the login is. In the development database it is `postgres`, a superuser.
+
+Known limits:
+
+- A minute is caught up only within five minutes. If the service is down from 01:55 to 02:10, a job due at
+  02:00 does not run that day. (`pg_cron` did not catch up at all.)
+- A job whose previous run is still going when it comes due again is skipped that time, with a line in the log
+  and no row in the run history. (`pg_cron` ran it when the previous one finished.)
+- Jobs that are not run (the 12 above, a schedule not understood, a job that waited too long for a turn) leave
+  no row in the run history either: the monitoring that reads it does not show them. They are in the log.
+- If four long jobs are all waiting on locks, nothing else starts until one ends or reaches the time limit.
+- Only five-field schedules of numbers, ranges, lists and steps are understood. Names (`jan`, `mon`),
+  `@daily`, intervals in seconds, `$` and a step on a single number (`5/15`) are refused; such a job is
+  reported once in the log and never run.
+- A command that begins a transaction, changes something and does not end it is rolled back and recorded as
+  failed. One that only reads, or only sends a notification, inside an unfinished transaction is recorded as
+  succeeded (the notification is lost).
+- When the service is asked to stop, no job begins after that; running jobs get about four seconds and are
+  then cancelled, so each ends rolled back and recorded as failed. A command that commits part-way through
+  keeps what it committed. If the process is killed outright instead, the database lets a running statement
+  finish; that run stays recorded as running and is closed as failed later by the next runner, even though its
+  work may have been kept. The job is not run twice for that minute either way.
+- The database's time limit applies to each statement of a command. The runner's own limit (the same, plus
+  half a minute) applies to the command as a whole; past it the runner asks the database to cancel the job and
+  drops its connection.
+- A job's `database` and `nodename` are ignored: every job runs in the one database.
+- What happens when the database is away for a minute, and when the job queue is full, have no tests of their
+  own. A database built before this change needs rebuilding (`db/build.sh`): the run history has a new column.
+
 ## The bridge to the data API
 
 While screens still query tables directly, `/rest/v1/*` is passed to PostgREST (open source; the `rest` service
@@ -370,6 +446,5 @@ needed. The `app.vault_key` setting must be supplied by the deployment.
 
 ## Not built yet
 
-File storage, the job scheduler that runs `cron.job`, the dispatcher that sends
-`net.http_request_queue`, and the change feed for `supabase_realtime`. Until each exists, its tables fill but
-nothing acts on them.
+File storage, the dispatcher that sends `net.http_request_queue` (see "Scheduled jobs"), and the change feed
+for `supabase_realtime`. Until each exists, its tables fill but nothing acts on them.

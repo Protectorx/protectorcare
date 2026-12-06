@@ -51,6 +51,8 @@ pub fn config() -> Config {
         ses_region: "ap-southeast-2".into(),
         ses_configuration_set: None,
         ses_endpoint: None,
+        jobs_database_url: None,
+        job_timeout_seconds: 600,
         ses_sns_topic_arn: None,
         ses_sns_url_key: None,
         sns_endpoint: None,

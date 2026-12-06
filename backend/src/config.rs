@@ -48,6 +48,11 @@ pub struct Config {
     pub ses_configuration_set: Option<String>,
     /// Where SES is reached, instead of the region's own address. Only tests set it.
     pub ses_endpoint: Option<String>,
+    /// Connection string for the login scheduled jobs run as: the owner of the schema's functions. Unset: no
+    /// scheduled job runs.
+    pub jobs_database_url: Option<String>,
+    /// The longest one scheduled job may run, in seconds.
+    pub job_timeout_seconds: i64,
     /// The one SNS topic bounce and complaint events are accepted from. Unset: they are all refused.
     pub ses_sns_topic_arn: Option<String>,
     /// The secret in the address SNS is subscribed with (`...?key=<this>`). Required with the topic.
@@ -243,10 +248,22 @@ impl Config {
             ses_region,
             ses_configuration_set: var("SES_CONFIGURATION_SET").filter(|s| !s.is_empty()),
             ses_endpoint,
+            jobs_database_url: var("JOBS_DATABASE_URL").filter(|u| !u.is_empty()),
+            job_timeout_seconds: seconds("JOB_TIMEOUT_SECONDS", 600)?,
             ses_sns_topic_arn,
             ses_sns_url_key,
             sns_endpoint,
         };
+        anyhow::ensure!(
+            config.job_timeout_seconds <= 24 * 3600,
+            "JOB_TIMEOUT_SECONDS must be at most a day"
+        );
+        // Jobs run with the rights of the schema's owner. The API must never share that login.
+        anyhow::ensure!(
+            config.jobs_database_url.as_deref() != Some(config.database_url.as_str())
+                && config.jobs_database_url.as_deref() != Some(config.auth_database_url.as_str()),
+            "JOBS_DATABASE_URL must be a login of its own, not the API's or the sign-in service's"
+        );
         anyhow::ensure!(
             config.session_idle_seconds > config.access_token_ttl,
             "SESSION_IDLE_SECONDS must be longer than ACCESS_TOKEN_TTL"
@@ -381,6 +398,30 @@ mod tests {
             vec![("SES_SNS_TOPIC_ARN", "arn:aws:sns:s3:123456789012:topic")],
             vec![("SNS_ENDPOINT", "https://sns.example.test")],
             vec![("SNS_ENDPOINT", "http://127.0.0.1:1/path")],
+        ] {
+            assert!(config(&bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_job_runner_settings() {
+        let c = config(&[]).unwrap();
+        assert_eq!((c.jobs_database_url, c.job_timeout_seconds), (None, 600));
+        let c = config(&[
+            ("JOBS_DATABASE_URL", "postgres://owner"),
+            ("JOB_TIMEOUT_SECONDS", "120"),
+        ])
+        .unwrap();
+        assert_eq!(
+            (c.jobs_database_url.as_deref(), c.job_timeout_seconds),
+            (Some("postgres://owner"), 120)
+        );
+        for bad in [
+            // the API's own login, or the sign-in service's, must not be the one jobs run as
+            vec![("JOBS_DATABASE_URL", "postgres://a")],
+            vec![("JOBS_DATABASE_URL", "postgres://b")],
+            vec![("JOB_TIMEOUT_SECONDS", "0")],
+            vec![("JOB_TIMEOUT_SECONDS", "86401")],
         ] {
             assert!(config(&bad).is_err(), "{bad:?}");
         }

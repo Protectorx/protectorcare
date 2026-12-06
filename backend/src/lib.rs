@@ -11,10 +11,12 @@ pub mod db;
 pub mod email_dispatch;
 pub mod error;
 pub mod functions;
+pub mod jobs;
 mod mail;
 mod net;
 pub mod rest;
 pub mod routes;
+pub mod schedule;
 pub mod signin;
 mod sigv4;
 mod sns;
@@ -100,6 +102,11 @@ impl AppState {
     pub fn begin_shutdown(&self) {
         self.shutting_down.store(true, std::sync::atomic::Ordering::Relaxed);
         self.stop.notify_waiters();
+    }
+
+    /// Whether the service has been asked to stop.
+    pub fn is_stopping(&self) -> bool {
+        self.shutting_down.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Resolves once the service has been asked to stop.
