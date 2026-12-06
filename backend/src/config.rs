@@ -60,6 +60,14 @@ pub struct Config {
     /// Where Amazon SNS is reached (certificates, subscription confirmation), instead of the address a message
     /// names. Only tests set it.
     pub sns_endpoint: Option<String>,
+    /// The object store files are kept in: any S3-compatible service, addressed as `<endpoint>/<bucket>/<key>`.
+    /// The four of them are set together. Unset: `/storage/v1` is not served.
+    pub s3_endpoint: Option<String>,
+    pub s3_bucket: Option<String>,
+    pub s3_access_key_id: Option<String>,
+    pub s3_secret_access_key: Option<String>,
+    /// The region requests to the store are signed for.
+    pub s3_region: String,
 }
 
 impl Config {
@@ -226,6 +234,51 @@ impl Config {
             );
         }
 
+        let s3_endpoint = var("S3_ENDPOINT").filter(|u| !u.is_empty());
+        if let Some(url) = &s3_endpoint {
+            // Every stored file and the store's credentials' signatures go here: only HTTPS, or this machine.
+            let local = reqwest::Url::parse(url)
+                .is_ok_and(|u| matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")));
+            anyhow::ensure!(
+                is_origin(url) && (url.starts_with("https://") || local),
+                "S3_ENDPOINT must be https://host[:port] (or a local address), no path"
+            );
+        }
+        let s3_bucket = var("S3_BUCKET").filter(|b| !b.is_empty());
+        if let Some(bucket) = &s3_bucket {
+            anyhow::ensure!(
+                (3..=63).contains(&bucket.len())
+                    && bucket
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                    && !bucket.starts_with('-')
+                    && !bucket.ends_with('-'),
+                "S3_BUCKET must be a bucket name: 3 to 63 lower-case letters, digits or -"
+            );
+        }
+        let s3_access_key_id = var("S3_ACCESS_KEY_ID").filter(|k| !k.is_empty());
+        let s3_secret_access_key = var("S3_SECRET_ACCESS_KEY").filter(|k| !k.is_empty());
+        let s3_set = [
+            s3_endpoint.is_some(),
+            s3_bucket.is_some(),
+            s3_access_key_id.is_some(),
+            s3_secret_access_key.is_some(),
+        ];
+        anyhow::ensure!(
+            s3_set.iter().all(|set| *set) || s3_set.iter().all(|set| !*set),
+            "S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set together"
+        );
+        let s3_region = var("S3_REGION")
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| "ap-southeast-2".into());
+        anyhow::ensure!(
+            s3_region.len() <= 30
+                && s3_region
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
+            "S3_REGION must be a region name"
+        );
+
         let config = Self {
             database_url: required("DATABASE_URL")?,
             auth_database_url: required("AUTH_DATABASE_URL")?,
@@ -253,6 +306,11 @@ impl Config {
             ses_sns_topic_arn,
             ses_sns_url_key,
             sns_endpoint,
+            s3_endpoint,
+            s3_bucket,
+            s3_access_key_id,
+            s3_secret_access_key,
+            s3_region,
         };
         anyhow::ensure!(
             config.job_timeout_seconds <= 24 * 3600,
@@ -400,6 +458,46 @@ mod tests {
             vec![("SNS_ENDPOINT", "http://127.0.0.1:1/path")],
         ] {
             assert!(config(&bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_file_store_settings() {
+        let c = config(&[]).unwrap();
+        assert!(c.s3_endpoint.is_none() && c.s3_bucket.is_none() && c.s3_access_key_id.is_none());
+        assert_eq!(c.s3_region, "ap-southeast-2");
+        let all = [
+            ("S3_ENDPOINT", "https://s3.example.test"),
+            ("S3_BUCKET", "protectorcare-files"),
+            ("S3_ACCESS_KEY_ID", "key"),
+            ("S3_SECRET_ACCESS_KEY", "secret"),
+        ];
+        let c = config(&all).unwrap();
+        assert_eq!(c.s3_bucket.as_deref(), Some("protectorcare-files"));
+        assert!(config(&[all[1], all[2], all[3], ("S3_ENDPOINT", "http://127.0.0.1:9000")]).is_ok());
+        // any one missing
+        for missing in 0..4 {
+            let some: Vec<_> = all
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != missing)
+                .map(|(_, v)| *v)
+                .collect();
+            assert!(config(&some).is_err(), "without {}", all[missing].0);
+        }
+        for bad in [
+            ("S3_ENDPOINT", "http://s3.example.test"),
+            ("S3_ENDPOINT", "https://s3.example.test/base"),
+            ("S3_ENDPOINT", "https://user@s3.example.test"),
+            ("S3_BUCKET", "Has/Slash"),
+            ("S3_BUCKET", "ab"),
+            ("S3_BUCKET", "-leading"),
+            ("S3_BUCKET", "a.b.c"),
+            ("S3_REGION", "us-east-1/x"),
+        ] {
+            let mut vars: Vec<_> = all.iter().filter(|(n, _)| *n != bad.0).copied().collect();
+            vars.push(bad);
+            assert!(config(&vars).is_err(), "{bad:?}");
         }
     }
 

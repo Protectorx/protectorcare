@@ -9,7 +9,8 @@ security and its SQL regression suites are unchanged, and this service tells the
   `net`, `vault`, `pgmq`), rebuilt for plain Postgres 17.
 - `db/build.sh` — builds the database from scratch: compat layer, then every file in `supabase/migrations`.
 - `db/test.sh` — runs the SQL regression suites in `supabase/tests` against that database.
-- `src/` — the Axum service. `db::begin` opens each request's transaction as the caller.
+- `src/` — the Axum service. `db::begin` opens each request's transaction as the caller. `storage` serves
+  files; `s3` talks to the object store.
 - `tests/` — integration tests against the built database.
 
 ## Run
@@ -44,6 +45,8 @@ To start the service, set these and `cargo run` (it listens on `127.0.0.1:8787` 
 | `SES_CONFIGURATION_SET` | the SES configuration set for platform email (it routes bounce and complaint events) |
 | `JOBS_DATABASE_URL` | connection string for the login scheduled jobs run as: the owner of the schema's functions. Unset: no scheduled job runs |
 | `JOB_TIMEOUT_SECONDS` | the longest one scheduled job may run (default 600) |
+| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | the object store files are kept in: any S3-compatible service, reached as `<endpoint>/<bucket>/<key>` (`https://host[:port]`, or a local address in development). Set together. Unset: `/storage/v1` answers 503 |
+| `S3_REGION` | the region requests to the store are signed for (default `ap-southeast-2`) |
 | `CLIENT_IP_HEADER` | the header in which the hosting layer reports the visitor's address, for example `cf-connecting-ip` or `x-forwarded-for`. Set it only when every request passes through that layer. Unset: the connection's own address is used |
 
 Settings are checked at start-up; an unsafe or meaningless value stops the service with the reason.
@@ -367,6 +370,60 @@ Known limits:
 - What happens when the database is away for a minute, and when the job queue is full, have no tests of their
   own. A database built before this change needs rebuilding (`db/build.sh`): the run history has a new column.
 
+## File storage
+
+`/storage/v1` speaks what the browser's storage client speaks, for the five things the app does with files:
+upload, download, make a link (`createSignedUrl`), remove, and list a folder.
+
+A file is a row in `storage.objects` and its bytes in an S3-compatible object store. **Who may do what is
+decided by the schema's policies on `storage.objects`, unchanged**: each route does its work on that table as
+the caller, and touches the bytes only once the database has agreed.
+
+- **Upload** (`POST /object/<bucket>/<name>`, the client's form or the bare bytes; `x-upsert: true` to
+  replace). Before a byte is read, the row is written as the caller and undone again: a caller the policies
+  refuse costs nothing and stores nothing. Then the bucket's size limit (never more than 32 MB) and allowed
+  types are applied, the bytes go to the store under a fresh random key (`<bucket>/<uuid>`, recorded in the
+  row's `version`; never anything of the file's name), and the row is written for real. If that fails, the
+  bytes are taken out again. At most 8 uploads are held in memory at once; further ones wait 5 seconds and are
+  then asked to retry.
+- **Replace** needs the right to change the existing file. Only `avatars` gives it (to the owner); in every
+  other bucket an upload to a name that is taken answers 409, with or without `x-upsert`.
+- **Download** (`GET /object/<bucket>/<name>`): the row is read as the caller; no row, no bytes.
+- **Link** (`POST /object/sign/<bucket>/<name>` with `{ "expiresIn": seconds }`, up to ten years): made only
+  for a file the caller can read at that moment. The link names exactly that bucket and file and its expiry,
+  under a signature made with a key derived from `JWT_SECRET` (so a link is never a sign-in token, nor the
+  reverse; changing `JWT_SECRET` ends every link). When a link is used there is no caller, so two things are
+  asked of the database again: the file still exists, and the upload scan is not holding it back (not yet
+  clean in a bucket whose scan mode is `enforce`, or found infected in any bucket).
+- **Remove** (`DELETE /object/<bucket>` with `{ "prefixes": [names] }`, at most 100): whole names only, and
+  only those the caller may remove; the rest are passed over. Rows go first, then the bytes.
+- **List** (`POST /object/list/<bucket>`): what is directly inside a folder, of what the caller can read.
+
+**Files are served so they cannot act as a page of this site.** The API shares the app's address, so an
+uploaded HTML or SVG file opened in a tab would otherwise run with the signed-in user's rights. Every file is
+sent with `X-Content-Type-Options: nosniff`; only PNG, JPEG, GIF, WebP, SVG and PDF are shown in place, the
+images under `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`; everything
+else is a download.
+
+What to know:
+
+- The declared type of an upload is the browser's word; it is checked against the bucket's list but the
+  bytes are not inspected. Reading the bytes is the upload scanner's job.
+- **The upload scanner is not ported.** The schema still enters every upload in `upload_scans` as `pending`
+  and tries to call the `scan-upload` function, which nothing here answers yet. Buckets in `record` mode work
+  as before; in the one `enforce` bucket (`intake-uploads`) files stay unreadable until something marks them
+  clean.
+- A failure between storing bytes and recording them (or between removing a row and its bytes) can leave
+  bytes in the store that no row points to. They cannot be reached through the API; nothing sweeps them yet.
+- Rows written by Supabase's storage have no key of ours in `version`, so they answer 404: existing files
+  need copying across at cut-over, which is not built.
+- Not served: image resizing, resumable uploads, moving and copying, public buckets (there are none), and
+  bucket management.
+- Local development: any S3-compatible server on this machine, for example MinIO, with `S3_ENDPOINT` set to
+  its `http://127.0.0.1:<port>`. The tests use a stand-in inside the test process. **The request signing has
+  not been run against a real S3 service yet** (it is the same signing code as email, which matches AWS's
+  published vectors).
+
 ## The bridge to the data API
 
 While screens still query tables directly, `/rest/v1/*` is passed to PostgREST (open source; the `rest` service
@@ -435,7 +492,7 @@ API_PROXY_TARGET=http://127.0.0.1:8787
 
 Checked this way on 2026-12-05: the unmodified app signs in, completes its onboarding wizard (creating an
 organisation through `atomic-onboard`), records the registration, refreshes its session and loads the
-dashboard, all through the service. Anything that calls a function not yet ported, storage or realtime gets a
+dashboard, all through the service. Anything that calls a function not yet ported, or realtime, gets a
 404 until those are built.
 
 ## Database requirements
@@ -446,5 +503,5 @@ needed. The `app.vault_key` setting must be supplied by the deployment.
 
 ## Not built yet
 
-File storage, the dispatcher that sends `net.http_request_queue` (see "Scheduled jobs"), and the change feed
+The upload scanner (see "File storage"), the dispatcher that sends `net.http_request_queue` (see "Scheduled jobs"), and the change feed
 for `supabase_realtime`. Until each exists, its tables fill but nothing acts on them.

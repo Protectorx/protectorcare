@@ -1,0 +1,1040 @@
+//! File storage, in the shape the browser's storage client speaks (`/storage/v1`).
+//!
+//! A stored file is two things: a row in `storage.objects` (bucket, name, owner, size and type) and its bytes in
+//! the object store (`s3`). Who may add, read or remove a file is decided by the schema's own row-level policies
+//! on `storage.objects`, exactly as before: every route here does its work on that table as the caller, and
+//! touches the bytes only after the database has agreed.
+//!
+//! What this module guarantees on top of the policies:
+//! - **Bytes never outlive or precede their row in a way a caller can see.** An upload is checked against the
+//!   policies before a byte is read, stored under a fresh random key, and only then recorded; if recording fails
+//!   the bytes are removed. A delete removes the row first. At worst a failure leaves bytes nobody can reach.
+//! - **Keys are made here**, never from a file's name, so no name can address another file's bytes.
+//! - **A bucket's size limit and allowed types are enforced**, and no upload is larger than `MAX_FILE_BYTES`.
+//! - **Files are served so they cannot act as a page of this site.** The API shares the app's origin, so an
+//!   uploaded HTML or SVG file opened directly would otherwise run with a signed-in user's rights. Only images
+//!   and PDFs are shown in place (images inside a sandbox with scripts off); anything else is a download; and
+//!   the browser is told never to guess a type.
+//! - **A link to a file** (`createSignedUrl`) is made only for a file the caller can read now, names exactly that
+//!   bucket and file, expires, and is signed with a key that is not the one access tokens are signed with. When
+//!   it is used, the file must still exist and must not be held back by the upload scan.
+
+use crate::s3::{Store, StoreError};
+use crate::{AppState, auth::Caller, db, error::ApiError};
+use axum::body::{Body, Bytes};
+use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Query, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::Response;
+use axum::routing::{delete, get, post};
+use axum::{Json, Router};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use hmac::{Hmac, KeyInit, Mac};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::Sha256;
+use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
+
+/// Files held in memory at once on their way to the store.
+pub const MAX_UPLOADS_IN_PROGRESS: usize = 8;
+/// No file is larger than this, whatever its bucket allows.
+pub const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
+/// The longest a link to a file may last: ten years (the app asks for that for organisation logos).
+pub const MAX_LINK_SECONDS: i64 = 10 * 366 * 24 * 3600;
+/// The most files one delete request may name, and the most one listing returns.
+pub const MAX_NAMES_PER_DELETE: usize = 100;
+pub const MAX_LISTED: i64 = 1000;
+const MAX_NAME_BYTES: usize = 512;
+/// How long an upload waits for a place before the caller is asked to retry.
+const UPLOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// Path words of this API that can therefore never be bucket names.
+const RESERVED: [&str; 8] = [
+    "sign",
+    "list",
+    "authenticated",
+    "public",
+    "info",
+    "upload",
+    "move",
+    "copy",
+];
+/// Types shown in place. Everything else is handed over as a download.
+const SHOWN_IN_PLACE: [&str; 6] = [
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/svg+xml",
+    "application/pdf",
+];
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/object/sign/{bucket}/{*name}", post(sign).get(serve_signed))
+        .route("/object/list/{bucket}", post(list))
+        .route("/object/authenticated/{bucket}/{*name}", get(download))
+        .route("/object/{bucket}/{*name}", get(download).post(upload))
+        .route("/object/{bucket}", delete(remove))
+        // room for the form's own framing around the largest file
+        .layer(DefaultBodyLimit::max(MAX_FILE_BYTES + 64 * 1024))
+}
+
+const fn refusal(status: StatusCode, code: &'static str, message: &'static str) -> ApiError {
+    ApiError::refused(status, code, message)
+}
+fn not_found() -> ApiError {
+    refusal(StatusCode::NOT_FOUND, "not_found", "Object not found")
+}
+fn not_allowed() -> ApiError {
+    refusal(
+        StatusCode::FORBIDDEN,
+        "not_allowed",
+        "new row violates row-level security policy",
+    )
+}
+fn too_large() -> ApiError {
+    refusal(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "too_large",
+        "The object exceeded the maximum allowed size",
+    )
+}
+fn bad_request(message: &'static str) -> ApiError {
+    refusal(StatusCode::BAD_REQUEST, "invalid_request", message)
+}
+fn not_set_up() -> ApiError {
+    refusal(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "storage_unavailable",
+        "File storage is not set up",
+    )
+}
+fn store_failed(e: StoreError) -> ApiError {
+    match e {
+        StoreError::Missing => not_found(),
+        StoreError::Failed(why) => {
+            tracing::error!(error = why, "file storage: the object store failed");
+            refusal(
+                StatusCode::BAD_GATEWAY,
+                "storage_unavailable",
+                "File storage is unavailable",
+            )
+        }
+    }
+}
+
+/// What the database said no to, as an answer for the caller: a policy's refusal, or a name already taken.
+fn refused_by_database(e: sqlx::Error) -> ApiError {
+    match e.as_database_error().and_then(|d| d.code()).as_deref() {
+        // insufficient privilege (a policy said no); or a policy could not even read the name as it expects
+        // (for example a folder that must be an id and is not): equally a refusal
+        Some("42501" | "22P02") => not_allowed(),
+        Some("23505") => refusal(StatusCode::CONFLICT, "duplicate", "The resource already exists"),
+        _ => ApiError::Database(e),
+    }
+}
+
+/// A bucket id this service will look up: the characters object keys are made of.
+fn plain_bucket(bucket: &str) -> bool {
+    !bucket.is_empty()
+        && bucket.len() <= 63
+        && bucket.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !RESERVED.contains(&bucket)
+}
+
+/// A file name: folders and a name, separated by `/`, with nothing that could be read as another path.
+fn plain_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_NAME_BYTES
+        && !name.chars().any(|c| c.is_control() || c == '\\')
+        && name
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+fn checked(bucket: &str, name: &str) -> Result<(), ApiError> {
+    if plain_bucket(bucket) && plain_name(name) {
+        Ok(())
+    } else {
+        Err(not_found())
+    }
+}
+
+/// A transaction as the service itself, for what no caller may read directly (a bucket's settings) and for
+/// serving a link, where there is no caller.
+async fn as_service(state: &AppState) -> Result<Transaction<'_, Postgres>, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("select set_config('role', 'service_role', true), set_config('statement_timeout', '5s', true)")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+struct Bucket {
+    size_limit: usize,
+    allowed_types: Option<Vec<String>>,
+}
+
+async fn bucket_settings(state: &AppState, bucket: &str) -> Result<Bucket, ApiError> {
+    let mut tx = as_service(state).await?;
+    let row: Option<(Option<i64>, Option<Vec<String>>)> =
+        sqlx::query_as("select file_size_limit, allowed_mime_types from storage.buckets where id = $1")
+            .bind(bucket)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some((limit, allowed_types)) = row else {
+        return Err(refusal(StatusCode::NOT_FOUND, "not_found", "Bucket not found"));
+    };
+    let size_limit = limit
+        .and_then(|l| usize::try_from(l).ok())
+        .map_or(MAX_FILE_BYTES, |l| l.min(MAX_FILE_BYTES));
+    Ok(Bucket {
+        size_limit,
+        allowed_types: allowed_types.filter(|t| !t.is_empty()),
+    })
+}
+
+/// The type a file was declared as, reduced to `type/subtype` in lower case. Anything else is "just bytes".
+fn declared_type(value: Option<&str>) -> String {
+    let essence = value
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let token = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 100
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$&-^_.+".contains(&b))
+    };
+    match essence.split_once('/') {
+        Some((kind, subtype)) if token(kind) && token(subtype) => essence,
+        _ => "application/octet-stream".into(),
+    }
+}
+
+fn type_allowed(allowed: &Option<Vec<String>>, mimetype: &str) -> bool {
+    let Some(allowed) = allowed else {
+        return true;
+    };
+    allowed.iter().any(|pattern| {
+        let pattern = pattern.to_ascii_lowercase();
+        match pattern.strip_suffix("/*") {
+            Some(kind) => mimetype.split_once('/').is_some_and(|(k, _)| k == kind),
+            None => pattern == mimetype,
+        }
+    })
+}
+
+/// What the client asked files to be cached for, as a `Cache-Control` value. Recorded with the file.
+fn cache_control(seconds: Option<&str>) -> String {
+    let seconds = seconds
+        .map(|s| s.trim().trim_start_matches("max-age="))
+        .filter(|s| !s.is_empty() && s.len() <= 9 && s.bytes().all(|b| b.is_ascii_digit()))
+        .unwrap_or("3600");
+    format!("max-age={seconds}")
+}
+
+struct NewObject<'a> {
+    bucket: &'a str,
+    name: &'a str,
+    owner: Option<Uuid>,
+    metadata: &'a Value,
+    version: Uuid,
+    replace: bool,
+}
+
+/// Record a file as the caller, under the policies. Returns the row's id and, when an existing file was
+/// replaced, the version (the bytes) it had before.
+///
+/// Nothing here asks the database to hand a row back (`returning`): a caller may be allowed to add a file they
+/// are not yet allowed to read (one held for the upload scan), and asking for it back would turn that into a
+/// refusal.
+async fn record(
+    tx: &mut Transaction<'_, Postgres>,
+    new: &NewObject<'_>,
+) -> Result<(Uuid, Option<String>), sqlx::Error> {
+    if new.replace {
+        // Only a file the policies let this caller change is found here. One that exists but may not be changed
+        // is not found, and the insert below then fails on the name being taken.
+        let existing: Option<(Uuid, Option<String>)> =
+            sqlx::query_as("select id, version from storage.objects where bucket_id = $1 and name = $2 for update")
+                .bind(new.bucket)
+                .bind(new.name)
+                .fetch_optional(&mut **tx)
+                .await?;
+        if let Some((id, old_version)) = existing {
+            let changed = sqlx::query(
+                "update storage.objects set metadata = $2, version = $3, owner = $4, owner_id = $4::text, \
+                        last_accessed_at = now() \
+                  where id = $1",
+            )
+            .bind(id)
+            .bind(new.metadata)
+            .bind(new.version.to_string())
+            .bind(new.owner)
+            .execute(&mut **tx)
+            .await?;
+            if changed.rows_affected() != 1 {
+                return Err(sqlx::Error::RowNotFound);
+            }
+            return Ok((id, old_version));
+        }
+    }
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "insert into storage.objects (id, bucket_id, name, owner, owner_id, metadata, version) \
+         values ($1, $2, $3, $4, $4::text, $5, $6)",
+    )
+    .bind(id)
+    .bind(new.bucket)
+    .bind(new.name)
+    .bind(new.owner)
+    .bind(new.metadata)
+    .bind(new.version.to_string())
+    .execute(&mut **tx)
+    .await?;
+    Ok((id, None))
+}
+
+/// The key a file's bytes are kept under: its bucket and the random version recorded on its row.
+fn key_for(bucket: &str, version: Option<&str>) -> Option<String> {
+    let version = Uuid::parse_str(version?).ok()?;
+    Some(format!("{bucket}/{version}"))
+}
+
+struct Received {
+    bytes: Bytes,
+    mimetype: String,
+    cache_control: String,
+}
+
+/// Read the file out of the request: the form the browser client sends (a field named `cacheControl` and the
+/// file itself in a field with an empty name), or the bare bytes.
+async fn receive(state: &AppState, request: Request, limit: usize) -> Result<Received, ApiError> {
+    let headers = request.headers().clone();
+    let content_type = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok());
+    let is_form = content_type.is_some_and(|t| t.trim_start().to_ascii_lowercase().starts_with("multipart/form-data"));
+    if !is_form {
+        let cache = headers.get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok());
+        let bytes = axum::body::to_bytes(request.into_body(), limit)
+            .await
+            .map_err(|_| too_large())?;
+        return Ok(Received {
+            bytes,
+            mimetype: declared_type(content_type),
+            cache_control: cache_control(cache),
+        });
+    }
+    let mut form = Multipart::from_request(request, state)
+        .await
+        .map_err(|_| bad_request("The upload is not a form this service can read"))?;
+    let mut cache = None;
+    let mut file = None;
+    // a form with a great many small fields is not an upload
+    for _ in 0..8 {
+        let Some(field) = form.next_field().await.map_err(|_| too_large())? else {
+            break;
+        };
+        let field_name = field.name().unwrap_or("").to_string();
+        if field_name == "cacheControl" {
+            cache = Some(field.text().await.map_err(|_| too_large())?);
+        } else if field_name.is_empty() || field.file_name().is_some() {
+            let mimetype = declared_type(field.content_type());
+            let bytes = field.bytes().await.map_err(|_| too_large())?;
+            if bytes.len() > limit {
+                return Err(too_large());
+            }
+            file = Some((bytes, mimetype));
+            break;
+        } else {
+            // any other field (the client's own notes on the file) is not kept
+            let _ = field.bytes().await.map_err(|_| too_large())?;
+        }
+    }
+    let (bytes, mimetype) = file.ok_or(bad_request("The upload has no file in it"))?;
+    Ok(Received {
+        bytes,
+        mimetype,
+        cache_control: cache_control(cache.as_deref()),
+    })
+}
+
+async fn upload(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((bucket, name)): Path<(String, String)>,
+    request: Request,
+) -> Result<Json<Value>, ApiError> {
+    let store = Store::of(&state).ok_or(not_set_up())?;
+    checked(&bucket, &name)?;
+    let replace = request
+        .headers()
+        .get("x-upsert")
+        .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"true"));
+    let settings = bucket_settings(&state, &bucket).await?;
+    let announced = request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok());
+    if announced.is_some_and(|n| n > settings.size_limit + 64 * 1024) {
+        return Err(too_large());
+    }
+    let owner = caller.signed_in.map(|s| s.user_id);
+
+    // First, with nothing read and nothing stored: would the policies let this caller record this file? The
+    // attempt is made for real and then undone.
+    let placeholder = json!({});
+    let mut new = NewObject {
+        bucket: &bucket,
+        name: &name,
+        owner,
+        metadata: &placeholder,
+        version: Uuid::new_v4(),
+        replace,
+    };
+    let mut trial = db::begin(&state.pool, &caller).await?;
+    record(&mut trial, &new).await.map_err(refused_by_database)?;
+    trial.rollback().await?;
+
+    let Ok(Ok(_place)) = tokio::time::timeout(UPLOAD_WAIT, state.uploads.acquire()).await else {
+        return Err(refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "busy",
+            "Too many uploads in progress, try again shortly",
+        ));
+    };
+    let received = receive(&state, request, settings.size_limit).await?;
+    if !type_allowed(&settings.allowed_types, &received.mimetype) {
+        return Err(refusal(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "invalid_mime_type",
+            "mime type is not supported",
+        ));
+    }
+
+    let size = received.bytes.len();
+    let metadata = json!({
+        "eTag": format!("\"{}\"", new.version),
+        "size": size,
+        "mimetype": received.mimetype,
+        "cacheControl": received.cache_control,
+        "lastModified": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "contentLength": size,
+        "httpStatusCode": 200,
+    });
+    new.metadata = &metadata;
+    let key = key_for(&bucket, Some(&new.version.to_string())).ok_or(ApiError::Internal)?;
+    store.put(&key, received.bytes).await.map_err(store_failed)?;
+
+    // The bytes are in place; now the record, as the caller, for real. The session and the policies are checked
+    // again: anything may have changed while the file was arriving.
+    let recorded = async {
+        let mut tx = db::begin(&state.pool, &caller).await?;
+        let done = record(&mut tx, &new).await.map_err(refused_by_database)?;
+        tx.commit().await?;
+        Ok::<_, ApiError>(done)
+    }
+    .await;
+    let (id, replaced) = match recorded {
+        Ok(done) => done,
+        Err(e) => {
+            if let Err(e) = store.delete(&key).await {
+                tracing::warn!(key, error = ?e, "file storage: bytes of an upload that was not recorded were left behind");
+            }
+            return Err(e);
+        }
+    };
+    if let Some(old_key) = key_for(&bucket, replaced.as_deref())
+        && let Err(e) = store.delete(&old_key).await
+    {
+        tracing::warn!(key = old_key, error = ?e, "file storage: bytes of a replaced file were left behind");
+    }
+    Ok(Json(json!({ "Id": id, "Key": format!("{bucket}/{name}") })))
+}
+
+/// A file name for a `Content-Disposition` header: a plain fallback, and the real name encoded beside it.
+fn disposition(kind: &str, file_name: &str) -> String {
+    let file_name = file_name.rsplit('/').next().unwrap_or("");
+    let file_name = if file_name.is_empty() { "download" } else { file_name };
+    let plain: String = file_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "._- ".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let mut encoded = String::new();
+    for byte in file_name.bytes() {
+        if byte.is_ascii_alphanumeric() || b"._-".contains(&byte) {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    format!("{kind}; filename=\"{plain}\"; filename*=UTF-8''{encoded}")
+}
+
+/// The headers a file is served with: see the module's note on why a stored file must never be a page here.
+fn presentation(headers: &mut HeaderMap, mimetype: &str, name: &str, download_as: Option<&str>) {
+    let mimetype = declared_type(Some(mimetype));
+    let in_place = download_as.is_none() && SHOWN_IN_PLACE.contains(&mimetype.as_str());
+    let shown_as = match download_as {
+        Some(chosen) if !chosen.is_empty() && plain_name(chosen) => chosen,
+        _ => name,
+    };
+    let value = disposition(if in_place { "inline" } else { "attachment" }, shown_as);
+    if let Ok(value) = HeaderValue::from_str(&value) {
+        headers.insert(header::CONTENT_DISPOSITION, value);
+    }
+    if let Ok(value) = HeaderValue::from_str(&mimetype) {
+        headers.insert(header::CONTENT_TYPE, value);
+    }
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    // An image runs nothing and loads nothing, whatever is inside it (an SVG can carry script). A PDF is left to
+    // the browser's own viewer, which does not start inside a sandbox.
+    if mimetype != "application/pdf" {
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"),
+        );
+    }
+}
+
+/// Stream a file's bytes from the store.
+async fn serve(
+    store: &Store<'_>,
+    bucket: &str,
+    name: &str,
+    version: Option<&str>,
+    metadata: &Value,
+    download_as: Option<&str>,
+    caching: &'static str,
+) -> Result<Response, ApiError> {
+    // a row whose bytes this service did not store has none to give
+    let key = key_for(bucket, version).ok_or(not_found())?;
+    let stored = store.get(&key).await.map_err(store_failed)?;
+    let mut response = Response::new(Body::empty());
+    let headers = response.headers_mut();
+    let mimetype = metadata.get("mimetype").and_then(Value::as_str).unwrap_or("");
+    presentation(headers, mimetype, name, download_as);
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(caching));
+    if let Some(length) = stored.content_length() {
+        headers.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
+    }
+    *response.body_mut() = Body::from_stream(stored.bytes_stream());
+    Ok(response)
+}
+
+#[derive(Deserialize)]
+struct DownloadQuery {
+    download: Option<String>,
+}
+
+/// A file, for a caller the policies let read it.
+async fn download(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((bucket, name)): Path<(String, String)>,
+    Query(query): Query<DownloadQuery>,
+) -> Result<Response, ApiError> {
+    let store = Store::of(&state).ok_or(not_set_up())?;
+    checked(&bucket, &name)?;
+    let mut tx = db::begin(&state.pool, &caller).await?;
+    let row: Option<(Option<String>, Option<Value>)> =
+        sqlx::query_as("select version, metadata from storage.objects where bucket_id = $1 and name = $2")
+            .bind(&bucket)
+            .bind(&name)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(refused_by_database)?;
+    tx.commit().await?;
+    let (version, metadata) = row.ok_or(not_found())?;
+    serve(
+        &store,
+        &bucket,
+        &name,
+        version.as_deref(),
+        &metadata.unwrap_or(Value::Null),
+        query.download.as_deref(),
+        "no-store",
+    )
+    .await
+}
+
+/// The key links are signed with: made from the token secret, but not that secret, so a link's signature is
+/// never a valid access token and an access token never a valid link.
+fn link_mac(secret: &str, expires: i64, bucket: &str, name: &str) -> Hmac<Sha256> {
+    let mut derive = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC takes a key of any length");
+    derive.update(b"protectorcare file link v1");
+    let key = derive.finalize().into_bytes();
+    let mut mac = Hmac::<Sha256>::new_from_slice(&key).expect("HMAC takes a key of any length");
+    // a bucket id has no line break in it, so the three parts cannot run into one another
+    mac.update(format!("{expires}\n{bucket}\n{name}").as_bytes());
+    mac
+}
+
+fn link_token(secret: &str, expires: i64, bucket: &str, name: &str) -> String {
+    let signature = link_mac(secret, expires, bucket, name).finalize().into_bytes();
+    format!("{expires}.{}", URL_SAFE_NO_PAD.encode(signature))
+}
+
+/// Whether `token` is a link this service signed for exactly this bucket and file, not yet expired at `now`.
+fn link_valid(secret: &str, token: &str, bucket: &str, name: &str, now: i64) -> bool {
+    let Some((expires, signature)) = token.split_once('.') else {
+        return false;
+    };
+    if expires.is_empty() || expires.len() > 12 || !expires.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let (Ok(expires), Ok(signature)) = (expires.parse::<i64>(), URL_SAFE_NO_PAD.decode(signature)) else {
+        return false;
+    };
+    // compared in constant time
+    link_mac(secret, expires, bucket, name).verify_slice(&signature).is_ok() && now < expires
+}
+
+#[derive(Deserialize)]
+struct SignRequest {
+    #[serde(rename = "expiresIn")]
+    expires_in: i64,
+}
+
+/// A link to a file the caller can read now.
+async fn sign(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((bucket, name)): Path<(String, String)>,
+    Json(body): Json<SignRequest>,
+) -> Result<Json<Value>, ApiError> {
+    Store::of(&state).ok_or(not_set_up())?;
+    checked(&bucket, &name)?;
+    if !(1..=MAX_LINK_SECONDS).contains(&body.expires_in) {
+        return Err(bad_request("expiresIn must be between one second and ten years"));
+    }
+    let mut tx = db::begin(&state.pool, &caller).await?;
+    let readable: Option<(i32,)> = sqlx::query_as("select 1 from storage.objects where bucket_id = $1 and name = $2")
+        .bind(&bucket)
+        .bind(&name)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(refused_by_database)?;
+    tx.commit().await?;
+    readable.ok_or(not_found())?;
+    let expires = chrono::Utc::now().timestamp() + body.expires_in;
+    let token = link_token(&state.config.jwt_secret, expires, &bucket, &name);
+    // the client puts its own base address in front and encodes the whole
+    Ok(Json(
+        json!({ "signedURL": format!("/object/sign/{bucket}/{name}?token={token}") }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct SignedQuery {
+    token: Option<String>,
+    download: Option<String>,
+}
+
+/// A file, for whoever holds a link to it. There is no caller here: the link is the permission.
+async fn serve_signed(
+    State(state): State<AppState>,
+    Path((bucket, name)): Path<(String, String)>,
+    Query(query): Query<SignedQuery>,
+) -> Result<Response, ApiError> {
+    let store = Store::of(&state).ok_or(not_set_up())?;
+    checked(&bucket, &name)?;
+    let token = query.token.as_deref().unwrap_or("");
+    if !link_valid(
+        &state.config.jwt_secret,
+        token,
+        &bucket,
+        &name,
+        chrono::Utc::now().timestamp(),
+    ) {
+        return Err(bad_request("The link is not valid or has expired"));
+    }
+    // The link was made for a file its maker could read then. Two things are asked again now, because they can
+    // change after a link is made and a link may last years: the file is still there, and the upload scan is not
+    // holding it back (never scanned clean in a bucket that requires it, or found infected in any bucket).
+    let mut tx = as_service(&state).await?;
+    let row: Option<(Option<String>, Option<Value>, bool)> = sqlx::query_as(
+        "select o.version, o.metadata, \
+                public.upload_read_allowed(o.bucket_id, o.name, o.created_at) \
+                and not exists (select 1 from public.upload_scans s \
+                                 where s.bucket = o.bucket_id and s.path = o.name and s.scan_status = 'infected') \
+           from storage.objects o where o.bucket_id = $1 and o.name = $2",
+    )
+    .bind(&bucket)
+    .bind(&name)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let Some((version, metadata, true)) = row else {
+        return Err(not_found());
+    };
+    serve(
+        &store,
+        &bucket,
+        &name,
+        version.as_deref(),
+        &metadata.unwrap_or(Value::Null),
+        query.download.as_deref(),
+        "private, max-age=60",
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct RemoveRequest {
+    prefixes: Vec<String>,
+}
+
+/// Remove the named files the policies let the caller remove. Names that are not theirs to remove, or not
+/// there, are passed over; the answer lists what was removed.
+async fn remove(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(bucket): Path<String>,
+    Json(body): Json<RemoveRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let store = Store::of(&state).ok_or(not_set_up())?;
+    if !plain_bucket(&bucket) {
+        return Err(not_found());
+    }
+    if body.prefixes.len() > MAX_NAMES_PER_DELETE {
+        return Err(bad_request("Too many files named in one request"));
+    }
+    let names: Vec<&str> = body
+        .prefixes
+        .iter()
+        .map(String::as_str)
+        .filter(|n| plain_name(n))
+        .collect();
+    let mut tx = db::begin(&state.pool, &caller).await?;
+    let removed: Vec<(Option<String>, Value)> = sqlx::query_as(
+        "delete from storage.objects o where o.bucket_id = $1 and o.name = any($2) \
+         returning o.version, jsonb_build_object('id', o.id, 'name', o.name, 'bucket_id', o.bucket_id, \
+           'owner', o.owner, 'created_at', o.created_at, 'updated_at', o.updated_at, \
+           'last_accessed_at', o.last_accessed_at, 'metadata', o.metadata)",
+    )
+    .bind(&bucket)
+    .bind(&names)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(refused_by_database)?;
+    tx.commit().await?;
+    // The rows are gone, so nothing can reach these bytes any more; now the bytes themselves.
+    let mut answer = Vec::with_capacity(removed.len());
+    for (version, row) in removed {
+        if let Some(key) = key_for(&bucket, version.as_deref())
+            && let Err(e) = store.delete(&key).await
+        {
+            tracing::warn!(key, error = ?e, "file storage: bytes of a removed file were left behind");
+        }
+        answer.push(row);
+    }
+    Ok(Json(Value::Array(answer)))
+}
+
+#[derive(Deserialize)]
+struct SortBy {
+    column: Option<String>,
+    order: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ListRequest {
+    prefix: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+    #[serde(rename = "sortBy")]
+    sort_by: Option<SortBy>,
+}
+
+/// What is directly inside a folder, of the files the caller can read: files with their details, and folders
+/// by name only.
+async fn list(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(bucket): Path<String>,
+    Json(body): Json<ListRequest>,
+) -> Result<Json<Value>, ApiError> {
+    Store::of(&state).ok_or(not_set_up())?;
+    if !plain_bucket(&bucket) {
+        return Err(not_found());
+    }
+    let folder = body.prefix.as_deref().unwrap_or("").trim_matches('/');
+    if !folder.is_empty() && !plain_name(folder) {
+        return Ok(Json(json!([])));
+    }
+    let folder = if folder.is_empty() {
+        String::new()
+    } else {
+        format!("{folder}/")
+    };
+    // the order is one of a fixed set of phrases: nothing of the request's is put into the statement
+    let column = match body.sort_by.as_ref().and_then(|s| s.column.as_deref()) {
+        // folders have no times of their own: they come after the files
+        Some("updated_at") => "(case when is_folder then null else updated_at end)",
+        Some("created_at") => "(case when is_folder then null else created_at end)",
+        Some("last_accessed_at") => "(case when is_folder then null else last_accessed_at end)",
+        _ => "name",
+    };
+    let direction = match body.sort_by.as_ref().and_then(|s| s.order.as_deref()) {
+        Some(order) if order.eq_ignore_ascii_case("desc") => "desc",
+        _ => "asc",
+    };
+    let statement = format!(
+        "with inside as ( \
+           select o.id, o.updated_at, o.created_at, o.last_accessed_at, o.metadata, \
+                  substr(o.name, char_length($2) + 1) as rest \
+             from storage.objects o \
+            where o.bucket_id = $1 and left(o.name, char_length($2)) = $2 \
+         ), entries as ( \
+           select distinct on (is_folder, name) \
+                  split_part(rest, '/', 1) as name, position('/' in rest) > 0 as is_folder, \
+                  id, updated_at, created_at, last_accessed_at, metadata \
+             from inside where rest <> '' \
+            order by is_folder, name \
+         ) \
+         select jsonb_build_object('name', name, \
+                  'id', case when is_folder then null else id end, \
+                  'updated_at', case when is_folder then null else updated_at end, \
+                  'created_at', case when is_folder then null else created_at end, \
+                  'last_accessed_at', case when is_folder then null else last_accessed_at end, \
+                  'metadata', case when is_folder then null else metadata end) \
+           from entries \
+          order by {column} {direction} nulls last, name \
+          limit $3 offset $4"
+    );
+    let mut tx = db::begin(&state.pool, &caller).await?;
+    let rows: Vec<(Value,)> = sqlx::query_as(sqlx::AssertSqlSafe(statement))
+        .bind(&bucket)
+        .bind(&folder)
+        .bind(body.limit.unwrap_or(100).clamp(1, MAX_LISTED))
+        .bind(body.offset.unwrap_or(0).max(0))
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(refused_by_database)?;
+    tx.commit().await?;
+    Ok(Json(Value::Array(rows.into_iter().map(|(row,)| row).collect())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECRET: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn names_and_buckets_that_could_be_read_as_another_path_are_refused() {
+        for good in ["a.pdf", "tenant/folder/My file (1).pdf", "é/ü.png", "a%20b"] {
+            assert!(plain_name(good), "{good}");
+        }
+        for bad in [
+            "",
+            "/a",
+            "a/",
+            "a//b",
+            "../a",
+            "a/../b",
+            "a/./b",
+            ".",
+            "a\\b",
+            "a\nb",
+            "a\0b",
+            &"a".repeat(513),
+        ] {
+            assert!(!plain_name(bad), "{bad:?}");
+        }
+        for good in ["files", "pm-invoices", "a1"] {
+            assert!(plain_bucket(good), "{good}");
+        }
+        for bad in [
+            "",
+            "sign",
+            "list",
+            "authenticated",
+            "public",
+            "a/b",
+            "a_b",
+            "a.b",
+            "a b",
+            &"a".repeat(64),
+        ] {
+            assert!(!plain_bucket(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_declared_type_is_reduced_to_its_essence_or_to_plain_bytes() {
+        assert_eq!(declared_type(Some("Image/PNG")), "image/png");
+        assert_eq!(declared_type(Some("text/html; charset=utf-8")), "text/html");
+        assert_eq!(declared_type(Some("image/svg+xml")), "image/svg+xml");
+        for odd in [
+            None,
+            Some(""),
+            Some("png"),
+            Some("image/"),
+            Some("/png"),
+            Some("image/p ng"),
+            Some("a/b/c\r\nx: y"),
+        ] {
+            assert_eq!(declared_type(odd), "application/octet-stream", "{odd:?}");
+        }
+    }
+
+    #[test]
+    fn a_bucket_takes_only_the_types_it_lists() {
+        let images = Some(vec!["image/png".to_string(), "image/jpeg".to_string()]);
+        assert!(type_allowed(&images, "image/png"));
+        assert!(!type_allowed(&images, "image/svg+xml"));
+        assert!(!type_allowed(&images, "application/octet-stream"));
+        let any_image = Some(vec!["image/*".to_string()]);
+        assert!(type_allowed(&any_image, "image/webp"));
+        assert!(!type_allowed(&any_image, "imagex/webp"));
+        assert!(!type_allowed(&any_image, "text/html"));
+        assert!(type_allowed(&None, "text/html"));
+    }
+
+    #[test]
+    fn only_images_and_pdfs_are_shown_in_place_and_nothing_can_be_a_page() {
+        let shown = |mimetype: &str, download_as: Option<&str>| {
+            let mut headers = HeaderMap::new();
+            presentation(&mut headers, mimetype, "t/My résumé.html", download_as);
+            let get = |name: header::HeaderName| headers.get(name).map(|v| v.to_str().unwrap().to_string());
+            assert_eq!(get(header::X_CONTENT_TYPE_OPTIONS).as_deref(), Some("nosniff"));
+            (
+                get(header::CONTENT_TYPE).unwrap(),
+                get(header::CONTENT_DISPOSITION).unwrap(),
+                get(header::CONTENT_SECURITY_POLICY),
+            )
+        };
+        for dangerous in [
+            "text/html",
+            "application/xhtml+xml",
+            "text/xml",
+            "application/javascript",
+            "text/plain",
+            "nonsense",
+        ] {
+            let (_, disposition, csp) = shown(dangerous, None);
+            assert!(disposition.starts_with("attachment;"), "{dangerous}: {disposition}");
+            assert!(csp.is_some_and(|c| c.contains("sandbox")), "{dangerous}");
+        }
+        for image in ["image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml"] {
+            let (content_type, disposition, csp) = shown(image, None);
+            assert_eq!(content_type, image);
+            assert!(disposition.starts_with("inline;"), "{image}");
+            // an SVG can carry script: it is shown, but inside a sandbox with everything off
+            let csp = csp.unwrap();
+            assert!(csp.contains("default-src 'none'") && csp.contains("sandbox"), "{image}");
+        }
+        let (content_type, disposition, csp) = shown("application/pdf", None);
+        assert_eq!((content_type.as_str(), csp), ("application/pdf", None));
+        assert!(disposition.starts_with("inline;"));
+        // asked for as a download: a download, under the name asked for or the file's own
+        let (_, disposition, _) = shown("image/png", Some(""));
+        assert_eq!(
+            disposition,
+            "attachment; filename=\"My r_sum_.html\"; filename*=UTF-8''My%20r%C3%A9sum%C3%A9.html"
+        );
+        let (_, disposition, _) = shown("image/png", Some("report \"final\".png"));
+        assert_eq!(
+            disposition,
+            "attachment; filename=\"report _final_.png\"; filename*=UTF-8''report%20%22final%22.png"
+        );
+        // a name with a line break in it never reaches a header
+        let (_, disposition, _) = shown("image/png", Some("a\r\nSet-Cookie: x=1"));
+        assert!(disposition.contains("My%20r") && !disposition.contains("Set-Cookie"));
+    }
+
+    #[test]
+    fn a_link_is_good_only_for_its_own_file_until_it_expires() {
+        let token = link_token(SECRET, 2_000, "files", "t/a.pdf");
+        assert!(link_valid(SECRET, &token, "files", "t/a.pdf", 1_999));
+        assert!(!link_valid(SECRET, &token, "files", "t/a.pdf", 2_000), "expired");
+        assert!(!link_valid(SECRET, &token, "files", "t/b.pdf", 1_999), "another file");
+        assert!(
+            !link_valid(SECRET, &token, "avatars", "t/a.pdf", 1_999),
+            "another bucket"
+        );
+        assert!(!link_valid(
+            "another-secret-another-secret-00",
+            &token,
+            "files",
+            "t/a.pdf",
+            1_999
+        ));
+        // a later expiry with the old signature
+        let (_, signature) = token.split_once('.').unwrap();
+        assert!(!link_valid(
+            SECRET,
+            &format!("9000.{signature}"),
+            "files",
+            "t/a.pdf",
+            1_999
+        ));
+        // where bucket and name meet cannot be moved
+        let shifted = link_token(SECRET, 2_000, "files", "t/a.pdf");
+        assert!(!link_valid(SECRET, &shifted, "files\nt", "a.pdf", 1_999));
+        for junk in [
+            "",
+            ".",
+            "2000",
+            "2000.",
+            ".abc",
+            "x.y",
+            "-1.abc",
+            "2000.!!!",
+            &format!("{token}x"),
+        ] {
+            assert!(!link_valid(SECRET, junk, "files", "t/a.pdf", 1_999), "{junk:?}");
+        }
+    }
+
+    #[test]
+    fn a_link_signature_is_not_made_with_the_token_secret_itself() {
+        // what signing straight with the secret would give
+        let mut direct = Hmac::<Sha256>::new_from_slice(SECRET.as_bytes()).unwrap();
+        direct.update(b"2000\nfiles\nt/a.pdf");
+        let direct = format!("2000.{}", URL_SAFE_NO_PAD.encode(direct.finalize().into_bytes()));
+        assert_ne!(direct, link_token(SECRET, 2_000, "files", "t/a.pdf"));
+        assert!(!link_valid(SECRET, &direct, "files", "t/a.pdf", 1_999));
+    }
+
+    #[test]
+    fn bytes_are_kept_under_a_key_this_service_made() {
+        let version = "0b9f4c1e-6f0e-4c53-9d3a-0f6f3a2f6c11";
+        assert_eq!(
+            key_for("files", Some(version)).as_deref(),
+            Some("files/0b9f4c1e-6f0e-4c53-9d3a-0f6f3a2f6c11")
+        );
+        for not_ours in [None, Some(""), Some("../other/key"), Some("v1"), Some("files/0b9f4c1e")] {
+            assert_eq!(key_for("files", not_ours), None, "{not_ours:?}");
+        }
+    }
+
+    #[test]
+    fn the_cache_time_recorded_is_a_plain_number_of_seconds() {
+        assert_eq!(cache_control(Some("3600")), "max-age=3600");
+        assert_eq!(cache_control(Some("max-age=60")), "max-age=60");
+        for odd in [
+            None,
+            Some(""),
+            Some("public"),
+            Some("60, immutable"),
+            Some("-1"),
+            Some("99999999999"),
+        ] {
+            assert_eq!(cache_control(odd), "max-age=3600", "{odd:?}");
+        }
+    }
+}
