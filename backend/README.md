@@ -329,24 +329,50 @@ Before switching it on:
 
 - 12 of the schema's 47 jobs are a single call to an edge function over HTTP (`net.http_post`). The post is
   never sent. When the function it names has been ported into this service (`src/scheduled.rs`), the runner
-  calls that in this process in place of the post, under the same claim, time limit and recorded outcome as
-  any job; the ported function has no HTTP address at all, so there is no caller to check. A job is read as
-  "a post to function X" only if the post is its whole command (one statement, one address ending in the
-  function's name); otherwise, and for functions not ported yet, it is not run, with a warning in the log once.
-  What the job would have posted as a body is not passed on (none of the ported ones read it).
-  - **Ported:** `compliance-expiry-reminders` (emails to workers 90, 60 and 30 days before a compliance
-    document expires and on the day; what people typed is now escaped in the email, which it was not),
-    `qualification-expiry-reminders` (all of it is the database's `run_qualification_expiry_reminders()`), and
-    `drain_email_queue` (one more pass of the email dispatcher, which also runs on its own timer).
+  calls that in this process in place of the post, under the same claim and recorded outcome as any job; the
+  ported function has no HTTP address at all, so there is no caller to check.
+  - A job is read as "a post to function X" only if the post is all it is: one `select net.http_post(...)`
+    (optionally `as <name>`), whose first argument is `url := ...` ending in the literal
+    `/functions/v1/<name>`, with nothing called in its arguments but `coalesce`, `jsonb_build_object` and
+    `now`, no subquery but the vault look-up, and no comments or dollar quoting. Anything more (a second
+    statement, a `from` or `where`, a function called in the body) would silently not happen when the post is
+    replaced by a call, so such a job is not run at all, with a warning in the log once. Ten of the twelve are
+    read; `refresh-tenant-email-domains` posts only when a condition holds and is not.
+  - What the job would have posted as a body is not passed on (none of the ported ones read it).
+  - **A ported function is not SQL on the job's connection, so the database cannot be asked to cancel it.**
+    Past the job's time limit, or when the service stops, its task is stopped where it stands. Each one does
+    its work in small transactions and takes up on its next run what it did not get to. A panic inside one is
+    that run's failure and nothing more.
+  - **Ported:**
+    - `compliance-expiry-reminders`: emails to workers 90, 60 and 30 days before a compliance document
+      expires and on the day. Changed from the edge function, each deliberately: the day is counted in the
+      organisation's own time zone (the job runs at 20:00 UTC, already the next morning in Australia, so
+      "expires today" used to arrive the day after); a reminder missed on its day is still sent up to three
+      days late, worded as it then stands, and a document is marked in the same transaction that queues its
+      reminder so no tier is sent twice (before, a run that was cut short lost that day's reminders for
+      good); former workers, and organisations that are not active, are not emailed; a document filed under
+      another organisation's worker is not emailed; what people typed is escaped in the email; and a run in
+      which any reminder could not be queued is recorded as failed, not as a success.
+    - `qualification-expiry-reminders`: all of it is the database's `run_qualification_expiry_reminders()`;
+      its summary goes to the log.
+    - `drain_email_queue`: one more pass of the email dispatcher (which also runs on its own timer), where
+      SES is configured; recorded as failed when SES is refusing the account, so the job's history shows
+      whether mail is going out.
   - **Not yet, so this does not happen on this stack:** `childcare-compliance-daily-checks`,
     `proda-refresh-keys` (PRODA device keys lapse and claims stop), `deliver-webhooks` and `dlq-processor`
     (customer webhooks sit undelivered), `load-public-holidays` and `check_rate_updates_daily` (penalty rates
     and the price guide, which feed billing and payroll), `refresh-provider-register-quarterly`,
-    `refresh-tenant-email-domains` (its command posts only when a condition holds, so it is not read as a
-    plain post either).
+    `refresh-tenant-email-domains`.
   - **Deliberately not ported as it stands:** `run-scheduled-reports`. It reads any table a saved report
-    names, with the service's rights and only a tenant filter, and emails the rows to whatever addresses the
-    schedule lists. Who may define such a report and what it may read needs deciding before it runs here.
+    names, with the service's rights and only a tenant filter (and the column list is passed through as
+    written, which lets it reach related tables with no filter at all), and emails the rows to whatever
+    addresses the schedule lists. Any member of an organisation, a worker included, can create or change a
+    report definition; a manager can schedule one. So a manager can mail data their own access would not show
+    them to any address, and a worker can re-point a report a manager has already scheduled. Who may define
+    such a report and what it may read needs deciding before it runs here.
+  - Compliance reminders still go out for a document whatever its `status`, as before, and are still
+    subject to the email dispatcher's suppression list (someone who has unsubscribed gets none, though the
+    document is marked as reminded).
 - Four jobs that do run post from inside their functions: `dispatch-workflow-events` (marks workflow events
   dispatched; nothing then executes them), `sweep-unscanned-uploads` (uploads stay pending their scan),
   `shift-swap-sms` and `billing-grace-notices`. Several triggers post too. Each such post is a row in
@@ -371,13 +397,16 @@ Known limits:
   failed. One that only reads, or only sends a notification, inside an unfinished transaction is recorded as
   succeeded (the notification is lost).
 - When the service is asked to stop, no job begins after that; running jobs get about four seconds and are
-  then cancelled, so each ends rolled back and recorded as failed. A command that commits part-way through
+  then cancelled, so each ends rolled back and recorded as failed. (That is a job that is SQL. A ported
+  function cannot be cancelled by the database: it watches for the stop itself and ends as failed, or is
+  stopped with the process; either way its next run takes up what was left. See below.) A command that commits part-way through
   keeps what it committed. If the process is killed outright instead, the database lets a running statement
   finish; that run stays recorded as running and is closed as failed later by the next runner, even though its
   work may have been kept. The job is not run twice for that minute either way.
 - The database's time limit applies to each statement of a command. The runner's own limit (the same, plus
   half a minute) applies to the command as a whole; past it the runner asks the database to cancel the job and
-  drops its connection.
+  drops its connection. For a ported function only the runner's limit applies to the whole; each of its own
+  statements has a limit of five minutes.
 - A job's `database` and `nodename` are ignored: every job runs in the one database.
 - What happens when the database is away for a minute, and when the job queue is full, have no tests of their
   own. A database built before this change needs rebuilding (`db/build.sh`): the run history has a new column.
