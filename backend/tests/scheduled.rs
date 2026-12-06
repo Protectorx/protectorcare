@@ -360,6 +360,8 @@ async fn the_functions_run_here_are_the_ported_ones_and_no_others() {
         "qualification-expiry-reminders",
         "compliance-expiry-reminders",
         "deliver-webhooks",
+        "load-public-holidays",
+        "childcare-compliance-daily-checks",
     ] {
         assert!(scheduled.has(name), "{name}");
     }

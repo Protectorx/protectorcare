@@ -6,11 +6,13 @@
 
 pub mod account;
 pub mod auth;
+pub mod childcare;
 pub mod config;
 pub mod db;
 pub mod email_dispatch;
 pub mod error;
 pub mod functions;
+pub mod holidays;
 pub mod jobs;
 mod mail;
 mod net;

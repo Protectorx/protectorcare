@@ -67,6 +67,7 @@ pub fn config() -> Config {
         s3_region: "ap-southeast-2".into(),
         av_clamav_url: None,
         av_clamav_token: None,
+        holidays_endpoint: None,
     }
 }
 
