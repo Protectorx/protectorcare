@@ -502,7 +502,9 @@ pub async fn scan_pending_under(state: &AppState, under: &str) -> Result<Pass, s
         {
             let mut memory = state.scan_memory.lock().unwrap_or_else(|e| e.into_inner());
             memory.tried.remove(&file.remembered_as());
-            if written && !matches!(finding.verdict, Verdict::Failed(_)) {
+            // (a finding with a checksum is one the scanner answered for: giving a file up, or finding it too
+            // large, says nothing about whether the scanner is working)
+            if written && finding.sha256.is_some() {
                 memory.last_verdict = Some(Instant::now());
             }
             // never more than a bounded amount remembered
@@ -587,11 +589,14 @@ mod tests {
             assert!(read_answer(status, br#"{"Status":"FOUND"}"#).is_err(), "{status}");
         }
         // a description is kept short and on one line
-        let long = format!(r#"{{"Status":"FOUND","Description":"{}\nx"}}"#, "a".repeat(500));
+        let long = format!(
+            r#"{{"Status":"FOUND","Description":"line one\nline two\u0000{}"}}"#,
+            "a".repeat(500)
+        );
         let Ok(Verdict::Infected(what)) = read_answer(200, long.as_bytes()) else {
             panic!("infected");
         };
-        assert!(what.len() == 200 && !what.contains('\n'));
+        assert!(what.len() == 200 && what.starts_with("line oneline two") && !what.contains(char::is_control));
     }
 
     #[test]

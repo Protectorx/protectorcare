@@ -437,6 +437,21 @@ async fn no_answer_is_not_a_verdict_however_long_the_scanner_is_down() {
     let pass = w.pass().await;
     assert_eq!((pass.clean, pass.left, pass.stopped), (5, 0, None));
 
+    // a failure here and there among answers is not an outage: the pass carries on to the end
+    let mut mixed = Vec::new();
+    for i in 0..5 {
+        mixed.push(w.file(&format!("mixed-{i}.pdf"), PDF).await);
+    }
+    let ok = r#"{"Status":"OK"}"#;
+    *w.scanner.script.lock().unwrap() = [(502, ""), (200, ok), (502, ""), (200, ok), (502, "")]
+        .iter()
+        .map(|(s, b)| (*s, b.to_string()))
+        .collect();
+    let pass = w.pass().await;
+    assert_eq!((pass.clean, pass.left, pass.stopped), (2, 3, None));
+    waits_are_over(&w.state);
+    assert_eq!(w.pass().await.clean, 3);
+
     // the store being away is the same: nothing is settled
     let late = w.file("late.pdf", PDF).await;
     w.shelf.fail_gets.store(true, Ordering::Relaxed);
