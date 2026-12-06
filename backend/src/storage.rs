@@ -856,6 +856,11 @@ async fn remove(
     Ok(Json(Value::Array(task.await.map_err(|_| ApiError::Internal)?)))
 }
 
+/// How many entries one listing returns: what was asked for, within bounds.
+fn page_size(asked: Option<i64>) -> i64 {
+    asked.unwrap_or(100).clamp(1, MAX_LISTED)
+}
+
 #[derive(Deserialize)]
 struct SortBy {
     column: Option<String>,
@@ -933,7 +938,7 @@ async fn list(
     let rows: Vec<(Value,)> = sqlx::query_as(sqlx::AssertSqlSafe(statement))
         .bind(&bucket)
         .bind(&folder)
-        .bind(body.limit.unwrap_or(100).clamp(1, MAX_LISTED))
+        .bind(page_size(body.limit))
         .bind(body.offset.unwrap_or(0).max(0))
         .fetch_all(&mut *tx)
         .await
@@ -1164,6 +1169,15 @@ mod tests {
         assert_eq!(size_limit(Some(i64::MAX)), MAX_FILE_BYTES);
         assert_eq!(size_limit(Some(-1)), MAX_FILE_BYTES);
         assert_eq!(size_limit(Some(0)), 0);
+    }
+
+    #[test]
+    fn a_listing_is_never_longer_than_the_most_allowed() {
+        assert_eq!(page_size(None), 100);
+        assert_eq!(page_size(Some(25)), 25);
+        assert_eq!(page_size(Some(i64::MAX)), MAX_LISTED);
+        assert_eq!(page_size(Some(0)), 1);
+        assert_eq!(page_size(Some(-5)), 1);
     }
 
     #[test]
