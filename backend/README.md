@@ -358,11 +358,12 @@ Before switching it on:
     - `drain_email_queue`: one more pass of the email dispatcher (which also runs on its own timer), where
       SES is configured; recorded as failed when SES is refusing the account, so the job's history shows
       whether mail is going out.
+    - `deliver-webhooks`: see "Customer webhooks" below.
   - **Not yet, so this does not happen on this stack:** `childcare-compliance-daily-checks`,
-    `proda-refresh-keys` (PRODA device keys lapse and claims stop), `deliver-webhooks` and `dlq-processor`
-    (customer webhooks sit undelivered), `load-public-holidays` and `check_rate_updates_daily` (penalty rates
-    and the price guide, which feed billing and payroll), `refresh-provider-register-quarterly`,
-    `refresh-tenant-email-domains`.
+    `proda-refresh-keys` (PRODA device keys lapse and claims stop), `dlq-processor` (failed automation
+    events are not retried; it calls the `agent-trigger` function, which is not ported),
+    `load-public-holidays` and `check_rate_updates_daily` (penalty rates and the price guide, which feed
+    billing and payroll), `refresh-provider-register-quarterly`, `refresh-tenant-email-domains`.
   - **Deliberately not ported as it stands:** `run-scheduled-reports`. It reads any table a saved report
     names, with the service's rights and only a tenant filter (and the column list is passed through as
     written, which lets it reach related tables with no filter at all), and emails the rows to whatever
@@ -410,6 +411,73 @@ Known limits:
 - A job's `database` and `nodename` are ignored: every job runs in the one database.
 - What happens when the database is away for a minute, and when the job queue is full, have no tests of their
   own. A database built before this change needs rebuilding (`db/build.sh`): the run history has a new column.
+
+## Customer webhooks
+
+Events an organisation asked to be sent to an address of its own (`webhook_endpoints`, `webhook_deliveries`).
+Every five minutes the scheduled job sends those that are due (`src/webhooks.rs`). The contract with receivers
+is the edge function's:
+
+- a JSON body, with `X-Webhook-Event`, `X-Delivery-Id` and
+  `X-Signature: t=<epoch>,n=<nonce>,v1=<hex>`, where `v1` is HMAC-SHA256 of `<t>.<n>.<body>` under the
+  endpoint's secret (receivers should refuse anything older than five minutes);
+- delivered at least once (a run cut short between sending and recording sends again; `X-Delivery-Id` lets a
+  receiver drop the repeat);
+- a failure waits 2, 4, 8 ... minutes, at most a day, and the twelfth is the last;
+- ten failures in a row switch the endpoint off and tell the organisation's managers; redelivering from the
+  API console switches it back on.
+
+One thing about the body differs: it is the event exactly as the database holds it (`payload::text`, which
+writes `{"a": 1}` with a space after each colon and comma), where the edge function sent JavaScript's
+`JSON.stringify` of it. The signature is over the bytes that are sent, as before, so a receiver that checks
+the signature against the raw body is unaffected; one that compared the body to a string it built itself
+would not be.
+
+**This is the one place the service calls wherever a customer tells it to**, so:
+
+- only `https://`, no credentials in the address, no internal names (`localhost`, `.local`, `.internal`,
+  `.corp` and the like), no address that is private, loopback, link-local or a cloud metadata address, in
+  any spelling. An IPv6 address must be in the space given out for the public internet and not in a part of
+  it set aside (or be an IPv4 address written as IPv6, itself public);
+- **the host name is resolved once, here, as a full name; every address it resolves to must be public; and
+  the request is made to exactly those addresses.** The edge function checked the name and then let the
+  request resolve it again, so a name that answered "public" to the check and "internal" to the request got
+  through. If the name cannot be resolved nothing is sent and the delivery is retried (the edge function sent
+  on the name alone when it could not resolve at all). A name that does not resolve is not counted against
+  the endpoint's ten failures: it may be this side's resolver that is in trouble;
+- no proxy from the environment; a redirect is a failure and is never followed; the HTTP client retries
+  nothing on its own; at most five seconds to resolve and ten to send;
+- nothing of the service's own (no token, no cookie) is sent, and the receiver's answer is not read beyond
+  its status;
+- a delivery to an address that is not allowed is parked and its endpoint switched off. **The customer is
+  told that the address is not allowed, not which internal address a name led to** (that is in the service's
+  log): otherwise an endpoint would be a way to map the inside of the network one name at a time. Redelivering
+  does not switch such an endpoint back on (migration `20261206110000`: redelivery re-arms an endpoint only
+  when the breaker switched it off, and only when a delivery was actually put back in the queue; before, any
+  member of staff could switch on an endpoint an administrator had switched off, by redelivering anything).
+  An administrator can still switch any endpoint back on from the console.
+
+**One organisation cannot hold up another's deliveries.** A run takes at most 25 deliveries, at most 5 for
+one endpoint and 10 for one organisation. Everything waiting for an endpoint that is off is parked in one
+step at the start of a run and takes none of those places (before, each took one, so a switched-off endpoint
+with ten thousand queued held everyone up for a day and more). The body is never parsed here, so no payload
+(one nested hundreds deep, say) can make a run fail. An event larger than 256 KB is parked, not sent. One
+delivery's trouble with the database is that delivery's alone. Each delivery follows its endpoint as it is at
+that moment (switched off, re-pointed or given a new secret since the run began).
+
+What to know:
+
+- Any port is allowed on a public address, as before, and the check is on addresses, not on who owns them:
+  an organisation can point a webhook at any public address. What it learns back is only "delivered",
+  "could not connect", "timed out", "request failed" or the status code.
+- An endpoint's `is_active`, `consecutive_failures` and `disabled_reason` can be written directly by the
+  organisation's administrators (the schema's policy allows every column). So an administrator can re-arm
+  an endpoint the service switched off. That is the schema as it stands.
+- While the old edge function could still be running against the same database (during cut-over), both
+  would send. Switch the old schedule off first.
+- Not tested against a receiver on the public internet, only one standing in on this machine with names
+  resolved as each test says; TLS to a receiver, and the system resolver, are therefore not exercised by the
+  tests.
 
 ## File storage
 
