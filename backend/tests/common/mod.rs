@@ -1,14 +1,18 @@
 //! Shared by the integration tests: the app wired to the development database built by `db/build.sh`.
 #![allow(dead_code)]
 
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::body::{Body, Bytes};
+use axum::http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use jsonwebtoken::{EncodingKey, Header, encode};
 use protectorcare_api::{AppState, app, config::Config};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -61,6 +65,8 @@ pub fn config() -> Config {
         s3_access_key_id: None,
         s3_secret_access_key: None,
         s3_region: "ap-southeast-2".into(),
+        av_clamav_url: None,
+        av_clamav_token: None,
     }
 }
 
@@ -171,4 +177,85 @@ pub async fn call(
     let status = res.status();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
     (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+/// A stand-in for the object store: an S3-shaped server in this process that keeps what it is given.
+#[derive(Default)]
+pub struct Shelf {
+    pub objects: Mutex<BTreeMap<String, Bytes>>,
+    /// Every request the store received: method, path, headers.
+    pub seen: Mutex<Vec<(String, String, HeaderMap)>>,
+    pub fail_puts: AtomicBool,
+    pub fail_deletes: AtomicBool,
+    pub put_delay_ms: AtomicU64,
+    pub delete_delay_ms: AtomicU64,
+    pub fail_gets: AtomicBool,
+}
+
+impl Shelf {
+    pub fn keys(&self) -> Vec<String> {
+        self.objects.lock().unwrap().keys().cloned().collect()
+    }
+    pub fn count(&self, method: &str) -> usize {
+        self.seen.lock().unwrap().iter().filter(|(m, _, _)| m == method).count()
+    }
+}
+
+pub async fn store_stub(shelf: Arc<Shelf>) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let router = axum::Router::new().fallback(
+        move |method: Method, uri: axum::http::Uri, headers: HeaderMap, body: Bytes| {
+            let shelf = shelf.clone();
+            async move {
+                let path = uri.path().to_string();
+                shelf
+                    .seen
+                    .lock()
+                    .unwrap()
+                    .push((method.to_string(), path.clone(), headers.clone()));
+                match method.as_str() {
+                    "PUT" => {
+                        tokio::time::sleep(std::time::Duration::from_millis(
+                            shelf.put_delay_ms.load(Ordering::Relaxed),
+                        ))
+                        .await;
+                        if shelf.fail_puts.load(Ordering::Relaxed) {
+                            return (StatusCode::INTERNAL_SERVER_ERROR, Bytes::new());
+                        }
+                        // as a real store does: the body must be what the signed header says it is
+                        let claimed = headers
+                            .get("x-amz-content-sha256")
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("");
+                        if claimed != hex::encode(Sha256::digest(&body)) {
+                            return (StatusCode::BAD_REQUEST, Bytes::new());
+                        }
+                        shelf.objects.lock().unwrap().insert(path, body);
+                        (StatusCode::OK, Bytes::new())
+                    }
+                    "GET" if shelf.fail_gets.load(Ordering::Relaxed) => {
+                        (StatusCode::INTERNAL_SERVER_ERROR, Bytes::new())
+                    }
+                    "GET" => match shelf.objects.lock().unwrap().get(&path) {
+                        Some(bytes) => (StatusCode::OK, bytes.clone()),
+                        None => (StatusCode::NOT_FOUND, Bytes::new()),
+                    },
+                    "DELETE" => {
+                        let delay = shelf.delete_delay_ms.load(Ordering::Relaxed);
+                        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                        if shelf.fail_deletes.load(Ordering::Relaxed) {
+                            return (StatusCode::INTERNAL_SERVER_ERROR, Bytes::new());
+                        }
+                        shelf.objects.lock().unwrap().remove(&path);
+                        (StatusCode::NO_CONTENT, Bytes::new())
+                    }
+                    _ => (StatusCode::METHOD_NOT_ALLOWED, Bytes::new()),
+                }
+            }
+        },
+    );
+    let router = router.layer(axum::extract::DefaultBodyLimit::disable());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    address
 }

@@ -4,94 +4,17 @@
 mod common;
 
 use axum::body::{Body, Bytes};
-use axum::http::{HeaderMap, Method, Request, StatusCode};
+use axum::http::{HeaderMap, Request, StatusCode};
 use common::*;
 use http_body_util::BodyExt;
 use protectorcare_api::{AppState, app};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
 use uuid::Uuid;
-
-#[derive(Default)]
-struct Shelf {
-    objects: Mutex<BTreeMap<String, Bytes>>,
-    /// Every request the store received: method, path, headers.
-    seen: Mutex<Vec<(String, String, HeaderMap)>>,
-    fail_puts: AtomicBool,
-    fail_deletes: AtomicBool,
-    put_delay_ms: AtomicU64,
-    delete_delay_ms: AtomicU64,
-}
-
-impl Shelf {
-    fn keys(&self) -> Vec<String> {
-        self.objects.lock().unwrap().keys().cloned().collect()
-    }
-    fn count(&self, method: &str) -> usize {
-        self.seen.lock().unwrap().iter().filter(|(m, _, _)| m == method).count()
-    }
-}
-
-async fn store_stub(shelf: Arc<Shelf>) -> String {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = format!("http://{}", listener.local_addr().unwrap());
-    let router = axum::Router::new().fallback(
-        move |method: Method, uri: axum::http::Uri, headers: HeaderMap, body: Bytes| {
-            let shelf = shelf.clone();
-            async move {
-                let path = uri.path().to_string();
-                shelf
-                    .seen
-                    .lock()
-                    .unwrap()
-                    .push((method.to_string(), path.clone(), headers.clone()));
-                match method.as_str() {
-                    "PUT" => {
-                        tokio::time::sleep(std::time::Duration::from_millis(
-                            shelf.put_delay_ms.load(Ordering::Relaxed),
-                        ))
-                        .await;
-                        if shelf.fail_puts.load(Ordering::Relaxed) {
-                            return (StatusCode::INTERNAL_SERVER_ERROR, Bytes::new());
-                        }
-                        // as a real store does: the body must be what the signed header says it is
-                        let claimed = headers
-                            .get("x-amz-content-sha256")
-                            .and_then(|v| v.to_str().ok())
-                            .unwrap_or("");
-                        if claimed != hex::encode(Sha256::digest(&body)) {
-                            return (StatusCode::BAD_REQUEST, Bytes::new());
-                        }
-                        shelf.objects.lock().unwrap().insert(path, body);
-                        (StatusCode::OK, Bytes::new())
-                    }
-                    "GET" => match shelf.objects.lock().unwrap().get(&path) {
-                        Some(bytes) => (StatusCode::OK, bytes.clone()),
-                        None => (StatusCode::NOT_FOUND, Bytes::new()),
-                    },
-                    "DELETE" => {
-                        let delay = shelf.delete_delay_ms.load(Ordering::Relaxed);
-                        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
-                        if shelf.fail_deletes.load(Ordering::Relaxed) {
-                            return (StatusCode::INTERNAL_SERVER_ERROR, Bytes::new());
-                        }
-                        shelf.objects.lock().unwrap().remove(&path);
-                        (StatusCode::NO_CONTENT, Bytes::new())
-                    }
-                    _ => (StatusCode::METHOD_NOT_ALLOWED, Bytes::new()),
-                }
-            }
-        },
-    );
-    let router = router.layer(axum::extract::DefaultBodyLimit::disable());
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    address
-}
 
 struct Member {
     id: Uuid,
