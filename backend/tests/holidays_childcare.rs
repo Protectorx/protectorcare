@@ -18,7 +18,8 @@ use uuid::Uuid;
 /// The source, standing in: for each year, a status and a body.
 #[derive(Default)]
 struct Source {
-    years: Mutex<HashMap<i32, (u16, String)>>,
+    /// (When a year has several answers they are given in turn, the last one from then on.)
+    years: Mutex<HashMap<i32, Vec<(u16, String)>>>,
     asked: Mutex<Vec<String>>,
 }
 
@@ -35,8 +36,14 @@ async fn source_stub(source: Arc<Source>) -> String {
                     .years
                     .lock()
                     .unwrap()
-                    .get(&year)
-                    .cloned()
+                    .get_mut(&year)
+                    .map(|answers| {
+                        if answers.len() > 1 {
+                            answers.remove(0)
+                        } else {
+                            answers[0].clone()
+                        }
+                    })
                     .unwrap_or((404, String::new()));
                 (StatusCode::from_u16(status).unwrap(), body)
             }
@@ -78,7 +85,7 @@ impl Holidays {
             .years
             .lock()
             .unwrap()
-            .insert(year, (200, holidays.to_string()));
+            .insert(year, vec![(200, holidays.to_string())]);
     }
 
     fn answer(&self, year: i32, status: u16, body: &str) {
@@ -86,7 +93,7 @@ impl Holidays {
             .years
             .lock()
             .unwrap()
-            .insert(year, (status, body.to_string()));
+            .insert(year, vec![(status, body.to_string())]);
     }
 
     /// The rows of this test's years: (jurisdiction, date, name, source).
@@ -201,7 +208,8 @@ async fn holidays_are_loaded_for_four_years_and_what_a_person_entered_is_left_al
         "no longer listed, and left as it was"
     );
     assert!(rows.iter().any(|r| r.3 == "manual_seed"));
-    assert!(done.written >= 1);
+    // the renamed row, and the three others still listed, which are re-marked with the day they were fetched
+    assert_eq!(done.written, 4);
     h.clear().await;
 }
 
@@ -237,9 +245,57 @@ async fn a_year_payroll_is_working_in_that_cannot_be_loaded_fails_the_run_and_a_
         );
         assert_eq!(h.rows().await.len(), 2);
     }
-    // an empty list is "nothing published yet", not an error
-    h.answer(2190, 200, "[]");
+    // Nothing at all for the year payroll is in (an empty list, or a list nothing in which can be used) is a
+    // failure too...
+    for nothing in [
+        "[]".to_string(),
+        json!([in_states("2190-01-01", "New Year", &["au-nsw", "AU-NSW "])]).to_string(),
+    ] {
+        h.answer(2190, 200, &nothing);
+        assert_eq!(
+            load_as_of(&h.state, h.today()).await.err().as_deref(),
+            Some("could not be loaded: 2190: the source gave no holidays that could be used")
+        );
+    }
+    // ...unless the year already has holidays (entered by hand, say): then an empty answer changes nothing
+    sqlx::query("insert into public.public_holidays (jurisdiction, holiday_date, name, source) values ('NATIONAL', '2190-01-01', 'New Year''s Day', 'manual_seed')")
+        .execute(&h.admin)
+        .await
+        .unwrap();
     assert!(load_as_of(&h.state, h.today()).await.is_ok());
+
+    // Whatever the source says, it cannot make every day a holiday: more than a state could have is not used.
+    let every_day: Vec<Value> = (1..=31)
+        .map(|d| in_states(&format!("2190-07-{d:02}"), "Holiday", &["AU-NSW", "AU-VIC"]))
+        .collect();
+    h.answer(2190, 200, &json!(every_day).to_string());
+    assert_eq!(
+        load_as_of(&h.state, h.today()).await.err().as_deref(),
+        Some("could not be loaded: 2190: 31 holidays in one year for NSW is not believable")
+    );
+    assert!(h.rows().await.iter().all(|r| r.0 != "NSW"));
+
+    // A source that fails and then recovers is asked again within the run (the job runs once a quarter).
+    let asked_before = h.source.asked.lock().unwrap().len();
+    h.source.years.lock().unwrap().insert(
+        2190,
+        vec![
+            (503, String::new()),
+            (200, json!([national("2190-12-25", "Christmas Day")]).to_string()),
+        ],
+    );
+    let done = load_as_of(&h.state, h.today()).await.unwrap();
+    assert_eq!(done.written, 1);
+    assert_eq!(
+        h.source.asked.lock().unwrap().len() - asked_before,
+        5,
+        "four years, one of them asked twice"
+    );
+    // a plain "no" (not found) is not asked again
+    h.answer(2190, 404, "");
+    let asked_before = h.source.asked.lock().unwrap().len();
+    assert!(load_as_of(&h.state, h.today()).await.is_err());
+    assert_eq!(h.source.asked.lock().unwrap().len() - asked_before, 4);
 
     // a redirect is not followed: it is a failure
     h.answer(2190, 302, "");
@@ -269,11 +325,7 @@ struct Centre {
 }
 
 impl Centre {
-    async fn new(with_childcare: bool) -> Self {
-        assert!(
-            with_childcare,
-            "childcare records need the capability when they are made"
-        );
+    async fn new() -> Self {
         let admin = admin().await;
         let tenant = Uuid::new_v4();
         sqlx::query("insert into public.tenants (id, name, slug) values ($1, 'Childcare Test', $2)")
@@ -282,13 +334,12 @@ impl Centre {
             .execute(&admin)
             .await
             .unwrap();
-        if with_childcare {
-            sqlx::query("insert into public.tenant_capabilities (tenant_id, capability, enabled) values ($1, 'care.childcare', true)")
-                .bind(tenant)
-                .execute(&admin)
-                .await
-                .unwrap();
-        }
+        // (the schema will not hold childcare records for an organisation without childcare switched on)
+        sqlx::query("insert into public.tenant_capabilities (tenant_id, capability, enabled) values ($1, 'care.childcare', true)")
+            .bind(tenant)
+            .execute(&admin)
+            .await
+            .unwrap();
         let centre = Uuid::new_v4();
         sqlx::query("insert into public.childcare_centres (id, tenant_id, name) values ($1, $2, 'Little Gums')")
             .bind(centre)
@@ -409,7 +460,7 @@ impl Centre {
 
 #[tokio::test]
 async fn the_daily_checks_raise_one_event_for_each_thing_that_needs_attention_once_a_day() {
-    let c = Centre::new(true).await;
+    let c = Centre::new().await;
     // Seven in the evening UTC: already the next morning in Sydney, and that is the day the checks are for.
     let now = Utc.with_ymd_and_hms(2090, 3, 9, 19, 0, 0).unwrap();
     let today = NaiveDate::from_ymd_opt(2090, 3, 10).unwrap();
@@ -434,6 +485,21 @@ async fn the_daily_checks_raise_one_event_for_each_thing_that_needs_attention_on
         .await;
     c.child("medical_exemption", None, None, None).await;
 
+    // removed records are not raised; a plan expiring in exactly ninety days is
+    let (removed, _) = c.qualification("anaphylaxis", day(15)).await;
+    sqlx::query("update public.childcare_educator_qualifications set deleted_at = now() where id = $1")
+        .bind(removed)
+        .execute(&c.admin)
+        .await
+        .unwrap();
+    let removed_action = c.qip(day(-20), "open").await;
+    sqlx::query("update public.childcare_qip_actions set deleted_at = now() where id = $1")
+        .bind(removed_action)
+        .execute(&c.admin)
+        .await
+        .unwrap();
+    let at_the_edge = c.child("up_to_date", Some(day(40)), Some(day(90)), None).await;
+
     let late = c.qip(day(-1), "in_progress").await;
     c.qip(day(-1), "complete").await;
     c.qip(day(-10), "cancelled").await;
@@ -448,9 +514,9 @@ async fn the_daily_checks_raise_one_event_for_each_thing_that_needs_attention_on
             qualifications_lapsed: 1,
             qualifications_expiring: 3,
             immunisations_overdue: 3,
-            action_plans_expiring: 2,
+            action_plans_expiring: 3,
             qip_actions_overdue: 1,
-            events_raised: 10,
+            events_raised: 11,
         }
     );
     // the qualification past its date is no longer active
@@ -463,7 +529,7 @@ async fn the_daily_checks_raise_one_event_for_each_thing_that_needs_attention_on
     assert_eq!(status, "expired");
 
     let events = c.events().await;
-    assert_eq!(events.len(), 10);
+    assert_eq!(events.len(), 11);
     assert!(
         events
             .iter()
@@ -515,9 +581,19 @@ async fn the_daily_checks_raise_one_event_for_each_thing_that_needs_attention_on
             &snapshot["action_plans_expiring"],
             &snapshot["qip_actions_overdue"]
         ),
-        (&json!("2090-03-10"), &json!(3), &json!(3), &json!(2), &json!(1))
+        (&json!("2090-03-10"), &json!(3), &json!(3), &json!(3), &json!(1))
     );
-    assert!(events.iter().all(|(_, _)| true));
+    // the moment it was computed, written as the edge function wrote it
+    assert_eq!(snapshot["computed_at"], "2090-03-09T19:00:00.000Z");
+    assert!(
+        plans
+            .iter()
+            .any(|p| p["enrolment_id_asthma"] == at_the_edge.to_string())
+    );
+    assert!(
+        !events.iter().any(|(_, p)| p.to_string().contains(&removed.to_string())
+            || p.to_string().contains(&removed_action.to_string()))
+    );
     let (pending,): (i64,) = sqlx::query_as(
         "select count(*) from public.system_events where tenant_id = $1 and status = 'pending' and source_module = 'childcare_compliance'",
     )
@@ -525,7 +601,7 @@ async fn the_daily_checks_raise_one_event_for_each_thing_that_needs_attention_on
     .fetch_one(&c.admin)
     .await
     .unwrap();
-    assert_eq!(pending, 10);
+    assert_eq!(pending, 11);
 
     // again the same day (an hour on): the same things are found, and nothing new is raised
     let again = daily_checks_at(&c.state, now + Duration::hours(1), c.tenant)
@@ -539,23 +615,25 @@ async fn the_daily_checks_raise_one_event_for_each_thing_that_needs_attention_on
             ..found
         }
     );
-    assert_eq!(c.events().await.len(), 10);
+    assert_eq!(c.events().await.len(), 11);
 
     // the next day they are raised afresh, under the new day
     let tomorrow = daily_checks_at(&c.state, now + Duration::days(1), c.tenant)
         .await
         .unwrap();
-    assert!(tomorrow.found[0].1.events_raised >= 9);
+    // a day on, some things have left the lists (the qualification due yesterday has lapsed) and others have
+    // come onto them (a qualification and a plan now ninety days off, an action now a day late)
+    assert_eq!(tomorrow.found[0].1.events_raised, 13);
     assert!(c.events().await.iter().any(|(_, p)| p["daily_run_id"] == "2090-03-11"));
     c.done().await;
 }
 
 #[tokio::test]
 async fn only_organisations_with_childcare_are_checked_and_each_only_for_its_own() {
-    let with = Centre::new(true).await;
+    let with = Centre::new().await;
     // (the schema will not hold childcare records for an organisation that has never had childcare: this one
     // had it, has records, and has had it switched off)
-    let without = Centre::new(true).await;
+    let without = Centre::new().await;
     let now = Utc.with_ymd_and_hms(2090, 9, 1, 19, 0, 0).unwrap();
     let today = NaiveDate::from_ymd_opt(2090, 9, 2).unwrap();
     with.qualification("cpr", today + Duration::days(5)).await;
@@ -601,6 +679,61 @@ async fn only_organisations_with_childcare_are_checked_and_each_only_for_its_own
         .await
         .unwrap();
     assert_eq!(done.organisations, 0);
+
+    // an organisation that is not active is passed over; and one whose time zone the database does not know is
+    // checked by Sydney's day, not failed
+    sqlx::query("update public.tenant_capabilities set enabled = true where tenant_id = $1")
+        .bind(with.tenant)
+        .execute(&with.admin)
+        .await
+        .unwrap();
+    sqlx::query("update public.tenants set is_active = false where id = $1")
+        .bind(with.tenant)
+        .execute(&with.admin)
+        .await
+        .unwrap();
+    let done = daily_checks_at(&with.state, now + Duration::days(2), with.tenant)
+        .await
+        .unwrap();
+    assert_eq!(done.organisations, 0);
+    sqlx::query("update public.tenants set is_active = true, timezone = 'Mars/Olympus_Mons' where id = $1")
+        .bind(with.tenant)
+        .execute(&with.admin)
+        .await
+        .unwrap();
+    let done = daily_checks_at(&with.state, now + Duration::days(2), with.tenant)
+        .await
+        .unwrap();
+    assert_eq!((done.organisations, done.failed), (1, 0));
+    assert!(
+        with.events()
+            .await
+            .iter()
+            .any(|(_, p)| p["daily_run_id"] == "2090-09-04")
+    );
+    // a real time zone on the other side of the day: at 19:00 UTC it is still the same day in Perth's morning
+    // hours ahead, but in Honolulu it is the day before
+    sqlx::query("update public.tenants set timezone = 'Pacific/Honolulu' where id = $1")
+        .bind(with.tenant)
+        .execute(&with.admin)
+        .await
+        .unwrap();
+    daily_checks_at(&with.state, now + Duration::days(10), with.tenant)
+        .await
+        .unwrap();
+    assert!(
+        with.events()
+            .await
+            .iter()
+            .any(|(_, p)| p["daily_run_id"] == "2090-09-11")
+    );
+    assert!(
+        !with
+            .events()
+            .await
+            .iter()
+            .any(|(_, p)| p["daily_run_id"] == "2090-09-12")
+    );
 
     // the service stopping ends the run with a failure that says so
     sqlx::query("update public.tenant_capabilities set enabled = true where tenant_id = $1")

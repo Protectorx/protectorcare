@@ -9,7 +9,9 @@
 //! "Today" is the organisation's own day, by its time zone. (The edge function took the dates from UTC and the
 //! day's label from Sydney, so for the first hours of an Australian morning it worked from yesterday's date.)
 //!
-//! One organisation's checks are one transaction, and one organisation failing is not the others' failure.
+//! One organisation's checks are one transaction, and one organisation failing is not the others' failure
+//! (though it is the run's). Organisations that are not active are passed over, as are any that have had
+//! childcare switched off by the time their turn comes.
 
 use crate::AppState;
 use chrono::{DateTime, Utc};
@@ -56,7 +58,8 @@ async fn raise(
                 insert into public.system_events (tenant_id, event_name, source_module, payload, status) \
                 select $1, $3, 'childcare_compliance', m.payload, 'pending' from marked m \
                  where not exists (select 1 from public.system_events e \
-                                    where e.tenant_id = $1 and e.event_name = $3 and e.payload @> m.mark) \
+                                    where e.tenant_id = $1 and e.event_name = $3 and e.payload @> m.mark \
+                                      and e.created_at >= now() - interval '3 days') \
                 returning 1) \
          select (select count(*) from due), (select count(*) from raised)"
     );
@@ -69,7 +72,8 @@ async fn raise(
         .await
 }
 
-async fn check(state: &AppState, tenant: Uuid, now: DateTime<Utc>) -> Result<Found, sqlx::Error> {
+/// `None` when the organisation no longer has childcare switched on.
+async fn check(state: &AppState, tenant: Uuid, now: DateTime<Utc>) -> Result<Option<Found>, sqlx::Error> {
     let mut tx = state.pool.begin().await?;
     sqlx::query(
         "select set_config('role', 'service_role', true), set_config('statement_timeout', '60s', true), \
@@ -77,8 +81,22 @@ async fn check(state: &AppState, tenant: Uuid, now: DateTime<Utc>) -> Result<Fou
     )
     .execute(&mut *tx)
     .await?;
+    // Still switched on? (It may have been switched off since the list was made, and the schema refuses changes
+    // to childcare records once it is.)
+    let (enabled,): (bool,) = sqlx::query_as(
+        "select exists (select 1 from public.tenant_capabilities c \
+                         where c.tenant_id = $1 and c.capability = 'care.childcare' and c.enabled)",
+    )
+    .bind(tenant)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !enabled {
+        return Ok(None);
+    }
     let (today,): (chrono::NaiveDate,) = sqlx::query_as(
-        "select ($2::timestamptz at time zone coalesce((select timezone from public.tenants where id = $1), 'Australia/Sydney'))::date",
+        "select ($2::timestamptz at time zone coalesce( \
+                  (select t.timezone from public.tenants t join pg_timezone_names z on z.name = t.timezone where t.id = $1), \
+                  'Australia/Sydney'))::date",
     )
     .bind(tenant)
     .bind(now)
@@ -180,10 +198,12 @@ async fn check(state: &AppState, tenant: Uuid, now: DateTime<Utc>) -> Result<Fou
            select $1, 'childcare_compliance_snapshot', 'childcare_compliance', \
                   jsonb_build_object('daily_run_id', $2::date::text, 'snapshot_for', $2::date::text, \
                     'qualifications_expiring', $3::bigint, 'immunisations_overdue', $4::bigint, \
-                    'action_plans_expiring', $5::bigint, 'qip_actions_overdue', $6::bigint, 'computed_at', $7::timestamptz), \
+                    'action_plans_expiring', $5::bigint, 'qip_actions_overdue', $6::bigint, \
+                    'computed_at', to_char($7::timestamptz at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')), \
                   'pending' \
             where not exists (select 1 from public.system_events e \
                                where e.tenant_id = $1 and e.event_name = 'childcare_compliance_snapshot' \
+                                 and e.created_at >= now() - interval '3 days' \
                                  and e.payload @> jsonb_build_object('daily_run_id', $2::date::text, 'snapshot_for', $2::date::text)) \
            returning 1) \
          select count(*) from raised",
@@ -199,7 +219,7 @@ async fn check(state: &AppState, tenant: Uuid, now: DateTime<Utc>) -> Result<Fou
     .await?;
     found.events_raised = raised + summarised;
     tx.commit().await?;
-    Ok(found)
+    Ok(Some(found))
 }
 
 /// Run today's checks for every organisation that has childcare switched on.
@@ -221,6 +241,7 @@ async fn run(state: &AppState, now: DateTime<Utc>, only_tenant: Option<Uuid>) ->
             .await?;
         let tenants: Vec<(Uuid,)> = sqlx::query_as(
             "select distinct c.tenant_id from public.tenant_capabilities c \
+               join public.tenants t on t.id = c.tenant_id and t.is_active \
               where c.capability = 'care.childcare' and c.enabled and ($1::uuid is null or c.tenant_id = $1) \
               order by c.tenant_id",
         )
@@ -239,10 +260,14 @@ async fn run(state: &AppState, now: DateTime<Utc>, only_tenant: Option<Uuid>) ->
                 tenants.len()
             ));
         }
-        done.organisations += 1;
         match check(state, *tenant, now).await {
-            Ok(found) => done.found.push((*tenant, found)),
+            Ok(Some(found)) => {
+                done.organisations += 1;
+                done.found.push((*tenant, found));
+            }
+            Ok(None) => {}
             Err(e) => {
+                done.organisations += 1;
                 done.failed += 1;
                 tracing::error!(tenant = %tenant, error = %e, "childcare checks failed for an organisation");
             }

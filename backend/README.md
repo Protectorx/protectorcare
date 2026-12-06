@@ -361,21 +361,40 @@ Before switching it on:
       whether mail is going out.
     - `deliver-webhooks`: see "Customer webhooks" below.
     - `load-public-holidays` (`src/holidays.rs`): loads Australian public holidays for last year to two years
-      ahead from Nager.Date into `public_holidays`. What the source says is checked before it is used (only
-      dates in the year asked for, known jurisdictions, names of sane length; an answer too large, not a list,
-      or with hundreds of holidays is not used). Nothing is ever removed. Changed from the edge function: **a
-      row a person entered or corrected is never overwritten**, only rows this loader wrote are updated (it
-      used to overwrite the name and source of whatever was there); and the run is recorded as failed when
-      this year or next could not be loaded (a later year not being published yet is normal).
-    - `childcare-compliance-daily-checks` (`src/childcare.rs`): for each organisation with childcare switched
-      on, marks educator qualifications past their date as expired and raises an event in `system_events`
-      for each qualification expiring within 90 days, overdue immunisation, expiring asthma or anaphylaxis
-      plan and overdue improvement-plan action, plus the day's summary; each once a day. The events have the
-      shape the edge function gave them. Changed: "today" is the organisation's own day by its time zone
-      (the dates used to be UTC's while the day's label was Sydney's, so the first hours of an Australian
-      morning worked from yesterday); one organisation's checks are one transaction; an organisation whose
-      checks fail fails the run. Nothing in this service acts on those events yet (that is the automation
-      functions, not ported).
+      ahead from Nager.Date into `public_holidays`.
+      - What the source says is checked before it is used: only dates in the year asked for, known
+        jurisdictions, names of sane length. An answer that is too large, not a list, has more than 400
+        entries, or would give any one jurisdiction more than 30 holidays in a year is not used at all, so a
+        wrong or compromised source cannot make every day a holiday.
+      - Nothing is ever removed.
+      - Changed from the edge function: **a row a person entered is never overwritten**; only rows this
+        loader wrote are updated (it used to overwrite the name and source of whatever was there). That is
+        as far as the protection goes: **a holiday the source lists that an administrator deleted comes back
+        at the next load**, because nothing records that it was removed on purpose; and a name edited in
+        place on a row the loader wrote is overwritten again. Keeping a deletion needs the schema to record
+        it, which it does not.
+      - The run is recorded as failed when this year or next could not be loaded, or has no holidays at all
+        after the load. A later year not being published yet is normal.
+      - The job runs once a quarter and nothing retries a failed run, so within a run a source that fails is
+        asked up to three times, a few seconds apart.
+    - `childcare-compliance-daily-checks` (`src/childcare.rs`): for each active organisation with childcare
+      switched on, marks educator qualifications past their date as expired and raises an event in
+      `system_events` for each qualification expiring within 90 days, overdue immunisation, expiring asthma
+      or anaphylaxis plan and overdue improvement-plan action, plus the day's summary; each once a day, in
+      the shape the edge function gave them.
+      - Changed: "today" is the organisation's own day by its time zone (the dates used to be UTC's while
+        the day's label was Sydney's, so the first hours of an Australian morning worked from yesterday); a
+        time zone the database does not know is taken as Sydney's. One organisation's checks are one
+        transaction, and an organisation whose checks fail fails the run. Organisations that are not active
+        are passed over.
+      - As before, a health record whose immunisation status is unknown (the default) is raised every day,
+        and so is an action plan that has already expired: these lists do not shrink by themselves.
+      - **Nothing in this service acts on these events yet** (that is the automation functions, not ported):
+        they stay `pending`, a few hundred a day for a busy organisation, and each one makes the schema's
+        trigger queue a post to the old function (see the note on `net.http_request_queue` below). Whoever
+        ports the automation functions inherits that backlog.
+      - Organisations are checked in a fixed order; a run that did not get to all of them does not pick up
+        where it stopped, it starts again the next day.
   - **Not yet, so this does not happen on this stack:** `proda-refresh-keys` (PRODA device keys lapse and
     claims stop), `dlq-processor` (failed automation events are not retried; it calls the `agent-trigger`
     function, which is not ported), `check_rate_updates_daily` (the price guide and award rates check),

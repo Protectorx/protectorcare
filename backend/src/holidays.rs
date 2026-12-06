@@ -11,8 +11,10 @@
 //!   absurdly many holidays is not used at all;
 //! - **nothing is ever removed**: a holiday vanishing upstream must not strip penalty rates from a payroll that
 //!   already planned on it;
-//! - **a row a person entered or corrected is never overwritten**: only rows this loader wrote are updated.
-//!   (The edge function overwrote the name and source of whatever row was there.)
+//! - **a row a person entered is never overwritten**: only rows this loader wrote are updated. (The edge
+//!   function overwrote the name and source of whatever row was there.) That is as far as it goes: a holiday
+//!   the source lists that an administrator *deleted* is put back by the next load, because nothing records
+//!   that it was removed on purpose.
 //!
 //! A year that cannot be had is passed over, not the end of the load; but if this year or next cannot be loaded
 //! the run is a failure, because those are the years payroll is working in.
@@ -28,8 +30,13 @@ pub const SOURCE: &str = "https://date.nager.at";
 const SOURCE_LABEL: &str = "nager.date";
 const JURISDICTIONS: [&str; 8] = ["NSW", "VIC", "QLD", "SA", "WA", "TAS", "NT", "ACT"];
 const MAX_ANSWER_BYTES: usize = 512 * 1024;
-/// More holidays than this in one year's answer is not an answer to trust.
+/// More entries than this in one year's answer is not an answer to trust.
 const MAX_HOLIDAYS_IN_A_YEAR: usize = 400;
+/// Nor is one that gives any one jurisdiction more holidays than this in a year (a state has ten to fifteen):
+/// whatever the source says, it cannot make every day a holiday.
+const MAX_FOR_ONE_JURISDICTION: usize = 30;
+/// A source that fails is asked again this many times in all, a few seconds apart: the job runs once a quarter.
+const ATTEMPTS: u32 = 3;
 
 #[derive(Deserialize)]
 struct Listed {
@@ -84,36 +91,72 @@ fn rows_of(answer: &[u8], year: i32) -> Result<Vec<(String, NaiveDate, String)>,
             }
         }
     }
+    let mut for_each: BTreeMap<&str, usize> = BTreeMap::new();
+    for (jurisdiction, _) in rows.keys() {
+        *for_each.entry(jurisdiction.as_str()).or_default() += 1;
+    }
+    if let Some((jurisdiction, count)) = for_each
+        .into_iter()
+        .find(|(_, count)| *count > MAX_FOR_ONE_JURISDICTION)
+    {
+        return Err(format!(
+            "{count} holidays in one year for {jurisdiction} is not believable"
+        ));
+    }
     Ok(rows
         .into_iter()
         .map(|((jurisdiction, date), name)| (jurisdiction, date, name))
         .collect())
 }
 
+/// One year's answer from the source. A failure that may pass (the source not reached, or failing on its side)
+/// is tried again a few seconds later; an answer that is simply "no" (not found, say) is not.
 async fn fetch(state: &AppState, year: i32) -> Result<Vec<u8>, String> {
+    let mut attempt = 1;
+    loop {
+        match fetch_once(state, year).await {
+            Ok(answer) => return Ok(answer),
+            Err((why, may_pass)) if may_pass && attempt < ATTEMPTS && !state.is_stopping() => {
+                tracing::warn!(year, why, attempt, "public holidays: the source failed; trying again");
+                tokio::time::sleep(Duration::from_secs(2 * u64::from(attempt))).await;
+                attempt += 1;
+            }
+            Err((why, _)) => return Err(why),
+        }
+    }
+}
+
+/// `Err` carries the reason and whether trying again might help.
+async fn fetch_once(state: &AppState, year: i32) -> Result<Vec<u8>, (String, bool)> {
     let base = state.config.holidays_endpoint.as_deref().unwrap_or(SOURCE);
-    let response = state
+    let mut response = state
         .outbound
         .get(format!("{base}/api/v3/PublicHolidays/{year}/AU"))
         .timeout(Duration::from_secs(15))
         .send()
         .await
-        .map_err(|e| format!("source not reached: {}", e.without_url()))?;
+        .map_err(|e| (format!("source not reached: {}", e.without_url()), true))?;
     let status = response.status().as_u16();
     if status != 200 {
-        return Err(format!("HTTP {status}"));
+        return Err((format!("HTTP {status}"), status == 429 || status >= 500));
     }
     if response.content_length().is_some_and(|n| n > MAX_ANSWER_BYTES as u64) {
-        return Err("answer too large".into());
+        return Err(("answer too large".into(), false));
     }
-    let answer = response
-        .bytes()
-        .await
-        .map_err(|e| format!("answer cut off: {}", e.without_url()))?;
-    if answer.len() > MAX_ANSWER_BYTES {
-        return Err("answer too large".into());
+    // read piece by piece, so that an answer with no stated length cannot be larger than is allowed either
+    let mut answer = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(Some(piece)) => {
+                if answer.len() + piece.len() > MAX_ANSWER_BYTES {
+                    return Err(("answer too large".into(), false));
+                }
+                answer.extend_from_slice(&piece);
+            }
+            Ok(None) => return Ok(answer),
+            Err(e) => return Err((format!("answer cut off: {}", e.without_url()), true)),
+        }
     }
-    Ok(answer.to_vec())
 }
 
 async fn write(state: &AppState, rows: &[(String, NaiveDate, String)], label: &str) -> Result<u64, sqlx::Error> {
@@ -185,17 +228,30 @@ pub async fn load_as_of(state: &AppState, today: NaiveDate) -> Result<Loaded, St
         sqlx::query("select set_config('role', 'service_role', true), set_config('jit', 'off', true)")
             .execute(&mut *tx)
             .await?;
+        // (the function reports on the year given and the one after)
         let gaps: Vec<(String, i32, i64)> = sqlx::query_as(
-            "select jurisdiction, yr, holidays from public.holiday_coverage_gaps(null) order by yr, jurisdiction",
+            "select jurisdiction, yr, holidays from public.holiday_coverage_gaps($1) order by yr, jurisdiction",
         )
+        .bind(this_year)
+        .fetch_all(&mut *tx)
+        .await?;
+        // and whether this year and next have anything at all
+        let empty: Vec<(i32,)> = sqlx::query_as(
+            "select y from unnest(array[$1::int, $1::int + 1]) y \
+              where not exists (select 1 from public.public_holidays h where extract(year from h.holiday_date)::int = y) \
+              order by y",
+        )
+        .bind(this_year)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok::<_, sqlx::Error>(gaps)
+        Ok::<_, sqlx::Error>((gaps, empty))
     };
+    let mut nothing_for: Vec<i32> = Vec::new();
     match gaps.await {
-        Ok(gaps) => {
-            done.thin = gaps.into_iter().filter(|(_, year, _)| *year <= this_year + 1).collect();
+        Ok((gaps, empty)) => {
+            nothing_for = empty.into_iter().map(|(year,)| year).collect();
+            done.thin = gaps;
             if !done.thin.is_empty() {
                 tracing::error!(thin = ?done.thin, "public holidays: some jurisdictions have too few holidays loaded");
             }
@@ -204,9 +260,17 @@ pub async fn load_as_of(state: &AppState, today: NaiveDate) -> Result<Loaded, St
     }
     tracing::info!(written = done.written, failed_years = ?done.year_errors.keys().collect::<Vec<_>>(), "public holidays loaded");
 
+    // This year and next are the years payroll is working in: one of them not loaded, or with no holidays at
+    // all after the load (the source gave an empty answer, or nothing in it could be used), is a failure.
     let needed: Vec<String> = [this_year, this_year + 1]
         .iter()
-        .filter_map(|year| done.year_errors.get(year).map(|why| format!("{year}: {why}")))
+        .filter_map(|year| match done.year_errors.get(year) {
+            Some(why) => Some(format!("{year}: {why}")),
+            None if nothing_for.contains(year) => {
+                Some(format!("{year}: the source gave no holidays that could be used"))
+            }
+            None => None,
+        })
         .collect();
     if !needed.is_empty() {
         return Err(format!("could not be loaded: {}", needed.join("; ")));
