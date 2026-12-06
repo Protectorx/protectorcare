@@ -35,7 +35,9 @@ mdurl==0.1.2
 Pygments==2.21.0
 shellingham==1.5.4
 # >= 4.2.1: GHSA-j8f7-rjxc-mr56, GHSA-8mx5-7m5m-r77g, GHSA-v4x8-3wr5-3wq8 (ReadWriteLock / SoftFileLock)
-filelock==4.2.4
+# >= 4.3.0: the 30 advisories published 2026-12-06 against 4.2.4 (CVE-2026-144333 to CVE-2026-144404); 4.3.0 is
+# the release they name as fixed.
+filelock==4.3.0
 fsspec==2026.9.0
 hf-xet==1.7.0
 packaging==26.3
