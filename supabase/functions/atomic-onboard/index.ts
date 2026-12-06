@@ -130,7 +130,7 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
     // handed residential obligations at signup; the operator turns it on in
     // Settings → Care Services.
     const ALL_CAPS = [
-      "care.ndis", "care.aged_care", "care.aged_care_residential", "care.childcare",
+      "care.ndis", "care.aged_care", "care.aged_care_residential",
     ] as const;
     const DEFAULT_DISABLED_CAPS: readonly string[] = ["care.aged_care_residential"];
     type Cap = typeof ALL_CAPS[number];

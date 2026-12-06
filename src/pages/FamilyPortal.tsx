@@ -20,7 +20,6 @@ import {
   LogOut, Eye, CheckCircle2, AlertTriangle, User, Star, Users, Send,
 } from "lucide-react";
 import FamilyVerificationForm from "@/components/client-management/FamilyVerificationForm";
-import ChildcarePortalSection from "@/components/family-portal/ChildcarePortalSection";
 import FamilyChatWidget from "@/components/family-portal/FamilyChatWidget";
 import { format, parseISO } from "date-fns";
 import { segmentOf, terminologyFor } from "@/lib/segment-config";
@@ -362,27 +361,13 @@ export default function FamilyPortal() {
       </header>
 
       <div className="mx-auto max-w-4xl px-4 py-6 space-y-6">
-        {isLoading ? (
+        {isLoading && (
           <div className="flex items-center justify-center h-40">
             <div className="animate-spin h-8 w-8 border-2 border-primary border-t-transparent rounded-full" />
           </div>
-        ) : portalData?.kind === "childcare" || (portalData?.enrolments && portalData.enrolments.length > 0) ? (
-          <ChildcarePortalSection
-            accessToken={accessToken}
-            enrolments={portalData.enrolments || []}
-            dailyReports={portalData.daily_reports || []}
-            healthRecords={portalData.health_records || []}
-            bookings={portalData.bookings || []}
-            attendance={portalData.attendance || []}
-            ccsClaims={portalData.ccs_claims || []}
-            invoices={portalData.invoices || []}
-          />
-        ) : (
-          <></>
         )}
-        {!isLoading && portalData?.kind !== "childcare" && !(portalData?.enrolments?.length > 0) && (
+        {!isLoading && (
           <>
-            {/* existing NDIS / Aged Care render below */}
             {clients.map((c: any) => (
               <Card key={c.id} className="border-primary/20 bg-primary/5">
                 <CardContent className="py-4">
@@ -560,7 +545,7 @@ export default function FamilyPortal() {
                         <CardContent className="py-4">
                           <div className="flex items-center justify-between mb-2">
                             <Badge variant={cp.plan_type === "ndis" ? "default" : "secondary"}>
-                              {cp.plan_type === "ndis" ? "NDIS" : cp.plan_type === "aged_care" ? "Aged Care" : cp.plan_type === "childcare" ? "Early Learning" : (cp.plan_type || "NDIS")}
+                              {cp.plan_type === "ndis" ? "NDIS" : cp.plan_type === "aged_care" ? "Aged Care" : (cp.plan_type || "NDIS")}
                             </Badge>
                             <Badge variant={cp.status === "active" ? "default" : "outline"} className="capitalize">{cp.status}</Badge>
                           </div>

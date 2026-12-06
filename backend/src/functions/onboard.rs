@@ -25,12 +25,7 @@ use uuid::Uuid;
 
 /// Care segments an organisation can have. `care.aged_care_residential` always starts switched off: a home-care
 /// provider must never be handed residential obligations at sign-up.
-const ALL_CAPABILITIES: [&str; 4] = [
-    "care.ndis",
-    "care.aged_care",
-    "care.aged_care_residential",
-    "care.childcare",
-];
+const ALL_CAPABILITIES: [&str; 3] = ["care.ndis", "care.aged_care", "care.aged_care_residential"];
 const STARTS_DISABLED: &str = "care.aged_care_residential";
 const DEFAULT_CAPABILITIES: [&str; 2] = ["care.ndis", "care.aged_care"];
 const MAX_COMPANY_NAME_CHARS: usize = 200;

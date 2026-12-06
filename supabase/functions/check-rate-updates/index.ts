@@ -90,14 +90,14 @@ async function probeNdisPapl(adminClient: ReturnType<typeof createClient>): Prom
   }
 }
 
-// SCHADS + CCS + HCP stubs: known annual cadence (1 July / 6 July /
+// SCHADS + HCP stubs: known annual cadence (1 July, or
 // when DoH publishes). We don't have a stable HTML fingerprint for
 // Fair Work's classification-by-classification pay guides, so for
 // SCHADS we emit "new_version_detected" if today is between 25-Jun
 // and 8-Jul AND we have no FY rates marked imported for the upcoming
 // year. That nudges admin to look at the pay guide once a year.
 function calendarBasedProbe(
-  source: "schads_award" | "ccs_caps" | "hcp_subsidy",
+  source: "schads_award" | "hcp_subsidy",
   todayIso: string,
 ): CheckOutcome {
   const today = new Date(todayIso + "T00:00:00Z");
@@ -107,7 +107,6 @@ function calendarBasedProbe(
   // Annual windows where admin should look at the upstream guide.
   const inWindow =
     (source === "schads_award" && ((mm === 6 && dd >= 25) || (mm === 7 && dd <= 8))) ||
-    (source === "ccs_caps" && ((mm === 6 && dd >= 25) || (mm === 7 && dd <= 14))) ||
     (source === "hcp_subsidy" && mm === 7 && dd <= 14);
   if (!inWindow) {
     return { source, outcome: "no_change", detail: { reason: "outside_review_window" } };
@@ -121,8 +120,6 @@ function calendarBasedProbe(
     detail: {
       hint: source === "schads_award"
         ? "Fair Work AWR effective 1 July. Verify SCHADS pay guide MA000100."
-        : source === "ccs_caps"
-        ? "Services Australia CCS caps reset on Monday closest to 1 July."
         : "Aged-care subsidy schedule typically updates 1 July.",
     },
   };
@@ -245,13 +242,11 @@ serveWithSentry("check-rate-updates", async (req) => {
 
   const ndisOutcome = await probeNdisPapl(admin);
   const schadsOutcome = calendarBasedProbe("schads_award", todayIso);
-  const ccsOutcome = calendarBasedProbe("ccs_caps", todayIso);
   const hcpOutcome = calendarBasedProbe("hcp_subsidy", todayIso);
 
   const outcomesBySource: Record<string, CheckOutcome> = {
     ndis_papl: ndisOutcome,
     schads_award: schadsOutcome,
-    ccs_caps: ccsOutcome,
     hcp_subsidy: hcpOutcome,
   };
 
@@ -285,7 +280,6 @@ serveWithSentry("check-rate-updates", async (req) => {
   log.info("probe_complete", {
     ndis: ndisOutcome.outcome,
     schads: schadsOutcome.outcome,
-    ccs: ccsOutcome.outcome,
     hcp: hcpOutcome.outcome,
     subscriptions: subs?.length ?? 0,
   });

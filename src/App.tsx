@@ -80,7 +80,6 @@ const Settings = lazy(() => import("./pages/Settings"));
 const Mfa = lazy(() => import("./pages/Mfa"));
 const SahBudgets = lazy(() => import("./pages/SahBudgets"));
 const CareServices = lazy(() => import("./pages/CareServices"));
-const EducatorQualifications = lazy(() => import("./pages/EducatorQualifications"));
 const SubscriptionSettings = lazy(() => import("./pages/SubscriptionSettings"));
 const AppsModules = lazy(() => import("./pages/AppsModules"));
 const Portals = lazy(() => import("./pages/Portals"));
@@ -194,8 +193,6 @@ const RoiTelemetry = lazy(() => import("./pages/admin/RoiTelemetry"));
 const TenantBilling = lazy(() => import("./pages/admin/TenantBilling"));
 const SalesEnquiries = lazy(() => import("./pages/admin/SalesEnquiries"));
 const SupportInbox = lazy(() => import("./pages/admin/SupportInbox"));
-const Childcare = lazy(() => import("./pages/Childcare"));
-const ChildcareBilling = lazy(() => import("./pages/ChildcareBilling"));
 
 // ── Finance ──
 const Finance = lazy(() => import("./pages/Finance"));
@@ -581,7 +578,6 @@ const App = () => (
                   <Route path="/settings" element={<ModuleRoute moduleId="settings"><Settings /></ModuleRoute>} />
                   <Route path="/settings/care-services" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><CareServices /></ModuleRoute>} />
                   <Route path="/settings/sah-budgets" element={<ModuleRoute roles={["company_admin", "platform_admin", "manager"]}><SahBudgets /></ModuleRoute>} />
-                  <Route path="/settings/educator-qualifications" element={<ModuleRoute roles={["company_admin", "platform_admin", "manager"]}><EducatorQualifications /></ModuleRoute>} />
                   <Route path="/settings/subscription" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><SubscriptionSettings /></ModuleRoute>} />
                   {/* Apps & modules (Desktop design → Tenant Admin): plan cards, plan detail, switch confirmation. */}
                   <Route path="/apps" element={<ModuleRoute roles={MANAGER_ROLES}><AppsModules /></ModuleRoute>} />
@@ -668,8 +664,6 @@ const App = () => (
                       from employees is not a control. Line staff get their own shifts in /worker. */}
                   <Route path="/planning" element={<ModuleRoute moduleId="planning" roles={MANAGER_ROLES}><Planning /></ModuleRoute>} />
                   <Route path="/field-service" element={<ModuleRoute roles={MANAGER_ROLES}><FieldService /></ModuleRoute>} />
-                  <Route path="/childcare" element={<ModuleRoute moduleId="childcare"><Childcare /></ModuleRoute>} />
-                  <Route path="/childcare/billing" element={<ModuleRoute moduleId="childcare-billing" roles={MANAGER_ROLES}><ChildcareBilling /></ModuleRoute>} />
                   <Route path="/hr/onboarding-approvals" element={<ModuleRoute moduleId="onboarding-approvals" roles={["platform_admin", "company_admin", "manager"]}><OnboardingApprovals /></ModuleRoute>} />
                   <Route path="/prtcas-approvals" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><PrtcasApprovalInbox /></PrtcasOnly></ModuleRoute>} />
                   <Route path="/knowledge-admin" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><KnowledgeAdminRoute /></ModuleRoute>} />

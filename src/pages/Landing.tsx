@@ -28,10 +28,6 @@ const segmentCards = [
     title: "Aged Care",
     desc: "For HCP, CHSP, and Support at Home providers — 5 to 100 active clients",
   },
-  {
-    title: "Early Learning",
-    desc: "For LDC and OSHC operators — 25 to 200 children",
-  },
 ];
 
 const ENTERPRISE_MAILTO =
@@ -53,10 +49,10 @@ export default function Landing() {
   return (
     <div className="min-h-screen bg-background">
       <Helmet>
-        <title>ProtectorCare — Care Operations Software Australia | NDIS, Aged Care & Early Learning</title>
-        <meta name="description" content="ProtectorCare is an Australian care operations platform for NDIS, Aged Care and Early Learning providers. Automate billing, compliance, and admin. Save 10–20+ hours per week." />
+        <title>ProtectorCare — Care Operations Software Australia | NDIS & Aged Care</title>
+        <meta name="description" content="ProtectorCare is an Australian care operations platform for NDIS and Aged Care providers. Automate billing, compliance, and admin. Save 10–20+ hours per week." />
         <meta property="og:title" content="ProtectorCare — Care Operations Software for Australian Providers" />
-        <meta property="og:description" content="Automate billing, compliance, and admin operations across NDIS, Aged Care, and Early Learning. One system to run your entire care business." />
+        <meta property="og:description" content="Automate billing, compliance, and admin operations across NDIS and Aged Care. One system to run your entire care business." />
         <meta property="og:type" content="website" />
         <meta name="twitter:card" content="summary_large_image" />
         <meta name="keywords" content="NDIS software Australia, NDIS provider software, NDIS billing automation, NDIS compliance software, NDIS CRM, NDIS admin automation" />
@@ -127,7 +123,7 @@ export default function Landing() {
             {[
               "Australian-built",
               "Beta · Q2 2027 GA",
-              "PRODA + CCS + SCHADS native",
+              "PRODA + SCHADS native",
               "Free during beta",
             ].map((s, i, arr) => (
               <span key={s} className="flex items-center gap-x-6">
@@ -145,10 +141,10 @@ export default function Landing() {
           <div className="text-center mb-10">
             <Badge variant="outline" className="mb-4">Built for your segment</Badge>
             <h2 className="text-3xl sm:text-4xl font-bold text-foreground">
-              One platform. Three care segments.
+              One platform. Two care segments.
             </h2>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {segmentCards.map((s) => (
               <div key={s.title} className="rounded-xl border bg-card p-6">
                 <p className="font-semibold text-foreground text-lg">{s.title}</p>
@@ -190,7 +186,7 @@ export default function Landing() {
           <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4 text-left max-w-xl mx-auto">
             {[
               "Too much time on paperwork, not enough on the people you support",
-              "Billing errors and delayed claims (NDIS, CCS, HCP)",
+              "Billing errors and delayed claims (NDIS, HCP)",
               "Compliance risks from missed documentation",
               "Juggling multiple disconnected tools and spreadsheets",
             ].map((item) => (
@@ -223,7 +219,7 @@ export default function Landing() {
             {[
               { icon: Settings, title: "Automated Workflows", desc: "Shift completion, notes, and follow-ups happen automatically — no chasing required." },
               { icon: Bot, title: "AI Agents", desc: "Intelligent agents handle rostering suggestions, note quality checks, and daily task management." },
-              { icon: Zap, title: "Billing Automation", desc: "NDIS, CCS, and HCP claims generated automatically from completed shifts. No manual data entry." },
+              { icon: Zap, title: "Billing Automation", desc: "NDIS and HCP claims generated automatically from completed shifts. No manual data entry." },
               { icon: ClipboardCheck, title: "Compliance Tracking", desc: "Real-time compliance monitoring with alerts before issues become audit findings." },
             ].map((item) => (
               <div key={item.title} className="rounded-xl border bg-card p-6 text-center">
@@ -251,7 +247,7 @@ export default function Landing() {
             {[
               { icon: Clock, title: "Save 10–20+ Hours Per Week", desc: "Automate shift notes, billing, rostering, and compliance checks." },
               { icon: Shield, title: "Reduce Compliance Risks", desc: "Every shift documented, every action logged, every deadline tracked." },
-              { icon: TrendingUp, title: "Get Paid Faster", desc: "Automated billing means NDIS, CCS, and HCP claims go out the same day shifts are completed." },
+              { icon: TrendingUp, title: "Get Paid Faster", desc: "Automated billing means NDIS and HCP claims go out the same day shifts are completed." },
               { icon: BarChart3, title: "Run Operations in One System", desc: "Replace spreadsheets, emails, and disconnected tools with a single platform." },
             ].map((item) => (
               <div key={item.title} className="flex items-start gap-4 rounded-xl border bg-card p-5">
@@ -468,7 +464,7 @@ export default function Landing() {
           </h2>
           <p className="mt-4 text-lg text-muted-foreground">
             Try ProtectorCare free during our beta, or book a 20-minute demo call. We're onboarding
-            founding customers across NDIS, Aged Care, and Early Learning.
+            founding customers across NDIS and Aged Care.
           </p>
           <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
             <Button

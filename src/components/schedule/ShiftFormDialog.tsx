@@ -2,7 +2,7 @@
 // four Operations tabs. Every gate is unchanged: the client picker is limited to the view's segment,
 // billing items come from the client's own segment's price table (resolveShiftBilling refuses a
 // cross-segment pick), the commit-at-roster funding gate, the roster-time cost snapshot, the
-// availability / leave warning, and the childcare qualification block with its admin-only override.
+// availability / leave warning.
 // The database re-checks everything on write (overlap, screening, qualifications, subcontractor
 // partition, pay lock) and its refusal is shown as the error.
 import { useEffect, useMemo, useState } from "react";
@@ -17,9 +17,6 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { insertMutation, updateMutation } from "@/lib/migrate-mutation";
-import { useTenantCapabilities } from "@/hooks/use-tenant-capabilities";
-import { useCanRosterEducator } from "@/hooks/use-can-roster-educator";
-import { RosteringBlockAlert } from "@/components/childcare/RosteringBlockAlert";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { gateShiftFunding, commitShiftFunding } from "@/lib/budget-consumption";
 import { estimateAndStoreShiftCost } from "@/lib/shift-cost-estimate";
@@ -63,30 +60,19 @@ const emptyForm = (i?: ShiftFormInitial, s?: ScheduleShift | null) => ({
 });
 
 export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, onSaved }: Props) {
-  const { tenantId, user, roles } = useAuth();
+  const { tenantId, user } = useAuth();
   const qc = useQueryClient();
   const editing = !!shift;
   const [form, setForm] = useState(() => emptyForm(initial, shift));
   useEffect(() => { if (open) setForm(emptyForm(initial, shift)); }, [open, shift, initial]);
 
   const viewSegment: Segment | null = normalizeSegment(segment);
-  const isAdmin = roles.includes("platform_admin") || roles.includes("company_admin");
-  const { childcare } = useTenantCapabilities();
   const workerId = form.employee_id && form.employee_id !== VACANT ? form.employee_id : "";
   // A priced shift already holds a budget commitment; its billing item is not changed here (the
   // commitment would not follow). Template-generated shifts have none yet — set it here.
   const billingLocked = editing && !!shiftBillingCode(shift!) && Number(shift!.unit_price) > 0;
   // …and for the same reason its day and hours stay put (the item is for that day type and time band).
   const timeLocked = editing ? timeLock(shift!) : null;
-
-  const shiftStartIso = useMemo(
-    () => (form.shift_date && form.start_time ? `${form.shift_date}T${form.start_time}:00` : ""),
-    [form.shift_date, form.start_time],
-  );
-  const rosterCheck = useCanRosterEducator({
-    employeeId: workerId, shiftStart: shiftStartIso, enabled: open && childcare && !!workerId && !!shiftStartIso,
-  });
-  const isBlocked = !!(childcare && rosterCheck.data && !rosterCheck.data.ok);
 
   // General availability / leave conflict for the selected worker (warn + override, doesn't block).
   const { data: rosterConflict, error: rosterConflictError } = useQuery({
@@ -287,39 +273,7 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
       onOpenChange(false);
       onSaved?.(id);
     },
-    onError: (e: Error) => {
-      // DB-level regulatory hard-block surfaces here when the UI pre-check missed it.
-      const msg = e?.message ?? "Failed to save the shift";
-      if (msg.includes("Regulatory hard-block")) {
-        toast.error("Regulatory hard-block: this educator's qualifications are insufficient for this shift. Use the Override flow if you have authority and a documented reason.");
-        return;
-      }
-      toast.error(msg);
-    },
-  });
-
-  const createWithOverride = useMutation({
-    mutationFn: async ({ justification }: { justification: string }) => {
-      if (!rosterCheck.data || rosterCheck.data.ok) throw new Error("Override called but no block detected");
-      if (billing.ok === false) throw new Error(billing.message);
-      const { data, error } = await dbUntyped.rpc("create_shift_with_override", {
-        _shift: {
-          tenant_id: tenantId, client_id: form.client_id, employee_id: workerId, shift_date: form.shift_date,
-          start_time: form.start_time, end_time: form.end_time, notes: form.notes, ...billing.patch,
-        },
-        _justification: justification,
-        _blocked_reasons: rosterCheck.data.reasons,
-      });
-      if (error) throw error;
-      return data;
-    },
-    onSuccess: () => {
-      invalidate();
-      qc.invalidateQueries({ queryKey: ["can-roster-educator"] });
-      toast.success("Shift created with regulatory override (logged)");
-      onOpenChange(false);
-    },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(e?.message ?? "Failed to save the shift"),
   });
 
   const set = (key: string, val: string) => setForm((f) => ({ ...f, [key]: val }));
@@ -419,14 +373,6 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
               Broken shift <span className="text-xs text-muted-foreground">(SCHADS allowance)</span>
             </label>
           </div>
-          {isBlocked && rosterCheck.data && (
-            <RosteringBlockAlert
-              reasons={rosterCheck.data.reasons}
-              canOverride={isAdmin && !editing}
-              onOverride={async (justification) => { await createWithOverride.mutateAsync({ justification }); }}
-              isOverriding={createWithOverride.isPending}
-            />
-          )}
           {screeningBlock && (
             <div role="alert" className="flex items-start gap-2 border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /><span>{screeningBlock}</span>
@@ -454,9 +400,9 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
             </div>
           )}
           {/* A disabled button swallows hover, so the reason lives on the wrapper. */}
-          <span title={missing ?? (isBlocked ? "The roster check blocks this worker — see above." : billingBlocked ? "Fix the billing item above." : screeningBlock ?? (clashBlocks ? clash.data : undefined))} className="inline-flex">
+          <span title={missing ?? (billingBlocked ? "Fix the billing item above." : screeningBlock ?? (clashBlocks ? clash.data : undefined))} className="inline-flex">
             <Button className="w-full" onClick={() => save.mutate()}
-              disabled={!!missing || save.isPending || isBlocked || billingBlocked || !!screeningBlock || clashBlocks || (dateMoved && screening.isLoading)}>
+              disabled={!!missing || save.isPending || billingBlocked || !!screeningBlock || clashBlocks || (dateMoved && screening.isLoading)}>
               {save.isPending ? "Saving…" : editing ? "Save changes" : "Create Shift"}
             </Button>
           </span>

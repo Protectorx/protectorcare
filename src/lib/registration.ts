@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { dbRpc } from "@/integrations/supabase/db";
 
-// Programs a provider registers for. Childcare is intentionally out of scope here (dropped segment).
+// Programs a provider registers for.
 export const REGISTRABLE_PROGRAMS = [
   { key: "ndis", label: "NDIS", registrar: "NDIS Commission", numberLabel: "NDIS registration number" },
   { key: "aged_care", label: "Aged Care", registrar: "Dept of Health & Aged Care", numberLabel: "Approved provider number" },

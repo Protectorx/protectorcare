@@ -37,7 +37,7 @@ export function HeroSection({ onBookCall }: HeroSectionProps) {
       <div className="relative mx-auto max-w-4xl px-4 sm:px-6 text-center">
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary/10 border border-primary/20 text-xs font-semibold text-primary mb-5">
           <Sparkles className="h-3.5 w-3.5" />
-          NDIS · Aged Care · Early Learning
+          NDIS · Aged Care
         </div>
         <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-foreground leading-tight">
           The all-in-one care platform built for{" "}
@@ -47,8 +47,8 @@ export function HeroSection({ onBookCall }: HeroSectionProps) {
         <p className="mt-6 max-w-2xl mx-auto text-lg text-muted-foreground leading-relaxed">
           Stop stitching together rostering, claims, compliance, and family
           communication across five tools. ProtectorCare gives small and mid-size
-          providers a single platform that scales across one segment or all
-          three — with PRODA, CCS, and SCHADS built in.
+          providers a single platform that scales across one segment or
+          both — with PRODA and SCHADS built in.
         </p>
 
         <div className="mt-10 flex flex-col sm:flex-row items-center justify-center gap-4">

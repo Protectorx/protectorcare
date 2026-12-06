@@ -105,7 +105,7 @@ export function daysBetween(fromIso: string, toIso: string): number {
 
 /** Card sub-line and tag, from what the records hold ("NDIS · plan-managed · care plan uploaded"). */
 export function pipelineCard(r: PipelineRow, today: string): { sub: string; tag: string; tone: TagTone } {
-  const program = r.segment === "aged_care" ? "Aged care" : r.segment === "early_learning" ? "Early learning" : "NDIS";
+  const program = r.segment === "aged_care" ? "Aged care" : "NDIS";
   const pmt = r.plan_management_type && r.segment !== "aged_care" ? PMT[r.plan_management_type] : null;
   const evidence = r.care_plan_status === "pending_review" ? "care plan awaiting approval"
     : r.care_plan_status === "active" ? "care plan approved" : "no care plan yet";

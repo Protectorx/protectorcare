@@ -4,8 +4,8 @@
 // `service_role_key` secret, while the edge runtime env holds SUPABASE_SERVICE_ROLE_KEY —
 // two DIFFERENT-but-both-valid service_role tokens (legacy JWT vs new key). Functions that
 // exact-string-match the env key 401/403 on every cron/trigger call (the outage class that
-// killed process-email-queue, run-scheduled-reports, agent-trigger, compliance-expiry-reminders
-// and childcare-compliance-daily-checks). See process-email-queue/index.ts for the original fix.
+// killed process-email-queue, run-scheduled-reports, agent-trigger and
+// compliance-expiry-reminders). See process-email-queue/index.ts for the original fix.
 //
 // SECURITY: `parseJwtClaims` only DECODES — it does not verify signatures. Relying on the
 // claims check is safe ONLY for functions deployed with verify_jwt=true, where the Supabase

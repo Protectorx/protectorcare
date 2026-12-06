@@ -83,7 +83,6 @@ describe("filterModulesForUser (mirrors the sidebar)", () => {
     const out = filterModulesForUser(MODULE_REGISTRY, allEnabled);
     expect(out.some((m) => m.status !== "installed")).toBe(false);
     expect(out.map((m) => m.id)).not.toContain("family-portal");
-    expect(out.map((m) => m.id)).not.toContain("childcare");
   });
 
   it("drops modules the tenant has not enabled", () => {

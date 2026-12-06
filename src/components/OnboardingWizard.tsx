@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Building2, ArrowRight, Loader2, Check, Sparkles, ShieldCheck, Heart, Baby } from "lucide-react";
+import { Building2, ArrowRight, Loader2, Check, Sparkles, ShieldCheck, Heart } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,11 +12,10 @@ import { GuidedOnboardingWizard } from "@/components/onboarding/GuidedOnboarding
 import { onboardingDemoToast } from "@/lib/demo-seed-status";
 import { describeAbnProblem, normalizeAbn } from "@/lib/abn";
 
-type Capability = "care.ndis" | "care.aged_care" | "care.childcare";
+type Capability = "care.ndis" | "care.aged_care";
 const CAPABILITY_OPTIONS: { id: Capability; title: string; desc: string; icon: typeof ShieldCheck }[] = [
   { id: "care.ndis", title: "NDIS", desc: "Plan-managed and self-managed NDIS supports.", icon: ShieldCheck },
   { id: "care.aged_care", title: "Aged Care", desc: "Home Care Packages and aged-care services.", icon: Heart },
-  { id: "care.childcare", title: "Childcare (Early Learning)", desc: "Centres, kiosk attendance, CCS subsidy.", icon: Baby },
 ];
 
 interface OnboardingWizardProps {
@@ -62,11 +61,11 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
   const [selectedCaps, setSelectedCaps] = useState<Capability[]>(["care.ndis"]);
   // Registration: NDIS/aged-care signups declare whether they're registered (→ their own registered
   // provider org, claim directly) or unregistered (→ operate under the Protector & Care umbrella and
-  // claim through it). Childcare has no registration step here.
+  // claim through it).
   const [regStatus, setRegStatus] = useState<"registered" | "unregistered" | "">("");
   const [regNumber, setRegNumber] = useState("");
   const CAP_TO_PROGRAM: Record<Capability, "ndis" | "aged_care" | null> = {
-    "care.ndis": "ndis", "care.aged_care": "aged_care", "care.childcare": null,
+    "care.ndis": "ndis", "care.aged_care": "aged_care",
   };
   const program = CAP_TO_PROGRAM[selectedCaps[0]] ?? null;
   const programLabel = program === "ndis" ? "NDIS" : program === "aged_care" ? "Aged Care" : "";

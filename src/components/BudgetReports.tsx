@@ -58,7 +58,6 @@ export default function BudgetReports() {
   const qc = useQueryClient();
   const [selectedClient, setSelectedClient] = useState<string>("all");
   const [showAllVariances, setShowAllVariances] = useState(false);
-  // The uploader only knows ndis | aged_care (early_learning has no funding buckets).
   const uploadSegment: "ndis" | "aged_care" = activeSegment === "aged_care" ? "aged_care" : "ndis";
   // Local calendar day (the tenant's browser), so "today" matches how ledger rows are bucketed.
   const today = useMemo(() => localDate(new Date().toISOString()), []);

@@ -173,8 +173,6 @@ export default function ComplianceDashboard() {
         ))}
       </div>
 
-      {/* Childcare/Early-Learning compliance cards removed — segment dropped from the product. */}
-
       {/* Incident Breakdown */}
       {incidentBreakdown && (incidentBreakdown.behavioural + incidentBreakdown.medication + incidentBreakdown.environmental + incidentBreakdown.other) > 0 && (
         <Card>

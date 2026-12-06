@@ -43,8 +43,7 @@ impl PortedFunctions for Scheduled {
             "qualification-expiry-reminders"
             | "compliance-expiry-reminders"
             | "deliver-webhooks"
-            | "load-public-holidays"
-            | "childcare-compliance-daily-checks" => true,
+            | "load-public-holidays" => true,
             // only where there is something to send with: otherwise the job is reported as not run here, not
             // recorded as a success every two minutes
             "process-email-queue" => email_dispatch::configured(&self.state),
@@ -71,7 +70,6 @@ impl PortedFunctions for Scheduled {
                 "qualification-expiry-reminders" => qualification_expiry_reminders(&state).await,
                 "deliver-webhooks" => crate::webhooks::deliver_due(&state).await.map(|_| ()),
                 "load-public-holidays" => crate::holidays::load(&state).await.map(|_| ()),
-                "childcare-compliance-daily-checks" => crate::childcare::daily_checks(&state).await.map(|_| ()),
                 "compliance-expiry-reminders" => {
                     compliance_expiry_reminders(&state, Utc::now(), None).await.map(|_| ())
                 }

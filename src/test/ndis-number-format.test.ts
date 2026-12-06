@@ -73,7 +73,7 @@ describe("NDIS participant number — one format across every validator", () => 
   });
 
   it("still treats the NDIS number as optional", () => {
-    // Not every client is NDIS — aged care and childcare participants have none.
+    // Not every client is NDIS — aged care clients have none.
     expect(clientFormSchema.safeParse({ name: "Aged Care Client" }).success).toBe(true);
     expect(clientFormSchema.safeParse({ name: "Aged Care Client", ndis_number: "" }).success).toBe(true);
     expect(validateField("ndis_number", "")).toBeNull();

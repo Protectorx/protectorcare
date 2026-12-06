@@ -42,7 +42,7 @@ const AGENT_EVENT_MAP: Record<string, string[]> = {
     "shift_completed",
     "service_delivered",
     "timesheet_logged",
-    // Emitted by check-rate-updates daily cron when NDIA/Fair Work/CCS
+    // Emitted by check-rate-updates daily cron when NDIA/Fair Work
     // publish a new schedule. Billing agent should suggest "import these
     // rates" as a pending_review action so admins don't have to remember
     // to check the upstream pages.

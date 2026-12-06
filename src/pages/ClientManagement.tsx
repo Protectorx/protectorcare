@@ -54,13 +54,12 @@ import BudgetReports from "@/components/BudgetReports";
 import MessagingCenter from "@/components/MessagingCenter";
 import DocumentComplianceManager from "@/components/DocumentComplianceManager";
 import WorkerComplianceHub from "@/components/WorkerComplianceHub";
-import Childcare from "@/pages/Childcare";
 import { useTenantCapabilities } from "@/hooks/use-tenant-capabilities";
 import { useActiveSegment } from "@/contexts/ActiveSegmentContext";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { terminologyFor } from "@/lib/segment-config";
 
-type Segment = "ndis" | "aged_care" | "early_learning";
+type Segment = "ndis" | "aged_care";
 
 interface NavItem {
   id: string;
@@ -155,7 +154,7 @@ export default function ClientManagement() {
   // `residentialAgedCare` gates the four residential-only surfaces (RN coverage, AN-ACC
   // funding, care minutes, Quality Indicators). A Support at Home provider has none of
   // those obligations, so they stay hidden until the capability is switched on.
-  const { childcare, residentialAgedCare } = useTenantCapabilities();
+  const { residentialAgedCare } = useTenantCapabilities();
   // Subcontractors (business_entity members) work engaged participants but never claim against the
   // participant's plan — that's PRTCAS's. Hide the claiming/umbrella-only tabs from them.
   const { data: myEntities, isLoading: entitiesLoading, isError: entitiesError } = useQuery({
@@ -232,11 +231,7 @@ export default function ClientManagement() {
     return () => { cancelled = true; };
   }, []);
 
-  const segmentLabel =
-    segment === "ndis" ? "NDIS" : segment === "aged_care" ? "Aged Care" : "Early Learning";
-  const isEarlyLearning = segment === "early_learning";
-  // Children that only accept ndis|aged_care fall back to "ndis" while in early_learning mode
-  // (the Early Learning view renders the dedicated Childcare module instead).
+  const segmentLabel = segment === "aged_care" ? "Aged Care" : "NDIS";
   const legacySegment: "ndis" | "aged_care" = segment === "aged_care" ? "aged_care" : "ndis";
 
   const toggleGroup = (title: string) => {
@@ -246,10 +241,6 @@ export default function ClientManagement() {
   const renderContent = () => {
     if (isSubcontractor && UMBRELLA_ONLY_TABS.has(activeTab)) {
       return <div className="text-sm text-muted-foreground p-6">This isn't available to subcontractors — ProtectorCare (the registered provider) manages claiming, plan budgets and participant assignment. Your delivered shifts are invoiced to ProtectorCare and appear under your remittances.</div>;
-    }
-    if (isEarlyLearning) {
-      // Early Learning has its own dedicated workflow tree.
-      return <Childcare />;
     }
     switch (activeTab) {
       case "compliance": return <ComplianceDashboard />;
@@ -308,16 +299,14 @@ export default function ClientManagement() {
         moduleId="client-management"
         title={`${segmentLabel} Compliance & Client Management`}
         description={
-          segment === "ndis"
-            ? "Zero-tolerance documentation enforcement for every NDIS shift"
-            : segment === "aged_care"
+          segment === "aged_care"
             // Home Care Packages closed to new entrants on 2025-11-01 — the programme is
             // Support at Home. Naming the retired scheme here misdescribed the whole module.
             ? `${terminologyFor("aged_care").program} management and aged care service delivery`
-            : "Centre, room, enrolment and CCS-ready management for Early Learning"
+            : "Zero-tolerance documentation enforcement for every NDIS shift"
         }
         actions={<>
-          {!isEarlyLearning && <CarePlanUpload segment={legacySegment} />}
+          <CarePlanUpload segment={legacySegment} />
           <Select value={segment} onValueChange={(v) => handleSegmentChange(v as Segment)}>
             <SelectTrigger className="w-[220px]">
               <SelectValue />
@@ -335,25 +324,12 @@ export default function ClientManagement() {
                   Aged Care
                 </div>
               </SelectItem>
-              {childcare && (
-                <SelectItem value="early_learning">
-                  <div className="flex items-center gap-2">
-                    <Badge variant="outline" className="text-xs">ELC</Badge>
-                    Early Learning / Childcare
-                  </div>
-                </SelectItem>
-              )}
             </SelectContent>
           </Select>
         </>}
       />
 
-      {isEarlyLearning ? (
-        <div onClick={reportActivity} onKeyDown={reportActivity}>
-          {renderContent()}
-        </div>
-      ) : (
-        <div className="flex flex-col lg:flex-row gap-6">
+      <div className="flex flex-col lg:flex-row gap-6">
           {/* Sidebar navigation */}
           <nav className="lg:w-56 shrink-0 space-y-1">
             {NAV_GROUPS.map((group) => {
@@ -438,7 +414,6 @@ export default function ClientManagement() {
             {renderContent()}
           </div>
         </div>
-      )}
     </div>
   );
 }

@@ -6,7 +6,6 @@
 
 pub mod account;
 pub mod auth;
-pub mod childcare;
 pub mod config;
 pub mod db;
 pub mod email_dispatch;

@@ -23,7 +23,8 @@ type RegNotif = {
   incident_id: string;
   client_id: string | null;
   regulator: "acecqa" | "ndis_commission" | "sirs" | "acqsc";
-  program: "childcare" | "ndis" | "aged_care";
+  /** Stored programme; older rows may hold values for programmes no longer offered. */
+  program: string;
   priority: 1 | 2;
   status: "pending" | "submitted" | "acknowledged" | "overdue" | "withdrawn";
   kind?: "notify" | "final" | null;
@@ -36,7 +37,7 @@ type RegNotif = {
 };
 
 const REGULATOR_LABEL: Record<RegNotif["regulator"], string> = {
-  acecqa: "ACECQA",
+  acecqa: "ACECQA", // kept so rows already stored for this regulator still show a label
   ndis_commission: "NDIS Commission",
   sirs: "SIRS (Aged Care)",
   acqsc: "ACQSC (Aged Care)",
@@ -161,7 +162,7 @@ export default function RegulatoryNotifications() {
         <title>Regulatory Notifications | ProtectorCare</title>
         <meta
           name="description"
-          content="Track reportable incidents that must be submitted to ACECQA, the NDIS Commission, or Aged Care SIRS."
+          content="Track reportable incidents that must be submitted to the NDIS Commission or Aged Care SIRS."
         />
       </Helmet>
 
@@ -169,7 +170,7 @@ export default function RegulatoryNotifications() {
         icon={ShieldAlert}
         iconClassName="text-destructive"
         title="Regulatory Notifications"
-        description="Reportable incidents auto-routed to the correct regulator (ACECQA, NDIS Commission, or SIRS)."
+        description="Reportable incidents auto-routed to the correct regulator (NDIS Commission or SIRS)."
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
