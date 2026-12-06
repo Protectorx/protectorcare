@@ -10,7 +10,7 @@ security and its SQL regression suites are unchanged, and this service tells the
 - `db/build.sh` — builds the database from scratch: compat layer, then every file in `supabase/migrations`.
 - `db/test.sh` — runs the SQL regression suites in `supabase/tests` against that database.
 - `src/` — the Axum service. `db::begin` opens each request's transaction as the caller. `storage` serves
-  files; `s3` talks to the object store.
+  files; `s3` talks to the object store; `scan` is the upload scanner.
 - `tests/` — integration tests against the built database.
 
 ## Run
@@ -47,6 +47,8 @@ To start the service, set these and `cargo run` (it listens on `127.0.0.1:8787` 
 | `JOB_TIMEOUT_SECONDS` | the longest one scheduled job may run (default 600) |
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | the object store files are kept in: any S3-compatible service, reached as `<endpoint>/<bucket>/<key>` (`https://host[:port]`, or a local address in development). Set together. Unset: `/storage/v1` answers 503 |
 | `S3_REGION` | the region requests to the store are signed for (default `ap-southeast-2`) |
+| `AV_CLAMAV_URL` | the malware scanner: the address of the ClamAV wrapper in `/clamav` (`https://host[:port]`, or a local address). Unset: nothing is scanned |
+| `AV_CLAMAV_TOKEN` | the bearer token that scanner asks for |
 | `CLIENT_IP_HEADER` | the header in which the hosting layer reports the visitor's address, for example `cf-connecting-ip` or `x-forwarded-for`. Set it only when every request passes through that layer. Unset: the connection's own address is used |
 
 Settings are checked at start-up; an unsafe or meaningless value stops the service with the reason.
@@ -421,17 +423,10 @@ What to know:
 
 - The declared type of an upload is the browser's word; it is checked against the bucket's list but the
   bytes are not inspected. Reading the bytes is the upload scanner's job.
-- **The upload scanner is not ported.** The schema still enters every upload in `upload_scans` as `pending`
-  and tries to call the `scan-upload` function, which nothing here answers yet. Buckets in `record` mode work
-  as before; in the one `enforce` bucket (`intake-uploads`) files stay unreadable until something marks them
-  clean.
 - A failure between storing bytes and recording them (or between removing a row and its bytes) can leave
   bytes in the store that no row points to. They cannot be reached through the API; nothing sweeps them yet.
 - Rows written by Supabase's storage answer 404 here: their bytes are not in this store. Existing files need
   copying across at cut-over (each to `<bucket>/<the row's version>`), which is not built.
-- A scan verdict belongs to a bucket and name, not to the bytes: a file removed and uploaded again under the
-  same name, or replaced in place, keeps the old verdict (the schema's trigger only enters new names). To be
-  fixed with the scanner port.
 - Names that could mislead are refused: control characters, backslashes, `.` and `..` folders, and invisible
   characters that change how a name reads (text direction, zero width).
 - Not served: image resizing, resumable uploads, moving and copying, public buckets (there are none), and
@@ -440,6 +435,50 @@ What to know:
   its `http://127.0.0.1:<port>`. The tests use a stand-in inside the test process. **The request signing has
   not been run against a real S3 service yet** (it is the same signing code as email, which matches AWS's
   published vectors).
+
+## Upload scanning
+
+Every stored file in a bucket whose scan mode (`upload_scan_policy`) is not `off` is checked for malware, and
+the verdict is written to `upload_scans`. What a verdict *does* is the schema's business, unchanged: the read
+gate on buckets in `enforce` mode, the buckets' own policies, and the check a link makes when it is used. This
+replaces the `scan-upload` edge function and the HTTP call the schema queued to reach it.
+
+Every 15 seconds the service takes the newest 20 files still waiting (no entry yet, or `pending`) and, for
+each: fetches the bytes from the store, works out what kind of file they really are from their first bytes,
+records their SHA-256 and size, and sends them to the scanner.
+
+- **The scanner is ClamAV behind the wrapper in `/clamav`**, the operator's own, in region. No file goes to a
+  third party; the file's name and owner are not sent, only its bytes.
+- **Only an explicit clean answer is clean**: status 200 with exactly `{"Status":"OK"}`. (The edge function
+  matched the answer loosely, so `"NOT OK"` would have read as clean.) An answer not understood, or a file the
+  scanner refuses (400, 413), is recorded as `error`: held back, and not retried by itself.
+- **A file that is not what its name says is not cleared**, whatever the scanner would say: a `.pdf` whose
+  bytes are not a PDF is recorded as `error` (`type_mismatch`) and never sent to the scanner. As before, an
+  extension outside the list the upload forms take (pdf, jpg, jpeg, png, webp, gif, doc, docx) is a mismatch
+  too; a name with no extension promises nothing.
+- **A scanner or store that is down is not a verdict.** The file stays `pending` for a later pass. After three
+  such failures in a row the pass stops, so an outage costs three calls every 15 seconds, not one per file.
+  (The edge function recorded a scanner outage as `error`, which nothing then retried.)
+- **A verdict is for the bytes that were scanned.** It is written only if the file still has the version that
+  was read, under a lock on the file's row, and only over a `pending` entry. And when a name is uploaded again
+  (replaced in place, or removed and put back) its entry is put back to `pending` in the same transaction as
+  the upload, so an old `clean` never covers new bytes. This holds for uploads through this service; the
+  schema's own trigger still only makes an entry for a name it has not seen.
+- **One scanner at a time**, however many instances run (an advisory lock held for the pass).
+
+What to know:
+
+- Only ClamAV is ported. The edge function could also use Cloudmersive or Scanii (`AV_PROVIDER`); those are
+  third parties and are not carried over.
+- A file recorded as `error` or `infected` stays that way until someone changes its entry; there is no
+  rescan request and no removal of infected files' bytes (the schema removes an infected file's row only in a
+  public bucket, of which there are none).
+- A file larger than 32 MB, or whose bytes are not in the store, is recorded as `error`.
+- The schema's `sweep-unscanned-uploads` job and its insert trigger still queue HTTP calls to the old
+  function in `net.http_request_queue`; nothing sends them, and nothing needs to.
+- With several failing files newest in the queue the three-failures rule can end a pass before older files
+  are reached; they are reached once the newer ones are settled or the scanner recovers.
+- Not tested against a real ClamAV wrapper, only a stand-in that answers as it does.
 
 ## The bridge to the data API
 
@@ -527,5 +566,5 @@ request's transaction, but the data API's own connections rely on the role setti
 
 ## Not built yet
 
-The upload scanner (see "File storage"), the dispatcher that sends `net.http_request_queue` (see "Scheduled jobs"), and the change feed
+The dispatcher that sends `net.http_request_queue` (see "Scheduled jobs"), and the change feed
 for `supabase_realtime`. Until each exists, its tables fill but nothing acts on them.

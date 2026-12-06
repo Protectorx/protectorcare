@@ -51,6 +51,43 @@ async fn dispatch_email(state: AppState) {
     }
 }
 
+/// The upload scanner: a pass over the files waiting for a verdict every few seconds, until the service is asked
+/// to stop.
+async fn scan_uploads(state: AppState) {
+    if !protectorcare_api::scan::configured(&state) {
+        tracing::warn!("no malware scanner is configured: uploads are not scanned");
+        return;
+    }
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(15));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {}
+            () = state.stopping() => return,
+        }
+        let pass = state.clone();
+        match tokio::spawn(async move { protectorcare_api::scan::scan_pending(&pass).await }).await {
+            Ok(Ok(done)) if done.stopped == Some("shutting_down") => return,
+            Ok(Ok(done))
+                if done != protectorcare_api::scan::Pass::default()
+                    && done.stopped != Some("another_scanner_is_running") =>
+            {
+                tracing::info!(
+                    clean = done.clean,
+                    infected = done.infected,
+                    failed = done.failed,
+                    left = done.left,
+                    stopped = done.stopped,
+                    "upload scan"
+                );
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => tracing::error!(error = %e, "upload scan failed"),
+            Err(e) => tracing::error!(error = %e, "upload scan pass ended abnormally"),
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt::init();
@@ -77,6 +114,7 @@ async fn main() -> anyhow::Result<()> {
         }
     });
     let dispatching = tokio::spawn(dispatch_email(state.clone()));
+    let scanning = tokio::spawn(scan_uploads(state.clone()));
     // Scheduled jobs, when a login for them is configured.
     let running_jobs = match state.config.jobs_database_url.as_deref() {
         Some(url) => {
@@ -113,6 +151,8 @@ async fn main() -> anyhow::Result<()> {
     })
     .await?;
     let _ = tokio::time::timeout(std::time::Duration::from_secs(15), dispatching).await;
+    // (a scan cut short leaves its file waiting: it is scanned again after the restart)
+    scanning.abort();
     // The job runner starts nothing new once told to stop, gives running jobs a few seconds, then asks the
     // database to stop them, so each ends rolled back and recorded.
     if let Some(running_jobs) = running_jobs {

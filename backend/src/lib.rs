@@ -17,6 +17,7 @@ mod net;
 pub mod rest;
 pub mod routes;
 mod s3;
+pub mod scan;
 pub mod schedule;
 pub mod signin;
 mod sigv4;

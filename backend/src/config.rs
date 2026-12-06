@@ -68,6 +68,11 @@ pub struct Config {
     pub s3_secret_access_key: Option<String>,
     /// The region requests to the store are signed for.
     pub s3_region: String,
+    /// The malware scanner: the address of the ClamAV wrapper (`/clamav` in this repository). Unset: nothing is
+    /// scanned, and files in buckets that require a clean scan stay held back.
+    pub av_clamav_url: Option<String>,
+    /// The bearer token the scanner asks for.
+    pub av_clamav_token: Option<String>,
 }
 
 impl Config {
@@ -283,6 +288,35 @@ impl Config {
             "S3_REGION must be a region name"
         );
 
+        let av_clamav_url = var("AV_CLAMAV_URL").filter(|u| !u.is_empty());
+        if let Some(url) = &av_clamav_url {
+            // Every uploaded file is sent here: only HTTPS, or this machine, and nothing after the host.
+            let parsed = reqwest::Url::parse(url);
+            let local = parsed
+                .as_ref()
+                .is_ok_and(|u| matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")));
+            let bare = parsed.is_ok_and(|u| {
+                u.path() == "/" && u.query().is_none() && u.fragment().is_none() && u.password().is_none()
+            });
+            anyhow::ensure!(
+                is_origin(url) && bare && (url.starts_with("https://") || local),
+                "AV_CLAMAV_URL must be https://host[:port] (or a local address), no path"
+            );
+        }
+        let av_clamav_token = var("AV_CLAMAV_TOKEN")
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+        anyhow::ensure!(
+            av_clamav_token.is_none() || av_clamav_url.is_some(),
+            "AV_CLAMAV_TOKEN is set without AV_CLAMAV_URL"
+        );
+        if let Some(token) = &av_clamav_token {
+            anyhow::ensure!(
+                token.bytes().all(|b| b.is_ascii_graphic()),
+                "AV_CLAMAV_TOKEN must be printable characters with no spaces"
+            );
+        }
+
         let config = Self {
             database_url: required("DATABASE_URL")?,
             auth_database_url: required("AUTH_DATABASE_URL")?,
@@ -315,6 +349,8 @@ impl Config {
             s3_access_key_id,
             s3_secret_access_key,
             s3_region,
+            av_clamav_url,
+            av_clamav_token,
         };
         anyhow::ensure!(
             config.job_timeout_seconds <= 24 * 3600,
@@ -505,6 +541,37 @@ mod tests {
             let mut vars: Vec<_> = all.iter().filter(|(n, _)| *n != bad.0).copied().collect();
             vars.push(bad);
             assert!(config(&vars).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_scanner_settings() {
+        let c = config(&[]).unwrap();
+        assert!(c.av_clamav_url.is_none() && c.av_clamav_token.is_none());
+        let c = config(&[
+            ("AV_CLAMAV_URL", "https://av.example.test"),
+            ("AV_CLAMAV_TOKEN", " tok3n "),
+        ])
+        .unwrap();
+        assert_eq!(
+            (c.av_clamav_url.as_deref(), c.av_clamav_token.as_deref()),
+            (Some("https://av.example.test"), Some("tok3n"))
+        );
+        assert!(config(&[("AV_CLAMAV_URL", "http://127.0.0.1:3311")]).is_ok());
+        for bad in [
+            vec![("AV_CLAMAV_URL", "http://av.example.test")],
+            vec![("AV_CLAMAV_URL", "https://av.example.test/scan")],
+            vec![("AV_CLAMAV_URL", "https://av.example.test?x=1")],
+            vec![("AV_CLAMAV_URL", "https://av.example.test#x")],
+            vec![("AV_CLAMAV_URL", "https://user:pw@av.example.test")],
+            vec![("AV_CLAMAV_URL", "av.example.test")],
+            vec![("AV_CLAMAV_TOKEN", "token-without-a-scanner")],
+            vec![
+                ("AV_CLAMAV_URL", "https://av.example.test"),
+                ("AV_CLAMAV_TOKEN", "two words"),
+            ],
+        ] {
+            assert!(config(&bad).is_err(), "{bad:?}");
         }
     }
 

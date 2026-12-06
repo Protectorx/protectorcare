@@ -495,6 +495,22 @@ async fn store_and_record(
     let recorded = async {
         let mut tx = db::begin(&state.pool, caller).await?;
         let done = record(&mut tx, &new).await.map_err(refused_by_database)?;
+        // A scan verdict is for the bytes that were scanned. If this name already has one (the file was
+        // replaced, or removed and put back), it does not carry over to the new bytes. The schema's own trigger
+        // only makes an entry for a new name, so the old one is put back to waiting here, in the same
+        // transaction as the record, as the service (a caller may not write scan entries).
+        sqlx::query("select set_config('role', 'service_role', true)")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "update public.upload_scans set scan_status = 'pending', scan_engine = null, scan_detail = null, \
+                    detected_type = null, sha256 = null, size_bytes = null, scanned_at = null \
+              where bucket = $1 and path = $2 and scan_status <> 'pending'",
+        )
+        .bind(bucket)
+        .bind(name)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok::<_, ApiError>(done)
     }
