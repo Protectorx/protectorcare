@@ -16,10 +16,12 @@ mod mail;
 mod net;
 pub mod rest;
 pub mod routes;
+mod s3;
 pub mod schedule;
 pub mod signin;
 mod sigv4;
 mod sns;
+pub mod storage;
 
 use axum::http::{HeaderName, HeaderValue, Method, header};
 use sqlx::PgPool;
@@ -57,6 +59,8 @@ pub struct AppState {
     pub(crate) turnstile_checks: Arc<Semaphore>,
     /// Reset emails being prepared after their request was answered.
     pub(crate) reset_emails: Arc<Semaphore>,
+    /// Files held in memory on their way to the store.
+    pub(crate) uploads: Arc<Semaphore>,
 }
 
 impl AppState {
@@ -93,6 +97,7 @@ impl AppState {
             sns_fetches: Arc::new(Semaphore::new(functions::MAX_CERTIFICATE_FETCHES)),
             turnstile_checks: Arc::new(Semaphore::new(net::MAX_TURNSTILE_CHECKS)),
             reset_emails: Arc::new(Semaphore::new(account::MAX_RESET_EMAILS_IN_PROGRESS)),
+            uploads: Arc::new(Semaphore::new(storage::MAX_UPLOADS_IN_PROGRESS)),
         }
     }
 }
@@ -143,6 +148,8 @@ pub fn app(state: AppState) -> axum::Router {
             HeaderName::from_static("range-unit"),
             HeaderName::from_static("accept-profile"),
             HeaderName::from_static("content-profile"),
+            HeaderName::from_static("x-upsert"),
+            header::CACHE_CONTROL,
         ])
         .expose_headers([
             HeaderName::from_static("content-range"),
@@ -152,5 +159,10 @@ pub fn app(state: AppState) -> axum::Router {
         .fallback(routes::not_found)
         .with_state(state)
         .layer(cors)
-        .layer(tower_http::trace::TraceLayer::new_for_http())
+        // The path only, never the query: links to files and the bounce endpoint carry a secret there.
+        .layer(
+            tower_http::trace::TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
+                tracing::debug_span!("request", method = %request.method(), path = request.uri().path())
+            }),
+        )
 }

@@ -30,6 +30,12 @@ alter role rest_authenticator set lock_timeout = '8s';
 alter role anon set statement_timeout = '3s';
 alter role authenticated set statement_timeout = '8s';
 alter role authenticator set statement_timeout = '8s';
+-- No just-in-time compilation for the API's sessions. The schema's access policies are very large expressions;
+-- once a table has enough rows for a query's estimated cost to pass jit_above_cost, Postgres compiles them for
+-- every such query, which was measured at about five seconds for a one-row lookup on storage.objects that takes
+-- a millisecond without it. These are short lookups: compiling can never pay for itself.
+alter role authenticator set jit = off;
+alter role rest_authenticator set jit = off;
 alter role authenticator set lock_timeout = '8s';
 
 create schema if not exists extensions;

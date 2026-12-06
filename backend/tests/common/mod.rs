@@ -56,6 +56,11 @@ pub fn config() -> Config {
         ses_sns_topic_arn: None,
         ses_sns_url_key: None,
         sns_endpoint: None,
+        s3_endpoint: None,
+        s3_bucket: None,
+        s3_access_key_id: None,
+        s3_secret_access_key: None,
+        s3_region: "ap-southeast-2".into(),
     }
 }
 

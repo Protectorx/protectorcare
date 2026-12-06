@@ -26,7 +26,7 @@ export default defineConfig(({ mode }) => {
       // ('self') and the browser's same-origin rules need no exceptions.
       proxy: env.API_PROXY_TARGET
         ? Object.fromEntries(
-            ["/auth/v1", "/rest/v1", "/functions/v1", "/v1"].map((path) => [path, { target: env.API_PROXY_TARGET, changeOrigin: false }]),
+            ["/auth/v1", "/rest/v1", "/functions/v1", "/storage/v1", "/v1"].map((path) => [path, { target: env.API_PROXY_TARGET, changeOrigin: false }]),
           )
         : undefined,
     },
