@@ -40,7 +40,7 @@ impl Scheduled {
 impl PortedFunctions for Scheduled {
     fn has(&self, name: &str) -> bool {
         match name {
-            "qualification-expiry-reminders" | "compliance-expiry-reminders" => true,
+            "qualification-expiry-reminders" | "compliance-expiry-reminders" | "deliver-webhooks" => true,
             // only where there is something to send with: otherwise the job is reported as not run here, not
             // recorded as a success every two minutes
             "process-email-queue" => email_dispatch::configured(&self.state),
@@ -65,6 +65,7 @@ impl PortedFunctions for Scheduled {
                     Err(e) => Err(e.to_string()),
                 },
                 "qualification-expiry-reminders" => qualification_expiry_reminders(&state).await,
+                "deliver-webhooks" => crate::webhooks::deliver_due(&state).await.map(|_| ()),
                 "compliance-expiry-reminders" => {
                     compliance_expiry_reminders(&state, Utc::now(), None).await.map(|_| ())
                 }

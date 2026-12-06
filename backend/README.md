@@ -358,11 +358,12 @@ Before switching it on:
     - `drain_email_queue`: one more pass of the email dispatcher (which also runs on its own timer), where
       SES is configured; recorded as failed when SES is refusing the account, so the job's history shows
       whether mail is going out.
+    - `deliver-webhooks`: see "Customer webhooks" below.
   - **Not yet, so this does not happen on this stack:** `childcare-compliance-daily-checks`,
-    `proda-refresh-keys` (PRODA device keys lapse and claims stop), `deliver-webhooks` and `dlq-processor`
-    (customer webhooks sit undelivered), `load-public-holidays` and `check_rate_updates_daily` (penalty rates
-    and the price guide, which feed billing and payroll), `refresh-provider-register-quarterly`,
-    `refresh-tenant-email-domains`.
+    `proda-refresh-keys` (PRODA device keys lapse and claims stop), `dlq-processor` (failed automation
+    events are not retried; it calls the `agent-trigger` function, which is not ported),
+    `load-public-holidays` and `check_rate_updates_daily` (penalty rates and the price guide, which feed
+    billing and payroll), `refresh-provider-register-quarterly`, `refresh-tenant-email-domains`.
   - **Deliberately not ported as it stands:** `run-scheduled-reports`. It reads any table a saved report
     names, with the service's rights and only a tenant filter (and the column list is passed through as
     written, which lets it reach related tables with no filter at all), and emails the rows to whatever
@@ -410,6 +411,47 @@ Known limits:
 - A job's `database` and `nodename` are ignored: every job runs in the one database.
 - What happens when the database is away for a minute, and when the job queue is full, have no tests of their
   own. A database built before this change needs rebuilding (`db/build.sh`): the run history has a new column.
+
+## Customer webhooks
+
+Events an organisation asked to be sent to an address of its own (`webhook_endpoints`, `webhook_deliveries`).
+Every five minutes the scheduled job sends up to 25 that are due (`src/webhooks.rs`). The contract with
+receivers is unchanged from the edge function:
+
+- a JSON body, with `X-Webhook-Event`, `X-Delivery-Id` and
+  `X-Signature: t=<epoch>,n=<nonce>,v1=<hex>`, where `v1` is HMAC-SHA256 of `<t>.<n>.<body>` under the
+  endpoint's secret (receivers should refuse anything older than five minutes);
+- delivered at least once (a run cut short between sending and recording sends again; `X-Delivery-Id` lets a
+  receiver drop the repeat);
+- a failure waits 2, 4, 8 ... minutes, at most a day, and the twelfth is the last;
+- ten failures in a row switch the endpoint off and tell the organisation's managers; redelivering from the
+  API console switches it back on.
+
+**This is the one place the service calls wherever a customer tells it to**, so:
+
+- only `https://`, no credentials in the address, no internal names (`localhost`, `.local`, `.internal`,
+  `.corp` and the like), no address that is private, loopback, link-local, a cloud metadata address, or any
+  of those written as IPv6;
+- **the host name is resolved once, here; every address it resolves to must be public; and the request is
+  made to exactly those addresses.** The edge function checked the name and then let the request resolve it
+  again, so a name that answered "public" to the check and "internal" to the request got through. If the name
+  cannot be resolved nothing is sent and the delivery is retried (the edge function sent on the name alone
+  when it could not resolve at all);
+- no proxy from the environment; a redirect is a failure and is never followed; ten seconds at most;
+- nothing of the service's own (no token, no cookie) is sent, and the receiver's answer is not read beyond
+  its status;
+- a delivery to an address that is not allowed is parked, and its endpoint switched off, so it cannot be used
+  to probe again.
+
+What to know:
+
+- Any port is allowed on a public address, as before.
+- The check is on addresses, not on who owns them: an organisation can point a webhook at any public
+  address, including this service's own public one.
+- What a receiver sees as the reason for a failed delivery is general ("could not connect", "timed out",
+  "HTTP 502"), not the network detail.
+- Not tested against a receiver on the public internet, only one standing in on this machine; and how a host
+  resolves is the operating system's resolver's answer.
 
 ## File storage
 

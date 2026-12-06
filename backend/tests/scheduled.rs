@@ -356,13 +356,17 @@ async fn a_job_that_posts_to_a_ported_function_runs_it_here_and_sends_nothing() 
 #[tokio::test]
 async fn the_functions_run_here_are_the_ported_ones_and_no_others() {
     let scheduled = Scheduled::new(state(1).await);
-    for name in ["qualification-expiry-reminders", "compliance-expiry-reminders"] {
+    for name in [
+        "qualification-expiry-reminders",
+        "compliance-expiry-reminders",
+        "deliver-webhooks",
+    ] {
         assert!(scheduled.has(name), "{name}");
     }
     for name in [
         "run-scheduled-reports",
         "scan-upload",
-        "deliver-webhooks",
+        "dlq-processor",
         "",
         "atomic-onboard",
         "tenant-email-domain",
