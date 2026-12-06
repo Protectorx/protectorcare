@@ -23,9 +23,12 @@ pub async fn begin<'a>(pool: &'a PgPool, caller: &Caller) -> Result<Transaction<
         }
     }
     // A role's own statement_timeout setting only applies at login, so it is set here for the transaction.
+    // Just-in-time compilation is switched off with it: compiling the schema's large access policies costs
+    // seconds per query and these are short lookups (see db/compat/00_roles.sql, which sets the same for the
+    // login; this makes it hold whatever the server was given).
     sqlx::query(
         "select set_config('role', $1, true), set_config('request.jwt.claims', $2, true), \
-                set_config('statement_timeout', $3, true)",
+                set_config('statement_timeout', $3, true), set_config('jit', 'off', true)",
     )
     .bind(caller.role.as_str())
     .bind(caller.claims.to_string())

@@ -159,5 +159,10 @@ pub fn app(state: AppState) -> axum::Router {
         .fallback(routes::not_found)
         .with_state(state)
         .layer(cors)
-        .layer(tower_http::trace::TraceLayer::new_for_http())
+        // The path only, never the query: links to files and the bounce endpoint carry a secret there.
+        .layer(
+            tower_http::trace::TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
+                tracing::debug_span!("request", method = %request.method(), path = request.uri().path())
+            }),
+        )
 }

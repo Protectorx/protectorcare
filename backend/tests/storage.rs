@@ -25,6 +25,7 @@ struct Shelf {
     fail_puts: AtomicBool,
     fail_deletes: AtomicBool,
     put_delay_ms: AtomicU64,
+    delete_delay_ms: AtomicU64,
 }
 
 impl Shelf {
@@ -74,6 +75,8 @@ async fn store_stub(shelf: Arc<Shelf>) -> String {
                         None => (StatusCode::NOT_FOUND, Bytes::new()),
                     },
                     "DELETE" => {
+                        let delay = shelf.delete_delay_ms.load(Ordering::Relaxed);
+                        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                         if shelf.fail_deletes.load(Ordering::Relaxed) {
                             return (StatusCode::INTERNAL_SERVER_ERROR, Bytes::new());
                         }
@@ -705,14 +708,15 @@ async fn a_link_serves_exactly_its_file_to_whoever_holds_it() {
 async fn in_a_bucket_that_requires_a_clean_scan_a_link_waits_for_it() {
     let w = world().await;
     let name = format!("{}/form.pdf", Uuid::new_v4());
-    let version = Uuid::new_v4();
+    let (id, version) = (Uuid::new_v4(), Uuid::new_v4());
     // as the intake function would have stored it (callers cannot upload to this bucket themselves)
     sqlx::query(
-        "insert into storage.objects (bucket_id, name, version, metadata) values ('intake-uploads', $1, $2, $3)",
+        "insert into storage.objects (bucket_id, name, version, metadata, id) values ('intake-uploads', $1, $2, $3, $4)",
     )
     .bind(&name)
     .bind(version.to_string())
     .bind(json!({ "mimetype": "application/pdf", "size": PDF.len() }))
+    .bind(id)
     .execute(&w.admin)
     .await
     .unwrap();
@@ -759,10 +763,13 @@ async fn in_a_bucket_that_requires_a_clean_scan_a_link_waits_for_it() {
         let mut derive = Hmac::<Sha256>::new_from_slice(SECRET.as_bytes()).unwrap();
         derive.update(b"protectorcare file link v1");
         let mut mac = Hmac::<Sha256>::new_from_slice(&derive.finalize().into_bytes()).unwrap();
-        mac.update(format!("{expires}\nintake-uploads\n{name}").as_bytes());
+        mac.update(format!("{expires}\nintake-uploads\n{}\n{name}", id.simple()).as_bytes());
         use base64::Engine;
         let signature = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
-        format!("/object/sign/intake-uploads/{name}?token={expires}.{signature}")
+        format!(
+            "/object/sign/intake-uploads/{name}?token={expires}.{}.{signature}",
+            id.simple()
+        )
     };
     let gets = w.shelf.count("GET");
     // not yet scanned: held back, and the store is not asked
@@ -1060,10 +1067,21 @@ async fn a_listing_shows_what_is_directly_inside_a_folder_of_what_the_caller_can
             "{prefix}: {text}"
         );
     }
-    let (_, listed) = w
-        .json("POST", None, "/object/list/files", json!({ "prefix": folder }))
-        .await;
-    assert_eq!(listed, json!([]));
+    // signed out: no listing at all, of any bucket (not even the one whose files anyone may look at)
+    for bucket in ["files", "avatars"] {
+        for token in [None, Some(ANON_KEY)] {
+            let (status, listed) = w
+                .json(
+                    "POST",
+                    token,
+                    &format!("/object/list/{bucket}"),
+                    json!({ "prefix": "" }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{bucket}");
+            assert!(!listed.is_array());
+        }
+    }
     w.done().await;
 }
 
@@ -1161,4 +1179,215 @@ async fn without_a_store_set_up_nothing_is_served() {
         let (status, body) = call(&state, method, path, Some(&token), body).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{method} {path}: {body}");
     }
+}
+
+#[tokio::test]
+async fn a_link_dies_with_its_file_even_when_the_name_is_used_again() {
+    let w = world().await;
+    let acme = w.tenant().await;
+    let (alice, bob) = (w.member(acme).await, w.member(acme).await);
+    let name = format!("{acme}/letter.pdf");
+    assert_eq!(
+        w.upload(&alice, "files", &name, "application/pdf", b"alice's letter")
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let link = w.link(&alice, "files", &name).await;
+    assert_eq!(&w.get(None, &link).await.2[..], b"alice's letter");
+
+    // the file is removed and someone else puts a different one under the same name
+    let (status, _) = w
+        .json(
+            "DELETE",
+            Some(&alice.token),
+            "/object/files",
+            json!({ "prefixes": [name] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        w.upload(&bob, "files", &name, "application/pdf", b"bob's payslip")
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let (status, _, bytes) = w.get(None, &link).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(
+        !bytes.windows(3).any(|w| w == b"bob"),
+        "the old link does not open the new file"
+    );
+    // a link made for the new file does
+    let fresh = w.link(&bob, "files", &name).await;
+    assert_eq!(&w.get(None, &fresh).await.2[..], b"bob's payslip");
+    assert_ne!(link, fresh);
+    w.done().await;
+}
+
+#[tokio::test]
+async fn work_in_hand_is_finished_when_the_caller_goes_away() {
+    let w = world().await;
+    let acme = w.tenant().await;
+    let alice = w.member(acme).await;
+    let name = format!("{acme}/hang-up.pdf");
+
+    // The caller hangs up while the bytes are on their way to the store: the upload is still finished, bytes and
+    // record together.
+    w.shelf.put_delay_ms.store(700, Ordering::Relaxed);
+    let abandoned = tokio::time::timeout(
+        std::time::Duration::from_millis(350),
+        w.upload(&alice, "files", &name, "application/pdf", PDF),
+    )
+    .await;
+    assert!(abandoned.is_err(), "the caller gave up before the answer");
+    assert_eq!(w.shelf.count("PUT"), 1, "the bytes were already on their way");
+    w.shelf.put_delay_ms.store(0, Ordering::Relaxed);
+    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+    let (version, _, _) = w.row("files", &name).await.expect("recorded although nobody waited");
+    assert_eq!(w.shelf.keys(), [format!("/pc-test/files/{version}")]);
+
+    // The caller hangs up while a removed file's bytes are being taken out of the store: they are still taken out.
+    w.shelf.delete_delay_ms.store(700, Ordering::Relaxed);
+    let abandoned = tokio::time::timeout(
+        std::time::Duration::from_millis(350),
+        w.json(
+            "DELETE",
+            Some(&alice.token),
+            "/object/files",
+            json!({ "prefixes": [name] }),
+        ),
+    )
+    .await;
+    assert!(abandoned.is_err());
+    assert!(w.row("files", &name).await.is_none(), "the row went first");
+    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+    assert!(w.shelf.keys().is_empty(), "and the bytes followed");
+    w.done().await;
+}
+
+#[tokio::test]
+async fn the_caller_s_right_is_asked_again_once_the_bytes_have_arrived() {
+    let w = world().await;
+    let acme = w.tenant().await;
+    let alice = w.member(acme).await;
+    let name = format!("{acme}/too-late.pdf");
+
+    // signed out everywhere while the file is on its way to the store
+    w.shelf.put_delay_ms.store(600, Ordering::Relaxed);
+    let (admin, id) = (w.admin.clone(), alice.id);
+    let sign_out = async move {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        sqlx::query("delete from auth.sessions where user_id = $1")
+            .bind(id)
+            .execute(&admin)
+            .await
+            .unwrap();
+    };
+    let ((status, body), ()) = tokio::join!(w.upload(&alice, "files", &name, "application/pdf", PDF), sign_out);
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(w.shelf.count("PUT"), 1, "the bytes had been stored");
+    assert!(w.row("files", &name).await.is_none(), "but were not recorded");
+    assert!(w.shelf.keys().is_empty(), "and were taken out again");
+    w.done().await;
+}
+
+#[tokio::test]
+async fn only_an_upload_may_be_large_and_the_smaller_rules_hold() {
+    let w = world().await;
+    let acme = w.tenant().await;
+    let alice = w.member(acme).await;
+
+    // a request that is not a file is small, signed in or not
+    let padding = "x".repeat(100 * 1024);
+    for token in [None, Some(alice.token.as_str())] {
+        for (method, path, body) in [
+            ("POST", "/object/list/files".to_string(), json!({ "prefix": padding })),
+            ("DELETE", "/object/files".to_string(), json!({ "prefixes": [padding] })),
+            (
+                "POST",
+                format!("/object/sign/files/{acme}/a.pdf"),
+                json!({ "expiresIn": 60, "pad": padding }),
+            ),
+        ] {
+            let (status, _) = w.json(method, token, &path, body).await;
+            assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{method} {path}");
+        }
+    }
+
+    // the bare bytes are held to the bucket's limit as the form is
+    let avatar = format!("{}/me.png", alice.id);
+    let raw = |bytes: Vec<u8>| {
+        Request::builder()
+            .method("POST")
+            .uri(format!("/storage/v1/object/avatars/{avatar}"))
+            .header("authorization", format!("Bearer {}", alice.token))
+            .header("content-type", "image/png")
+            .body(Body::from(bytes))
+            .unwrap()
+    };
+    assert_eq!(
+        w.send(raw(vec![7u8; 5 * 1024 * 1024 + 1])).await.0,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    assert!(w.row("avatars", &avatar).await.is_none());
+    assert_eq!(w.send(raw(b"face".to_vec())).await.0, StatusCode::OK);
+
+    // without "replace" a taken name is taken, even for the one person who could replace it
+    let (status, _) = w.upload(&alice, "avatars", &avatar, "image/png", b"another").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(&w.get(None, &format!("/object/avatars/{avatar}")).await.2[..], b"face");
+
+    // a name with hidden characters that change how it reads is not a name
+    let (status, _) = w
+        .upload(
+            &alice,
+            "files",
+            &format!("{acme}/invoice-\u{202E}fdp.exe"),
+            "application/pdf",
+            PDF,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // a row whose version looks like one of ours but has no bytes (as rows copied from elsewhere would): asked
+    // for once, not found; removing it removes the row and asks the store for that key only
+    let ghost = format!("{acme}/ghost.pdf");
+    let version = Uuid::new_v4();
+    sqlx::query("insert into storage.objects (bucket_id, name, version) values ('files', $1, $2)")
+        .bind(&ghost)
+        .bind(version.to_string())
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    let gets = w.shelf.count("GET");
+    assert_eq!(
+        w.get(Some(&alice.token), &format!("/object/files/{ghost}")).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        w.shelf.count("GET"),
+        gets + 1,
+        "asked once: the row had not changed, so not again"
+    );
+    let (_, removed) = w
+        .json(
+            "DELETE",
+            Some(&alice.token),
+            "/object/files",
+            json!({ "prefixes": [ghost] }),
+        )
+        .await;
+    assert_eq!(removed.as_array().map(Vec::len), Some(1));
+    let deletes: Vec<String> = w
+        .shelf
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(method, _, _)| method == "DELETE")
+        .map(|(_, path, _)| path.clone())
+        .collect();
+    assert_eq!(deletes, [format!("/pc-test/files/{version}")]);
+    w.done().await;
 }

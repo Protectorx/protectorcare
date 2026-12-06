@@ -239,8 +239,12 @@ impl Config {
             // Every stored file and the store's credentials' signatures go here: only HTTPS, or this machine.
             let local = reqwest::Url::parse(url)
                 .is_ok_and(|u| matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")));
+            // nothing after the host: a query or a fragment would swallow the bucket and key put after it
+            let bare = reqwest::Url::parse(url).is_ok_and(|u| {
+                u.path() == "/" && u.query().is_none() && u.fragment().is_none() && u.password().is_none()
+            });
             anyhow::ensure!(
-                is_origin(url) && (url.starts_with("https://") || local),
+                is_origin(url) && bare && (url.starts_with("https://") || local),
                 "S3_ENDPOINT must be https://host[:port] (or a local address), no path"
             );
         }
@@ -489,6 +493,9 @@ mod tests {
             ("S3_ENDPOINT", "http://s3.example.test"),
             ("S3_ENDPOINT", "https://s3.example.test/base"),
             ("S3_ENDPOINT", "https://user@s3.example.test"),
+            ("S3_ENDPOINT", "https://:pw@s3.example.test"),
+            ("S3_ENDPOINT", "https://s3.example.test#x"),
+            ("S3_ENDPOINT", "https://s3.example.test?x=1"),
             ("S3_BUCKET", "Has/Slash"),
             ("S3_BUCKET", "ab"),
             ("S3_BUCKET", "-leading"),

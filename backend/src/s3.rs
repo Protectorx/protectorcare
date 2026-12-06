@@ -131,6 +131,8 @@ impl<'a> Store<'a> {
     pub(crate) async fn get(&self, key: &str) -> Result<reqwest::Response, StoreError> {
         let response = self
             .request(reqwest::Method::GET, key, Bytes::new(), None)?
+            // the answer is streamed on to a caller, who may be on a slow line
+            .timeout(std::time::Duration::from_secs(900))
             .send()
             .await
             .map_err(Self::failed)?;

@@ -385,19 +385,31 @@ the caller, and touches the bytes only once the database has agreed.
   types are applied, the bytes go to the store under a fresh random key (`<bucket>/<uuid>`, recorded in the
   row's `version`; never anything of the file's name), and the row is written for real. If that fails, the
   bytes are taken out again. At most 8 uploads are held in memory at once; further ones wait 5 seconds and are
-  then asked to retry.
+  then asked to retry, and a file that has not fully arrived within 2 minutes gives its place up. Once the
+  file has arrived the rest is finished whether or not the caller is still there, so hanging up cannot leave
+  bytes without a record.
 - **Replace** needs the right to change the existing file. Only `avatars` gives it (to the owner); in every
   other bucket an upload to a name that is taken answers 409, with or without `x-upsert`.
 - **Download** (`GET /object/<bucket>/<name>`): the row is read as the caller; no row, no bytes.
 - **Link** (`POST /object/sign/<bucket>/<name>` with `{ "expiresIn": seconds }`, up to ten years): made only
-  for a file the caller can read at that moment. The link names exactly that bucket and file and its expiry,
-  under a signature made with a key derived from `JWT_SECRET` (so a link is never a sign-in token, nor the
-  reverse; changing `JWT_SECRET` ends every link). When a link is used there is no caller, so two things are
-  asked of the database again: the file still exists, and the upload scan is not holding it back (not yet
-  clean in a bucket whose scan mode is `enforce`, or found infected in any bucket).
+  for a file the caller can read at that moment. The link names exactly that bucket, name and stored file (the
+  row's id) and its expiry, under a signature made with a key derived from `JWT_SECRET` (so a link is never a
+  sign-in token, nor the reverse; changing `JWT_SECRET` ends every link). When a link is used there is no
+  caller, so two things are asked of the database again: that very file still exists (a different file later
+  put under the same name is not opened by an old link; a file *replaced* in place keeps its links), and the
+  upload scan is not holding it back (not yet clean in a bucket whose scan mode is `enforce`, or found
+  infected in any bucket). Files are served with `Referrer-Policy: no-referrer`, and request logs record
+  paths without their query, so a link's token is not written to them.
+  **A link cannot be taken back** short of removing the file or changing `JWT_SECRET`: it keeps working after
+  its maker signs out, leaves or loses access, for as long as it was made for. That is how Supabase's links
+  behave too; it is an open decision whether to cap lifetimes per bucket or re-check the maker's access.
 - **Remove** (`DELETE /object/<bucket>` with `{ "prefixes": [names] }`, at most 100): whole names only, and
-  only those the caller may remove; the rest are passed over. Rows go first, then the bytes.
+  only those the caller may remove; the rest are passed over. Rows go first, then the bytes (finished even if
+  the caller hangs up).
 - **List** (`POST /object/list/<bucket>`): what is directly inside a folder, of what the caller can read.
+  Signed-in callers only (the app never lists signed out, and the avatars bucket would otherwise give anyone
+  the id of every user).
+- Only an upload may be large; every other request body is limited to 64 KB.
 
 **Files are served so they cannot act as a page of this site.** The API shares the app's address, so an
 uploaded HTML or SVG file opened in a tab would otherwise run with the signed-in user's rights. Every file is
@@ -415,8 +427,13 @@ What to know:
   clean.
 - A failure between storing bytes and recording them (or between removing a row and its bytes) can leave
   bytes in the store that no row points to. They cannot be reached through the API; nothing sweeps them yet.
-- Rows written by Supabase's storage have no key of ours in `version`, so they answer 404: existing files
-  need copying across at cut-over, which is not built.
+- Rows written by Supabase's storage answer 404 here: their bytes are not in this store. Existing files need
+  copying across at cut-over (each to `<bucket>/<the row's version>`), which is not built.
+- A scan verdict belongs to a bucket and name, not to the bytes: a file removed and uploaded again under the
+  same name, or replaced in place, keeps the old verdict (the schema's trigger only enters new names). To be
+  fixed with the scanner port.
+- Names that could mislead are refused: control characters, backslashes, `.` and `..` folders, and invisible
+  characters that change how a name reads (text direction, zero width).
 - Not served: image resizing, resumable uploads, moving and copying, public buckets (there are none), and
   bucket management.
 - Local development: any S3-compatible server on this machine, for example MinIO, with `S3_ENDPOINT` set to
@@ -500,6 +517,13 @@ dashboard, all through the service. Anything that calls a function not yet porte
 Postgres 17, database encoding UTF8 with the ICU `en-US` collation (text ordering depends on it; one suite pins
 it), `wal_level = logical`, and the `pgcrypto`, `btree_gist` and `uuid-ossp` extensions. No other extension is
 needed. The `app.vault_key` setting must be supplied by the deployment.
+
+**Just-in-time compilation must be off for the API's logins** (`alter role authenticator set jit = off`, and the
+same for `rest_authenticator`; `db/compat/00_roles.sql` does it). The schema's access policies are very large
+expressions, and with JIT on Postgres compiles them for any query whose estimated cost passes
+`jit_above_cost`, which a table reaches after a few dozen rows. Measured on `storage.objects` with 88 rows: 5.2
+seconds for a one-row lookup, against 1 millisecond with JIT off. The service also switches it off in each
+request's transaction, but the data API's own connections rely on the role setting.
 
 ## Not built yet
 
