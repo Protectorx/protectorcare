@@ -81,5 +81,5 @@ revoke all on schema cron from public;
 revoke all on all tables in schema cron from public;
 revoke all on all sequences in schema cron from public;
 revoke all on all functions in schema cron from public;
-alter default privileges in schema cron revoke all on tables from public;
-alter default privileges in schema cron revoke all on functions from public;
+-- (Use of the schema is the gate that matters: without it nothing inside can be reached, whatever is later
+-- created there.)

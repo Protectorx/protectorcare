@@ -27,7 +27,8 @@ fn field(text: &str, low: u32, high: u32) -> Option<u64> {
     }
     for part in text.split(',') {
         let (range, step) = match part.split_once('/') {
-            Some((range, step)) => (range, step.parse::<u32>().ok().filter(|s| *s > 0)?),
+            // a step is a small plain number like any other (and so can never run the count off the end)
+            Some((range, step)) => (range, number(step).filter(|s| *s > 0)?),
             None => (part, 1),
         };
         let (from, to) = if range == "*" {
@@ -215,6 +216,8 @@ mod tests {
             "* * * 13 *",
             "* * * * 8",
             "*/0 * * * *",
+            "*/4294967295 * * * *",
+            "1-59/100 * * * *",
             "5-1 * * * *",
             "5/15 * * * *",
             "a * * * *",

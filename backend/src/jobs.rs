@@ -12,8 +12,10 @@
 //!   clocks say: a run is claimed by writing its (job, minute) to the run history, which holds each pair once.
 //! - A job never overlaps itself: each run is made under a lock on the job, and a job whose previous run is
 //!   still going when it comes due again is skipped that time.
-//! - Jobs do not wait for one another. A pass starts what is due and moves on; a slow job delays nothing but its
-//!   own next run. A few run at a time.
+//! - A pass starts what is due and moves on without waiting for it; a slow job delays nothing but its own next
+//!   run. A few run at a time, the rest wait their turn, and one that has waited too long is not started.
+//! - Once the service is stopping no job begins; those running are given a moment, then cancelled, and the
+//!   runner returns only when every one has its outcome on record.
 //! - A job that runs longer than the time limit is stopped and recorded as failed. The limit is enforced from
 //!   this side as well as by the database, so a command cannot lift it for itself.
 //! - A command that leaves a transaction open has done nothing (the transaction is rolled back), and is recorded
@@ -33,6 +35,7 @@ use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 use sqlx::{Connection, Executor};
 use std::collections::HashSet;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
@@ -50,6 +53,10 @@ const OWN_STATEMENT_SECONDS: u64 = 30;
 /// How long past a job's time limit this side waits before giving up on its connection.
 const GRACE_SECONDS: u64 = 30;
 
+fn own_limit() -> std::time::Duration {
+    std::time::Duration::from_secs(OWN_STATEMENT_SECONDS + 15)
+}
+
 #[derive(Clone)]
 pub struct Runner {
     pool: PgPool,
@@ -60,6 +67,10 @@ pub struct Runner {
     running: Arc<Semaphore>,
     /// Database process ids of the jobs running now, so that they can be stopped when the service stops.
     in_progress: Arc<Mutex<HashSet<i32>>>,
+    /// Job tasks started and not yet finished (waiting for a turn, running, or recording their outcome).
+    active: Arc<AtomicUsize>,
+    /// Set when the service is stopping: a job that has not begun does not begin.
+    stopping: Arc<AtomicBool>,
     /// Jobs already reported as not runnable, so each is reported once and not every minute.
     reported: Arc<Mutex<HashSet<i64>>>,
     /// When set, only jobs whose name starts with this are considered. For tests, which must not set the
@@ -117,9 +128,13 @@ impl Runner {
         let options = PgConnectOptions::from_str(database_url)?
             .application_name(APPLICATION_NAME)
             // the runner's own statements; a job's limit is set for the job, and reset with everything else
-            .options([("statement_timeout", limit.as_str()), ("lock_timeout", limit.as_str())]);
+            .options([("statement_timeout", limit.as_str()), ("lock_timeout", limit.as_str())])
+            // Nothing is kept prepared: each connection is wiped after a job (`discard all`), which would leave
+            // the driver holding names of statements the server no longer has.
+            .statement_cache_capacity(0);
         let pool = PgPoolOptions::new()
             .max_connections(MAX_RUNNING as u32 * 2 + 2)
+            .acquire_timeout(std::time::Duration::from_secs(OWN_STATEMENT_SECONDS))
             .connect_with(options)
             .await?;
         let (superuser,): (bool,) = sqlx::query_as("select rolsuper from pg_roles where rolname = current_user")
@@ -138,6 +153,8 @@ impl Runner {
             grace_seconds: GRACE_SECONDS,
             running: Arc::new(Semaphore::new(MAX_RUNNING)),
             in_progress: Arc::default(),
+            active: Arc::default(),
+            stopping: Arc::default(),
             reported: Arc::default(),
             only_named: None,
         })
@@ -162,11 +179,14 @@ impl Runner {
     /// Start every job due in the minute containing `minute`, and return without waiting for any of them.
     pub async fn start_due(&self, minute: DateTime<Utc>) -> Result<Vec<Started>, sqlx::Error> {
         let minute = minute.duration_trunc(Duration::minutes(1)).unwrap_or(minute);
-        let jobs: Vec<Job> = sqlx::query_as(
+        let listing = sqlx::query_as(
             "select jobid, schedule, command, jobname, username::text from cron.job where active order by jobid",
         )
-        .fetch_all(&self.pool)
-        .await?;
+        .fetch_all(&self.pool);
+        // bounded from this side too: a connection that has stopped answering must not stop the runner
+        let jobs: Vec<Job> = tokio::time::timeout(own_limit(), listing)
+            .await
+            .map_err(|_| sqlx::Error::PoolTimedOut)??;
 
         let mut started = Vec::new();
         for job in jobs {
@@ -209,8 +229,18 @@ impl Runner {
             }
             let runner = self.clone();
             let job_name = name.clone();
+            let queued = std::time::Instant::now();
+            self.active.fetch_add(1, Ordering::SeqCst);
             let task = tokio::spawn(async move {
-                let outcome = runner.run(&job, minute).await;
+                // counted down however the task ends, a panic included
+                struct Finished(Arc<AtomicUsize>);
+                impl Drop for Finished {
+                    fn drop(&mut self) {
+                        self.0.fetch_sub(1, Ordering::SeqCst);
+                    }
+                }
+                let _finished = Finished(runner.active.clone());
+                let outcome = runner.run(&job, minute, queued).await;
                 if let Outcome::Failed(why) = &outcome {
                     tracing::error!(job = job_name, why, "job runner: job failed");
                 }
@@ -236,10 +266,18 @@ impl Runner {
     }
 
     /// Run one job for one minute, on a connection of its own, and record what became of it.
-    async fn run(&self, job: &Job, minute: DateTime<Utc>) -> Outcome {
+    async fn run(&self, job: &Job, minute: DateTime<Utc>, queued: std::time::Instant) -> Outcome {
         let Ok(_turn) = self.running.acquire().await else {
             return Outcome::Failed("the runner is closed".into());
         };
+        // Its turn has come. If the service is stopping, or the turn was so long in coming that the minute it was
+        // for is past catching up, it does not begin: a job is not run long after it was due.
+        if self.stopping.load(Ordering::SeqCst) {
+            return Outcome::Failed("not started: the service is stopping".into());
+        }
+        if queued.elapsed() > std::time::Duration::from_secs(CATCH_UP_MINUTES as u64 * 60) {
+            return Outcome::Failed("not started: it waited too long for a turn behind other jobs".into());
+        }
         // The database may be briefly away (a restart, a failover): the job is not given up on at once.
         let mut attempt = 0;
         let mut conn = loop {
@@ -254,15 +292,26 @@ impl Runner {
         };
 
         // One run of a job at a time, across every instance: the lock lasts as long as this connection's session.
-        let locked: Result<(bool,), _> =
-            sqlx::query_as("select pg_try_advisory_lock(hashtextextended('job-runner:' || $1::text, 0))")
-                .bind(job.jobid)
-                .fetch_one(&mut *conn)
-                .await;
+        let locking = sqlx::query_as("select pg_try_advisory_lock(hashtextextended('job-runner:' || $1::text, 0))")
+            .bind(job.jobid)
+            .fetch_one(&mut *conn);
+        let locked: Result<(bool,), String> = match tokio::time::timeout(own_limit(), locking).await {
+            Ok(locked) => locked.map_err(|e| e.to_string()),
+            Err(_) => Err("no answer from the database".into()),
+        };
         match locked {
             Ok((true,)) => {}
-            Ok((false,)) => return Outcome::AlreadyDone,
-            Err(e) => return Outcome::Failed(format!("could not take the job's lock: {e}")),
+            Ok((false,)) => {
+                tracing::info!(
+                    job = job.jobname,
+                    "job runner: previous run still going, skipped this time"
+                );
+                return Outcome::AlreadyDone;
+            }
+            Err(e) => {
+                let _ = conn.detach().close_hard().await;
+                return Outcome::Failed(format!("could not take the job's lock: {e}"));
+            }
         }
         // Claim this minute's run. The run history holds each (job, minute) once, so whoever writes it first runs
         // the job and everyone else, on any instance and with any clock, finds it taken.
@@ -405,17 +454,30 @@ impl Runner {
             .lock()
             .map(|pids| pids.iter().copied().collect())
             .unwrap_or_default();
+        let mut first_error = None;
         for pid in &pids {
-            sqlx::query("select pg_cancel_backend($1)")
+            let cancelled = sqlx::query("select pg_cancel_backend($1)")
                 .bind(pid)
                 .execute(&self.pool)
-                .await?;
+                .await;
+            if let Err(e) = cancelled {
+                first_error.get_or_insert(e);
+            }
         }
-        Ok(pids.len())
+        match first_error {
+            None => Ok(pids.len()),
+            Some(e) => Err(e),
+        }
     }
 
-    fn jobs_in_progress(&self) -> usize {
-        self.in_progress.lock().map(|pids| pids.len()).unwrap_or(0)
+    /// Job tasks not yet finished: waiting for a turn, running, or recording their outcome.
+    pub fn unfinished(&self) -> usize {
+        self.active.load(Ordering::SeqCst)
+    }
+
+    /// From now on no job begins. (Those already running are not touched: see `cancel_running`.)
+    pub fn stop_starting(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
     }
 
     /// Run until `stopping` resolves: once a minute, start every job due since the last pass. Then stop the jobs
@@ -429,8 +491,10 @@ impl Runner {
         };
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(20));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        // the last minute whose jobs were started
-        let mut last = this_minute() - Duration::minutes(1);
+        // The last minute whose jobs were started. At start-up, the last few minutes are gone over again: a run is
+        // claimed once, so repeating a minute is harmless, and a restart that spanned 02:00 does not cost the
+        // jobs due at 02:00.
+        let mut last = this_minute() - Duration::minutes(CATCH_UP_MINUTES + 1);
         'ticks: loop {
             tokio::select! {
                 biased;
@@ -439,7 +503,7 @@ impl Runner {
             }
             let now = this_minute();
             let mut minute = (last + Duration::minutes(1)).max(now - Duration::minutes(CATCH_UP_MINUTES));
-            while minute <= now {
+            while minute <= now && !self.stopping.load(Ordering::SeqCst) {
                 // A pass only reads the job list and starts tasks. If it fails (the database is away), the minute
                 // is not counted as done: the next tick tries it again, for as long as it is within reach.
                 match self.start_due(minute).await {
@@ -458,21 +522,28 @@ impl Runner {
 
         // Stopping: nothing new is started. Jobs under way get a few seconds to finish, then are asked to stop,
         // so that each ends with its work rolled back and its run recorded, not cut off unrecorded.
+        // (Jobs still waiting for a turn see the flag when their turn comes and do not begin.)
+        self.stop_starting();
         for _ in 0..16 {
-            if self.jobs_in_progress() == 0 {
+            if self.unfinished() == 0 {
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
         match self.cancel_running().await {
             Ok(stopped) => tracing::warn!(stopped, "job runner: stopping, running jobs were asked to stop"),
-            Err(e) => tracing::error!(error = %e, "job runner: stopping, running jobs could not be asked to stop"),
+            Err(e) => tracing::error!(error = %e, "job runner: stopping, a running job could not be asked to stop"),
         }
-        for _ in 0..20 {
-            if self.jobs_in_progress() == 0 {
+        // until every task has finished, its outcome recorded
+        for _ in 0..32 {
+            if self.unfinished() == 0 {
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
+        tracing::error!(
+            unfinished = self.unfinished(),
+            "job runner: stopped with jobs unfinished"
+        );
     }
 }

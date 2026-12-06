@@ -83,7 +83,14 @@ async fn main() -> anyhow::Result<()> {
             let runner = protectorcare_api::jobs::Runner::connect(url, state.config.job_timeout_seconds).await?;
             let stopping = state.clone();
             Some(tokio::spawn(async move {
-                runner.run_forever(async move { stopping.stopping().await }).await
+                let stop = stopping.clone();
+                runner.run_forever(async move { stop.stopping().await }).await;
+                // it only ever returns when asked to stop; anything else must not pass unnoticed
+                if !stopping.is_stopping() {
+                    tracing::error!(
+                        "job runner: ended on its own; no scheduled job will run until the service restarts"
+                    );
+                }
             }))
         }
         None => {

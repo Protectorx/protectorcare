@@ -104,6 +104,11 @@ impl AppState {
         self.stop.notify_waiters();
     }
 
+    /// Whether the service has been asked to stop.
+    pub fn is_stopping(&self) -> bool {
+        self.shutting_down.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Resolves once the service has been asked to stop.
     pub async fn stopping(&self) {
         let notified = self.stop.notified();

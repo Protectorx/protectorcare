@@ -306,6 +306,9 @@ async fn a_failing_or_overlong_job_is_recorded_as_failed_and_holds_nothing_else_
     }
     assert!(w.marks(&endless).await.is_empty());
     assert_eq!(w.marks(&fine).await.len(), 1);
+    // the one that lifted its own limit was stopped in the database too, not left to finish unseen
+    tokio::time::sleep(std::time::Duration::from_secs(7)).await;
+    assert!(w.marks(&defiant).await.is_empty());
     // a failed run still counts as this minute's run: it is not tried again and again within the minute
     assert_eq!(outcome(&w.pass(now).await, &broken), Some(&Outcome::AlreadyDone));
     w.done().await;
@@ -375,6 +378,20 @@ async fn what_a_job_leaves_on_its_connection_does_not_reach_the_next_job_or_spoi
     for job in &clean {
         assert_eq!(outcome(&outcomes, job), Some(&Outcome::Succeeded), "{job}");
         assert_eq!(w.marks(job).await, as_the_runner(), "{job}");
+    }
+    // On connections that have all been used and wiped, the same judgements are still made, and for the same
+    // reason: an open transaction is named as one, whether it wrote anything or only read.
+    for (n, what) in ["begin; {mark}", "begin; select 1"].into_iter().enumerate() {
+        for round in 0..3 {
+            let name = w.job(&format!("open-again-{n}-{round}"), EVERY_MINUTE, what).await;
+            let outcomes = w.pass(now + Duration::minutes(2 + round)).await;
+            if n == 0 {
+                failed_with(&outcomes, &name, "left a transaction open");
+            } else {
+                // a transaction that changed nothing has nothing to lose
+                assert_eq!(outcome(&outcomes, &name), Some(&Outcome::Succeeded), "{name}");
+            }
+        }
     }
     w.done().await;
 }
@@ -554,10 +571,30 @@ async fn a_run_left_as_running_by_a_runner_that_stopped_is_closed() {
     w.done().await;
 }
 
+async fn all_runs(w: &World) -> Vec<String> {
+    sqlx::query_as::<_, (String,)>(
+        "select d.status from cron.job_run_details d join cron.job j on j.jobid = d.jobid where j.jobname like $1 || '%'",
+    )
+    .bind(&w.prefix)
+    .fetch_all(&w.admin)
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|(status,)| status)
+    .collect()
+}
+
 #[tokio::test]
 async fn when_the_service_stops_running_jobs_are_stopped_and_recorded_and_nothing_new_starts() {
     let w = world().await;
-    let long = w.job("long", EVERY_MINUTE, "select pg_sleep(60); {mark}").await;
+    // more long jobs than run at once: some are running when the stop comes, the rest are waiting for a turn
+    let mut long = Vec::new();
+    for n in 0..7 {
+        long.push(
+            w.job(&format!("long-{n}"), EVERY_MINUTE, "select pg_sleep(60); {mark}")
+                .await,
+        );
+    }
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let service = {
         let runner = w.runner.clone();
@@ -569,14 +606,14 @@ async fn when_the_service_stops_running_jobs_are_stopped_and_recorded_and_nothin
                 .await
         })
     };
-    // the runner's first pass starts the job
-    for _ in 0..50 {
-        if !w.runs(&long).await.is_empty() {
+    // the runner's first pass starts as many as run at once
+    for _ in 0..80 {
+        if all_runs(&w).await.len() >= 4 {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    assert_eq!(w.runs(&long).await, [("running".to_string(), None)]);
+    assert_eq!(all_runs(&w).await, ["running"; 4]);
 
     let before = std::time::Instant::now();
     stop.send(()).unwrap();
@@ -589,14 +626,84 @@ async fn when_the_service_stops_running_jobs_are_stopped_and_recorded_and_nothin
         "{:?}",
         before.elapsed()
     );
-    // the job was stopped, not left to run on unrecorded: its work is rolled back and its run says why
-    let runs = w.runs(&long).await;
-    assert_eq!(runs.len(), 1, "and nothing new was started");
-    assert_eq!(runs[0].0, "failed");
-    assert!(
-        runs[0].1.as_deref().unwrap().contains("canceling statement"),
-        "{runs:?}"
+    // By the time the runner has returned, every job that was running has been stopped and has its outcome on
+    // record; the ones that were waiting for a turn never began.
+    assert_eq!(w.runner.unfinished(), 0);
+    assert_eq!(
+        all_runs(&w).await,
+        ["failed"; 4],
+        "none left as running, none started after the stop"
     );
-    assert!(w.marks(&long).await.is_empty());
+    let (cancelled,): (i64,) = sqlx::query_as(
+        "select count(*) from cron.job_run_details d join cron.job j on j.jobid = d.jobid           where j.jobname like $1 || '%' and d.return_message like '%canceling statement%'",
+    )
+    .bind(&w.prefix)
+    .fetch_one(&w.admin)
+    .await
+    .unwrap();
+    assert_eq!(cancelled, 4);
+    for job in &long {
+        assert!(
+            w.marks(job).await.is_empty(),
+            "{job}: its work was rolled back or never begun"
+        );
+    }
+    w.done().await;
+}
+
+#[tokio::test]
+async fn a_runner_that_starts_goes_back_over_the_last_few_minutes() {
+    let w = world().await;
+    let now = Utc::now();
+    // due three minutes ago, while the service was restarting; and due ten minutes ago, too long ago to matter
+    let missed = w
+        .job(
+            "missed",
+            &format!("{} * * * *", (now - Duration::minutes(3)).minute()),
+            "{mark}",
+        )
+        .await;
+    let stale = w
+        .job(
+            "stale",
+            &format!("{} * * * *", (now - Duration::minutes(10)).minute()),
+            "{mark}",
+        )
+        .await;
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let service = {
+        let runner = w.runner.clone();
+        tokio::spawn(async move {
+            runner
+                .run_forever(async move {
+                    let _ = stopped.await;
+                })
+                .await
+        })
+    };
+    for _ in 0..80 {
+        if !w.marks(&missed).await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    stop.send(()).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(20), service)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(w.marks(&missed).await.len(), 1);
+    let (minutes_late,): (f64,) = sqlx::query_as(
+        "select extract(epoch from d.start_time - d.scheduled_for)::float8 / 60 from cron.job_run_details d            join cron.job j on j.jobid = d.jobid where j.jobname = $1",
+    )
+    .bind(&missed)
+    .fetch_one(&w.admin)
+    .await
+    .unwrap();
+    assert!(
+        (2.0..=4.5).contains(&minutes_late),
+        "recorded as the run for the minute it was due: {minutes_late}"
+    );
+    assert!(w.marks(&stale).await.is_empty());
     w.done().await;
 }

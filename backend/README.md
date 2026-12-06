@@ -301,18 +301,23 @@ minute it starts each command that is due and records the run in `cron.job_run_d
 
 - Jobs run as the login in `JOBS_DATABASE_URL`, on connections named `pg_cron` (which is how the schema
   recognises a scheduled job's writes). That login must own the schema's functions, as the `postgres` role did
-  under `pg_cron`. It must be a login of its own (start-up refuses the API's or the sign-in service's), and it
-  should not be a database superuser: with one, anything in `cron.job` could read files and run programs on the
-  database host. The service logs an error at start-up if it is.
+  under `pg_cron`. It must be a role of its own, different from the API's and the sign-in service's: start-up
+  refuses the same connection string, but only you can make sure it is not the same role under another one.
+  It should not be a database superuser: with one, anything in `cron.job` could read files and run programs on
+  the database host. The service logs an error at start-up if it is.
 - Whatever is in `cron.job` is run as written, with that login's full rights. The `username` on a job is a
   label and nothing more. Only the schema's owner can write to that table, or use the `cron` schema at all:
-  the compat layer revokes it from everyone else outright, and a test checks the catalogue for any role that
-  holds any right there. Never grant one.
+  the compat layer takes it away from PUBLIC outright and grants it to nobody, and a test checks the catalogue
+  for any role that holds any right there. Never grant one.
 - The connection must be a direct one, or a pooler in session mode. Through a pooler in transaction mode the
   per-job locks and settings would not hold.
 - Several instances can run. A job runs once for each minute it is due (the run history holds each job and
   minute once, so this does not depend on anyone's clock) and never overlaps itself.
-- Jobs do not wait for one another, four run at a time, and each is stopped at the time limit.
+- A pass starts what is due and does not wait for it. Four jobs run at a time; the rest wait their turn, and one
+  that has waited more than five minutes is not started.
+- Each job is stopped at the time limit.
+- At start-up the runner goes back over the last five minutes, so a restart that spans 02:00 does not cost the
+  jobs due at 02:00.
 - Times are UTC, as `pg_cron`'s were.
 
 Before switching it on:
@@ -337,22 +342,30 @@ Before switching it on:
 
 Known limits:
 
-- A minute is caught up only within five minutes. If the service is down at 02:00, a job due at 02:00 does not
-  run that day. (`pg_cron` did not catch up at all.)
-- A job whose previous run is still going when it comes due again is skipped that time. (`pg_cron` ran it when
-  the previous one finished.)
+- A minute is caught up only within five minutes. If the service is down from 01:55 to 02:10, a job due at
+  02:00 does not run that day. (`pg_cron` did not catch up at all.)
+- A job whose previous run is still going when it comes due again is skipped that time, with a line in the log
+  and no row in the run history. (`pg_cron` ran it when the previous one finished.)
+- Jobs that are not run (the 12 above, a schedule not understood, a job that waited too long for a turn) leave
+  no row in the run history either: the monitoring that reads it does not show them. They are in the log.
+- If four long jobs are all waiting on locks, nothing else starts until one ends or reaches the time limit.
 - Only five-field schedules of numbers, ranges, lists and steps are understood. Names (`jan`, `mon`),
   `@daily`, intervals in seconds, `$` and a step on a single number (`5/15`) are refused; such a job is
   reported once in the log and never run.
-- A command that begins a transaction and does not end it is rolled back and recorded as failed.
-- When the service is asked to stop, running jobs get about four seconds and are then cancelled, so each ends
-  rolled back and recorded as failed. If the process is killed outright instead, the database lets a running
-  statement finish; that run stays recorded as running and is closed as failed later by the next runner, even
-  though its work may have been kept. The job is not run twice for that minute either way.
+- A command that begins a transaction, changes something and does not end it is rolled back and recorded as
+  failed. One that only reads, or only sends a notification, inside an unfinished transaction is recorded as
+  succeeded (the notification is lost).
+- When the service is asked to stop, no job begins after that; running jobs get about four seconds and are
+  then cancelled, so each ends rolled back and recorded as failed. A command that commits part-way through
+  keeps what it committed. If the process is killed outright instead, the database lets a running statement
+  finish; that run stays recorded as running and is closed as failed later by the next runner, even though its
+  work may have been kept. The job is not run twice for that minute either way.
 - The database's time limit applies to each statement of a command. The runner's own limit (the same, plus
-  half a minute) applies to the command as a whole.
+  half a minute) applies to the command as a whole; past it the runner asks the database to cancel the job and
+  drops its connection.
 - A job's `database` and `nodename` are ignored: every job runs in the one database.
-- The runner's catch-up, and what happens when the database is away for a minute, have no tests of their own.
+- What happens when the database is away for a minute, and when the job queue is full, have no tests of their
+  own. A database built before this change needs rebuilding (`db/build.sh`): the run history has a new column.
 
 ## The bridge to the data API
 
