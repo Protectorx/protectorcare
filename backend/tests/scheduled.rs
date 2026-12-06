@@ -197,6 +197,14 @@ fn only_a_command_that_is_nothing_but_one_post_to_one_function_is_recognised() {
             .to_string(),
         "select net.http_post(body := '{}'::jsonb, url := 'https://x.test/functions/v1/works')".to_string(),
         "select net.http_post('https://x.test/functions/v1/works')".to_string(),
+        // a post inside a post, or one that is the tail of another statement
+        "select net.http_post(url := 'https://x.test/functions/v1/works', body := net.http_post(url := 'https://y.test/hook'))"
+            .to_string(),
+        "insert into public.t select net.http_post(url := 'https://x.test/functions/v1/works')".to_string(),
+        "explain analyze select net.http_post(url := 'https://x.test/functions/v1/works')".to_string(),
+        // an argument that only looks like the address
+        "select net.http_post(urlx := 'https://x.test/functions/v1/works')".to_string(),
+        "select net.http_post(url = 'https://x.test/functions/v1/works')".to_string(),
         // two posts, or two addresses
         format!("{};{}", post_to("works"), post_to("works")),
         "SELECT net.http_post(url := '/functions/v1/works' || '/functions/v1/fails')".to_string(),
