@@ -49,6 +49,7 @@ To start the service, set these and `cargo run` (it listens on `127.0.0.1:8787` 
 | `S3_REGION` | the region requests to the store are signed for (default `ap-southeast-2`) |
 | `AV_CLAMAV_URL` | the malware scanner: the address of the ClamAV wrapper in `/clamav` (`https://host[:port]`, or a local address). Unset: nothing is scanned |
 | `AV_CLAMAV_TOKEN` | the bearer token that scanner asks for |
+| `HOLIDAYS_ENDPOINT` | tests only (refused in a release build): a local stand-in for the public-holiday source |
 | `CLIENT_IP_HEADER` | the header in which the hosting layer reports the visitor's address, for example `cf-connecting-ip` or `x-forwarded-for`. Set it only when every request passes through that layer. Unset: the connection's own address is used |
 
 Settings are checked at start-up; an unsafe or meaningless value stops the service with the reason.
@@ -359,11 +360,26 @@ Before switching it on:
       SES is configured; recorded as failed when SES is refusing the account, so the job's history shows
       whether mail is going out.
     - `deliver-webhooks`: see "Customer webhooks" below.
-  - **Not yet, so this does not happen on this stack:** `childcare-compliance-daily-checks`,
-    `proda-refresh-keys` (PRODA device keys lapse and claims stop), `dlq-processor` (failed automation
-    events are not retried; it calls the `agent-trigger` function, which is not ported),
-    `load-public-holidays` and `check_rate_updates_daily` (penalty rates and the price guide, which feed
-    billing and payroll), `refresh-provider-register-quarterly`, `refresh-tenant-email-domains`.
+    - `load-public-holidays` (`src/holidays.rs`): loads Australian public holidays for last year to two years
+      ahead from Nager.Date into `public_holidays`. What the source says is checked before it is used (only
+      dates in the year asked for, known jurisdictions, names of sane length; an answer too large, not a list,
+      or with hundreds of holidays is not used). Nothing is ever removed. Changed from the edge function: **a
+      row a person entered or corrected is never overwritten**, only rows this loader wrote are updated (it
+      used to overwrite the name and source of whatever was there); and the run is recorded as failed when
+      this year or next could not be loaded (a later year not being published yet is normal).
+    - `childcare-compliance-daily-checks` (`src/childcare.rs`): for each organisation with childcare switched
+      on, marks educator qualifications past their date as expired and raises an event in `system_events`
+      for each qualification expiring within 90 days, overdue immunisation, expiring asthma or anaphylaxis
+      plan and overdue improvement-plan action, plus the day's summary; each once a day. The events have the
+      shape the edge function gave them. Changed: "today" is the organisation's own day by its time zone
+      (the dates used to be UTC's while the day's label was Sydney's, so the first hours of an Australian
+      morning worked from yesterday); one organisation's checks are one transaction; an organisation whose
+      checks fail fails the run. Nothing in this service acts on those events yet (that is the automation
+      functions, not ported).
+  - **Not yet, so this does not happen on this stack:** `proda-refresh-keys` (PRODA device keys lapse and
+    claims stop), `dlq-processor` (failed automation events are not retried; it calls the `agent-trigger`
+    function, which is not ported), `check_rate_updates_daily` (the price guide and award rates check),
+    `refresh-provider-register-quarterly`, `refresh-tenant-email-domains`.
   - **Deliberately not ported as it stands:** `run-scheduled-reports`. It reads any table a saved report
     names, with the service's rights and only a tenant filter (and the column list is passed through as
     written, which lets it reach related tables with no filter at all), and emails the rows to whatever

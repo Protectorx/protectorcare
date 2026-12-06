@@ -73,6 +73,8 @@ pub struct Config {
     pub av_clamav_url: Option<String>,
     /// The bearer token the scanner asks for.
     pub av_clamav_token: Option<String>,
+    /// Where public holidays are loaded from, instead of the published source. Only tests set it.
+    pub holidays_endpoint: Option<String>,
 }
 
 impl Config {
@@ -317,6 +319,21 @@ impl Config {
             );
         }
 
+        let holidays_endpoint = var("HOLIDAYS_ENDPOINT").filter(|u| !u.is_empty());
+        if let Some(url) = &holidays_endpoint {
+            // With this set, the holidays payroll works from come from wherever it points.
+            anyhow::ensure!(
+                cfg!(debug_assertions),
+                "HOLIDAYS_ENDPOINT is for tests and is refused in a release build"
+            );
+            let local = reqwest::Url::parse(url)
+                .is_ok_and(|u| matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")));
+            anyhow::ensure!(
+                is_origin(url) && local,
+                "HOLIDAYS_ENDPOINT is for tests: it must be a local address, scheme://host[:port]"
+            );
+        }
+
         let config = Self {
             database_url: required("DATABASE_URL")?,
             auth_database_url: required("AUTH_DATABASE_URL")?,
@@ -351,6 +368,7 @@ impl Config {
             s3_region,
             av_clamav_url,
             av_clamav_token,
+            holidays_endpoint,
         };
         anyhow::ensure!(
             config.job_timeout_seconds <= 24 * 3600,
@@ -496,6 +514,8 @@ mod tests {
             vec![("SES_SNS_TOPIC_ARN", "arn:aws:sns:s3:123456789012:topic")],
             vec![("SNS_ENDPOINT", "https://sns.example.test")],
             vec![("SNS_ENDPOINT", "http://127.0.0.1:1/path")],
+            vec![("HOLIDAYS_ENDPOINT", "https://holidays.example.test")],
+            vec![("HOLIDAYS_ENDPOINT", "http://127.0.0.1:1/path")],
         ] {
             assert!(config(&bad).is_err(), "{bad:?}");
         }
