@@ -443,42 +443,69 @@ the verdict is written to `upload_scans`. What a verdict *does* is the schema's 
 gate on buckets in `enforce` mode, the buckets' own policies, and the check a link makes when it is used. This
 replaces the `scan-upload` edge function and the HTTP call the schema queued to reach it.
 
-Every 15 seconds the service takes the newest 20 files still waiting (no entry yet, or `pending`) and, for
-each: fetches the bytes from the store, works out what kind of file they really are from their first bytes,
-records their SHA-256 and size, and sends them to the scanner.
+Every 15 seconds the service takes the newest files still `pending` (up to 20) and, for each: fetches the
+bytes from the store, works out what kind of file they really are from their first bytes, records their
+SHA-256 and size, and sends them to the scanner.
 
 - **The scanner is ClamAV behind the wrapper in `/clamav`**, the operator's own, in region. No file goes to a
-  third party; the file's name and owner are not sent, only its bytes.
-- **Only an explicit clean answer is clean**: status 200 with exactly `{"Status":"OK"}`. (The edge function
-  matched the answer loosely, so `"NOT OK"` would have read as clean.) An answer not understood, or a file the
-  scanner refuses (400, 413), is recorded as `error`: held back, and not retried by itself.
-- **A file that is not what its name says is not cleared**, whatever the scanner would say: a `.pdf` whose
-  bytes are not a PDF is recorded as `error` (`type_mismatch`) and never sent to the scanner. As before, an
-  extension outside the list the upload forms take (pdf, jpg, jpeg, png, webp, gif, doc, docx) is a mismatch
-  too; a name with no extension promises nothing.
-- **A scanner or store that is down is not a verdict.** The file stays `pending` for a later pass. After three
-  such failures in a row the pass stops, so an outage costs three calls every 15 seconds, not one per file.
-  (The edge function recorded a scanner outage as `error`, which nothing then retried.)
+  third party; the file's name and owner are not sent, only its bytes. The scanner has an HTTP client of its
+  own that takes no proxy from the environment and follows no redirect.
+- **Only an explicit clean answer is clean**: status 200 and `"Status":"OK"`. (The edge function matched the
+  answer loosely, so `"NOT OK"` would have read as clean.)
+- **Every file goes to the scanner, whatever it is called.** If the scanner finds something, the file is
+  `infected`. If it finds nothing but the bytes are not what the name's extension says (a `.pdf` that is not
+  a PDF), the file is `error` (`type_mismatch`), not clean. (The edge function did not scan such a file at
+  all, so in most buckets, where `error` blocks nothing, renaming malware kept it from ever being marked
+  infected.) As before, an extension outside the list the upload forms take (pdf, jpg, jpeg, png, webp, gif,
+  doc, docx) counts as a mismatch; a name with no extension promises nothing.
+- **No answer is not a verdict.** Scanner down, store down, bytes not in the store, an answer not understood,
+  a refusal, a time-out: the file stays `pending`. It is tried again after a wait that doubles each time (1
+  minute up to 30), and meanwhile the rest of the queue goes ahead of it, so files the scanner cannot get
+  through do not stand in front of the others. Three such failures in a row end a pass (an outage costs three
+  calls per pass, not one per file).
+- **A file is given up on only when the scanner is plainly working.** After 5 attempts without a verdict a
+  file is recorded as `error` (`no verdict after 5 attempts: <the last reason>`), but only if some other file
+  got a verdict since its first attempt. While the scanner answers nobody, nothing is given up, however long
+  that lasts. (The edge function recorded a scanner outage as `error` straight away, and nothing retried.)
 - **A verdict is for the bytes that were scanned.** It is written only if the file still has the version that
-  was read, under a lock on the file's row, and only over a `pending` entry. And when a name is uploaded again
-  (replaced in place, or removed and put back) its entry is put back to `pending` in the same transaction as
-  the upload, so an old `clean` never covers new bytes. This holds for uploads through this service; the
-  schema's own trigger still only makes an entry for a name it has not seen.
+  was read, under a lock on the file's row. A verdict arriving late does not overwrite one set meanwhile (by
+  an administrator, say), except `infected`, which always stands.
+- **New bytes under a name put its entry back to `pending`.** The schema's trigger now does this itself
+  (migration `20261206100000_upload_scan_follows_the_bytes`): on a new row, and on a row given a new version,
+  an existing entry's verdict and scan details are cleared (who the file belongs to is kept). Before, a file
+  removed and stored again kept its old `clean`, and one replaced in place was never entered for a scan. The
+  upload route does the same in its own transaction, so this also holds on a database that has not had the
+  migration yet; anything else that writes files relies on the migration.
 - **One scanner at a time**, however many instances run (an advisory lock held for the pass).
+- Files stored with no entry at all (before their bucket was scanned) are given one on the first pass after
+  start-up and then every 10 minutes, 500 at a time.
 
 What to know:
 
+- **To scan a file again**, set its entry back to waiting:
+  `update public.upload_scans set scan_status = 'pending' where bucket = '...' and path = '...'`
+  (or by `scan_status = 'error'` and `scan_detail`, for many at once after an incident).
+- **Copy existing files into the store before switching the scanner on at cut-over.** A file whose bytes are
+  not there is tried five times over about fifteen minutes and then recorded as `error`.
+- What is remembered about failed attempts is in the memory of the instance: after a restart every waiting
+  file is tried afresh.
 - Only ClamAV is ported. The edge function could also use Cloudmersive or Scanii (`AV_PROVIDER`); those are
   third parties and are not carried over.
-- A file recorded as `error` or `infected` stays that way until someone changes its entry; there is no
-  rescan request and no removal of infected files' bytes (the schema removes an infected file's row only in a
-  public bucket, of which there are none).
-- A file larger than 32 MB, or whose bytes are not in the store, is recorded as `error`.
-- The schema's `sweep-unscanned-uploads` job and its insert trigger still queue HTTP calls to the old
-  function in `net.http_request_queue`; nothing sends them, and nothing needs to.
-- With several failing files newest in the queue the three-failures rule can end a pass before older files
-  are reached; they are reached once the newer ones are settled or the scanner recovers.
-- Not tested against a real ClamAV wrapper, only a stand-in that answers as it does.
+- `/clamav/clamd.conf` now has `AlertExceedsMax yes`: an archive too large or too deep for ClamAV to look
+  through is reported as found, not passed as clean. It takes effect when the scanner is next deployed.
+  Encrypted archives and password-protected documents still pass as clean (ClamAV cannot look inside them);
+  whether to hold those back (`AlertEncrypted yes`) is a decision about how password-protected documents from
+  participants should be treated, and is left as it was.
+- Infected files' bytes are not removed (the schema removes an infected file's row only in a public bucket,
+  of which there are none).
+- A signed-in download (not a link) is governed by the bucket's own policy; in several buckets that policy
+  does not look at the verdict. That is the schema as it stands.
+- `pm-onboarding` and `sub-onboarding` have no scan mode set and are not scanned, as before.
+- The logs name a file by bucket and version, not by its name (names contain organisation ids and may contain
+  a person's name).
+- The schema's `sweep-unscanned-uploads` job and its triggers still queue HTTP calls to the old function in
+  `net.http_request_queue`. Nothing sends them. They must be removed before anything is built that does.
+- Not tested against a real ClamAV wrapper, only a stand-in that reads the form and answers as it does.
 
 ## The bridge to the data API
 
@@ -557,8 +584,9 @@ Postgres 17, database encoding UTF8 with the ICU `en-US` collation (text orderin
 it), `wal_level = logical`, and the `pgcrypto`, `btree_gist` and `uuid-ossp` extensions. No other extension is
 needed. The `app.vault_key` setting must be supplied by the deployment.
 
-**Just-in-time compilation must be off for the API's logins** (`alter role authenticator set jit = off`, and the
-same for `rest_authenticator`; `db/compat/00_roles.sql` does it). The schema's access policies are very large
+**Just-in-time compilation must be off**, for the database (`alter database <name> set jit = off`) or at least
+for the API's logins (`alter role authenticator set jit = off`, and the same for `rest_authenticator`);
+`db/compat/00_roles.sql` does both. The schema's access policies are very large
 expressions, and with JIT on Postgres compiles them for any query whose estimated cost passes
 `jit_above_cost`, which a table reaches after a few dozen rows. Measured on `storage.objects` with 88 rows: 5.2
 seconds for a one-row lookup, against 1 millisecond with JIT off. The service also switches it off in each

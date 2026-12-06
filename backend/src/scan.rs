@@ -7,13 +7,19 @@
 //! region: no file is ever sent to a third party.
 //!
 //! What it guarantees:
-//! - **Only an explicit clean answer is "clean".** Anything else (an answer not understood, a refusal, a
-//!   time-out, bytes that are not what the file's extension says) leaves the file held back.
-//! - **A scanner that is down is not a verdict.** The file stays `pending` and is tried again on a later pass;
-//!   a pass that meets several such failures in a row stops, so an outage costs a few calls, not one per file.
+//! - **Only an explicit clean answer is "clean"**: status 200 and `"Status":"OK"`. Nothing else is.
+//! - **Every file is put to the scanner**, whatever its name. A file whose bytes are not what its extension says
+//!   is not cleared even when the scanner finds nothing in it; if the scanner does find something, that is
+//!   what is recorded.
+//! - **No answer is not a verdict.** A scanner or store that is down, an answer not understood, a time-out:
+//!   the file stays `pending` and is tried again later, each time after a longer wait, so one file the scanner
+//!   cannot get through does not stand in front of the others. A pass that meets several such failures in a
+//!   row stops (an outage costs a few calls, not one per file). A file is given up on (`error`) only after
+//!   several attempts *and* only if other files were getting verdicts in the meantime, which is what tells a
+//!   bad file from a scanner that is down.
 //! - **A verdict is for the bytes that were scanned.** It is recorded only if the file still has the version
-//!   that was read (checked under a lock on the file's row), and only over a `pending` entry, so a verdict
-//!   arriving late cannot clear a file that has since been replaced, nor overwrite one set meanwhile.
+//!   that was read (checked under a lock on the file's row). A verdict arriving late does not overwrite one set
+//!   meanwhile, except that "infected" always stands.
 //! - **One scanner at a time**, however many instances of the service run.
 
 use crate::AppState;
@@ -23,13 +29,24 @@ use axum::body::Bytes;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 /// Files looked at in one pass.
-pub const BATCH: i64 = 20;
-/// Failures in a row that are no verdict (scanner or store unreachable) before a pass gives up.
+pub const BATCH: usize = 20;
+/// Failures in a row that are no verdict before a pass gives up.
 pub const FAILURES_BEFORE_PAUSE: usize = 3;
-/// How long the scanner may take over one file.
-const SCAN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+/// Attempts without a verdict after which a file is given up on, if the scanner was answering for others.
+pub const ATTEMPTS_BEFORE_GIVING_UP: u32 = 5;
+/// How long the scanner may take over one file, and the store to hand one over.
+const SCAN_TIMEOUT: Duration = Duration::from_secs(60);
+const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
+/// The wait after a first failed attempt; doubled after each further one, up to the longest.
+const FIRST_WAIT: Duration = Duration::from_secs(60);
+const LONGEST_WAIT: Duration = Duration::from_secs(30 * 60);
+/// Files with no entry at all (stored before their bucket was scanned) are looked for on the first pass and then
+/// every this many passes.
+const BACKFILL_EVERY: u64 = 40;
 
 pub fn configured(state: &AppState) -> bool {
     state.config.av_clamav_url.is_some() && Store::of(state).is_some()
@@ -42,10 +59,26 @@ pub struct Pass {
     pub infected: usize,
     /// Files given the verdict `error`: they stay held back and are not tried again by themselves.
     pub failed: usize,
-    /// Files left `pending` for a later pass.
+    /// Files tried and left `pending` for a later pass.
     pub left: usize,
     /// Why the pass ended early, if it did.
     pub stopped: Option<&'static str>,
+}
+
+/// What this instance remembers between passes about files that got no verdict. Kept in memory: after a restart
+/// every waiting file is simply tried afresh.
+#[derive(Default)]
+pub(crate) struct Memory {
+    tried: HashMap<String, Tried>,
+    /// When a verdict was last recorded for any file: proof the scanner was working then.
+    last_verdict: Option<Instant>,
+    passes: u64,
+}
+
+struct Tried {
+    attempts: u32,
+    first: Instant,
+    not_before: Instant,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -54,13 +87,6 @@ enum Verdict {
     Infected(String),
     /// Not clean, and trying again would not change it.
     Failed(String),
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Scanned {
-    Verdict(Verdict),
-    /// No verdict this time: the reason, for the log.
-    NotNow(String),
 }
 
 /// The kinds of file the scanner can tell apart by their first bytes.
@@ -112,8 +138,8 @@ fn short(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).take(200).collect()
 }
 
-/// What the scanner's answer means. Only `200` with exactly `"Status":"OK"` is clean.
-fn read_answer(status: u16, body: &[u8]) -> Scanned {
+/// What the scanner's answer means: clean, infected, or (`Err`) no verdict, with the reason.
+fn read_answer(status: u16, body: &[u8]) -> Result<Verdict, String> {
     let answer: Option<Value> = serde_json::from_slice(body).ok();
     let field = |name: &str| {
         answer
@@ -123,28 +149,27 @@ fn read_answer(status: u16, body: &[u8]) -> Scanned {
             .unwrap_or("")
     };
     match (status, field("Status")) {
-        (200, "OK") => Scanned::Verdict(Verdict::Clean),
+        (200, "OK") => Ok(Verdict::Clean),
         (200, "FOUND") => {
             let what = short(field("Description"));
-            Scanned::Verdict(Verdict::Infected(if what.is_empty() {
+            Ok(Verdict::Infected(if what.is_empty() {
                 "signature match".into()
             } else {
                 what
             }))
         }
-        // the scanner will not take this file, now or later (too large for it, or not a file it can read)
-        (400 | 413, _) => Scanned::Verdict(Verdict::Failed(format!("scanner refused the file ({status})"))),
-        (200, _) => Scanned::Verdict(Verdict::Failed("scanner gave an answer that was not understood".into())),
-        _ => Scanned::NotNow(format!("scanner answered {status}")),
+        (200, _) => Err("scanner gave an answer that was not understood".into()),
+        _ => Err(format!("scanner answered {status}")),
     }
 }
 
 /// Ask the scanner about `bytes`.
-async fn ask_scanner(state: &AppState, bytes: &Bytes) -> Scanned {
+async fn ask_scanner(state: &AppState, bytes: &Bytes) -> Result<Verdict, String> {
     let Some(base) = state.config.av_clamav_url.as_deref() else {
-        return Scanned::NotNow("no scanner configured".into());
+        return Err("no scanner configured".into());
     };
-    // the form by hand: one field named "file"
+    // The form by hand: one field named "file". The boundary is random for each request, so nothing in a file
+    // can pass itself off as the end of the field.
     let boundary = format!("----pc-scan-{}", uuid::Uuid::new_v4().simple());
     let mut body = Vec::with_capacity(bytes.len() + 256);
     body.extend_from_slice(
@@ -157,7 +182,7 @@ async fn ask_scanner(state: &AppState, bytes: &Bytes) -> Scanned {
     body.extend_from_slice(bytes);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     let mut request = state
-        .outbound
+        .scanner
         .post(format!("{base}/scan"))
         .timeout(SCAN_TIMEOUT)
         .header("content-type", format!("multipart/form-data; boundary={boundary}"))
@@ -165,16 +190,19 @@ async fn ask_scanner(state: &AppState, bytes: &Bytes) -> Scanned {
     if let Some(token) = state.config.av_clamav_token.as_deref() {
         request = request.bearer_auth(token);
     }
-    let response = match request.send().await {
-        Ok(response) => response,
-        Err(e) => return Scanned::NotNow(format!("scanner not reached: {}", e.without_url())),
-    };
+    let response = request
+        .send()
+        .await
+        .map_err(|e| format!("scanner not reached: {}", e.without_url()))?;
     let status = response.status().as_u16();
-    match response.bytes().await {
-        Ok(answer) if answer.len() <= 64 * 1024 => read_answer(status, &answer),
-        Ok(_) => Scanned::Verdict(Verdict::Failed("scanner gave an answer that was not understood".into())),
-        Err(e) => Scanned::NotNow(format!("scanner's answer was cut off: {}", e.without_url())),
+    if response.content_length().is_some_and(|n| n > 64 * 1024) {
+        return Err("scanner gave an answer that was not understood".into());
     }
+    let answer = response
+        .bytes()
+        .await
+        .map_err(|e| format!("scanner's answer was cut off: {}", e.without_url()))?;
+    read_answer(status, &answer)
 }
 
 async fn as_service(state: &AppState) -> Result<Transaction<'_, Postgres>, sqlx::Error> {
@@ -192,7 +220,13 @@ struct Candidate {
     bucket: String,
     name: String,
     version: Option<String>,
-    declared: Option<String>,
+}
+
+impl Candidate {
+    /// What the instance's memory knows this file by: its bytes, not its name.
+    fn remembered_as(&self) -> String {
+        format!("{}/{}", self.bucket, self.version.as_deref().unwrap_or(""))
+    }
 }
 
 struct Finding {
@@ -205,7 +239,7 @@ struct Finding {
 impl Finding {
     fn failed(why: &str) -> Self {
         Self {
-            verdict: Verdict::Failed(why.into()),
+            verdict: Verdict::Failed(short(why)),
             detected: None,
             sha256: None,
             size: None,
@@ -220,51 +254,56 @@ async fn examine(state: &AppState, store: &Store<'_>, file: &Candidate) -> Resul
         .as_deref()
         .and_then(|v| uuid::Uuid::parse_str(v).ok())
         .map(|v| format!("{}/{v}", file.bucket));
+    // Bytes that are not (or not yet) in the store are no verdict either: they may still be on their way.
     let Some(key) = key else {
-        return Ok(Finding::failed("download_failed"));
+        return Err("download_failed".into());
     };
-    let stored = match store.get(&key).await {
-        Ok(stored) => stored,
-        Err(StoreError::Missing) => return Ok(Finding::failed("download_failed")),
-        Err(StoreError::Failed(why)) => return Err(format!("store: {why}")),
+    let fetch = async {
+        let stored = match store.get(&key).await {
+            Ok(stored) => stored,
+            Err(StoreError::Missing) => return Err("download_failed".to_string()),
+            Err(StoreError::Failed(why)) => return Err(format!("store: {why}")),
+        };
+        if stored.content_length().is_some_and(|n| n > MAX_FILE_BYTES as u64) {
+            return Ok(None);
+        }
+        let bytes = stored
+            .bytes()
+            .await
+            .map_err(|e| format!("store: {}", e.without_url()))?;
+        Ok((bytes.len() <= MAX_FILE_BYTES).then_some(bytes))
     };
-    if stored.content_length().is_some_and(|n| n > MAX_FILE_BYTES as u64) {
+    let bytes = match tokio::time::timeout(FETCH_TIMEOUT, fetch).await {
+        Ok(fetched) => fetched?,
+        Err(_) => return Err("store: took too long".into()),
+    };
+    // larger than anything this service stores: nothing that will change
+    let Some(bytes) = bytes else {
         return Ok(Finding::failed("too_large"));
-    }
-    let bytes = stored
-        .bytes()
-        .await
-        .map_err(|e| format!("store: {}", e.without_url()))?;
-    if bytes.len() > MAX_FILE_BYTES {
-        return Ok(Finding::failed("too_large"));
-    }
+    };
     let detected = detected_type(&bytes);
     let sha256 = hex::encode(Sha256::digest(&bytes));
     let size = bytes.len() as i64;
-    let finding = |verdict| Finding {
+    let verdict = match ask_scanner(state, &bytes).await? {
+        // The scanner found nothing. The bytes must still be what the name's extension says they are: a file
+        // called .pdf that is something else is not passed to anyone.
+        Verdict::Clean => match extension(&file.name) {
+            Some(declared) if promised_type(&declared) != Some(detected) => {
+                Verdict::Failed(format!("type_mismatch declared={declared} detected={detected}"))
+            }
+            _ => Verdict::Clean,
+        },
+        other => other,
+    };
+    Ok(Finding {
         verdict,
         detected: Some(detected),
-        sha256: Some(sha256.clone()),
+        sha256: Some(sha256),
         size: Some(size),
-    };
-    // The bytes must be what the name's extension says they are: a file called .pdf that is something else is
-    // not passed to anyone, whatever the scanner would say about it.
-    if let Some(declared) = file.declared.as_deref().filter(|d| !d.is_empty())
-        && promised_type(declared) != Some(detected)
-    {
-        return Ok(finding(Verdict::Failed(format!(
-            "type_mismatch declared={} detected={detected}",
-            short(declared)
-        ))));
-    }
-    match ask_scanner(state, &bytes).await {
-        Scanned::Verdict(verdict) => Ok(finding(verdict)),
-        Scanned::NotNow(why) => Err(why),
-    }
+    })
 }
 
-/// Write a verdict, if the file is still the one that was scanned and still waiting for one. Returns whether it
-/// was written.
+/// Write a verdict, if the file is still the one that was scanned. Returns whether it was written.
 async fn record(state: &AppState, file: &Candidate, finding: &Finding) -> Result<bool, sqlx::Error> {
     let mut tx = as_service(state).await?;
     // The file's row is held as it is until the verdict is in: a replacement of the file waits, and then puts
@@ -284,6 +323,8 @@ async fn record(state: &AppState, file: &Candidate, finding: &Finding) -> Result
         Verdict::Infected(what) => ("infected", Some(what.as_str())),
         Verdict::Failed(why) => ("error", Some(why.as_str())),
     };
+    // Only over an entry still waiting: a verdict someone set meanwhile stands. Except that "infected" is
+    // written over anything: these are the very bytes, and the scanner found something in them.
     let written = sqlx::query(
         "insert into public.upload_scans as s \
            (bucket, path, declared_type, scan_status, scan_engine, scan_detail, detected_type, sha256, size_bytes, scanned_at) \
@@ -292,11 +333,11 @@ async fn record(state: &AppState, file: &Candidate, finding: &Finding) -> Result
            scan_status = excluded.scan_status, scan_engine = excluded.scan_engine, scan_detail = excluded.scan_detail, \
            detected_type = excluded.detected_type, sha256 = excluded.sha256, size_bytes = excluded.size_bytes, \
            scanned_at = excluded.scanned_at \
-         where s.scan_status = 'pending'",
+         where s.scan_status = 'pending' or excluded.scan_status = 'infected'",
     )
     .bind(&file.bucket)
     .bind(&file.name)
-    .bind(file.declared.as_deref())
+    .bind(extension(&file.name))
     .bind(status)
     .bind(detail)
     .bind(finding.detected)
@@ -308,8 +349,34 @@ async fn record(state: &AppState, file: &Candidate, finding: &Finding) -> Result
     Ok(written.rows_affected() == 1)
 }
 
-/// One pass: the newest files still waiting for a verdict, one after another.
+/// Give every file stored without a scan entry (before its bucket was scanned) an entry to wait in.
+async fn enter_unlisted(state: &AppState, under: &str) -> Result<u64, sqlx::Error> {
+    let mut tx = as_service(state).await?;
+    let entered = sqlx::query(
+        "insert into public.upload_scans (bucket, path, declared_type, scan_status, created_at) \
+         select o.bucket_id, o.name, lower(substring(o.name from '\\.([A-Za-z0-9]+)$')), 'pending', now() \
+           from storage.objects o \
+           join public.upload_scan_policy p on p.bucket = o.bucket_id and p.mode <> 'off' \
+          where starts_with(o.name collate \"C\", $1) \
+            and not exists (select 1 from public.upload_scans s where s.bucket = o.bucket_id and s.path = o.name) \
+          limit 500 \
+         on conflict (bucket, path) do nothing",
+    )
+    .bind(under)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(entered.rows_affected())
+}
+
+/// One pass: the newest files waiting for a verdict, one after another.
 pub async fn scan_pending(state: &AppState) -> Result<Pass, sqlx::Error> {
+    scan_pending_under(state, "").await
+}
+
+/// As `scan_pending`, for files whose names start with `under` only. Tests use it to stay among their own
+/// files in a database they share.
+pub async fn scan_pending_under(state: &AppState, under: &str) -> Result<Pass, sqlx::Error> {
     let mut pass = Pass::default();
     let Some(store) = Store::of(state) else {
         pass.stopped = Some("not_configured");
@@ -329,84 +396,158 @@ pub async fn scan_pending(state: &AppState) -> Result<Pass, sqlx::Error> {
         return Ok(pass);
     }
 
+    let backfill = {
+        let mut memory = state.scan_memory.lock().unwrap_or_else(|e| e.into_inner());
+        memory.passes += 1;
+        (memory.passes - 1).is_multiple_of(BACKFILL_EVERY)
+    };
+    if backfill {
+        let entered = enter_unlisted(state, under).await?;
+        if entered > 0 {
+            tracing::info!(entered, "upload scan: files stored without a scan entry were entered");
+        }
+    }
+
+    // Driven from the entries that are waiting (there is an index on the status), newest first.
     let mut tx = as_service(state).await?;
-    let waiting: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
-        "select o.bucket_id, o.name, o.version, s.declared_type \
-           from storage.objects o \
-           join public.upload_scan_policy p on p.bucket = o.bucket_id and p.mode <> 'off' \
-           left join public.upload_scans s on s.bucket = o.bucket_id and s.path = o.name \
-          where s.bucket is null or s.scan_status = 'pending' \
-          order by o.created_at desc \
-          limit $1",
+    let waiting: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "select o.bucket_id, o.name, o.version \
+           from public.upload_scans s \
+           join public.upload_scan_policy p on p.bucket = s.bucket and p.mode <> 'off' \
+           join storage.objects o on o.bucket_id = s.bucket and o.name = s.path collate \"C\" \
+          where s.scan_status = 'pending' and starts_with(s.path, $1) \
+          order by s.created_at desc \
+          limit 500",
     )
-    .bind(BATCH)
+    .bind(under)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
 
+    // Files tried lately without a verdict wait their time out; the rest of the queue goes ahead of them.
+    let due: Vec<Candidate> = {
+        let memory = state.scan_memory.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        waiting
+            .into_iter()
+            .map(|(bucket, name, version)| Candidate { bucket, name, version })
+            .filter(|file| {
+                memory
+                    .tried
+                    .get(&file.remembered_as())
+                    .is_none_or(|tried| tried.not_before <= now)
+            })
+            .take(BATCH)
+            .collect()
+    };
+
     let mut failures_in_a_row = 0;
-    for (bucket, name, version, declared) in waiting {
+    for file in due {
         if state.is_stopping() {
             pass.stopped = Some("shutting_down");
             break;
         }
-        // an entry the schema's trigger did not make (a file stored before scanning was switched on) has no
-        // declared type yet: it is read from the name, as the trigger would have
-        let declared = declared.or_else(|| extension(&name));
-        let file = Candidate {
-            bucket,
-            name,
-            version,
-            declared,
-        };
-        match examine(state, &store, &file).await {
+        let finding = match examine(state, &store, &file).await {
             Ok(finding) => {
                 failures_in_a_row = 0;
-                if !record(state, &file, &finding).await? {
-                    // replaced, removed or given a verdict meanwhile
-                    pass.left += 1;
-                    continue;
-                }
-                match finding.verdict {
-                    Verdict::Clean => pass.clean += 1,
-                    Verdict::Infected(what) => {
-                        pass.infected += 1;
-                        tracing::warn!(
-                            bucket = file.bucket,
-                            path = file.name,
-                            what,
-                            "upload scan: infected file held back"
-                        );
-                    }
-                    Verdict::Failed(why) => {
-                        pass.failed += 1;
-                        tracing::warn!(
-                            bucket = file.bucket,
-                            path = file.name,
-                            why,
-                            "upload scan: file could not be cleared"
-                        );
-                    }
-                }
+                finding
             }
             Err(why) => {
-                pass.left += 1;
-                failures_in_a_row += 1;
+                // No verdict. Remember the attempt; give the file up only if it has had its attempts and the
+                // scanner has been answering for other files since the first of them.
+                let given_up = {
+                    let mut memory = state.scan_memory.lock().unwrap_or_else(|e| e.into_inner());
+                    let now = Instant::now();
+                    let last_verdict = memory.last_verdict;
+                    let tried = memory.tried.entry(file.remembered_as()).or_insert(Tried {
+                        attempts: 0,
+                        first: now,
+                        not_before: now,
+                    });
+                    tried.attempts += 1;
+                    let wait = FIRST_WAIT
+                        .saturating_mul(1 << (tried.attempts - 1).min(10))
+                        .min(LONGEST_WAIT);
+                    tried.not_before = now + wait;
+                    tried.attempts >= ATTEMPTS_BEFORE_GIVING_UP && last_verdict.is_some_and(|at| at > tried.first)
+                };
                 tracing::warn!(
                     bucket = file.bucket,
-                    path = file.name,
+                    version = file.version,
                     why,
+                    given_up,
                     "upload scan: no verdict this time"
                 );
-                if failures_in_a_row >= FAILURES_BEFORE_PAUSE {
-                    pass.stopped = Some("scanner_or_store_unavailable");
-                    break;
+                if !given_up {
+                    pass.left += 1;
+                    failures_in_a_row += 1;
+                    if failures_in_a_row >= FAILURES_BEFORE_PAUSE {
+                        pass.stopped = Some("scanner_or_store_unavailable");
+                        break;
+                    }
+                    continue;
                 }
+                Finding::failed(&format!("no verdict after {ATTEMPTS_BEFORE_GIVING_UP} attempts: {why}"))
+            }
+        };
+        // One file's record failing (a busy database) is that file left for later, not the end of the pass.
+        let written = match record(state, &file, &finding).await {
+            Ok(written) => written,
+            Err(e) => {
+                tracing::error!(bucket = file.bucket, version = file.version, error = %e, "upload scan: verdict not recorded");
+                pass.left += 1;
+                continue;
+            }
+        };
+        {
+            let mut memory = state.scan_memory.lock().unwrap_or_else(|e| e.into_inner());
+            memory.tried.remove(&file.remembered_as());
+            if written && !matches!(finding.verdict, Verdict::Failed(_)) {
+                memory.last_verdict = Some(Instant::now());
+            }
+            // never more than a bounded amount remembered
+            if memory.tried.len() > 10_000 {
+                memory.tried.clear();
+            }
+        }
+        if !written {
+            // replaced, removed or given a verdict meanwhile
+            pass.left += 1;
+            continue;
+        }
+        match finding.verdict {
+            Verdict::Clean => pass.clean += 1,
+            Verdict::Infected(what) => {
+                pass.infected += 1;
+                tracing::warn!(
+                    bucket = file.bucket,
+                    version = file.version,
+                    what,
+                    "upload scan: infected file held back"
+                );
+            }
+            Verdict::Failed(why) => {
+                pass.failed += 1;
+                tracing::warn!(
+                    bucket = file.bucket,
+                    version = file.version,
+                    why,
+                    "upload scan: file could not be cleared"
+                );
             }
         }
     }
     turn.commit().await?;
     Ok(pass)
+}
+
+/// As if every wait after a failed attempt had run out. For tests, which cannot wait half an hour.
+pub fn waits_are_over(state: &AppState) {
+    let mut memory = state.scan_memory.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    for tried in memory.tried.values_mut() {
+        tried.not_before = now;
+    }
 }
 
 #[cfg(test)]
@@ -415,19 +556,16 @@ mod tests {
 
     #[test]
     fn only_an_explicit_ok_is_clean() {
-        assert_eq!(
-            read_answer(200, br#"{"Status":"OK"}"#),
-            Scanned::Verdict(Verdict::Clean)
-        );
+        assert_eq!(read_answer(200, br#"{"Status":"OK"}"#), Ok(Verdict::Clean));
         assert_eq!(
             read_answer(200, br#"{"Status":"FOUND","Description":"Eicar-Test-Signature"}"#),
-            Scanned::Verdict(Verdict::Infected("Eicar-Test-Signature".into()))
+            Ok(Verdict::Infected("Eicar-Test-Signature".into()))
         );
         assert_eq!(
             read_answer(200, br#"{"Status":"FOUND"}"#),
-            Scanned::Verdict(Verdict::Infected("signature match".into()))
+            Ok(Verdict::Infected("signature match".into()))
         );
-        // nothing that merely looks like "ok" is clean
+        // nothing that merely looks like "ok" is a verdict at all
         for body in [
             &br#"{"Status":"NOT OK"}"#[..],
             br#"{"Status":"ok"}"#,
@@ -441,32 +579,16 @@ mod tests {
             b"",
             b"<html>ok</html>",
         ] {
-            assert!(
-                matches!(read_answer(200, body), Scanned::Verdict(Verdict::Failed(_))),
-                "{}",
-                String::from_utf8_lossy(body)
-            );
+            assert!(read_answer(200, body).is_err(), "{}", String::from_utf8_lossy(body));
         }
-        // an OK body under any other status is not a verdict at all
-        for status in [201, 204, 301, 401, 403, 404, 429, 500, 502, 503] {
-            assert!(
-                matches!(read_answer(status, br#"{"Status":"OK"}"#), Scanned::NotNow(_)),
-                "{status}"
-            );
-        }
-        // a file the scanner will never take is settled as not cleared
-        for status in [400, 413] {
-            assert!(
-                matches!(
-                    read_answer(status, br#"{"Status":"OK"}"#),
-                    Scanned::Verdict(Verdict::Failed(_))
-                ),
-                "{status}"
-            );
+        // nor is an OK, or a FOUND, under any status but 200
+        for status in [201, 204, 301, 400, 401, 403, 404, 413, 429, 500, 502, 503] {
+            assert!(read_answer(status, br#"{"Status":"OK"}"#).is_err(), "{status}");
+            assert!(read_answer(status, br#"{"Status":"FOUND"}"#).is_err(), "{status}");
         }
         // a description is kept short and on one line
         let long = format!(r#"{{"Status":"FOUND","Description":"{}\nx"}}"#, "a".repeat(500));
-        let Scanned::Verdict(Verdict::Infected(what)) = read_answer(200, long.as_bytes()) else {
+        let Ok(Verdict::Infected(what)) = read_answer(200, long.as_bytes()) else {
             panic!("infected");
         };
         assert!(what.len() == 200 && !what.contains('\n'));

@@ -151,7 +151,8 @@ async fn main() -> anyhow::Result<()> {
     })
     .await?;
     let _ = tokio::time::timeout(std::time::Duration::from_secs(15), dispatching).await;
-    // (a scan cut short leaves its file waiting: it is scanned again after the restart)
+    // (No waiting for the scanner: a scan cut short when the process ends leaves its file waiting, and it is
+    // scanned again after the restart.)
     scanning.abort();
     // The job runner starts nothing new once told to stop, gives running jobs a few seconds, then asks the
     // database to stop them, so each ends rolled back and recorded.

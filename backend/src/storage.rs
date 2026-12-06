@@ -496,9 +496,11 @@ async fn store_and_record(
         let mut tx = db::begin(&state.pool, caller).await?;
         let done = record(&mut tx, &new).await.map_err(refused_by_database)?;
         // A scan verdict is for the bytes that were scanned. If this name already has one (the file was
-        // replaced, or removed and put back), it does not carry over to the new bytes. The schema's own trigger
-        // only makes an entry for a new name, so the old one is put back to waiting here, in the same
-        // transaction as the record, as the service (a caller may not write scan entries).
+        // replaced, or removed and put back), it does not carry over to the new bytes: the entry is put back to
+        // waiting, in the same transaction as the record, as the service (a caller may not write scan entries).
+        // The schema's trigger does the same from migration 20261206100000 on; this makes it hold on a database
+        // that has not had that migration yet. It is the last thing done in this transaction: nothing may be
+        // added after it, since it would run with the service's rights.
         sqlx::query("select set_config('role', 'service_role', true)")
             .execute(&mut *tx)
             .await?;

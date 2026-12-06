@@ -36,6 +36,9 @@ alter role authenticator set statement_timeout = '8s';
 -- a millisecond without it. These are short lookups: compiling can never pay for itself.
 alter role authenticator set jit = off;
 alter role rest_authenticator set jit = off;
+-- And for the database as a whole: the scheduled jobs and the SQL regression suites run as other logins and meet
+-- the same policies (a suite that takes seconds ran for over twenty minutes with it on).
+do $$ begin execute format('alter database %I set jit = off', current_database()); end $$;
 alter role authenticator set lock_timeout = '8s';
 
 create schema if not exists extensions;
