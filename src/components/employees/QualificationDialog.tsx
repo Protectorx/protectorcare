@@ -77,7 +77,6 @@ export function QualificationDialog({ open, onOpenChange, employeeId, initial }:
     const segs: string[] = [];
     if (caps.ndis) segs.push("ndis");
     if (caps.agedCare) segs.push("aged_care");
-    if (caps.childcare) segs.push("childcare");
     return segs;
   }, [caps]);
 

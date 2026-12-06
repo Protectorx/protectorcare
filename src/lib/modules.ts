@@ -3,12 +3,12 @@ import {
   UserCircle, FolderKanban, Megaphone, Headphones, Store,
   CalendarDays, FileText, CheckSquare,
   Truck, Sparkles, Shield, Workflow, BarChart3, Settings,
-  Webhook, Activity, Building2, Receipt, CreditCard, BookOpen,
+  Webhook, Activity, Building2, CreditCard, BookOpen,
   Clock, Briefcase, UserPlus, Car, ClipboardCheck, MessageCircle,
   Mail, Calendar, Star, Target, Landmark,
   Boxes, Search, Lightbulb, MapPin, Award,
   Bot, Eye, ArrowUpDown, ShieldAlert, Home, GitBranch,
-  Heart, FileSignature, Repeat, Send, Baby, Plug, MapPin as MapPinIcon,
+  Heart, FileSignature, Repeat, Send, Plug, MapPin as MapPinIcon,
   type LucideIcon,
 } from "lucide-react";
 
@@ -59,10 +59,6 @@ export const MODULE_REGISTRY: ERPModule[] = [
   // include — so a paying Starter tenant was locked out of four advertised modules. They work off
   // the worker records every tenant has; "hr" is the Employees admin surface, not a prerequisite.
   { id: "planning", name: "Rostering", description: "Drag-and-drop shift scheduling with SCHADS coverage and geofencing", icon: Calendar, route: "/planning", category: "care", status: "installed", version: "1.0.0", permissions: ["view_planning"], isPaid: true },
-  // Childcare / Early Learning DROPPED from the active product (2026-07) — hidden from the
-  // sidebar and routed to the coming-soon page. Tables + code retained (reversible).
-  { id: "childcare", name: "Childcare", description: "Centre & family day care, bookings, daily reports, attendance, immunisation, ACECQA quality, NQF/NQS, QIP, parent portal", icon: Baby, route: "/childcare", category: "care", status: "coming_soon", version: "1.0.0", permissions: ["view_clients"], isPaid: true, dependencies: ["client-management"] },
-  { id: "childcare-billing", name: "Childcare Billing", description: "CCS subsidy claims, daily reports, and CCS provider setup", icon: Receipt, route: "/childcare/billing", category: "care", status: "coming_soon", version: "1.0.0", permissions: ["view_finance"], dependencies: ["childcare"] },
 
   // ── Finance ──
   { id: "finance", name: "Accounting", description: "Accounting, journals, NDIS invoice generation, and reconciliation", icon: DollarSign, route: "/finance", category: "finance", status: "installed", version: "1.0.0", permissions: ["view_finance", "edit_finance"] },

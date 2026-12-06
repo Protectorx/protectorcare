@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/contexts/AuthContext";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,9 +12,6 @@ import { toast } from "sonner";
 import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
 import { Plus, Calendar, Copy, Trash2 } from "lucide-react";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
-import { useTenantCapabilities } from "@/hooks/use-tenant-capabilities";
-import { useCanRosterEducator } from "@/hooks/use-can-roster-educator";
-import { RosteringBlockAlert } from "@/components/childcare/RosteringBlockAlert";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { useActiveSegment } from "@/contexts/ActiveSegmentContext";
 import { normalizeSegment, segmentOf, terminologyFor, type Segment } from "@/lib/segment-config";
@@ -29,36 +25,16 @@ const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", 
  *  fills — the week on screen in the Schedule; the current week when omitted. */
 export default function RosteringTab({ segment, weekStart: targetWeek }: { segment?: string; weekStart?: string }) {
   const qc = useQueryClient();
-  const { tenantId, user, roles } = useAuth();
-  const { childcare } = useTenantCapabilities();
   // Segment for labels + the client picker: an explicit prop wins, else the app-wide active
-  // segment. (Early Learning never reaches this tab — ClientManagement renders its own module.)
+  // segment.
   const { activeSegment } = useActiveSegment();
   const viewSegment: Segment | null = normalizeSegment(segment) ?? normalizeSegment(activeSegment);
   const t = terminologyFor(viewSegment ?? "ndis");
-  const isAdmin = roles.includes("platform_admin") || roles.includes("company_admin");
   const [open, setOpen] = useState(false);
   const [shiftOpen, setShiftOpen] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState<string | null>(null);
   const [form, setForm] = useState({ name: "", recurrence_pattern: "weekly" });
   const [shiftForm, setShiftForm] = useState({ client_id: "", employee_id: "", day_of_week: "1", start_time: "09:00", end_time: "17:00" });
-
-  // Template shifts have no concrete date — use today as the reference for the
-  // qualification check ("could this educator work this template right now").
-  // The per-shift check in the Schedule's shift form re-validates against the actual date
-  // when the template is later expanded.
-  const todayAtTime = useMemo(() => {
-    if (!shiftForm.start_time) return "";
-    return `${new Date().toISOString().slice(0, 10)}T${shiftForm.start_time}:00`;
-  }, [shiftForm.start_time]);
-
-  const rosterCheck = useCanRosterEducator({
-    employeeId: shiftForm.employee_id,
-    shiftStart: todayAtTime,
-    enabled: childcare && !!shiftForm.employee_id && !!shiftForm.start_time,
-  });
-
-  const isBlocked = !!(childcare && rosterCheck.data && !rosterCheck.data.ok);
 
   const { data: templates } = useQuery({
     queryKey: ["roster-templates"],
@@ -143,73 +119,6 @@ export default function RosteringTab({ segment, weekStart: targetWeek }: { segme
       setShiftOpen(false);
       setShiftForm({ client_id: "", employee_id: "", day_of_week: "1", start_time: "09:00", end_time: "17:00" });
       toast.success("Shift added to template");
-    },
-    onError: (e: any) => toast.error(e.message),
-  });
-
-  const addShiftWithOverride = useMutation({
-    mutationFn: async ({ justification }: { justification: string }) => {
-      if (!rosterCheck.data || rosterCheck.data.ok) {
-        throw new Error("Override called but no block detected");
-      }
-      const { data: profile } = await supabase.from("profiles").select("tenant_id").single();
-      const _tenantId = tenantId || profile?.tenant_id;
-      if (!_tenantId) throw new Error("No tenant");
-
-      // Today-anchored start/end ISO strings for the audit row.
-      const today = new Date().toISOString().slice(0, 10);
-      const shiftStartIso = `${today}T${shiftForm.start_time}:00`;
-      const shiftEndIso = `${today}T${shiftForm.end_time}:00`;
-
-      // 1. Append-only override audit row.
-      const { error: ovErr } = await dbUntyped
-        .from("childcare_rostering_overrides")
-        .insert({
-          tenant_id: _tenantId,
-          employee_id: shiftForm.employee_id,
-          shift_start: shiftStartIso,
-          shift_end: shiftEndIso,
-          blocked_reasons: rosterCheck.data.reasons,
-          override_justification: justification,
-          overridden_by: user?.id,
-        });
-      if (ovErr) throw ovErr;
-
-      // 2. General audit log.
-      await dbUntyped.from("audit_logs").insert({
-        tenant_id: _tenantId,
-        user_id: user?.id,
-        action: "childcare_rostering_override",
-        entity_type: "roster_template_shifts",
-        entity_id: null,
-        new_data: {
-          template_id: selectedTemplate,
-          employee_id: shiftForm.employee_id,
-          day_of_week: parseInt(shiftForm.day_of_week),
-          start_time: shiftForm.start_time,
-          blocked_reasons: rosterCheck.data.reasons,
-          justification,
-          note: "Template shift override; per-shift re-check applies on expansion",
-        },
-      });
-
-      // 3. Add the template shift.
-      await insertMutation("roster_template_shifts", {
-        tenant_id: _tenantId,
-        template_id: selectedTemplate,
-        client_id: shiftForm.client_id || null,
-        employee_id: shiftForm.employee_id || null,
-        day_of_week: parseInt(shiftForm.day_of_week),
-        start_time: shiftForm.start_time,
-        end_time: shiftForm.end_time,
-      });
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["roster-template-shifts"] });
-      qc.invalidateQueries({ queryKey: ["can-roster-educator"] });
-      setShiftOpen(false);
-      setShiftForm({ client_id: "", employee_id: "", day_of_week: "1", start_time: "09:00", end_time: "17:00" });
-      toast.success("Template shift added with regulatory override (logged)");
     },
     onError: (e: any) => toast.error(e.message),
   });
@@ -418,21 +327,10 @@ export default function RosteringTab({ segment, weekStart: targetWeek }: { segme
                 <SelectContent>{employees?.map(e => <SelectItem key={e.id} value={e.id}>{e.full_name}</SelectItem>)}</SelectContent>
               </Select>
             </div>
-            {isBlocked && rosterCheck.data && (
-              <RosteringBlockAlert
-                reasons={rosterCheck.data.reasons}
-                canOverride={isAdmin}
-                onOverride={async (justification) => {
-                  await addShiftWithOverride.mutateAsync({ justification });
-                }}
-                isOverriding={addShiftWithOverride.isPending}
-                contextNote="This block is checked against today's date. Individual shifts created from this template will be re-checked against their actual date."
-              />
-            )}
             <Button
               className="w-full"
               onClick={() => addShift.mutate()}
-              disabled={addShift.isPending || isBlocked}
+              disabled={addShift.isPending}
             >
               Add Shift
             </Button>

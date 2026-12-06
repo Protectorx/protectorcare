@@ -7,21 +7,18 @@ import { describe, it, expect } from "vitest";
  * the public hook shape. This is the same logic used inside the hook body.
  */
 type Row = { capability: string; enabled: boolean };
-type CareSegment = "ndis" | "aged_care" | "early_learning";
+type CareSegment = "ndis" | "aged_care";
 
 function deriveCapabilities(rows: Row[]) {
   const map = new Map(rows.map((r) => [r.capability, r.enabled]));
   const ndis = map.get("care.ndis") ?? false;
   const agedCare = map.get("care.aged_care") ?? false;
-  const childcare = map.get("care.childcare") ?? false;
   const availableSegments: CareSegment[] = [];
   if (ndis) availableSegments.push("ndis");
   if (agedCare) availableSegments.push("aged_care");
-  if (childcare) availableSegments.push("early_learning");
   return {
     ndis,
     agedCare,
-    childcare,
     availableSegments,
     hasMultiple: availableSegments.length >= 2,
   };
@@ -32,7 +29,6 @@ describe("useTenantCapabilities derivation", () => {
     const r = deriveCapabilities([]);
     expect(r.ndis).toBe(false);
     expect(r.agedCare).toBe(false);
-    expect(r.childcare).toBe(false);
     expect(r.availableSegments).toEqual([]);
     expect(r.hasMultiple).toBe(false);
   });
@@ -41,7 +37,6 @@ describe("useTenantCapabilities derivation", () => {
     const r = deriveCapabilities([
       { capability: "care.ndis", enabled: true },
       { capability: "care.aged_care", enabled: false },
-      { capability: "care.childcare", enabled: false },
     ]);
     expect(r.ndis).toBe(true);
     expect(r.availableSegments).toEqual(["ndis"]);
@@ -52,18 +47,17 @@ describe("useTenantCapabilities derivation", () => {
     const r = deriveCapabilities([
       { capability: "care.ndis", enabled: true },
       { capability: "care.aged_care", enabled: true },
-      { capability: "care.childcare", enabled: false },
     ]);
     expect(r.hasMultiple).toBe(true);
     expect(r.availableSegments).toEqual(["ndis", "aged_care"]);
   });
 
-  it("availableSegments preserves NDIS → AgedCare → EarlyLearning ordering", () => {
+  it("availableSegments preserves NDIS → AgedCare ordering and ignores capabilities that are not segments", () => {
     const r = deriveCapabilities([
-      { capability: "care.childcare", enabled: true },
-      { capability: "care.ndis", enabled: true },
+      { capability: "care.aged_care_residential", enabled: true },
       { capability: "care.aged_care", enabled: true },
+      { capability: "care.ndis", enabled: true },
     ]);
-    expect(r.availableSegments).toEqual(["ndis", "aged_care", "early_learning"]);
+    expect(r.availableSegments).toEqual(["ndis", "aged_care"]);
   });
 });

@@ -33,7 +33,6 @@ const SECTIONS: Section[] = [
     title: "Claiming & billing",
     rows: [
       { label: "PRODA B2B (NDIS)", values: [true, true, true, true] },
-      { label: "CCS submission (Childcare)", values: [true, true, true, true] },
       { label: "HCP service records (Aged Care)", values: [true, true, true, true] },
       { label: "In-platform claiming, no per-claim fees", values: [true, true, true, true] },
       { label: "Basiq direct debit", values: [true, true, true, true] },
@@ -46,7 +45,6 @@ const SECTIONS: Section[] = [
       { label: "Rostering hard-block on expired qualifications", values: [true, true, true, true] },
       { label: "Compliance dashboard", values: [false, true, true, true] },
       { label: "Audit trail exports", values: [false, true, true, true] },
-      { label: "NQF / QIP (Childcare)", values: [false, true, true, true] },
     ],
   },
   {

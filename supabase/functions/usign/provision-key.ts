@@ -1,7 +1,7 @@
 // USIGN — provision the PLATFORM signing authority (one-time). Generates an RSA
 // keypair server-side, stores the private key in Vault via usign_set_signing_key,
 // and returns only the public JWK + fingerprint. Platform-admin only. Mirrors
-// ccss-set-key / the proda-activate-device pattern. The private key never leaves
+// the proda-activate-device pattern. The private key never leaves
 // the server.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { generateRsaKeyPair } from "../_shared/proda.ts";

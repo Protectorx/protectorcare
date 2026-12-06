@@ -26,7 +26,7 @@ const sahItems: BillingItem[] = [
 ];
 
 describe("segment vocabulary", () => {
-  it("only models NDIS and aged care (childcare is benched)", () => {
+  it("only models NDIS and aged care (legacy stored values are not segments)", () => {
     expect([...SEGMENTS]).toEqual(["ndis", "aged_care"]);
     expect(DEFAULT_SEGMENT).toBe("ndis");
     expect(isSegment("ndis")).toBe(true);

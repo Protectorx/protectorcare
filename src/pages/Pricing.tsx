@@ -50,7 +50,7 @@ const FAQS: Array<{ q: string; a: string }> = [
     a: "Before each invoice we count your active workers and bill that many — never fewer than five. Add workers any time: nothing is charged mid-cycle, and the next invoice reflects the new count. Annual plans are trued up at renewal. You can see the live count and sync it to Stripe from Settings → Subscription.",
   },
   {
-    q: "Are PRODA and CCS submissions really included with no per-claim fee?",
+    q: "Are PRODA submissions really included with no per-claim fee?",
     a: "Yes. We do not charge per claim, per transaction, or per submission. Some competitors hide claiming behind a separate subscription tier — we don't.",
   },
   {

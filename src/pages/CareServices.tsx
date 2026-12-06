@@ -27,7 +27,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Skeleton } from "@/components/ui/skeleton";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { useNavigate } from "react-router-dom";
@@ -37,8 +36,7 @@ import { ModuleHeader } from "@/components/ModuleHeader";
 type Capability =
   | "care.ndis"
   | "care.aged_care"
-  | "care.aged_care_residential"
-  | "care.childcare";
+  | "care.aged_care_residential";
 
 /** A MODE of aged care, not a segment: it never counts toward the plan's segment
  *  limit and can never be the "last remaining" capability. */
@@ -74,8 +72,6 @@ const CAPABILITY_META: CapabilityMeta[] = [
     description: "Support at Home (in-home) funding, claims, SIRS, and service records.",
     icon: Heart,
   },
-  // Childcare / Early Learning is dropped from the active product (2026-07) — not offered as an
-  // enableable capability. Re-add this entry to bring the segment back.
 ];
 
 const RESIDENTIAL_META: CapabilityMeta = {
@@ -97,7 +93,7 @@ export default function CareServices() {
   // because it distinguishes multi_segment (3) from professional (1). But when
   // there is NO subscription row, fall back to tenants.plan instead of assuming
   // starter — otherwise an enterprise tenant with no subscription row was wrongly
-  // capped at 1 segment and could not enable Aged Care / Childcare.
+  // capped at 1 segment and could not enable Aged Care.
   const { data: planCode } = useQuery({
     queryKey: ["subscription_plan_code", tenant?.id],
     queryFn: async () => {
@@ -140,18 +136,6 @@ export default function CareServices() {
       return (data ?? []) as unknown as CapabilityRow[];
     },
     enabled: !!tenant?.id,
-  });
-
-  // Detect whether the childcare module tables have been installed yet (Prompt 2 dependency)
-  const { data: childcareInstalled = false } = useQuery({
-    queryKey: ["childcare_module_installed"],
-    queryFn: async () => {
-      const { error } = await dbUntyped.from("childcare_centres").select("id").limit(1);
-      // PGRST205 / 42P01 = relation does not exist → not installed
-      if (error && (error.code === "42P01" || error.code === "PGRST205")) return false;
-      return true;
-    },
-    staleTime: 5 * 60_000,
   });
 
   const rowMap = new Map(rows.map((r) => [r.capability, r]));
@@ -294,11 +278,9 @@ export default function CareServices() {
           const row = rowMap.get(meta.key);
           const enabled = row?.enabled ?? false;
           const Icon = meta.icon;
-          const isChildcare = meta.key === "care.childcare";
-          const childcareDisabled = isChildcare && !childcareInstalled && !enabled;
           const lastOne = enabled && enabledCount <= 1;
           const switchDisabled =
-            !isAdmin || isLoading || toggleMutation.isPending || childcareDisabled || lastOne;
+            !isAdmin || isLoading || toggleMutation.isPending || lastOne;
 
           const switchEl = (
             <Switch
@@ -319,28 +301,12 @@ export default function CareServices() {
                   <div>
                     <CardTitle className="flex items-center gap-2 text-lg">
                       {meta.title}
-                      {isChildcare && !childcareInstalled && (
-                        <Badge variant="secondary" className="text-xs">
-                          Coming soon
-                        </Badge>
-                      )}
                     </CardTitle>
                     <CardDescription className="mt-1">{meta.description}</CardDescription>
                   </div>
                 </div>
                 <div className="flex flex-col items-end gap-2">
-                  {childcareDisabled ? (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <span>{switchEl}</span>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        Childcare module not yet installed. Contact support.
-                      </TooltipContent>
-                    </Tooltip>
-                  ) : (
-                    switchEl
-                  )}
+                  {switchEl}
                   {isLoading ? (
                     <Skeleton className="h-4 w-24" />
                   ) : (

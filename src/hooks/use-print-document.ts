@@ -74,7 +74,7 @@ export function usePrintDocument() {
         if (typeof data.html === "string" && data.html) {
           // HTML render: open a blank tab, write the document in, and fire
           // print once it has laid out. Matches the working pattern already
-          // used in Payroll.tsx and the childcare portal. We avoid "noopener"
+          // used in Payroll.tsx. We avoid "noopener"
           // (it nulls the handle so print() can't fire) and a Blob URL (so
           // there is nothing to revoke out from under the tab before it paints).
           const w = window.open("", "_blank");

@@ -36,6 +36,7 @@ async fn a_new_login_creates_its_organisation() {
     let bearer = token(&state, &a).await;
     let name = unique("Acme Care & Support");
     let body = json!({ "company_name": name, "full_name": "Ada Owner", "selected_capabilities": ["care.ndis", "care.childcare"] });
+    // (childcare is no longer a segment: asking for it is asking for nothing)
     let (status, out) = onboard(&state, Some(&bearer), body).await;
     assert_eq!(status, StatusCode::OK, "{out}");
     assert_eq!(out["success"], true);
@@ -116,7 +117,6 @@ async fn a_new_login_creates_its_organisation() {
     let expected = [
         ("care.aged_care", false, false),
         ("care.aged_care_residential", false, false),
-        ("care.childcare", false, false),
         ("care.ndis", true, true),
     ];
     assert_eq!(caps, expected.map(|(c, e, b)| (c.to_string(), e, b)));
@@ -154,7 +154,8 @@ async fn each_plan_gets_its_own_entitlements_and_enterprise_is_never_self_served
         ("starter", "starter", 14, 19, 2, Some("starter")),
         ("professional", "professional", 24, 29, 2, Some("professional")),
         ("business", "business", -1, 41, 2, Some("business")),
-        ("multi_segment", "business", -1, 41, 3, Some("multi_segment")),
+        // (the plan allows three segments; the product has two an organisation can start with)
+        ("multi_segment", "business", -1, 41, 2, Some("multi_segment")),
         ("enterprise", "professional", 24, 29, 2, Some("professional")),
         ("platinum", "free", 4, 9, 1, None),
     ];
@@ -679,7 +680,7 @@ async fn input_is_bounded_and_read_as_the_wizard_sends_it() {
             tenant
         )
         .await,
-        4
+        3
     );
 }
 
@@ -724,7 +725,7 @@ async fn a_step_that_may_fail_does_not_undo_the_organisation_and_the_service_rol
             tenant
         )
         .await,
-        4,
+        3,
         "the next step still ran"
     );
     assert_eq!(

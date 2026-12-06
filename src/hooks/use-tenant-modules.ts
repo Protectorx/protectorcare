@@ -51,7 +51,7 @@ export function useTenantModules() {
     if (isPremiumModule(moduleId) && !canAccessPremium(tenantPlan)) return false;
 
     // A module is only usable when it AND all its transitive dependencies are
-    // enabled (e.g. childcare-billing needs childcare, agents needs ai). Previously
+    // enabled (e.g. agents needs ai). Previously
     // deps were only enforced at App Store install, so a module could be enabled
     // in isolation and half-work.
     const required = resolveDependencies(moduleId); // includes moduleId itself

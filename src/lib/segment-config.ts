@@ -10,7 +10,6 @@
  * an NDIS support item into a Services Australia claim.
  *
  * Segments in scope: 'ndis' and 'aged_care' (Support at Home / legacy HCP).
- * Childcare is benched and deliberately NOT modelled here.
  *
  * Schema facts this layer encodes (verified against supabase/migrations):
  *   clients.segment            text NOT NULL DEFAULT 'ndis'

@@ -4,8 +4,6 @@ export const SEGMENT_LABELS: Record<string, string> = {
   ndis: "NDIS",
   aged_care: "Aged Care",
   hcp: "HCP",
-  childcare: "Early Learning",
-  early_learning: "Early Learning",
 };
 
 export function formatSegment(value: string | null | undefined): string {
@@ -93,8 +91,6 @@ export const HUMANISED_LABELS: Record<string, string> = {
   // Segments / programmes
   ndis: "NDIS",
   aged_care: "Aged care",
-  early_learning: "Early learning",
-  childcare: "Early learning",
   // Review / approval states
   pending_review: "Awaiting review",
   pending_approval: "Awaiting approval",

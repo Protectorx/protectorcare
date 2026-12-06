@@ -245,15 +245,7 @@ serveWithSentry("family-verify", async (req: Request) => {
       aged_care_number,
       date_of_birth,
       address,
-      care_type,
-      child_first_name,
-      child_last_name,
-      child_date_of_birth,
     } = body || {};
-
-    const isChildcare =
-      care_type === "childcare" ||
-      (!!child_first_name && !!child_date_of_birth && !ndis_number && !aged_care_number);
 
     if (!family_name || !family_email) {
       return new Response(
@@ -262,26 +254,17 @@ serveWithSentry("family-verify", async (req: Request) => {
       );
     }
 
-    if (isChildcare) {
-      if (!child_first_name || !child_date_of_birth) {
-        return new Response(
-          JSON.stringify({ error: "Child first name and date of birth are required." }),
-          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-    } else {
-      if (!client_name || !date_of_birth) {
-        return new Response(
-          JSON.stringify({ error: "Client name and date of birth are required." }),
-          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-      if (!ndis_number && !aged_care_number) {
-        return new Response(
-          JSON.stringify({ error: "Either NDIS number or Aged Care number is required." }),
-          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
+    if (!client_name || !date_of_birth) {
+      return new Response(
+        JSON.stringify({ error: "Client name and date of birth are required." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+    if (!ndis_number && !aged_care_number) {
+      return new Response(
+        JSON.stringify({ error: "Either NDIS number or Aged Care number is required." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
     }
 
     const ip = clientIp(req);
@@ -299,137 +282,6 @@ serveWithSentry("family-verify", async (req: Request) => {
       return new Response(
         JSON.stringify({ error: "Too many verification attempts. Please try again later." }),
         { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-
-    // ─── Childcare verification path ─────────────────────────────────
-    if (isChildcare) {
-      const childDob = new Date(child_date_of_birth).toISOString().split("T")[0];
-      const normFirst = normalizeName(child_first_name);
-      const normLast = normalizeName(child_last_name);
-      const normEmail = String(family_email).trim().toLowerCase();
-
-      // Exact case-insensitive match on first name + DOB + parent email.
-      const { data: enrolMatches, error: enrolErr } = await supabase
-        .from("childcare_enrolments")
-        .select("id, tenant_id, guardian_id, child_first_name, child_last_name, child_date_of_birth, parent_email, parent_name")
-        .eq("child_date_of_birth", childDob)
-        .not("guardian_id", "is", null)
-        .is("deleted_at", null);
-
-      const matchedEnrol = (enrolMatches || []).find((e: any) => {
-        if (normalizeName(e.child_first_name) !== normFirst) return false;
-        if (normalizeName(e.parent_email) !== normEmail) return false;
-        if (normLast && normalizeName(e.child_last_name) !== normLast) return false;
-        return true;
-      });
-
-      // Log attempt regardless of outcome (audit trail).
-      await supabase.from("family_verification_attempts").insert({
-        ip_address: ip,
-        client_name: `${child_first_name} ${child_last_name || ""}`.trim().slice(0, 200),
-        success: !!matchedEnrol,
-      });
-
-      if (enrolErr || !matchedEnrol) {
-        return new Response(
-          JSON.stringify({ error: "We couldn't match your child's enrolment. Please check the details with your centre." }),
-          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-
-      const guardianId = matchedEnrol.guardian_id as string;
-      const tenantId = matchedEnrol.tenant_id as string;
-
-      // Existing active portal user with valid token?
-      const { data: existing } = await supabase
-        .from("family_portal_users")
-        .select("id, access_token_hash, is_active, expires_at, revoked_at")
-        .eq("guardian_id", guardianId)
-        .eq("email", normEmail)
-        .maybeSingle();
-
-      const stillValid =
-        existing?.is_active &&
-        !existing.revoked_at &&
-        existing.expires_at &&
-        new Date(existing.expires_at) > new Date();
-
-      if (stillValid) {
-        // Cannot reveal the old plaintext (we don't store it). Issue a
-        // fresh one tied to the same row.
-        const token = crypto.randomUUID();
-        const tokenHash = await sha256Hex(token);
-        await supabase
-          .from("family_portal_users")
-          .update({
-            access_token_hash: tokenHash,
-            expires_at: new Date(Date.now() + TOKEN_LIFETIME_DAYS * 86400_000).toISOString(),
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", existing!.id);
-        await emailAccessCode(supabase, { tenantId: matchedEnrol.tenant_id, email: normEmail, name: String(family_name).trim(), token, clientName: `${matchedEnrol.child_first_name} ${matchedEnrol.child_last_name ?? ""}`.trim() }).catch(() => {});
-        return new Response(
-          JSON.stringify({
-            success: true,
-            token,
-            client_name: `${matchedEnrol.child_first_name} ${matchedEnrol.child_last_name ?? ""}`.trim(),
-            message: "A new portal link has been issued. Keep it private — it cannot be retrieved again.",
-          }),
-          { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-
-      const token = crypto.randomUUID();
-      const tokenHash = await sha256Hex(token);
-      const expiresAt = new Date(Date.now() + TOKEN_LIFETIME_DAYS * 86400_000).toISOString();
-
-      if (existing) {
-        await supabase
-          .from("family_portal_users")
-          .update({
-            is_active: true,
-            access_token_hash: tokenHash,
-            expires_at: expiresAt,
-            revoked_at: null,
-            verified_at: new Date().toISOString(),
-            verification_method: "self_service_childcare",
-            name: String(family_name).trim(),
-            relationship: relationship || null,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", existing.id);
-      } else {
-        const { error: insErr } = await supabase.from("family_portal_users").insert({
-          tenant_id: tenantId,
-          guardian_id: guardianId,
-          name: String(family_name).trim(),
-          email: normEmail,
-          relationship: relationship || null,
-          access_token_hash: tokenHash,
-          expires_at: expiresAt,
-          is_active: true,
-          verified_at: new Date().toISOString(),
-          verification_method: "self_service_childcare",
-        });
-        if (insErr) {
-          console.error("Portal user insert (childcare) failed:", insErr);
-          return new Response(
-            JSON.stringify({ error: "Could not create portal access. Please contact your centre." }),
-            { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-          );
-        }
-      }
-
-      await emailAccessCode(supabase, { tenantId: matchedEnrol.tenant_id, email: normEmail, name: String(family_name).trim(), token, clientName: `${matchedEnrol.child_first_name} ${matchedEnrol.child_last_name ?? ""}`.trim() }).catch(() => {});
-      return new Response(
-        JSON.stringify({
-          success: true,
-          token,
-          client_name: `${matchedEnrol.child_first_name} ${matchedEnrol.child_last_name ?? ""}`.trim(),
-          message: "Verification successful. Save your portal link — it cannot be retrieved again.",
-        }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 

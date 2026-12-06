@@ -377,28 +377,14 @@ Before switching it on:
         after the load. A later year not being published yet is normal.
       - The job runs once a quarter and nothing retries a failed run, so within a run a source that fails is
         asked up to three times, a few seconds apart.
-    - `childcare-compliance-daily-checks` (`src/childcare.rs`): for each active organisation with childcare
-      switched on, marks educator qualifications past their date as expired and raises an event in
-      `system_events` for each qualification expiring within 90 days, overdue immunisation, expiring asthma
-      or anaphylaxis plan and overdue improvement-plan action, plus the day's summary; each once a day, in
-      the shape the edge function gave them.
-      - Changed: "today" is the organisation's own day by its time zone (the dates used to be UTC's while
-        the day's label was Sydney's, so the first hours of an Australian morning worked from yesterday); a
-        time zone the database does not know is taken as Sydney's. One organisation's checks are one
-        transaction, and an organisation whose checks fail fails the run. Organisations that are not active
-        are passed over.
-      - As before, a health record whose immunisation status is unknown (the default) is raised every day,
-        and so is an action plan that has already expired: these lists do not shrink by themselves.
-      - **Nothing in this service acts on these events yet** (that is the automation functions, not ported):
-        they stay `pending`, a few hundred a day for a busy organisation, and each one makes the schema's
-        trigger queue a post to the old function (see the note on `net.http_request_queue` below). Whoever
-        ports the automation functions inherits that backlog.
-      - Organisations are checked in a fixed order; a run that did not get to all of them does not pick up
-        where it stopped, it starts again the next day.
   - **Not yet, so this does not happen on this stack:** `proda-refresh-keys` (PRODA device keys lapse and
     claims stop), `dlq-processor` (failed automation events are not retried; it calls the `agent-trigger`
     function, which is not ported), `check_rate_updates_daily` (the price guide and award rates check),
     `refresh-provider-register-quarterly`, `refresh-tenant-email-domains`.
+  - **Gone with its segment:** `childcare-compliance-daily-checks`. The childcare (early learning) segment
+    was removed from the product on 2026-12-07; migration `20261207090000` unschedules the job and switches
+    the segment off for every organisation. The childcare tables and their data are still in the database
+    (dropping them is a separate, irreversible step), and onboarding no longer accepts `care.childcare`.
   - **Deliberately not ported as it stands:** `run-scheduled-reports`. It reads any table a saved report
     names, with the service's rights and only a tenant filter (and the column list is passed through as
     written, which lets it reach related tables with no filter at all), and emails the rows to whatever
