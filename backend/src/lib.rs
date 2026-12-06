@@ -19,6 +19,7 @@ pub mod routes;
 mod s3;
 pub mod scan;
 pub mod schedule;
+pub mod scheduled;
 pub mod signin;
 mod sigv4;
 mod sns;

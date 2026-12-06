@@ -15,14 +15,19 @@
 //! - A pass starts what is due and moves on without waiting for it; a slow job delays nothing but its own next
 //!   run. A few run at a time, the rest wait their turn, and one that has waited too long is not started.
 //! - Once the service is stopping no job begins; those running are given a moment, then cancelled, and the
-//!   runner returns only when every one has its outcome on record.
+//!   runner waits for each to have its outcome on record (a ported function, which the database cannot cancel,
+//!   may still be going when the wait runs out: see below).
 //! - A job that runs longer than the time limit is stopped and recorded as failed. The limit is enforced from
 //!   this side as well as by the database, so a command cannot lift it for itself.
 //! - A command that leaves a transaction open has done nothing (the transaction is rolled back), and is recorded
 //!   as failed, not as a success.
 //! - A schedule this runner does not understand is reported, not guessed at, and the job is not run.
-//! - A command that posts to an edge function over HTTP (`net.http_post`) is not run: nothing here sends those
-//!   requests yet, and the functions they call are being ported into this service one at a time.
+//! - A command that posts to an edge function over HTTP (`net.http_post`) is never run as written: nothing here
+//!   sends those requests. If the function it names has been ported into this service (`scheduled`), that is
+//!   called in its place, under the same claim and record as any job. Otherwise the job is reported and not
+//!   run. A ported function is not SQL on the job's connection, so the database cannot be asked to cancel it:
+//!   past the time limit, or when the service stops, its task is stopped where it stands (its work is in small
+//!   transactions, and each such function takes up on its next run what it did not get to).
 //! - What a command leaves behind on its connection (a changed role, session settings, temporary tables, locks)
 //!   is discarded before the connection is used again, and the outcome is recorded on a different connection.
 //!
@@ -76,6 +81,161 @@ pub struct Runner {
     /// When set, only jobs whose name starts with this are considered. For tests, which must not set the
     /// platform's real jobs running.
     only_named: Option<String>,
+    /// The edge functions that have been ported into this service, for jobs that post to one.
+    functions: Option<Arc<dyn PortedFunctions>>,
+}
+
+/// Work that used to be an edge function and now runs in this process when its job is due.
+pub trait PortedFunctions: Send + Sync {
+    /// Whether the function of that name is one of them.
+    fn has(&self, name: &str) -> bool;
+    /// Run it. An error is the reason the run failed.
+    fn call(&self, name: &str) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>>;
+}
+
+/// Functions a post's arguments may call. None of them does anything but compute a value, so nothing is lost when
+/// the post is replaced by a call here.
+const HARMLESS: [&str; 4] = ["net.http_post", "coalesce", "jsonb_build_object", "now"];
+
+/// The edge function a command posts to, if the command is nothing but one such post.
+///
+/// When a post is recognised it is not made: the function is called in this process instead. So anything else
+/// the command would have done would silently not happen, and this is strict about what it takes:
+/// - one statement, `select net.http_post(...)`, optionally naming its result (`as request_id`); no comments,
+///   dollar quoting or backslashes anywhere;
+/// - its first argument is `url := ...` and ends in a literal ending `/functions/v1/<name>`, the only place
+///   that address appears;
+/// - nothing is called in its arguments but `coalesce`, `jsonb_build_object` and `now`, and the only subquery
+///   is the vault look-up the schema uses for the address and key.
+///
+/// Anything else is not recognised, and the job is then not run at all.
+pub fn posted_function(command: &str) -> Option<&str> {
+    if ["--", "/*", "$", "\\", ";"]
+        .iter()
+        .any(|odd| command.trim().trim_end_matches(';').contains(odd))
+    {
+        return None;
+    }
+    let statement = command.trim().trim_end_matches(';').trim_end();
+    let lower = statement.to_ascii_lowercase();
+    if lower.matches("net.http_post").count() != 1 {
+        return None;
+    }
+    const MARK: &str = "/functions/v1/";
+    if statement.matches(MARK).count() != 1 {
+        return None;
+    }
+    // "select", then the post, then its opening bracket
+    let after_select = lower.strip_prefix("select")?;
+    let call = after_select.trim_start();
+    if call.len() == after_select.len() || !call.starts_with("net.http_post(") {
+        return None;
+    }
+    let open = lower.len() - call.len() + "net.http_post".len();
+
+    // One pass over the statement: where each bracket closes, where the first argument ends, and that every
+    // bracket belongs to a harmless function or to the vault look-up. Text inside quotes is not looked at.
+    let bytes = lower.as_bytes();
+    let mut quoted = false;
+    let mut opens: Vec<usize> = Vec::new();
+    let mut first_argument_ends = None;
+    let mut closed_at = None;
+    for (at, &c) in bytes.iter().enumerate().skip(open) {
+        if c == b'\'' {
+            quoted = !quoted;
+            continue;
+        }
+        if quoted {
+            continue;
+        }
+        match c {
+            b'(' => {
+                let before =
+                    lower[..at].trim_end_matches(|ch: char| ch.is_ascii_alphanumeric() || ch == '_' || ch == '.');
+                let called = &lower[before.len()..at];
+                if !called.is_empty() && !HARMLESS.contains(&called) {
+                    return None;
+                }
+                // a bracket that is not a call must be the vault look-up; checked when it closes
+                opens.push(at);
+            }
+            b')' => {
+                let opened = opens.pop()?;
+                let called_nothing =
+                    !lower[..opened].ends_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '_' || ch == '.');
+                if called_nothing && !is_vault_lookup(&lower[opened + 1..at]) {
+                    return None;
+                }
+                if opens.is_empty() {
+                    closed_at = Some(at);
+                    break;
+                }
+            }
+            b',' if opens.len() == 1 && first_argument_ends.is_none() => first_argument_ends = Some(at),
+            _ => {}
+        }
+    }
+    let closed_at = closed_at?;
+    if quoted {
+        return None;
+    }
+    // nothing after the post but a name for its result
+    let after = lower[closed_at + 1..].trim();
+    let named = after
+        .strip_prefix("as ")
+        .is_some_and(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
+    if !(after.is_empty() || named) {
+        return None;
+    }
+    // the first argument is the address, and ends in a literal that ends with the function's name
+    let first = statement[open + 1..first_argument_ends.unwrap_or(closed_at)].trim();
+    let address = first.to_ascii_lowercase();
+    let address = address.strip_prefix("url")?.trim_start();
+    if !address.starts_with(":=") {
+        return None;
+    }
+    let literal = first.strip_suffix('\'')?;
+    let literal = &literal[literal.rfind('\'')? + 1..];
+    let name = &literal[literal.find(MARK)? + MARK.len()..];
+    let plain = !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    plain.then_some(name)
+}
+
+/// `select decrypted_secret from vault.decrypted_secrets where name = '<a name>' limit 1`, in lower case with any
+/// spacing: the one subquery the schema's posts use.
+fn is_vault_lookup(inside: &str) -> bool {
+    // (`name='x'` and `name = 'x'` are the same thing)
+    let spaced = inside.replace('=', " = ");
+    let words: Vec<&str> = spaced.split_whitespace().collect();
+    let (head, tail) = match words.as_slice() {
+        [head @ .., "limit", "1"] => (head, true),
+        head => (head, false),
+    };
+    let _ = tail;
+    match head {
+        [
+            "select",
+            "decrypted_secret",
+            "from",
+            "vault.decrypted_secrets",
+            "where",
+            "name",
+            "=",
+            name,
+        ] => {
+            name.len() > 2
+                && name.starts_with('\'')
+                && name.ends_with('\'')
+                && name[1..name.len() - 1]
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b == b'_')
+        }
+        _ => false,
+    }
 }
 
 /// What became of one job in a pass.
@@ -157,6 +317,7 @@ impl Runner {
             stopping: Arc::default(),
             reported: Arc::default(),
             only_named: None,
+            functions: None,
         })
     }
 
@@ -164,6 +325,18 @@ impl Runner {
     pub fn with_grace(mut self, seconds: u64) -> Self {
         self.grace_seconds = seconds;
         self
+    }
+
+    /// Call these in place of a job's post to the edge function of the same name.
+    pub fn with_functions(mut self, functions: Arc<dyn PortedFunctions>) -> Self {
+        self.functions = Some(functions);
+        self
+    }
+
+    /// The ported function a job's command posts to, if it is one this runner will call.
+    fn ported<'a>(&self, command: &'a str) -> Option<&'a str> {
+        let name = posted_function(command)?;
+        self.functions.as_ref().is_some_and(|f| f.has(name)).then_some(name)
     }
 
     /// Consider only jobs whose name starts with `prefix`.
@@ -217,7 +390,7 @@ impl Runner {
             if !schedule.matches(minute) {
                 continue;
             }
-            if job.command.to_ascii_lowercase().contains("net.http_post") {
+            if job.command.to_ascii_lowercase().contains("net.http_post") && self.ported(&job.command).is_none() {
                 if self.report_once(job.jobid) {
                     tracing::warn!(
                         job = name,
@@ -408,6 +581,27 @@ impl Runner {
     /// Run the command on its connection. An error is the reason the run failed.
     async fn execute(&self, conn: &mut sqlx::PgConnection, job: &Job) -> Result<(), String> {
         let failed = |e: sqlx::Error| e.to_string();
+        // A post to an edge function is never sent. A job is only started for one when the function has been
+        // ported, and then that is what runs: here, not on this connection (which holds the job's lock and claim).
+        if job.command.to_ascii_lowercase().contains("net.http_post") {
+            let (Some(name), Some(functions)) = (self.ported(&job.command), self.functions.as_ref()) else {
+                return Err("posts to an edge function that is not run here".into());
+            };
+            // As a task of its own: a panic inside is this run's failure (not the runner's, which would leave the
+            // job's lock held), and when the run is given up on, the task is stopped with it.
+            struct StopWithMe(tokio::task::JoinHandle<Result<(), String>>);
+            impl Drop for StopWithMe {
+                fn drop(&mut self) {
+                    self.0.abort();
+                }
+            }
+            let mut task = StopWithMe(tokio::spawn(functions.call(name)));
+            return match (&mut task.0).await {
+                Ok(result) => result,
+                Err(e) if e.is_panic() => Err("the function ended abnormally".into()),
+                Err(_) => Err("the function was stopped".into()),
+            };
+        }
         sqlx::query("select set_config('statement_timeout', $1, false), set_config('lock_timeout', '0', false)")
             .bind(format!("{}s", self.timeout_seconds))
             .execute(&mut *conn)

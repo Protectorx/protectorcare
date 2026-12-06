@@ -118,7 +118,11 @@ async fn main() -> anyhow::Result<()> {
     // Scheduled jobs, when a login for them is configured.
     let running_jobs = match state.config.jobs_database_url.as_deref() {
         Some(url) => {
-            let runner = protectorcare_api::jobs::Runner::connect(url, state.config.job_timeout_seconds).await?;
+            let runner = protectorcare_api::jobs::Runner::connect(url, state.config.job_timeout_seconds)
+                .await?
+                .with_functions(std::sync::Arc::new(protectorcare_api::scheduled::Scheduled::new(
+                    state.clone(),
+                )));
             let stopping = state.clone();
             Some(tokio::spawn(async move {
                 let stop = stopping.clone();
