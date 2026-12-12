@@ -17,7 +17,7 @@
 -- upload policy. And attendances 264 265 267 268 270 keep their letters with the worker clock trigger of
 -- 20261114110000 (it stamps a worker's own times; it refuses nothing these probes write).
 --
--- HAND-EDITED for 20261212110311_childcare_schema_drop and 20261212130000_childcare_guardian_columns_pinned: the
+-- HAND-EDITED for 20261212110311_childcare_schema_drop and 20261212115939_childcare_guardian_columns_pinned: the
 -- childcare tables and tenant_ccss_credentials are gone, so their fixture rows, keys, probes and K7 helper probes are
 -- removed, and the guardian_id probes of invoices and family_portal_users (K2 / K4 / K8 at tenant B's guardian) with
 -- them; guardian_id is no longer written by the fixtures (it is pinned null; cross_tenant_write_ties_regression.sql
