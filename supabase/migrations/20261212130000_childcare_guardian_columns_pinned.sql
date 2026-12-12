@@ -95,7 +95,7 @@ declare
   v_new text;
 begin
   v_new := regexp_replace(v_def, E'\\n[ \\t]*\\(''public\\.(childcare_[a-z_]+|tenant_ccss_credentials)'', [^\\n]*', '', 'g');
-  v_new := regexp_replace(v_new, E'\\(values\\n', E'(values\n'
+  v_new := regexp_replace(v_new, E'\\(values\\r?\\n', E'(values\n'
     || $r$    ('public.family_portal_users', 'guardian_id', 'pinned', null, null, null, 'trigger', 'childcare guardian link, unused since the childcare segment was removed (20261212110311): always null, no writer; the restrictive same_tenant_refs policies keep it null'),$r$ || E'\n'
     || $r$    ('public.invoices', 'guardian_id', 'pinned', null, null, null, 'trigger', 'childcare guardian link, unused since the childcare segment was removed (20261212110311): always null, no writer; the restrictive same_tenant_refs policies keep it null'),$r$ || E'\n');
   if v_new = v_def or v_new !~ 'family_portal_users'', ''guardian_id''' then
