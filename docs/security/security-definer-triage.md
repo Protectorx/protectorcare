@@ -907,7 +907,7 @@ caller yet but a caller check in the body (`client_record_for_caller`, `complete
 `set_engagement_classification`, `enable_upload_enforcement`, …). The authenticated advisor warning stays on these:
 it is the expected shape of an RPC API, and each body's guard is what protects it.
 
-**Closed by `20261212120000_close_unused_definer_grants.sql` (18; service_role kept):**
+**Closed by `20261212121420_close_unused_definer_grants.sql` (18; service_role kept):**
 
 | Function | Was | Why closed |
 |---|---|---|

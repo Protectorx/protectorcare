@@ -220,7 +220,7 @@ begin
                   and status = 'active' and effective_to = current_date - 1) then
     fails := fails || coalesce('[E8b version 1 not closed as active history] ', '[engagement_classification_activation_regression.sql:221 failure (message had a NULL part)]');
   end if;
-  -- resolve_engagement_config is server-only (20261212120000): read it as the owner, then go back to the manager.
+  -- resolve_engagement_config is server-only (20261212121420): read it as the owner, then go back to the manager.
   perform set_config('role', 'postgres', true);
   j := public.resolve_engagement_config(p1, current_date - 20);
   if coalesce((j->>'claimable')::boolean, false) is not true or j->>'config_key' is distinct from 'ndis.plan_managed' then

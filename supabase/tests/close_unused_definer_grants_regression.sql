@@ -1,4 +1,4 @@
--- 20261212120000_close_unused_definer_grants: SECURITY DEFINER functions with no client caller are closed to anon and
+-- 20261212121420_close_unused_definer_grants: SECURITY DEFINER functions with no client caller are closed to anon and
 -- authenticated, and the functions the public pages, the worker app and user-JWT edge functions call stay open.
 -- Runs in CI against a database built from migrations; everything is rolled back.
 --
