@@ -545,11 +545,11 @@ begin
   v_a10 := array[
       'approve', 'audit_export_approved', 'audit_export_declined', 'auditor_export', 'billing_resync',
       'billing_resync_dry_run', 'br1_transition_rejected', 'br1_transition_verified',
-      'ccs_enqueue_single_booking', 'cleared', 'client_document_shared', 'client_document_unshared',
+      'cleared', 'client_document_shared', 'client_document_unshared',
       'compliance_chase', 'compliance_escalate', 'coordinator_assigned', 'coordinator_assignment_updated',
       'coordinator_designated', 'coordinator_designation_revoked', 'coordinator_unassigned',
       'dual_factor_disabled', 'dual_factor_enabled', 'family_request_approved', 'family_request_denied',
-      'guardian_data_read', 'job_position_created', 'job_position_updated', 'kb_article_archived',
+      'job_position_created', 'job_position_updated', 'kb_article_archived',
       'kb_article_draft', 'kb_article_published', 'leave_approved', 'leave_rejected',
       'manual_timesheet_approved', 'manual_timesheet_declined', 'mportal_invoice_approve',
       'mportal_invoice_query', 'mportal_note_dismissed', 'mportal_note_satisfied', 'ndis_claims_invoiced',

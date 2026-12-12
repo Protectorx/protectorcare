@@ -41,8 +41,6 @@ const ANON_ALLOWLIST = new Set<string>([
   "worker_mobile_clock_in",
   "worker_mobile_clock_out",
   "worker_mobile_get_payslips",
-  // Family portal (token/JWT — pending final confirm):
-  "family_portal_update_health_record",
   // Public SEO Knowledge Hub read feeds (definer; return ONLY whitelisted public+published columns,
   // no PII/tenant internals; the public /knowledge pages call these instead of touching the table):
   "list_public_knowledge_articles",
@@ -53,7 +51,6 @@ const ANON_ALLOWLIST = new Set<string>([
   // RLS helpers referenced by {public} policies (revoking anon would error, not deny):
   "has_role",
   "get_user_tenant_id",
-  "is_childcare_manager",
   // Policy-context helpers (phase A4 review): tenant_tz is called inside
   // RLS/trigger expressions; upload_read_allowed is the storage quarantine
   // read gate evaluated under whatever role reads storage.objects. Both are

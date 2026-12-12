@@ -88,7 +88,6 @@ export function ShiftDetailSheet({
           <SheetTitle className="flex flex-wrap items-center gap-2">
             {s.clients?.name ?? "Client"}
             <Badge variant={cancelled ? "destructive" : "secondary"}>{STATUS_LABEL[s.status] ?? humanise(s.status)}</Badge>
-            {s.regulatory_override && <Badge variant="outline" className="gap-1 border-warning text-[10px] text-warning-emphasis"><Shield className="h-3 w-3" />Override</Badge>}
           </SheetTitle>
           <SheetDescription>
             {longDate(s.shift_date)} · {time12(s.start_time)} – {time12(s.end_time)} ({hours} h)
