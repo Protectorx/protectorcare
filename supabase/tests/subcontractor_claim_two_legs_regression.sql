@@ -3708,7 +3708,9 @@ begin
   -- one shown the new item who states the amount records their leg on it in the same call (item_reset)
   ms_i6 := pg_temp.tl_visit(v_t1, v_m_pat, null, v_emp_b, null, w2 + 7, '19:00', '21:00', v_item, null);
   select id, sub_invoice_id into mc_i6, v_si from public.subcontractor_shift_claims where shift_id = ms_i6;
-  ms_i7 := pg_temp.tl_visit(v_t1, v_m_patself, null, v_emp_b, null, w2 + 8, '19:00', '21:00', v_item, 'Garden maintenance');
+  -- Same day as ms_i6 (not w2 + 8): subcontractor invoices are monthly, and w2 + 7 / w2 + 8 fall either side of a month
+  -- end in some weeks, which left mc_i7 on an invoice that is never submitted. 15:30 is free for v_emp_b on w2 + 7.
+  ms_i7 := pg_temp.tl_visit(v_t1, v_m_patself, null, v_emp_b, null, w2 + 7, '15:30', '17:30', v_item, 'Garden maintenance');
   select id into mc_i7 from public.subcontractor_shift_claims where shift_id = ms_i7;
   perform pg_temp.tl_as(v_t1adm);
   perform public.submit_subcontractor_invoice(v_si);
