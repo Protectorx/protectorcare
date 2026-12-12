@@ -220,6 +220,8 @@ begin
                   and status = 'active' and effective_to = current_date - 1) then
     fails := fails || coalesce('[E8b version 1 not closed as active history] ', '[engagement_classification_activation_regression.sql:221 failure (message had a NULL part)]');
   end if;
+  -- resolve_engagement_config is server-only (20261212120000): read it as the owner, then go back to the manager.
+  perform set_config('role', 'postgres', true);
   j := public.resolve_engagement_config(p1, current_date - 20);
   if coalesce((j->>'claimable')::boolean, false) is not true or j->>'config_key' is distinct from 'ndis.plan_managed' then
     fails := fails || coalesce('[E8c history ' || coalesce(j::text, 'null') || '] ', '[engagement_classification_activation_regression.sql:225 failure (message had a NULL part)]');
@@ -227,6 +229,7 @@ begin
   if public.resolve_engagement_config(p1, current_date)->>'config_key' is distinct from 'ndis.self_managed' then
     fails := fails || coalesce('[E8d today not on version 2] ', '[engagement_classification_activation_regression.sql:228 failure (message had a NULL part)]');
   end if;
+  perform set_config('role', 'authenticated', true);
 
   -- ---- E9: plan start moved earlier -----------------------------------------------------------------
   update public.care_plans set plan_start_date = v_start - 60 where id = p3;
@@ -281,10 +284,12 @@ begin
   if r.id is null or r.config_key is distinct from 'ndis.self_managed' or r.status is distinct from 'active' or r.version is distinct from 2 or r.effective_from is distinct from current_date then
     fails := fails || coalesce('[E15b plan made live again kept its old route: ' || coalesce(row_to_json(r)::text, 'none') || '] ', '[engagement_classification_activation_regression.sql:282 failure (message had a NULL part)]');
   end if;
+  perform set_config('role', 'postgres', true);
   if public.resolve_engagement_config(p10, current_date - 5)->>'config_key' is distinct from 'ndis.plan_managed'
      or coalesce((public.resolve_engagement_config(p10, current_date - 5)->>'claimable')::boolean, false) is not true then
     fails := fails || coalesce('[E15c earlier dates lost their own classification] ', '[engagement_classification_activation_regression.sql:286 failure (message had a NULL part)]');
   end if;
+  perform set_config('role', 'authenticated', true);
   if public.care_plan_billing_readiness(array[p10])->0->>'config_key' is distinct from 'ndis.self_managed' then
     fails := fails || coalesce('[E15d readiness still reports the old route] ', '[engagement_classification_activation_regression.sql:289 failure (message had a NULL part)]');
   end if;
