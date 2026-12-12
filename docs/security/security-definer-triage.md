@@ -881,3 +881,43 @@ tree until then. A10 now names the three that A8's scan cannot see.
 - `two_person_identity_regression` EM2 and EM10 used to link a tenant-less login with no link to the tenant. #12's
   insert tie refuses that. These two checks now use an ordinary login of the admin's own tenant. No app code writes
   `business_entity_members` directly; invite-entity-member uses the service role, and EM2 still covers it.
+
+---
+
+## Advisor re-sort (12 Dec 2026)
+
+**Trigger:** prod security advisors `anon_security_definer_function_executable` and
+`authenticated_security_definer_function_executable`. Prod held 690 client-executable SECURITY DEFINER overloads in
+`public` (73 anon, 617 authenticated only; no other schema). Each was sorted by its callers: `supabase.rpc` names in
+`src/`, every edge function (and whether it calls with the user's JWT or the service role), RLS policy expressions,
+and non-definer function bodies (a definer helper called from invoker code keeps its client grant).
+
+**Public by design, anon kept (73 → 68):**
+- Knowledge Hub feeds (3) and careers pages `public_careers`, `public_career_position` (owner decision,
+  `20261001010000`; return published positions only).
+- Policy helpers `tenant_tz`, `upload_read_allowed` (already allowlisted, phase A4).
+- 61 `worker_mobile_*` RPCs the `/m` worker app calls with the anon key and a PIN session token; each validates the
+  token (directly or through `_worker_mobile_space_guard`). `ANON_ALLOWLIST` in `security-definer-guard.test.ts`
+  lists only 7 of them and must be brought up to the 61 (follow-up once PR 121, which edits the same list, merges).
+
+**Signed-in use, authenticated kept (~600):** ~530 called from `src/`; 44 RLS / invoker helpers; 6 called by edge
+functions with the caller's JWT (`_caller_delivery_entity`, `auditor_open_worker_document`, `mportal_document_access`,
+`mportal_request_statement_resend`, `refer_provider_subcontractor`, `save_pm_intake_extraction`); ~20 with no UI
+caller yet but a caller check in the body (`client_record_for_caller`, `complete_breach_assessment`,
+`set_engagement_classification`, `enable_upload_enforcement`, …). The authenticated advisor warning stays on these:
+it is the expected shape of an RPC API, and each body's guard is what protects it.
+
+**Closed by `20261212120000_close_unused_definer_grants.sql` (18; service_role kept):**
+
+| Function | Was | Why closed |
+|---|---|---|
+| `family_portal_user_from_token` | anon + auth | Only the family-portal-chat/-data/-feedback edge functions call it, with the service role. July's sweep revoked it; `20260930020100` granted it back. |
+| `worker_mobile_clock_in`, `_clock_out`, `_get_board`, `_list_qualifications` | anon + auth | No caller; the app moved to `check_in`, `complete_shift`, `get_work_board` and the profile RPCs. |
+| `privacy_obligations_due(_tenant)` | auth | **Cross-tenant read:** any signed-in user could pass another tenant's id and read its open privacy complaints and breach descriptions. No caller. |
+| `unverified_price_claims(_tenant)` | auth | **Cross-tenant read** of another tenant's unverified NDIS claim lines and amounts. No caller. |
+| `resolve_engagement_classification`, `resolve_engagement_config` | auth | Any care plan's classification by id, no caller check. No client caller. |
+| `sah_price_cap`, `tenant_has_capability`, `contractor_on_hold`, `resolve_invoice_provider`, `roc_version_for` | auth | Lookups by another tenant's id, no caller check. No client caller. |
+| `add_business_days`, `incident_notification_due`, `scanner_is_working`, `tenant_jurisdiction` | auth | Harmless, but no client caller. |
+
+Pinned by `supabase/tests/close_unused_definer_grants_regression.sql` (P: closed set; X: client calls refused;
+K: public set still anon, feeds still run as anon; E: the user-JWT edge RPCs still authenticated).
