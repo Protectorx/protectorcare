@@ -34,6 +34,7 @@ import { useTenantSettings } from "@/hooks/use-tenant-settings";
 import type { Database } from "@/integrations/supabase/types";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { demoActionFailure } from "@/lib/demo-seed-status";
+import { passwordSchema, PASSWORD_RULE_TEXT } from "@/lib/password-schema";
 
 type AppRole = Database["public"]["Enums"]["app_role"];
 const ALL_ROLES: AppRole[] = ["company_admin", "manager", "employee", "viewer"];
@@ -160,8 +161,8 @@ export default function SettingsPage() {
 
   const handleChangePassword = async () => {
     if (newPassword !== confirmPassword) { toast.error("Passwords don't match"); return; }
-    if (newPassword.length < 8) { toast.error("Password must be at least 8 characters"); return; }
-    if (!/[A-Z]/.test(newPassword) || !/[0-9]/.test(newPassword)) { toast.error("Password must contain at least one uppercase letter and one number"); return; }
+    const pwCheck = passwordSchema.safeParse(newPassword);
+    if (!pwCheck.success) { toast.error(pwCheck.error.issues[0]?.message ?? PASSWORD_RULE_TEXT); return; }
     setChangingPw(true);
     const { error } = await supabase.auth.updateUser({ password: newPassword });
     setChangingPw(false);

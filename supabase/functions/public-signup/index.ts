@@ -41,8 +41,10 @@ serveWithSentry("public-signup", async (req) => {
   const redirectTo = str(body.redirect_to);
   // Same rules as the form (Signup.tsx zod + passwordSchema).
   if (!EMAIL_RE.test(email) || email.length > 255) return json(400, { error: "invalid_email", message: "Please enter a valid email." });
-  if (password.length < 8 || password.length > 128 || !/[A-Z]/.test(password) || !/[0-9]/.test(password)) {
-    return json(400, { error: "weak_password", message: "Password must be at least 8 characters, include 1 uppercase letter and 1 number." });
+  // Same rule as src/lib/password-schema.ts and the Supabase Auth policy (12+, lower, upper, digit, symbol).
+  if (password.length < 12 || password.length > 72 || !/[a-z]/.test(password) || !/[A-Z]/.test(password) ||
+      !/[0-9]/.test(password) || !/[!@#$%^&*()_+\-=[\]{};'\\:"|<>?,./`~]/.test(password)) {
+    return json(400, { error: "weak_password", message: "Password must be at least 12 characters, with an uppercase letter, a lowercase letter, a number and a symbol." });
   }
   if (fullName.length < 2 || fullName.length > 200) return json(400, { error: "invalid_name", message: "Full name is required." });
   if (companyName.length < 2 || companyName.length > 200) return json(400, { error: "invalid_company", message: "Company name is required." });
