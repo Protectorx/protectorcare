@@ -162,10 +162,10 @@ begin
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
   if v_n is null or v_n < 98 then
-    fails := fails || format('[only %s probes ran] ', coalesce(v_n, 0));
+    fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)), '[close_unused_definer_grants_regression.sql:165 failure (message had a NULL part)]');
   end if;
   if fails is distinct from '' then
-    raise exception 'close unused definer grants regression FAILED: %', fails;
+    raise exception 'close unused definer grants regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
   raise notice 'close unused definer grants regression PASS (% probes: P, X, K, E)', v_n;
 end $$;
