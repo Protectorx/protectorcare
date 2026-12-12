@@ -539,7 +539,7 @@ begin
   -- task #5's role grants, the merge step's (#4's funder_payment_recorded and subcontractor_claim_reopened, #7's edge
   -- name), and (task #23) every literal a definer writer inserts in a shape the A8 pattern does not parse (tenant_id
   -- or user_id given as a function call such as auth.uid() or as a subquery, no user_id column, INSERT ... SELECT, a
-  -- CTE insert), plus three names nothing writes any more. A name dropped from the constant fails here (or in A8), so
+  -- CTE insert), plus four names nothing writes any more. A name dropped from the constant fails here (or in A8), so
   -- a client can never start forging it unnoticed; A12 below fails on a name in the constant that neither A8 nor this
   -- list pins
   v_a10 := array[
@@ -618,7 +618,10 @@ begin
       -- logged these until #4 (20261029120000) made bill_completed_shift the only money path; nothing in
       -- supabase/migrations, supabase/functions or src/ writes them now. Rows under these names are server events (the
       -- older ones are real), so they stay blocked: a client must never forge one
-      'claim_ndis_draft_failed', 'umbrella_invoice_from_claim', 'umbrella_invoice_from_claim_failed'];
+      'claim_ndis_draft_failed', 'umbrella_invoice_from_claim', 'umbrella_invoice_from_claim_failed',
+      -- no writer left: family_portal_update_health_record logged it until the childcare segment was removed
+      -- (20261212110311). Rows under this name are server events, so it stays blocked
+      'guardian_health_record_update'];
   select string_agg(x, ', ') into v_txt
     from unnest(v_a10) x
    where not (x = any (public.audit_server_only_actions()));
