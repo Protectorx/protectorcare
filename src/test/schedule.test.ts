@@ -10,7 +10,7 @@ const shift = (o: Partial<ScheduleShift> = {}): ScheduleShift => ({
   id: "s1", client_id: "c1", employee_id: "e1", shift_date: "2026-10-28", start_time: "09:00:00", end_time: "13:00:00",
   status: "scheduled", compliance_status: "pending", segment: "ndis", ndis_support_item_number: "01_011_0107_1_1",
   service_type: null, unit_price: 70.23, title: null, notes: null, is_locked: false, shift_pay_locked: false,
-  regulatory_override: false, is_sleepover: false, is_broken_shift: false, schads_level: null,
+  is_sleepover: false, is_broken_shift: false, schads_level: null,
   clients: { name: "Ahmet Sanal", segment: "ndis", latitude: null, longitude: null }, employees: { full_name: "Yusra Bolat" },
   ...o,
 });

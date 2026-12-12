@@ -383,8 +383,9 @@ Before switching it on:
     `refresh-provider-register-quarterly`, `refresh-tenant-email-domains`.
   - **Gone with its segment:** `childcare-compliance-daily-checks`. The childcare (early learning) segment
     was removed from the product on 2026-12-07; migration `20261207090000` unschedules the job and switches
-    the segment off for every organisation. The childcare tables and their data are still in the database
-    (dropping them is a separate, irreversible step), and onboarding no longer accepts `care.childcare`.
+    the segment off for every organisation, and `20261207100000` removes its tables, its functions, its
+    columns on shared tables and its settings (irreversible once applied: the data goes with the tables).
+    Onboarding no longer accepts `care.childcare`.
   - **Deliberately not ported as it stands:** `run-scheduled-reports`. It reads any table a saved report
     names, with the service's rights and only a tenant filter (and the column list is passed through as
     written, which lets it reach related tables with no filter at all), and emails the rows to whatever

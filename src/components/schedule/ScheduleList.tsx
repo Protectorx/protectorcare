@@ -53,7 +53,6 @@ export function ScheduleList({ shifts, flagsByShift, alertsByShift, selecting, s
                     onClick={(e) => { e.stopPropagation(); onOpen(s); }}>
                     {day(s.shift_date)}
                   </button>
-                  {s.regulatory_override && <Badge variant="outline" className="ml-2 gap-1 border-warning text-[10px] text-warning-emphasis"><Shield className="h-3 w-3" />Override</Badge>}
                 </TableCell>
                 <TableCell className="whitespace-nowrap tabular-nums">{time12(s.start_time)} – {time12(s.end_time)}</TableCell>
                 <TableCell>{s.employee_id ? (s.employees?.full_name ?? "—") : <Badge variant="outline" className="border-primary text-xs text-primary">Vacant</Badge>}</TableCell>
