@@ -25,9 +25,9 @@ begin
   values (v_t, v_d, 'police_check', 'Police check', 'expired', current_date - 1, true);
 
   v_wk := date_trunc('week', current_date + 7)::date;
-  -- Alice: 9 of 10 h rostered next week (regulatory override: this test is about capacity)
-  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, regulatory_override)
-  values (v_t, v_c, v_a, v_wk, '08:00', '17:00', 'scheduled', true);
+  -- Alice: 9 of 10 h rostered next week
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (v_t, v_c, v_a, v_wk, '08:00', '17:00', 'scheduled');
   -- an unassigned 3 h shift the matcher must fill
   insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status)
   values (v_t, v_c, v_wk + 2, '09:00', '12:00', 'scheduled');
