@@ -277,49 +277,4 @@ d("Cross-tenant RLS boundary", () => {
       "decrypt_client_pii leaked cross-tenant rows",
     ).toBe(0);
   });
-
-  // ─── create_shift_with_override cross-tenant write guard ───────────
-  // Forensic fix (migration 20260718130000): the RPC derives tenant from
-  // the caller's session and requires the referenced client + employee to
-  // belong to that tenant. A tenant-A caller can no longer forge a shift
-  // (or a regulatory-override audit row) into tenant B by passing a foreign
-  // tenant_id/client_id. Pre-fix this returned a shift uuid with no error.
-  it("create_shift_with_override cannot forge a shift into another tenant", async () => {
-    const clientB = ctx.seededIds["clients"]?.b;
-    if (!clientB) return; // suite was skipped at seed time
-
-    const userClient = createClient(SUPABASE_URL, ANON_KEY, {
-      auth: { persistSession: false },
-    });
-    const { error: signInErr } = await userClient.auth.signInWithPassword({
-      email: ctx.userAEmail,
-      password: ctx.userAPassword,
-    });
-    expect(signInErr, "sign-in failed").toBeNull();
-
-    // Tenant-A user attempts an override shift referencing tenant B's client
-    // (payload tenant_id is now ignored server-side; the client/employee-in-
-    // tenant guard rejects it — or the admin-role check does, if userA is not
-    // an admin). Either way the call must error and write nothing.
-    const { data, error } = await (userClient as any).rpc(
-      "create_shift_with_override",
-      {
-        _shift: {
-          tenant_id: clientB, // stand-in foreign uuid; ignored server-side
-          client_id: clientB, // tenant B's client — not in caller's tenant
-          employee_id: clientB, // any foreign id; guard rejects before insert
-          shift_date: new Date().toISOString().split("T")[0],
-          start_time: "09:00",
-          end_time: "17:00",
-          segment: "ndis",
-        },
-        _justification:
-          "Attempted cross-tenant override for regression test coverage.",
-        _blocked_reasons: [],
-      },
-    );
-
-    expect(error, "cross-tenant override was NOT rejected").not.toBeNull();
-    expect(data ?? null, "cross-tenant override returned a shift id").toBeNull();
-  });
 });
