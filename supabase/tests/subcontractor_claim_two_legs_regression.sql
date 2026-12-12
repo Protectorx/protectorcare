@@ -652,7 +652,7 @@ declare
   v_ent uuid; v_ent_prov uuid; v_e_space uuid; v_prov1 uuid; v_e_sub uuid;
   v_leg uuid; v_leg_prov uuid; v_emp_a uuid; v_emp_b uuid;
   v_m_pat uuid; v_m_patpm uuid; v_m_patpend uuid; v_m_patnone uuid; v_m_patself uuid;
-  v_item text := '01_011_0107_1_1'; w2 date;
+  v_item text := '01_011_0107_1_1'; w2 date; v_si_other uuid;
   sp1 uuid; sp2 uuid; sp3 uuid; sp4 uuid; sp5 uuid; sp6 uuid; sp7 uuid; sp8 uuid; sp9 uuid; sp10 uuid; s_ctrl uuid;
   c8 uuid; c9 uuid; c10 uuid; v_cl public.subcontractor_shift_claims; sp11 uuid; c11 uuid; ms14 uuid; ms15 uuid; mc15 uuid;
   ms1 uuid; ms2 uuid; ms3 uuid; ms4 uuid; ms5 uuid; ms6 uuid; ms7 uuid; ms8 uuid; ms9 uuid; ms10 uuid; ms11 uuid;
@@ -3709,9 +3709,12 @@ begin
   ms_i6 := pg_temp.tl_visit(v_t1, v_m_pat, null, v_emp_b, null, w2 + 7, '19:00', '21:00', v_item, null);
   select id, sub_invoice_id into mc_i6, v_si from public.subcontractor_shift_claims where shift_id = ms_i6;
   ms_i7 := pg_temp.tl_visit(v_t1, v_m_patself, null, v_emp_b, null, w2 + 8, '19:00', '21:00', v_item, 'Garden maintenance');
-  select id into mc_i7 from public.subcontractor_shift_claims where shift_id = ms_i7;
+  select id, sub_invoice_id into mc_i7, v_si_other from public.subcontractor_shift_claims where shift_id = ms_i7;
   perform pg_temp.tl_as(v_t1adm);
   perform public.submit_subcontractor_invoice(v_si);
+  -- (an invoice is for one calendar month: when the two visits fall either side of a month's end, the second is on
+  -- an invoice of its own, which is submitted too)
+  if v_si_other is distinct from v_si then perform public.submit_subcontractor_invoice(v_si_other); end if;
   perform pg_temp.tl_su();
   if (select count(*) from public.subcontractor_shift_claims where id in (mc_i6, mc_i7) and status = 'pending_review') is distinct from 2::bigint then
     fails := fails || coalesce('[I6 fixture: the mirror claims are not pending_review] ', '[I6 (failed; its message had a NULL)] ');
