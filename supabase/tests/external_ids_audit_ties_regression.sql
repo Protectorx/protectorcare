@@ -539,17 +539,17 @@ begin
   -- task #5's role grants, the merge step's (#4's funder_payment_recorded and subcontractor_claim_reopened, #7's edge
   -- name), and (task #23) every literal a definer writer inserts in a shape the A8 pattern does not parse (tenant_id
   -- or user_id given as a function call such as auth.uid() or as a subquery, no user_id column, INSERT ... SELECT, a
-  -- CTE insert), plus four names nothing writes any more. A name dropped from the constant fails here (or in A8), so
+  -- CTE insert), plus three names nothing writes any more. A name dropped from the constant fails here (or in A8), so
   -- a client can never start forging it unnoticed; A12 below fails on a name in the constant that neither A8 nor this
   -- list pins
   v_a10 := array[
       'approve', 'audit_export_approved', 'audit_export_declined', 'auditor_export', 'billing_resync',
       'billing_resync_dry_run', 'br1_transition_rejected', 'br1_transition_verified',
-      'ccs_enqueue_single_booking', 'cleared', 'client_document_shared', 'client_document_unshared',
+      'cleared', 'client_document_shared', 'client_document_unshared',
       'compliance_chase', 'compliance_escalate', 'coordinator_assigned', 'coordinator_assignment_updated',
       'coordinator_designated', 'coordinator_designation_revoked', 'coordinator_unassigned',
       'dual_factor_disabled', 'dual_factor_enabled', 'family_request_approved', 'family_request_denied',
-      'guardian_data_read', 'job_position_created', 'job_position_updated', 'kb_article_archived',
+      'job_position_created', 'job_position_updated', 'kb_article_archived',
       'kb_article_draft', 'kb_article_published', 'leave_approved', 'leave_rejected',
       'manual_timesheet_approved', 'manual_timesheet_declined', 'mportal_invoice_approve',
       'mportal_invoice_query', 'mportal_note_dismissed', 'mportal_note_satisfied', 'ndis_claims_invoiced',
@@ -618,10 +618,7 @@ begin
       -- logged these until #4 (20261029120000) made bill_completed_shift the only money path; nothing in
       -- supabase/migrations, supabase/functions or src/ writes them now. Rows under these names are server events (the
       -- older ones are real), so they stay blocked: a client must never forge one
-      'claim_ndis_draft_failed', 'umbrella_invoice_from_claim', 'umbrella_invoice_from_claim_failed',
-      -- no writer left: family_portal_update_health_record logged it until the childcare segment was removed
-      -- (20261212110311). Rows under this name are server events, so it stays blocked
-      'guardian_health_record_update'];
+      'claim_ndis_draft_failed', 'umbrella_invoice_from_claim', 'umbrella_invoice_from_claim_failed'];
   select string_agg(x, ', ') into v_txt
     from unnest(v_a10) x
    where not (x = any (public.audit_server_only_actions()));

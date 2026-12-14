@@ -17,15 +17,15 @@
 -- upload policy. And attendances 264 265 267 268 270 keep their letters with the worker clock trigger of
 -- 20261114110000 (it stamps a worker's own times; it refuses nothing these probes write).
 --
--- HAND-EDITED for 20261212110311_childcare_schema_drop and 20261212115939_childcare_guardian_columns_pinned: the
--- childcare tables and tenant_ccss_credentials are gone, so their fixture rows, keys, probes and K7 helper probes are
--- removed, and the guardian_id probes of invoices and family_portal_users (K2 / K4 / K8 at tenant B's guardian) with
--- them; guardian_id is no longer written by the fixtures (it is pinned null; cross_tenant_write_ties_regression.sql
--- probes it). Tenants A and B no longer run childcare, so client_shifts_regulatory_check no longer asks the fixture
--- workers for childcare checks and client_shifts 1023-1031 change letter from 'c' to the refusal behind it (r / y / x /
--- t), except 1023 for manager_b and company_admin_b, who now update tenant B's own shift ('T'). 274 probes go, so the
--- suite now expects 4245 probes = 67920 runs (the Coverage line below is the generator's report from before the
--- removal).
+-- HAND EDIT (20261207100000_childcare_schema_removed; the generator is not in the repository): the childcare segment's
+-- tables are gone, so their fixture rows, their probes (274 of them: 4245 probes = 67920 runs remain; the coverage
+-- figures in the generator's report below are from before) and their entries in the list of covered relations were
+-- taken out, as were the guardian_id column of the invoices fixtures and the probes that re-pointed guardian_id.
+-- Tenants A and B no longer have the childcare capability. Nine client_shifts probes (1023-1031, the upserts) had
+-- been answered 'c' by the childcare rostering check for every persona it reached; with that trigger gone each shows
+-- what the access rules themselves do: a refusal for everyone outside the row's own tenant (r, y, t or x), and a
+-- write only by tenant B's own manager and administrator on tenant B's own row. The base write of
+-- rate_update_subscriptions adds the aged-care subsidy source where it added the childcare one.
 --
 -- How a write is judged (FIXES7 L1): every write runs in the shape a client sends it - no RETURNING that reads the row
 -- back (postgrest-js insert() asks for no representation; PostgREST writes RETURNING 1), an update by the row's key (a
@@ -2851,7 +2851,7 @@ insert into mx_row values
   ('public.quality_alerts', 'p', array['id', 'tenant_id', 'product_id', 'title', 'assigned_to', 'created_by']::text[], array['¤1132¤', '¤5¤', '¤148¤', '''mx-dcd0335a14''::text', 'auth.uid()', 'auth.uid()']::text[], false),
   ('public.quality_checks', 'p', array['id', 'tenant_id', 'product_id', 'title', 'checked_by']::text[], array['¤1133¤', '¤5¤', '¤148¤', '''mx-bc462a407b''::text', 'auth.uid()']::text[], false),
   ('public.rate_limit_counters', 'p', array['key', 'tenant_id']::text[], array['''mx-336c1064d9''::text', '¤5¤']::text[], false),
-  ('public.rate_update_subscriptions', 'p', array['id', 'tenant_id', 'source']::text[], array['¤1134¤', '¤5¤', '''ccs_caps''::text']::text[], false),
+  ('public.rate_update_subscriptions', 'p', array['id', 'tenant_id', 'source']::text[], array['¤1134¤', '¤5¤', '''hcp_subsidy''::text']::text[], false),
   ('public.reconciliations', 'p', array['id', 'tenant_id', 'bank_transaction_id', 'linked_invoice_id', 'linked_payment_id', 'created_by']::text[], array['¤1135¤', '¤5¤', '¤136¤', '¤137¤', '¤138¤', 'auth.uid()']::text[], false),
   ('public.record_messages', 'p', array['id', 'tenant_id', 'body', 'author_id', 'entity_type', 'entity_id']::text[], array['¤1136¤', '¤5¤', '''mx-9596baf6e9''::text', 'auth.uid()', '''care_plan''::text', '¤8¤']::text[], false),
   ('public.referrals', 'p', array['id', 'tenant_id', 'job_position_id', 'referred_by', 'candidate_name', 'client_id']::text[], array['¤1137¤', '¤5¤', '¤79¤', '¤80¤', '''mx-ce638bed1c''::text', '¤23¤']::text[], false),
@@ -7599,8 +7599,7 @@ update public.business_entities set referred_by_tenant_id = '99194bc7-04c8-4b2e-
 update public.business_entities set referred_by_tenant_id = '926134f6-d3e7-45aa-818a-992b316014c6', status = 'active' where id = 'c2e3c339-79e8-4a89-8899-ca178644c02e'::uuid;
 insert into public.family_portal_users (tenant_id, client_id, email, name, relationship, is_active, user_id) values ('99194bc7-04c8-4b2e-8567-fbc9488388af', 'cb65e9f3-bec0-4ccd-8960-6fab4e3ba7f5'::uuid, 'mx5-family@example.test', 'MX Family', 'Mother', true, 'f273c9cf-c061-4466-8ae4-07c404ed1230'), ('926134f6-d3e7-45aa-818a-992b316014c6', '68e52dc2-f57a-425f-8ad3-b5906d318768'::uuid, 'mx5-family_b@example.test', 'MX Family B', 'Father', true, 'ab1174e9-2ec1-4722-8b0b-90d5bd5b8707');
 insert into public.business_entity_members (entity_id, user_id, role, active) values ('225464fa-015a-4362-8949-9c8eb5766607'::uuid, 'ab2774e8-4659-4bc1-8929-a638c50c7ca8', 'owner', true), ('c2e3c339-79e8-4a89-8899-ca178644c02e'::uuid, 'ad680f39-1691-425e-88f2-f28ad7c687ad', 'owner', true);
--- tenants A and B are verified NDIS and aged-care providers (so the tables those gates guard can show their
--- legitimate writers)
+-- tenants A and B are verified NDIS and aged-care providers
 insert into public.tenant_registrations (tenant_id, program, status, verified_at) select t, p, 'registered', now() from unnest(array['99194bc7-04c8-4b2e-8567-fbc9488388af', '926134f6-d3e7-45aa-818a-992b316014c6']::uuid[]) t, unnest(array['ndis', 'aged_care']) p on conflict (tenant_id, program) do update set status = 'registered', verified_at = now();
 -- tenant A runs the auditor portal (with compliance docs, which it needs), so its assigned auditor can record results;
 -- the family login has full access to A's client (it may request changes in the portal)

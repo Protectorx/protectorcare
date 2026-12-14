@@ -277,4 +277,5 @@ d("Cross-tenant RLS boundary", () => {
       "decrypt_client_pii leaked cross-tenant rows",
     ).toBe(0);
   });
+
 });

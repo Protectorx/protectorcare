@@ -466,7 +466,7 @@ begin
     'payments', 'payroll_runs', 'payroll_entries', 'payslips', 'super_records', 'super_batches',
     'payroll_payment_batches', 'payroll_bank_sessions', 'ndis_claims', 'ndis_price_guide',
     'hcp_price_guide', 'schads_pay_rates', 'funding_buckets', 'bank_accounts',
-    'coordinator_billing_entries', 'tenant_ccss_credentials', 'role_permissions', 'ip_allowlists']) as t(n)
+    'coordinator_billing_entries', 'role_permissions', 'ip_allowlists']) as t(n)
   where p.pronamespace = 'public'::regnamespace and not p.prosecdef
     and p.prosrc ~* ('(insert\s+into|update|delete\s+from)\s+(public\.)?' || t.n || '\M');
   if v_t is not null then fails := fails || coalesce('[V2 SECURITY INVOKER writers of staff-only tables: ' || v_t || '] ', '[audit_money_security_regression.sql:472 failure (message had a NULL part)]'); end if;

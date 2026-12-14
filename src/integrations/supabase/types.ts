@@ -4956,7 +4956,6 @@ export type Database = {
           provider_authorized_at: string | null
           provider_authorized_by: string | null
           recurrence_pattern: string | null
-          regulatory_override: boolean
           schads_level: number | null
           segment: string
           service_type: string | null
@@ -5009,7 +5008,6 @@ export type Database = {
           provider_authorized_at?: string | null
           provider_authorized_by?: string | null
           recurrence_pattern?: string | null
-          regulatory_override?: boolean
           schads_level?: number | null
           segment?: string
           service_type?: string | null
@@ -5062,7 +5060,6 @@ export type Database = {
           provider_authorized_at?: string | null
           provider_authorized_by?: string | null
           recurrence_pattern?: string | null
-          regulatory_override?: boolean
           schads_level?: number | null
           segment?: string
           service_type?: string | null
@@ -8436,7 +8433,6 @@ export type Database = {
           created_at: string | null
           email: string
           expires_at: string | null
-          guardian_id: string | null
           id: string
           is_active: boolean | null
           last_login: string | null
@@ -8460,7 +8456,6 @@ export type Database = {
           created_at?: string | null
           email: string
           expires_at?: string | null
-          guardian_id?: string | null
           id?: string
           is_active?: boolean | null
           last_login?: string | null
@@ -8484,7 +8479,6 @@ export type Database = {
           created_at?: string | null
           email?: string
           expires_at?: string | null
-          guardian_id?: string | null
           id?: string
           is_active?: boolean | null
           last_login?: string | null
@@ -9949,7 +9943,6 @@ export type Database = {
           external_id: string | null
           external_provider: string | null
           funding_source: string | null
-          guardian_id: string | null
           id: string
           invoice_number: string
           invoice_type: string
@@ -9982,7 +9975,6 @@ export type Database = {
           external_id?: string | null
           external_provider?: string | null
           funding_source?: string | null
-          guardian_id?: string | null
           id?: string
           invoice_number: string
           invoice_type?: string
@@ -10015,7 +10007,6 @@ export type Database = {
           external_id?: string | null
           external_provider?: string | null
           funding_source?: string | null
-          guardian_id?: string | null
           id?: string
           invoice_number?: string
           invoice_type?: string
@@ -22224,7 +22215,6 @@ export type Database = {
         Args: { _order_id: string; _user_id: string }
         Returns: Json
       }
-      compute_ccs_activity_band: { Args: { _hours: number }; Returns: string }
       compute_fairness_metrics: {
         Args: { _period_end?: string; _period_start?: string }
         Returns: Json
@@ -22411,7 +22401,6 @@ export type Database = {
         Args: { _token: string }
         Returns: {
           client_id: string
-          guardian_id: string
           tenant_id: string
           user_id: string
         }[]

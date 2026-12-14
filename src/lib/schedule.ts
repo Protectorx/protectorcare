@@ -27,7 +27,6 @@ export interface ScheduleShift {
   notes: string | null;
   is_locked: boolean | null;
   shift_pay_locked: boolean | null;
-  regulatory_override: boolean | null;
   is_sleepover: boolean | null;
   is_broken_shift: boolean | null;
   schads_level: number | null;
