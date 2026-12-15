@@ -150,6 +150,26 @@ impl World {
         call(&self.state, "POST", "/functions/v1/generate-payslip", token, Some(body)).await
     }
 
+    /// What the Payroll page shows for an entry's payslip email: `email_delivery_status`, read as the page reads
+    /// it (through the data API, as the signed-in manager).
+    async fn delivery_status(&self, token: &str, entry: Uuid) -> Option<(String, bool)> {
+        let (status, rows) = call(
+            &self.state,
+            "POST",
+            "/rest/v1/rpc/email_delivery_status",
+            Some(token),
+            Some(json!({ "p_ref_type": "payroll_entry", "p_ref_ids": [entry] })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{rows}");
+        rows.as_array()?.first().map(|r| {
+            (
+                r["status"].as_str().unwrap_or_default().to_string(),
+                r["resend"].as_bool().unwrap_or(false),
+            )
+        })
+    }
+
     async fn deliver(&self, token: Option<&str>, body: Value) -> (StatusCode, Value) {
         call(&self.state, "POST", "/functions/v1/deliver-payslips", token, Some(body)).await
     }
@@ -245,17 +265,18 @@ async fn nobody_else_gets_a_payslip_and_nothing_about_it_is_given_away() {
         ("elsewhere", &elsewhere.token),
         ("nowhere", &nowhere.token),
     ] {
+        // as if the entry did not exist: nothing about it is given away
         let (status, out) = w.generate(Some(token), entry.clone()).await;
         assert_eq!(
             (status, out),
-            (StatusCode::FORBIDDEN, json!({ "error": "Access denied" })),
+            (StatusCode::NOT_FOUND, json!({ "error": "Payroll entry not found" })),
             "{who}"
         );
-        // a draft run elsewhere: still "denied", not "not finalised"
+        // a draft run elsewhere: still "not found", not "not finalised"
         let (status, _) = w
             .generate(Some(token), json!({ "payroll_entry_id": draft.entry }))
             .await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{who}");
+        assert_eq!(status, StatusCode::NOT_FOUND, "{who}");
     }
     assert!(w.views(p.entry).await.is_empty());
 
@@ -343,10 +364,47 @@ async fn the_mobile_app_gets_its_own_workers_payslip() {
         "recorded against the worker's login"
     );
 
+    // a valid session, but for another of the organisation's workers, or another organisation's: as if the
+    // entry did not exist
     let other = w.employee(p.tenant, "Someone Else", None, None).await;
     let theirs = session(other, false).await;
+    let elsewhere = w.payroll(true).await;
+    let foreign = format!("wm-{}", Uuid::new_v4().simple());
+    sqlx::query(
+        "insert into public.worker_mobile_sessions (tenant_id, employee_id, session_token_hash) \
+         values ($1, $2, encode(digest($3, 'sha256'), 'hex'))",
+    )
+    .bind(elsewhere.tenant)
+    .bind(elsewhere.employee)
+    .bind(&foreign)
+    .execute(&w.admin)
+    .await
+    .unwrap();
+    for token in [theirs.as_str(), foreign.as_str()] {
+        let (status, out) = w
+            .generate(
+                None,
+                json!({ "payroll_entry_id": p.entry, "worker_session_token": token }),
+            )
+            .await;
+        assert_eq!(
+            (status, out),
+            (StatusCode::NOT_FOUND, json!({ "error": "Payroll entry not found" })),
+            "{token}"
+        );
+    }
+    // no valid session at all: revoked, expired, or made up
     let revoked = session(p.employee, true).await;
-    for token in [theirs.as_str(), revoked.as_str(), "wm-guess"] {
+    let expired = session(p.employee, false).await;
+    sqlx::query(
+        "update public.worker_mobile_sessions set expires_at = now() - interval '1 minute' \
+                  where session_token_hash = encode(digest($1, 'sha256'), 'hex')",
+    )
+    .bind(&expired)
+    .execute(&w.admin)
+    .await
+    .unwrap();
+    for token in [revoked.as_str(), expired.as_str(), "wm-guess"] {
         let (status, out) = w
             .generate(
                 None,
@@ -429,6 +487,11 @@ async fn a_paid_run_emails_each_payslip_once() {
     assert_eq!(
         (status, &out["enqueued"], &out["already_queued"]),
         (StatusCode::OK, &json!(0), &json!(1))
+    );
+    assert_eq!(
+        w.delivery_status(&manager.token, p.entry).await,
+        Some(("pending".into(), false)),
+        "the page shows it queued"
     );
     // and once the dispatcher has sent it, it is said to be sent
     sqlx::query(
@@ -588,4 +651,150 @@ async fn deliver_payslips_checks_what_it_is_asked() {
         (StatusCode::CONFLICT, json!({ "error": "payroll_run_not_finalised" }))
     );
     assert!(w.queued(draft.entry).await.is_empty());
+}
+
+#[tokio::test]
+async fn what_the_dispatcher_recorded_decides_whether_a_payslip_is_queued_again() {
+    let w = world().await;
+    let p = w.payroll(true).await;
+    let manager = w.person(Some(p.tenant), &["manager"]).await;
+    let token = Some(manager.token.as_str());
+    let deliver = || w.deliver(token, json!({ "run_id": p.run, "entry_ids": [p.entry] }));
+    let record = |message: String, status: &'static str| {
+        let (admin, key) = (w.admin.clone(), format!("payslip-{}", p.entry));
+        async move {
+            sqlx::query(
+                "insert into public.email_send_log (message_id, template_name, recipient_email, status, idempotency_key, created_at) \
+                 values ($1, 'payslip', 'alice@example.test', $2, $3, now() + interval '1 second')",
+            )
+            .bind(message)
+            .bind(status)
+            .bind(key)
+            .execute(&admin)
+            .await
+            .unwrap();
+        }
+    };
+    let age = || {
+        let admin = w.admin.clone();
+        let entry = p.entry.to_string();
+        async move {
+            sqlx::query("update public.email_send_log set created_at = created_at - interval '5 minutes' where metadata ->> 'ref_id' = $1")
+                .bind(entry)
+                .execute(&admin)
+                .await
+                .unwrap();
+        }
+    };
+    assert_eq!(deliver().await.1["enqueued"], 1);
+    let first = w.queued(p.entry).await[0].0.clone();
+    // tried and failed, to be tried again: still on its way
+    record(first.clone(), "failed").await;
+    age().await;
+    assert_eq!(deliver().await.1["already_queued"], 1);
+    // given up on (dead-letter): nothing is on its way, so it is queued again
+    record(first, "dlq").await;
+    age().await;
+    let (_, out) = deliver().await;
+    assert_eq!(out["enqueued"], 1, "{out}");
+    assert_eq!(w.queued(p.entry).await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_payslip_that_cannot_be_queued_shows_as_failed() {
+    let w = world().await;
+    let p = w.payroll(true).await;
+    let manager = w.person(Some(p.tenant), &["manager"]).await;
+    let address = format!("refused-{}@example.test", Uuid::new_v4().simple());
+    sqlx::query("update public.employees set email = $2 where id = $1")
+        .bind(p.employee)
+        .bind(&address)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    // the queue refuses messages to that one address
+    let function = format!("refuse_{}", Uuid::new_v4().simple());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "create function public.{function}() returns trigger language plpgsql as $$ begin \
+           if new.message ->> 'to' = '{address}' then raise exception 'queue refused for a test'; end if; return new; end $$; \
+         create trigger {function} before insert on pgmq.q_transactional_emails for each row execute function public.{function}();"
+    )))
+    .execute(&w.admin)
+    .await
+    .unwrap();
+    let (status, out) = w.deliver(Some(&manager.token), json!({ "run_id": p.run })).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "drop trigger {function} on pgmq.q_transactional_emails; drop function public.{function}();"
+    )))
+    .execute(&w.admin)
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{out}");
+    assert_eq!(
+        (&out["ok"], &out["failed"], &out["error"]),
+        (
+            &json!(false),
+            &json!(1),
+            &json!("1 payslip email(s) could not be queued")
+        )
+    );
+    let mine = out["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["entry_id"] == json!(p.entry))
+        .unwrap()
+        .clone();
+    assert_eq!(mine["status"], "failed");
+    assert!(w.queued(p.entry).await.is_empty(), "nothing queued");
+    assert_eq!(
+        w.delivery_status(&manager.token, p.entry).await,
+        Some(("dlq".into(), false)),
+        "the page shows the failure"
+    );
+}
+
+#[tokio::test]
+async fn an_automatic_delivery_and_a_resend_at_the_same_moment_queue_one_email() {
+    let w = world().await;
+    let p = w.payroll(true).await;
+    let manager = w.person(Some(p.tenant), &["manager"]).await;
+    let token = Some(manager.token.as_str());
+    let (a, b) = tokio::join!(
+        w.deliver(token, json!({ "run_id": p.run, "entry_ids": [p.entry] })),
+        w.deliver(
+            token,
+            json!({ "run_id": p.run, "entry_ids": [p.entry], "resend": true })
+        ),
+    );
+    let enqueued = a.1["enqueued"].as_i64().unwrap() + b.1["enqueued"].as_i64().unwrap();
+    assert_eq!(enqueued, 1, "{} {}", a.1, b.1);
+    assert_eq!(w.queued(p.entry).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_resend_to_a_corrected_address_goes_at_once() {
+    let w = world().await;
+    let p = w.payroll(true).await;
+    let manager = w.person(Some(p.tenant), &["manager"]).await;
+    let token = Some(manager.token.as_str());
+    assert_eq!(w.deliver(token, json!({ "run_id": p.run })).await.1["enqueued"], 1);
+    sqlx::query("update public.employees set email = 'alice.corrected@example.test' where id = $1")
+        .bind(p.employee)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    let (status, out) = w
+        .deliver(
+            token,
+            json!({ "run_id": p.run, "entry_ids": [p.entry], "resend": true }),
+        )
+        .await;
+    assert_eq!((status, &out["enqueued"]), (StatusCode::OK, &json!(1)), "{out}");
+    let queued = w.queued(p.entry).await;
+    assert_eq!(queued[1].2["to"], "alice.corrected@example.test");
+    assert_eq!(
+        w.delivery_status(&manager.token, p.entry).await,
+        Some(("pending".into(), true))
+    );
 }

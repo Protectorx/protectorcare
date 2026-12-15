@@ -19,13 +19,20 @@
 //! - `generate-payslip` works for administrators and managers again. The edge function read a `tenant_id`
 //!   column that `user_roles` does not have, so its role check always failed and only an employee's own payslip
 //!   could be generated (the Payroll page's "Print payslip" answered 403).
-//! - `generate-payslip` checks who is asking before anything else. The edge function looked the entry up first,
-//!   so anyone could learn whether an entry id existed and whether its run was finalised.
+//! - `generate-payslip` checks who is asking before anything else, and answers an entry the caller may not have
+//!   exactly as one that does not exist (404 `Payroll entry not found`; the edge function said 403 `Access
+//!   denied`). The edge function looked the entry up first, so anyone could learn whether an entry id existed
+//!   and whether its run was finalised. An invalid mobile session is still 403 `Access denied`.
 //! - The view is recorded in `audit_logs` in the same transaction, and no slip is given if it cannot be. The
 //!   edge function ignored a failure to record it.
 //! - "Issued on" is the date in the organisation's own time zone (it was the date in UTC).
-//! - For email, the check for an earlier send and the queueing are one transaction under a lock (see
-//!   `tracked_email`), so two deliveries of one run at the same moment do not both queue a payslip.
+//! - For email, the check for an earlier send and the queueing are one transaction under a lock on the entry
+//!   (see `tracked_email`), so two deliveries at the same moment, automatic or Resend, do not both queue a
+//!   payslip; and an automatic delivery moments after a Resend to the same address reports it instead of
+//!   sending again. A Resend to a corrected address goes at once.
+//!
+//! As before, the payment date on a slip is the UTC date of the run's approval (a run approved before about 10
+//! or 11 in the morning in Sydney shows the day before). It is kept so the slip matches the edge function's.
 
 use super::{FnError, has_any_role, service_transaction, signed_in};
 use crate::payslip::{build_html, data_from_entry};
@@ -169,13 +176,15 @@ pub(crate) async fn generate(
         }
     };
 
+    // An entry the caller may not have is answered as one that does not exist, so nobody learns which ids are real.
+    let not_found = || error(StatusCode::NOT_FOUND, "Payroll entry not found");
     let Some(found) = entry(&mut tx, entry_id).await.map_err(&db)? else {
-        return Err(error(StatusCode::NOT_FOUND, "Payroll entry not found"));
+        return Err(not_found());
     };
     let audit_user: Option<Uuid> = match asker {
         Asker::Mobile { tenant, employee } => {
             if tenant != found.tenant_id || Some(employee) != found.employee_id {
-                return Err(error(StatusCode::FORBIDDEN, "Access denied"));
+                return Err(not_found());
             }
             sqlx::query_scalar("select user_id from public.employees where id = $1")
                 .bind(employee)
@@ -196,11 +205,11 @@ pub(crate) async fn generate(
             .await
             .map_err(&db)?;
             if !same_tenant {
-                return Err(error(StatusCode::FORBIDDEN, "Access denied"));
+                return Err(not_found());
             }
             let payroll = has_any_role(&mut tx, user, &PAYROLL_ROLES).await.map_err(&db)?;
             if !payroll && !own {
-                return Err(error(StatusCode::FORBIDDEN, "Access denied"));
+                return Err(not_found());
             }
             Some(user)
         }
@@ -478,25 +487,32 @@ enum Sent {
     NotQueued(sqlx::Error),
 }
 
-/// One entry: under a lock on its key (automatic) or on the entry (re-send), check what has already happened,
-/// then record and queue, all in one transaction.
+/// One entry: under a lock on the entry, check what has already happened, then record and queue, all in one
+/// transaction. Automatic: one email per entry, ever (its key), and not one moments after another request for
+/// it to the same address. Re-send: a new email, unless another request for it went to the same address moments
+/// ago.
 async fn send_one(state: &AppState, mail: &TrackedEmail, base_key: &str) -> Value {
     let attempt = async {
         let mut tx = state.pool.begin().await?;
         as_service(&mut tx).await?;
-        let prior = if mail.resend {
-            tracked_email::lock(&mut tx, &format!("payroll_entry:{}", mail.ref_id)).await?;
-            tracked_email::recent_request(
-                &mut tx,
-                "payroll_entry",
-                mail.ref_id,
-                mail.tenant_id,
-                RESEND_WINDOW_SECONDS,
-            )
-            .await?
-        } else {
-            tracked_email::lock(&mut tx, base_key).await?;
-            tracked_email::prior_by_key(&mut tx, base_key).await?
+        tracked_email::lock(&mut tx, &format!("payroll_entry:{}", mail.ref_id)).await?;
+        let prior = match mail.resend {
+            true => Prior::Nothing,
+            false => tracked_email::prior_by_key(&mut tx, base_key).await?,
+        };
+        let prior = match prior {
+            Prior::Nothing => {
+                tracked_email::recent_request(
+                    &mut tx,
+                    "payroll_entry",
+                    mail.ref_id,
+                    mail.tenant_id,
+                    &mail.to,
+                    RESEND_WINDOW_SECONDS,
+                )
+                .await?
+            }
+            known => known,
         };
         Ok::<_, sqlx::Error>(match prior {
             Prior::Sent(id) => Sent::Before(outcome(mail.ref_id, "already_sent", Some(id), None)),

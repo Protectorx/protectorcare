@@ -9,10 +9,16 @@
 //! Idempotency: an automatic send uses the base key, so a retry or a double click cannot deliver twice. A
 //! deliberate re-send adds a fresh nonce to the key, so the dispatcher's "already sent" guard does not swallow it.
 //!
-//! Different from the TypeScript, on purpose: the check for an earlier send, the `pending` row and the queueing
-//! are one transaction, under a lock on the key (or, for a re-send, on the record it is about). Two requests at
-//! the same moment are decided one after the other, so the second sees the first instead of queueing a copy.
-//! Before, both could pass the check. If queueing fails, a `dlq` row says so (as before) and nothing is queued.
+//! Different from the TypeScript, on purpose:
+//!
+//! - The check for an earlier send, the `pending` row and the queueing are one transaction, under a lock on the
+//!   record the email is about. Two requests at the same moment are decided one after the other, so the second
+//!   sees the first instead of queueing a copy. Before, both could pass the check.
+//! - A re-send moments after another request counts as the same only if it goes to the same address: once an
+//!   address has been corrected, Resend sends to the new one at once.
+//!
+//! If queueing fails, a `pending` row and a `dlq` row under one message id say so, as before (the transaction
+//! that would have queued it is rolled back, so they are written afterwards), and nothing is queued.
 
 use crate::AppState;
 use chrono::Utc;
@@ -84,13 +90,14 @@ pub(crate) async fn recent_request(
     ref_type: &str,
     ref_id: Uuid,
     tenant_id: Uuid,
+    recipient: &str,
     window_seconds: i64,
 ) -> Result<Prior, sqlx::Error> {
     let sql = format!(
         "with ids as (select distinct message_id from public.email_send_log \
                        where status = 'pending' and metadata ->> 'ref_type' = $1 and metadata ->> 'ref_id' = $2 \
                          and metadata ->> 'tenant_id' = $3 and created_at >= now() - make_interval(secs => $4) \
-                         and message_id is not null limit 20), \
+                         and lower(recipient_email) = lower($5) and message_id is not null limit 20), \
               logged as (select l.message_id, l.status, l.created_at from public.email_send_log l \
                           where l.message_id in (select message_id from ids)) {OUTCOME}"
     );
@@ -99,6 +106,7 @@ pub(crate) async fn recent_request(
         .bind(ref_id.to_string())
         .bind(tenant_id.to_string())
         .bind(window_seconds as f64)
+        .bind(recipient)
         .fetch_one(&mut **tx)
         .await?;
     Ok(prior_from(row))
@@ -191,12 +199,17 @@ pub(crate) async fn record_not_queued(state: &AppState, e: &TrackedEmail, error:
     let detail: String = format!("could not enqueue: {error}").chars().take(1000).collect();
     let recorded = async {
         let mut tx = state.pool.begin().await?;
-        sqlx::query("select set_config('role', 'service_role', true)")
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "select set_config('role', 'service_role', true), set_config('statement_timeout', '15s', true), \
+                    set_config('lock_timeout', '5s', true)",
+        )
+        .execute(&mut *tx)
+        .await?;
+        // the request and its end, under one message id: the status the screens read is the newest row of the
+        // newest request, so the failure shows (the dlq row is the later state on a timestamp tie)
         sqlx::query(
             "insert into public.email_send_log (message_id, template_name, recipient_email, status, error_message, idempotency_key, metadata) \
-             values ($1, $2, $3, 'dlq', $4, $5, $6)",
+             values ($1, $2, $3, 'pending', null, $5, $6), ($1, $2, $3, 'dlq', $4, $5, $6)",
         )
         .bind(&message_id)
         .bind(&e.label)
