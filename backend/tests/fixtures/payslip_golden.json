@@ -1,0 +1,358 @@
+[
+ {
+  "name": "full",
+  "entry": {
+   "total_hours": 24.6,
+   "overtime_hours": 2,
+   "gross_pay": 2000,
+   "tax_amount": 300,
+   "super_amount": 440,
+   "net_pay": 1525.34,
+   "breakdown_json": {
+    "schadsLevel": 2,
+    "superRate": 0.12,
+    "taxRate": 0.1667,
+    "salarySacrificePct": 10,
+    "salarySacrificeSuper": 200,
+    "taxableGross": 1800,
+    "reimbursements": {
+     "km_travel": 25.34
+    },
+    "taxBasis": "resident, tax-free threshold claimed",
+    "shifts": [
+     {
+      "date": "2026-09-01",
+      "hours": 3,
+      "dayType": "weekday",
+      "baseRate": 32.1,
+      "effectiveRate": 32.1,
+      "total": 96.3
+     },
+     {
+      "date": "2026-09-06",
+      "hours": 4,
+      "dayType": "saturday",
+      "baseRate": 32.1,
+      "effectiveRate": 48.15,
+      "overtime": 0,
+      "total": 192.6
+     },
+     {
+      "date": "2026-09-03",
+      "hours": 0,
+      "brokenShiftTier": 1,
+      "total": 20.82,
+      "breakdown": "broken shift (1 break) +$20.82"
+     },
+     {
+      "adjustment": "weekly_38h_ot_topup",
+      "missing_ot_hours": 2,
+      "topup_amount": 96.3
+     },
+     {
+      "leave": true,
+      "annual_leave_hours": 7.6,
+      "other_paid_leave_hours": 0,
+      "annual_leave_loading_pct": 17.5,
+      "base_rate": 32.1,
+      "leave_pay": 286.65
+     },
+     {
+      "cancelled_shift_pay": true,
+      "hours": 3,
+      "amount": 96.3,
+      "pay_item_ids": [
+       "x"
+      ],
+      "breakdown": "cancelled-shift pay"
+     },
+     {
+      "date": "2026-09-08",
+      "hours": 2,
+      "rate": 30,
+      "total": 60,
+      "method": "flat_rate"
+     }
+    ]
+   }
+  },
+  "run": {
+   "run_number": "PAY-0007",
+   "period_start": "2026-09-01",
+   "period_end": "2026-09-14",
+   "approved_at": "2026-09-16T01:00:00+00:00"
+  },
+  "tenant": {
+   "name": "Harbour Care",
+   "legal_name": "Harbour Care Pty Ltd",
+   "abn": "51 824 753 556"
+  },
+  "employee": {
+   "full_name": "Alice <Johnson>",
+   "department": "Community",
+   "schads_level": 2,
+   "super_fund_name": "Hostplus"
+  },
+  "branding": {
+   "logo_url": " https://cdn.example.test/logo.png?x=1&y=\"2\" ",
+   "verified": true
+  },
+  "html": "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>Payslip PAY-0007 — Alice &lt;Johnson&gt;</title>\n<style>\n  body { font-family: Arial, Helvetica, sans-serif; color: #1a1a1a; margin: 0; padding: 20px; font-size: 13px; }\n  .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; border-bottom: 3px solid #ec3013; padding-bottom: 16px; }\n  .company { font-size: 20px; font-weight: 700; color: #ec3013; }\n  .badge { background: #fde4df; color: #ec3013; padding: 3px 10px; font-size: 11px; font-weight: 600; }\n  .section { margin-bottom: 16px; }\n  .section-title { font-weight: 700; font-size: 14px; color: #374151; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px; margin-bottom: 8px; }\n  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }\n  .field-label { font-size: 11px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px; }\n  .field-value { font-weight: 600; font-size: 14px; }\n  table { width: 100%; border-collapse: collapse; }\n  th { background: #f3f4f6; padding: 6px 8px; text-align: left; font-size: 11px; text-transform: uppercase; color: #6b7280; }\n  .footer { margin-top: 24px; padding-top: 12px; border-top: 1px solid #e5e7eb; font-size: 11px; color: #9ca3af; text-align: center; }\n  @media print { body { padding: 0; } }\n</style>\n</head>\n<body>\n  <div class=\"header\">\n    <div>\n      <img src=\"https://cdn.example.test/logo.png?x=1&amp;y=%222%22\" alt=\"Harbour Care logo\" style=\"max-height:48px;max-width:180px;display:block;margin-bottom:6px\"><div class=\"company\">Harbour Care Pty Ltd (trading as Harbour Care)</div>\n      <div style=\"color:#6b7280;margin-top:4px\">ABN 51 824 753 556</div>\n    </div>\n    <div style=\"text-align:right\">\n      <div class=\"badge\">PAYSLIP</div>\n      <div style=\"margin-top:8px;font-size:12px;color:#6b7280\">PAY-0007</div>\n    </div>\n  </div>\n  <div class=\"section\">\n    <div class=\"section-title\">Employee</div>\n    <div class=\"grid\">\n      <div><div class=\"field-label\">Name</div><div class=\"field-value\">Alice &lt;Johnson&gt;</div></div>\n      <div><div class=\"field-label\">Classification</div><div class=\"field-value\">SCHADS Level 2 · Community</div></div>\n      <div><div class=\"field-label\">Pay period</div><div class=\"field-value\">2026-09-01 to 2026-09-14</div></div>\n      <div><div class=\"field-label\">Payment date</div><div class=\"field-value\">2026-09-16</div></div>\n    </div>\n  </div>\n  <div class=\"section\">\n    <div class=\"section-title\">Earnings</div>\n    <table>\n      <thead><tr><th>Date</th><th>Description</th><th style=\"text-align:right\">Hours</th><th style=\"text-align:right\">Rate</th><th style=\"text-align:right\">Amount</th></tr></thead>\n      <tbody><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">2026-09-01</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Ordinary hours</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">3.00h</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">$32.10/hr</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">$96.30</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">2026-09-06</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Ordinary hours (saturday)</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">4.00h</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">$48.15/hr</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">$192.60</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">2026-09-03</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Broken-shift allowance (1 break)</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">$20.82</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Overtime — weekly hours over 38</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">2.00h</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">$96.30</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Paid leave — annual 7.6h incl. 17.5% loading</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">7.60h</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">$32.10/hr</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">$286.65</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Cancelled-shift pay (short-notice cancellation)</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">3.00h</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">$96.30</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">2026-09-08</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Ordinary hours (flat rate)</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">2.00h</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">$30.00/hr</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">$60.00</td></tr></tbody>\n    </table>\n    <div style=\"margin-top:6px;font-size:11px;color:#6b7280\">Total hours 24.60h · overtime 2.00h. Rates shown include any penalty or loading that applied.</div>\n  </div>\n  <div class=\"section\">\n    <div class=\"section-title\">Pay summary</div>\n    <table><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;font-weight:700\">Gross pay</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:700;\">$2000.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">Salary sacrifice to super (10%)<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Paid to Hostplus</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;color:#b91c1c\">−$200.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;font-weight:700\">Taxable pay</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:700;\">$1800.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">PAYG tax withheld<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Paid to the ATO</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;color:#b91c1c\">−$300.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">Travel reimbursement (km)<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Not taxed</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;\">+$25.34</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;font-weight:700\">Net pay</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:700;\">$1525.34</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">Super guarantee (12.0%)<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Paid by your employer to Hostplus, on top of your pay</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;color:#4b5563\">$240.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">Total super this pay<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Super guarantee + salary sacrifice</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;color:#4b5563\">$440.00</td></tr></table>\n    <div style=\"margin-top:8px;padding:8px;background:#f9fafb;border:1px solid #e5e7eb\"><div class=\"field-label\">Tax worked out as</div><div style=\"font-weight:600\">Resident, tax-free threshold claimed</div></div>\n  </div>\n  <div class=\"footer\">\n    Issued by Harbour Care Pty Ltd (trading as Harbour Care) on 05/01/2026.<br>\n    Super guarantee is paid by your employer in addition to your pay. Your official income statement is available in myGov after 30 June.\n  </div>\n</body>\n</html>"
+ },
+ {
+  "name": "empty",
+  "entry": {
+   "gross_pay": 0,
+   "breakdown_json": null
+  },
+  "run": null,
+  "tenant": null,
+  "employee": null,
+  "branding": null,
+  "html": "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>Payslip - — Employee</title>\n<style>\n  body { font-family: Arial, Helvetica, sans-serif; color: #1a1a1a; margin: 0; padding: 20px; font-size: 13px; }\n  .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; border-bottom: 3px solid #ec3013; padding-bottom: 16px; }\n  .company { font-size: 20px; font-weight: 700; color: #ec3013; }\n  .badge { background: #fde4df; color: #ec3013; padding: 3px 10px; font-size: 11px; font-weight: 600; }\n  .section { margin-bottom: 16px; }\n  .section-title { font-weight: 700; font-size: 14px; color: #374151; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px; margin-bottom: 8px; }\n  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }\n  .field-label { font-size: 11px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px; }\n  .field-value { font-weight: 600; font-size: 14px; }\n  table { width: 100%; border-collapse: collapse; }\n  th { background: #f3f4f6; padding: 6px 8px; text-align: left; font-size: 11px; text-transform: uppercase; color: #6b7280; }\n  .footer { margin-top: 24px; padding-top: 12px; border-top: 1px solid #e5e7eb; font-size: 11px; color: #9ca3af; text-align: center; }\n  @media print { body { padding: 0; } }\n</style>\n</head>\n<body>\n  <div class=\"header\">\n    <div>\n      <div class=\"company\">ProtectorCare</div>\n      <div style=\"color:#6b7280;margin-top:4px\">ABN not recorded</div>\n    </div>\n    <div style=\"text-align:right\">\n      <div class=\"badge\">PAYSLIP</div>\n      <div style=\"margin-top:8px;font-size:12px;color:#6b7280\">-</div>\n    </div>\n  </div>\n  <div class=\"section\">\n    <div class=\"section-title\">Employee</div>\n    <div class=\"grid\">\n      <div><div class=\"field-label\">Name</div><div class=\"field-value\">Employee</div></div>\n      <div><div class=\"field-label\">Classification</div><div class=\"field-value\">SCHADS Level -</div></div>\n      <div><div class=\"field-label\">Pay period</div><div class=\"field-value\"> to </div></div>\n      <div><div class=\"field-label\">Payment date</div><div class=\"field-value\">—</div></div>\n    </div>\n  </div>\n  <div class=\"section\">\n    <div class=\"section-title\">Earnings</div>\n    <table>\n      <thead><tr><th>Date</th><th>Description</th><th style=\"text-align:right\">Hours</th><th style=\"text-align:right\">Rate</th><th style=\"text-align:right\">Amount</th></tr></thead>\n      <tbody><tr><td colspan=\"5\" style=\"padding:8px;text-align:center;color:#9ca3af\">No detailed pay lines recorded for this period</td></tr></tbody>\n    </table>\n    <div style=\"margin-top:6px;font-size:11px;color:#6b7280\">Total hours 0.00h · overtime 0.00h. Rates shown include any penalty or loading that applied.</div>\n  </div>\n  <div class=\"section\">\n    <div class=\"section-title\">Pay summary</div>\n    <table><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;font-weight:700\">Gross pay</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:700;\">$0.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">PAYG tax withheld<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Paid to the ATO</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;color:#b91c1c\">−$0.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;font-weight:700\">Net pay</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:700;\">$0.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">Super guarantee (12.0%)<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Paid by your employer to your nominated fund (or the employer&#39;s default fund), on top of your pay</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;color:#4b5563\">$0.00</td></tr></table>\n\n  </div>\n  <div class=\"footer\">\n    Issued by ProtectorCare on 05/01/2026.<br>\n    Super guarantee is paid by your employer in addition to your pay. Your official income statement is available in myGov after 30 June.\n  </div>\n</body>\n</html>"
+ },
+ {
+  "name": "ties_and_odd_rows",
+  "entry": {
+   "total_hours": "7.125",
+   "overtime_hours": null,
+   "gross_pay": "1000.005",
+   "tax_amount": 0.125,
+   "super_amount": 120.5,
+   "net_pay": -0.004,
+   "breakdown_json": {
+    "superRate": "0.115",
+    "schadsLevel": "3.2",
+    "salarySacrificeSuper": 0,
+    "reimbursements": {
+     "a_b": -3,
+     "meal": 8,
+     "km_travel": 0,
+     "zz_other_thing": "12.5"
+    },
+    "taxBasis": "no TFN quoted (flat rate 47%)",
+    "shifts": [
+     null,
+     3,
+     "x",
+     {},
+     {
+      "date": "2026-10-04T09:30:00",
+      "hours": "2.5",
+      "dayType": "public_holiday",
+      "effectiveRate": "",
+      "baseRate": 36.125,
+      "overtime": 1.5,
+      "total": 90.3125
+     },
+     {
+      "brokenShiftTier": 2,
+      "date": 20261005,
+      "total": "abc"
+     },
+     {
+      "leave": 1,
+      "annual_leave_hours": 0,
+      "other_paid_leave_hours": 4,
+      "leave_pay": 100
+     },
+     {
+      "leave": "yes",
+      "annual_leave_hours": 3,
+      "annual_leave_loading_pct": null,
+      "leave_pay": null
+     },
+     {
+      "date": "2026-10-06",
+      "hours": 1,
+      "dayType": "",
+      "method": "flat_rate",
+      "amount": 33.335
+     }
+    ],
+    "corrections": [
+     {
+      "at": "2026-10-07T03:00:00Z",
+      "reason": "missed <b>shift</b>",
+      "before": {
+       "gross_pay": 900,
+       "total_hours": 30
+      },
+      "after": {
+       "gross_pay": 1000.005,
+       "total_hours": 32.5
+      }
+     },
+     {
+      "at": null,
+      "before": {
+       "gross_pay": "x"
+      },
+      "after": {}
+     }
+    ],
+    "adjustments": [
+     {
+      "corrected_at": "2026-10-01T00:00:00Z",
+      "reason": 42,
+      "source_run_number": null,
+      "delta_gross": "-15.5"
+     },
+     {
+      "delta_gross": null,
+      "source_run_number": "PAY-0003"
+     }
+    ]
+   }
+  },
+  "run": {
+   "run_number": "PAY-0008",
+   "period_start": "2026-10-01",
+   "period_end": "2026-10-14",
+   "approved_at": "2026-10-15T23:30:00+11:00"
+  },
+  "tenant": {
+   "name": "Same Name",
+   "legal_name": "Same Name",
+   "abn": ""
+  },
+  "employee": {
+   "full_name": "",
+   "department": null,
+   "schads_level": null,
+   "super_fund_name": ""
+  },
+  "branding": {
+   "logo_url": "http://insecure.example.test/logo.png",
+   "verified": true
+  },
+  "html": "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>Payslip PAY-0008 — Employee</title>\n<style>\n  body { font-family: Arial, Helvetica, sans-serif; color: #1a1a1a; margin: 0; padding: 20px; font-size: 13px; }\n  .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; border-bottom: 3px solid #ec3013; padding-bottom: 16px; }\n  .company { font-size: 20px; font-weight: 700; color: #ec3013; }\n  .badge { background: #fde4df; color: #ec3013; padding: 3px 10px; font-size: 11px; font-weight: 600; }\n  .section { margin-bottom: 16px; }\n  .section-title { font-weight: 700; font-size: 14px; color: #374151; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px; margin-bottom: 8px; }\n  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }\n  .field-label { font-size: 11px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px; }\n  .field-value { font-weight: 600; font-size: 14px; }\n  table { width: 100%; border-collapse: collapse; }\n  th { background: #f3f4f6; padding: 6px 8px; text-align: left; font-size: 11px; text-transform: uppercase; color: #6b7280; }\n  .footer { margin-top: 24px; padding-top: 12px; border-top: 1px solid #e5e7eb; font-size: 11px; color: #9ca3af; text-align: center; }\n  @media print { body { padding: 0; } }\n</style>\n</head>\n<body>\n  <div class=\"header\">\n    <div>\n      <div class=\"company\">Same Name</div>\n      <div style=\"color:#6b7280;margin-top:4px\">ABN not recorded</div>\n    </div>\n    <div style=\"text-align:right\">\n      <div class=\"badge\">PAYSLIP</div>\n      <div style=\"margin-top:8px;font-size:12px;color:#6b7280\">PAY-0008</div>\n    </div>\n  </div>\n  <div class=\"section\">\n    <div class=\"section-title\">Employee</div>\n    <div class=\"grid\">\n      <div><div class=\"field-label\">Name</div><div class=\"field-value\">Employee</div></div>\n      <div><div class=\"field-label\">Classification</div><div class=\"field-value\">SCHADS Level 3.2</div></div>\n      <div><div class=\"field-label\">Pay period</div><div class=\"field-value\">2026-10-01 to 2026-10-14</div></div>\n      <div><div class=\"field-label\">Payment date</div><div class=\"field-value\">2026-10-15</div></div>\n    </div>\n  </div>\n  <div class=\"section\">\n    <div class=\"section-title\">Earnings</div>\n    <table>\n      <thead><tr><th>Date</th><th>Description</th><th style=\"text-align:right\">Hours</th><th style=\"text-align:right\">Rate</th><th style=\"text-align:right\">Amount</th></tr></thead>\n      <tbody><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Ordinary hours</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">$0.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">2026-10-04T09:30:00</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Ordinary hours (public holiday, incl. overtime)</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">2.50h</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">$36.13/hr</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">$90.31</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">20261005</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Broken-shift allowance (2 breaks)</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">$0.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Paid leave — other paid leave 4h</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">4.00h</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">$100.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Paid leave — annual 3h incl. 17.5% loading</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">3.00h</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">$0.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">2026-10-06</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Ordinary hours (flat rate)</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">1.00h</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">$33.34</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">2026-10-07</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Pay correction before payment — missed &lt;b&gt;shift&lt;/b&gt;</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">2.50h</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">$100.01</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Pay correction before payment</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">$0.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">2026-10-01</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Correction to pay run (earlier run) — 42</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">-$15.50</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Correction to pay run PAY-0003</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">$0.00</td></tr></tbody>\n    </table>\n    <div style=\"margin-top:6px;font-size:11px;color:#6b7280\">Total hours 7.13h · overtime 0.00h. Rates shown include any penalty or loading that applied.</div>\n  </div>\n  <div class=\"section\">\n    <div class=\"section-title\">Pay summary</div>\n    <table><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;font-weight:700\">Gross pay</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:700;\">$1000.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">PAYG tax withheld<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Paid to the ATO</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;color:#b91c1c\">−$0.13</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">meal<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Not taxed</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;\">+$8.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">zz other thing<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Not taxed</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;\">+$12.50</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;font-weight:700\">Net pay</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:700;\">-$0.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">Super guarantee (11.5%)<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Paid by your employer to your nominated fund (or the employer&#39;s default fund), on top of your pay</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;color:#4b5563\">$120.50</td></tr></table>\n    <div style=\"margin-top:8px;padding:8px;background:#f9fafb;border:1px solid #e5e7eb\"><div class=\"field-label\">Tax worked out as</div><div style=\"font-weight:600\">No TFN quoted (flat rate 47%)</div><div style=\"font-size:11px;color:#6b7280;margin-top:2px\">No tax file number was quoted, so tax was withheld at the flat no-TFN rate. Give your employer your TFN and normal rates apply from your next pay.</div></div>\n  </div>\n  <div class=\"footer\">\n    Issued by Same Name on 05/01/2026.<br>\n    Super guarantee is paid by your employer in addition to your pay. Your official income statement is available in myGov after 30 June.\n  </div>\n</body>\n</html>"
+ },
+ {
+  "name": "tfn_declaration",
+  "entry": {
+   "gross_pay": 500,
+   "net_pay": 400,
+   "tax_amount": 100,
+   "super_amount": 57.5,
+   "breakdown_json": {
+    "taxBasis": "  no TFN declaration on file  ",
+    "superRate": 0.115,
+    "salarySacrificeSuper": 20,
+    "salarySacrificePct": 0
+   }
+  },
+  "run": {
+   "run_number": "R1",
+   "period_start": "2026-11-01",
+   "period_end": "2026-11-07",
+   "approved_at": null
+  },
+  "tenant": {
+   "name": "Ünïcode & Co",
+   "legal_name": null,
+   "abn": "12 345 678 901"
+  },
+  "employee": {
+   "full_name": "Zoë O'Neil",
+   "department": "",
+   "schads_level": 4,
+   "super_fund_name": null
+  },
+  "branding": {
+   "logo_url": "https://ok.example.test/l.png",
+   "verified": "true"
+  },
+  "html": "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>Payslip R1 — Zoë O&#39;Neil</title>\n<style>\n  body { font-family: Arial, Helvetica, sans-serif; color: #1a1a1a; margin: 0; padding: 20px; font-size: 13px; }\n  .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; border-bottom: 3px solid #ec3013; padding-bottom: 16px; }\n  .company { font-size: 20px; font-weight: 700; color: #ec3013; }\n  .badge { background: #fde4df; color: #ec3013; padding: 3px 10px; font-size: 11px; font-weight: 600; }\n  .section { margin-bottom: 16px; }\n  .section-title { font-weight: 700; font-size: 14px; color: #374151; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px; margin-bottom: 8px; }\n  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }\n  .field-label { font-size: 11px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px; }\n  .field-value { font-weight: 600; font-size: 14px; }\n  table { width: 100%; border-collapse: collapse; }\n  th { background: #f3f4f6; padding: 6px 8px; text-align: left; font-size: 11px; text-transform: uppercase; color: #6b7280; }\n  .footer { margin-top: 24px; padding-top: 12px; border-top: 1px solid #e5e7eb; font-size: 11px; color: #9ca3af; text-align: center; }\n  @media print { body { padding: 0; } }\n</style>\n</head>\n<body>\n  <div class=\"header\">\n    <div>\n      <div class=\"company\">Ünïcode &amp; Co</div>\n      <div style=\"color:#6b7280;margin-top:4px\">ABN 12 345 678 901</div>\n    </div>\n    <div style=\"text-align:right\">\n      <div class=\"badge\">PAYSLIP</div>\n      <div style=\"margin-top:8px;font-size:12px;color:#6b7280\">R1</div>\n    </div>\n  </div>\n  <div class=\"section\">\n    <div class=\"section-title\">Employee</div>\n    <div class=\"grid\">\n      <div><div class=\"field-label\">Name</div><div class=\"field-value\">Zoë O&#39;Neil</div></div>\n      <div><div class=\"field-label\">Classification</div><div class=\"field-value\">SCHADS Level 4</div></div>\n      <div><div class=\"field-label\">Pay period</div><div class=\"field-value\">2026-11-01 to 2026-11-07</div></div>\n      <div><div class=\"field-label\">Payment date</div><div class=\"field-value\">—</div></div>\n    </div>\n  </div>\n  <div class=\"section\">\n    <div class=\"section-title\">Earnings</div>\n    <table>\n      <thead><tr><th>Date</th><th>Description</th><th style=\"text-align:right\">Hours</th><th style=\"text-align:right\">Rate</th><th style=\"text-align:right\">Amount</th></tr></thead>\n      <tbody><tr><td colspan=\"5\" style=\"padding:8px;text-align:center;color:#9ca3af\">No detailed pay lines recorded for this period</td></tr></tbody>\n    </table>\n    <div style=\"margin-top:6px;font-size:11px;color:#6b7280\">Total hours 0.00h · overtime 0.00h. Rates shown include any penalty or loading that applied.</div>\n  </div>\n  <div class=\"section\">\n    <div class=\"section-title\">Pay summary</div>\n    <table><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;font-weight:700\">Gross pay</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:700;\">$500.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">Salary sacrifice to super<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Paid to your nominated fund (or the employer&#39;s default fund)</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;color:#b91c1c\">−$20.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;font-weight:700\">Taxable pay</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:700;\">$480.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">PAYG tax withheld<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Paid to the ATO</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;color:#b91c1c\">−$100.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;font-weight:700\">Net pay</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:700;\">$400.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">Super guarantee (11.5%)<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Paid by your employer to your nominated fund (or the employer&#39;s default fund), on top of your pay</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;color:#4b5563\">$37.50</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">Total super this pay<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Super guarantee + salary sacrifice</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;color:#4b5563\">$57.50</td></tr></table>\n    <div style=\"margin-top:8px;padding:8px;background:#f9fafb;border:1px solid #e5e7eb\"><div class=\"field-label\">Tax worked out as</div><div style=\"font-weight:600\">No TFN declaration on file</div><div style=\"font-size:11px;color:#6b7280;margin-top:2px\">Complete your tax file number declaration so your tax is worked out on your own details.</div></div>\n  </div>\n  <div class=\"footer\">\n    Issued by Ünïcode &amp; Co on 05/01/2026.<br>\n    Super guarantee is paid by your employer in addition to your pay. Your official income statement is available in myGov after 30 June.\n  </div>\n</body>\n</html>"
+ },
+ {
+  "name": "tfn_applied",
+  "entry": {
+   "gross_pay": 10,
+   "breakdown_json": {
+    "taxBasis": "resident; TFN applied for on 1 Nov"
+   }
+  },
+  "run": {},
+  "tenant": {},
+  "employee": {},
+  "branding": {
+   "logo_url": "notaurl",
+   "verified": true
+  },
+  "html": "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>Payslip - — Employee</title>\n<style>\n  body { font-family: Arial, Helvetica, sans-serif; color: #1a1a1a; margin: 0; padding: 20px; font-size: 13px; }\n  .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; border-bottom: 3px solid #ec3013; padding-bottom: 16px; }\n  .company { font-size: 20px; font-weight: 700; color: #ec3013; }\n  .badge { background: #fde4df; color: #ec3013; padding: 3px 10px; font-size: 11px; font-weight: 600; }\n  .section { margin-bottom: 16px; }\n  .section-title { font-weight: 700; font-size: 14px; color: #374151; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px; margin-bottom: 8px; }\n  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }\n  .field-label { font-size: 11px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px; }\n  .field-value { font-weight: 600; font-size: 14px; }\n  table { width: 100%; border-collapse: collapse; }\n  th { background: #f3f4f6; padding: 6px 8px; text-align: left; font-size: 11px; text-transform: uppercase; color: #6b7280; }\n  .footer { margin-top: 24px; padding-top: 12px; border-top: 1px solid #e5e7eb; font-size: 11px; color: #9ca3af; text-align: center; }\n  @media print { body { padding: 0; } }\n</style>\n</head>\n<body>\n  <div class=\"header\">\n    <div>\n      <div class=\"company\">ProtectorCare</div>\n      <div style=\"color:#6b7280;margin-top:4px\">ABN not recorded</div>\n    </div>\n    <div style=\"text-align:right\">\n      <div class=\"badge\">PAYSLIP</div>\n      <div style=\"margin-top:8px;font-size:12px;color:#6b7280\">-</div>\n    </div>\n  </div>\n  <div class=\"section\">\n    <div class=\"section-title\">Employee</div>\n    <div class=\"grid\">\n      <div><div class=\"field-label\">Name</div><div class=\"field-value\">Employee</div></div>\n      <div><div class=\"field-label\">Classification</div><div class=\"field-value\">SCHADS Level -</div></div>\n      <div><div class=\"field-label\">Pay period</div><div class=\"field-value\"> to </div></div>\n      <div><div class=\"field-label\">Payment date</div><div class=\"field-value\">—</div></div>\n    </div>\n  </div>\n  <div class=\"section\">\n    <div class=\"section-title\">Earnings</div>\n    <table>\n      <thead><tr><th>Date</th><th>Description</th><th style=\"text-align:right\">Hours</th><th style=\"text-align:right\">Rate</th><th style=\"text-align:right\">Amount</th></tr></thead>\n      <tbody><tr><td colspan=\"5\" style=\"padding:8px;text-align:center;color:#9ca3af\">No detailed pay lines recorded for this period</td></tr></tbody>\n    </table>\n    <div style=\"margin-top:6px;font-size:11px;color:#6b7280\">Total hours 0.00h · overtime 0.00h. Rates shown include any penalty or loading that applied.</div>\n  </div>\n  <div class=\"section\">\n    <div class=\"section-title\">Pay summary</div>\n    <table><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;font-weight:700\">Gross pay</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:700;\">$10.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">PAYG tax withheld<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Paid to the ATO</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;color:#b91c1c\">−$0.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;font-weight:700\">Net pay</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:700;\">$0.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">Super guarantee (12.0%)<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Paid by your employer to your nominated fund (or the employer&#39;s default fund), on top of your pay</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;color:#4b5563\">$0.00</td></tr></table>\n    <div style=\"margin-top:8px;padding:8px;background:#f9fafb;border:1px solid #e5e7eb\"><div class=\"field-label\">Tax worked out as</div><div style=\"font-weight:600\">Resident; TFN applied for on 1 Nov</div><div style=\"font-size:11px;color:#6b7280;margin-top:2px\">You&#39;ve applied for a TFN: normal rates apply for 28 days from when you applied. Give your employer your TFN before then, or the no-TFN rate applies.</div></div>\n  </div>\n  <div class=\"footer\">\n    Issued by ProtectorCare on 05/01/2026.<br>\n    Super guarantee is paid by your employer in addition to your pay. Your official income statement is available in myGov after 30 June.\n  </div>\n</body>\n</html>"
+ },
+ {
+  "name": "hostile",
+  "entry": {
+   "gross_pay": 100,
+   "net_pay": 90,
+   "tax_amount": 10,
+   "super_amount": 12,
+   "breakdown_json": {
+    "taxBasis": "<script>alert(1)</script> resident",
+    "reimbursements": {
+     "a\"b": 3,
+     "<img src=x onerror=alert(1)>": 5
+    },
+    "shifts": [
+     {
+      "date": "<b>2026</b>",
+      "hours": 1,
+      "dayType": "<svg onload=alert(1)>_x",
+      "total": 10
+     },
+     {
+      "brokenShiftTier": "<i>2</i>",
+      "date": "\"'><",
+      "total": 1
+     }
+    ],
+    "corrections": [
+     {
+      "at": "<x>",
+      "reason": "</td><script>bad()</script>",
+      "before": {
+       "gross_pay": 1
+      },
+      "after": {
+       "gross_pay": 2
+      }
+     }
+    ],
+    "adjustments": [
+     {
+      "corrected_at": "2026",
+      "reason": {
+       "o": 1
+      },
+      "source_run_number": "<run>",
+      "delta_gross": 1
+     }
+    ]
+   }
+  },
+  "run": {
+   "run_number": "<R&D>",
+   "period_start": "\"",
+   "period_end": "'",
+   "approved_at": null
+  },
+  "tenant": {
+   "name": "Evil & <Co>",
+   "legal_name": "\"Legal\" <Ltd>",
+   "abn": "<abn>"
+  },
+  "employee": {
+   "full_name": "O'Brien \"&\" <x>",
+   "department": "<dept>",
+   "schads_level": "<1>",
+   "super_fund_name": "<fund>"
+  },
+  "branding": {
+   "logo_url": "https://cdn.example.test/a\"onerror=\"x.png",
+   "verified": true
+  },
+  "html": "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>Payslip &lt;R&amp;D&gt; — O&#39;Brien &quot;&amp;&quot; &lt;x&gt;</title>\n<style>\n  body { font-family: Arial, Helvetica, sans-serif; color: #1a1a1a; margin: 0; padding: 20px; font-size: 13px; }\n  .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; border-bottom: 3px solid #ec3013; padding-bottom: 16px; }\n  .company { font-size: 20px; font-weight: 700; color: #ec3013; }\n  .badge { background: #fde4df; color: #ec3013; padding: 3px 10px; font-size: 11px; font-weight: 600; }\n  .section { margin-bottom: 16px; }\n  .section-title { font-weight: 700; font-size: 14px; color: #374151; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px; margin-bottom: 8px; }\n  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }\n  .field-label { font-size: 11px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px; }\n  .field-value { font-weight: 600; font-size: 14px; }\n  table { width: 100%; border-collapse: collapse; }\n  th { background: #f3f4f6; padding: 6px 8px; text-align: left; font-size: 11px; text-transform: uppercase; color: #6b7280; }\n  .footer { margin-top: 24px; padding-top: 12px; border-top: 1px solid #e5e7eb; font-size: 11px; color: #9ca3af; text-align: center; }\n  @media print { body { padding: 0; } }\n</style>\n</head>\n<body>\n  <div class=\"header\">\n    <div>\n      <img src=\"https://cdn.example.test/a%22onerror=%22x.png\" alt=\"Evil &amp; &lt;Co&gt; logo\" style=\"max-height:48px;max-width:180px;display:block;margin-bottom:6px\"><div class=\"company\">&quot;Legal&quot; &lt;Ltd&gt; (trading as Evil &amp; &lt;Co&gt;)</div>\n      <div style=\"color:#6b7280;margin-top:4px\">ABN &lt;abn&gt;</div>\n    </div>\n    <div style=\"text-align:right\">\n      <div class=\"badge\">PAYSLIP</div>\n      <div style=\"margin-top:8px;font-size:12px;color:#6b7280\">&lt;R&amp;D&gt;</div>\n    </div>\n  </div>\n  <div class=\"section\">\n    <div class=\"section-title\">Employee</div>\n    <div class=\"grid\">\n      <div><div class=\"field-label\">Name</div><div class=\"field-value\">O&#39;Brien &quot;&amp;&quot; &lt;x&gt;</div></div>\n      <div><div class=\"field-label\">Classification</div><div class=\"field-value\">SCHADS Level &lt;1&gt; · &lt;dept&gt;</div></div>\n      <div><div class=\"field-label\">Pay period</div><div class=\"field-value\">&quot; to &#39;</div></div>\n      <div><div class=\"field-label\">Payment date</div><div class=\"field-value\">—</div></div>\n    </div>\n  </div>\n  <div class=\"section\">\n    <div class=\"section-title\">Earnings</div>\n    <table>\n      <thead><tr><th>Date</th><th>Description</th><th style=\"text-align:right\">Hours</th><th style=\"text-align:right\">Rate</th><th style=\"text-align:right\">Amount</th></tr></thead>\n      <tbody><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">&lt;b&gt;2026&lt;/b&gt;</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Ordinary hours (&lt;svg onload=alert(1)&gt; x)</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">1.00h</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">$10.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">&quot;&#39;&gt;&lt;</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Broken-shift allowance (&lt;i&gt;2&lt;/i&gt; break)</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">$1.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">&lt;x&gt;</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Pay correction before payment — &lt;/td&gt;&lt;script&gt;bad()&lt;/script&gt;</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">$1.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">2026</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee\">Correction to pay run &lt;run&gt; — [object Object]</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right\">—</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">$1.00</td></tr></tbody>\n    </table>\n    <div style=\"margin-top:6px;font-size:11px;color:#6b7280\">Total hours 0.00h · overtime 0.00h. Rates shown include any penalty or loading that applied.</div>\n  </div>\n  <div class=\"section\">\n    <div class=\"section-title\">Pay summary</div>\n    <table><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;font-weight:700\">Gross pay</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:700;\">$100.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">PAYG tax withheld<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Paid to the ATO</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;color:#b91c1c\">−$10.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">a&quot;b<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Not taxed</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;\">+$3.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">&lt;img src=x onerror=alert(1)&gt;<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Not taxed</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;\">+$5.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;font-weight:700\">Net pay</td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:700;\">$90.00</td></tr><tr><td style=\"padding:4px 8px;border-bottom:1px solid #eee;\">Super guarantee (12.0%)<div style=\"font-size:11px;color:#6b7280;font-weight:400\">Paid by your employer to &lt;fund&gt;, on top of your pay</div></td><td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;;color:#4b5563\">$12.00</td></tr></table>\n    <div style=\"margin-top:8px;padding:8px;background:#f9fafb;border:1px solid #e5e7eb\"><div class=\"field-label\">Tax worked out as</div><div style=\"font-weight:600\">&lt;script&gt;alert(1)&lt;/script&gt; resident</div></div>\n  </div>\n  <div class=\"footer\">\n    Issued by &quot;Legal&quot; &lt;Ltd&gt; (trading as Evil &amp; &lt;Co&gt;) on 05/01/2026.<br>\n    Super guarantee is paid by your employer in addition to your pay. Your official income statement is available in myGov after 30 June.\n  </div>\n</body>\n</html>"
+ }
+]

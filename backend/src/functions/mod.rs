@@ -4,6 +4,7 @@
 
 mod ndis;
 mod onboard;
+mod payslips;
 mod rate_limit;
 mod reports;
 mod ses_feedback;
@@ -37,6 +38,8 @@ pub fn router() -> Router<AppState> {
             get(reports::security_scan).post(reports::security_scan),
         )
         .route("/sitemap-xml", get(reports::sitemap_xml))
+        .route("/generate-payslip", post(payslips::generate))
+        .route("/deliver-payslips", post(payslips::deliver))
         .route("/public-signup", post(crate::account::sign_up))
         .route("/ses-sns-events", post(ses_feedback::handle))
         .route(
