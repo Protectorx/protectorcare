@@ -8,6 +8,7 @@ mod payslips;
 mod rate_limit;
 mod reports;
 mod ses_feedback;
+mod statement_resend;
 mod unsubscribe;
 
 pub(crate) use rate_limit::RateLimiter;
@@ -40,6 +41,7 @@ pub fn router() -> Router<AppState> {
         .route("/sitemap-xml", get(reports::sitemap_xml))
         .route("/generate-payslip", post(payslips::generate))
         .route("/deliver-payslips", post(payslips::deliver))
+        .route("/mportal-statement-resend", post(statement_resend::handle))
         .route("/public-signup", post(crate::account::sign_up))
         .route("/ses-sns-events", post(ses_feedback::handle))
         .route(
