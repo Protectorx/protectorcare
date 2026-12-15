@@ -14,7 +14,15 @@
 //! - Ids that are not ids (`provider_id`, `participant_id`, `allocation_id`), a provider kind or supplier type
 //!   the schema does not know, and a provider with no name are refused with 400 `invalid_request`. The edge
 //!   function passed them to the database and answered 500.
+//! - A participant who has been archived (`deleted_at` set) is neither listed by `allocatable_clients` nor
+//!   allocated. The edge function listed and allocated them.
+//! - Refusals the database makes on purpose have their own answers: a subcontractor that has not finished
+//!   onboarding (or is suspended) is 409 `subcontractor_not_onboarded`, and a provider that does not exist is
+//!   404 `provider_not_found`. The edge function answered 500 to both.
 //! - A session that has ended is refused like no session at all (401 `unauthenticated`).
+//!
+//! As before, `overview`, `oversight` and `end_allocation` cover every organisation's providers and
+//! allocations: they are the platform operator's own view. Only `allocate` is held to the caller's organisation.
 
 use super::{FnError, has_any_role, service_transaction, signed_in};
 use crate::{AppState, auth::Caller, error::ApiError};
@@ -49,6 +57,27 @@ fn failed(what: &'static str) -> impl FnOnce(sqlx::Error) -> FnError {
         tracing::error!(error = %e, "{what} failed on a database error");
         server_error()
     }
+}
+
+/// A refusal from allocating or linking: the database's own reasons get their own answers; anything else is a
+/// failure.
+fn refused(e: sqlx::Error) -> FnError {
+    if let Some(db) = e.as_database_error() {
+        match db.code().as_deref() {
+            Some("23514") if db.message().starts_with("subcontractor_not_onboarded") => {
+                return FnError::new(
+                    StatusCode::CONFLICT,
+                    "subcontractor_not_onboarded",
+                    Some(
+                        "This subcontractor cannot provide care services until it has completed onboarding and been approved.",
+                    ),
+                );
+            }
+            Some("23503") => return FnError::new(StatusCode::NOT_FOUND, "provider_not_found", None),
+            _ => {}
+        }
+    }
+    failed("ndis-admin")(e)
 }
 
 /// The signed-in caller's transaction as the service, or 401.
@@ -162,7 +191,7 @@ async fn act(tx: &mut Transaction<'_, Postgres>, user: Uuid, body: &Value) -> Re
                 .bind(text(body, "email", ""))
                 .fetch_one(&mut **tx)
                 .await
-                .map_err(db)?;
+                .map_err(refused)?;
             out.unwrap_or(Value::Null)
         }
         "allocate" => {
@@ -171,7 +200,7 @@ async fn act(tx: &mut Transaction<'_, Postgres>, user: Uuid, body: &Value) -> Re
             // Only a participant of the caller's own organisation: the ones `allocatable_clients` lists.
             let (ours,): (bool,) = sqlx::query_as(
                 "select exists (select 1 from public.clients c join public.profiles p on p.tenant_id = c.tenant_id \
-                                 where c.id = $1 and p.id = $2)",
+                                 where c.id = $1 and p.id = $2 and c.deleted_at is null)",
             )
             .bind(participant)
             .bind(user)
@@ -187,7 +216,7 @@ async fn act(tx: &mut Transaction<'_, Postgres>, user: Uuid, body: &Value) -> Re
                 .bind(user)
                 .fetch_one(&mut **tx)
                 .await
-                .map_err(failed("ndis-admin"))?;
+                .map_err(refused)?;
             out.unwrap_or(Value::Null)
         }
         "end_allocation" => {
@@ -206,7 +235,7 @@ async fn act(tx: &mut Transaction<'_, Postgres>, user: Uuid, body: &Value) -> Re
                                            order by c.name), '[]'::jsonb) \
                    from (select c.id, c.name, c.ndis_number_mask from public.clients c \
                            join public.profiles p on p.tenant_id = c.tenant_id \
-                          where p.id = $1 order by c.name limit $2) c",
+                          where p.id = $1 and c.deleted_at is null order by c.name limit $2) c",
             )
             .bind(user)
             .bind(ALLOCATABLE_LIMIT)

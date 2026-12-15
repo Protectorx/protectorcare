@@ -200,23 +200,10 @@ pub(crate) async fn handle(
     };
 
     // ---- everything below is one transaction, as the service ---------------------------------------------------
-    let mut tx = state.pool.begin().await?;
-    let (active,): (bool,) = sqlx::query_as("select auth.session_active($1, $2)")
-        .bind(who.session_id)
-        .bind(who.user_id)
-        .fetch_one(&mut *tx)
-        .await?;
-    if !active {
-        return Err(FnError::unauthorized());
-    }
-    // As the service, with its own time limits: a request that waits on a lock or runs long gives up instead of
-    // holding a connection.
-    sqlx::query(
-        "select set_config('role', 'service_role', true), set_config('statement_timeout', '15s', true), \
-                set_config('lock_timeout', '5s', true)",
-    )
-    .execute(&mut *tx)
-    .await?;
+    // As the service, with its own time limits, once the session is confirmed live.
+    let mut tx = super::service_transaction(&state, who)
+        .await?
+        .ok_or_else(FnError::unauthorized)?;
 
     // The profile row is locked: two onboarding requests for one login are decided one after the other.
     let profile: Option<(Option<Uuid>,)> =

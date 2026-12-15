@@ -22,8 +22,12 @@ struct Person {
 }
 
 async fn world() -> World {
+    world_with(3).await
+}
+
+async fn world_with(connections: u32) -> World {
     World {
-        state: state(3).await,
+        state: state(connections).await,
         admin: admin().await,
     }
 }
@@ -309,6 +313,21 @@ async fn a_platform_administrator_manages_providers_and_allocations() {
             "organisation".into()
         )
     );
+    // with no kind and no supplier type: an organisation, subcontracting
+    let (status, out) = w
+        .ndis_admin(
+            token,
+            json!({ "action": "create_provider", "entity_name": unique("Defaults") }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let defaults: (String, String, Option<String>) =
+        sqlx::query_as("select kind::text, supplier_type::text, abn from ndis.providers where id = $1::uuid")
+            .bind(out["id"].as_str().unwrap())
+            .fetch_one(&w.admin)
+            .await
+            .unwrap();
+    assert_eq!(defaults, ("subcontractor".into(), "organisation".into(), None));
     for bad in [
         json!({ "action": "create_provider", "entity_name": "   " }),
         json!({ "action": "create_provider", "entity_name": "X", "kind": "umbrella" }),
@@ -349,6 +368,7 @@ async fn a_platform_administrator_manages_providers_and_allocations() {
     let ours = w.client(tenant, "Zed Ours").await;
     let other_tenant = w.tenant().await;
     let foreign = w.client(other_tenant, "Foreign Participant").await;
+    w.person(Some(other_tenant), &["company_admin"]).await; // an organisation with people in it
     let (status, out) = w.ndis_admin(token, json!({ "action": "allocatable_clients" })).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
@@ -462,4 +482,215 @@ async fn a_platform_administrator_without_an_organisation_has_no_participants_to
         .ndis_admin(Some(&platform.token), json!({ "action": "allocatable_clients" }))
         .await;
     assert_eq!((status, out), (StatusCode::OK, json!({ "clients": [] })));
+    // nor any to allocate: having no organisation is not leave to allocate anyone's
+    let tenant = w.tenant().await;
+    let participant = w.client(tenant, "Someone Else's").await;
+    w.person(Some(tenant), &["company_admin"]).await;
+    let provider = w.provider(&unique("Orphan")).await;
+    let (status, out) = w
+        .ndis_admin(
+            Some(&platform.token),
+            json!({ "action": "allocate", "provider_id": provider, "participant_id": participant }),
+        )
+        .await;
+    assert_eq!(
+        (status, out),
+        (StatusCode::NOT_FOUND, json!({ "error": "participant_not_found" }))
+    );
+    assert!(w.active_allocations(provider).await.is_empty());
+}
+
+#[tokio::test]
+async fn ndis_admin_refuses_tokens_it_does_not_accept() {
+    let w = world().await;
+    for token in [ANON_KEY, "not-a-token"] {
+        let (status, out) = w.ndis_admin(Some(token), json!({ "action": "overview" })).await;
+        assert_eq!(
+            (status, out),
+            (StatusCode::UNAUTHORIZED, json!({ "error": "unauthenticated" })),
+            "{token}"
+        );
+    }
+    // a platform administrator's account that has been banned
+    let platform = w.person(None, &["platform_admin"]).await;
+    sqlx::query("update auth.users set banned_until = now() + interval '1 day' where id = $1")
+        .bind(platform.id)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    let (status, _) = w
+        .ndis_admin(Some(&platform.token), json!({ "action": "overview" }))
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn ndis_admin_answers_the_databases_own_refusals() {
+    let w = world().await;
+    let tenant = w.tenant().await;
+    let platform = w.person(Some(tenant), &["platform_admin"]).await;
+    let token = Some(platform.token.as_str());
+    let participant = w.client(tenant, "Pat Participant").await;
+
+    // a provider that does not exist
+    let (status, out) = w
+        .ndis_admin(
+            token,
+            json!({ "action": "allocate", "provider_id": Uuid::new_v4(), "participant_id": participant }),
+        )
+        .await;
+    assert_eq!(
+        (status, out),
+        (StatusCode::NOT_FOUND, json!({ "error": "provider_not_found" }))
+    );
+    let (status, out) = w
+        .ndis_admin(
+            token,
+            json!({ "action": "link_user", "provider_id": Uuid::new_v4(), "email": platform.email }),
+        )
+        .await;
+    assert_eq!(
+        (status, out),
+        (StatusCode::NOT_FOUND, json!({ "error": "provider_not_found" }))
+    );
+
+    // a subcontractor whose onboarding was suspended cannot be given participants. (Recorded with the schema's
+    // own triggers off: they insist on a platform organisation, which the shared test database does not have.
+    // The trigger that refuses the allocation runs as normal.)
+    let provider = w.provider(&unique("Suspended")).await;
+    let mut fixture = w.admin.begin().await.unwrap();
+    sqlx::query("set local session_replication_role = replica")
+        .execute(&mut *fixture)
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into public.business_entities (tenant_id, entity_type, legal_name, provider_id, onboarding_status) \
+         values ($1, 'provider', 'Suspended Pty Ltd', $2, 'suspended')",
+    )
+    .bind(tenant)
+    .bind(provider)
+    .execute(&mut *fixture)
+    .await
+    .unwrap();
+    fixture.commit().await.unwrap();
+    let (status, out) = w
+        .ndis_admin(
+            token,
+            json!({ "action": "allocate", "provider_id": provider, "participant_id": participant }),
+        )
+        .await;
+    assert_eq!(
+        (status, &out["error"]),
+        (StatusCode::CONFLICT, &json!("subcontractor_not_onboarded")),
+        "{out}"
+    );
+    assert!(w.active_allocations(provider).await.is_empty());
+
+    // ids that are not ids
+    for body in [
+        json!({ "action": "link_user", "provider_id": "x", "email": platform.email }),
+        json!({ "action": "end_allocation", "allocation_id": 7 }),
+        json!({ "action": "allocate", "provider_id": provider }),
+    ] {
+        let (status, out) = w.ndis_admin(token, body.clone()).await;
+        assert_eq!(
+            (status, &out["error"]),
+            (StatusCode::BAD_REQUEST, &json!("invalid_request")),
+            "{body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_archived_participant_is_neither_listed_nor_allocated() {
+    let w = world().await;
+    let tenant = w.tenant().await;
+    let platform = w.person(Some(tenant), &["platform_admin"]).await;
+    let token = Some(platform.token.as_str());
+    let archived = w.client(tenant, "Archie Archived").await;
+    sqlx::query("update public.clients set deleted_at = now() where id = $1")
+        .bind(archived)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    let (_, out) = w.ndis_admin(token, json!({ "action": "allocatable_clients" })).await;
+    assert_eq!(out, json!({ "clients": [] }));
+    let provider = w.provider(&unique("Archive Test")).await;
+    let (status, out) = w
+        .ndis_admin(
+            token,
+            json!({ "action": "allocate", "provider_id": provider, "participant_id": archived }),
+        )
+        .await;
+    assert_eq!(
+        (status, out),
+        (StatusCode::NOT_FOUND, json!({ "error": "participant_not_found" }))
+    );
+}
+
+#[tokio::test]
+async fn every_provider_kind_and_supplier_type_the_schema_knows_is_accepted() {
+    let w = world().await;
+    let platform = w.person(None, &["platform_admin"]).await;
+    let (kinds, types): (Vec<String>, Vec<String>) = sqlx::query_as(
+        "select enum_range(null::ndis.provider_kind)::text[], enum_range(null::ndis.provider_supplier_type)::text[]",
+    )
+    .fetch_one(&w.admin)
+    .await
+    .unwrap();
+    for kind in &kinds {
+        for supplier_type in &types {
+            let body = json!({ "action": "create_provider", "entity_name": unique("Kinds"), "kind": kind, "supplier_type": supplier_type });
+            let (status, out) = w.ndis_admin(Some(&platform.token), body).await;
+            assert_eq!(status, StatusCode::OK, "{kind} {supplier_type}: {out}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn nothing_of_the_service_lingers_on_the_connection() {
+    let w = world_with(1).await; // one pooled connection: whatever is left on it would show
+    let settings = |state: &AppState| {
+        let pool = state.pool.clone();
+        async move {
+            sqlx::query_as::<_, (String, String, String, String, String)>(
+                "select current_setting('role'), current_user::text, current_setting('lock_timeout'), \
+                        current_setting('statement_timeout'), coalesce(current_setting('request.jwt.claims', true), '')",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let before = settings(&w.state).await;
+    assert_eq!((before.0.as_str(), before.1.as_str()), ("none", "authenticator"));
+    let tenant = w.tenant().await;
+    let platform = w.person(Some(tenant), &["platform_admin"]).await;
+    let worker = w.person(Some(tenant), &["employee"]).await;
+    let foreign = w.client(w.tenant().await, "Elsewhere").await;
+    let provider = w.provider(&unique("Lingers")).await;
+    let calls = [
+        (&platform.token, json!({ "action": "overview" }), StatusCode::OK),
+        (&worker.token, json!({ "action": "overview" }), StatusCode::FORBIDDEN),
+        (
+            &platform.token,
+            json!({ "action": "allocate", "provider_id": provider, "participant_id": foreign }),
+            StatusCode::NOT_FOUND,
+        ),
+    ];
+    for (token, body, expected) in calls {
+        let (status, _) = w.ndis_admin(Some(token), body).await;
+        assert_eq!(status, expected);
+        assert_eq!(settings(&w.state).await, before);
+    }
+    let (status, _) = call(
+        &w.state,
+        "POST",
+        "/functions/v1/provider-portal",
+        Some(&worker.token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(settings(&w.state).await, before);
 }
