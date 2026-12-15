@@ -14,6 +14,11 @@
 -- of it is wanted. Deploy the application without childcare before applying this (the previous version of the
 -- schedule screen selects client_shifts.regulatory_override).
 --
+-- Production ran 20261212110311_childcare_schema_drop and 20261212115939_childcare_guardian_columns_pinned before
+-- this migration, so the childcare tables are already gone there. Every drop of a table, column, policy or
+-- constraint here therefore says "if exists": on production it removes what is left, and on a database built from
+-- these migrations it does exactly what it did before.
+--
 -- Left as they are, on purpose: the value 'childcare' stays allowed in incidents.program and
 -- regulatory_notifications.program (and 'acecqa' as a regulator), because those are records of what happened;
 -- and the childcare values of qualification_type_enum stay, because an enum's values cannot be dropped.
@@ -902,6 +907,17 @@ AS $function$
     ('storage.objects', 'owner', 'exempt', null, null, null, null, 'stamped by the Storage API from the uploader''s JWT; storage paths are reviewed per bucket (20261029151000)')
   ) m(tbl, col, kind, parent, type_col, type_value, update_mode, reason)
 $function$;
+-- Its result loses guardian_id, so it is dropped and created again. The new function gets back exactly the
+-- EXECUTE grants the old one had: on a database built from these migrations that is anon, authenticated and
+-- service_role; on production, where 20261212121420_close_unused_definer_grants ran before this migration, it is
+-- service_role only, and re-granting anon there would undo that change.
+create temp table _fput_execute_grantees as
+  select case when a.grantee = 0 then 'public' else quote_ident(r.rolname) end as grantee
+  from pg_proc p
+  cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+  left join pg_roles r on r.oid = a.grantee
+  where p.oid = 'public.family_portal_user_from_token(text)'::regprocedure
+    and a.privilege_type = 'EXECUTE' and a.grantee <> p.proowner;
 drop function public.family_portal_user_from_token(text);
 CREATE OR REPLACE FUNCTION public.family_portal_user_from_token(_token text)
  RETURNS TABLE(user_id uuid, tenant_id uuid, client_id uuid)
@@ -921,13 +937,27 @@ AS $function$
     )
   limit 1;
 $function$;
-revoke all on function public.family_portal_user_from_token(text) from public;
-grant execute on function public.family_portal_user_from_token(text) to anon;
-grant execute on function public.family_portal_user_from_token(text) to authenticated;
-grant execute on function public.family_portal_user_from_token(text) to service_role;
+do $g$
+declare v_grantee text;
+begin
+  -- Drop what CREATE gave it (PUBLIC and the default privileges), then grant back the old function's grantees.
+  for v_grantee in
+    select case when a.grantee = 0 then 'public' else quote_ident(r.rolname) end
+    from pg_proc p
+    cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+    left join pg_roles r on r.oid = a.grantee
+    where p.oid = 'public.family_portal_user_from_token(text)'::regprocedure and a.grantee <> p.proowner
+  loop
+    execute format('revoke all on function public.family_portal_user_from_token(text) from %s', v_grantee);
+  end loop;
+  for v_grantee in select grantee from _fput_execute_grantees loop
+    execute format('grant execute on function public.family_portal_user_from_token(text) to %s', v_grantee);
+  end loop;
+end $g$;
+drop table _fput_execute_grantees;
 
 -- 3. The columns on shared tables that pointed into childcare, and the policies that named them.
-drop policy same_tenant_refs_insert on public.invoices;
+drop policy if exists same_tenant_refs_insert on public.invoices;
 create policy same_tenant_refs_insert on public.invoices as restrictive for insert to authenticated
   with check ((person_in_tenant_scope(approved_by, tenant_id) AND ref_in_tenant('care_plans'::regclass, billing_care_plan_id, tenant_id) AND ref_in_tenant('clients'::regclass, billing_client_id, tenant_id) AND ref_in_tenant('crm_contacts'::regclass, contact_id, tenant_id) AND person_in_tenant_scope(created_by, tenant_id) AND ref_in_tenant('engagement_classifications'::regclass, engagement_classification_id, tenant_id) AND ref_in_tenant('sales_orders'::regclass, order_id, tenant_id) AND ref_in_tenant('partners'::regclass, partner_id, tenant_id) AND ref_in_tenant('business_entities'::regclass, pm_entity_id, tenant_id) AND person_in_tenant_scope(reopened_by, tenant_id) AND
 CASE source_type
@@ -936,7 +966,7 @@ CASE source_type
     WHEN 'shift'::text THEN ref_in_tenant('client_shifts'::regclass, source_id, tenant_id)
     ELSE true
 END));
-drop policy same_tenant_refs_update on public.invoices;
+drop policy if exists same_tenant_refs_update on public.invoices;
 create policy same_tenant_refs_update on public.invoices as restrictive for update to authenticated
   with check ((ref_in_tenant('care_plans'::regclass, billing_care_plan_id, tenant_id) AND ref_in_tenant('clients'::regclass, billing_client_id, tenant_id) AND ref_in_tenant('crm_contacts'::regclass, contact_id, tenant_id) AND ref_in_tenant('engagement_classifications'::regclass, engagement_classification_id, tenant_id) AND ref_in_tenant('sales_orders'::regclass, order_id, tenant_id) AND ref_in_tenant('partners'::regclass, partner_id, tenant_id) AND
 CASE source_type
@@ -945,38 +975,38 @@ CASE source_type
     WHEN 'shift'::text THEN ref_in_tenant('client_shifts'::regclass, source_id, tenant_id)
     ELSE true
 END));
-drop policy same_tenant_refs_insert on public.family_portal_users;
+drop policy if exists same_tenant_refs_insert on public.family_portal_users;
 create policy same_tenant_refs_insert on public.family_portal_users as restrictive for insert to authenticated
   with check ((person_in_tenant_scope(access_scope_set_by, tenant_id) AND person_in_tenant_scope(approved_by, tenant_id) AND ref_in_tenant('clients'::regclass, client_id, tenant_id) AND person_in_tenant_scope(nominated_by, tenant_id) AND person_in_tenant_scope(user_id, tenant_id)));
-drop policy same_tenant_refs_update on public.family_portal_users;
+drop policy if exists same_tenant_refs_update on public.family_portal_users;
 create policy same_tenant_refs_update on public.family_portal_users as restrictive for update to authenticated
   with check ((ref_in_tenant('clients'::regclass, client_id, tenant_id)));
 
-alter table public.invoices drop column guardian_id;
-alter table public.family_portal_users drop column guardian_id;
-alter table public.client_shifts drop column regulatory_override;
+alter table public.invoices drop column if exists guardian_id;
+alter table public.family_portal_users drop column if exists guardian_id;
+alter table public.client_shifts drop column if exists regulatory_override;
 
 -- 4. The tables, with everything that hangs from them.
-drop table public.childcare_acecqa_assessments cascade;
-drop table public.childcare_attendance cascade;
-drop table public.childcare_bookings cascade;
-drop table public.childcare_ccs_activity_bands cascade;
-drop table public.childcare_ccs_claim_queue cascade;
-drop table public.childcare_ccs_rate_table cascade;
-drop table public.childcare_centres cascade;
-drop table public.childcare_child_health_records cascade;
-drop table public.childcare_daily_reports cascade;
-drop table public.childcare_educator_qualifications cascade;
-drop table public.childcare_enrolments cascade;
-drop table public.childcare_family_ccs_profiles cascade;
-drop table public.childcare_guardians cascade;
-drop table public.childcare_kiosk_devices cascade;
-drop table public.childcare_nqf_quality_areas cascade;
-drop table public.childcare_parent_dd_authorisations cascade;
-drop table public.childcare_qip_actions cascade;
-drop table public.childcare_rooms cascade;
-drop table public.childcare_rostering_overrides cascade;
-drop table public.tenant_ccss_credentials cascade;
+drop table if exists public.childcare_acecqa_assessments cascade;
+drop table if exists public.childcare_attendance cascade;
+drop table if exists public.childcare_bookings cascade;
+drop table if exists public.childcare_ccs_activity_bands cascade;
+drop table if exists public.childcare_ccs_claim_queue cascade;
+drop table if exists public.childcare_ccs_rate_table cascade;
+drop table if exists public.childcare_centres cascade;
+drop table if exists public.childcare_child_health_records cascade;
+drop table if exists public.childcare_daily_reports cascade;
+drop table if exists public.childcare_educator_qualifications cascade;
+drop table if exists public.childcare_enrolments cascade;
+drop table if exists public.childcare_family_ccs_profiles cascade;
+drop table if exists public.childcare_guardians cascade;
+drop table if exists public.childcare_kiosk_devices cascade;
+drop table if exists public.childcare_nqf_quality_areas cascade;
+drop table if exists public.childcare_parent_dd_authorisations cascade;
+drop table if exists public.childcare_qip_actions cascade;
+drop table if exists public.childcare_rooms cascade;
+drop table if exists public.childcare_rostering_overrides cascade;
+drop table if exists public.tenant_ccss_credentials cascade;
 
 -- 5. The functions that served only those tables.
 drop function if exists public.client_shifts_regulatory_check();
@@ -996,27 +1026,27 @@ drop function if exists public.family_portal_update_health_record(text,uuid,json
 
 -- 6. Settings rows, and the values that existed only for the segment.
 delete from public.tenant_capabilities where capability = 'care.childcare';
-alter table public.tenant_capabilities drop constraint tenant_capabilities_capability_check;
+alter table public.tenant_capabilities drop constraint if exists tenant_capabilities_capability_check;
 alter table public.tenant_capabilities add constraint tenant_capabilities_capability_check
   check (capability = any (array['care.ndis'::text, 'care.aged_care'::text, 'care.aged_care_residential'::text]));
 
 delete from public.rate_update_subscriptions where source = 'ccs_caps';
-alter table public.rate_update_subscriptions drop constraint rate_update_subscriptions_source_check;
+alter table public.rate_update_subscriptions drop constraint if exists rate_update_subscriptions_source_check;
 alter table public.rate_update_subscriptions add constraint rate_update_subscriptions_source_check
   check (source = any (array['ndis_papl'::text, 'schads_award'::text, 'hcp_subsidy'::text]));
 
 delete from public.regulator_rules where program = 'childcare';
-alter table public.regulator_rules drop constraint regulator_rules_program_check;
+alter table public.regulator_rules drop constraint if exists regulator_rules_program_check;
 alter table public.regulator_rules add constraint regulator_rules_program_check
   check (program = any (array['ndis'::text, 'aged_care'::text]));
 
 delete from public.incident_categories where program = 'childcare';
-alter table public.incident_categories drop constraint incident_categories_program_check;
+alter table public.incident_categories drop constraint if exists incident_categories_program_check;
 alter table public.incident_categories add constraint incident_categories_program_check
   check (program = any (array['ndis'::text, 'aged_care'::text]));
 
 delete from public.qualification_type_segments where segment = 'childcare';
-alter table public.qualification_type_segments drop constraint qualification_type_segments_segment_check;
+alter table public.qualification_type_segments drop constraint if exists qualification_type_segments_segment_check;
 alter table public.qualification_type_segments add constraint qualification_type_segments_segment_check
   check (segment = any (array['ndis'::text, 'aged_care'::text, 'all'::text]));
 
