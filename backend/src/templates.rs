@@ -1,0 +1,281 @@
+//! The transactional email templates the app sends by name through `send-transactional-email`.
+//!
+//! Ported from `supabase/functions/_shared/transactional-email-templates` (React Email). Same words, same look;
+//! the HTML is written out here rather than rendered by React, so it is not byte for byte what React produced.
+//! Everything that came from a request is escaped.
+//!
+//! Only the templates something on this stack sends are here: the demo invitation (the public demo form), a staff
+//! member's plain message (Send Email), and the invoice notification (the invoice automation). The others in the
+//! registry (worker and subcontractor-worker invitations, the compliance access code and purchase receipt, the
+//! trial-ending notice) are sent only by edge functions that are not ported; each comes with its sender.
+
+use crate::payslip::{escape_html as esc, to_fixed};
+use serde_json::{Value, json};
+
+pub(crate) struct Rendered {
+    pub subject: String,
+    pub html: String,
+    pub text: String,
+}
+
+pub(crate) struct Template {
+    pub name: &'static str,
+    pub display_name: &'static str,
+    /// Anyone may ask for it to be sent; every other template needs a signed-in member of staff.
+    pub public: bool,
+    pub render: fn(&Value) -> Rendered,
+    pub preview: fn() -> Value,
+}
+
+pub(crate) const TEMPLATES: [Template; 3] = [
+    Template {
+        name: "invoice-notification",
+        display_name: "Invoice notification",
+        public: false,
+        render: invoice_notification,
+        preview: || {
+            json!({ "clientName": "Jane Smith", "invoiceNumber": "INV-0042", "total": 1250.0, "dueDate": "15 Jan 2026",
+                    "companyName": "Acme Services", "companyEmail": "billing@acme.com", "companyPhone": "0400 000 000",
+                    "currencySymbol": "$" })
+        },
+    },
+    Template {
+        name: "demo-invitation",
+        display_name: "Demo invitation",
+        public: true,
+        render: demo_invitation,
+        preview: || json!({}),
+    },
+    Template {
+        name: "staff-message",
+        display_name: "Staff message (plain text)",
+        public: false,
+        render: staff_message,
+        preview: || {
+            json!({ "subject": "Your support schedule next week",
+                    "body": "Hi Jane,\n\nYour Tuesday visit moves to 10am next week.\n\nThanks",
+                    "organisation": "Acme Care" })
+        },
+    },
+];
+
+pub(crate) fn find(name: &str) -> Option<&'static Template> {
+    TEMPLATES.iter().find(|t| t.name == name)
+}
+
+/// A text field of the template's data: a string as it is, a number as JavaScript writes it, anything else
+/// nothing. Capped, so a field cannot make a message of any size.
+fn field(data: &Value, key: &str) -> String {
+    let text = match data.get(key) {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => crate::payslip::js_number(n.as_f64().unwrap_or(0.0)),
+        _ => String::new(),
+    };
+    text.chars().take(500).collect()
+}
+
+/// One whole message: the hidden preview line, the page, and a container of the given padding.
+fn page(preview: &str, padding: &str, content: &str) -> String {
+    format!(
+        "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">\
+<html lang=\"en\" dir=\"ltr\"><head><meta content=\"text/html; charset=UTF-8\" http-equiv=\"Content-Type\"/></head>\
+<div style=\"display:none;overflow:hidden;line-height:1px;opacity:0;max-height:0;max-width:0\">{}</div>\
+<body style=\"background-color:#ffffff;font-family:'Archivo', Arial, sans-serif\">\
+<table align=\"center\" width=\"100%\" role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" \
+style=\"max-width:560px;padding:{padding};margin:0 auto\"><tbody><tr style=\"width:100%\"><td>{content}</td></tr></tbody></table>\
+</body></html>",
+        esc(preview)
+    )
+}
+
+fn p(style: &str, inner: &str) -> String {
+    format!("<p style=\"{style}\">{inner}</p>")
+}
+
+// ---- demo-invitation ----------------------------------------------------------------------------------------------
+
+const SITE_NAME: &str = "Protector Care";
+
+/// Sent to someone who asked for a demo on the public form, so it carries nothing they typed: putting the
+/// submitted name or company in it would let anyone put words (and links) into the platform's mail.
+fn demo_invitation(_: &Value) -> Rendered {
+    let text_style = "font-size:15px;color:hsl(220, 10%, 46%);line-height:1.6;margin:0 0 20px";
+    let footer = "font-size:13px;color:#999999;margin:0 0 4px";
+    let link = "https://prtcas.com.au/signup?demo=1";
+    let content = [
+        format!(
+            "<table align=\"center\" width=\"100%\" role=\"presentation\" style=\"text-align:center;margin-bottom:24px\"><tbody><tr><td>\
+<h1 style=\"font-size:24px;font-weight:700;color:#ec3013;margin:0\">{SITE_NAME}</h1></td></tr></tbody></table>"
+        ),
+        "<h2 style=\"font-size:20px;font-weight:600;color:hsl(220, 25%, 10%);margin:0 0 16px\">Welcome!</h2>".into(),
+        p(text_style, &format!("Thanks for requesting a demo. Your demo account is ready — explore how {SITE_NAME} automates NDIS billing, compliance, and daily operations.")),
+        format!(
+            "<table align=\"center\" width=\"100%\" role=\"presentation\" style=\"text-align:center;margin:28px 0\"><tbody><tr><td>\
+<a href=\"{link}\" style=\"background-color:#ec3013;color:#ffffff;font-size:15px;font-weight:600;padding:12px 32px;border-radius:0;text-decoration:none;display:inline-block\" target=\"_blank\">Start Your Demo (pre-filled with sample data)</a>\
+</td></tr></tbody></table>"
+        ),
+        p(text_style, "Your demo includes access to all core modules: client management, shift rostering, NDIS claims, compliance tracking, and more."),
+        "<hr style=\"width:100%;border:none;border-top:1px solid #e5e7eb;margin:24px 0\"/>".into(),
+        p(footer, "Questions? Reply to this email — our team is here to help."),
+        p(footer, &format!("The {SITE_NAME} Team")),
+    ]
+    .concat();
+    let text = format!(
+        "{SITE_NAME}\n\nWelcome!\n\nThanks for requesting a demo. Your demo account is ready — explore how {SITE_NAME} automates NDIS billing, compliance, and daily operations.\n\n\
+Start Your Demo (pre-filled with sample data) [{link}]\n\n\
+Your demo includes access to all core modules: client management, shift rostering, NDIS claims, compliance tracking, and more.\n\n\
+Questions? Reply to this email — our team is here to help.\n\nThe {SITE_NAME} Team"
+    );
+    Rendered {
+        subject: "Your ProtectorCare demo is ready".into(),
+        html: page(
+            "Your ProtectorCare demo is ready — log in and explore",
+            "20px 25px",
+            &content,
+        ),
+        text,
+    }
+}
+
+// ---- staff-message ------------------------------------------------------------------------------------------------
+
+const MAX_BODY: usize = 10_000;
+
+/// A plain message typed by a member of staff. The organisation it is from is set by the service from the
+/// sender's own organisation, never taken from the request. Line breaks are kept.
+fn staff_message(data: &Value) -> Rendered {
+    let organisation = Some(field(data, "organisation"))
+        .filter(|o| !o.is_empty())
+        .unwrap_or_else(|| "ProtectorCare".into());
+    let typed_subject: String = match data.get("subject") {
+        Some(Value::String(s)) => s.clone(),
+        _ => String::new(),
+    };
+    let subject_line: String = typed_subject
+        .split(['\r', '\n'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim()
+        .chars()
+        .take(200)
+        .collect();
+    let subject = if subject_line.is_empty() {
+        format!("A message from {organisation}")
+    } else {
+        subject_line
+    };
+    let body: String = match data.get("body") {
+        Some(Value::String(s)) => s.chars().take(MAX_BODY).collect(),
+        _ => String::new(),
+    };
+    let lines: Vec<&str> = body.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
+    let text_style = "font-size:15px;color:#374151;line-height:1.6;margin:0 0 4px";
+    let spacer = "font-size:15px;line-height:1.6;margin:0 0 4px";
+    let mut content = format!(
+        "<table align=\"center\" width=\"100%\" role=\"presentation\" style=\"border-bottom:3px solid #ec3013;padding-bottom:16px;margin-bottom:24px\"><tbody><tr><td>\
+<h1 style=\"font-size:22px;font-weight:600;color:#1a1a2e;margin:0\">{}</h1></td></tr></tbody></table>",
+        esc(&organisation)
+    );
+    for line in &lines {
+        let style = if line.trim().is_empty() { spacer } else { text_style };
+        let shown = if line.is_empty() {
+            "\u{a0}".to_string()
+        } else {
+            esc(line)
+        };
+        content.push_str(&p(style, &shown));
+    }
+    let sign_off = format!(
+        "Sent by {organisation} through ProtectorCare. Reply to {organisation} directly if you have questions."
+    );
+    content.push_str(&p("font-size:12px;color:#94a3b8;margin:28px 0 0", &esc(&sign_off)));
+    let preview = if typed_subject.is_empty() {
+        format!("A message from {organisation}")
+    } else {
+        typed_subject
+    };
+    Rendered {
+        subject,
+        html: page(&preview, "32px 28px", &content),
+        text: format!("{organisation}\n\n{}\n\n{sign_off}", lines.join("\n")),
+    }
+}
+
+// ---- invoice-notification -----------------------------------------------------------------------------------------
+
+const DEFAULT_COMPANY: &str = "Unified Business Hub";
+
+/// A new invoice is ready. The organisation's name and contact details are set by the service from the sender's
+/// own organisation; the rest (who it is for, the number, amount and due date) comes from the request.
+fn invoice_notification(data: &Value) -> Rendered {
+    let company = Some(field(data, "companyName"))
+        .filter(|c| !c.is_empty())
+        .unwrap_or_else(|| DEFAULT_COMPANY.into());
+    let number = field(data, "invoiceNumber");
+    let client = Some(field(data, "clientName"))
+        .filter(|c| !c.is_empty())
+        .unwrap_or_else(|| "there".into());
+    let symbol = match data.get("currencySymbol") {
+        Some(Value::String(s)) if !s.is_empty() => s.chars().take(5).collect(),
+        _ => "$".to_string(),
+    };
+    let total = match data.get("total") {
+        Some(Value::Number(n)) => to_fixed(n.as_f64().unwrap_or(0.0), 2),
+        Some(Value::String(s)) if !s.is_empty() => s.chars().take(50).collect(),
+        _ => "0.00".into(),
+    };
+    let due = Some(field(data, "dueDate"))
+        .filter(|d| !d.is_empty())
+        .unwrap_or_else(|| "On receipt".into());
+    let email = field(data, "companyEmail");
+    let phone = field(data, "companyPhone");
+    let contact = format!(
+        "{}{}",
+        if email.is_empty() {
+            String::new()
+        } else {
+            format!(" at {email}")
+        },
+        if phone.is_empty() {
+            String::new()
+        } else {
+            format!(" or call {phone}")
+        }
+    );
+    let text_style = "font-size:15px;color:#374151;line-height:1.6;margin:0 0 16px";
+    let row = "font-size:15px;color:#1a1a2e;line-height:1.8;margin:0";
+    let shown_number = if number.is_empty() {
+        "—".to_string()
+    } else {
+        number.clone()
+    };
+    let content = [
+        "<table align=\"center\" width=\"100%\" role=\"presentation\" style=\"border-bottom:3px solid #ec3013;padding-bottom:16px;margin-bottom:24px\"><tbody><tr><td>\
+<h1 style=\"font-size:24px;font-weight:600;color:#1a1a2e;margin:0\">Invoice Ready</h1></td></tr></tbody></table>"
+            .to_string(),
+        p(text_style, &format!("Hi {},", esc(&client))),
+        p(text_style, "A new invoice has been issued for your account. Please find the details below:"),
+        format!(
+            "<table align=\"center\" width=\"100%\" role=\"presentation\" style=\"background-color:#f8fafb;border:1px solid #e5e7eb;border-radius:0;padding:20px 24px;margin:20px 0 24px\"><tbody><tr><td>{}{}{}</td></tr></tbody></table>",
+            p(row, &format!("<strong>Invoice Number:</strong> {}", esc(&shown_number))),
+            p(row, &format!("<strong>Amount Due:</strong> {}{}", esc(&symbol), esc(&total))),
+            p(row, &format!("<strong>Due Date:</strong> {}", esc(&due))),
+        ),
+        p(text_style, &format!("If you have any questions regarding this invoice, please don&#39;t hesitate to contact us{}.", esc(&contact))),
+        p("font-size:14px;color:#64748b;margin:24px 0 4px", "Thank you for your business."),
+        p("font-size:13px;color:#94a3b8;margin:0", &format!("— The {} Team", esc(&company))),
+    ]
+    .concat();
+    let text = format!(
+        "Invoice Ready\n\nHi {client},\n\nA new invoice has been issued for your account. Please find the details below:\n\n\
+Invoice Number: {shown_number}\nAmount Due: {symbol}{total}\nDue Date: {due}\n\n\
+If you have any questions regarding this invoice, please don't hesitate to contact us{contact}.\n\n\
+Thank you for your business.\n\n— The {company} Team"
+    );
+    Rendered {
+        subject: format!("Invoice {number} from {company}"),
+        html: page(&format!("Invoice {number} from {company}"), "32px 28px", &content),
+        text,
+    }
+}

@@ -27,6 +27,7 @@ mod sigv4;
 mod sns;
 mod statement_email;
 pub mod storage;
+mod templates;
 mod tracked_email;
 pub mod webhooks;
 

@@ -75,6 +75,8 @@ pub struct Config {
     pub av_clamav_token: Option<String>,
     /// Where public holidays are loaded from, instead of the published source. Only tests set it.
     pub holidays_endpoint: Option<String>,
+    /// The key internal preview tooling presents to `preview-transactional-email`. Unset: that function answers 404.
+    pub preview_api_key: Option<String>,
 }
 
 impl Config {
@@ -319,6 +321,15 @@ impl Config {
             );
         }
 
+        let preview_api_key = var("PREVIEW_API_KEY")
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty());
+        if let Some(key) = &preview_api_key {
+            anyhow::ensure!(
+                key.len() >= 32 && key.bytes().all(|b| b.is_ascii_graphic()),
+                "PREVIEW_API_KEY must be at least 32 printable characters with no spaces"
+            );
+        }
         let holidays_endpoint = var("HOLIDAYS_ENDPOINT").filter(|u| !u.is_empty());
         if let Some(url) = &holidays_endpoint {
             // With this set, the holidays payroll works from come from wherever it points.
@@ -369,6 +380,7 @@ impl Config {
             av_clamav_url,
             av_clamav_token,
             holidays_endpoint,
+            preview_api_key,
         };
         anyhow::ensure!(
             config.job_timeout_seconds <= 24 * 3600,

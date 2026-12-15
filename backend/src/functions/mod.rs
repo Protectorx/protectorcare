@@ -9,6 +9,7 @@ mod rate_limit;
 mod reports;
 mod ses_feedback;
 mod statement_resend;
+mod transactional;
 mod unsubscribe;
 
 pub(crate) use rate_limit::RateLimiter;
@@ -42,6 +43,11 @@ pub fn router() -> Router<AppState> {
         .route("/generate-payslip", post(payslips::generate))
         .route("/deliver-payslips", post(payslips::deliver))
         .route("/mportal-statement-resend", post(statement_resend::handle))
+        .route("/send-transactional-email", post(transactional::send))
+        .route(
+            "/preview-transactional-email",
+            get(transactional::preview).post(transactional::preview),
+        )
         .route("/public-signup", post(crate::account::sign_up))
         .route("/ses-sns-events", post(ses_feedback::handle))
         .route(
@@ -81,6 +87,27 @@ pub(crate) async fn service_transaction(
     .execute(&mut *tx)
     .await?;
     Ok(Some(tx))
+}
+
+/// Make an open transaction the service's (`service_role`), with the service's time limits, for work that has
+/// already established who may ask for it.
+pub(crate) async fn as_service(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "select set_config('role', 'service_role', true), set_config('statement_timeout', '15s', true), \
+                set_config('lock_timeout', '5s', true), set_config('jit', 'off', true)",
+    )
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Equality that takes as long whatever the content, for comparing a presented key with a secret.
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = a.len() ^ b.len();
+    for i in 0..a.len().max(b.len()) {
+        diff |= usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0xff));
+    }
+    diff == 0
 }
 
 /// Whether a user holds one of these roles in `user_roles`, in any organisation or none.
