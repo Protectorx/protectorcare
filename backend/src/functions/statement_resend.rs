@@ -11,9 +11,12 @@
 //!
 //! The answer says which of those happened: queued is not "sent".
 //!
-//! Different from the edge function, on purpose: a month that is not a real date (`2026-02-30`) is refused as
-//! `invalid_month` (the edge function passed it to the database and answered 500), and a session that has ended
-//! is refused like no session.
+//! Different from the edge function, on purpose:
+//!
+//! - A month that is not a real date (`2026-02-30`) is refused as `invalid_month` (the edge function passed it
+//!   to the database and answered 500), and a session that has ended is refused like no session.
+//! - Once filed, the request is followed through (queued, its outcome recorded) even if the app hangs up.
+//! - Recording the outcome is tried twice; if it still fails, `request_status` is `unknown`, not `pending`.
 
 use super::FnError;
 use crate::statement_email::{Row, Statement, statement_email};
@@ -91,7 +94,10 @@ pub(crate) async fn handle(
             };
         }
     };
-    tx.commit().await?;
+    tx.commit().await.map_err(|e| {
+        tracing::error!(error = %e, "statement re-send: filing not committed");
+        error(StatusCode::INTERNAL_SERVER_ERROR, "request_failed")
+    })?;
 
     let text = |k: &str| filed.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
     let request_id: Uuid = text("id")
@@ -136,44 +142,65 @@ pub(crate) async fn handle(
         requested_by: who.user_id,
         extra: Map::from_iter([("month".to_string(), json!(filed_month))]),
     };
-    let queued = async {
-        let mut tx = state.pool.begin().await?;
-        as_service(&mut tx).await?;
-        let id = tracked_email::enqueue(&mut tx, &tracked).await?;
-        tx.commit().await?;
-        Ok::<_, sqlx::Error>(id)
-    }
-    .await;
-    if let Err(e) = &queued {
-        tracing::error!(error = %e, "statement re-send: not queued");
-        tracked_email::record_not_queued(&state, &tracked, "the statement could not be queued").await;
-    }
-    let configured = email_dispatch::configured(&state);
-
-    // 3. What became of the request.
-    let outcome = async {
-        let mut tx = state.pool.begin().await?;
-        as_service(&mut tx).await?;
-        let (outcome,): (Option<Value>,) = sqlx::query_as("select public.statement_resend_outcome($1, $2, $3, $4, $5)")
-            .bind(request_id)
-            .bind(queued.is_ok())
-            .bind(configured)
-            .bind(queued.as_ref().ok())
-            .bind(queued.as_ref().err().map(|_| "enqueue_failed"))
-            .fetch_one(&mut *tx)
-            .await?;
-        tx.commit().await?;
-        Ok::<_, sqlx::Error>(outcome)
-    }
-    .await;
-    let request_status = match outcome {
-        Ok(Some(o)) => o.get("status").and_then(Value::as_str).unwrap_or("pending").to_string(),
-        Ok(None) => "pending".into(),
-        Err(e) => {
-            tracing::error!(error = %e, "statement re-send: outcome not recorded");
-            "pending".into()
+    // Steps 2 and 3 run to the end once the request is filed, even if the app hangs up meanwhile (backgrounded,
+    // out of signal): otherwise a filed request could be left with no email and nobody told, while for ten
+    // minutes the app is told the request is already with the care team.
+    let task_state = state.clone();
+    let finishing = tokio::spawn(async move {
+        let state = task_state;
+        let queued = async {
+            let mut tx = state.pool.begin().await?;
+            as_service(&mut tx).await?;
+            let id = tracked_email::enqueue(&mut tx, &tracked).await?;
+            tx.commit().await?;
+            Ok::<_, sqlx::Error>(id)
         }
-    };
+        .await;
+        if let Err(e) = &queued {
+            tracing::error!(error = %e, "statement re-send: not queued");
+            tracked_email::record_not_queued(&state, &tracked, "the statement could not be queued").await;
+        }
+        let configured = email_dispatch::configured(&state);
+
+        // 3. What became of the request: tried twice, since the care team is told through it.
+        let mut request_status = None;
+        for attempt in 1..=2 {
+            let outcome = async {
+                let mut tx = state.pool.begin().await?;
+                as_service(&mut tx).await?;
+                let (outcome,): (Option<Value>,) =
+                    sqlx::query_as("select public.statement_resend_outcome($1, $2, $3, $4, $5)")
+                        .bind(request_id)
+                        .bind(queued.is_ok())
+                        .bind(configured)
+                        .bind(queued.as_ref().ok())
+                        .bind(queued.as_ref().err().map(|_| "enqueue_failed"))
+                        .fetch_one(&mut *tx)
+                        .await?;
+                tx.commit().await?;
+                Ok::<_, sqlx::Error>(outcome)
+            }
+            .await;
+            match outcome {
+                Ok(o) => {
+                    request_status = Some(
+                        o.and_then(|o| o.get("status").and_then(Value::as_str).map(str::to_string))
+                            .unwrap_or_else(|| "pending".into()),
+                    );
+                    break;
+                }
+                Err(e) => tracing::error!(error = %e, attempt, "statement re-send: outcome not recorded"),
+            }
+        }
+        (queued.map_err(|_| ()), configured, request_status)
+    });
+    let (queued, configured, request_status) = finishing.await.map_err(|e| {
+        tracing::error!(error = %e, "statement re-send: the task failed");
+        error(StatusCode::INTERNAL_SERVER_ERROR, "request_failed")
+    })?;
+    // Not recorded: the request is filed, but what became of it is not known. Said so, rather than "pending"
+    // (which the app reads as "not set up, the care team will send it").
+    let request_status = request_status.unwrap_or_else(|| "unknown".into());
 
     Ok(match queued {
         Ok(_) => (

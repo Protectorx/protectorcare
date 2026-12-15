@@ -218,6 +218,13 @@ async fn the_month_is_checked() {
         (StatusCode::BAD_REQUEST, json!({ "error": "invalid_month" })),
         "a future month"
     );
+    let old = (p.month - chrono::Months::new(25)).format("%Y-%m-%d").to_string();
+    let (status, out) = w.ask(&w.state, token, json!({ "month": old })).await;
+    assert_eq!(
+        (status, out),
+        (StatusCode::BAD_REQUEST, json!({ "error": "invalid_month" })),
+        "over two years ago"
+    );
     let empty = (p.month - chrono::Months::new(5)).format("%Y-%m-%d").to_string();
     let (status, out) = w.ask(&w.state, token, json!({ "month": empty })).await;
     assert_eq!(
@@ -365,7 +372,42 @@ async fn family_members_need_full_access() {
         (status, out),
         (StatusCode::BAD_REQUEST, json!({ "error": "family_access_care_only" }))
     );
+    let (filed,): (i64,) = sqlx::query_as("select count(*) from public.portal_requests where client_id = $1")
+        .bind(p.client)
+        .fetch_one(&w.admin)
+        .await
+        .unwrap();
+    assert_eq!(filed, 0, "a refusal files nothing");
     let (_, email, full) = &tokens[1];
     let (status, out) = w.ask(&w.state, Some(full), body).await;
     assert_eq!((status, &out["emailed_to"]), (StatusCode::OK, &json!(email)), "{out}");
+}
+
+#[tokio::test]
+async fn a_plan_managed_statement_carries_no_amounts() {
+    let w = world().await;
+    let p = w.participant().await;
+    sqlx::query("update public.clients set plan_management_type = 'plan_managed' where id = $1")
+        .bind(p.client)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    let (status, out) = w
+        .ask(
+            &w.state,
+            Some(&p.token),
+            json!({ "month": p.month.format("%Y-%m-%d").to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let queued = w.queued(out["request_id"].as_str().unwrap()).await;
+    let (html, text) = (queued[0]["html"].as_str().unwrap(), queued[0]["text"].as_str().unwrap());
+    assert!(
+        html.contains("Invoices for these services go to your plan manager."),
+        "{html}"
+    );
+    assert!(
+        !html.contains("Amount") && !html.contains('$') && !text.contains('$'),
+        "{html}"
+    );
 }
