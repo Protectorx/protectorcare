@@ -411,3 +411,37 @@ async fn a_plan_managed_statement_carries_no_amounts() {
         "{html}"
     );
 }
+
+#[tokio::test]
+async fn a_refusal_the_app_does_not_know_is_not_passed_on() {
+    let w = world().await;
+    let p = w.participant().await;
+    // the database refuses with a reason of its own, not one of those the app words
+    let function = format!("refuse_{}", Uuid::new_v4().simple());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "create function public.{function}() returns trigger language plpgsql as $$ begin \
+           if new.client_id = '{}' then raise exception 'internal detail: table x, row y'; end if; return new; end $$; \
+         create trigger {function} before insert on public.portal_requests for each row execute function public.{function}();",
+        p.client
+    )))
+    .execute(&w.admin)
+    .await
+    .unwrap();
+    let (status, out) = w
+        .ask(
+            &w.state,
+            Some(&p.token),
+            json!({ "month": p.month.format("%Y-%m-%d").to_string() }),
+        )
+        .await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "drop trigger {function} on public.portal_requests; drop function public.{function}();"
+    )))
+    .execute(&w.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        (status, out),
+        (StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": "request_failed" }))
+    );
+}
