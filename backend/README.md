@@ -685,6 +685,8 @@ Known limits:
 | `ses-sns-events` | Bounce and complaint events from Amazon SES via SNS. See "Email" above. |
 | `handle-email-unsubscribe` | The unsubscribe link and one-click header. See "Email" above. |
 | `atomic-onboard` | A new login creates its organisation. One transaction, so it is all or nothing. Holds no module list or caps: `plan_default_modules` and `plan_max_modules` in the schema decide them. Sample data (`seed_demo_data`) is not ported: the organisation is created and the answer says the sample set was not loaded. |
+| `provider-portal` | What a subcontractor or referrer provider's login sees: its provider, the participants allocated to it (masked NDIS numbers) and its remittances, from `ndis_provider_portal_data`. |
+| `ndis-admin` | The platform's administrators (`platform_admin`) manage NDIS providers: `overview`, `create_provider`, `link_user` (an existing login, by email; nobody is invited), `allocate`, `end_allocation`, `allocatable_clients`, `oversight`. Changed: `allocate` takes only a participant of the caller's own organisation (the list `allocatable_clients` gives); the edge function took any participant id. Malformed ids, an unknown provider kind or supplier type, and an empty name answer 400 instead of 500. |
 
 A function that must act beyond the caller's own rights runs its transaction as `service_role`, after checking
 the caller's token and live session itself. That is the only way a request reaches that role.

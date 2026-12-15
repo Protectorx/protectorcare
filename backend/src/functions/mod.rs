@@ -2,6 +2,7 @@
 //! `supabase/functions`. Each keeps the request and response shapes the screens already use. A name that has not
 //! been ported yet answers 404.
 
+mod ndis;
 mod onboard;
 mod rate_limit;
 mod ses_feedback;
@@ -11,22 +12,75 @@ pub(crate) use rate_limit::RateLimiter;
 pub(crate) use ses_feedback::MAX_CERTIFICATE_FETCHES;
 
 use crate::AppState;
+use crate::auth::{Caller, SignedIn};
+use crate::error::ApiError;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
+use sqlx::{Postgres, Transaction};
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/rate-limit", post(rate_limit::handle))
         .route("/atomic-onboard", post(onboard::handle))
+        .route("/provider-portal", post(ndis::provider_portal))
+        .route("/ndis-admin", post(ndis::admin))
         .route("/public-signup", post(crate::account::sign_up))
         .route("/ses-sns-events", post(ses_feedback::handle))
         .route(
             "/handle-email-unsubscribe",
             get(unsubscribe::check).post(unsubscribe::unsubscribe),
         )
+}
+
+/// The signed-in user behind a request, or `None` for an anonymous caller or a token this service does not accept.
+pub(crate) fn signed_in(caller: Result<Caller, ApiError>) -> Option<SignedIn> {
+    caller.ok().and_then(|c| c.signed_in)
+}
+
+/// A transaction as the service (`service_role`), for a function that must act beyond the caller's own rights,
+/// opened only once the caller's session is confirmed live. `Ok(None)`: the session has ended (signed out,
+/// expired, or the account banned or deleted), which the function answers as it answers no token at all.
+///
+/// The service's own time limits apply, so a request that waits on a lock or runs long gives up instead of
+/// holding a connection, and just-in-time compilation is off as for every request (see `db::begin`).
+pub(crate) async fn service_transaction(
+    state: &AppState,
+    who: SignedIn,
+) -> Result<Option<Transaction<'_, Postgres>>, sqlx::Error> {
+    let mut tx = state.pool.begin().await?;
+    let (active,): (bool,) = sqlx::query_as("select auth.session_active($1, $2)")
+        .bind(who.session_id)
+        .bind(who.user_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if !active {
+        return Ok(None);
+    }
+    sqlx::query(
+        "select set_config('role', 'service_role', true), set_config('statement_timeout', '15s', true), \
+                set_config('lock_timeout', '5s', true), set_config('jit', 'off', true)",
+    )
+    .execute(&mut *tx)
+    .await?;
+    Ok(Some(tx))
+}
+
+/// Whether a user holds one of these roles in `user_roles`, in any organisation or none.
+pub(crate) async fn has_any_role(
+    tx: &mut Transaction<'_, Postgres>,
+    user: uuid::Uuid,
+    roles: &[&str],
+) -> Result<bool, sqlx::Error> {
+    let (held,): (bool,) =
+        sqlx::query_as("select exists (select 1 from public.user_roles where user_id = $1 and role::text = any($2))")
+            .bind(user)
+            .bind(roles)
+            .fetch_one(&mut **tx)
+            .await?;
+    Ok(held)
 }
 
 /// An answer in the shape the edge functions used: a status and a JSON body, usually `{ error, detail }`.
