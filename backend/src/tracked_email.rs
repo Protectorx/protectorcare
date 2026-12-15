@@ -46,13 +46,16 @@ pub(crate) enum Prior {
 }
 
 /// From the log rows of a set of messages: sent wins; otherwise a message whose newest row says it will still be
-/// tried is in flight. On a timestamp tie the row that is not `pending` is the later state.
+/// tried is in flight, unless that row is over a day old (the dispatcher gives a message up within hours, so one
+/// still "waiting" after a day was never picked up: an old enqueue that failed half-way). On a timestamp tie the
+/// row that is not `pending` is the later state.
 const OUTCOME: &str = "
-    , latest as (select distinct on (message_id) message_id, status from logged
+    , latest as (select distinct on (message_id) message_id, status, created_at from logged
                   order by message_id, created_at desc, (status = 'pending'))
     select exists (select 1 from logged where status = 'sent'),
            (select message_id from logged where status = 'sent' limit 1),
-           (select message_id from latest where status in ('pending', 'failed', 'rate_limited') limit 1)";
+           (select message_id from latest where status in ('pending', 'failed', 'rate_limited')
+                                            and created_at > now() - interval '1 day' limit 1)";
 
 fn prior_from((sent, sent_id, in_flight): (bool, Option<String>, Option<String>)) -> Prior {
     if sent {

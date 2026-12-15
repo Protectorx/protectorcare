@@ -147,7 +147,7 @@ async fn anyone_may_ask_for_the_demo_invitation_to_a_recent_demo_request() {
     let w = world().await;
     let (request, email) = w.demo_request(1).await;
     let (status, _, out) = w
-        .send(None, json!({ "templateName": "demo-invitation", "demoRequestId": request, "recipientEmail": "victim@example.test", "templateData": { "x": "<a href=evil>" } }))
+        .send(None, json!({ "templateName": "demo-invitation", "demoRequestId": request, "recipientEmail": "victim@example.test", "idempotencyKey": "chosen", "templateData": { "x": "<a href=evil>" } }))
         .await;
     assert_eq!(status, StatusCode::OK, "{out}");
     assert_eq!(
@@ -425,6 +425,23 @@ async fn an_invoice_notice_carries_the_senders_own_business_details() {
     .await
     .unwrap();
     let to = address();
+    // not yet a customer of the organisation: refused
+    let attempt = json!({ "templateName": "invoice-notification", "recipientEmail": to, "templateData": { "invoiceNumber": "INV-1" } });
+    let (status, _, out) = w.send(Some(&manager.token), attempt).await;
+    assert_eq!(
+        (status, out),
+        (
+            StatusCode::FORBIDDEN,
+            json!({ "error": "An invoice notice can only go to one of your organisation's own customers." })
+        )
+    );
+    assert!(w.queued(&to).await.is_empty());
+    sqlx::query("insert into public.partners (tenant_id, name, email) values ($1, 'Jane Smith', upper($2))")
+        .bind(manager.tenant)
+        .bind(&to)
+        .execute(&w.admin)
+        .await
+        .unwrap();
     let (status, _, out) = w
         .send(
             Some(&manager.token),
@@ -475,7 +492,7 @@ async fn a_suppressed_address_is_not_sent_to_and_a_sent_key_is_not_sent_again() 
         )
     );
     let (n,): (i64,) = sqlx::query_as(
-        "select count(*) from public.email_send_log where idempotency_key = $1 and status = 'suppressed'",
+        "select count(*) from public.email_send_log where idempotency_key like '%:' || $1 and status = 'suppressed'",
     )
     .bind(&key)
     .fetch_one(&w.admin)
@@ -493,7 +510,7 @@ async fn a_suppressed_address_is_not_sent_to_and_a_sent_key_is_not_sent_again() 
     let key = format!("k-{}", Uuid::new_v4());
     assert_eq!(w.send(Some(&manager.token), body(&to, &key)).await.0, StatusCode::OK);
     sqlx::query("insert into public.email_send_log (message_id, template_name, recipient_email, status, idempotency_key) \
-                 select message_id, template_name, recipient_email, 'sent', idempotency_key from public.email_send_log where idempotency_key = $1")
+                 select message_id, template_name, recipient_email, 'sent', idempotency_key from public.email_send_log where idempotency_key like '%:' || $1")
         .bind(&key)
         .execute(&w.admin)
         .await
@@ -564,4 +581,203 @@ async fn previews_are_served_only_with_the_preview_key() {
         (&json!("ready"), &json!("Invoice INV-0042 from Acme Services"))
     );
     assert!(invoice["html"].as_str().unwrap().contains("Jane Smith"));
+}
+
+#[tokio::test]
+async fn invoice_notices_are_limited_and_go_only_to_the_senders_own_customers() {
+    let w = world().await;
+    let manager = w.staff(&["manager"]).await;
+    let other = w.staff(&["manager"]).await;
+    let to = address();
+    // a customer of another organisation is not this one's customer
+    sqlx::query("insert into public.clients (tenant_id, name, email) values ($1, 'Someone', $2)")
+        .bind(other.tenant)
+        .bind(&to)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    let body = json!({ "templateName": "invoice-notification", "recipientEmail": to, "templateData": { "invoiceNumber": "INV-9" } });
+    assert_eq!(
+        w.send(Some(&manager.token), body.clone()).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        w.send(Some(&other.token), body.clone()).await.0,
+        StatusCode::OK,
+        "it is the other's"
+    );
+    // a person who has sent 300 this hour is stopped
+    sqlx::query("insert into public.rate_limit_log (identifier, endpoint) select $1, 'invoice-notification:user' from generate_series(1, 300)")
+        .bind(other.id.to_string())
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    let again = json!({ "templateName": "invoice-notification", "recipientEmail": to, "idempotencyKey": "another", "templateData": { "invoiceNumber": "INV-10" } });
+    let (status, retry, _) = w.send(Some(&other.token), again).await;
+    assert_eq!(
+        (status, retry.as_deref()),
+        (StatusCode::TOO_MANY_REQUESTS, Some("3600"))
+    );
+    // fields are short
+    let long = "x".repeat(400);
+    let third = w.staff(&["manager"]).await;
+    let to = address();
+    sqlx::query("insert into public.clients (tenant_id, name, email) values ($1, 'Long', $2)")
+        .bind(third.tenant)
+        .bind(&to)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    let (status, _, _) = w
+        .send(Some(&third.token), json!({ "templateName": "invoice-notification", "recipientEmail": to, "templateData": { "clientName": long, "invoiceNumber": long } }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let subject = w.queued(&to).await[0].1["subject"].as_str().unwrap().to_string();
+    assert_eq!(subject, format!("Invoice {} from Harbour & Co", "x".repeat(100)));
+}
+
+#[tokio::test]
+async fn staff_mail_needs_an_organisation_and_one_address() {
+    let w = world().await;
+    let message = |to: &str| json!({ "templateName": "staff-message", "recipientEmail": to, "templateData": { "body": "Hello" } });
+    // a company administrator whose login belongs to no organisation
+    let (account, session) = live_session(&w.admin).await;
+    sqlx::query("insert into public.user_roles (user_id, role) values ($1, 'company_admin')")
+        .bind(account.id)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    let homeless = sign(&claims(account.id, session), SECRET);
+    let (status, _, out) = w.send(Some(&homeless), message(&address())).await;
+    assert_eq!(
+        (status, out),
+        (
+            StatusCode::FORBIDDEN,
+            json!({ "error": "Your login does not belong to an organisation" })
+        )
+    );
+    // the platform's own administrators may
+    let (platform, session) = live_session(&w.admin).await;
+    sqlx::query("insert into public.user_roles (user_id, role) values ($1, 'platform_admin')")
+        .bind(platform.id)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    let to = address();
+    let (status, _, out) = w
+        .send(Some(&sign(&claims(platform.id, session), SECRET)), message(&to))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(w.queued(&to).await[0].1["email_category"], "platform");
+    // one address, well formed, and nothing counted when it is not
+    let manager = w.staff(&["manager"]).await;
+    for bad in [
+        "a@example.test, b@example.test",
+        "not an address",
+        "a@example.test\r\nBcc: c@example.test",
+    ] {
+        let (status, _, out) = w.send(Some(&manager.token), message(bad)).await;
+        assert_eq!(
+            (status, out),
+            (
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "recipientEmail must be one email address" })
+            ),
+            "{bad}"
+        );
+    }
+    let (hits,): (i64,) = sqlx::query_as("select count(*) from public.rate_limit_log where identifier = $1")
+        .bind(manager.id.to_string())
+        .fetch_one(&w.admin)
+        .await
+        .unwrap();
+    assert_eq!(hits, 0);
+    // a revoked session
+    let (account, session) = live_session(&w.admin).await;
+    sqlx::query("update public.profiles set tenant_id = $2 where id = $1")
+        .bind(account.id)
+        .bind(manager.tenant)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    sqlx::query("insert into public.user_roles (user_id, role) values ($1, 'manager')")
+        .bind(account.id)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    sqlx::query("delete from auth.sessions where id = $1")
+        .bind(session)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    let (status, _, _) = w
+        .send(Some(&sign(&claims(account.id, session), SECRET)), message(&address()))
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_key_belongs_to_its_organisation_and_a_dead_message_does_not_hold_it() {
+    let w = world().await;
+    let (first, second) = (w.staff(&["manager"]).await, w.staff(&["manager"]).await);
+    let key = format!("comm-{}", Uuid::new_v4());
+    let to = address();
+    for sender in [&first, &second] {
+        let (status, _, out) = w
+            .send(Some(&sender.token), json!({ "templateName": "staff-message", "recipientEmail": to, "idempotencyKey": key, "templateData": { "body": "x" } }))
+            .await;
+        assert_eq!(
+            (status, &out["queued"], &out["replayed"]),
+            (StatusCode::OK, &json!(true), &Value::Null),
+            "{out}"
+        );
+    }
+    assert_eq!(
+        w.queued(&to).await.len(),
+        2,
+        "one each: the same key in two organisations is two messages"
+    );
+
+    // a message left "pending" for days (an old enqueue that failed half-way) does not hold its key
+    let stale = format!("comm-{}", Uuid::new_v4());
+    let to = address();
+    sqlx::query(
+        "insert into public.email_send_log (message_id, template_name, recipient_email, status, idempotency_key, created_at) \
+         values ($1, 'staff-message', $2, 'pending', $3, now() - interval '3 days')",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&to)
+    .bind(format!("{}:{stale}", first.tenant))
+    .execute(&w.admin)
+    .await
+    .unwrap();
+    let (status, _, out) = w
+        .send(Some(&first.token), json!({ "templateName": "staff-message", "recipientEmail": to, "idempotencyKey": stale, "templateData": { "body": "x" } }))
+        .await;
+    assert_eq!((status, &out["replayed"]), (StatusCode::OK, &Value::Null), "{out}");
+}
+
+#[tokio::test]
+async fn a_sales_enquiry_gets_no_demo_invitation() {
+    let w = world().await;
+    let (request, email) = w.demo_request(1).await;
+    sqlx::query("update public.demo_requests set source = 'contact_sales' where id = $1")
+        .bind(request)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    let (status, _, out) = w
+        .send(
+            None,
+            json!({ "templateName": "demo-invitation", "demoRequestId": request }),
+        )
+        .await;
+    assert_eq!(
+        (status, out),
+        (
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Unknown or expired demo request" })
+        )
+    );
+    assert!(w.queued(&email).await.is_empty());
 }

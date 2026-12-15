@@ -172,6 +172,23 @@ pub(crate) async fn send(
         None => None,
     };
 
+    if let Some(user) = staff {
+        // a recipient the dispatcher could not send to is refused now, before anything is counted
+        if !recipient.as_deref().is_some_and(email_dispatch::single_address) {
+            return Err(refuse(
+                StatusCode::BAD_REQUEST,
+                "recipientEmail must be one email address",
+            ));
+        }
+        // staff mail is an organisation's own mail; only the platform's administrators may send without one
+        if organisation.is_none() && !has_any_role(&mut tx, user, &["platform_admin"]).await? {
+            return Err(refuse(
+                StatusCode::FORBIDDEN,
+                "Your login does not belong to an organisation",
+            ));
+        }
+    }
+
     let mut category = "platform";
     let mut sender_tenant: Option<Uuid> = None;
     match template.name {
@@ -227,6 +244,51 @@ pub(crate) async fn send(
             sender_tenant = organisation.as_ref().map(|o| o.0);
         }
         "invoice-notification" => {
+            let user = staff.expect("invoice-notification is not public");
+            // Only to one of the organisation's own customers (a partner or participant whose email it holds),
+            // so it cannot be used to mail anyone else in the platform's name.
+            let Some(org) = &organisation else {
+                return Err(refuse(
+                    StatusCode::FORBIDDEN,
+                    "Your login does not belong to an organisation",
+                ));
+            };
+            let (customer,): (bool,) = sqlx::query_as(
+                "select exists (select 1 from public.partners where tenant_id = $1 and deleted_at is null \
+                                 and lower(btrim(email)) = lower(btrim($2))) \
+                     or exists (select 1 from public.clients where tenant_id = $1 and deleted_at is null \
+                                 and lower(btrim(email)) = lower(btrim($2)))",
+            )
+            .bind(org.0)
+            .bind(recipient.as_deref().unwrap_or_default())
+            .fetch_one(&mut *tx)
+            .await?;
+            if !customer {
+                return Err(refuse(
+                    StatusCode::FORBIDDEN,
+                    "An invoice notice can only go to one of your organisation's own customers.",
+                ));
+            }
+            let checks = [
+                (user.to_string(), "invoice-notification:user", 300, 3600),
+                (org.0.to_string(), "invoice-notification:tenant", 2000, 86_400),
+            ];
+            match limits(&mut tx, &checks).await {
+                Err(e) => {
+                    tracing::error!(error = %e, "invoice-notification: limit not checked");
+                    return Err(refuse(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "Could not check the sending limit — the notice was not sent. Try again shortly.",
+                    ));
+                }
+                Ok(false) => {
+                    tx.commit().await?;
+                    return Ok(limited(
+                        "Sending limit reached for invoice notices. The notice was not sent.",
+                    ));
+                }
+                Ok(true) => {}
+            }
             if let (Some(org), Value::Object(fields)) = (&organisation, &mut data) {
                 let (_, name, company, email, phone) = org;
                 fields.insert(
@@ -250,6 +312,7 @@ pub(crate) async fn send(
             };
             let found: Option<(String,)> = sqlx::query_as(
                 "select email from public.demo_requests where id = $1 and email is not null and email <> '' \
+                    and source is distinct from 'contact_sales' \
                     and created_at > now() - make_interval(mins => $2)",
             )
             .bind(request)
@@ -294,6 +357,17 @@ pub(crate) async fn send(
         ));
     };
     let key = key.unwrap_or_else(|| default_key(template.name, &recipient, &data));
+    // A key names a message within one organisation: another's identical key is a different message, and must not
+    // stand in its way or be reported to it. (The demo invitation's key is the service's own.)
+    let key = match staff {
+        Some(_) => format!(
+            "{}:{key}",
+            sender_tenant
+                .map(|t| t.to_string())
+                .unwrap_or_else(|| "platform".into())
+        ),
+        None => key,
+    };
     let rendered = (template.render)(&data);
     let outcome = queue(
         &state,

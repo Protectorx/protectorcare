@@ -64,14 +64,14 @@ pub(crate) fn find(name: &str) -> Option<&'static Template> {
 }
 
 /// A text field of the template's data: a string as it is, a number as JavaScript writes it, anything else
-/// nothing. Capped, so a field cannot make a message of any size.
+/// nothing. Capped at 100 characters, so a field holds a name, a number or a date and not a message.
 fn field(data: &Value, key: &str) -> String {
     let text = match data.get(key) {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Number(n)) => crate::payslip::js_number(n.as_f64().unwrap_or(0.0)),
         _ => String::new(),
     };
-    text.chars().take(500).collect()
+    text.chars().take(100).collect()
 }
 
 /// One whole message: the hidden preview line, the page, and a container of the given padding.
