@@ -5,6 +5,7 @@
 mod ndis;
 mod onboard;
 mod rate_limit;
+mod reports;
 mod ses_feedback;
 mod unsubscribe;
 
@@ -27,6 +28,15 @@ pub fn router() -> Router<AppState> {
         .route("/atomic-onboard", post(onboard::handle))
         .route("/provider-portal", post(ndis::provider_portal))
         .route("/ndis-admin", post(ndis::admin))
+        .route(
+            "/integration-health",
+            get(reports::integration_health).post(reports::integration_health),
+        )
+        .route(
+            "/security-scan",
+            get(reports::security_scan).post(reports::security_scan),
+        )
+        .route("/sitemap-xml", get(reports::sitemap_xml))
         .route("/public-signup", post(crate::account::sign_up))
         .route("/ses-sns-events", post(ses_feedback::handle))
         .route(
