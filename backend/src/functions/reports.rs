@@ -11,6 +11,8 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{Value, json};
+use sqlx::{Postgres, Transaction};
+use std::time::{Duration as Elapsed, Instant};
 
 // ---- integration-health -------------------------------------------------------------------------------------------
 
@@ -23,9 +25,11 @@ use serde_json::{Value, json};
 ///   what sends mail here). SMS, Stripe, bank feeds and the accounting connections are not part of this
 ///   service, so they are reported as not configured: on this stack nothing would send a text or take a
 ///   payment, whatever credentials exist elsewhere.
-/// - `stuck_pending` counts messages still waiting: queued over an hour ago with nothing recorded about them
-///   since. The send log is a history (one row per change), so the edge function, which counted every
-///   `pending` row over an hour old, also counted every message that had since been sent.
+/// - `stuck_pending` counts messages still waiting: queued over an hour ago (and within the last 30 days) and
+///   still to be sent, that is, whose newest entry in the send log is `pending`, or `failed` or `rate_limited`
+///   (both tried again). The send log is a history (one row per change), so the edge function, which counted
+///   every `pending` row over an hour old, also counted every message that had since been sent or given up on.
+/// - The two counts and the plans are read independently: one failing does not take the others with it.
 pub(crate) async fn integration_health(
     State(state): State<AppState>,
     caller: Result<Caller, ApiError>,
@@ -44,24 +48,34 @@ pub(crate) async fn integration_health(
             Some("Only organisation administrators can view integration health."),
         ));
     }
-    let backlog: Result<(i64, i64), sqlx::Error> = sqlx::query_as(
-        "select (select count(*) from public.email_send_log p \
-                  where p.status = 'pending' and p.created_at < now() - interval '1 hour' \
-                    and not exists (select 1 from public.email_send_log l \
-                                     where l.message_id = p.message_id and l.status <> 'pending')), \
-                (select count(*) from public.email_send_log \
-                  where status = 'sent' and created_at >= now() - interval '7 days')",
-    )
-    .fetch_one(&mut *tx)
-    .await;
+    let backlog = independently(&mut tx, async |t| {
+        sqlx::query_as::<_, (i64, i64)>(
+            "with queued as (select distinct message_id from public.email_send_log \
+                              where status = 'pending' and message_id is not null \
+                                and created_at < now() - interval '1 hour' \
+                                and created_at >= now() - interval '30 days'), \
+                  latest as (select distinct on (l.message_id) l.message_id, l.status from public.email_send_log l \
+                              where l.message_id in (select message_id from queued) \
+                              order by l.message_id, l.created_at desc, (l.status = 'pending')) \
+             select (select count(*) from latest where status in ('pending', 'failed', 'rate_limited')), \
+                    (select count(*) from public.email_send_log \
+                      where status = 'sent' and created_at >= now() - interval '7 days')",
+        )
+        .fetch_one(&mut **t)
+        .await
+    })
+    .await?;
     // Public, priced plans that cannot be bought online because no Stripe price is set.
-    let plans: Result<Vec<(String,)>, sqlx::Error> = sqlx::query_as(
-        "select display_name from public.subscription_plans \
-          where is_public and monthly_price_cents is not null and stripe_price_monthly_id is null \
-          order by display_name",
-    )
-    .fetch_all(&mut *tx)
-    .await;
+    let plans = independently(&mut tx, async |t| {
+        sqlx::query_as::<_, (String,)>(
+            "select display_name from public.subscription_plans \
+              where is_public and monthly_price_cents is not null and stripe_price_monthly_id is null \
+              order by display_name",
+        )
+        .fetch_all(&mut **t)
+        .await
+    })
+    .await?;
     let _ = tx.rollback().await;
 
     let (stuck, sent, backlog_error) = match backlog {
@@ -97,6 +111,18 @@ pub(crate) async fn integration_health(
         "bank_feeds": { "configured": false },
         "accounting": { "xero": false, "quickbooks": false, "myob": false },
     })))
+}
+
+/// One read in a savepoint of its own, so that its failure is its own and the transaction carries on. The outer
+/// `Err` is the savepoint itself failing.
+async fn independently<T>(
+    tx: &mut Transaction<'_, Postgres>,
+    read: impl AsyncFnOnce(&mut Transaction<'_, Postgres>) -> Result<T, sqlx::Error>,
+) -> Result<Result<T, sqlx::Error>, sqlx::Error> {
+    let mut savepoint = sqlx::Acquire::begin(&mut **tx).await?;
+    let result = read(&mut savepoint).await;
+    savepoint.rollback().await?;
+    Ok(result)
 }
 
 // ---- security-scan ------------------------------------------------------------------------------------------------
@@ -192,6 +218,12 @@ fn security_report(events: &[(String, String, DateTime<Utc>)], now: DateTime<Utc
 
 const SITE: &str = "https://prtcas.com.au";
 const ARTICLE_LIMIT: i64 = 5000;
+/// How long a sitemap that was built is served before it is built again.
+const SITEMAP_FRESH: Elapsed = Elapsed::from_secs(600);
+/// After a failed build, how long the public pages alone are served before it is tried again.
+const SITEMAP_RETRY: Elapsed = Elapsed::from_secs(60);
+/// The longest a canonical address may be.
+const MAX_URL: i32 = 2048;
 const CHANGE_FREQUENCIES: [&str; 7] = ["always", "hourly", "daily", "weekly", "monthly", "yearly", "never"];
 
 /// Every path is a live route of the app (`src/App.tsx`): a sitemap entry that answers 404 counts against the
@@ -247,6 +279,7 @@ fn xml_escape(s: &str) -> String {
             '\'' => out.push_str("&apos;"),
             // characters XML 1.0 does not allow at all
             c if (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r') => {}
+            '\u{fffe}' | '\u{ffff}' => {}
             c => out.push(c),
         }
     }
@@ -266,48 +299,60 @@ fn url_node(loc: &str, lastmod: Option<DateTime<Utc>>, changefreq: &str, priorit
 }
 
 /// An article's own change frequency, if it is one the sitemap format has.
-fn changefreq(meta: &Value) -> &str {
-    meta.get("changefreq")
-        .and_then(Value::as_str)
-        .filter(|f| CHANGE_FREQUENCIES.contains(f))
-        .unwrap_or("monthly")
+fn changefreq(asked: Option<&str>) -> &str {
+    asked.filter(|f| CHANGE_FREQUENCIES.contains(f)).unwrap_or("monthly")
 }
 
-/// An article's own priority, if it is a number from 0.0 to 1.0 written as text.
-fn priority(meta: &Value) -> &str {
-    meta.get("priority")
-        .and_then(Value::as_str)
-        .filter(|p| p.len() <= 4 && p.parse::<f64>().is_ok_and(|n| (0.0..=1.0).contains(&n)))
-        .unwrap_or("0.7")
+/// An article's own priority, if it is 0 to 1 written plainly (`0`, `0.5`, `0.75`, `1.0`).
+fn priority(asked: Option<&str>) -> &str {
+    let plain = |p: &str| match p.split_once('.') {
+        None => p == "0" || p == "1",
+        Some(("0", decimals)) => (1..=2).contains(&decimals.len()) && decimals.bytes().all(|b| b.is_ascii_digit()),
+        Some(("1", decimals)) => (1..=2).contains(&decimals.len()) && decimals.bytes().all(|b| b == b'0'),
+        Some(_) => false,
+    };
+    asked.filter(|p| plain(p)).unwrap_or("0.7")
 }
 
+/// What the sitemap needs of an article: slug, path, when it changed and was published, and from its metadata
+/// (each only where it is a string) the canonical address, change frequency and priority.
 type Article = (
-    String,
+    Option<String>,
     Option<String>,
     Option<DateTime<Utc>>,
     Option<DateTime<Utc>>,
-    Option<Value>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
 );
+
+/// Where an article lives on the site. Only addresses on the site itself are listed: a canonical address
+/// elsewhere, or a path that does not begin with `/` (which would change the host), is not used.
+fn location(slug: Option<&str>, url_path: Option<&str>, canonical: Option<&str>) -> Option<String> {
+    if let Some(canonical) = canonical.filter(|c| c.starts_with(&format!("{SITE}/"))) {
+        return Some(canonical.to_string());
+    }
+    if let Some(path) = url_path.filter(|p| p.starts_with('/')) {
+        return Some(format!("{SITE}{path}"));
+    }
+    slug.filter(|s| !s.is_empty()).map(|s| format!("{SITE}/knowledge/{s}"))
+}
 
 fn sitemap(articles: &[Article]) -> String {
     let mut nodes: Vec<String> = CORE_PAGES
         .iter()
         .map(|(path, priority, changefreq)| url_node(&format!("{SITE}{path}"), None, changefreq, priority))
         .collect();
-    for (slug, url_path, updated_at, published_at, meta) in articles {
-        let meta = meta.clone().unwrap_or(Value::Null);
-        let loc = match meta.get("canonical_url").and_then(Value::as_str) {
-            Some(canonical) if !canonical.is_empty() => canonical.to_string(),
-            _ => format!(
-                "{SITE}{}",
-                url_path.clone().unwrap_or_else(|| format!("/knowledge/{slug}"))
-            ),
+    for (slug, url_path, updated_at, published_at, canonical, frequency, rank) in articles {
+        // an article with no address of its own on the site is left out, and only it
+        let Some(loc) = location(slug.as_deref(), url_path.as_deref(), canonical.as_deref()) else {
+            continue;
         };
         nodes.push(url_node(
             &loc,
             updated_at.or(*published_at),
-            changefreq(&meta),
-            priority(&meta),
+            changefreq(frequency.as_deref()),
+            priority(rank.as_deref()),
         ));
     }
     format!(
@@ -318,37 +363,35 @@ fn sitemap(articles: &[Article]) -> String {
 
 /// `GET /functions/v1/sitemap-xml`: the public pages and every published public knowledge article. No sign-in.
 ///
-/// Different from the edge function, on purpose: an article's `changefreq` and `priority` are used only when
-/// they are values the sitemap format allows (otherwise the defaults); the edge function wrote them into the XML
-/// unescaped, so an article's metadata could break or add to the sitemap. On a database failure the answer is
-/// still the core pages (the edge function answered an empty sitemap).
+/// Different from the edge function, on purpose:
+///
+/// - An article's `changefreq` and `priority` are used only when they are values the sitemap format allows
+///   (otherwise the defaults): the edge function wrote them into the XML unescaped, so an article's metadata
+///   could break or add to the sitemap. Only a canonical address on the site itself is used, and a path must
+///   begin with `/`. Characters XML does not allow are left out.
+/// - An article with neither a slug nor a path is left out; the edge function listed `/knowledge/null`.
+/// - The sitemap is built at most once every ten minutes, by one request at a time; the others are served the one
+///   built. (The edge function read every article for every request.) After a failure the public pages alone are
+///   served for a minute, then it is tried again.
 pub(crate) async fn sitemap_xml(State(state): State<AppState>) -> Response {
-    // As the service: knowledge articles are kept per organisation, and only the public, published ones are
-    // read, by the same conditions as before.
-    let read = async {
-        let mut tx = state.pool.begin().await?;
-        sqlx::query(
-            "select set_config('role', 'service_role', true), set_config('statement_timeout', '10s', true), \
-                    set_config('jit', 'off', true)",
-        )
-        .execute(&mut *tx)
-        .await?;
-        let rows: Vec<Article> = sqlx::query_as(
-            "select slug, url_path, updated_at, published_at, sitemap_metadata from public.knowledge_articles \
-              where is_public and is_published and deleted_at is null \
-              order by published_at desc limit $1",
-        )
-        .bind(ARTICLE_LIMIT)
-        .fetch_all(&mut *tx)
-        .await?;
-        tx.rollback().await?;
-        Ok::<_, sqlx::Error>(rows)
+    let xml = {
+        let mut cached = state.sitemap.lock().await;
+        match cached.as_ref() {
+            Some((until, xml)) if Instant::now() < *until => xml.clone(),
+            _ => {
+                let (xml, fresh_for) = match read_articles(&state).await {
+                    Ok(articles) => (sitemap(&articles), SITEMAP_FRESH),
+                    Err(e) => {
+                        tracing::error!(error = %e, "sitemap-xml: articles not read");
+                        (sitemap(&[]), SITEMAP_RETRY)
+                    }
+                };
+                *cached = Some((Instant::now() + fresh_for, xml.clone()));
+                xml
+            }
+        }
     };
-    let articles = read.await.unwrap_or_else(|e| {
-        tracing::error!(error = %e, "sitemap-xml: articles not read");
-        Vec::new()
-    });
-    let mut response = sitemap(&articles).into_response();
+    let mut response = xml.into_response();
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,
@@ -356,4 +399,37 @@ pub(crate) async fn sitemap_xml(State(state): State<AppState>) -> Response {
     );
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=3600"));
     response
+}
+
+/// As the service: knowledge articles are kept per organisation, and only the public, published ones are read,
+/// by the same conditions as before. Short time limits: this is read for anonymous visitors.
+async fn read_articles(state: &AppState) -> Result<Vec<Article>, sqlx::Error> {
+    let mut tx = state.pool.begin().await?;
+    sqlx::query(
+        "select set_config('role', 'service_role', true), set_config('statement_timeout', '5s', true), \
+                set_config('lock_timeout', '1s', true), set_config('jit', 'off', true)",
+    )
+    .execute(&mut *tx)
+    .await?;
+    let text = |field: &str| {
+        format!(
+            "case when jsonb_typeof(sitemap_metadata -> '{field}') = 'string' \
+                  then left(sitemap_metadata ->> '{field}', $2) end"
+        )
+    };
+    let sql = format!(
+        "select slug, url_path, updated_at, published_at, {}, {}, {} from public.knowledge_articles \
+          where is_public and is_published and deleted_at is null and (slug is not null or url_path is not null) \
+          order by published_at desc limit $1",
+        text("canonical_url"),
+        text("changefreq"),
+        text("priority")
+    );
+    let rows: Vec<Article> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(ARTICLE_LIMIT)
+        .bind(MAX_URL)
+        .fetch_all(&mut *tx)
+        .await?;
+    tx.rollback().await?;
+    Ok(rows)
 }
