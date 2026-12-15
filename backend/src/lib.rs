@@ -15,6 +15,7 @@ pub mod holidays;
 pub mod jobs;
 mod mail;
 mod net;
+mod payslip;
 pub mod rest;
 pub mod routes;
 mod s3;
@@ -25,6 +26,7 @@ pub mod signin;
 mod sigv4;
 mod sns;
 pub mod storage;
+mod tracked_email;
 pub mod webhooks;
 
 use axum::http::{HeaderName, HeaderValue, Method, header};
