@@ -798,3 +798,62 @@ async fn a_resend_to_a_corrected_address_goes_at_once() {
         Some(("pending".into(), true))
     );
 }
+
+#[tokio::test]
+async fn only_this_runs_entries_and_only_an_approved_run_are_emailed() {
+    let w = world().await;
+    let p = w.payroll(true).await;
+    let manager = w.person(Some(p.tenant), &["manager"]).await;
+    let token = Some(manager.token.as_str());
+    // a second run in the same organisation
+    let second: Uuid = sqlx::query_scalar(
+        "insert into public.payroll_runs (tenant_id, run_number, period_start, period_end, status) \
+         values ($1, 'PAY-OTHER', '2026-09-15', '2026-09-28', 'draft') returning id",
+    )
+    .bind(p.tenant)
+    .fetch_one(&w.admin)
+    .await
+    .unwrap();
+    let other_entry: Uuid = sqlx::query_scalar(
+        "insert into public.payroll_entries (tenant_id, payroll_run_id, employee_id, gross_pay, net_pay) \
+         values ($1, $2, $3, 100, 90) returning id",
+    )
+    .bind(p.tenant)
+    .bind(second)
+    .bind(p.employee)
+    .fetch_one(&w.admin)
+    .await
+    .unwrap();
+    // marked approved without an approval date: its figures are not settled, so nothing is sent
+    sqlx::query("update public.payroll_runs set status = 'approved' where id = $1")
+        .bind(second)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    let (status, out) = w.deliver(token, json!({ "run_id": second })).await;
+    assert_eq!(
+        (status, out),
+        (StatusCode::CONFLICT, json!({ "error": "payroll_run_not_finalised" }))
+    );
+    assert!(w.queued(other_entry).await.is_empty());
+
+    // the first run's delivery is the first run's entries, and naming the second run's entry is refused
+    let (status, out) = w.deliver(token, json!({ "run_id": p.run })).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let entries: Vec<&Value> = out["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| &r["entry_id"])
+        .collect();
+    assert_eq!(entries.len(), 2);
+    assert!(!entries.contains(&&json!(other_entry)), "{out}");
+    let (status, out) = w
+        .deliver(token, json!({ "run_id": p.run, "entry_ids": [other_entry] }))
+        .await;
+    assert_eq!(
+        (status, out),
+        (StatusCode::NOT_FOUND, json!({ "error": "entry_not_in_run" }))
+    );
+    assert!(w.queued(other_entry).await.is_empty());
+}

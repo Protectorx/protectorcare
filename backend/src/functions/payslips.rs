@@ -428,33 +428,47 @@ pub(crate) async fn deliver(
             .unwrap_or_default()
     };
     let (run_number, period_start, period_end) = (field("run_number"), field("period_start"), field("period_end"));
-    let mut results = Vec::with_capacity(entries.len());
-    for (entry_id, entry, employee, email) in entries {
-        let Some(email) = email else {
-            results.push(outcome(entry_id, "no_email", None, None));
-            continue;
-        };
-        let data = data_from_entry(&entry, &run, &organisation, &employee, branding.as_ref(), today);
-        let net = crate::payslip::to_fixed(data.net_pay, 2);
-        let base_key = format!("payslip-{entry_id}");
-        let mail = TrackedEmail {
-            to: email,
-            from: format!("{tenant_name} <noreply@{SENDER_DOMAIN}>"),
-            sender_domain: SENDER_DOMAIN.into(),
-            subject: format!("Your payslip — {run_number} ({period_start} to {period_end})"),
-            html: build_html(&data),
-            text: format!("Your payslip for {run_number} is attached. Net pay: ${net}."),
-            label: "payslip".into(),
-            idempotency_key: tracked_email::key(&base_key, resend.then(|| Uuid::new_v4().to_string()).as_deref()),
-            ref_type: "payroll_entry",
-            ref_id: entry_id,
-            tenant_id: tenant,
-            resend,
-            requested_by: who.user_id,
-            extra: Map::from_iter([("run_id".to_string(), json!(run_id))]),
-        };
-        results.push(send_one(&state, &mail, &base_key).await);
-    }
+    // Once started, a delivery runs to the end even if the caller hangs up (a closed tab, a dropped connection):
+    // each entry is decided and recorded on its own, so a delivery cut short would leave some payslips sent and
+    // others not, with nobody told.
+    let (sender, run_for_task, run_id_for_task) = (who.user_id, run.clone(), run_id.clone());
+    let task_state = state.clone();
+    let delivery = tokio::spawn(async move {
+        let (state, run, run_id, who_id) = (task_state, run_for_task, run_id_for_task, sender);
+        let mut results = Vec::with_capacity(entries.len());
+        for (entry_id, entry, employee, email) in entries {
+            let Some(email) = email else {
+                results.push(outcome(entry_id, "no_email", None, None));
+                continue;
+            };
+            let data = data_from_entry(&entry, &run, &organisation, &employee, branding.as_ref(), today);
+            let net = crate::payslip::to_fixed(data.net_pay, 2);
+            let base_key = format!("payslip-{entry_id}");
+            let mail = TrackedEmail {
+                to: email,
+                from: format!("{tenant_name} <noreply@{SENDER_DOMAIN}>"),
+                sender_domain: SENDER_DOMAIN.into(),
+                subject: format!("Your payslip — {run_number} ({period_start} to {period_end})"),
+                html: build_html(&data),
+                text: format!("Your payslip for {run_number} is attached. Net pay: ${net}."),
+                label: "payslip".into(),
+                idempotency_key: tracked_email::key(&base_key, resend.then(|| Uuid::new_v4().to_string()).as_deref()),
+                ref_type: "payroll_entry",
+                ref_id: entry_id,
+                tenant_id: tenant,
+                resend,
+                requested_by: who_id,
+                extra: Map::from_iter([("run_id".to_string(), json!(run_id))]),
+            };
+            results.push(send_one(&state, &mail, &base_key).await);
+        }
+
+        results
+    });
+    let results = delivery.await.map_err(|e| {
+        tracing::error!(error = %e, "deliver-payslips: the delivery task failed");
+        error(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error")
+    })?;
 
     let count = |status: &str| results.iter().filter(|r| r["status"] == status).count();
     let failed = count("failed");
