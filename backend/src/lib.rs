@@ -27,6 +27,7 @@ mod sigv4;
 mod sns;
 mod statement_email;
 pub mod storage;
+mod storage_path;
 mod templates;
 mod tracked_email;
 pub mod webhooks;
@@ -71,6 +72,9 @@ pub struct AppState {
     pub(crate) reset_emails: Arc<Semaphore>,
     /// Files held in memory on their way to the store.
     pub(crate) uploads: Arc<Semaphore>,
+    /// For a function that caps them per user (participant-reports): how many requests that may be large each
+    /// signed-in user has in progress.
+    pub(crate) uploads_by_user: Arc<std::sync::Mutex<std::collections::HashMap<uuid::Uuid, usize>>>,
     /// For the malware scanner only: every uploaded file and the scanner's token go through it, so it takes no
     /// proxy from the environment and follows no redirect.
     pub(crate) scanner: reqwest::Client,
@@ -114,6 +118,7 @@ impl AppState {
             turnstile_checks: Arc::new(Semaphore::new(net::MAX_TURNSTILE_CHECKS)),
             reset_emails: Arc::new(Semaphore::new(account::MAX_RESET_EMAILS_IN_PROGRESS)),
             uploads: Arc::new(Semaphore::new(storage::MAX_UPLOADS_IN_PROGRESS)),
+            uploads_by_user: Arc::default(),
             scanner: reqwest::Client::builder()
                 .connect_timeout(std::time::Duration::from_secs(3))
                 .timeout(std::time::Duration::from_secs(60))

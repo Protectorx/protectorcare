@@ -5,8 +5,11 @@
 mod auto_reorder;
 mod ndis;
 mod onboard;
+mod participant_reports;
 mod payslips;
+mod portal_document;
 mod public_api;
+mod qualification_link;
 mod rate_limit;
 mod reports;
 mod ses_feedback;
@@ -48,6 +51,11 @@ pub fn router() -> Router<AppState> {
         .route("/send-transactional-email", post(transactional::send))
         .route("/public-api/{*rest}", get(public_api::handle).post(public_api::handle))
         .route("/auto-reorder", post(auto_reorder::handle))
+        // These three read their requests themselves, once the caller has been checked, each with its own limit
+        // (`SMALL_REQUEST_BYTES`; a 15 MB report as base64 for participant-reports).
+        .route("/qualification-signed-url", post(qualification_link::handle))
+        .route("/mportal-document-url", post(portal_document::handle))
+        .route("/participant-reports", post(participant_reports::handle))
         .route(
             "/preview-transactional-email",
             get(transactional::preview).post(transactional::preview),
@@ -103,6 +111,37 @@ pub(crate) async fn as_service(tx: &mut Transaction<'_, Postgres>) -> Result<(),
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+/// Whether a signed-in caller's session is still live, for a function that must know before it reads a large
+/// body (`db::begin` asks the same when a transaction is opened).
+pub(crate) async fn session_live(state: &AppState, who: SignedIn) -> Result<bool, sqlx::Error> {
+    let (active,): (bool,) = sqlx::query_as("select auth.session_active($1, $2)")
+        .bind(who.session_id)
+        .bind(who.user_id)
+        .fetch_one(&state.pool)
+        .await?;
+    Ok(active)
+}
+
+/// The most a request to a function that is asked about one id may carry.
+pub(crate) const SMALL_REQUEST_BYTES: usize = 4 * 1024;
+
+/// A request's body, read only once the function has checked its caller: `None` if it is larger than `limit`
+/// (or did not arrive whole).
+pub(crate) async fn read_body(request: axum::extract::Request, limit: usize) -> Option<axum::body::Bytes> {
+    axum::body::to_bytes(request.into_body(), limit).await.ok()
+}
+
+/// An id written as the app writes them (`8-4-4-4-12` hexadecimal digits), as the edge functions checked it.
+pub(crate) fn hyphenated_uuid(text: &str) -> Option<uuid::Uuid> {
+    let bytes = text.as_bytes();
+    let shaped = bytes.len() == 36
+        && bytes.iter().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => *b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        });
+    if shaped { uuid::Uuid::parse_str(text).ok() } else { None }
 }
 
 /// Equality that takes as long whatever the content, for comparing a presented key with a secret.

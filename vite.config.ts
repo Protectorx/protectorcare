@@ -59,7 +59,10 @@ export default defineConfig(({ mode }) => {
         includeAssets: ["favicon.png", "placeholder.svg", "robots.txt"],
         workbox: {
           globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
-          navigateFallbackDenylist: [/^\/~oauth/],
+          // With the Rust API served on this same origin (backend/README.md), a tab opened at one of its addresses
+          // (a link to a stored file, made by storage or by a function) must reach the API: the navigation
+          // fallback would otherwise answer it with the app's index.html.
+          navigateFallbackDenylist: [/^\/~oauth/, /^\/(auth|rest|functions|storage)\/v1\//],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
