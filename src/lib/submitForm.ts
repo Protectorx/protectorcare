@@ -63,6 +63,12 @@ export function submitErrorMessage(code?: string): string {
     case "invalid_file_content": return "That file doesn't look like the type its name says. Attach the original PDF or image.";
     case "file_required": return "Attach the invoice (PDF or image) before submitting.";
     case "file_too_large": return "That file is over 10MB — please attach a smaller copy.";
+    case "invalid_amount": return "That amount doesn't look right. Please check it and try again.";
+    case "too_slow":
+    case "busy":
+    case "too_many_uploads":
+    case "rate_limit_unavailable":
+      return "That took too long to send, or we're busy right now. Please try again in a minute — a smaller file may help.";
     default: return "Sorry, something went wrong sending your message. Please try again, or email hello@prtcas.com.au.";
   }
 }

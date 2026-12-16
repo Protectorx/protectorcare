@@ -24,6 +24,7 @@ mod reports;
 mod send_family_access;
 mod ses_feedback;
 mod statement_resend;
+mod submit_form;
 mod super_batch;
 mod transactional;
 mod trial_plan;
@@ -34,6 +35,7 @@ mod worker_setup;
 
 pub(crate) use rate_limit::RateLimiter;
 pub(crate) use ses_feedback::MAX_CERTIFICATE_FETCHES;
+pub(crate) use submit_form::{MAX_FORM_DOCUMENTS_IN_PROGRESS, MAX_FORMS_BEING_CHECKED, NetworkTurns};
 
 use crate::AppState;
 use crate::auth::{Caller, SignedIn};
@@ -83,6 +85,11 @@ pub fn router() -> Router<AppState> {
         .route("/submit-super-batch", post(super_batch::handle))
         .route("/fetch-ndis-price-guide", post(price_guide::handle))
         .route("/submit-demo-request", post(demo_request::handle))
+        // The public forms: reads its request itself, within its own limits (a 10 MB document at most).
+        .route(
+            "/submit-form",
+            post(submit_form::handle).layer(DefaultBodyLimit::max(submit_form::MAX_REQUEST_BYTES)),
+        )
         .route(
             "/family-portal-data",
             post(family_data::handle).layer(DefaultBodyLimit::max(FAMILY_BODY_BYTES)),

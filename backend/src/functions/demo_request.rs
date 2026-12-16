@@ -65,8 +65,8 @@ fn length(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
-/// `^[^@\s]+@[^@\s]+\.[^@\s]+$`, the form's and the database's rule.
-fn email_ok(email: &str) -> bool {
+/// `^[^@\s]+@[^@\s]+\.[^@\s]+$`, the form's and the database's rule (and `submit-form`'s).
+pub(super) fn email_ok(email: &str) -> bool {
     if email.chars().any(char::is_whitespace) {
         return false;
     }

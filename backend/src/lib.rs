@@ -75,11 +75,26 @@ pub struct AppState {
     pub(crate) turnstile_checks: Arc<Semaphore>,
     /// Reset emails being prepared after their request was answered.
     pub(crate) reset_emails: Arc<Semaphore>,
-    /// Files held in memory on their way to the store.
+    /// Files held in memory on their way to the store, from signed-in callers: storage uploads, participant reports,
+    /// price-guide imports.
     pub(crate) uploads: Arc<Semaphore>,
+    /// Documents of public forms (submit-form, which anyone may call) held in memory on their way to the store:
+    /// places of their own, so that anonymous visitors can never hold the ones above.
+    pub(crate) form_documents: Arc<Semaphore>,
     /// For a function that caps them per user (participant-reports): how many requests that may be large each
     /// signed-in user has in progress.
     pub(crate) uploads_by_user: Arc<std::sync::Mutex<std::collections::HashMap<uuid::Uuid, usize>>>,
+    /// The same for an anonymous public form (submit-form): by the visitor's network (`net::ClientIp::bucket`).
+    pub(crate) uploads_by_network: Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>,
+    /// Anonymous public forms (submit-form) whose organisation is being found and whose request is being counted:
+    /// the database work a request does before it has used any of its network's allowance.
+    pub(crate) forms_being_checked: Arc<Semaphore>,
+    /// Attempts by each network (`net::ClientIp::bucket`, and an IPv6 network's /56 and /48) to have a public form
+    /// checked, a minute: in memory and of its own, so the `rate-limit` route's caller-chosen identifiers cannot
+    /// fill it.
+    pub(crate) form_attempts: Arc<functions::RateLimiter>,
+    /// Each network's own turns (an IPv4 address, an IPv6 /48) among the public forms being checked.
+    pub(crate) checks_by_network: Arc<functions::NetworkTurns>,
     /// For the malware scanner only: every uploaded file and the scanner's token go through it, so it takes no
     /// proxy from the environment and follows no redirect.
     pub(crate) scanner: reqwest::Client,
@@ -124,7 +139,12 @@ impl AppState {
             turnstile_checks: Arc::new(Semaphore::new(net::MAX_TURNSTILE_CHECKS)),
             reset_emails: Arc::new(Semaphore::new(account::MAX_RESET_EMAILS_IN_PROGRESS)),
             uploads: Arc::new(Semaphore::new(storage::MAX_UPLOADS_IN_PROGRESS)),
+            form_documents: Arc::new(Semaphore::new(functions::MAX_FORM_DOCUMENTS_IN_PROGRESS)),
             uploads_by_user: Arc::default(),
+            uploads_by_network: Arc::default(),
+            forms_being_checked: Arc::new(Semaphore::new(functions::MAX_FORMS_BEING_CHECKED)),
+            form_attempts: Arc::default(),
+            checks_by_network: Arc::default(),
             scanner: reqwest::Client::builder()
                 .connect_timeout(std::time::Duration::from_secs(3))
                 .timeout(std::time::Duration::from_secs(60))
