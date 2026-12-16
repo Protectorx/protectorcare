@@ -8,6 +8,9 @@
 //! member's plain message (Send Email), and the invoice notification (the invoice automation). The others in the
 //! registry (worker and subcontractor-worker invitations, the compliance access code and purchase receipt, the
 //! trial-ending notice) are sent only by edge functions that are not ported; each comes with its sender.
+//!
+//! Also here, but not in `TEMPLATES` (so `send-transactional-email` cannot send it by name): the family portal
+//! access email (`family_access`), which carries an access token and a link only the service builds.
 
 use crate::payslip::{escape_html as esc, to_fixed};
 use serde_json::{Value, json};
@@ -202,6 +205,55 @@ fn staff_message(data: &Value) -> Rendered {
     }
 }
 
+// ---- family portal access (send-family-access) --------------------------------------------------------------------
+
+pub(crate) struct FamilyAccess<'a> {
+    /// The organisation's name ("ProtectorCare" when it has none).
+    pub organisation: &'a str,
+    /// The family contact's name.
+    pub name: &'a str,
+    /// The participant's name ("your family member" when the record has none).
+    pub participant: &'a str,
+    pub link: &'a str,
+    pub token: &'a str,
+}
+
+/// A family contact's link and access code to the Family Portal. The same words and markup as the edge function
+/// `send-family-access` sent; every value is escaped.
+pub(crate) fn family_access(a: &FamilyAccess) -> Rendered {
+    let organisation = esc(a.organisation);
+    let html = [
+        "<div style=\"font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;max-width:520px;margin:auto\">".to_string(),
+        format!("<h2 style=\"color:#ec3013\">{organisation} — Family Portal access</h2>"),
+        format!("<p>Hi {},</p>", esc(a.name)),
+        format!(
+            "<p>You now have read-only access to {}'s care information — shift schedule, care notes, and updates.</p>",
+            esc(a.participant)
+        ),
+        format!(
+            "<p><a href=\"{}\" style=\"display:inline-block;background:#ec3013;color:#fff;padding:10px 18px;border-radius:0;text-decoration:none;font-weight:600\">Open the Family Portal</a></p>",
+            esc(a.link)
+        ),
+        format!(
+            "<p style=\"font-size:12px;color:#6b7280\">If the button doesn't work, paste this access code in the portal:<br><code style=\"font-size:12px\">{}</code></p>",
+            esc(a.token)
+        ),
+        format!(
+            "<p style=\"font-size:12px;color:#9ca3af\">Access is read-only and can be revoked at any time by {organisation}.</p>"
+        ),
+        "</div>".to_string(),
+    ]
+    .concat();
+    Rendered {
+        subject: format!("Your {} Family Portal access", a.organisation),
+        html,
+        text: format!(
+            "Open the Family Portal: {}\n\nOr paste this access code: {}",
+            a.link, a.token
+        ),
+    }
+}
+
 // ---- invoice-notification -----------------------------------------------------------------------------------------
 
 const DEFAULT_COMPANY: &str = "Unified Business Hub";
@@ -277,5 +329,39 @@ Thank you for your business.\n\n— The {company} Team"
         subject: format!("Invoice {number} from {company}"),
         html: page(&format!("Invoice {number} from {company}"), "32px 28px", &content),
         text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_family_access_email_escapes_what_it_is_given() {
+        let r = family_access(&FamilyAccess {
+            organisation: "Harbour & Co",
+            name: "<b>Dana</b>",
+            participant: "Sarah \"Sal\"",
+            link: "https://app.example.test/family-portal?token=a&b",
+            token: "a&b",
+        });
+        assert_eq!(r.subject, "Your Harbour & Co Family Portal access");
+        assert_eq!(
+            r.text,
+            "Open the Family Portal: https://app.example.test/family-portal?token=a&b\n\nOr paste this access code: a&b"
+        );
+        assert!(
+            r.html
+                .contains("<h2 style=\"color:#ec3013\">Harbour &amp; Co — Family Portal access</h2>")
+        );
+        assert!(r.html.contains("<p>Hi &lt;b&gt;Dana&lt;/b&gt;,</p>"));
+        assert!(r.html.contains("access to Sarah &quot;Sal&quot;'s care information"));
+        assert!(
+            r.html
+                .contains("href=\"https://app.example.test/family-portal?token=a&amp;b\"")
+        );
+        assert!(r.html.contains("<code style=\"font-size:12px\">a&amp;b</code>"));
+        assert!(!r.html.contains("<b>"));
+        assert!(!r.html.contains("a&b"));
     }
 }

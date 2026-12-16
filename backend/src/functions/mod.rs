@@ -3,6 +3,10 @@
 //! been ported yet answers 404.
 
 mod auto_reorder;
+mod family;
+mod family_chat;
+mod family_data;
+mod family_feedback;
 mod ndis;
 mod onboard;
 mod participant_reports;
@@ -12,6 +16,7 @@ mod public_api;
 mod qualification_link;
 mod rate_limit;
 mod reports;
+mod send_family_access;
 mod ses_feedback;
 mod statement_resend;
 mod transactional;
@@ -23,12 +28,18 @@ pub(crate) use ses_feedback::MAX_CERTIFICATE_FETCHES;
 use crate::AppState;
 use crate::auth::{Caller, SignedIn};
 use crate::error::ApiError;
+use axum::extract::DefaultBodyLimit;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
+
+/// The largest body the family portal's functions read: their longest field is a 2,000-character message or note.
+/// Their credential (a legacy access token) is in the body, so it must be read before the caller is known.
+/// `send-family-access` takes the same limit, but reads its body itself, once the caller has been checked.
+pub(crate) const FAMILY_BODY_BYTES: usize = 64 * 1024;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -56,6 +67,20 @@ pub fn router() -> Router<AppState> {
         .route("/qualification-signed-url", post(qualification_link::handle))
         .route("/mportal-document-url", post(portal_document::handle))
         .route("/participant-reports", post(participant_reports::handle))
+        .route(
+            "/family-portal-data",
+            post(family_data::handle).layer(DefaultBodyLimit::max(FAMILY_BODY_BYTES)),
+        )
+        .route(
+            "/family-portal-chat",
+            post(family_chat::handle).layer(DefaultBodyLimit::max(FAMILY_BODY_BYTES)),
+        )
+        .route(
+            "/family-portal-feedback",
+            post(family_feedback::handle).layer(DefaultBodyLimit::max(FAMILY_BODY_BYTES)),
+        )
+        // reads its body itself, once the caller has been checked (at most `FAMILY_BODY_BYTES`)
+        .route("/send-family-access", post(send_family_access::handle))
         .route(
             "/preview-transactional-email",
             get(transactional::preview).post(transactional::preview),
