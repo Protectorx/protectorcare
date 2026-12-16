@@ -118,10 +118,32 @@ pub(crate) fn object_path_ok(path: &str) -> bool {
     path_and_key_views(path).is_some()
 }
 
-/// `qualification-documents`: `{tenant}/{employee}/...` of the qualification's own worker (`qualificationPathOk`).
-pub(crate) fn qualification_path_ok(path: &str, tenant: Uuid, employee: Uuid) -> bool {
+/// A worker's own folder of a bucket: `{tenant}/{employee}/...` (a file in it, never the folder itself).
+pub(crate) fn employee_folder_path_ok(path: &str, tenant: Uuid, employee: Uuid) -> bool {
     let (tenant, employee) = (tenant.to_string(), employee.to_string());
     holds(path, |s| s.len() >= 3 && s[0] == tenant && s[1] == employee)
+}
+
+/// `qualification-documents`: `{tenant}/{employee}/...` of the qualification's own worker (`qualificationPathOk`).
+pub(crate) fn qualification_path_ok(path: &str, tenant: Uuid, employee: Uuid) -> bool {
+    employee_folder_path_ok(path, tenant, employee)
+}
+
+/// `files`: the organisation's own part of the bucket, as `files_write_allowed` defines it: `{tenant}/...`, or
+/// `client-docs/{tenant}/...` or `compliance/{tenant}/...` (`filesPathInTenant`).
+pub(crate) fn files_path_in_tenant(path: &str, tenant: Uuid) -> bool {
+    let tenant = tenant.to_string();
+    holds(path, |s| {
+        (s.len() >= 2 && s[0] == tenant)
+            || (s.len() >= 3 && (s[0] == "client-docs" || s[0] == "compliance") && s[1] == tenant)
+    })
+}
+
+/// A bucket whose first folder is the organisation: `{tenant}/...` (`tenantFolderPathOk`; a `document_compliance`
+/// file in `compliance-docs` or `worker-documents`).
+pub(crate) fn tenant_folder_path_ok(path: &str, tenant: Uuid) -> bool {
+    let tenant = tenant.to_string();
+    holds(path, |s| s.len() >= 2 && s[0] == tenant)
 }
 
 /// `files`: an external report `participant-reports` stored, `{tenant}/participant-reports/{participant}/{file}`
@@ -164,14 +186,11 @@ mod tests {
                     Uuid::parse_str(&tenant).unwrap(),
                     Uuid::parse_str(&employee).unwrap(),
                 ),
-                "files" => holds(&path, |s| {
-                    (s.len() >= 2 && s[0] == tenant)
-                        || (s.len() >= 3 && (s[0] == "client-docs" || s[0] == "compliance") && s[1] == tenant)
-                }),
+                "files" => files_path_in_tenant(&path, Uuid::parse_str(&tenant).unwrap()),
                 "usign" => holds(&path, |s| {
                     s.len() >= 4 && s[0] == tenant && s[1] == "usign" && s[2] == envelope
                 }),
-                "tenant" => holds(&path, |s| s.len() >= 2 && s[0] == tenant),
+                "tenant" => tenant_folder_path_ok(&path, Uuid::parse_str(&tenant).unwrap()),
                 "pm_entity" => holds(&path, |s| s.len() >= 2 && s[0] == entity),
                 "platform" => holds(&path, |s| {
                     !(s.len() >= 2 && Uuid::parse_str(&s[0]).is_ok_and(|_| s[0].len() == 36))
@@ -210,5 +229,33 @@ mod tests {
         assert!(!object_path_ok("client-docs/a/%2e%2e/x.pdf"));
         assert!(!object_path_ok("client-docs/a/..?/x.pdf"));
         assert!(!object_path_ok(""));
+    }
+
+    #[test]
+    fn a_worker_s_own_folder_and_the_organisation_s_are_theirs_alone() {
+        // print-document's rule for a worker's own compliance file
+        let tenant = Uuid::parse_str("11111111-1111-4111-8111-111111111111").unwrap();
+        let employee = Uuid::parse_str("55555555-5555-4555-8555-555555555555").unwrap();
+        let colleague = Uuid::parse_str("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee").unwrap();
+        let other = Uuid::parse_str("22222222-2222-4222-8222-222222222222").unwrap();
+        let mine = |path: &str| employee_folder_path_ok(path, tenant, employee);
+        assert!(mine(&format!(
+            "{tenant}/{employee}/worker-uploads/1712-Police_check.pdf"
+        )));
+        assert!(mine(&format!("{tenant}/{employee}/x.pdf")));
+        for bad in [
+            format!("{tenant}/{colleague}/worker-uploads/1712-Police_check.pdf"),
+            format!("{other}/{employee}/x.pdf"),
+            format!("{tenant}/{employee}"),
+            format!("{tenant}/x.pdf"),
+            format!("{tenant}/{employee}/%2e%2e/{colleague}/x.pdf"),
+            format!("{tenant}/{employee}/..?/x.pdf"),
+        ] {
+            assert!(!mine(&bad), "{bad:?}");
+        }
+        // the organisation's folder is its first folder, never another organisation's
+        assert!(tenant_folder_path_ok(&format!("{tenant}/{employee}/x.pdf"), tenant));
+        assert!(!tenant_folder_path_ok(&format!("{other}/{employee}/x.pdf"), tenant));
+        assert!(!tenant_folder_path_ok(&format!("{other}/{tenant}/x.pdf"), tenant));
     }
 }

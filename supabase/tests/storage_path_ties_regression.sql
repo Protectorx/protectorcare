@@ -767,6 +767,7 @@ begin
       ('qualification/encoded/upper', 'qualification', '{A}/{EMP}/%2E%2E/{EMP2}/x.pdf', false),
       ('qualification/cut/dotdot-fragment', 'qualification', '{A}/{EMP}/{Q}/..#/cert.pdf', false),
       ('tenant/writer/worker-upload', 'tenant', '{A}/{EMP}/worker-uploads/1712-Police_check.pdf', true),
+      ('tenant/literal/other-tenant', 'tenant', '{B}/{EMP}/doc.pdf', false),
       ('tenant/encoded/verifier', 'tenant', '{A}/.%2e/{B}/{EMP_B}/doc.pdf', false),
       ('tenant/encoded/double', 'tenant', '{A}/%252E%252E/{B}/doc.pdf', false),
       ('tenant/cut/dotdot-query', 'tenant', '{A}/{EMP}/..?/doc.pdf', false),

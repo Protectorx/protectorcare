@@ -65,7 +65,7 @@ pub(crate) fn js_number(n: f64) -> String {
 }
 
 /// A JSON value as JavaScript's `String(v)` writes it, for the kinds a breakdown holds.
-fn js_text(v: &Value) -> String {
+pub(crate) fn js_text(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         Value::Number(n) => js_number(n.as_f64().unwrap_or(f64::NAN)),
@@ -81,7 +81,7 @@ fn js_text(v: &Value) -> String {
 }
 
 /// Whether JavaScript would read the value as true.
-fn truthy(v: Option<&Value>) -> bool {
+pub(crate) fn truthy(v: Option<&Value>) -> bool {
     match v {
         None | Some(Value::Null) => false,
         Some(Value::Bool(b)) => *b,
@@ -92,7 +92,7 @@ fn truthy(v: Option<&Value>) -> bool {
 }
 
 /// `Number(v)` for the kinds a breakdown holds: `None` where JavaScript gives `NaN`.
-fn js_to_number(v: Option<&Value>) -> Option<f64> {
+pub(crate) fn js_to_number(v: Option<&Value>) -> Option<f64> {
     match v {
         None => None, // undefined
         Some(Value::Null) => Some(0.0),

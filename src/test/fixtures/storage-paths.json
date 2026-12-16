@@ -460,6 +460,12 @@
       "ok": true
     },
     {
+      "id": "tenant/literal/other-tenant",
+      "rule": "tenant",
+      "path": "{B}/{EMP}/doc.pdf",
+      "ok": false
+    },
+    {
       "id": "tenant/encoded/verifier",
       "rule": "tenant",
       "path": "{A}/.%2e/{B}/{EMP_B}/doc.pdf",
