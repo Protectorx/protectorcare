@@ -38,7 +38,8 @@ use sqlx::{Postgres, Transaction};
 
 /// The largest body the family portal's functions read: their longest field is a 2,000-character message or note.
 /// Their credential (a legacy access token) is in the body, so it must be read before the caller is known.
-const FAMILY_BODY_BYTES: usize = 64 * 1024;
+/// `send-family-access` takes the same limit, but reads its body itself, once the caller has been checked.
+pub(crate) const FAMILY_BODY_BYTES: usize = 64 * 1024;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -78,10 +79,8 @@ pub fn router() -> Router<AppState> {
             "/family-portal-feedback",
             post(family_feedback::handle).layer(DefaultBodyLimit::max(FAMILY_BODY_BYTES)),
         )
-        .route(
-            "/send-family-access",
-            post(send_family_access::handle).layer(DefaultBodyLimit::max(FAMILY_BODY_BYTES)),
-        )
+        // reads its body itself, once the caller has been checked (at most `FAMILY_BODY_BYTES`)
+        .route("/send-family-access", post(send_family_access::handle))
         .route(
             "/preview-transactional-email",
             get(transactional::preview).post(transactional::preview),

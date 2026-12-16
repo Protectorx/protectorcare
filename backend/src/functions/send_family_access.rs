@@ -24,23 +24,33 @@
 //!   first and the contact was left with neither).
 //! - A record whose request has not been approved (`approval_status` other than approved) is refused (409, with a
 //!   sentence the page shows, `code` access_not_approved). Its token would not have opened the portal.
+//! - A record for a participant with no consent on record to share their information with family is refused
+//!   (409, with a sentence the page shows, `code` consent_required): `has_active_consent(participant,
+//!   'share_information', null, 'family', null)`, the question the staff page and `family-verify` ask before
+//!   access is granted. Each send is a new 90-day link (it also renews a record whose link has lapsed), so a
+//!   consent withdrawn since the record was created stops it; before, a resend after a withdrawal emailed a fresh
+//!   link. A record with no participant is not asked about.
 //! - The link is built on the app's own address (`SITE_URL`). Where that is not set nothing is sent (503
 //!   `site_url_not_configured`); the edge function sent a relative link that opened nothing.
 //! - A failure never carries the database's own error text.
+//! - The body is read only once the caller has been checked (live session, role, organisation, in a transaction
+//!   ended before the read and checked again after it), and may be at most 64 KB (413 `Request too large`).
+//! - Origins are the service's `ALLOWED_ORIGINS`; the edge function allowed any.
 //!
 //! Kept on purpose: the token travels in the link's query string, as before. The portal page takes it out of the
 //! address bar and history as soon as it has read it.
 
 use super::family;
-use super::{FnError, has_any_role, service_transaction, signed_in};
+use super::{FAMILY_BODY_BYTES, FnError, has_any_role, service_transaction, signed_in};
+use crate::auth::{Caller, SignedIn};
 use crate::templates::{FamilyAccess, family_access};
 use crate::tracked_email::{self, Prior, TrackedEmail};
-use crate::{AppState, auth::Caller, email_dispatch, error::ApiError};
+use crate::{AppState, email_dispatch, error::ApiError};
 use axum::Json;
-use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
+use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 const SENDER_DOMAIN: &str = "notify.prtcas.com.au";
@@ -57,22 +67,28 @@ fn internal(e: sqlx::Error) -> FnError {
     error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
 }
 
-/// `POST /functions/v1/send-family-access`.
-pub(crate) async fn handle(
-    State(state): State<AppState>,
-    caller: Result<Caller, ApiError>,
-    body: Bytes,
-) -> Result<Json<Value>, FnError> {
-    // Who is asking, before anything else.
-    let anonymous = matches!(&caller, Ok(c) if c.signed_in.is_none());
-    let Some(who) = signed_in(caller) else {
-        return Err(if anonymous {
-            error(StatusCode::UNAUTHORIZED, "Authentication required")
-        } else {
-            error(StatusCode::UNAUTHORIZED, "Unauthorized")
-        });
-    };
-    let mut tx = service_transaction(&state, who)
+/// Whether the participant has consented to their information being shared with family: the question the staff
+/// page asks before it creates a record, asked as the service (the schema's function recognises the service by
+/// its claim, which a service transaction does not otherwise carry; the claim is set for this question only).
+async fn family_consent(tx: &mut Transaction<'_, Postgres>, participant: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query("select set_config('request.jwt.claim.role', 'service_role', true)")
+        .execute(&mut **tx)
+        .await?;
+    let consented: Option<bool> =
+        sqlx::query_scalar("select public.has_active_consent($1, 'share_information', null, 'family', null)")
+            .bind(participant)
+            .fetch_one(&mut **tx)
+            .await?;
+    sqlx::query("select set_config('request.jwt.claim.role', '', true)")
+        .execute(&mut **tx)
+        .await?;
+    Ok(consented == Some(true))
+}
+
+/// A transaction as the service for a caller whose session is live and who may send access emails, with their
+/// organisation; or the refusal for one who may not.
+async fn staff_transaction(state: &AppState, who: SignedIn) -> Result<(Transaction<'_, Postgres>, Uuid), FnError> {
+    let mut tx = service_transaction(state, who)
         .await
         .map_err(internal)?
         .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "Unauthorized"))?;
@@ -90,7 +106,32 @@ pub(crate) async fn handle(
     let Some(tenant) = tenant else {
         return Err(error(StatusCode::FORBIDDEN, "No tenant"));
     };
+    Ok((tx, tenant))
+}
 
+/// `POST /functions/v1/send-family-access`.
+pub(crate) async fn handle(
+    State(state): State<AppState>,
+    caller: Result<Caller, ApiError>,
+    request: Request,
+) -> Result<Json<Value>, FnError> {
+    // Who is asking, before anything else (the body is read only after).
+    let anonymous = matches!(&caller, Ok(c) if c.signed_in.is_none());
+    let Some(who) = signed_in(caller) else {
+        return Err(if anonymous {
+            error(StatusCode::UNAUTHORIZED, "Authentication required")
+        } else {
+            error(StatusCode::UNAUTHORIZED, "Unauthorized")
+        });
+    };
+    // Checked in a transaction of its own, ended before the body is read so that no connection waits on a slow
+    // body, and checked again in the transaction the work is done in.
+    let (check, _) = staff_transaction(&state, who).await?;
+    check.rollback().await.map_err(internal)?;
+    let Ok(body) = axum::body::to_bytes(request.into_body(), FAMILY_BODY_BYTES).await else {
+        return Err(error(StatusCode::PAYLOAD_TOO_LARGE, "Request too large"));
+    };
+    let (mut tx, tenant) = staff_transaction(&state, who).await?;
     let Ok(body) = serde_json::from_slice::<Value>(&body) else {
         return Err(error(StatusCode::BAD_REQUEST, "Invalid JSON"));
     };
@@ -114,10 +155,10 @@ pub(crate) async fn handle(
     tracked_email::lock(&mut tx, &format!("family_portal_user:{fid}"))
         .await
         .map_err(internal)?;
-    type Record = (String, String, bool, bool, String, Option<String>);
+    type Record = (String, String, bool, bool, String, Option<Uuid>, Option<String>);
     let record: Option<Record> = sqlx::query_as(
         "select coalesce(f.email, ''), f.name, f.revoked_at is not null, coalesce(f.is_active, true), \
-                coalesce(f.approval_status, 'approved'), c.name \
+                coalesce(f.approval_status, 'approved'), f.client_id, c.name \
            from public.family_portal_users f left join public.clients c on c.id = f.client_id \
           where f.id = $1 and f.tenant_id = $2 \
             for update of f",
@@ -127,7 +168,7 @@ pub(crate) async fn handle(
     .fetch_optional(&mut *tx)
     .await
     .map_err(internal)?;
-    let Some((email, name, revoked, active, approval, participant)) = record else {
+    let Some((email, name, revoked, active, approval, client, participant)) = record else {
         return Err(not_found());
     };
     if revoked {
@@ -147,6 +188,17 @@ pub(crate) async fn handle(
     }
     if !active {
         return Err(error(StatusCode::CONFLICT, "access_inactive"));
+    }
+    if let Some(client) = client
+        && !family_consent(&mut tx, client).await.map_err(internal)?
+    {
+        return Err(FnError::with_body(
+            StatusCode::CONFLICT,
+            json!({
+                "error": "no active consent to share this person's information with family is on record. Record it under Client Management → Consent first, then send the access email.",
+                "code": "consent_required",
+            }),
+        ));
     }
 
     // Already sent or on its way: reported, and the token is left alone (changing it would kill the link that

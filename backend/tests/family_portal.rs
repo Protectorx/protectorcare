@@ -3,17 +3,26 @@
 
 mod common;
 
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
 use common::*;
-use protectorcare_api::AppState;
+use http_body_util::BodyExt;
+use protectorcare_api::{AppState, app};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::sync::Mutex;
+use tower::ServiceExt;
 use uuid::Uuid;
+
+const IP_HEADER: &str = "x-test-client-ip";
+const INVALID_TOKENS: &str = "family-portal:invalid-token";
 
 struct World {
     state: AppState,
     admin: PgPool,
+    /// The network this test's requests come from, its own so its counts are its own.
+    ip: String,
+    networks: Mutex<Vec<String>>,
     tenants: Mutex<Vec<Uuid>>,
     users: Mutex<Vec<Uuid>>,
 }
@@ -29,16 +38,33 @@ struct Login {
     jwt: String,
 }
 
+/// An address of its own for each caller, so one test's counts never reach another's.
+fn network() -> String {
+    let b = Uuid::new_v4().into_bytes();
+    format!("10.{}.{}.{}", b[0], b[1], b[2])
+}
+
 async fn world() -> World {
+    let mut config = config();
+    config.client_ip_header = Some(IP_HEADER.into());
+    let ip = network();
     World {
-        state: state(4).await,
+        state: state_with(config, 4).await,
         admin: admin().await,
+        networks: Mutex::new(vec![ip.clone()]),
+        ip,
         tenants: Mutex::default(),
         users: Mutex::default(),
     }
 }
 
 impl World {
+    /// Another network, cleaned up with the rest.
+    fn other_network(&self) -> String {
+        let ip = network();
+        self.networks.lock().unwrap().push(ip.clone());
+        ip
+    }
     async fn tenant(&self) -> Uuid {
         let tenant = Uuid::new_v4();
         sqlx::query("insert into public.tenants (id, name, slug) values ($1, 'Harbour Care', $2)")
@@ -156,14 +182,40 @@ impl World {
     }
 
     async fn post(&self, function: &str, bearer: Option<&str>, body: Value) -> (StatusCode, Value) {
-        call(
-            &self.state,
-            "POST",
-            &format!("/functions/v1/{function}"),
-            bearer,
-            Some(body),
+        self.post_from(&self.ip, function, bearer, body).await
+    }
+
+    async fn post_from(&self, ip: &str, function: &str, bearer: Option<&str>, body: Value) -> (StatusCode, Value) {
+        self.send_raw(ip, function, bearer, Body::from(body.to_string())).await
+    }
+
+    /// One request through the whole app, from `ip`, with the body as given.
+    async fn send_raw(&self, ip: &str, function: &str, bearer: Option<&str>, body: Body) -> (StatusCode, Value) {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri(format!("/functions/v1/{function}"))
+            .header(IP_HEADER, ip)
+            .header("content-type", "application/json");
+        if let Some(token) = bearer {
+            req = req.header("authorization", format!("Bearer {token}"));
+        }
+        let res = app(self.state.clone()).oneshot(req.body(body).unwrap()).await.unwrap();
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    /// Invalid access tokens counted against a network in the last minute.
+    async fn invalid_from(&self, ip: &str) -> i64 {
+        sqlx::query_scalar(
+            "select count(*) from public.rate_limit_log where identifier = $1 and endpoint = $2 \
+               and hit_at > now() - interval '1 minute'",
         )
+        .bind(ip)
+        .bind(INVALID_TOKENS)
+        .fetch_one(&self.admin)
         .await
+        .unwrap()
     }
 
     async fn count(&self, sql: &str, id: Uuid) -> i64 {
@@ -176,10 +228,14 @@ impl World {
 
     /// Pretend `hits` requests were already counted against a contact's limit.
     async fn already_counted(&self, contact: Uuid, endpoint: &str, hits: i32) {
+        self.already_counted_for(&contact.to_string(), endpoint, hits).await
+    }
+
+    async fn already_counted_for(&self, identifier: &str, endpoint: &str, hits: i32) {
         sqlx::query(
             "insert into public.rate_limit_log (identifier, endpoint) select $1, $2 from generate_series(1, $3)",
         )
-        .bind(contact.to_string())
+        .bind(identifier)
         .bind(endpoint)
         .bind(hits)
         .execute(&self.admin)
@@ -187,10 +243,38 @@ impl World {
         .unwrap();
     }
 
+    /// A trigger that refuses every row of `tenant` written to `table` until it is dropped (the returned name).
+    async fn refuse_writes(&self, table: &str, tenant: Uuid) -> String {
+        let function = format!("refuse_{}", Uuid::new_v4().simple());
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "create function public.{function}() returns trigger language plpgsql as $$ begin \
+               if new.tenant_id = '{tenant}' then raise exception 'refused for a test: secret database words'; end if; \
+               return new; end $$; \
+             create trigger {function} before insert on {table} for each row execute function public.{function}();"
+        )))
+        .execute(&self.admin)
+        .await
+        .unwrap();
+        format!("drop trigger {function} on {table}; drop function public.{function}();")
+    }
+
+    async fn allow_writes(&self, undo: &str) {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(undo.to_string()))
+            .execute(&self.admin)
+            .await
+            .unwrap();
+    }
+
     /// Every row the test made, except each organisation and its audit trail, which is append-only by design.
     async fn clean(&self) {
         let tenants = self.tenants.lock().unwrap().clone();
         let users = self.users.lock().unwrap().clone();
+        let networks = self.networks.lock().unwrap().clone();
+        sqlx::query("delete from public.rate_limit_log where identifier = any($1)")
+            .bind(&networks)
+            .execute(&self.admin)
+            .await
+            .unwrap();
         for sql in [
             "delete from public.rate_limit_log where identifier in \
                (select id::text from public.family_portal_users where tenant_id = any($1))",
@@ -233,6 +317,18 @@ async fn data_a_token_holder_sees_their_participant_and_nothing_else() {
     let w = world().await;
     let tenant = w.tenant().await;
     let client = w.participant(tenant, "Sarah O'Neil").await;
+    // a real NDIS number: the schema keeps it encrypted and masked, and only the mask is sent
+    sqlx::query("update public.clients set ndis_number = '431234789' where id = $1")
+        .bind(client)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    let mask: String = sqlx::query_scalar("select ndis_number_mask from public.clients where id = $1")
+        .bind(client)
+        .fetch_one(&w.admin)
+        .await
+        .unwrap();
+    assert!(mask.ends_with("789") && !mask.contains("431234"), "{mask}");
     let other = w.participant(tenant, "Somebody Else").await;
     let wendy = w.employee(tenant, "Wendy Worker").await;
     let older = w.shift(tenant, client, Some(wendy), -10, "09:00", "completed").await;
@@ -295,7 +391,7 @@ async fn data_a_token_holder_sees_their_participant_and_nothing_else() {
         },
         "kind": "client",
         "clients": [{ "id": client, "name": "Sarah O'Neil", "segment": "ndis", "status": "active",
-                      "ndis_number": "******789", "date_of_birth": "1948-03-09" }],
+                      "ndis_number": mask, "date_of_birth": "1948-03-09" }],
         // newest first, and within a day the later visit first
         "shifts": [visit(afternoon).await, visit(morning).await, visit(older).await],
         "schedule": [visit(soon).await, visit(later).await],
@@ -307,6 +403,7 @@ async fn data_a_token_holder_sees_their_participant_and_nothing_else() {
     assert_eq!(out["shifts"][0]["worker_name"], Value::Null);
     assert_eq!(out["shifts"][1]["worker_name"], "Wendy Worker");
     assert!(!out.to_string().contains("Private progress note"));
+    assert!(!out.to_string().contains("431234789"));
     let stamped: bool = sqlx::query_scalar(
         "select last_login > now() - interval '1 minute' from public.family_portal_users where id = $1",
     )
@@ -523,6 +620,211 @@ async fn data_a_record_with_no_participant_is_not_found() {
             .await
             .unwrap();
     assert!(!stamped, "last_login is stamped only for a record with a participant");
+    w.clean().await;
+}
+
+#[tokio::test]
+async fn data_lists_are_the_latest_and_the_ratings_only_the_contacts_own() {
+    let w = world().await;
+    let tenant = w.tenant().await;
+    let client = w.participant(tenant, "Sarah").await;
+    let c = w.contact(tenant, Some(client), "Dana").await;
+    let sibling = w.contact(tenant, Some(client), "Sam").await;
+    w.decide(c.id, "full").await;
+
+    // 32 completed visits, one a day: the newest 30
+    let mut completed = Vec::new();
+    for day in 1..=32 {
+        completed.push(w.shift(tenant, client, None, -day, "09:00", "completed").await);
+    }
+    // the coming week starts today; a scheduled or approved visit already past is not coming
+    let today = w.shift(tenant, client, None, 0, "15:00", "scheduled").await;
+    w.shift(tenant, client, None, -1, "15:00", "scheduled").await;
+    w.shift(tenant, client, None, -3, "15:00", "approved").await;
+    // 6 care plans: the 5 that start latest
+    sqlx::query(
+        "insert into public.care_plans (tenant_id, client_id, plan_type, status, plan_start_date, plan_end_date, segment) \
+         select $1, $2, 'ndis', 'active', make_date(2020 + n, 1, 1), make_date(2020 + n, 12, 31), 'ndis' \
+           from generate_series(1, 6) n",
+    )
+    .bind(tenant)
+    .bind(client)
+    .execute(&w.admin)
+    .await
+    .unwrap();
+    // 22 ratings of the contact's own, and the newest of all by another contact of the same participant
+    sqlx::query(
+        "insert into public.family_portal_feedback (tenant_id, client_id, portal_user_id, rating, comments, created_at) \
+         select $1, $2, $3, 'positive', 'mine ' || n, now() - make_interval(mins => n) from generate_series(1, 22) n",
+    )
+    .bind(tenant)
+    .bind(client)
+    .bind(c.id)
+    .execute(&w.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into public.family_portal_feedback (tenant_id, client_id, portal_user_id, rating, comments) \
+         values ($1, $2, $3, 'issue', 'not yours to read')",
+    )
+    .bind(tenant)
+    .bind(client)
+    .bind(sibling.id)
+    .execute(&w.admin)
+    .await
+    .unwrap();
+
+    let (status, out) = w
+        .post("family-portal-data", None, json!({ "access_token": c.token }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let ids = |list: &Value| -> Vec<Uuid> {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["id"].as_str().unwrap().parse().unwrap())
+            .collect()
+    };
+    assert_eq!(ids(&out["shifts"]), completed[..30].to_vec());
+    assert_eq!(ids(&out["schedule"]), vec![today]);
+    let starts: Vec<&str> = out["care_plans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["plan_start_date"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        starts,
+        ["2026-01-01", "2025-01-01", "2024-01-01", "2023-01-01", "2022-01-01"]
+    );
+    let comments: Vec<&str> = out["feedback"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["comment"].as_str().unwrap())
+        .collect();
+    let expected: Vec<String> = (1..=20).map(|n| format!("mine {n}")).collect();
+    assert_eq!(comments, expected);
+    assert!(!out.to_string().contains("not yours to read"));
+    w.clean().await;
+}
+
+#[tokio::test]
+async fn data_loads_are_limited_per_contact() {
+    let w = world().await;
+    let tenant = w.tenant().await;
+    let client = w.participant(tenant, "Sarah").await;
+    let busy = w.contact(tenant, Some(client), "Busy").await;
+    let calm = w.contact(tenant, Some(client), "Calm").await;
+    let load = |c: &Contact| w.post("family-portal-data", None, json!({ "access_token": c.token }));
+
+    // 19 already this minute: the 20th loads, the 21st does not
+    w.already_counted(busy.id, "family-portal-data:minute", 19).await;
+    assert_eq!(load(&busy).await.0, StatusCode::OK);
+    assert_eq!(
+        load(&busy).await,
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({ "error": "Too many requests — please wait a minute and try again." })
+        )
+    );
+    // another contact is counted apart
+    assert_eq!(load(&calm).await.0, StatusCode::OK);
+    // a load that is refused for another reason is not counted
+    let guardian = w.contact(tenant, None, "Guardian").await;
+    assert_eq!(load(&guardian).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        w.count(
+            "select count(*) from public.rate_limit_log where identifier = $1::text",
+            guardian.id
+        )
+        .await,
+        0
+    );
+    w.clean().await;
+}
+
+#[tokio::test]
+async fn invalid_tokens_are_limited_per_network() {
+    let w = world().await;
+    let tenant = w.tenant().await;
+    let client = w.participant(tenant, "Sarah").await;
+    let c = w.contact(tenant, Some(client), "Dana").await;
+    let login = w.login().await;
+    let signed_in = w.contact(tenant, Some(client), "Signed In").await;
+    w.set(signed_in.id, &format!("user_id = '{}'", login.user)).await;
+    let wrong = json!({ "access_token": format!("wrong-{}", Uuid::new_v4()), "action": "open", "rating": "positive" });
+    let invalid = (StatusCode::UNAUTHORIZED, json!({ "error": "Invalid or expired token" }));
+    let limited = (
+        StatusCode::TOO_MANY_REQUESTS,
+        json!({ "error": "Too many attempts — please try again in a minute." }),
+    );
+
+    // valid tokens are not counted
+    for function in ["family-portal-data", "family-portal-chat", "family-portal-feedback"] {
+        let body = json!({ "access_token": c.token, "action": "open", "rating": "positive" });
+        assert_eq!(w.post(function, None, body).await.0, StatusCode::OK, "{function}");
+    }
+    assert_eq!(w.invalid_from(&w.ip).await, 0);
+
+    // 59 wrong tokens this minute: the 60th is looked up (and counted), then none from this network
+    w.already_counted_for(&w.ip, INVALID_TOKENS, 59).await;
+    assert_eq!(w.post("family-portal-data", None, wrong.clone()).await, invalid);
+    assert_eq!(w.invalid_from(&w.ip).await, 60);
+    for function in ["family-portal-data", "family-portal-chat", "family-portal-feedback"] {
+        assert_eq!(w.post(function, None, wrong.clone()).await, limited, "{function}");
+        let valid = json!({ "access_token": c.token, "action": "open", "rating": "positive" });
+        assert_eq!(
+            w.post(function, None, valid).await,
+            limited,
+            "{function}: not looked up"
+        );
+    }
+    assert_eq!(w.invalid_from(&w.ip).await, 60, "a refusal is not counted again");
+    // a signed-in login is not held back by its network
+    let (status, out) = w.post("family-portal-data", Some(&login.jwt), json!({})).await;
+    assert_eq!(
+        (status, &out["family_user"]["family_name"]),
+        (StatusCode::OK, &json!("Signed In"))
+    );
+    // another network is counted apart
+    let elsewhere = w.other_network();
+    let (status, _) = w
+        .post_from(
+            &elsewhere,
+            "family-portal-data",
+            None,
+            json!({ "access_token": c.token }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        w.post_from(&elsewhere, "family-portal-chat", None, wrong.clone()).await,
+        invalid
+    );
+    assert_eq!(w.invalid_from(&elsewhere).await, 1);
+    w.clean().await;
+}
+
+#[tokio::test]
+async fn bodies_over_64_kb_are_refused() {
+    let w = world().await;
+    let tenant = w.tenant().await;
+    let client = w.participant(tenant, "Sarah").await;
+    let c = w.contact(tenant, Some(client), "Dana").await;
+    for function in ["family-portal-data", "family-portal-chat", "family-portal-feedback"] {
+        let body = |padding: usize| json!({ "access_token": c.token, "action": "open", "rating": "positive", "padding": "x".repeat(padding) });
+        assert_eq!(
+            w.post(function, None, body(64 * 1024)).await.0,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "{function}"
+        );
+        assert_eq!(
+            w.post(function, None, body(60 * 1024)).await.0,
+            StatusCode::OK,
+            "{function}"
+        );
+    }
     w.clean().await;
 }
 
@@ -904,6 +1206,60 @@ async fn chat_sends_are_limited_per_contact() {
     w.already_counted(hourly.id, "family-portal-chat:send:hour", 100).await;
     assert_eq!(send(&hourly).await, limited);
     assert_eq!(sessions_of(&w, hourly.id).await, 0);
+
+    // a send into the chat already started is counted too (the widget names it on every message after the first)
+    let chatty = w.contact(tenant, Some(client), "Chatty").await;
+    let (status, out) = send(&chatty).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let session = out["session_id"].clone();
+    // the first message and 10 more this minute: the 12th goes, the 13th does not
+    w.already_counted(chatty.id, "family-portal-chat:send:minute", 10).await;
+    let into = |text: &str| {
+        w.post(
+            "family-portal-chat",
+            None,
+            json!({ "access_token": chatty.token, "action": "send", "session_id": session, "message": text }),
+        )
+    };
+    assert_eq!(into("twelfth").await.0, StatusCode::OK);
+    assert_eq!(into("thirteenth").await, limited);
+    let session: Uuid = session.as_str().unwrap().parse().unwrap();
+    assert_eq!(messages_in(&w, session).await, 2);
+    w.clean().await;
+}
+
+#[tokio::test]
+async fn chat_a_message_that_cannot_be_written_says_so_in_its_own_words() {
+    let w = world().await;
+    let tenant = w.tenant().await;
+    let client = w.participant(tenant, "Sarah").await;
+    let c = w.contact(tenant, Some(client), "Dana").await;
+    let undo = w.refuse_writes("public.chat_messages", tenant).await;
+    let answer = w
+        .post(
+            "family-portal-chat",
+            None,
+            json!({ "access_token": c.token, "action": "send", "message": "hello" }),
+        )
+        .await;
+    w.allow_writes(&undo).await;
+    assert_eq!(
+        answer,
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "Could not send message" })
+        )
+    );
+    // nothing of it is kept: not the chat it would have started, not its count
+    assert_eq!(sessions_of(&w, c.id).await, 0);
+    assert_eq!(
+        w.count(
+            "select count(*) from public.rate_limit_log where identifier = $1::text",
+            c.id
+        )
+        .await,
+        0
+    );
     w.clean().await;
 }
 
@@ -1012,6 +1368,57 @@ async fn feedback_a_rating_on_one_of_the_participants_visits() {
         ok
     );
     assert_eq!(feedback_rows(&w, c.id).await.len(), 4);
+
+    // a shift_id of 0, like an empty one, is general feedback, as before (`shift_id || null`)
+    assert_eq!(
+        w.post(
+            "family-portal-feedback",
+            Some(&login.jwt),
+            json!({ "shift_id": 0, "rating": "positive", "comment": "zero" })
+        )
+        .await,
+        ok
+    );
+    let rows = feedback_rows(&w, c.id).await;
+    let zero = rows.iter().find(|r| r.4.as_deref() == Some("zero")).unwrap();
+    assert_eq!((zero.2, zero.3.as_str()), (None, "positive"));
+    w.clean().await;
+}
+
+#[tokio::test]
+async fn feedback_an_issue_whose_note_cannot_be_written_is_not_saved() {
+    let w = world().await;
+    let tenant = w.tenant().await;
+    let client = w.participant(tenant, "Sarah").await;
+    let c = w.contact(tenant, Some(client), "Dana").await;
+    let undo = w.refuse_writes("public.activities", tenant).await;
+    let answer = w
+        .post(
+            "family-portal-feedback",
+            None,
+            json!({ "access_token": c.token, "rating": "issue", "comment": "Late" }),
+        )
+        .await;
+    w.allow_writes(&undo).await;
+    // both or neither, and in the function's own words
+    assert_eq!(
+        answer,
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "Failed to save feedback" })
+        )
+    );
+    assert!(feedback_rows(&w, c.id).await.is_empty());
+    assert!(notes(&w, tenant).await.is_empty());
+    assert_eq!(
+        w.count(
+            "select count(*) from public.rate_limit_log where identifier = $1::text",
+            c.id
+        )
+        .await,
+        0,
+        "a submission that failed is not counted"
+    );
     w.clean().await;
 }
 
@@ -1025,11 +1432,15 @@ async fn feedback_a_visit_that_is_not_the_participants_is_refused() {
     let stranger = w.participant(elsewhere, "Stranger").await;
     let their_visit = w.shift(tenant, other, None, -1, "09:00", "completed").await;
     let foreign_visit = w.shift(elsewhere, stranger, None, -1, "09:00", "completed").await;
+    // a visit another organisation filed under this participant's id: nothing in the schema ties a visit's
+    // organisation to its participant's, so the organisation is checked too
+    let misfiled = w.shift(elsewhere, client, None, -2, "09:00", "completed").await;
     let c = w.contact(tenant, Some(client), "Dana").await;
     let not_found = (StatusCode::NOT_FOUND, json!({ "error": "Shift not found" }));
     for shift in [
         json!(their_visit),
         json!(foreign_visit),
+        json!(misfiled),
         json!(Uuid::new_v4()),
         json!("visit-1"),
         json!(7),

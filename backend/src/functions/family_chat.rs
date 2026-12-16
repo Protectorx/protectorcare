@@ -25,9 +25,13 @@
 //!   team and use up the organisation's Laya allowance (600 checks an hour).
 //! - `message` must be text (a number or object was written as text), with no NUL character. Origins are the
 //!   service's `ALLOWED_ORIGINS`, not any.
+//!
+//! The widget shows none of the new refusals' words (it reads `error` only from a successful answer): a 429 or a
+//! 400 appears as a generic failure, and the message stays in the box.
 
 use super::FnError;
 use super::family::{self, FamilyUser};
+use crate::net::ClientIp;
 use crate::{AppState, auth::Caller, error::ApiError};
 use axum::Json;
 use axum::body::Bytes;
@@ -69,10 +73,11 @@ fn internal(what: &'static str) -> impl Fn(sqlx::Error) -> FnError {
 pub(crate) async fn handle(
     State(state): State<AppState>,
     caller: Result<Caller, ApiError>,
+    ip: ClientIp,
     body: Bytes,
 ) -> Result<Json<Value>, FnError> {
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let family = family::resolve(&state, caller, body.get("access_token"), 1)
+    let family = family::resolve(&state, caller, &ip.bucket, body.get("access_token"), 1)
         .await
         .map_err(internal("the contact could not be looked up"))?;
     let (contact, mut tx) = family.contact()?;

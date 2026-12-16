@@ -2,18 +2,25 @@
 
 mod common;
 
-use axum::http::StatusCode;
+use axum::body::{Body, Bytes};
+use axum::http::{Request, StatusCode};
 use common::*;
-use protectorcare_api::AppState;
+use futures_util::StreamExt;
+use protectorcare_api::{AppState, app};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use std::sync::Mutex;
+use tower::ServiceExt;
 use uuid::Uuid;
+
+const IP_HEADER: &str = "x-test-client-ip";
 
 struct World {
     state: AppState,
     admin: PgPool,
+    /// The network this test's portal requests come from, its own so its counts are its own.
+    ip: String,
     tenants: Mutex<Vec<Uuid>>,
     users: Mutex<Vec<Uuid>>,
 }
@@ -26,15 +33,21 @@ struct Staff {
 
 struct Family {
     id: Uuid,
+    /// The participant.
+    client: Uuid,
     email: String,
     /// The token the record was created with (its first link).
     token: String,
 }
 
 async fn world() -> World {
+    let mut config = config();
+    config.client_ip_header = Some(IP_HEADER.into());
+    let b = Uuid::new_v4().into_bytes();
     World {
-        state: state(4).await,
+        state: state_with(config, 4).await,
         admin: admin().await,
+        ip: format!("10.{}.{}.{}", b[0], b[1], b[2]),
         tenants: Mutex::default(),
         users: Mutex::default(),
     }
@@ -82,7 +95,8 @@ impl World {
         }
     }
 
-    /// A participant and a family contact for them, as staff create one (approved, active, with a first token).
+    /// A participant and a family contact for them, as staff create one (the participant's consent to share with
+    /// family on record; approved, active, with a first token).
     async fn family(&self, tenant: Uuid) -> Family {
         let client: Uuid = sqlx::query_scalar(
             "insert into public.clients (tenant_id, name, segment, status) values ($1, 'Sarah O''Neil & Sons', 'ndis', 'active') \
@@ -90,6 +104,16 @@ impl World {
         )
         .bind(tenant)
         .fetch_one(&self.admin)
+        .await
+        .unwrap();
+        sqlx::query(
+            "insert into public.client_consents \
+               (tenant_id, client_id, consent_type, granted_by, share_with_kind, scope, source) \
+             values ($1, $2, 'share_information', 'Sarah', 'family', '{personal_details}', 'paper')",
+        )
+        .bind(tenant)
+        .bind(client)
+        .execute(&self.admin)
         .await
         .unwrap();
         let token = Uuid::new_v4().to_string();
@@ -105,7 +129,12 @@ impl World {
         .fetch_one(&self.admin)
         .await
         .unwrap();
-        Family { id, email, token }
+        Family {
+            id,
+            client,
+            email,
+            token,
+        }
     }
 
     async fn set(&self, family: Uuid, assignment: &str) {
@@ -147,15 +176,14 @@ impl World {
 
     /// Whether a token opens the family portal.
     async fn opens(&self, token: &str) -> bool {
-        call(
-            &self.state,
-            "POST",
-            "/functions/v1/family-portal-data",
-            None,
-            Some(json!({ "access_token": token })),
-        )
-        .await
-        .0 == StatusCode::OK
+        let req = Request::builder()
+            .method("POST")
+            .uri("/functions/v1/family-portal-data")
+            .header(IP_HEADER, &self.ip)
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "access_token": token }).to_string()))
+            .unwrap();
+        app(self.state.clone()).oneshot(req).await.unwrap().status() == StatusCode::OK
     }
 
     /// Every row the test made, except each organisation and its audit trail, which is append-only by design.
@@ -163,6 +191,19 @@ impl World {
         let tenants = self.tenants.lock().unwrap().clone();
         let users = self.users.lock().unwrap().clone();
         let tenant_texts: Vec<String> = tenants.iter().map(Uuid::to_string).collect();
+        sqlx::query("delete from public.rate_limit_log where identifier = $1")
+            .bind(&self.ip)
+            .execute(&self.admin)
+            .await
+            .unwrap();
+        sqlx::query(
+            "delete from public.rate_limit_log where identifier in \
+               (select id::text from public.family_portal_users where tenant_id = any($1))",
+        )
+        .bind(&tenants)
+        .execute(&self.admin)
+        .await
+        .unwrap();
         sqlx::query("delete from pgmq.q_transactional_emails where message ->> 'tenant_id' = any($1)")
             .bind(&tenant_texts)
             .execute(&self.admin)
@@ -189,6 +230,37 @@ impl World {
     }
 }
 
+/// A request to send-family-access with the body as given; the status, and the answer when it is JSON.
+async fn send_raw(state: &AppState, bearer: Option<&str>, body: Body) -> (StatusCode, Value) {
+    let mut req = Request::builder()
+        .method("POST")
+        .uri("/functions/v1/send-family-access")
+        .header("content-type", "application/json");
+    if let Some(token) = bearer {
+        req = req.header("authorization", format!("Bearer {token}"));
+    }
+    let res = app(state.clone()).oneshot(req.body(body).unwrap()).await.unwrap();
+    let status = res.status();
+    let bytes = http_body_util::BodyExt::collect(res.into_body())
+        .await
+        .unwrap()
+        .to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+/// A body whose first bytes arrive and whose rest never does.
+fn endless() -> Body {
+    Body::from_stream(
+        futures_util::stream::iter([Ok::<_, std::io::Error>(Bytes::from_static(b"{\"family_user_id\":"))])
+            .chain(futures_util::stream::pending()),
+    )
+}
+
+/// A request that must be answered within 5 seconds.
+fn quick<F: std::future::IntoFuture>(request: F) -> tokio::time::Timeout<F::IntoFuture> {
+    tokio::time::timeout(std::time::Duration::from_secs(5), request)
+}
+
 /// The access code an email carries (the end of its text).
 fn code_in(message: &Value) -> String {
     let text = message["text"].as_str().unwrap();
@@ -201,6 +273,8 @@ async fn a_manager_emails_a_family_member_their_link() {
     let tenant = w.tenant("Harbour & Co Care").await;
     let manager = w.staff(Some(tenant), &["manager"]).await;
     let f = w.family(tenant).await;
+    let sibling = w.family(tenant).await;
+    let (sibling_before, _) = w.stored(sibling.id).await;
 
     let (status, out) = w
         .send(&w.state, Some(&manager.token), json!({ "family_user_id": f.id }))
@@ -261,6 +335,10 @@ async fn a_manager_emails_a_family_member_their_link() {
     assert_eq!(plain, None);
     assert!(w.opens(&token).await);
     assert!(!w.opens(&f.token).await);
+    // only this record's token: another contact of the organisation keeps theirs
+    assert_eq!(w.stored(sibling.id).await.0, sibling_before);
+    assert_eq!(sibling_before, Some(hash(&sibling.token)));
+    assert!(w.opens(&sibling.token).await);
 
     // tracked: the page shows the request's status
     let (status, metadata): (String, Value) =
@@ -561,5 +639,173 @@ async fn nothing_is_sent_without_the_apps_address() {
     assert_eq!(w.stored(f.id).await.0, before);
     assert!(w.queued(&f).await.is_empty());
     assert!(w.opens(&f.token).await);
+    w.clean().await;
+}
+
+#[tokio::test]
+async fn a_participant_who_has_not_consented_to_share_with_family_is_not_sent_a_link() {
+    let w = world().await;
+    let tenant = w.tenant("Harbour Care").await;
+    let manager = w.staff(Some(tenant), &["manager"]).await;
+    let t = Some(manager.token.as_str());
+    let refused = (
+        StatusCode::CONFLICT,
+        json!({ "error": "no active consent to share this person's information with family is on record. Record it under Client Management → Consent first, then send the access email.",
+                "code": "consent_required" }),
+    );
+    for (what, change) in [
+        (
+            "withdrawn",
+            "update public.client_consents set revoked_at = now(), revoked_by = gen_random_uuid() where client_id = $1",
+        ),
+        (
+            "expired",
+            "update public.client_consents set expires_at = now() - interval '1 day' where client_id = $1",
+        ),
+        (
+            "shared with a provider, not family",
+            "update public.client_consents set share_with_kind = 'provider' where client_id = $1",
+        ),
+        (
+            "never recorded",
+            "delete from public.client_consents where client_id = $1",
+        ),
+    ] {
+        let f = w.family(tenant).await;
+        sqlx::query(change).bind(f.client).execute(&w.admin).await.unwrap();
+        let (before, _) = w.stored(f.id).await;
+        for resend in [false, true] {
+            assert_eq!(
+                w.send(&w.state, t, json!({ "family_user_id": f.id, "resend": resend }))
+                    .await,
+                refused,
+                "{what}"
+            );
+        }
+        assert_eq!(w.stored(f.id).await.0, before, "{what}: the token is unchanged");
+        assert!(w.queued(&f).await.is_empty(), "{what}");
+    }
+
+    // a record with no participant has no consent to ask about
+    let f = w.family(tenant).await;
+    w.set(f.id, "client_id = null").await;
+    let (status, out) = w.send(&w.state, t, json!({ "family_user_id": f.id })).await;
+    assert_eq!((status, &out["status"]), (StatusCode::OK, &json!("queued")), "{out}");
+    let queued = w.queued(&f).await;
+    assert!(
+        queued[0]["html"]
+            .as_str()
+            .unwrap()
+            .contains("access to your family member's care information")
+    );
+    w.clean().await;
+}
+
+#[tokio::test]
+async fn a_database_failure_says_nothing_of_the_database() {
+    let w = world().await;
+    let tenant = w.tenant("Harbour Care").await;
+    let manager = w.staff(Some(tenant), &["manager"]).await;
+    let f = w.family(tenant).await;
+    let (before, _) = w.stored(f.id).await;
+    // the record held by another transaction past the service's lock_timeout (5 s)
+    let mut held = w.admin.begin().await.unwrap();
+    sqlx::query("select 1 from public.family_portal_users where id = $1 for update")
+        .bind(f.id)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let answer = w
+        .send(
+            &w.state,
+            Some(&manager.token),
+            json!({ "family_user_id": f.id, "resend": true }),
+        )
+        .await;
+    held.rollback().await.unwrap();
+    assert_eq!(
+        answer,
+        (StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": "internal_error" }))
+    );
+    assert_eq!(w.stored(f.id).await.0, before);
+    assert!(w.queued(&f).await.is_empty());
+    w.clean().await;
+}
+
+#[tokio::test]
+async fn the_body_is_read_only_for_staff_and_only_up_to_64_kb() {
+    let w = world().await;
+    let tenant = w.tenant("Harbour Care").await;
+    let manager = w.staff(Some(tenant), &["manager"]).await;
+    let worker = w.staff(Some(tenant), &["employee"]).await;
+    let f = w.family(tenant).await;
+
+    // a body that never finishes: a caller who may not send is answered without it being waited for
+    assert_eq!(
+        quick(send_raw(&w.state, None, endless()))
+            .await
+            .expect("answered at once"),
+        (StatusCode::UNAUTHORIZED, json!({ "error": "Authentication required" }))
+    );
+    assert_eq!(
+        quick(send_raw(&w.state, Some(&worker.token), endless()))
+            .await
+            .expect("answered at once"),
+        (StatusCode::FORBIDDEN, json!({ "error": "Admin/manager only" }))
+    );
+
+    // a manager's body that is slow to arrive holds no database connection while it does: with a single
+    // connection, another send goes ahead meanwhile
+    let mut narrow = config();
+    narrow.client_ip_header = Some(IP_HEADER.into());
+    let narrow = state_with(narrow, 1).await;
+    let stalled = {
+        let (narrow, token) = (narrow.clone(), manager.token.clone());
+        tokio::spawn(async move { send_raw(&narrow, Some(&token), endless()).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let other = w.family(tenant).await;
+    let (status, out) = quick(w.send(&narrow, Some(&manager.token), json!({ "family_user_id": other.id })))
+        .await
+        .expect("not kept waiting for a connection");
+    stalled.abort();
+    assert_eq!((status, &out["status"]), (StatusCode::OK, &json!("queued")), "{out}");
+
+    // checked again once the body has arrived: a role taken away while it was on its way is refused
+    let demoted = w.staff(Some(tenant), &["manager"]).await;
+    let (more, rest) = tokio::sync::mpsc::channel::<Bytes>(2);
+    let body = Body::from_stream(futures_util::stream::unfold(rest, |mut rest| async move {
+        rest.recv().await.map(|b| (Ok::<_, std::io::Error>(b), rest))
+    }));
+    let answer = {
+        let (state, token) = (w.state.clone(), demoted.token.clone());
+        tokio::spawn(async move { send_raw(&state, Some(&token), body).await })
+    };
+    more.send(Bytes::from(format!("{{\"family_user_id\":\"{}\"", f.id)))
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    sqlx::query("delete from public.user_roles where user_id = $1")
+        .bind(demoted.id)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    more.send(Bytes::from_static(b"}")).await.unwrap();
+    drop(more);
+    assert_eq!(
+        quick(answer).await.expect("answered").unwrap(),
+        (StatusCode::FORBIDDEN, json!({ "error": "Admin/manager only" }))
+    );
+    assert!(w.queued(&f).await.is_empty());
+
+    // staff: at most 64 KB
+    let padded = |n: usize| json!({ "family_user_id": f.id, "padding": "x".repeat(n) });
+    assert_eq!(
+        w.send(&w.state, Some(&manager.token), padded(64 * 1024)).await,
+        (StatusCode::PAYLOAD_TOO_LARGE, json!({ "error": "Request too large" }))
+    );
+    assert!(w.queued(&f).await.is_empty());
+    let (status, out) = w.send(&w.state, Some(&manager.token), padded(60 * 1024)).await;
+    assert_eq!((status, &out["status"]), (StatusCode::OK, &json!("queued")), "{out}");
     w.clean().await;
 }

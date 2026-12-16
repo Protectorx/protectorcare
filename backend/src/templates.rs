@@ -360,6 +360,8 @@ mod tests {
             r.html
                 .contains("href=\"https://app.example.test/family-portal?token=a&amp;b\"")
         );
+        assert!(r.html.contains("<code style=\"font-size:12px\">a&amp;b</code>"));
         assert!(!r.html.contains("<b>"));
+        assert!(!r.html.contains("a&b"));
     }
 }

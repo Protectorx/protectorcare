@@ -22,11 +22,17 @@
 //! - At most 30 submissions an hour and 100 a day per contact, ratings and referrals together (429). There was
 //!   no limit, so a token holder could fill the organisation's referrals, ratings and timeline.
 //! - A record with no participant cannot rate a visit (404 `Portal user has no subject`; it was 500).
+//! - Origins are the service's `ALLOWED_ORIGINS`, not any.
 //!
-//! Kept as it was: a referral's `submitted_by` is the family record's id (there is no staff login behind it).
+//! The portal shows none of the new refusals' words (it reads `error` only from a successful answer): a 400 or a
+//! 429 appears as a generic failure. Its form fields have no length limits of their own.
+//!
+//! Kept as it was: a referral's `submitted_by` is the family record's id (there is no staff login behind it); a
+//! `shift_id` of 0, like an empty one, is general feedback.
 
 use super::FnError;
 use super::family::{self, FamilyUser};
+use crate::net::ClientIp;
 use crate::{AppState, auth::Caller, error::ApiError};
 use axum::Json;
 use axum::body::Bytes;
@@ -82,10 +88,11 @@ fn text(value: Option<&Value>, label: &str, max: usize) -> Result<Option<String>
 pub(crate) async fn handle(
     State(state): State<AppState>,
     caller: Result<Caller, ApiError>,
+    ip: ClientIp,
     body: Bytes,
 ) -> Result<Json<Value>, FnError> {
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let family = family::resolve(&state, caller, body.get("access_token"), 1)
+    let family = family::resolve(&state, caller, &ip.bucket, body.get("access_token"), 1)
         .await
         .map_err(failed("Internal server error"))?;
     let (contact, tx) = family.contact()?;
@@ -146,10 +153,11 @@ async fn rating(mut tx: Transaction<'_, Postgres>, contact: &FamilyUser, body: &
         _ => return Err(bad("Rating must be 'positive' or 'issue'")),
     };
     let comment = text(body.get("comment"), "Comment", 2000)?;
-    // as before, a missing (or empty) shift is general feedback
+    // as before (`shift_id || null`), a missing, empty or 0 shift is general feedback
     let named_shift = match body.get("shift_id") {
         None | Some(Value::Null) | Some(Value::Bool(false)) => None,
         Some(Value::String(s)) if s.is_empty() => None,
+        Some(Value::Number(n)) if n.as_f64() == Some(0.0) => None,
         Some(other) => Some(other.as_str().and_then(|s| Uuid::parse_str(s).ok())),
     };
     let Some(client) = contact.client_id else {

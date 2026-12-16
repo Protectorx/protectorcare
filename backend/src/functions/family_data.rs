@@ -15,6 +15,10 @@
 //! - A record with no participant answers 404 `Portal user has no subject` (it was 500), and `last_login` is
 //!   stamped only once the record is known to have one (it was stamped first). The stamp is still best effort.
 //! - Visits on the same day come in time order (the order within a day was left to the database).
+//! - At most 20 loads a minute per contact (429; there was no limit, though the Admin page's security checklist
+//!   says 20 a minute). The page loads once per visit, and again on returning to the tab after 30 seconds. Like
+//!   any failure, a 429 makes the page forget a saved access token, so the contact opens their link again.
+//! - Wrong access tokens are counted per network (`family`). Origins are the service's `ALLOWED_ORIGINS`, not any.
 //!
 //! Kept as it was: the participant's own row is returned whatever their sharing choice (only the care plans wait
 //! for it), and consent is not looked up again on each read (a withdrawn consent takes effect when staff revoke
@@ -22,6 +26,7 @@
 
 use super::FnError;
 use super::family::{self, FamilyUser};
+use crate::net::ClientIp;
 use crate::{AppState, auth::Caller, error::ApiError};
 use axum::Json;
 use axum::body::Bytes;
@@ -33,6 +38,8 @@ use uuid::Uuid;
 
 /// A legacy access token shorter than this is treated as none, as before.
 const MIN_TOKEN_CHARS: usize = 10;
+/// Loads per contact a minute.
+const LOADS_PER_MINUTE: i32 = 20;
 
 fn failed() -> FnError {
     FnError::new(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error", None)
@@ -52,11 +59,12 @@ fn not_loaded(e: sqlx::Error) -> FnError {
 pub(crate) async fn handle(
     State(state): State<AppState>,
     caller: Result<Caller, ApiError>,
+    ip: ClientIp,
     body: Bytes,
 ) -> Result<Json<Value>, FnError> {
     // a body that is not JSON is read as no body, as before
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let family = family::resolve(&state, caller, body.get("access_token"), MIN_TOKEN_CHARS)
+    let family = family::resolve(&state, caller, &ip.bucket, body.get("access_token"), MIN_TOKEN_CHARS)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, "family-portal-data: the contact could not be looked up");
@@ -68,10 +76,26 @@ pub(crate) async fn handle(
         return Err(FnError::new(StatusCode::NOT_FOUND, "Portal user has no subject", None));
     };
 
+    // Counted per contact in this transaction, so a load that fails is not counted.
+    let (within,): (Option<bool>,) =
+        sqlx::query_as("select public.check_rate_limit_window($1, 'family-portal-data:minute', $2, 60)")
+            .bind(contact.id.to_string())
+            .bind(LOADS_PER_MINUTE)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(not_loaded)?;
+    if within != Some(true) {
+        return Err(FnError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many requests — please wait a minute and try again.",
+            None,
+        ));
+    }
+
     stamp_last_login(&mut tx, contact.id).await.map_err(not_loaded)?;
     let answer = read(&mut tx, &contact, client).await.map_err(not_loaded)?;
     if let Err(e) = tx.commit().await {
-        // everything was read; only the stamp is lost
+        // everything was read; only the stamp (and this load's count) is lost
         tracing::error!(error = %e, "family-portal-data: last_login not recorded");
     }
     Ok(Json(answer))
