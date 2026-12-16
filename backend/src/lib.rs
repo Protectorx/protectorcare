@@ -25,6 +25,7 @@ pub mod scheduled;
 pub mod signin;
 mod sigv4;
 mod sns;
+mod statement_email;
 pub mod storage;
 mod tracked_email;
 pub mod webhooks;
