@@ -44,6 +44,9 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.crypto-primes]
 opt-level = 3
+# The worker PIN hash is 200,000 rounds of SHA-256 (`worker_auth`), run by the tests on every PIN sign-in.
+[profile.dev.package.sha2]
+opt-level = 3
 
 # This crate is its own workspace: it must not be adopted by a Cargo.toml in a parent directory.
 [workspace]

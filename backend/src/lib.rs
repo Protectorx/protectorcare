@@ -31,6 +31,7 @@ mod storage_path;
 mod templates;
 mod tracked_email;
 pub mod webhooks;
+mod worker_auth;
 
 use axum::http::{HeaderName, HeaderValue, Method, header};
 use sqlx::PgPool;
@@ -46,6 +47,9 @@ pub struct AppState {
     pub(crate) auth_pool: PgPool,
     /// Password checks are deliberately slow; this caps how many run at once so they cannot take every core.
     pub(crate) password_checks: Arc<Semaphore>,
+    /// The same for the worker app's PIN hashes (`worker_auth`), kept apart so that PIN traffic, which is
+    /// anonymous, cannot take the turns staff sign-ins need.
+    pub(crate) pin_checks: Arc<Semaphore>,
     /// For the bridge to the data API.
     pub(crate) http: reqwest::Client,
     /// For calls to services outside (the spam check). HTTPS, with certificates checked against the system's.
@@ -91,6 +95,7 @@ impl AppState {
             auth_pool,
             config: Arc::new(config),
             password_checks: Arc::new(Semaphore::new(cores.max(2))),
+            pin_checks: Arc::new(Semaphore::new(cores.max(2))),
             // To a fixed private address only: a time limit on every call, no proxy from the environment, and a
             // redirect is an answer to pass back, never one to follow.
             http: reqwest::Client::builder()
@@ -136,6 +141,18 @@ impl AppState {
     pub fn begin_shutdown(&self) {
         self.shutting_down.store(true, std::sync::atomic::Ordering::Relaxed);
         self.stop.notify_waiters();
+    }
+
+    /// For tests: every free turn at hashing a worker PIN, held until the permit is dropped, as when the service is
+    /// busy with as many as it runs at once.
+    #[doc(hidden)]
+    pub async fn hold_pin_checks(&self) -> tokio::sync::OwnedSemaphorePermit {
+        let free = u32::try_from(self.pin_checks.available_permits()).unwrap_or(u32::MAX);
+        self.pin_checks
+            .clone()
+            .acquire_many_owned(free)
+            .await
+            .expect("the PIN-hashing semaphore is never closed")
     }
 
     /// Whether the service has been asked to stop.

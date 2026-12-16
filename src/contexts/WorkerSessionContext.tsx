@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, ReactNode, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { rememberWorker } from "@/lib/worker-auth";
 
 const STORAGE_KEY = "pc_worker_session";
 
@@ -52,6 +53,8 @@ export function WorkerSessionProvider({ children }: { children: ReactNode }) {
       setTenantId(null);
       return;
     }
+    // the worker this phone signs in as, for PIN sign-ins after sign-out (kept when the session ends)
+    rememberWorker(row.employee_id);
     setSessionState(s);
     setTenantId(row.tenant_id);
   }, []);

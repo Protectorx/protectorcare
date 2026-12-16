@@ -16,7 +16,17 @@ async function post<T>(path: string, body: unknown): Promise<{ ok: boolean; stat
 }
 
 export interface PinVerifyResult { ok?: boolean; reason?: string; remaining_attempts?: number; locked_until?: string | null; session?: { token: string; employee_id: string; expires_at: string } }
-export const verifyPin = (email: string, pin: string) => post<PinVerifyResult>("worker-mobile-pin-verify", { email, pin });
+// The worker this phone last signed in as. Kept through sign-out: when an email is on more than one worker's
+// record, the server signs in only to the one the phone names (nobody else can set what this phone remembers).
+const LAST_WORKER_KEY = "pc_wm_last_worker";
+export function rememberWorker(employeeId: string) {
+  try { localStorage.setItem(LAST_WORKER_KEY, employeeId); } catch { /* ignore */ }
+}
+export function rememberedWorker(): string | null {
+  try { return localStorage.getItem(LAST_WORKER_KEY); } catch { return null; }
+}
+export const verifyPin = (email: string, pin: string) =>
+  post<PinVerifyResult>("worker-mobile-pin-verify", { email, pin, last_employee_id: rememberedWorker() ?? undefined });
 export const completeSetup = (token: string, pin: string) =>
   post<{ session_token: string; employee_id: string; expires_at: string }>("worker-mobile-setup/complete", {
     token, pin, device_info: { user_agent: navigator.userAgent, screen: `${window.screen.width}x${window.screen.height}` },
