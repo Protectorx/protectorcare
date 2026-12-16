@@ -16,6 +16,7 @@ pub mod jobs;
 mod mail;
 mod net;
 mod payslip;
+mod print_html;
 pub mod rest;
 pub mod routes;
 mod s3;

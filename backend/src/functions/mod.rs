@@ -14,6 +14,7 @@ mod participant_reports;
 mod payslips;
 mod portal_document;
 mod price_guide;
+mod print_document;
 mod public_api;
 mod qualification_link;
 mod rate_limit;
@@ -69,7 +70,7 @@ pub fn router() -> Router<AppState> {
         .route("/send-transactional-email", post(transactional::send))
         .route("/public-api/{*rest}", get(public_api::handle).post(public_api::handle))
         .route("/auto-reorder", post(auto_reorder::handle))
-        // These three read their requests themselves, once the caller has been checked, each with its own limit
+        // These read their requests themselves, once the caller has been checked, each with its own limit
         // (`SMALL_REQUEST_BYTES`; a 15 MB report as base64 for participant-reports).
         .route("/qualification-signed-url", post(qualification_link::handle))
         .route("/mportal-document-url", post(portal_document::handle))
@@ -92,6 +93,7 @@ pub fn router() -> Router<AppState> {
         )
         // reads its body itself, once the caller has been checked (at most `FAMILY_BODY_BYTES`)
         .route("/send-family-access", post(send_family_access::handle))
+        .route("/print-document", post(print_document::handle))
         .route(
             "/preview-transactional-email",
             get(transactional::preview).post(transactional::preview),
@@ -168,6 +170,17 @@ pub(crate) async fn as_service(tx: &mut Transaction<'_, Postgres>) -> Result<(),
     )
     .execute(&mut **tx)
     .await?;
+    Ok(())
+}
+
+/// Make an open transaction the caller's again after a step as the service (`as_service`), with the caller's time
+/// limit: the caller's claims were never taken away, so the schema's policies apply to the caller once more.
+pub(crate) async fn as_caller(tx: &mut Transaction<'_, Postgres>, caller: &Caller) -> Result<(), sqlx::Error> {
+    sqlx::query("select set_config('role', $1, true), set_config('statement_timeout', $2, true)")
+        .bind(caller.role.as_str())
+        .bind(caller.role.statement_timeout())
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 
