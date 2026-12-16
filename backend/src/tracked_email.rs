@@ -1,4 +1,4 @@
-//! Email whose delivery staff can follow: payslips and statements.
+//! Email whose delivery staff can follow: payslips, statements and worker app invitations.
 //!
 //! Ported from `supabase/functions/_shared/tracked-email.ts`. Each request writes a `pending` row to
 //! `email_send_log` carrying what it is for (`ref_type`, `ref_id`, `tenant_id`, `resend`, ...) and puts the message
@@ -157,8 +157,29 @@ impl TrackedEmail {
     }
 }
 
-/// Record the request and queue the message, in the caller's transaction. Returns the message id.
+/// Who a message is sent as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sender {
+    /// One-to-one mail from an organisation: from its verified domain when it has one, otherwise from the
+    /// platform's address (the dispatcher decides).
+    Organisation,
+    /// The platform's own mail (an invitation to the platform), always from the platform's address. The
+    /// organisation is still recorded with the request, for following it.
+    Platform,
+}
+
+/// Record the request and queue the message, in the caller's transaction, as the organisation's mail. Returns the
+/// message id.
 pub(crate) async fn enqueue(tx: &mut Transaction<'_, Postgres>, e: &TrackedEmail) -> Result<String, sqlx::Error> {
+    enqueue_from(tx, e, Sender::Organisation).await
+}
+
+/// `enqueue`, saying who the message is sent as.
+pub(crate) async fn enqueue_from(
+    tx: &mut Transaction<'_, Postgres>,
+    e: &TrackedEmail,
+    sender: Sender,
+) -> Result<String, sqlx::Error> {
     let message_id = Uuid::new_v4().to_string();
     sqlx::query(
         "insert into public.email_send_log (message_id, template_name, recipient_email, status, idempotency_key, metadata) \
@@ -171,7 +192,7 @@ pub(crate) async fn enqueue(tx: &mut Transaction<'_, Postgres>, e: &TrackedEmail
     .bind(e.metadata())
     .execute(&mut **tx)
     .await?;
-    let payload = json!({
+    let mut payload = json!({
         "message_id": message_id,
         "to": e.to,
         "from": e.from,
@@ -183,11 +204,15 @@ pub(crate) async fn enqueue(tx: &mut Transaction<'_, Postgres>, e: &TrackedEmail
         "label": e.label,
         "idempotency_key": e.idempotency_key,
         "queued_at": Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-        // one-to-one mail from an organisation: sent from its verified domain when it has one, otherwise from the
-        // platform's address (the dispatcher decides)
-        "tenant_id": e.tenant_id,
-        "email_category": "transactional",
     });
+    match sender {
+        Sender::Organisation => {
+            payload["tenant_id"] = json!(e.tenant_id);
+            payload["email_category"] = json!("transactional");
+        }
+        // no organisation in the message, so the dispatcher sends it from the platform's address
+        Sender::Platform => payload["email_category"] = json!("platform"),
+    }
     sqlx::query("select public.enqueue_email('transactional_emails', $1)")
         .bind(payload)
         .execute(&mut **tx)

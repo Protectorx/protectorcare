@@ -25,6 +25,9 @@ mod super_batch;
 mod transactional;
 mod trial_plan;
 mod unsubscribe;
+mod worker_invite;
+mod worker_pin_verify;
+mod worker_setup;
 
 pub(crate) use rate_limit::RateLimiter;
 pub(crate) use ses_feedback::MAX_CERTIFICATE_FETCHES;
@@ -35,7 +38,7 @@ use crate::error::ApiError;
 use axum::extract::DefaultBodyLimit;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
@@ -99,6 +102,28 @@ pub fn router() -> Router<AppState> {
             "/handle-email-unsubscribe",
             get(unsubscribe::check).post(unsubscribe::unsubscribe),
         )
+        // The worker phone app's sign-in. Each reads its own small request (`SMALL_REQUEST_BYTES`); the invite only
+        // once the caller has been checked.
+        .route("/worker-mobile-pin-verify", post(worker_pin_verify::handle))
+        .route("/worker-mobile-issue-invite", post(worker_invite::handle))
+        .route(
+            "/worker-mobile-setup/complete",
+            post(worker_setup::complete).fallback(worker_setup::not_found),
+        )
+        .route(
+            "/worker-mobile-setup/send-code",
+            post(worker_setup::send_code).fallback(worker_setup::not_found),
+        )
+        .route(
+            "/worker-mobile-setup/verify-code",
+            post(worker_setup::verify_code).fallback(worker_setup::not_found),
+        )
+        .route(
+            "/worker-mobile-setup/set-pin",
+            post(worker_setup::set_pin).fallback(worker_setup::not_found),
+        )
+        .route("/worker-mobile-setup", any(worker_setup::not_found))
+        .route("/worker-mobile-setup/{*rest}", any(worker_setup::not_found))
 }
 
 /// The signed-in user behind a request, or `None` for an anonymous caller or a token this service does not accept.
@@ -209,6 +234,12 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0xff));
     }
     diff == 0
+}
+
+/// Whether a database error is a function's own refusal (`raise exception '<code>'`) carrying this code.
+pub(crate) fn raised(e: &sqlx::Error, code: &str) -> bool {
+    e.as_database_error()
+        .is_some_and(|d| d.code().as_deref() == Some("P0001") && d.message().contains(code))
 }
 
 /// Whether a user holds one of these roles in `user_roles`, in any organisation or none.

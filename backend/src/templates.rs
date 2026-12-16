@@ -4,13 +4,15 @@
 //! the HTML is written out here rather than rendered by React, so it is not byte for byte what React produced.
 //! Everything that came from a request is escaped.
 //!
-//! Only the templates something on this stack sends are here: the demo invitation (the public demo form), a staff
-//! member's plain message (Send Email), and the invoice notification (the invoice automation). The others in the
-//! registry (worker and subcontractor-worker invitations, the compliance access code and purchase receipt, the
+//! `TEMPLATES` are the ones `send-transactional-email` sends by name: the demo invitation (the public demo form), a
+//! staff member's plain message (Send Email), and the invoice notification (the invoice automation). The others in
+//! the registry (subcontractor-worker invitations, the compliance access code and purchase receipt, the
 //! trial-ending notice) are sent only by edge functions that are not ported; each comes with its sender.
 //!
-//! Also here, but not in `TEMPLATES` (so `send-transactional-email` cannot send it by name): the family portal
-//! access email (`family_access`), which carries an access token and a link only the service builds.
+//! Also here, but not in `TEMPLATES` (so `send-transactional-email` cannot send them by name): the worker app
+//! invitation (`worker_mobile_invite`), sent only by `worker-mobile-issue-invite`, in-process, since it carries a
+//! sign-in link; and the family portal access email (`family_access`), which carries an access token and a link
+//! only the service builds.
 
 use crate::payslip::{escape_html as esc, to_fixed};
 use serde_json::{Value, json};
@@ -254,6 +256,83 @@ pub(crate) fn family_access(a: &FamilyAccess) -> Rendered {
     }
 }
 
+// ---- worker-mobile-invite -----------------------------------------------------------------------------------------
+
+/// A name for one line of an email: control characters (line breaks included) made spaces, trimmed, at most 100
+/// characters.
+fn one_line(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(100)
+        .collect()
+}
+
+/// A worker's invitation to set up the phone app. The names are staff-entered (the employee record and the
+/// organisation), so they are escaped; the link is the service's own.
+pub(crate) fn worker_mobile_invite(employee_name: &str, organisation: &str, setup_url: &str) -> Rendered {
+    const SITE: &str = "ProtectorCare";
+    let name = one_line(employee_name);
+    // the first word of the name, as the edge function took it
+    let first = name.split(' ').next().unwrap_or_default().to_string();
+    let organisation = one_line(organisation);
+    let greeting = if first.is_empty() {
+        "Hi,".to_string()
+    } else {
+        format!("Hi {first},")
+    };
+    let at = if organisation.is_empty() {
+        String::new()
+    } else {
+        format!(" at {organisation}")
+    };
+    let intro = format!(
+        "Your manager{at} has set up mobile access for you on {SITE} — the platform we use to manage shifts, clock in/out, and write progress notes."
+    );
+    let tap = "Tap the button below on your phone to set up your 4-digit PIN:";
+    let text_style = "font-size:15px;color:#334155;line-height:1.6;margin:0 0 16px";
+    let footer = "font-size:12px;color:#94a3b8;margin:4px 0";
+    let html = format!(
+        "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">\
+<html lang=\"en\" dir=\"ltr\"><head><meta content=\"text/html; charset=UTF-8\" http-equiv=\"Content-Type\"/></head>\
+<div style=\"display:none;overflow:hidden;line-height:1px;opacity:0;max-height:0;max-width:0\">Set up your {SITE} mobile access</div>\
+<body style=\"background-color:#ffffff;font-family:Arial, sans-serif\">\
+<table align=\"center\" width=\"100%\" role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" \
+style=\"max-width:560px;padding:20px 25px;margin:0 auto\"><tbody><tr style=\"width:100%\"><td>\
+<table align=\"center\" width=\"100%\" role=\"presentation\" style=\"padding:12px 0 24px\"><tbody><tr><td>\
+<h1 style=\"font-size:20px;font-weight:bold;color:#0f172a;margin:0\">{SITE}</h1></td></tr></tbody></table>\
+<h2 style=\"font-size:22px;font-weight:bold;color:#0f172a;margin:0 0 16px\">{}</h2>{}{}\
+<table align=\"center\" width=\"100%\" role=\"presentation\" style=\"text-align:center;margin:28px 0\"><tbody><tr><td>\
+<a href=\"{}\" style=\"background-color:#ec3013;color:#ffffff;padding:14px 28px;border-radius:0;font-size:15px;font-weight:bold;text-decoration:none;display:inline-block\" target=\"_blank\">Set up mobile access</a>\
+</td></tr></tbody></table>{}\
+<hr style=\"width:100%;border:none;border-top:1px solid #e2e8f0;margin:32px 0 16px\"/>{}{}\
+</td></tr></tbody></table></body></html>",
+        esc(&greeting),
+        p(text_style, &esc(&intro)),
+        p(text_style, tap),
+        esc(setup_url),
+        p(
+            "font-size:13px;color:#64748b;line-height:1.5;margin:16px 0 0",
+            "This link will expire in 7 days. If you don&#39;t recognise this email, you can ignore it safely."
+        ),
+        p(footer, &format!("— The {SITE} team")),
+        p(footer, "hello@prtcas.com.au"),
+    );
+    let text = format!(
+        "{SITE}\n\n{greeting}\n\n{intro}\n\n{tap}\n\nSet up mobile access [{setup_url}]\n\n\
+This link will expire in 7 days. If you don't recognise this email, you can ignore it safely.\n\n\
+— The {SITE} team\nhello@prtcas.com.au"
+    );
+    let subject = if name.is_empty() {
+        format!("Set up your {SITE} mobile access")
+    } else {
+        format!("Set up your {SITE} mobile access — {name}")
+    };
+    Rendered { subject, html, text }
+}
+
 // ---- invoice-notification -----------------------------------------------------------------------------------------
 
 const DEFAULT_COMPANY: &str = "Unified Business Hub";
@@ -363,5 +442,49 @@ mod tests {
         assert!(r.html.contains("<code style=\"font-size:12px\">a&amp;b</code>"));
         assert!(!r.html.contains("<b>"));
         assert!(!r.html.contains("a&b"));
+    }
+
+    #[test]
+    fn the_worker_invite_escapes_what_staff_typed_and_keeps_the_subject_one_line() {
+        let r = worker_mobile_invite(
+            "<b>Jamie</b> \"Smith\"\r\nBcc: x@evil.example",
+            "Sunrise & <Co>",
+            "https://app.example.test/m/setup/abc_DEF-123",
+        );
+        assert_eq!(
+            r.subject,
+            "Set up your ProtectorCare mobile access — <b>Jamie</b> \"Smith\"  Bcc: x@evil.example"
+        );
+        assert!(!r.subject.contains(['\r', '\n']));
+        assert!(r.html.contains("Hi &lt;b&gt;Jamie&lt;/b&gt;,"), "{}", r.html);
+        assert!(
+            r.html
+                .contains("Your manager at Sunrise &amp; &lt;Co&gt; has set up mobile access")
+        );
+        assert!(r.html.contains("href=\"https://app.example.test/m/setup/abc_DEF-123\""));
+        assert!(!r.html.contains("<b>") && !r.html.contains("<Co>"));
+        assert!(r.text.contains("Hi <b>Jamie</b>,\n"));
+        assert!(
+            r.text
+                .contains("Set up mobile access [https://app.example.test/m/setup/abc_DEF-123]")
+        );
+        assert!(r.text.contains(
+            "Your manager at Sunrise & <Co> has set up mobile access for you on ProtectorCare — the platform"
+        ));
+    }
+
+    #[test]
+    fn the_worker_invite_without_names() {
+        let r = worker_mobile_invite("  ", "", "https://app.example.test/m/setup/t");
+        assert_eq!(r.subject, "Set up your ProtectorCare mobile access");
+        assert!(r.html.contains(">Hi,</h2>"));
+        assert!(
+            r.html
+                .contains("Your manager has set up mobile access for you on ProtectorCare")
+        );
+        assert!(r.text.starts_with("ProtectorCare\n\nHi,\n\nYour manager has set up"));
+        // a long name is cut, not carried whole
+        let long = worker_mobile_invite(&"a".repeat(500), &"b".repeat(500), "https://x.test/m/setup/t");
+        assert!(long.subject.len() < 160 && long.html.len() < 6000);
     }
 }
