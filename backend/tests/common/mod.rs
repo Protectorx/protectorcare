@@ -68,6 +68,7 @@ pub fn config() -> Config {
         av_clamav_url: None,
         av_clamav_token: None,
         holidays_endpoint: None,
+        preview_api_key: None,
     }
 }
 
