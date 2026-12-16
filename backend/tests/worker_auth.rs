@@ -81,7 +81,11 @@ async fn world() -> World {
 
 /// For a test that sends requests at the same moment.
 async fn burst_world() -> World {
-    world_sized(BURST_CONNECTIONS, |_| {}).await
+    let w = world_sized(BURST_CONNECTIONS, |_| {}).await;
+    // A burst hashes its PINs at the same moment; with one turn per core, a runner with two cores would answer
+    // some of them `busy` after 3 seconds, which is not what these tests are about.
+    w.state.widen_pin_checks(32);
+    w
 }
 
 async fn world_with(adjust: impl FnOnce(&mut Config)) -> World {

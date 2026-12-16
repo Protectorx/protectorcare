@@ -155,6 +155,13 @@ impl AppState {
             .expect("the PIN-hashing semaphore is never closed")
     }
 
+    /// For tests: more turns at hashing a worker PIN at once, so a test's burst of sign-ins is not answered `busy`
+    /// on a machine with few cores (the pool has one turn per core).
+    #[doc(hidden)]
+    pub fn widen_pin_checks(&self, more: usize) {
+        self.pin_checks.add_permits(more);
+    }
+
     /// Whether the service has been asked to stop.
     pub fn is_stopping(&self) -> bool {
         self.shutting_down.load(std::sync::atomic::Ordering::Relaxed)
