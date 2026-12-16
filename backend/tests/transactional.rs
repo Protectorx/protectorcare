@@ -333,10 +333,16 @@ async fn every_other_template_needs_signed_in_staff() {
         (status, out),
         (StatusCode::BAD_REQUEST, json!({ "error": "templateName is required" }))
     );
-    let (status, _, _) = w
-        .send(Some(&admin.token), json!({ "templateName": "staff-message" }))
+    let (status, _, out) = w
+        .send(
+            Some(&admin.token),
+            json!({ "templateName": "staff-message", "recipientEmail": address(), "templateData": { "body": "  " } }),
+        )
         .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "an empty message");
+    assert_eq!(
+        (status, out),
+        (StatusCode::BAD_REQUEST, json!({ "error": "The message is empty" }))
+    );
 }
 
 #[tokio::test]
@@ -589,13 +595,23 @@ async fn invoice_notices_are_limited_and_go_only_to_the_senders_own_customers() 
     let manager = w.staff(&["manager"]).await;
     let other = w.staff(&["manager"]).await;
     let to = address();
-    // a customer of another organisation is not this one's customer
+    // a customer of another organisation (a participant there, and a partner there) is not this one's customer
     sqlx::query("insert into public.clients (tenant_id, name, email) values ($1, 'Someone', $2)")
         .bind(other.tenant)
         .bind(&to)
         .execute(&w.admin)
         .await
         .unwrap();
+    let partner_of_other = address();
+    sqlx::query("insert into public.partners (tenant_id, name, email) values ($1, 'Their partner', $2)")
+        .bind(other.tenant)
+        .bind(&partner_of_other)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    let to_partner =
+        json!({ "templateName": "invoice-notification", "recipientEmail": partner_of_other, "templateData": {} });
+    assert_eq!(w.send(Some(&manager.token), to_partner).await.0, StatusCode::FORBIDDEN);
     let body = json!({ "templateName": "invoice-notification", "recipientEmail": to, "templateData": { "invoiceNumber": "INV-9" } });
     assert_eq!(
         w.send(Some(&manager.token), body.clone()).await.0,
