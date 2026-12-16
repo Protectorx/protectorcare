@@ -689,3 +689,148 @@ async fn a_sandbox_client_creates_nothing() {
         .await;
     assert_eq!((again.status, again.body), (StatusCode::ACCEPTED, a.body));
 }
+
+#[tokio::test]
+async fn only_the_bearer_scheme_is_read() {
+    let w = world().await;
+    let i = w.integration(&ALL_SCOPES, false).await;
+    let token = w.token(&i).await;
+    for value in [token.clone(), format!("bearer {token}"), format!("Basic {token}")] {
+        let a = w
+            .request("GET", "/v1/shifts", None, &[("authorization", &value)], None)
+            .await;
+        is_problem(&a, StatusCode::UNAUTHORIZED, "unauthorized");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_booking_keeps_nothing_and_its_key_can_be_used_again() {
+    let w = world().await;
+    let i = w.integration(&ALL_SCOPES, false).await;
+    let token = w.token(&i).await;
+    let client = w.participant(i.tenant, "Pat").await;
+    let key = [("idempotency-key", "retry-after-fix")];
+    let mut bad = booking(client);
+    bad["clinic_address"] = json!("12 Main St\u{0}");
+    let a = w.request("POST", "/v1/bookings", Some(&token), &key, Some(bad)).await;
+    is_problem(&a, StatusCode::UNPROCESSABLE_ENTITY, "validation_failed");
+    let a = w
+        .request("POST", "/v1/bookings", Some(&token), &key, Some(booking(client)))
+        .await;
+    assert_eq!(
+        a.status,
+        StatusCode::CREATED,
+        "the key was not spent on the refusal: {}",
+        a.body
+    );
+    assert!(a.headers.get("idempotent-replay").is_none());
+    // a participant who has been archived cannot be booked
+    let archived = w.participant(i.tenant, "Archived").await;
+    sqlx::query("update public.clients set deleted_at = now() where id = $1")
+        .bind(archived)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    let a = w
+        .request(
+            "POST",
+            "/v1/bookings",
+            Some(&token),
+            &[("idempotency-key", "archived")],
+            Some(booking(archived)),
+        )
+        .await;
+    is_problem(&a, StatusCode::UNPROCESSABLE_ENTITY, "validation_failed");
+    // each answer is logged with its status
+    let statuses: Vec<Option<i32>> = w.logged(&i).await.into_iter().map(|l| l.2).collect();
+    assert_eq!(statuses, [Some(422), Some(201), Some(422)]);
+}
+
+#[tokio::test]
+async fn of_two_identical_bookings_at_once_one_is_the_replay() {
+    let w = world().await;
+    let i = w.integration(&ALL_SCOPES, false).await;
+    let token = w.token(&i).await;
+    let client = w.participant(i.tenant, "Pat").await;
+    let key = [("idempotency-key", "together")];
+    let (x, y) = tokio::join!(
+        w.request("POST", "/v1/bookings", Some(&token), &key, Some(booking(client))),
+        w.request("POST", "/v1/bookings", Some(&token), &key, Some(booking(client))),
+    );
+    let replays = [&x, &y]
+        .iter()
+        .filter(|a| a.headers.get("idempotent-replay").is_some())
+        .count();
+    assert_eq!(replays, 1);
+}
+
+#[tokio::test]
+async fn claims_without_a_creation_time_come_last_and_paging_ends() {
+    let w = world().await;
+    let i = w.integration(&ALL_SCOPES, false).await;
+    let token = w.token(&i).await;
+    let alice = w.participant(i.tenant, "Alice").await;
+    w.raw(
+        "insert into public.ndis_claims (tenant_id, client_id, support_item_number, total, created_at) \
+         values ($1, $2, '01_011_0107_1_1', 10.00, now()), ($1, $2, '01_011_0107_1_1', 12.50, null), \
+                ($1, $2, '01_011_0107_1_1', 7.10, null), ($1, $2, '01_011_0107_1_1', 3.00, now() - interval '1 day')",
+        &[i.tenant, alice],
+    )
+    .await;
+    for limit in [1, 2, 3] {
+        let claims = every_page(&w, "/v1/claims", &token, limit).await;
+        assert_eq!(claims.len(), 4, "limit {limit}");
+        let created: Vec<bool> = claims.iter().map(|c| c["created_at"].is_null()).collect();
+        assert_eq!(created, [false, false, true, true], "limit {limit}");
+    }
+}
+
+#[tokio::test]
+async fn amounts_and_columns_are_passed_on_as_written() {
+    let w = world().await;
+    let i = w.integration(&ALL_SCOPES, false).await;
+    let token = w.token(&i).await;
+    let alice = w.participant(i.tenant, "Alice").await;
+    w.raw(
+        "insert into public.ndis_claims (tenant_id, client_id, support_item_number, total, created_at) \
+         values ($1, $2, '01_011_0107_1_1', 10.00, now())",
+        &[i.tenant, alice],
+    )
+    .await;
+    let req = Request::builder()
+        .method("GET")
+        .uri("/functions/v1/public-api/v1/claims")
+        .header(IP_HEADER, &w.ip)
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    let res = app(w.state.clone()).oneshot(req).await.unwrap();
+    let text = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    assert!(text.contains("\"total\":10.00"), "{text}");
+    assert!(
+        text.find("\"id\"").unwrap() < text.find("\"client_id\"").unwrap(),
+        "columns in their order: {text}"
+    );
+}
+
+#[tokio::test]
+async fn forged_cursors_are_the_first_page() {
+    let w = world().await;
+    let i = w.integration(&ALL_SCOPES, false).await;
+    let token = w.token(&i).await;
+    w.participant(i.tenant, "Only One").await;
+    let cursors = [
+        base64_cursor(json!({ "c": "yesterday", "id": Uuid::new_v4() })),
+        base64_cursor(json!({ "pn": "x".repeat(501), "id": Uuid::new_v4() })),
+        base64_cursor(json!({ "pn": 7, "id": Uuid::new_v4() })),
+        base64_cursor(json!({ "id": "not-an-id" })),
+    ];
+    for c in &cursors {
+        for path in ["/v1/claims", "/v1/participants"] {
+            let a = w.get(&format!("{path}?cursor={c}"), &token).await;
+            assert_eq!(a.status, StatusCode::OK, "{path} {c}");
+        }
+        let a = w.get(&format!("/v1/participants?cursor={c}"), &token).await;
+        assert_eq!(a.body["data"].as_array().unwrap().len(), 1, "{c}");
+    }
+}

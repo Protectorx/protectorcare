@@ -26,6 +26,14 @@
 //!   before, most reached the database and answered 500.
 //! - A failure says `server_error` and nothing more: the edge function returned the database's own error text.
 //! - Cursors are compared with bound values in SQL, never spliced into a filter.
+//! - Text containing a NUL character is refused (422); before, it reached the database and answered 500.
+//! - The API answers no browser across origins: the service's own CORS settings apply (`ALLOWED_ORIGINS`), where
+//!   the edge function allowed any origin. It is for servers; a browser integration would need its own origin
+//!   allowed.
+//! - Appointment times must carry their time zone (RFC 3339, `2027-01-10T09:00:00+11:00`). The edge function took
+//!   a time without one as UTC, 10 or 11 hours off for Australia. A sandbox answer gives them back in UTC.
+//! - The keys of a problem document, `/v1/provider` and a sandbox booking come in alphabetical order; rows in
+//!   lists come as before.
 //! - `/v1/provider` reads the registration number from the organisation's NDIS registration and the ABN from
 //!   the organisation. The edge function read them from `compliance_business_profiles`, which is kept per email
 //!   address (it belongs to the compliance-pack purchase), so its lookup always failed: it answered both as
@@ -109,7 +117,7 @@ fn decode_cursor(raw: Option<&str>) -> Option<HashMap<String, String>> {
     if let Some(d) = out.get("d") {
         NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()?;
     }
-    if let Some(c) = out.get("c") {
+    if let Some(c) = out.get("c").filter(|c| !c.is_empty()) {
         timestamp(c)?;
     }
     Some(out)
@@ -274,10 +282,13 @@ async fn token(state: &AppState, ip: &ClientIp, body: &Bytes) -> Response {
                 .bind(TOKEN_REQUESTS_PER_MINUTE)
                 .fetch_one(&mut *tx)
                 .await?;
+        // counted and committed before the (slow) secret check, so the limit's lock is not held through it
+        tx.commit().await?;
         if within != Some(true) {
-            tx.commit().await?;
             return Ok(None);
         }
+        let mut tx = state.pool.begin().await?;
+        as_service(&mut tx).await?;
         let (issued,): (Option<Value>,) = sqlx::query_as("select public.issue_api_token($1, $2)")
             .bind(client_id)
             .bind(secret)
@@ -408,25 +419,41 @@ async fn provider(state: &AppState, client: &Client) -> Result<Response, sqlx::E
     ))
 }
 
-/// A page of rows as JSON (each row in its columns' order, as the data API wrote them), and the next cursor.
+/// A page of rows and the next cursor. Each row is passed on as the database wrote it (`row_to_json`): its
+/// columns in their order and its numbers as they are kept (`10.00` stays `10.00`), as the data API did.
 async fn page(
     state: &AppState,
     sql: &'static str,
     bind: impl FnOnce(
-        sqlx::query::QueryAs<'_, Postgres, (Value,), sqlx::postgres::PgArguments>,
-    ) -> sqlx::query::QueryAs<'_, Postgres, (Value,), sqlx::postgres::PgArguments>,
+        sqlx::query::QueryAs<'_, Postgres, (String,), sqlx::postgres::PgArguments>,
+    ) -> sqlx::query::QueryAs<'_, Postgres, (String,), sqlx::postgres::PgArguments>,
     limit: i64,
     cursor_of: impl Fn(&Value) -> String,
 ) -> Result<Response, sqlx::Error> {
     let mut tx = state.pool.begin().await?;
     as_service(&mut tx).await?;
-    let rows: Vec<(Value,)> = bind(sqlx::query_as(sql)).fetch_all(&mut *tx).await?;
+    let rows: Vec<(String,)> = bind(sqlx::query_as(sql)).fetch_all(&mut *tx).await?;
     tx.rollback().await?;
-    let mut rows: Vec<Value> = rows.into_iter().map(|(r,)| r).collect();
+    let mut rows: Vec<String> = rows.into_iter().map(|(r,)| r).collect();
     let more = rows.len() as i64 > limit;
     rows.truncate(limit as usize);
-    let next = if more { rows.last().map(&cursor_of) } else { None };
-    Ok(ok(StatusCode::OK, &json!({ "data": rows, "next_cursor": next })))
+    let next = if more {
+        rows.last()
+            .and_then(|r| serde_json::from_str::<Value>(r).ok())
+            .map(|r| cursor_of(&r))
+    } else {
+        None
+    };
+    let body = format!(
+        "{{\"data\":[{}],\"next_cursor\":{}}}",
+        rows.join(","),
+        serde_json::to_string(&next).unwrap_or_else(|_| "null".into())
+    );
+    let mut response = (StatusCode::OK, body).into_response();
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    Ok(response)
 }
 
 fn text_of(row: &Value, k: &str) -> String {
@@ -446,7 +473,7 @@ async fn shifts(state: &AppState, client: &Client, query: &HashMap<String, Strin
     });
     page(
         state,
-        "select row_to_json(s)::jsonb from (select id, client_id, employee_id, shift_date, start_time, end_time, status, \
+        "select row_to_json(s)::text from (select id, client_id, employee_id, shift_date, start_time, end_time, status, \
                 is_sleepover, created_at from public.client_shifts \
           where tenant_id = $1 and ($2::date is null or (shift_date, id) < ($2, $3)) \
           order by shift_date desc, id desc limit $4) s",
@@ -457,20 +484,38 @@ async fn shifts(state: &AppState, client: &Client, query: &HashMap<String, Strin
     .await
 }
 
-/// `GET /v1/claims`: newest first, by creation then id.
+/// `GET /v1/claims`: newest first, by creation then id; a claim with no creation time comes last. (The edge
+/// function put those first, and a page that ended on one gave a cursor that led back to the first page.)
 async fn claims(state: &AppState, client: &Client, query: &HashMap<String, String>) -> Result<Response, sqlx::Error> {
     let limit = page_size(query);
     let cursor =
         decode_cursor(query.get("cursor").map(String::as_str)).filter(|c| c.contains_key("c") && c.contains_key("id"));
-    let after = cursor.map(|c| (timestamp(&c["c"]).unwrap(), Uuid::parse_str(&c["id"]).unwrap()));
+    // (created at, or none for a claim without one; id)
+    let after = cursor.and_then(|c| {
+        let at = if c["c"].is_empty() {
+            None
+        } else {
+            Some(timestamp(&c["c"])?)
+        };
+        Some((at, Uuid::parse_str(&c["id"]).ok()?))
+    });
     page(
         state,
-        "select row_to_json(c)::jsonb from (select id, client_id, support_item_number, quantity, unit_price, total, status, \
+        "select row_to_json(c)::text from (select id, client_id, support_item_number, quantity, unit_price, total, status, \
                 payment_status, claim_date, supports_delivered_from, supports_delivered_to, claim_reference, claim_type, \
                 created_at from public.ndis_claims \
-          where tenant_id = $1 and ($2::timestamptz is null or (created_at, id) < ($2, $3)) \
-          order by created_at desc, id desc limit $4) c",
-        |q| q.bind(client.tenant).bind(after.map(|a| a.0)).bind(after.map(|a| a.1)).bind(limit + 1),
+          where tenant_id = $1 \
+            and (not $4 \
+                 or ($2::timestamptz is not null and (created_at < $2 or (created_at = $2 and id < $3) or created_at is null)) \
+                 or ($2::timestamptz is null and created_at is null and id < $3)) \
+          order by created_at desc nulls last, id desc limit $5) c",
+        |q| {
+            q.bind(client.tenant)
+                .bind(after.and_then(|a| a.0))
+                .bind(after.map(|a| a.1))
+                .bind(after.is_some())
+                .bind(limit + 1)
+        },
         limit,
         |row| encode_cursor(&[("c", &text_of(row, "created_at")), ("id", &text_of(row, "id"))]),
     )
@@ -489,7 +534,7 @@ async fn participants(
     let after_name = cursor.as_ref().map(|c| c.get("pn").cloned().unwrap_or_default());
     page(
         state,
-        "select row_to_json(p)::jsonb from public.api_list_participants($1, $2, $3, $4::int) p",
+        "select row_to_json(p)::text from public.api_list_participants($1, $2, $3, $4::int) p",
         |q| q.bind(client.tenant).bind(after_name).bind(after_id).bind(limit + 1),
         limit,
         |row| encode_cursor(&[("pn", &text_of(row, "name")), ("id", &text_of(row, "id"))]),
@@ -507,8 +552,10 @@ fn invalid(detail: &str) -> Response {
 fn optional_text(body: &Value, k: &str, max: usize) -> Result<Option<String>, Response> {
     match body.get(k) {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) if s.chars().count() <= max => Ok(Some(s.clone())),
-        Some(_) => Err(invalid(&format!("{k} must be text of at most {max} characters"))),
+        Some(Value::String(s)) if s.chars().count() <= max && !s.contains('\0') => Ok(Some(s.clone())),
+        Some(_) => Err(invalid(&format!(
+            "{k} must be text of at most {max} characters, with no NUL"
+        ))),
     }
 }
 
@@ -683,7 +730,7 @@ fn booking_record(client: &Client, body: &Value) -> Result<Booking, Response> {
         .and_then(|s| Uuid::parse_str(s).ok())
         .ok_or_else(|| invalid("client_id is not a participant of this organisation"))?;
     let clinic_name = match &body["clinic_name"] {
-        Value::String(s) => s.chars().take(200).collect(),
+        Value::String(s) if !s.contains('\0') => s.chars().take(200).collect(),
         _ => return Err(invalid("clinic_name must be text")),
     };
     let time = |k: &str| body[k].as_str().and_then(timestamp);
