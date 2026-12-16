@@ -9,19 +9,26 @@
 //!
 //! Different from the edge function, on purpose:
 //!
-//! - It runs as the caller, so the schema's policies decide what they may read and write (as for the same
-//!   writes from the app's screens). The edge function wrote as the service for any member of the organisation.
-//!   An auditor is still told plainly that auditors cannot (403 `auditor_read_only`).
+//! - Staff only: a manager or administrator of the organisation (`is_tenant_staff`). The edge function let any
+//!   member run it, a family-portal login included. It runs as the caller, so the schema's policies also decide
+//!   what they may read and write. An auditor is still told plainly that auditors cannot (403
+//!   `auditor_read_only`), and a write the policies refuse ends the run with 403 instead of passing as "nothing
+//!   due". Any other rule that could not be ordered is counted in `failed` (new in the answer).
 //! - A signed-out or expired session is refused (the edge function only read the token).
-//! - One run at a time per organisation, and each rule's order is made whole or not at all (its order, its line,
-//!   its total and its note together). Two runs at once could each make an order for the same product, and a
-//!   failure part-way left an order with no line or no total.
+//! - One run at a time per organisation (another arriving meanwhile is told so: 409 `already_running`), and each
+//!   rule's order is made whole or not at all (its order, its line, its total and its note together). Two runs at
+//!   once could each make an order for the same product, and a failure part-way left an order with no line or no
+//!   total.
+//! - The order records who made it (`created_by`).
 //! - An order that was deleted does not count as open for its product. The next number follows the highest
 //!   `PO-AUTO-` number already used, so a deleted order does not make a duplicate.
-//! - The rule's vendor must belong to the organisation (as before), and so must the product, which must not be
-//!   deleted.
+//! - The rule's vendor must belong to the organisation (as before) and not be deleted, and so must the product.
+//! - `POST` only.
 //!
-//! There is no schedule: nothing in the schema runs this on a timer, and nothing in the app calls it yet.
+//! There is no schedule: nothing in the schema runs this on a timer, and nothing in the app calls it yet. (A
+//! migration re-pointed an hourly `auto-reorder-check` job made in the hosted dashboard, if one existed; it posted
+//! with the service key, which names no user, so the edge function always refused it. Reordering has never run
+//! on a timer.)
 
 use super::FnError;
 use crate::{AppState, auth::Caller, db, error::ApiError};
@@ -72,6 +79,10 @@ pub(crate) async fn handle(
     let Some(tenant) = tenant else {
         return Err(FnError::new(StatusCode::FORBIDDEN, "Forbidden: no tenant", None));
     };
+    let (staff,): (bool,) = sqlx::query_as("select public.is_tenant_staff(auth.uid())")
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal)?;
     if auditor {
         return Err(FnError::with_body(
             StatusCode::FORBIDDEN,
@@ -79,12 +90,27 @@ pub(crate) async fn handle(
                     "message": "Tier 1 auditor access is read-only — this action cannot be performed." }),
         ));
     }
+    if !staff {
+        return Err(FnError::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            Some("Only managers and administrators can run reorders."),
+        ));
+    }
     // one run at a time for an organisation: two would each see no open order and both make one
-    sqlx::query("select pg_advisory_xact_lock(hashtextextended('auto-reorder:' || $1::text, 0))")
-        .bind(tenant)
-        .execute(&mut *tx)
-        .await
-        .map_err(internal)?;
+    let (ours,): (bool,) =
+        sqlx::query_as("select pg_try_advisory_xact_lock(hashtextextended('auto-reorder:' || $1::text, 0))")
+            .bind(tenant)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(internal)?;
+    if !ours {
+        return Err(FnError::new(
+            StatusCode::CONFLICT,
+            "already_running",
+            Some("A reorder run for this organisation is already under way."),
+        ));
+    }
     // rule, product, product name, stock, minimum, quantity to order, vendor
     type Row = (Uuid, Uuid, String, i32, i32, i32, Option<Uuid>);
     let due: Vec<Row> = sqlx::query_as(
@@ -93,7 +119,7 @@ pub(crate) async fn handle(
            join public.products p on p.id = r.product_id and p.tenant_id = r.tenant_id and p.deleted_at is null \
            left join public.partners v on v.id = r.vendor_id \
           where r.tenant_id = $1 and r.is_active and p.stock_qty <= r.min_qty \
-            and (r.vendor_id is null or v.tenant_id = r.tenant_id) \
+            and (r.vendor_id is null or (v.tenant_id = r.tenant_id and v.deleted_at is null)) \
             and not exists (select 1 from public.purchase_orders o \
                               join public.purchase_order_items i on i.order_id = o.id \
                              where o.tenant_id = r.tenant_id and o.deleted_at is null \
@@ -120,23 +146,33 @@ pub(crate) async fn handle(
         .collect();
 
     let mut made = Vec::new();
+    let mut failed = 0;
     for rule in &due {
-        // each order whole or not at all; one that fails is passed over, as before
+        // each order whole or not at all; one that fails is passed over and counted
         let mut savepoint = sqlx::Acquire::begin(&mut *tx).await.map_err(internal)?;
         match order(&mut savepoint, tenant, who.user_id, rule).await {
             Ok(number) => {
                 savepoint.commit().await.map_err(internal)?;
                 made.push(number);
             }
+            Err(e) if e.as_database_error().and_then(|d| d.code()).as_deref() == Some("42501") => {
+                // the schema refuses this caller the write: nothing is kept, and they are told
+                return Err(FnError::new(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    Some("Your access does not allow creating purchase orders."),
+                ));
+            }
             Err(e) => {
                 tracing::error!(error = %e, rule = %rule.rule, "auto-reorder: no order made for this rule");
                 savepoint.rollback().await.map_err(internal)?;
+                failed += 1;
             }
         }
     }
     tx.commit().await.map_err(internal)?;
     Ok(Json(
-        json!({ "success": true, "pos_created": made.len(), "details": made }),
+        json!({ "success": true, "pos_created": made.len(), "details": made, "failed": failed }),
     ))
 }
 
@@ -146,14 +182,15 @@ async fn order(
     user: Uuid,
     rule: &Due,
 ) -> Result<String, sqlx::Error> {
-    let (next,): (i64,) = sqlx::query_as(
-        "select greatest(count(*), coalesce(max((substring(order_number from '^PO-AUTO-([0-9]{1,9})$'))::bigint), 0)) + 1 \
-           from public.purchase_orders where tenant_id = $1",
+    let (number,): (String,) = sqlx::query_as(
+        "select 'PO-AUTO-' || case when length(n) < 4 then lpad(n, 4, '0') else n end \
+           from (select (greatest(count(*)::numeric, \
+                         coalesce(max((substring(order_number from '^PO-AUTO-([0-9]+)$'))::numeric), 0)) + 1)::text as n \
+                   from public.purchase_orders where tenant_id = $1) x",
     )
     .bind(tenant)
     .fetch_one(&mut **tx)
     .await?;
-    let number = format!("PO-AUTO-{next:04}");
     let note = format!(
         "Auto-generated: {} stock ({}) below minimum ({})",
         rule.product_name, rule.stock, rule.min_qty

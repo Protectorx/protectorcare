@@ -131,7 +131,7 @@ async fn products_at_their_minimum_get_a_draft_order_once() {
     assert_eq!(status, StatusCode::OK, "{out}");
     assert_eq!(
         out,
-        json!({ "success": true, "pos_created": 2, "details": ["PO-AUTO-0001", "PO-AUTO-0002"] })
+        json!({ "success": true, "pos_created": 2, "details": ["PO-AUTO-0001", "PO-AUTO-0002"], "failed": 0 })
     );
     assert_eq!(
         w.orders(tenant).await,
@@ -210,13 +210,21 @@ async fn only_this_organisations_active_rules_with_its_own_products_and_vendors(
         .unwrap();
     let other_product = w.product(other, "Theirs", 0, 1.0).await;
     w.rule(other, other_product, 5, 1, None, true).await;
-    let (token, _) = w.member(Some(tenant), &["employee"]).await;
+    // a rule that points at another organisation's product
+    let foreign_product = w.product(other, "Not ours", 0, 1.0).await;
+    sqlx::query("insert into public.reorder_rules (tenant_id, product_id, min_qty, reorder_qty) values ($1, $2, 5, 1)")
+        .bind(tenant)
+        .bind(foreign_product)
+        .execute(&w.admin)
+        .await
+        .ok(); // the schema may refuse it outright; either way nothing is ordered
+    let (token, _) = w.member(Some(tenant), &["manager"]).await;
     let (status, out) = w.run(Some(&token)).await;
     assert_eq!(
         (status, out),
         (
             StatusCode::OK,
-            json!({ "success": true, "pos_created": 0, "details": [] })
+            json!({ "success": true, "pos_created": 0, "details": [], "failed": 0 })
         )
     );
     assert!(
@@ -280,5 +288,159 @@ async fn who_may_run_it() {
     assert!(
         w.orders(tenant).await.is_empty(),
         "nothing was ordered by any refused run"
+    );
+}
+
+#[tokio::test]
+async fn only_managers_and_administrators_may_run_it() {
+    let w = world().await;
+    let tenant = w.tenant().await;
+    let p = w.product(tenant, "Gloves", 0, 1.0).await;
+    w.rule(tenant, p, 5, 1, None, true).await;
+    for roles in [&["employee"][..], &["family"], &["viewer"], &[]] {
+        let (token, _) = w.member(Some(tenant), roles).await;
+        let (status, out) = w.run(Some(&token)).await;
+        assert_eq!(
+            (status, &out["error"]),
+            (StatusCode::FORBIDDEN, &json!("forbidden")),
+            "{roles:?}"
+        );
+    }
+    assert!(w.orders(tenant).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_run_already_under_way_is_said_so() {
+    let w = world().await;
+    let tenant = w.tenant().await;
+    let p = w.product(tenant, "Gloves", 0, 1.0).await;
+    w.rule(tenant, p, 5, 1, None, true).await;
+    let (token, _) = w.member(Some(tenant), &["manager"]).await;
+    // another run holds the organisation's turn
+    let mut other_run = w.admin.begin().await.unwrap();
+    sqlx::query("select pg_advisory_xact_lock(hashtextextended('auto-reorder:' || $1::text, 0))")
+        .bind(tenant)
+        .execute(&mut *other_run)
+        .await
+        .unwrap();
+    let (status, out) = w.run(Some(&token)).await;
+    assert_eq!(
+        (status, &out["error"]),
+        (StatusCode::CONFLICT, &json!("already_running"))
+    );
+    other_run.rollback().await.unwrap();
+    let (status, out) = w.run(Some(&token)).await;
+    assert_eq!((status, &out["pos_created"]), (StatusCode::OK, &json!(1)));
+}
+
+#[tokio::test]
+async fn a_rule_that_cannot_be_ordered_is_counted_and_leaves_nothing() {
+    let w = world().await;
+    let tenant = w.tenant().await;
+    let good = w.product(tenant, "Good", 0, 1.0).await;
+    let bad = w.product(tenant, "Bad", 0, 1.0).await;
+    let bad_rule = w.rule(tenant, bad, 5, 1, None, true).await;
+    w.rule(tenant, good, 5, 1, None, true).await;
+    let function = format!("refuse_{}", Uuid::new_v4().simple());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "create function public.{function}() returns trigger language plpgsql as $$ begin \
+           if new.product_id = '{bad}' then raise exception 'no line for this product'; end if; return new; end $$; \
+         create trigger {function} before insert on public.purchase_order_items for each row execute function public.{function}();"
+    )))
+    .execute(&w.admin)
+    .await
+    .unwrap();
+    let (token, _) = w.member(Some(tenant), &["manager"]).await;
+    let (status, out) = w.run(Some(&token)).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "drop trigger {function} on public.purchase_order_items; drop function public.{function}();"
+    )))
+    .execute(&w.admin)
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!((&out["pos_created"], &out["failed"]), (&json!(1), &json!(1)));
+    let orders = w.orders(tenant).await;
+    assert_eq!(orders.len(), 1);
+    assert_eq!(orders[0].4, good);
+    let (bare, triggered, notes): (i64, bool, i64) = sqlx::query_as(
+        "select (select count(*) from public.purchase_orders where tenant_id = $1), \
+                (select last_triggered_at is not null from public.reorder_rules where id = $2), \
+                (select count(*) from public.activities where tenant_id = $1 and entity_type = 'purchase_order')",
+    )
+    .bind(tenant)
+    .bind(bad_rule)
+    .fetch_one(&w.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        (bare, triggered, notes),
+        (1, false, 1),
+        "nothing of the failed rule's order is kept"
+    );
+}
+
+#[tokio::test]
+async fn which_orders_count_as_open_and_how_numbers_go_on() {
+    let w = world().await;
+    let tenant = w.tenant().await;
+    let (token, _) = w.member(Some(tenant), &["company_admin"]).await;
+    let manager_id: Uuid = sqlx::query_scalar(
+        "select p.id from public.profiles p join public.user_roles r on r.user_id = p.id \
+          where p.tenant_id = $1 and r.role = 'company_admin'",
+    )
+    .bind(tenant)
+    .fetch_one(&w.admin)
+    .await
+    .unwrap();
+    // one product per status of an existing order for it; and a hand-made order numbered out of sequence
+    let mut expected_due = Vec::new();
+    for (n, status) in ["draft", "sent", "confirmed", "received", "billed", "cancelled"]
+        .iter()
+        .enumerate()
+    {
+        let product = w.product(tenant, &format!("P{n} {status}"), 0, 1.0).await;
+        w.rule(tenant, product, 1, 1, None, true).await;
+        let order: Uuid = sqlx::query_scalar(
+            "insert into public.purchase_orders (tenant_id, order_number, status) values ($1, $2, $3::purchase_status) returning id",
+        )
+        .bind(tenant)
+        .bind(if n == 0 { "PO-AUTO-0041".to_string() } else { format!("HAND-{n}") })
+        .bind(status)
+        .fetch_one(&w.admin)
+        .await
+        .unwrap();
+        sqlx::query("insert into public.purchase_order_items (order_id, product_id, quantity) values ($1, $2, 1)")
+            .bind(order)
+            .bind(product)
+            .execute(&w.admin)
+            .await
+            .unwrap();
+        if ["received", "billed", "cancelled"].contains(status) {
+            expected_due.push(product);
+        }
+    }
+    let (status, out) = w.run(Some(&token)).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(
+        out["details"],
+        json!(["PO-AUTO-0042", "PO-AUTO-0043", "PO-AUTO-0044"]),
+        "after the highest used"
+    );
+    let made: Vec<(Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+        "select i.product_id, o.created_by, a.created_by from public.purchase_orders o \
+           join public.purchase_order_items i on i.order_id = o.id \
+           left join public.activities a on a.entity_id = o.id and a.entity_type = 'purchase_order' \
+          where o.tenant_id = $1 and o.order_number like 'PO-AUTO-004_' and o.order_number <> 'PO-AUTO-0041' \
+          order by o.order_number",
+    )
+    .bind(tenant)
+    .fetch_all(&w.admin)
+    .await
+    .unwrap();
+    assert_eq!(made.iter().map(|m| m.0).collect::<Vec<_>>(), expected_due);
+    assert!(
+        made.iter().all(|m| m.1 == Some(manager_id) && m.2 == Some(manager_id)),
+        "made by the caller"
     );
 }
