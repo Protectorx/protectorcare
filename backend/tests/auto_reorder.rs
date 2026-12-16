@@ -243,11 +243,17 @@ async fn two_runs_at_once_order_each_product_once() {
     }
     let (token, _) = w.member(Some(tenant), &["company_admin"]).await;
     let (a, b) = tokio::join!(w.run(Some(&token)), w.run(Some(&token)));
-    assert_eq!((a.0, b.0), (StatusCode::OK, StatusCode::OK));
-    assert_eq!(
-        a.1["pos_created"].as_i64().unwrap() + b.1["pos_created"].as_i64().unwrap(),
-        3
-    );
+    // each is either served, or told another run is under way; between them each product is ordered once
+    let mut created = 0;
+    for (status, out) in [&a, &b] {
+        match *status {
+            StatusCode::OK => created += out["pos_created"].as_i64().unwrap(),
+            StatusCode::CONFLICT => assert_eq!(out["error"], "already_running"),
+            other => panic!("{other}: {out}"),
+        }
+    }
+    assert!(a.0 == StatusCode::OK || b.0 == StatusCode::OK, "{a:?} {b:?}");
+    assert_eq!(created, 3);
     let numbers: Vec<String> = w.orders(tenant).await.into_iter().map(|o| o.0).collect();
     assert_eq!(numbers, ["PO-AUTO-0001", "PO-AUTO-0002", "PO-AUTO-0003"]);
 }
