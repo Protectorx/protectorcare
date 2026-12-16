@@ -331,3 +331,35 @@ Thank you for your business.\n\n— The {company} Team"
         text,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_family_access_email_escapes_what_it_is_given() {
+        let r = family_access(&FamilyAccess {
+            organisation: "Harbour & Co",
+            name: "<b>Dana</b>",
+            participant: "Sarah \"Sal\"",
+            link: "https://app.example.test/family-portal?token=a&b",
+            token: "a&b",
+        });
+        assert_eq!(r.subject, "Your Harbour & Co Family Portal access");
+        assert_eq!(
+            r.text,
+            "Open the Family Portal: https://app.example.test/family-portal?token=a&b\n\nOr paste this access code: a&b"
+        );
+        assert!(
+            r.html
+                .contains("<h2 style=\"color:#ec3013\">Harbour &amp; Co — Family Portal access</h2>")
+        );
+        assert!(r.html.contains("<p>Hi &lt;b&gt;Dana&lt;/b&gt;,</p>"));
+        assert!(r.html.contains("access to Sarah &quot;Sal&quot;'s care information"));
+        assert!(
+            r.html
+                .contains("href=\"https://app.example.test/family-portal?token=a&amp;b\"")
+        );
+        assert!(!r.html.contains("<b>"));
+    }
+}
