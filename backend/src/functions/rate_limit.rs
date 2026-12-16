@@ -18,7 +18,8 @@ const WINDOW: Duration = Duration::from_secs(60);
 const AUTH_ACTIONS: [&str; 4] = ["login", "signup", "password_reset", "demo_request"];
 const AUTH_MAX: u32 = 20;
 const DEFAULT_MAX: u32 = 100;
-/// The identifier is whatever the caller sends, so the table is bounded. When it is full, expired keys are dropped
+/// The identifier may be whatever the caller sends (the `rate-limit` route; submit-form keeps a table of its own,
+/// keyed by network), so the table is bounded. When it is full, expired keys are dropped
 /// (at most once a window); if it is still full, a key not already in it is simply not counted. Counts already
 /// being kept are never thrown away, so nobody can reset them by flooding the table.
 const MAX_KEYS: usize = 50_000;
@@ -37,8 +38,42 @@ pub(crate) struct RateLimiter {
 
 impl RateLimiter {
     /// Count one more for `key` and say whether it is still within `max` for the current window.
-    fn hit(&self, key: String, max: u32, now: Instant) -> (bool, u32) {
-        let mut counts = self.counts.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    pub(crate) fn hit(&self, key: String, max: u32, now: Instant) -> (bool, u32) {
+        Self::count(&mut self.lock(), key, max, now)
+    }
+
+    /// Count an attempt by a network and by the wider networks it is part of (`chain`, narrowest first, each with
+    /// its limit), under one lock, and say whether all were within their limits. While any wider one is already at
+    /// its limit nothing is counted, so a wider network that is full adds none of its parts to the table; otherwise
+    /// each is counted in turn, a wider one only if the narrower was within its own, so one part over its limit
+    /// uses none of what the wider networks leave its other parts.
+    pub(crate) fn hit_chain(&self, chain: &[(&str, u32)], now: Instant) -> bool {
+        let mut counts = self.lock();
+        if chain
+            .iter()
+            .skip(1)
+            .any(|(key, max)| Self::used(&counts, key, now) >= *max)
+        {
+            return false;
+        }
+        chain
+            .iter()
+            .all(|(key, max)| Self::count(&mut counts, (*key).to_string(), *max, now).0)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Counts> {
+        self.counts.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// How many `key` has used in its current window.
+    fn used(counts: &Counts, key: &str, now: Instant) -> u32 {
+        counts
+            .by_key
+            .get(key)
+            .map_or(0, |(used, resets_at)| if now > *resets_at { 0 } else { *used })
+    }
+
+    fn count(counts: &mut Counts, key: String, max: u32, now: Instant) -> (bool, u32) {
         if counts.by_key.len() >= MAX_KEYS && !counts.by_key.contains_key(&key) {
             if counts.swept_at.is_none_or(|at| now.duration_since(at) >= WINDOW) {
                 counts.by_key.retain(|_, (_, resets_at)| *resets_at >= now);

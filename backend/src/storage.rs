@@ -45,7 +45,8 @@
 //!   If the row cannot be written, or the transaction is not committed (an error, or the function dropping it),
 //!   the bytes are taken out of the store again. Storing and committing are finished even if the request that
 //!   asked for them goes away meanwhile. A function that holds a large file in memory should take an upload
-//!   place first ([`upload_place`]), as the upload route does.
+//!   place first ([`upload_place`]), as the upload route does; one that anyone may call without signing in
+//!   (submit-form) takes one of its own instead (`AppState::form_documents`), so that it can never hold these.
 //!
 //! Neither ever returns the database's or the store's own error text: [`FileError`] says what kind of failure it
 //! was, and the cause is logged.

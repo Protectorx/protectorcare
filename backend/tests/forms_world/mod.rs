@@ -119,18 +119,27 @@ impl World {
     /// Take away everything the test put in the development database: every row of its organisations, in every
     /// table that has one, and its people.
     pub async fn done(self) {
-        let tenants = self.tenants.lock().unwrap().clone();
-        let users = self.users.lock().unwrap().clone();
+        let (tenants, users) = self.created();
+        Self::remove(&self.admin, &tenants, &users).await;
+    }
+
+    /// The organisations and people put in so far.
+    pub fn created(&self) -> (Vec<Uuid>, Vec<Uuid>) {
+        (self.tenants.lock().unwrap().clone(), self.users.lock().unwrap().clone())
+    }
+
+    /// Take away these organisations, every row of them in every table that has one, and these people.
+    pub async fn remove(admin: &PgPool, tenants: &[Uuid], users: &[Uuid]) {
         let tables: Vec<(String,)> = sqlx::query_as(
             "select c.table_name::text from information_schema.columns c \
                join information_schema.tables t on t.table_schema = c.table_schema and t.table_name = c.table_name \
               where c.table_schema = 'public' and c.column_name = 'tenant_id' and t.table_type = 'BASE TABLE' \
               order by 1",
         )
-        .fetch_all(&self.admin)
+        .fetch_all(admin)
         .await
         .unwrap();
-        let mut tx = self.admin.begin().await.unwrap();
+        let mut tx = admin.begin().await.unwrap();
         sqlx::query("set local session_replication_role = replica")
             .execute(&mut *tx)
             .await
@@ -139,13 +148,13 @@ impl World {
             sqlx::query(sqlx::AssertSqlSafe(format!(
                 "delete from public.\"{table}\" where tenant_id = any($1)"
             )))
-            .bind(&tenants)
+            .bind(tenants)
             .execute(&mut *tx)
             .await
             .unwrap();
         }
         sqlx::query("delete from public.tenants where id = any($1)")
-            .bind(&tenants)
+            .bind(tenants)
             .execute(&mut *tx)
             .await
             .unwrap();
@@ -156,7 +165,7 @@ impl World {
             "delete from auth.users where id = any($1)",
         ] {
             sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(&users)
+                .bind(users)
                 .execute(&mut *tx)
                 .await
                 .unwrap();

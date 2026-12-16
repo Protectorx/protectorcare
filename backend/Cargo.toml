@@ -35,6 +35,8 @@ bcrypt = "0.19.3"
 hex = "0.4.3"
 http-body-util = "0.1.5"
 sha2 = "0.11.3"
+# a paused clock, for time limits of minutes
+tokio = { version = "1.54.1", features = ["test-util"] }
 tower = { version = "0.5.3", features = ["util"] }
 
 # RSA key generation (only tests generate keys) is very slow without optimisation.
