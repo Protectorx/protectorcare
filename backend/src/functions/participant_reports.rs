@@ -337,15 +337,16 @@ fn decode_file(encoded: &str) -> Decoded {
     }
 }
 
-/// One of a user's requests in progress that may be large; given back when dropped.
-struct UserShare {
+/// One of a user's requests in progress that may be large; given back when dropped. Counted across every function
+/// that takes one (participant reports, the NDIS price guide import).
+pub(super) struct UserShare {
     held: Arc<Mutex<HashMap<Uuid, usize>>>,
     user: Uuid,
 }
 
 impl UserShare {
     /// `None` when the user already has `LARGE_REQUESTS_PER_USER` in progress.
-    fn take(state: &AppState, user: Uuid) -> Option<Self> {
+    pub(super) fn take(state: &AppState, user: Uuid) -> Option<Self> {
         let mut held = state.uploads_by_user.lock().unwrap_or_else(PoisonError::into_inner);
         let count = held.entry(user).or_default();
         if *count >= LARGE_REQUESTS_PER_USER {

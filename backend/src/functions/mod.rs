@@ -3,6 +3,7 @@
 //! been ported yet answers 404.
 
 mod auto_reorder;
+mod demo_request;
 mod family;
 mod family_chat;
 mod family_data;
@@ -12,6 +13,7 @@ mod onboard;
 mod participant_reports;
 mod payslips;
 mod portal_document;
+mod price_guide;
 mod public_api;
 mod qualification_link;
 mod rate_limit;
@@ -19,7 +21,9 @@ mod reports;
 mod send_family_access;
 mod ses_feedback;
 mod statement_resend;
+mod super_batch;
 mod transactional;
+mod trial_plan;
 mod unsubscribe;
 
 pub(crate) use rate_limit::RateLimiter;
@@ -67,6 +71,10 @@ pub fn router() -> Router<AppState> {
         .route("/qualification-signed-url", post(qualification_link::handle))
         .route("/mportal-document-url", post(portal_document::handle))
         .route("/participant-reports", post(participant_reports::handle))
+        .route("/trial-set-plan", post(trial_plan::handle))
+        .route("/submit-super-batch", post(super_batch::handle))
+        .route("/fetch-ndis-price-guide", post(price_guide::handle))
+        .route("/submit-demo-request", post(demo_request::handle))
         .route(
             "/family-portal-data",
             post(family_data::handle).layer(DefaultBodyLimit::max(FAMILY_BODY_BYTES)),
@@ -156,6 +164,31 @@ pub(crate) const SMALL_REQUEST_BYTES: usize = 4 * 1024;
 /// (or did not arrive whole).
 pub(crate) async fn read_body(request: axum::extract::Request, limit: usize) -> Option<axum::body::Bytes> {
     axum::body::to_bytes(request.into_body(), limit).await.ok()
+}
+
+/// How long a small request (a form's few fields) may take to arrive.
+pub(crate) const SMALL_RECEIVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Why a request's body was not read.
+pub(crate) enum Unread {
+    /// Larger than the limit, or it did not arrive whole.
+    TooLarge,
+    /// It did not arrive in time.
+    TooSlow,
+}
+
+/// A request's body, at most `limit` bytes, arriving within `within`. The sender decides how long a body takes, so
+/// nothing the service has few of (a database connection, a transaction) may be held while it is read.
+pub(crate) async fn receive(
+    body: axum::body::Body,
+    limit: usize,
+    within: std::time::Duration,
+) -> Result<axum::body::Bytes, Unread> {
+    match tokio::time::timeout(within, axum::body::to_bytes(body, limit)).await {
+        Ok(Ok(bytes)) => Ok(bytes),
+        Ok(Err(_)) => Err(Unread::TooLarge),
+        Err(_) => Err(Unread::TooSlow),
+    }
 }
 
 /// An id written as the app writes them (`8-4-4-4-12` hexadecimal digits), as the edge functions checked it.
