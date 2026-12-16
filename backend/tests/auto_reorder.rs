@@ -444,3 +444,55 @@ async fn which_orders_count_as_open_and_how_numbers_go_on() {
         "made by the caller"
     );
 }
+
+#[tokio::test]
+async fn a_deleted_vendor_is_not_ordered_from() {
+    let w = world().await;
+    let tenant = w.tenant().await;
+    let vendor = w.vendor(tenant).await;
+    sqlx::query("update public.partners set deleted_at = now() where id = $1")
+        .bind(vendor)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    let p = w.product(tenant, "Gloves", 0, 1.0).await;
+    w.rule(tenant, p, 5, 1, Some(vendor), true).await;
+    let (token, _) = w.member(Some(tenant), &["manager"]).await;
+    let (status, out) = w.run(Some(&token)).await;
+    assert_eq!((status, &out["pos_created"]), (StatusCode::OK, &json!(0)));
+}
+
+#[tokio::test]
+async fn a_write_the_schema_refuses_ends_the_run() {
+    let w = world().await;
+    let tenant = w.tenant().await;
+    let p = w.product(tenant, "Gloves", 0, 1.0).await;
+    let q = w.product(tenant, "Masks", 0, 1.0).await;
+    w.rule(tenant, p, 5, 1, None, true).await;
+    w.rule(tenant, q, 5, 1, None, true).await;
+    // the schema refuses this organisation's purchase orders (as a policy or a guard would)
+    let function = format!("deny_{}", Uuid::new_v4().simple());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "create function public.{function}() returns trigger language plpgsql as $$ begin \
+           if new.tenant_id = '{tenant}' and new.order_number <> 'x' then \
+             raise exception 'not allowed' using errcode = '42501'; end if; return new; end $$; \
+         create trigger {function} before insert on public.purchase_orders for each row execute function public.{function}();"
+    )))
+    .execute(&w.admin)
+    .await
+    .unwrap();
+    let (token, _) = w.member(Some(tenant), &["manager"]).await;
+    let (status, out) = w.run(Some(&token)).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "drop trigger {function} on public.purchase_orders; drop function public.{function}();"
+    )))
+    .execute(&w.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        (status, &out["error"]),
+        (StatusCode::FORBIDDEN, &json!("forbidden")),
+        "{out}"
+    );
+    assert!(w.orders(tenant).await.is_empty());
+}
