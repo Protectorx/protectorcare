@@ -228,6 +228,33 @@ impl World {
         (parts.status, parts.headers, body.collect().await.unwrap().to_bytes())
     }
 
+    /// A request with this body as it is, and its answer.
+    async fn send(&self, token: Option<&str>, body: impl Into<Body>) -> (StatusCode, Value) {
+        let mut request = Request::builder().method("POST").uri(URL);
+        if let Some(token) = token {
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
+        let response = app(self.state.clone())
+            .oneshot(request.body(body.into()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    /// The opens recorded for a qualification: by whom, in which organisation, and what was recorded.
+    async fn opens(&self, qualification: Uuid) -> Vec<(Uuid, Option<Uuid>, String, Value)> {
+        sqlx::query_as(
+            "select tenant_id, user_id, entity_type, new_data from public.audit_logs \
+              where action = 'auditor_document_opened' and entity_id = $1 order by created_at",
+        )
+        .bind(qualification)
+        .fetch_all(&self.admin)
+        .await
+        .unwrap()
+    }
+
     /// Take away everything the test put in the development database.
     async fn done(self) {
         let tenants = self.tenants.lock().unwrap().clone();
@@ -245,6 +272,10 @@ impl World {
             ),
             (
                 "delete from public.upload_scans where split_part(path, '/', 1) = any($1::text[])",
+                false,
+            ),
+            (
+                "delete from public.audit_logs where tenant_id::text = any($1::text[])",
                 false,
             ),
             (
@@ -277,6 +308,12 @@ impl World {
     }
 }
 
+/// When a link stops working: the expiry its token carries.
+fn link_expiry(link: &str) -> i64 {
+    let token = link.split("token=").nth(1).unwrap().split('&').next().unwrap();
+    token.split('.').next().unwrap().parse().unwrap()
+}
+
 #[tokio::test]
 async fn an_auditor_opens_a_qualification_their_list_shows() {
     let w = world().await;
@@ -287,16 +324,35 @@ async fn an_auditor_opens_a_qualification_their_list_shows() {
     assert_eq!(status, StatusCode::OK, "{out}");
     let link = out["signed_url"].as_str().unwrap().to_string();
     assert_eq!(out, json!({ "signed_url": link, "expires_in": 900 }));
-    // a path on this service, the name encoded
+    // on this service, at the app's address, the name encoded
     let expected = format!(
-        "/storage/v1/object/sign/qualification-documents/{}/{}/first%20aid%20%282026%29.pdf?token=",
+        "https://app.example.test/storage/v1/object/sign/qualification-documents/{}/{}/first%20aid%20%282026%29.pdf?token=",
         a.tenant, a.employee
     );
     assert!(link.starts_with(&expected), "{link}");
+    // it lasts the fifteen minutes the answer says, and no longer
+    let lasts = link_expiry(&link) - now() as i64;
+    assert!((895..=900).contains(&lasts), "{lasts}");
     // the link opens the file, with no sign-in, shown in place
     let (status, headers, bytes) = w.open(&link).await;
     assert_eq!((status, &bytes[..]), (StatusCode::OK, PDF));
     assert!(headers["content-disposition"].to_str().unwrap().starts_with("inline;"));
+    // the open is recorded, as every auditor open of a worker's document is, with the assignment it was made under
+    let (assignment,): (Uuid,) = sqlx::query_as("select id from public.auditor_assignments where auditor_user_id = $1")
+        .bind(a.auditor.id)
+        .fetch_one(&w.admin)
+        .await
+        .unwrap();
+    assert_eq!(
+        w.opens(a.qualification).await,
+        vec![(
+            a.tenant,
+            Some(a.auditor.id),
+            "employee_qualifications".to_string(),
+            json!({ "tier": 1, "access": "read_only", "assignment_id": assignment, "employee_id": a.employee,
+                    "bucket": "qualification-documents", "qualification_type": "first_aid" })
+        )]
+    );
 
     // an assignment whose result has been submitted still sees the list, so it can open what is on it (it was
     // refused before)
@@ -305,6 +361,7 @@ async fn an_auditor_opens_a_qualification_their_list_shows() {
         .ask(Some(&submitted.token), json!({ "qualification_id": a.qualification }))
         .await;
     assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(w.opens(a.qualification).await.len(), 2);
     w.done().await;
 }
 
@@ -365,6 +422,11 @@ async fn only_an_auditor_with_a_live_assignment_to_that_organisation_may() {
             .unwrap();
     }
     assert_eq!(ask(a.auditor.token.clone()).await.0, StatusCode::OK);
+    assert_eq!(
+        w.opens(a.qualification).await.len(),
+        1,
+        "only the open that was given a link"
+    );
 
     // no sign-in, the public key, a token this service did not sign, a session that has ended
     let unauthorized = json!({ "error": "Unauthorized" });
@@ -421,6 +483,9 @@ async fn requests_that_are_not_for_a_qualification_with_a_document_are_refused()
         json!({ "qualification_id": "not-an-id" }),
         json!({ "qualification_id": 7 }),
         json!({ "qualification_id": "------------------------------------" }),
+        // the qualification's own id, but not written as the app writes ids
+        json!({ "qualification_id": a.qualification.simple().to_string() }),
+        json!({ "qualification_id": a.qualification.to_string().to_uppercase().replace('-', "") }),
     ] {
         assert_eq!(
             w.ask(token, body.clone()).await,
@@ -428,12 +493,30 @@ async fn requests_that_are_not_for_a_qualification_with_a_document_are_refused()
             "{body}"
         );
     }
+    // more than the request ever needs is not read: refused, and only once the caller is known
+    let padded = format!(
+        r#"{{"qualification_id": "{}", "pad": "{}"}}"#,
+        a.qualification,
+        "x".repeat(4096)
+    );
+    assert_eq!(
+        w.send(token, padded.clone()).await,
+        (StatusCode::PAYLOAD_TOO_LARGE, json!({ "error": "Request too large" }))
+    );
+    for signed_out in [None, Some(ANON_KEY)] {
+        assert_eq!(
+            w.send(signed_out, padded.clone()).await,
+            (StatusCode::UNAUTHORIZED, json!({ "error": "Unauthorized" }))
+        );
+    }
+    assert!(w.opens(a.qualification).await.is_empty());
 
-    // no such qualification, or one that was deleted
-    let not_found = (StatusCode::NOT_FOUND, json!({ "error": "Qualification not found" }));
+    // no such qualification, or one that was deleted: refused as one the caller may not see, so that whether it
+    // exists is not said (the edge function answered 404 to anyone signed in)
+    let forbidden = (StatusCode::FORBIDDEN, json!({ "error": "Forbidden" }));
     assert_eq!(
         w.ask(token, json!({ "qualification_id": Uuid::new_v4() })).await,
-        not_found
+        forbidden
     );
     let deleted = w.qualification(a.tenant, a.employee, Some(&a.path)).await;
     sqlx::query("update public.employee_qualifications set deleted_at = now() where id = $1")
@@ -441,7 +524,7 @@ async fn requests_that_are_not_for_a_qualification_with_a_document_are_refused()
         .execute(&w.admin)
         .await
         .unwrap();
-    assert_eq!(w.ask(token, json!({ "qualification_id": deleted })).await, not_found);
+    assert_eq!(w.ask(token, json!({ "qualification_id": deleted })).await, forbidden);
 
     // no document: said only to a caller who may see the qualification
     let bare = w.qualification(a.tenant, a.employee, None).await;
@@ -509,6 +592,79 @@ async fn requests_that_are_not_for_a_qualification_with_a_document_are_refused()
                 json!({ "error": "Could not generate signed URL" })
             )
         );
+        // no link, no record of an open
+        assert!(w.opens(id).await.is_empty());
     }
+    w.done().await;
+}
+
+#[tokio::test]
+async fn nothing_is_said_about_a_qualification_the_caller_may_not_see() {
+    let w = world().await;
+    let a = w.audited().await;
+    let forbidden = (StatusCode::FORBIDDEN, json!({ "error": "Forbidden" }));
+
+    // filed under another organisation than its worker's (only possible past the schema's guards): the auditor's
+    // list shows it, as the list does not compare the two, but its file is in the other organisation's folder
+    let elsewhere = w.tenant(true).await;
+    let crossed_path = format!("{elsewhere}/{}/police check.pdf", a.employee);
+    w.file(
+        "qualification-documents",
+        &crossed_path,
+        b"%PDF-1.7 another organisation's",
+    )
+    .await;
+    let crossed = w.qualification(elsewhere, a.employee, Some(&crossed_path)).await;
+    let gets = w.shelf.count("GET");
+    assert_eq!(
+        w.ask(Some(&a.auditor.token), json!({ "qualification_id": crossed }))
+            .await,
+        forbidden
+    );
+    // a worker who is not in the qualification's own organisation
+    let stray = w.employee(elsewhere).await;
+    let strays = w
+        .qualification(a.tenant, stray, Some(&format!("{}/{stray}/x.pdf", a.tenant)))
+        .await;
+    assert_eq!(
+        w.ask(Some(&a.auditor.token), json!({ "qualification_id": strays }))
+            .await,
+        forbidden
+    );
+
+    // a stored name that could be read as another (the text direction flipped inside it): in the qualification's
+    // own folder, and stored, but no link is made for a name this service would never serve
+    let flipped_path = format!("{}/{}/licence-\u{202E}fdp.exe", a.tenant, a.employee);
+    w.file("qualification-documents", &flipped_path, PDF).await;
+    let flipped = w.qualification(a.tenant, a.employee, Some(&flipped_path)).await;
+    assert_eq!(
+        w.ask(Some(&a.auditor.token), json!({ "qualification_id": flipped }))
+            .await,
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "Could not generate signed URL" })
+        )
+    );
+    assert_eq!(w.shelf.count("GET"), gets);
+    for id in [crossed, strays, flipped] {
+        assert!(w.opens(id).await.is_empty());
+    }
+
+    // a session that has ended learns nothing either: not whether an id exists, nor whose it is
+    let ended = w.auditor(a.tenant, "active").await;
+    sqlx::query("delete from auth.sessions where id = $1")
+        .bind(ended.session)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    let invalid = (StatusCode::UNAUTHORIZED, json!({ "error": "Invalid session" }));
+    for id in [Uuid::new_v4(), crossed, a.qualification] {
+        assert_eq!(
+            w.ask(Some(&ended.token), json!({ "qualification_id": id })).await,
+            invalid,
+            "{id}"
+        );
+    }
+    assert!(w.opens(a.qualification).await.is_empty());
     w.done().await;
 }

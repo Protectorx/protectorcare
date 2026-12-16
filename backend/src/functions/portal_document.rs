@@ -18,19 +18,24 @@
 //! - A file the upload scan is holding back (not yet clean where its bucket requires it, or found infected) is
 //!   `file_unavailable`. The edge function signed it without asking the scan; the link itself also re-checks
 //!   when it is used.
-//! - A session that has ended is `unauthenticated`, like no session (it reached the database before).
-//! - The link is to this service, on the app's own address (see `crate::storage`).
+//! - A session that has ended, and an access token that is invalid or has expired, are `unauthenticated`, like no
+//!   session (the edge function sent such a token on to the database, whose refusal it answered as 500
+//!   `access_check_failed`).
+//! - The link is to this service, at `SITE_URL` (see `crate::storage`). The file is saved under the document's
+//!   name with any `/`, `\`, control character or character that changes how a name reads made `_` (see
+//!   `crate::storage`); Supabase passed the name on as it was, for the browser to make safe.
+//! - The request is read only once the caller has been checked, and may be at most 4 KB (413
+//!   `payload_too_large` otherwise).
 //! - Browsers on other origins are not served (the service's `ALLOWED_ORIGINS` apply; the edge function allowed
 //!   any).
 //!
 //! Kept: a signed-out caller (the public key, or no token) is `unauthenticated` before anything is asked, and
 //! a refusal by the database's privileges (`42501`, `permission denied for function`) is `unauthenticated` too.
 
-use super::{FnError, as_service, hyphenated_uuid};
+use super::{FnError, SMALL_REQUEST_BYTES, as_service, hyphenated_uuid, read_body};
 use crate::{AppState, auth::Caller, db, error::ApiError, storage, storage_path};
 use axum::Json;
-use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
@@ -56,33 +61,37 @@ fn check_failed(e: sqlx::Error) -> FnError {
 
 /// What the database's refusal of the access check means for the caller.
 fn refusal(e: sqlx::Error) -> FnError {
-    if let Some(d) = e.as_database_error() {
-        let code = d.code();
-        if code.as_deref() == Some("42501")
-            && d.message()
-                .to_ascii_lowercase()
-                .contains("permission denied for function")
-        {
-            return error(StatusCode::UNAUTHORIZED, "unauthenticated");
-        }
-        if code.as_deref() == Some("P0001")
-            && let Some((reason, status)) = DENIED.iter().find(|(reason, _)| *reason == d.message())
-        {
-            return error(*status, reason);
-        }
+    let denied = e
+        .as_database_error()
+        .and_then(|d| denied(d.code().as_deref(), d.message()));
+    denied.unwrap_or_else(|| check_failed(e))
+}
+
+/// The answer to a refusal by the database (its code and message) that means "no" rather than "broken"; `None`
+/// for anything else, which is answered `access_check_failed` without the database's words.
+fn denied(code: Option<&str>, message: &str) -> Option<FnError> {
+    if code == Some("42501") && message.to_ascii_lowercase().contains("permission denied for function") {
+        return Some(error(StatusCode::UNAUTHORIZED, "unauthenticated"));
     }
-    check_failed(e)
+    if code == Some("P0001") {
+        let (reason, status) = DENIED.iter().find(|(reason, _)| *reason == message)?;
+        return Some(error(*status, reason));
+    }
+    None
 }
 
 /// `POST /functions/v1/mportal-document-url`.
 pub(crate) async fn handle(
     State(state): State<AppState>,
     caller: Result<Caller, ApiError>,
-    body: Bytes,
+    request: Request,
 ) -> Result<Json<Value>, FnError> {
     let caller = match caller {
         Ok(caller) if caller.signed_in.is_some() => caller,
         _ => return Err(error(StatusCode::UNAUTHORIZED, "unauthenticated")),
+    };
+    let Some(body) = read_body(request, SMALL_REQUEST_BYTES).await else {
+        return Err(error(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large"));
     };
     let Ok(body) = serde_json::from_slice::<Value>(&body) else {
         return Err(error(StatusCode::BAD_REQUEST, "invalid_json"));
@@ -127,4 +136,49 @@ pub(crate) async fn handle(
     };
     tx.commit().await.map_err(check_failed)?;
     Ok(Json(json!({ "url": link, "name": name, "expires_in": LINK_SECONDS })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(e: Option<FnError>) -> Option<(StatusCode, Value)> {
+        e.map(|e| (e.status, e.body))
+    }
+
+    #[test]
+    fn only_the_database_s_known_refusals_are_passed_on_and_never_its_other_words() {
+        for (reason, status) in DENIED {
+            assert_eq!(
+                answer(denied(Some("P0001"), reason)),
+                Some((status, json!({ "error": reason })))
+            );
+        }
+        assert_eq!(
+            answer(denied(
+                Some("42501"),
+                "Permission denied for function mportal_document_access"
+            )),
+            Some((StatusCode::UNAUTHORIZED, json!({ "error": "unauthenticated" })))
+        );
+        // anything else is "broken", answered in the function's own words (`check_failed`)
+        for (code, message) in [
+            (Some("P0001"), "client 7f3c… has no consent on file"),
+            (Some("P0001"), "Document_Not_Found"),
+            (Some("P0001"), ""),
+            (Some("42501"), "permission denied for table client_documents"),
+            (Some("P0002"), "document_not_found"),
+            (None, "document_not_found"),
+        ] {
+            assert!(denied(code, message).is_none(), "{code:?} {message}");
+        }
+        let failed = check_failed(sqlx::Error::Protocol("secret detail".into()));
+        assert_eq!(
+            (failed.status, failed.body),
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "access_check_failed" })
+            )
+        );
+    }
 }

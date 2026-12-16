@@ -25,16 +25,17 @@
 //! to do it directly (an auditor, a portal user, a subcontractor filing into another organisation's record). The
 //! function decides whether the caller may, and then uses these, which act as the service (`service_role`):
 //!
-//! - [`sign_link`] (and [`sign_link_in`], inside a transaction the function already has open as the service):
-//!   a link to a file, exactly as the `sign` route makes one, but without asking the policies. The function must
-//!   already have established that its caller may read that file. The link is the same token, served by the
-//!   same route, so everything checked when a link is used still applies: the very file it was made for must
-//!   still be there, and the upload scan must not be holding it back. That is also checked when the link is
-//!   made, so a function can say "not available" instead of handing out a link that would not open. The answer
-//!   is a path on this service, `/storage/v1/object/sign/<bucket>/<name>?token=...` (encoded), with
-//!   `&download=<name>` when the file is to be saved rather than shown. It has no scheme or host: this service
-//!   is served on the app's own address, and every caller of these functions opens the link in the browser
-//!   (`window.open`, `location.assign`), which reads it against the page's address.
+//! - [`sign_link_in`], inside a transaction the function has open as the service: a link to a file, exactly as
+//!   the `sign` route makes one, but without asking the policies. The function must already have established
+//!   that its caller may read that file. The link is the same token, served by the same route, so everything
+//!   checked when a link is used still applies: the very file it was made for must still be there, and the
+//!   upload scan must not be holding it back. That is also checked when the link is made, so a function can say
+//!   "not available" instead of handing out a link that would not open. The answer is
+//!   `<SITE_URL>/storage/v1/object/sign/<bucket>/<name>?token=...` (encoded), with `&download=<name>` when the
+//!   file is to be saved rather than shown: an absolute address, as Supabase's links were, so that it opens from
+//!   a page on any allowed origin. This service is served at `SITE_URL` (the app's own address, which links in
+//!   emails already use for it). Without `SITE_URL` the link is the path alone, which the browser reads against
+//!   the page's own address.
 //! - [`store_as_service`]: put bytes in the store under a fresh key and write the file's row as the service, with
 //!   the bucket's size limit and allowed types applied (and never more than `MAX_FILE_BYTES`). The row is
 //!   written by an ordinary insert, so the schema's trigger enters the file for the upload scan; an old verdict
@@ -653,14 +654,33 @@ fn disposition(kind: &str, file_name: &str) -> String {
     format!("{kind}; filename=\"{plain}\"; filename*=UTF-8''{encoded}")
 }
 
+/// The name a file is saved under when the link asks for one (`download=<name>`): the name asked for, with each
+/// `/` or `\`, control character, and character that changes how a name reads (text direction, zero width) made
+/// `_`, so that it is one plain name that shows what it is. `None`, for the file's own name, when nothing is
+/// asked for or nothing usable is left.
+fn download_name(chosen: &str) -> Option<String> {
+    if chosen.len() > MAX_NAME_BYTES {
+        return None;
+    }
+    let name: String = chosen
+        .chars()
+        .map(|c| {
+            if c == '/' || c == '\\' || c.is_control() || hidden(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    (!name.trim().is_empty() && name != "." && name != "..").then_some(name)
+}
+
 /// The headers a file is served with: see the module's note on why a stored file must never be a page here.
 fn presentation(headers: &mut HeaderMap, mimetype: &str, name: &str, download_as: Option<&str>) {
     let mimetype = declared_type(Some(mimetype));
     let in_place = download_as.is_none() && SHOWN_IN_PLACE.contains(&mimetype.as_str());
-    let shown_as = match download_as {
-        Some(chosen) if !chosen.is_empty() && plain_name(chosen) => chosen,
-        _ => name,
-    };
+    let chosen = download_as.and_then(download_name);
+    let shown_as = chosen.as_deref().unwrap_or(name);
     let value = disposition(if in_place { "inline" } else { "attachment" }, shown_as);
     if let Ok(value) = HeaderValue::from_str(&value) {
         headers.insert(header::CONTENT_DISPOSITION, value);
@@ -1100,10 +1120,11 @@ fn url_encoded(text: &str, keep_slash: bool) -> String {
     out
 }
 
-/// The path of a link on this service: see the module's notes on why it has no scheme or host.
-fn link_path(bucket: &str, name: &str, token: &str, download_as: Option<&str>) -> String {
+/// A link on this service: `site` (`SITE_URL`, if set) and the path. See the module's notes.
+fn link_path(site: Option<&str>, bucket: &str, name: &str, token: &str, download_as: Option<&str>) -> String {
     let mut link = format!(
-        "/storage/v1/object/sign/{bucket}/{}?token={token}",
+        "{}/storage/v1/object/sign/{bucket}/{}?token={token}",
+        site.unwrap_or(""),
         url_encoded(name, true)
     );
     if let Some(download_as) = download_as {
@@ -1114,24 +1135,10 @@ fn link_path(bucket: &str, name: &str, token: &str, download_as: Option<&str>) -
 }
 
 /// A link to a file, for a server-side function whose caller it has itself found may read that file: see the
-/// module's notes. `download_as`: `None` to show the file in place where its type allows; `Some(name)` to have
-/// it saved under that name, or under its own with `Some("")`.
-pub(crate) async fn sign_link(
-    state: &AppState,
-    bucket: &str,
-    name: &str,
-    expires_in: i64,
-    download_as: Option<&str>,
-) -> Result<String, FileError> {
-    let mut tx = service_tx(state).await?;
-    let link = sign_link_in(&mut tx, state, bucket, name, expires_in, download_as).await?;
-    tx.commit().await?;
-    Ok(link)
-}
-
-/// [`sign_link`], inside a transaction the function already has open and has made the service's
-/// (`service_role`): for example one in which it has just recorded that the file is being opened, so that the
-/// record is kept only if a link is given.
+/// module's notes. Made inside a transaction the function has open and has made the service's (`service_role`),
+/// for example one in which it has just recorded that the file is being opened, so that the record is kept only
+/// if a link is given. `download_as`: `None` to show the file in place where its type allows; `Some(name)` to
+/// have it saved under that name, or under its own with `Some("")`.
 pub(crate) async fn sign_link_in(
     tx: &mut Transaction<'_, Postgres>,
     state: &AppState,
@@ -1162,7 +1169,13 @@ pub(crate) async fn sign_link_in(
     }
     let expires = chrono::Utc::now().timestamp() + expires_in;
     let token = link_token(&state.config.jwt_secret, expires, bucket, id, name);
-    Ok(link_path(bucket, name, &token, download_as))
+    Ok(link_path(
+        state.config.site_url.as_deref(),
+        bucket,
+        name,
+        &token,
+        download_as,
+    ))
 }
 
 /// A file a server-side function has stored ([`store_as_service`]): its bytes are in the store and its row is
@@ -1469,9 +1482,35 @@ mod tests {
             disposition,
             "attachment; filename=\"report _final_.png\"; filename*=UTF-8''report%20%22final%22.png"
         );
-        // a name with a line break in it never reaches a header
+        // a name with a line break in it: the break never reaches a header, and the rest is only a file name
         let (_, disposition, _) = shown("image/png", Some("a\r\nSet-Cookie: x=1"));
-        assert!(disposition.contains("My%20r") && !disposition.contains("Set-Cookie"));
+        assert_eq!(
+            disposition,
+            "attachment; filename=\"a__Set-Cookie_ x_1\"; filename*=UTF-8''a__Set-Cookie%3A%20x%3D1"
+        );
+        // a name with folders in it, or with what could make it read as another: saved whole, made plain (it was
+        // saved as `26.pdf`, or under the file's own name)
+        for (asked, saved) in [
+            ("Plan 2025/26.pdf", "Plan 2025_26.pdf"),
+            ("a\\b.pdf", "a_b.pdf"),
+            ("invoice-\u{202E}fdp.exe", "invoice-_fdp.exe"),
+            ("zero\u{200B}width.pdf", "zero_width.pdf"),
+            ("/", "_"),
+        ] {
+            let (_, disposition, _) = shown("application/pdf", Some(asked));
+            assert!(
+                disposition.starts_with(&format!("attachment; filename=\"{saved}\"; ")),
+                "{asked:?}: {disposition}"
+            );
+        }
+        // nothing usable: the file's own name
+        for asked in ["", " ", ".", "..", &"a".repeat(513)] {
+            let (_, disposition, _) = shown("application/pdf", Some(asked));
+            assert!(
+                disposition.starts_with("attachment; filename=\"My r_sum_.html\"; "),
+                "{asked:?}: {disposition}"
+            );
+        }
     }
 
     #[test]
@@ -1541,17 +1580,19 @@ mod tests {
     }
 
     #[test]
-    fn a_link_made_in_process_is_a_path_on_this_service_with_the_name_encoded() {
+    fn a_link_made_in_process_is_on_this_service_with_the_name_encoded() {
+        let site = Some("https://app.example.test");
         assert_eq!(
-            link_path("files", "t/c/My file (1)?#%.pdf", "1.ab.cd-_", None),
-            "/storage/v1/object/sign/files/t/c/My%20file%20%281%29%3F%23%25.pdf?token=1.ab.cd-_"
+            link_path(site, "files", "t/c/My file (1)?#%.pdf", "1.ab.cd-_", None),
+            "https://app.example.test/storage/v1/object/sign/files/t/c/My%20file%20%281%29%3F%23%25.pdf?token=1.ab.cd-_"
         );
         assert_eq!(
-            link_path("files", "t/é.pdf", "x", Some("Care plan/é & co.pdf")),
-            "/storage/v1/object/sign/files/t/%C3%A9.pdf?token=x&download=Care%20plan%2F%C3%A9%20%26%20co.pdf"
+            link_path(site, "files", "t/é.pdf", "x", Some("Care plan/é & co.pdf")),
+            "https://app.example.test/storage/v1/object/sign/files/t/%C3%A9.pdf?token=x&download=Care%20plan%2F%C3%A9%20%26%20co.pdf"
         );
+        // without SITE_URL, the path, read against the page's own address
         assert_eq!(
-            link_path("files", "t/a.pdf", "x", Some("")),
+            link_path(None, "files", "t/a.pdf", "x", Some("")),
             "/storage/v1/object/sign/files/t/a.pdf?token=x&download="
         );
     }

@@ -193,6 +193,21 @@ impl World {
         call(&self.state, "POST", URL, token, Some(body)).await
     }
 
+    /// A request with this body as it is, and its answer.
+    async fn send(&self, token: Option<&str>, body: impl Into<Body>) -> (StatusCode, Value) {
+        let mut request = Request::builder().method("POST").uri(URL);
+        if let Some(token) = token {
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
+        let response = app(self.state.clone())
+            .oneshot(request.body(body.into()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
     async fn open(&self, link: &str) -> (StatusCode, HeaderMap, Bytes) {
         let request = Request::builder().method("GET").uri(link).body(Body::empty()).unwrap();
         let response = app(self.state.clone()).oneshot(request).await.unwrap();
@@ -273,13 +288,18 @@ async fn a_participant_opens_a_shared_document_and_the_open_is_recorded() {
         out,
         json!({ "url": link, "name": "Care plan (2026).pdf", "expires_in": 300 })
     );
-    // a path on this service, to exactly that file, saved under the document's own name
+    // on this service, at the app's address, to exactly that file, saved under the document's own name
     let expected = format!(
-        "/storage/v1/object/sign/files/client-docs/{}/{}/1712-care-plan.pdf?token=",
+        "https://app.example.test/storage/v1/object/sign/files/client-docs/{}/{}/1712-care-plan.pdf?token=",
         s.tenant, s.client
     );
     assert!(link.starts_with(&expected), "{link}");
     assert!(link.ends_with("&download=Care%20plan%20%282026%29.pdf"), "{link}");
+    // it lasts the five minutes the answer says, and no longer
+    let token = link.split("token=").nth(1).unwrap().split('&').next().unwrap();
+    let expires: i64 = token.split('.').next().unwrap().parse().unwrap();
+    let lasts = expires - now() as i64;
+    assert!((295..=300).contains(&lasts), "{lasts}");
     let (status, headers, bytes) = w.open(&link).await;
     assert_eq!((status, &bytes[..]), (StatusCode::OK, PDF));
     assert_eq!(
@@ -303,6 +323,29 @@ async fn a_participant_opens_a_shared_document_and_the_open_is_recorded() {
         (StatusCode::FORBIDDEN, json!({ "error": "family_access_care_only" }))
     );
     assert_eq!(w.opens(s.document).await.len(), 2);
+
+    // a document whose name has a folder in it, or characters that would make it read as another: saved under
+    // that name made plain (Supabase passed it on as it was, for the browser to make safe)
+    for (name, saved) in [
+        ("Plan 2025/26.pdf", "Plan 2025_26.pdf"),
+        ("Plan \u{202E}fdp.exe", "Plan _fdp.exe"),
+    ] {
+        let path = format!("client-docs/{}/{}/{}.pdf", s.tenant, s.client, Uuid::new_v4());
+        let document = w.document(s.tenant, s.client, name, &path, true).await;
+        w.file(&path, PDF).await;
+        let (status, out) = w
+            .ask(Some(&s.participant.token), json!({ "document_id": document }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{out}");
+        assert_eq!(out["name"], name);
+        let (status, headers, _) = w.open(out["url"].as_str().unwrap()).await;
+        assert_eq!(status, StatusCode::OK);
+        let disposition = headers["content-disposition"].to_str().unwrap();
+        assert!(
+            disposition.starts_with(&format!("attachment; filename=\"{saved}\"; ")),
+            "{disposition}"
+        );
+    }
     w.done().await;
 }
 
@@ -373,19 +416,26 @@ async fn only_the_participant_s_own_shared_documents_are_given() {
     assert_eq!(w.ask(token, body).await, unauthenticated);
     assert!(w.opens(s.document).await.is_empty());
 
+    // signed out, the request is not even read: not JSON, or far too long, it is still `unauthenticated`
+    let padded = format!(r#"{{"document_id": "{}", "pad": "{}"}}"#, s.document, "x".repeat(4096));
+    for signed_out in [None, Some(ANON_KEY)] {
+        for body in ["{not json".to_string(), padded.clone()] {
+            assert_eq!(w.send(signed_out, body).await, unauthenticated);
+        }
+    }
+
     // requests that are not for a document
     let other = w.person(None).await;
     let token = Some(other.token.as_str());
-    let request = Request::builder()
-        .method("POST")
-        .uri(URL)
-        .header("authorization", format!("Bearer {}", other.token))
-        .body(Body::from("{not json"))
-        .unwrap();
-    let response = app(w.state.clone()).oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    let out: Value = serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(out, json!({ "error": "invalid_json" }));
+    assert_eq!(
+        w.send(token, "{not json").await,
+        (StatusCode::BAD_REQUEST, json!({ "error": "invalid_json" }))
+    );
+    // more than the request ever needs is not read
+    assert_eq!(
+        w.send(token, padded).await,
+        (StatusCode::PAYLOAD_TOO_LARGE, json!({ "error": "payload_too_large" }))
+    );
     for body in [
         json!({}),
         json!({ "document_id": "" }),

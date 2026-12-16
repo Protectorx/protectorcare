@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -192,6 +193,22 @@ impl World {
         (parts.status, parts.headers, body.collect().await.unwrap().to_bytes())
     }
 
+    /// A request that says how long it is (as a browser's does), so that it needs no upload place when it is
+    /// small.
+    async fn small(&self, token: &str, body: Value) -> (StatusCode, Value) {
+        let body = body.to_string();
+        let request = Request::builder()
+            .method("POST")
+            .uri(URL)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .header("content-length", body.len().to_string())
+            .body(Body::from(body))
+            .unwrap();
+        let (status, _, bytes) = self.send(request).await;
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
     async fn open(&self, link: &str) -> (StatusCode, HeaderMap, Bytes) {
         self.send(Request::builder().method("GET").uri(link).body(Body::empty()).unwrap())
             .await
@@ -258,6 +275,10 @@ impl World {
         for sql in [
             "delete from storage.objects where bucket_id = 'files' and split_part(name, '/', 1) = any($1::text[])",
             "delete from public.upload_scans where bucket = 'files' and split_part(path, '/', 1) = any($1::text[])",
+            "delete from storage.objects where bucket_id = 'files' and split_part(name, '/', 1) = 'client-docs' \
+               and split_part(name, '/', 2) = any($1::text[])",
+            "delete from public.upload_scans where bucket = 'files' and split_part(path, '/', 1) = 'client-docs' \
+               and split_part(path, '/', 2) = any($1::text[])",
             "delete from public.audit_logs where tenant_id::text = any($1::text[])",
             "delete from public.client_documents where tenant_id::text = any($1::text[])",
             "delete from public.participant_engagements where tenant_id::text = any($1::text[])",
@@ -285,6 +306,20 @@ impl World {
         }
         tx.commit().await.unwrap();
     }
+}
+
+/// A request that says it carries `length` bytes and never sends them.
+fn never_arriving(token: &str, length: usize) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(URL)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .header("content-length", length.to_string())
+        .body(Body::from_stream(futures_util::stream::pending::<
+            Result<Bytes, std::io::Error>,
+        >()))
+        .unwrap()
 }
 
 #[tokio::test]
@@ -404,11 +439,16 @@ async fn a_report_is_filed_once_with_its_record_and_audit_entry_and_can_be_liste
     assert_eq!(out, json!({ "url": link }));
     assert!(
         link.starts_with(&format!(
-            "/storage/v1/object/sign/files/{}/participant-reports/",
+            "https://app.example.test/storage/v1/object/sign/files/{}/participant-reports/",
             e.tenant
         )),
         "{link}"
     );
+    // for the five minutes the edge function's links lasted, and no longer
+    let token = link.split("token=").nth(1).unwrap();
+    let expires: i64 = token.split('.').next().unwrap().parse().unwrap();
+    let lasts = expires - now() as i64;
+    assert!((295..=300).contains(&lasts), "{lasts}");
     let (status, headers, bytes) = w.open(link).await;
     assert_eq!((status, &bytes[..]), (StatusCode::OK, PDF));
     assert!(headers["content-disposition"].to_str().unwrap().starts_with("inline;"));
@@ -514,6 +554,14 @@ async fn only_an_engaged_care_deliverer_may_file_and_only_its_own_reports_are_se
             format!("entity:{}", e.entity),
         ),
     ] {
+        // the file is there: only the rules about the row refuse it
+        sqlx::query("insert into storage.objects (bucket_id, name, version, metadata) values ('files', $1, $2, $3)")
+            .bind(&path)
+            .bind(Uuid::new_v4().to_string())
+            .bind(json!({ "mimetype": "application/pdf", "size": 1 }))
+            .execute(&w.admin)
+            .await
+            .unwrap();
         w.raw(
             "insert into public.client_documents (id, tenant_id, client_id, file_name, file_path, uploaded_by) \
              values ($1, $2, $3, 'x.pdf', $4, $5)",
@@ -532,6 +580,7 @@ async fn only_an_engaged_care_deliverer_may_file_and_only_its_own_reports_are_se
         json!(misfiled),
         json!(Uuid::new_v4()),
         json!("not-an-id"),
+        json!(filed.as_str().unwrap().replace('-', "")),
     ] {
         assert_eq!(
             w.ask(coordinator, sign_body(document.clone())).await,
@@ -581,6 +630,8 @@ async fn only_an_engaged_care_deliverer_may_file_and_only_its_own_reports_are_se
         json!({ "action": "list" }),
         json!({ "participant_id": "x" }),
         json!({ "participant_id": 5 }),
+        json!({ "participant_id": [e.participant] }),
+        json!({ "action": "list", "participant_id": e.participant.simple().to_string() }),
     ] {
         assert_eq!(
             w.ask(coordinator, body.clone()).await,
@@ -697,6 +748,16 @@ async fn only_the_file_types_and_sizes_the_screen_offers_are_taken() {
             (StatusCode::PAYLOAD_TOO_LARGE, too_large.clone())
         );
     }
+    // a title the database could not hold: refused before anything is stored (it was stored, and then failed)
+    assert_eq!(
+        w.ask(
+            Some(token),
+            json!({ "participant_id": e.participant, "file_base64": data_url("application/pdf", PDF),
+                    "file_name": "ot.pdf", "mime_type": "application/pdf", "title": "nul \u{0} here" })
+        )
+        .await,
+        (StatusCode::BAD_REQUEST, json!({ "error": "title is not valid text" }))
+    );
     assert_eq!(w.shelf.count("PUT"), puts, "nothing refused was stored");
     assert!(w.documents(e.participant).await.is_empty());
 
@@ -710,6 +771,14 @@ async fn only_the_file_types_and_sizes_the_screen_offers_are_taken() {
     const LETTER: &[u8] = b"PK\x03\x04 a letter";
     let (status, out) = w.upload(token, e.participant, "letter.DOCX", "", LETTER).await;
     assert_eq!(status, StatusCode::OK, "{out}");
+    // a name longer than the 200 characters kept keeps its extension (the edge function's cut lost it)
+    let long_name = format!(
+        "OT functional capacity assessment {} (signed copy).pdf",
+        "x".repeat(200)
+    );
+    let (status, out) = w.upload(token, e.participant, &long_name, "application/pdf", PDF).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let kept_name = format!("OT functional capacity assessment {}.pdf", "x".repeat(162));
     let types: Vec<(String, Option<i32>, Option<String>)> = w
         .documents(e.participant)
         .await
@@ -729,8 +798,245 @@ async fn only_the_file_types_and_sizes_the_screen_offers_are_taken() {
                 Some(LETTER.len() as i32),
                 Some("application/vnd.openxmlformats-officedocument.wordprocessingml.document".to_string())
             ),
+            (kept_name, Some(PDF.len() as i32), Some("application/pdf".to_string())),
         ]
     );
+    w.done().await;
+}
+
+#[tokio::test]
+async fn what_the_request_names_is_made_safe_and_what_is_not_text_is_read_as_nothing() {
+    let w = world().await;
+    let e = w.engaged().await;
+    let token = e.coordinator.token.as_str();
+
+    // a name that reaches for other folders stays one name in the participant's own folder
+    let (status, out) = w
+        .upload(token, e.participant, "../../../etc/passwd.pdf", "application/pdf", PDF)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    // a kind of report the screen does not offer is filed as "other report"; fields that are not text (here a
+    // list of a hundred thousand numbers, which is skipped as it is read) are read as nothing
+    let (status, out) = w
+        .ask(
+            Some(token),
+            json!({ "participant_id": e.participant, "file_base64": data_url("application/pdf", PDF),
+                    "file_name": "gp.pdf", "mime_type": "application/pdf", "report_type": "bogus",
+                    "title": vec![0; 100_000] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let (status, out) = w
+        .ask(
+            Some(token),
+            json!({ "participant_id": e.participant, "file_base64": data_url("application/pdf", PDF),
+                    "file_name": { "name": "x.html" }, "mime_type": ["text/html"],
+                    "report_type": { "type": "ot_report" }, "title": 5 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let documents = w.documents(e.participant).await;
+    let folder = format!("{}/participant-reports/{}/", e.tenant, e.participant);
+    let filed: Vec<(String, usize, String, Option<String>)> = documents
+        .iter()
+        .map(|d| {
+            assert!(d.2.starts_with(&folder), "{}", d.2);
+            (d.1.clone(), d.2.split('/').count(), d.5.clone(), d.8.clone())
+        })
+        .collect();
+    assert_eq!(
+        filed,
+        vec![
+            (".._.._.._etc_passwd.pdf".to_string(), 4, "ot_report".to_string(), None),
+            ("gp.pdf".to_string(), 4, "external_report".to_string(), None),
+            ("report.pdf".to_string(), 4, "external_report".to_string(), None),
+        ]
+    );
+    let stored: Vec<String> = w.stored(e.tenant).await.into_iter().map(|s| s.0).collect();
+    assert_eq!(stored, documents.iter().map(|d| d.2.clone()).collect::<Vec<_>>());
+    w.done().await;
+}
+
+#[tokio::test]
+async fn reports_are_listed_and_opened_only_under_the_participant_they_were_filed_for() {
+    let w = world().await;
+    let e = w.engaged().await;
+    let token = e.coordinator.token.as_str();
+    let second = w.participant(e.tenant).await;
+    w.raw(
+        "insert into public.participant_engagements (tenant_id, participant_id, entity_id, service_kind, status) \
+         values ($1, $2, $3, 'support_coordination', 'active')",
+        vec![Arg::Id(e.tenant), Arg::Id(second), Arg::Id(e.entity)],
+    )
+    .await;
+    let (status, first_report) = w
+        .upload(token, e.participant, "first.pdf", "application/pdf", PDF)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{first_report}");
+    let (status, second_report) = w.upload(token, second, "second.pdf", "application/pdf", PDF).await;
+    assert_eq!(status, StatusCode::OK, "{second_report}");
+
+    // each participant's list has only their own
+    for (participant, report, name) in [
+        (e.participant, &first_report, "first.pdf"),
+        (second, &second_report, "second.pdf"),
+    ] {
+        let (status, out) = w
+            .small(token, json!({ "action": "list", "participant_id": participant }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{out}");
+        let reports = out["reports"].as_array().unwrap();
+        assert_eq!(reports.len(), 1, "{out}");
+        assert_eq!(
+            (&reports[0]["id"], &reports[0]["file_name"]),
+            (&report["document_id"], &json!(name))
+        );
+    }
+
+    // a record of the second participant's that points at the first one's report (only possible past the
+    // schema's guards): not opened under either, though the file is there and in the first one's folder
+    let path = w.documents(e.participant).await[0].2.clone();
+    let crossed = Uuid::new_v4();
+    w.raw(
+        "insert into public.client_documents (id, tenant_id, client_id, file_name, file_path, uploaded_by) \
+         values ($1, $2, $3, 'first.pdf', $4, $5)",
+        vec![
+            Arg::Id(crossed),
+            Arg::Id(e.tenant),
+            Arg::Id(second),
+            Arg::Text(path),
+            Arg::Text(format!("entity:{}", e.entity)),
+        ],
+    )
+    .await;
+    for participant in [e.participant, second] {
+        assert_eq!(
+            w.small(
+                token,
+                json!({ "action": "sign", "participant_id": participant, "document_id": crossed })
+            )
+            .await,
+            (StatusCode::FORBIDDEN, json!({ "error": "Not found" })),
+            "{participant}"
+        );
+    }
+
+    // at most the newest hundred are listed
+    let third = w.participant(e.tenant).await;
+    w.raw(
+        "insert into public.participant_engagements (tenant_id, participant_id, entity_id, service_kind, status) \
+         values ($1, $2, $3, 'support_coordination', 'active')",
+        vec![Arg::Id(e.tenant), Arg::Id(third), Arg::Id(e.entity)],
+    )
+    .await;
+    w.raw(
+        "insert into public.client_documents (tenant_id, client_id, file_name, file_path, uploaded_by, document_type, \
+                created_at) \
+         select $1, $2, 'report ' || g || '.pdf', \
+                $1::text || '/participant-reports/' || $2::text || '/' || g || '.pdf', $3, 'ot_report', \
+                now() - g * interval '1 minute' \
+           from generate_series(1, 101) g",
+        vec![
+            Arg::Id(e.tenant),
+            Arg::Id(third),
+            Arg::Text(format!("entity:{}", e.entity)),
+        ],
+    )
+    .await;
+    let (status, out) = w
+        .small(token, json!({ "action": "list", "participant_id": third }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let names: Vec<&str> = out["reports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["file_name"].as_str().unwrap())
+        .collect();
+    let newest: Vec<String> = (1..=100).map(|g| format!("report {g}.pdf")).collect();
+    assert_eq!(names, newest);
+    w.done().await;
+}
+
+#[tokio::test]
+async fn large_requests_share_the_upload_places_and_no_one_holds_more_than_two() {
+    let w = world().await;
+    let e = w.engaged().await;
+    const LARGE: usize = 1024 * 1024;
+    let busy = (
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({ "error": "Too many uploads in progress, try again shortly" }),
+    );
+
+    // a session that has ended is refused before a byte of the request is read or a place is taken
+    let ended = w.person().await;
+    sqlx::query("delete from auth.sessions where id = $1")
+        .bind(ended.session)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    let response = tokio::time::timeout(
+        Duration::from_secs(5),
+        app(w.state.clone()).oneshot(never_arriving(&ended.token, LARGE)),
+    )
+    .await
+    .expect("answered without waiting for the request")
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    // four users each send two large requests that never finish arriving: every place is held
+    let mut holding = Vec::new();
+    for _ in 0..4 {
+        let user = w.person().await;
+        for _ in 0..2 {
+            holding.push(tokio::spawn(
+                app(w.state.clone()).oneshot(never_arriving(&user.token, LARGE)),
+            ));
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        // a third from the same user is refused at once
+        let response = tokio::time::timeout(
+            Duration::from_secs(2),
+            app(w.state.clone()).oneshot(never_arriving(&user.token, LARGE)),
+        )
+        .await
+        .expect("refused without waiting")
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        let out: Value = serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(
+            out,
+            json!({ "error": "You have too many uploads in progress, try again shortly" })
+        );
+    }
+    assert!(holding.iter().all(|h| !h.is_finished()), "all eight are held");
+
+    // anyone else's large request waits a few seconds for a place, and is then asked to try again
+    let started = Instant::now();
+    assert_eq!(
+        w.upload(&e.coordinator.token, e.participant, "ot.pdf", "application/pdf", PDF)
+            .await,
+        busy
+    );
+    assert!(started.elapsed() >= Duration::from_secs(4));
+    // a request that says it is small needs no place
+    assert_eq!(
+        w.small(
+            &e.coordinator.token,
+            json!({ "action": "list", "participant_id": e.participant })
+        )
+        .await,
+        (StatusCode::OK, json!({ "reports": [] }))
+    );
+
+    // the places come free when the requests holding them go away
+    for held in &holding {
+        held.abort();
+    }
+    let (status, out) = w
+        .upload(&e.coordinator.token, e.participant, "ot.pdf", "application/pdf", PDF)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
     w.done().await;
 }
 
@@ -752,16 +1058,18 @@ async fn a_report_that_is_not_recorded_leaves_nothing_behind() {
     w.shelf.fail_puts.store(false, Ordering::Relaxed);
     assert!(w.stored(e.tenant).await.is_empty());
 
-    // the bytes are stored but the records cannot be written (a title the database cannot hold): the file's
-    // row, the document and the audit entry are all left out, and the bytes are taken away again
+    // the bytes are stored but the records cannot be written (the participant's row is held locked meanwhile,
+    // so the document's record waits past the database's time limit): the file's row, the document and the audit
+    // entry are all left out, and the bytes are taken away again
     let puts = w.shelf.count("PUT");
-    let (status, out) = w
-        .ask(
-            Some(token),
-            json!({ "participant_id": e.participant, "file_base64": data_url("application/pdf", PDF),
-                    "file_name": "ot.pdf", "mime_type": "application/pdf", "title": "nul \u{0} here" }),
-        )
-        .await;
+    let mut lock = w.admin.begin().await.unwrap();
+    sqlx::query("select 1 from public.clients where id = $1 for update")
+        .bind(e.participant)
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let (status, out) = w.upload(token, e.participant, "ot.pdf", "application/pdf", PDF).await;
+    lock.rollback().await.unwrap();
     assert_eq!(
         (status, out),
         (

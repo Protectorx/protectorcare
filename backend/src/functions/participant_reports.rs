@@ -35,14 +35,24 @@
 //!   `plan_management` one, 403. Listing and opening are unchanged.
 //! - No error carries the database's or the store's own words (the edge function returned them as `detail`).
 //! - A failure of the engagement check is 500, not "not engaged". A `participant_id` or `document_id` that is not
-//!   an id is 400 and 403 `Not found` respectively.
+//!   an id is 400 and 403 `Not found` respectively (the edge function's failed lookup answered 403 "not engaged").
 //! - The request may be at most 22 MB (a 15 MB file as base64, with room for the rest), and is refused before it
-//!   is read if it says it is larger. The caller's token and session are checked before the body is read, and
-//!   at most 8 large requests (with storage's own uploads) are held in memory at once; others wait up to 5
-//!   seconds and are then answered 503.
-//! - Links are to this service, on the app's own address (see `crate::storage`); a report the upload scan holds
-//!   back cannot be opened.
-//! - Browsers on other origins are not served (the service's `ALLOWED_ORIGINS` apply).
+//!   is read if it says it is larger. The caller's token and session are checked before the body is read. A
+//!   request that may be large (over 64 KB, or of unstated length) needs a place among the 8 uploads held in
+//!   memory at once (shared with storage's own uploads): it waits up to 5 seconds for one and is then answered
+//!   503, and one user may hold at most 2 (a third is 429), so no one login can hold them all. A request that
+//!   takes longer than 2 minutes to arrive is 408.
+//! - Every field but the file is read only if it is a string; anything else (a list, an object) is skipped as it
+//!   is read, never built in memory, so a large request costs what its size is and no more.
+//! - A file name longer than 200 characters keeps its extension: the part before it is cut instead (the edge
+//!   function cut the end off, extension and all, which would now make the file a type the screen does not
+//!   offer).
+//! - A title with a NUL character in it is 400 (Postgres cannot store one; the upload failed after the file had
+//!   been stored).
+//! - Links are to this service, at `SITE_URL` (see `crate::storage`); a report the upload scan holds back cannot
+//!   be opened.
+//! - Browsers on other origins are not served (the service's `ALLOWED_ORIGINS` apply; the edge function allowed
+//!   any).
 //!
 //! Kept, and an open question for the owner: `_caller_delivery_entity` picks one entity with `LIMIT 1` and no
 //! order. A user who belongs to two entities engaged with the same participant may be given either, call to
@@ -61,8 +71,11 @@ use base64::Engine;
 use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use serde::Deserialize;
+use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::{Value, json};
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use uuid::Uuid;
 
 const BUCKET: &str = "files";
@@ -70,10 +83,17 @@ const BUCKET: &str = "files";
 pub(crate) const MAX_FILE_BYTES: usize = 15 * 1024 * 1024;
 /// The largest request: a report of `MAX_FILE_BYTES` as base64 (20 MB) with its data-URL prefix and the other
 /// fields.
-pub(crate) const MAX_BODY_BYTES: usize = 22 * 1024 * 1024;
+const MAX_BODY_BYTES: usize = 22 * 1024 * 1024;
 /// A request at most this large is read without taking an upload place: it cannot be carrying a report of any
 /// size worth counting (`list` and `sign` are well under it).
 const SMALL_BODY_BYTES: usize = 64 * 1024;
+/// Requests that may be large one user may have in progress at once. The screen files one report at a time; this
+/// keeps any one login from holding every upload place (which storage's uploads share) by sending slowly.
+const LARGE_REQUESTS_PER_USER: usize = 2;
+/// The longest file name kept, in the browser's characters (UTF-16 units), as the edge function cut it.
+const LONGEST_FILE_NAME: usize = 200;
+/// The longest extension a cut name keeps.
+const LONGEST_EXTENSION: usize = 10;
 /// How long a link lasts.
 const LINK_SECONDS: i64 = 300;
 const REPORT_TYPES: [&str; 6] = [
@@ -122,50 +142,123 @@ fn too_large() -> FnError {
     error(StatusCode::PAYLOAD_TOO_LARGE, "file must be between 1 byte and 15 MB")
 }
 
-/// A string field as borrowed from the request where it can be (the file, which is most of the request).
-#[derive(Deserialize)]
-struct Text<'a>(#[serde(borrow)] Cow<'a, str>);
+/// A field of the request as the edge function read it: its text when it is a string, and nothing for anything
+/// else (missing, `null`, a number, a list, an object). Whatever is not a string is skipped as it is read and
+/// never built in memory: a request may be 22 MB, and that much list or object built as JSON values would take
+/// gigabytes. A string is borrowed from the request where it can be (the file is most of the request).
+#[derive(Default)]
+struct Field<'a>(Option<Cow<'a, str>>);
+
+impl Field<'_> {
+    /// The text, unless it is empty.
+    fn text(&self) -> Option<&str> {
+        self.0.as_deref().filter(|s| !s.is_empty())
+    }
+}
+
+impl<'de: 'a, 'a> Deserialize<'de> for Field<'a> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(FieldVisitor(std::marker::PhantomData))
+    }
+}
+
+struct FieldVisitor<'a>(std::marker::PhantomData<&'a ()>);
+
+impl<'de: 'a, 'a> Visitor<'de> for FieldVisitor<'a> {
+    type Value = Field<'a>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("any JSON value")
+    }
+    fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> Result<Field<'a>, E> {
+        Ok(Field(Some(Cow::Borrowed(v))))
+    }
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Field<'a>, E> {
+        Ok(Field(Some(Cow::Owned(v.to_owned()))))
+    }
+    fn visit_string<E: de::Error>(self, v: String) -> Result<Field<'a>, E> {
+        Ok(Field(Some(Cow::Owned(v))))
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Field<'a>, E> {
+        Ok(Field(None))
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Field<'a>, E> {
+        Ok(Field(None))
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Field<'a>, E> {
+        Ok(Field(None))
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Field<'a>, E> {
+        Ok(Field(None))
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Field<'a>, E> {
+        Ok(Field(None))
+    }
+    fn visit_none<E: de::Error>(self) -> Result<Field<'a>, E> {
+        Ok(Field(None))
+    }
+    fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Field<'a>, D::Error> {
+        Field::deserialize(deserializer)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Field<'a>, A::Error> {
+        while items.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(Field(None))
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut entries: A) -> Result<Field<'a>, A::Error> {
+        while entries.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(Field(None))
+    }
+}
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct Ask<'a> {
-    action: Option<Value>,
-    participant_id: Option<Value>,
-    document_id: Option<Value>,
     #[serde(borrow)]
-    file_base64: Option<Text<'a>>,
-    file_name: Option<Value>,
-    mime_type: Option<Value>,
-    report_type: Option<Value>,
-    title: Option<Value>,
+    action: Field<'a>,
+    #[serde(borrow)]
+    participant_id: Field<'a>,
+    #[serde(borrow)]
+    document_id: Field<'a>,
+    #[serde(borrow)]
+    file_base64: Field<'a>,
+    #[serde(borrow)]
+    file_name: Field<'a>,
+    #[serde(borrow)]
+    mime_type: Field<'a>,
+    #[serde(borrow)]
+    report_type: Field<'a>,
+    #[serde(borrow)]
+    title: Field<'a>,
 }
 
-/// A field as the edge function read it: a string, or nothing (an empty string, a missing field, or anything
-/// that is not a string).
-fn text(value: &Option<Value>) -> Option<&str> {
-    value.as_ref().and_then(Value::as_str).filter(|s| !s.is_empty())
+/// How many characters the browser counts in `text` (UTF-16 units).
+fn browser_length(text: &str) -> usize {
+    text.chars().map(char::len_utf16).sum()
 }
 
-/// The file name as stored: the first 200 characters (as the browser counts them), and every run of characters
-/// other than letters, digits, `_`, `.`, `-`, `(`, `)` and space made one `_`. `report.pdf` when none was given.
-fn clean_file_name(given: Option<&str>) -> String {
-    let given = given.unwrap_or("report.pdf");
+/// The first `units` characters of `text` as the browser's `slice` takes them: half of a character that takes
+/// two units, cut at the end, is kept as a replacement character.
+fn browser_slice(text: &str, units: usize) -> String {
     let mut cut = String::new();
-    let mut units = 0;
-    for c in given.chars() {
-        units += c.len_utf16();
-        if units > 200 {
-            // half of a character past the end is kept by the browser's slice, and then replaced below
-            if units - c.len_utf16() < 200 {
+    let mut taken = 0;
+    for c in text.chars() {
+        taken += c.len_utf16();
+        if taken > units {
+            if taken - c.len_utf16() < units {
                 cut.push('\u{FFFD}');
             }
             break;
         }
         cut.push(c);
     }
-    let mut clean = String::with_capacity(cut.len());
+    cut
+}
+
+/// Every run of characters other than letters, digits, `_`, `.`, `-`, `(`, `)` and space made one `_`.
+fn cleaned(text: &str) -> String {
+    let mut clean = String::with_capacity(text.len());
     let mut in_run = false;
-    for c in cut.chars() {
+    for c in text.chars() {
         if c.is_ascii_alphanumeric() || "_.-() ".contains(c) {
             clean.push(c);
             in_run = false;
@@ -175,6 +268,27 @@ fn clean_file_name(given: Option<&str>) -> String {
         }
     }
     clean
+}
+
+/// The file name as stored, as the edge function made it: at most 200 characters (as the browser counts them),
+/// and every run of characters other than letters, digits, `_`, `.`, `-`, `(`, `)` and space made one `_`.
+/// `report.pdf` when none was given. A longer name keeps its extension (what its type is judged by): the part
+/// before it is cut to fit (the edge function cut the end off, extension and all).
+fn clean_file_name(given: Option<&str>) -> String {
+    let given = given.unwrap_or("report.pdf");
+    if browser_length(given) <= LONGEST_FILE_NAME {
+        return cleaned(given);
+    }
+    if let Some((stem, extension)) = given.rsplit_once('.')
+        && !extension.is_empty()
+        && browser_length(extension) <= LONGEST_EXTENSION
+    {
+        // the cleaned extension is no longer than it was, and every character of it is one unit
+        let extension = cleaned(extension);
+        let stem = browser_slice(stem, LONGEST_FILE_NAME - 1 - extension.len());
+        return format!("{}.{extension}", cleaned(&stem));
+    }
+    cleaned(&browser_slice(given, LONGEST_FILE_NAME))
 }
 
 /// The type a report is recorded as, if it is one the screen offers: by its name's extension, with the declared
@@ -223,6 +337,47 @@ fn decode_file(encoded: &str) -> Decoded {
     }
 }
 
+/// One of a user's requests in progress that may be large; given back when dropped.
+struct UserShare {
+    held: Arc<Mutex<HashMap<Uuid, usize>>>,
+    user: Uuid,
+}
+
+impl UserShare {
+    /// `None` when the user already has `LARGE_REQUESTS_PER_USER` in progress.
+    fn take(state: &AppState, user: Uuid) -> Option<Self> {
+        let mut held = state.uploads_by_user.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = held.entry(user).or_default();
+        if *count >= LARGE_REQUESTS_PER_USER {
+            return None;
+        }
+        *count += 1;
+        Some(Self {
+            held: state.uploads_by_user.clone(),
+            user,
+        })
+    }
+}
+
+impl Drop for UserShare {
+    fn drop(&mut self) {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = held.get_mut(&self.user) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                held.remove(&self.user);
+            }
+        }
+    }
+}
+
+/// What a request that may be large holds while it is in memory, until its file is in the store: the user's
+/// share and a place among the uploads.
+struct Place {
+    _share: UserShare,
+    _place: tokio::sync::OwnedSemaphorePermit,
+}
+
 /// `POST /functions/v1/participant-reports`.
 pub(crate) async fn handle(
     State(state): State<AppState>,
@@ -247,17 +402,27 @@ pub(crate) async fn handle(
     if !session_live(&state, who).await.map_err(internal)? {
         return Err(unauthenticated());
     }
-    // A request that may be large waits for a place among the uploads held in memory.
+    // A request that may be large takes one of its user's shares, and waits for a place among the uploads held in
+    // memory.
     let place = if announced.is_some_and(|n| n <= SMALL_BODY_BYTES) {
         None
     } else {
+        let Some(share) = UserShare::take(&state, who.user_id) else {
+            return Err(error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "You have too many uploads in progress, try again shortly",
+            ));
+        };
         let Some(place) = storage::upload_place(&state).await else {
             return Err(error(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "Too many uploads in progress, try again shortly",
             ));
         };
-        Some(place)
+        Some(Place {
+            _share: share,
+            _place: place,
+        })
     };
     let body = match tokio::time::timeout(
         storage::RECEIVE_LIMIT,
@@ -273,8 +438,8 @@ pub(crate) async fn handle(
     };
     // As the edge function: a body that is not JSON is read as an empty request.
     let ask: Ask = serde_json::from_slice(&body).unwrap_or_default();
-    let action = text(&ask.action).unwrap_or("upload");
-    let Some(participant) = text(&ask.participant_id).and_then(hyphenated_uuid) else {
+    let action = ask.action.text().unwrap_or("upload");
+    let Some(participant) = ask.participant_id.text().and_then(hyphenated_uuid) else {
         return Err(error(StatusCode::BAD_REQUEST, "participant_id required"));
     };
 
@@ -327,7 +492,7 @@ pub(crate) async fn handle(
             Ok(Json(json!({ "reports": reports })))
         }
         "sign" => {
-            let Some(document) = text(&ask.document_id) else {
+            let Some(document) = ask.document_id.text() else {
                 return Err(error(StatusCode::BAD_REQUEST, "document_id required"));
             };
             let not_found = || error(StatusCode::FORBIDDEN, "Not found");
@@ -374,13 +539,19 @@ pub(crate) async fn handle(
                     "Plan managers cannot file reports into a participant's care record",
                 ));
             }
-            let file_name = clean_file_name(text(&ask.file_name));
-            let report_type = text(&ask.report_type)
+            let file_name = clean_file_name(ask.file_name.text());
+            let report_type = ask
+                .report_type
+                .text()
                 .filter(|t| REPORT_TYPES.contains(t))
                 .unwrap_or("external_report")
                 .to_string();
-            let title: Option<String> = text(&ask.title).map(|t| t.chars().take(500).collect());
-            let Some(encoded) = ask.file_base64.as_ref().map(|t| t.0.as_ref()).filter(|s| !s.is_empty()) else {
+            let title: Option<String> = ask.title.text().map(|t| t.chars().take(500).collect());
+            // refused before anything is stored: the database cannot hold it
+            if title.as_deref().is_some_and(|t| t.contains('\0')) {
+                return Err(error(StatusCode::BAD_REQUEST, "title is not valid text"));
+            }
+            let Some(encoded) = ask.file_base64.text() else {
                 return Err(error(StatusCode::BAD_REQUEST, "file_base64 required"));
             };
             let bytes = match decode_file(encoded) {
@@ -390,7 +561,7 @@ pub(crate) async fn handle(
                 }
                 Decoded::Invalid => return Err(error(StatusCode::BAD_REQUEST, "invalid file encoding")),
             };
-            let Some(mime_type) = report_file_type(&file_name, text(&ask.mime_type)) else {
+            let Some(mime_type) = report_file_type(&file_name, ask.mime_type.text()) else {
                 return Err(error(
                     StatusCode::UNSUPPORTED_MEDIA_TYPE,
                     "Only PDF, Word (.doc, .docx), JPEG and PNG files can be uploaded",
@@ -509,6 +680,74 @@ mod tests {
         // a character that takes two units in the browser, cut in half at the 200th: replaced
         let split = format!("{}😀b", "a".repeat(199));
         assert_eq!(clean_file_name(Some(&split)), format!("{}_", "a".repeat(199)));
+        // exactly 200 units: kept whole
+        let full = format!("{}.pdf", "a".repeat(196));
+        assert_eq!(clean_file_name(Some(&full)), full);
+    }
+
+    #[test]
+    fn a_long_file_name_keeps_its_extension() {
+        // the edge function's cut gave `a…a.pd`, which is not a type the screen offers
+        let long = format!("{}.pdf", "a".repeat(197));
+        let kept = clean_file_name(Some(&long));
+        assert_eq!(kept, format!("{}.pdf", "a".repeat(196)));
+        assert_eq!(
+            report_file_type(&kept, Some("application/pdf")),
+            Some("application/pdf")
+        );
+        let words = format!(
+            "OT functional capacity assessment {} (signed copy).PDF",
+            "x".repeat(200)
+        );
+        let kept = clean_file_name(Some(&words));
+        assert_eq!(kept.len(), 200);
+        assert!(
+            kept.starts_with("OT functional capacity assessment xxx") && kept.ends_with("xxx.PDF"),
+            "{kept}"
+        );
+        // cut in the middle of a character that takes two units, and cleaned, before the extension
+        let split = format!("{}😀b.docx", "é".repeat(194));
+        assert_eq!(clean_file_name(Some(&split)), "_.docx");
+        let split = format!("{}😀b.docx", "a".repeat(194));
+        assert_eq!(clean_file_name(Some(&split)), format!("{}_.docx", "a".repeat(194)));
+        // what follows the last dot is no extension when it is long: the name is cut as before
+        let dotted = format!("v1.{}", "a".repeat(250));
+        assert_eq!(clean_file_name(Some(&dotted)), format!("v1.{}", "a".repeat(197)));
+        let hidden = format!("{}.pdf\u{202E}", "a".repeat(250));
+        assert_eq!(clean_file_name(Some(&hidden)), format!("{}.pdf_", "a".repeat(195)));
+    }
+
+    #[test]
+    fn only_strings_are_read_and_nothing_else_is_built() {
+        let ask: Ask = serde_json::from_str(
+            r#"{"action": "list", "participant_id": "a\"b", "document_id": 7, "file_base64": [1, [2, {"x": "y"}]],
+                "file_name": {"a": [1, 2, 3]}, "mime_type": null, "report_type": true, "title": "",
+                "unknown": [[[["deep"]]]]}"#,
+        )
+        .unwrap();
+        assert_eq!(ask.action.text(), Some("list"));
+        // with an escape in it, the string is the request's text decoded
+        assert_eq!(ask.participant_id.text(), Some("a\"b"));
+        for field in [
+            &ask.document_id,
+            &ask.file_base64,
+            &ask.file_name,
+            &ask.mime_type,
+            &ask.report_type,
+            &ask.title,
+        ] {
+            assert_eq!(field.text(), None);
+        }
+        // the file is borrowed from the request, not copied
+        let body = r#"{"file_base64": "JVBERi0="}"#;
+        let ask: Ask = serde_json::from_str(body).unwrap();
+        assert!(matches!(ask.file_base64.0, Some(Cow::Borrowed("JVBERi0="))));
+        // a list of a million numbers in a field the request does not use is skipped, and what follows it read
+        let mut body = String::from(r#"{"title": ["#);
+        body.push_str(&"0,".repeat(1_000_000));
+        body.push_str(r#"0], "participant_id": "p"}"#);
+        let ask: Ask = serde_json::from_str(&body).unwrap();
+        assert_eq!((ask.title.text(), ask.participant_id.text()), (None, Some("p")));
     }
 
     #[test]
