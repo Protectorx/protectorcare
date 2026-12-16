@@ -2,6 +2,7 @@
 //! `supabase/functions`. Each keeps the request and response shapes the screens already use. A name that has not
 //! been ported yet answers 404.
 
+mod auto_reorder;
 mod ndis;
 mod onboard;
 mod payslips;
@@ -46,6 +47,7 @@ pub fn router() -> Router<AppState> {
         .route("/mportal-statement-resend", post(statement_resend::handle))
         .route("/send-transactional-email", post(transactional::send))
         .route("/public-api/{*rest}", get(public_api::handle).post(public_api::handle))
+        .route("/auto-reorder", post(auto_reorder::handle))
         .route(
             "/preview-transactional-email",
             get(transactional::preview).post(transactional::preview),
