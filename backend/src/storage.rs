@@ -18,6 +18,36 @@
 //! - **A link to a file** (`createSignedUrl`) is made only for a file the caller can read now, names exactly that
 //!   bucket and file, expires, and is signed with a key that is not the one access tokens are signed with. When
 //!   it is used, the file must still exist and must not be held back by the upload scan.
+//!
+//! # For server-side functions (in process)
+//!
+//! Some functions hand out or store files on behalf of a caller who is not, under the bucket's policies, allowed
+//! to do it directly (an auditor, a portal user, a subcontractor filing into another organisation's record). The
+//! function decides whether the caller may, and then uses these, which act as the service (`service_role`):
+//!
+//! - [`sign_link`] (and [`sign_link_in`], inside a transaction the function already has open as the service):
+//!   a link to a file, exactly as the `sign` route makes one, but without asking the policies. The function must
+//!   already have established that its caller may read that file. The link is the same token, served by the
+//!   same route, so everything checked when a link is used still applies: the very file it was made for must
+//!   still be there, and the upload scan must not be holding it back. That is also checked when the link is
+//!   made, so a function can say "not available" instead of handing out a link that would not open. The answer
+//!   is a path on this service, `/storage/v1/object/sign/<bucket>/<name>?token=...` (encoded), with
+//!   `&download=<name>` when the file is to be saved rather than shown. It has no scheme or host: this service
+//!   is served on the app's own address, and every caller of these functions opens the link in the browser
+//!   (`window.open`, `location.assign`), which reads it against the page's address.
+//! - [`store_as_service`]: put bytes in the store under a fresh key and write the file's row as the service, with
+//!   the bucket's size limit and allowed types applied (and never more than `MAX_FILE_BYTES`). The row is
+//!   written by an ordinary insert, so the schema's trigger enters the file for the upload scan; an old verdict
+//!   under the same name is put back to waiting in the same transaction, as for an upload. The answer
+//!   ([`StoredFile`]) holds that transaction open: the function adds the rows that belong with the file (a
+//!   document record, an audit entry) and commits, so the file and its records are kept together or not at all.
+//!   If the row cannot be written, or the transaction is not committed (an error, or the function dropping it),
+//!   the bytes are taken out of the store again. Storing and committing are finished even if the request that
+//!   asked for them goes away meanwhile. A function that holds a large file in memory should take an upload
+//!   place first ([`upload_place`]), as the upload route does.
+//!
+//! Neither ever returns the database's or the store's own error text: [`FileError`] says what kind of failure it
+//! was, and the cause is logged.
 
 use crate::s3::{Store, StoreError};
 use crate::{AppState, auth::Caller, db, error::ApiError};
@@ -49,7 +79,7 @@ const MAX_NAME_BYTES: usize = 512;
 /// How long an upload waits for a place before the caller is asked to retry.
 const UPLOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long a file may take to arrive once it has a place.
-const RECEIVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+pub(crate) const RECEIVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
 /// The largest request that is not a file (a list of names to remove, a folder to list).
 const MAX_JSON_BYTES: usize = 64 * 1024;
 /// Path words of this API that can therefore never be bucket names.
@@ -178,7 +208,7 @@ fn checked(bucket: &str, name: &str) -> Result<(), ApiError> {
 
 /// A transaction as the service itself, for what no caller may read directly (a bucket's settings) and for
 /// serving a link, where there is no caller.
-async fn as_service(state: &AppState) -> Result<Transaction<'_, Postgres>, ApiError> {
+async fn service_tx(state: &AppState) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
     let mut tx = state.pool.begin().await?;
     sqlx::query(
         "select set_config('role', 'service_role', true), set_config('statement_timeout', '5s', true), \
@@ -187,6 +217,10 @@ async fn as_service(state: &AppState) -> Result<Transaction<'_, Postgres>, ApiEr
     .execute(&mut *tx)
     .await?;
     Ok(tx)
+}
+
+async fn as_service(state: &AppState) -> Result<Transaction<'static, Postgres>, ApiError> {
+    Ok(service_tx(state).await?)
 }
 
 /// The largest file a bucket takes: its own limit, and never more than the service's.
@@ -201,20 +235,25 @@ struct Bucket {
     allowed_types: Option<Vec<String>>,
 }
 
-async fn bucket_settings(state: &AppState, bucket: &str) -> Result<Bucket, ApiError> {
-    let mut tx = as_service(state).await?;
+/// A bucket's settings, or `None` when there is no such bucket.
+async fn find_bucket(state: &AppState, bucket: &str) -> Result<Option<Bucket>, sqlx::Error> {
+    let mut tx = service_tx(state).await?;
     let row: Option<(Option<i64>, Option<Vec<String>>)> =
         sqlx::query_as("select file_size_limit, allowed_mime_types from storage.buckets where id = $1")
             .bind(bucket)
             .fetch_optional(&mut *tx)
             .await?;
-    let Some((limit, allowed_types)) = row else {
-        return Err(refusal(StatusCode::NOT_FOUND, "not_found", "Bucket not found"));
-    };
-    Ok(Bucket {
+    tx.commit().await?;
+    Ok(row.map(|(limit, allowed_types)| Bucket {
         size_limit: size_limit(limit),
         allowed_types: allowed_types.filter(|t| !t.is_empty()),
-    })
+    }))
+}
+
+async fn bucket_settings(state: &AppState, bucket: &str) -> Result<Bucket, ApiError> {
+    find_bucket(state, bucket)
+        .await?
+        .ok_or(refusal(StatusCode::NOT_FOUND, "not_found", "Bucket not found"))
 }
 
 /// The type a file was declared as, reduced to `type/subtype` in lower case. Anything else is "just bytes".
@@ -424,7 +463,7 @@ async fn upload(
     record(&mut trial, &new).await.map_err(refused_by_database)?;
     trial.rollback().await?;
 
-    let Ok(Ok(place)) = tokio::time::timeout(UPLOAD_WAIT, state.uploads.clone().acquire_owned()).await else {
+    let Some(place) = upload_place(&state).await else {
         return Err(refusal(
             StatusCode::SERVICE_UNAVAILABLE,
             "busy",
@@ -469,16 +508,12 @@ async fn store_and_record(
     received: Received,
 ) -> Result<Json<Value>, ApiError> {
     let store = Store::of(state).ok_or(not_set_up())?;
-    let size = received.bytes.len();
-    let metadata = json!({
-        "eTag": format!("\"{version}\""),
-        "size": size,
-        "mimetype": received.mimetype,
-        "cacheControl": received.cache_control,
-        "lastModified": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-        "contentLength": size,
-        "httpStatusCode": 200,
-    });
+    let metadata = object_metadata(
+        version,
+        received.bytes.len(),
+        &received.mimetype,
+        &received.cache_control,
+    );
     let new = NewObject {
         bucket,
         name,
@@ -504,15 +539,7 @@ async fn store_and_record(
         sqlx::query("select set_config('role', 'service_role', true)")
             .execute(&mut *tx)
             .await?;
-        sqlx::query(
-            "update public.upload_scans set scan_status = 'pending', scan_engine = null, scan_detail = null, \
-                    detected_type = null, sha256 = null, size_bytes = null, scanned_at = null \
-              where bucket = $1 and path = $2 and scan_status <> 'pending'",
-        )
-        .bind(bucket)
-        .bind(name)
-        .execute(&mut *tx)
-        .await?;
+        scan_again(&mut tx, bucket, name).await?;
         tx.commit().await?;
         Ok::<_, ApiError>(done)
     }
@@ -549,9 +576,47 @@ async fn store_and_record(
     Ok(Json(json!({ "Id": id, "Key": format!("{bucket}/{name}") })))
 }
 
+/// What a file's row records about it, in the shape Supabase's storage wrote.
+fn object_metadata(version: Uuid, size: usize, mimetype: &str, cache_control: &str) -> Value {
+    json!({
+        "eTag": format!("\"{version}\""),
+        "size": size,
+        "mimetype": mimetype,
+        "cacheControl": cache_control,
+        "lastModified": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "contentLength": size,
+        "httpStatusCode": 200,
+    })
+}
+
+/// Put a name's scan entry back to waiting: a verdict is for the bytes that were scanned, and the name now has
+/// new ones. As the service (a caller may not write scan entries), so the transaction must already be the
+/// service's.
+async fn scan_again(tx: &mut Transaction<'_, Postgres>, bucket: &str, name: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update public.upload_scans set scan_status = 'pending', scan_engine = null, scan_detail = null, \
+                detected_type = null, sha256 = null, size_bytes = null, scanned_at = null \
+          where bucket = $1 and path = $2 and scan_status <> 'pending'",
+    )
+    .bind(bucket)
+    .bind(name)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// A place among the uploads held in memory at once, waiting a few seconds for one; `None` if none came free.
+/// Held until the file is in the store.
+pub(crate) async fn upload_place(state: &AppState) -> Option<tokio::sync::OwnedSemaphorePermit> {
+    tokio::time::timeout(UPLOAD_WAIT, state.uploads.clone().acquire_owned())
+        .await
+        .ok()?
+        .ok()
+}
+
 /// The id of the row that holds exactly this version of this file, if there is one.
-async fn recorded_id(state: &AppState, bucket: &str, name: &str, version: Uuid) -> Result<Option<Uuid>, ApiError> {
-    let mut tx = as_service(state).await?;
+async fn recorded_id(state: &AppState, bucket: &str, name: &str, version: Uuid) -> Result<Option<Uuid>, sqlx::Error> {
+    let mut tx = service_tx(state).await?;
     let row: Option<(Uuid,)> = sqlx::query_as(
         "select id from storage.objects where bucket_id = $1 and name = $2 collate \"C\" and version = $3",
     )
@@ -692,6 +757,17 @@ async fn download(
     Err(not_found())
 }
 
+/// Whether the file in row `o` of `storage.objects` may be served through a link now: the upload scan is not
+/// holding it back (never scanned clean in a bucket that requires it, or found infected in any bucket). A
+/// literal, so that it can be put into statements with `concat!`.
+macro_rules! servable {
+    () => {
+        "(public.upload_read_allowed(o.bucket_id, o.name, o.created_at) \
+          and not exists (select 1 from public.upload_scans s \
+                           where s.bucket = o.bucket_id and s.path = o.name and s.scan_status = 'infected'))"
+    };
+}
+
 /// The key links are signed with: made from the token secret, but not that secret, so a link's signature is
 /// never a valid access token and an access token never a valid link.
 fn link_mac(secret: &str, expires: i64, bucket: &str, id: Uuid, name: &str) -> Hmac<Sha256> {
@@ -794,13 +870,11 @@ async fn serve_signed(
     // under its name since), and the upload scan is not holding it back (never scanned clean in a bucket that
     // requires it, or found infected in any bucket).
     let mut tx = as_service(&state).await?;
-    let row: Option<(Option<String>, Option<Value>, bool)> = sqlx::query_as(
-        "select o.version, o.metadata, \
-                public.upload_read_allowed(o.bucket_id, o.name, o.created_at) \
-                and not exists (select 1 from public.upload_scans s \
-                                 where s.bucket = o.bucket_id and s.path = o.name and s.scan_status = 'infected') \
-           from storage.objects o where o.bucket_id = $1 and o.name = $2 collate \"C\" and o.id = $3",
-    )
+    let row: Option<(Option<String>, Option<Value>, bool)> = sqlx::query_as(concat!(
+        "select o.version, o.metadata, ",
+        servable!(),
+        " from storage.objects o where o.bucket_id = $1 and o.name = $2 collate \"C\" and o.id = $3"
+    ))
     .bind(&bucket)
     .bind(&name)
     .bind(id)
@@ -963,6 +1037,307 @@ async fn list(
         .map_err(refused_by_database)?;
     tx.commit().await?;
     Ok(Json(Value::Array(rows.into_iter().map(|(row,)| row).collect())))
+}
+
+// ---- For server-side functions, in process (see the module's notes) --------------------------------------------
+
+/// Why an in-process storage call did not do what was asked. Never shown to a caller as it is: a function answers
+/// in its own words, and the cause has been logged.
+#[derive(Debug)]
+pub(crate) enum FileError {
+    /// No object store is configured.
+    NotSetUp,
+    /// No such bucket, a bucket or name this service never serves, or (for a link) no file under that name.
+    NotFound,
+    /// The file is there, but the upload scan is holding it back, so a link to it would not open.
+    HeldBack,
+    /// Larger than the bucket (or the service) takes.
+    TooLarge,
+    /// A type the bucket does not take.
+    TypeNotAllowed,
+    /// The name is already taken.
+    NameTaken,
+    /// A link was asked for for less than a second or more than ten years.
+    BadLifetime,
+    /// The object store failed, or the work could not be finished.
+    Unavailable,
+    Database(sqlx::Error),
+}
+
+impl From<sqlx::Error> for FileError {
+    fn from(e: sqlx::Error) -> Self {
+        Self::Database(e)
+    }
+}
+
+impl std::fmt::Display for FileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotSetUp => f.write_str("file storage is not set up"),
+            Self::NotFound => f.write_str("no such file"),
+            Self::HeldBack => f.write_str("the file is held back by the upload scan"),
+            Self::TooLarge => f.write_str("the file is larger than its bucket takes"),
+            Self::TypeNotAllowed => f.write_str("the file's type is not one its bucket takes"),
+            Self::NameTaken => f.write_str("the name is taken"),
+            Self::BadLifetime => f.write_str("a link's lifetime must be between one second and ten years"),
+            Self::Unavailable => f.write_str("the object store failed"),
+            Self::Database(e) => write!(f, "database: {e}"),
+        }
+    }
+}
+
+/// `text` as it goes into a URL: everything but the unreserved characters encoded, and `/` too unless
+/// `keep_slash` (between the folders of a name).
+fn url_encoded(text: &str, keep_slash: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) || (keep_slash && byte == b'/') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// The path of a link on this service: see the module's notes on why it has no scheme or host.
+fn link_path(bucket: &str, name: &str, token: &str, download_as: Option<&str>) -> String {
+    let mut link = format!(
+        "/storage/v1/object/sign/{bucket}/{}?token={token}",
+        url_encoded(name, true)
+    );
+    if let Some(download_as) = download_as {
+        link.push_str("&download=");
+        link.push_str(&url_encoded(download_as, false));
+    }
+    link
+}
+
+/// A link to a file, for a server-side function whose caller it has itself found may read that file: see the
+/// module's notes. `download_as`: `None` to show the file in place where its type allows; `Some(name)` to have
+/// it saved under that name, or under its own with `Some("")`.
+pub(crate) async fn sign_link(
+    state: &AppState,
+    bucket: &str,
+    name: &str,
+    expires_in: i64,
+    download_as: Option<&str>,
+) -> Result<String, FileError> {
+    let mut tx = service_tx(state).await?;
+    let link = sign_link_in(&mut tx, state, bucket, name, expires_in, download_as).await?;
+    tx.commit().await?;
+    Ok(link)
+}
+
+/// [`sign_link`], inside a transaction the function already has open and has made the service's
+/// (`service_role`): for example one in which it has just recorded that the file is being opened, so that the
+/// record is kept only if a link is given.
+pub(crate) async fn sign_link_in(
+    tx: &mut Transaction<'_, Postgres>,
+    state: &AppState,
+    bucket: &str,
+    name: &str,
+    expires_in: i64,
+    download_as: Option<&str>,
+) -> Result<String, FileError> {
+    Store::of(state).ok_or(FileError::NotSetUp)?;
+    if !(plain_bucket(bucket) && plain_name(name)) {
+        return Err(FileError::NotFound);
+    }
+    if !(1..=MAX_LINK_SECONDS).contains(&expires_in) {
+        return Err(FileError::BadLifetime);
+    }
+    let row: Option<(Uuid, bool)> = sqlx::query_as(concat!(
+        "select o.id, ",
+        servable!(),
+        " from storage.objects o where o.bucket_id = $1 and o.name = $2 collate \"C\""
+    ))
+    .bind(bucket)
+    .bind(name)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let (id, servable) = row.ok_or(FileError::NotFound)?;
+    if !servable {
+        return Err(FileError::HeldBack);
+    }
+    let expires = chrono::Utc::now().timestamp() + expires_in;
+    let token = link_token(&state.config.jwt_secret, expires, bucket, id, name);
+    Ok(link_path(bucket, name, &token, download_as))
+}
+
+/// A file a server-side function has stored ([`store_as_service`]): its bytes are in the store and its row is
+/// written, in a transaction (as the service) that is still open.
+pub(crate) struct StoredFile {
+    /// The file's row in `storage.objects`.
+    pub(crate) id: Uuid,
+    tx: Option<Transaction<'static, Postgres>>,
+    /// Whether dropping this must take the bytes out of the store again: until `commit` takes over.
+    owns_bytes: bool,
+    state: AppState,
+    bucket: String,
+    name: String,
+    version: Uuid,
+}
+
+impl StoredFile {
+    /// The open transaction, as the service. Rows that belong with the file go in here, so that they and the
+    /// file are recorded together or not at all.
+    pub(crate) fn transaction(&mut self) -> &mut Transaction<'static, Postgres> {
+        self.tx
+            .as_mut()
+            .expect("a stored file's transaction is open until it is committed")
+    }
+
+    /// Commit the file's row and whatever was added to its transaction, and answer the row's id. If the
+    /// database does not record them, the bytes are taken out of the store again. Finished even if the caller
+    /// goes away meanwhile.
+    pub(crate) async fn commit(mut self) -> Result<Uuid, FileError> {
+        let tx = self.tx.take().expect("a stored file is committed once");
+        // From here the task below decides what becomes of the bytes; dropping `self` must not remove them.
+        self.owns_bytes = false;
+        let (state, bucket, name, version, id) = (
+            self.state.clone(),
+            self.bucket.clone(),
+            self.name.clone(),
+            self.version,
+            self.id,
+        );
+        let task = tokio::spawn(async move {
+            let Err(e) = tx.commit().await else {
+                return Ok(id);
+            };
+            // Was it recorded after all? (An answer to "commit" can be lost on the way back.) Only when the
+            // database says there is no row with these bytes are they removed.
+            match recorded_id(&state, &bucket, &name, version).await {
+                Ok(Some(_)) => Ok(id),
+                Ok(None) => {
+                    remove_bytes(&state, &bucket, version).await;
+                    Err(FileError::Database(e))
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        bucket,
+                        %version,
+                        "file storage: could not tell whether a stored file was recorded; its bytes are kept"
+                    );
+                    Err(FileError::Database(e))
+                }
+            }
+        });
+        task.await.map_err(|_| FileError::Unavailable)?
+    }
+}
+
+impl Drop for StoredFile {
+    fn drop(&mut self) {
+        if !self.owns_bytes {
+            return;
+        }
+        // Never committed: the transaction is rolled back as it is dropped, so no row will ever point to the
+        // bytes. They are taken out of the store.
+        let (state, bucket, version) = (self.state.clone(), self.bucket.clone(), self.version);
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn(async move { remove_bytes(&state, &bucket, version).await });
+            }
+            Err(_) => tracing::warn!(
+                bucket,
+                %version,
+                "file storage: bytes of a file that was not recorded were left behind"
+            ),
+        }
+    }
+}
+
+/// Take the bytes of one version of a file out of the store; a failure is logged and leaves bytes nothing points
+/// to.
+async fn remove_bytes(state: &AppState, bucket: &str, version: Uuid) {
+    let (Some(store), Some(key)) = (Store::of(state), key_for(bucket, Some(&version.to_string()))) else {
+        return;
+    };
+    if let Err(e) = store.delete(&key).await {
+        tracing::warn!(key, error = ?e, "file storage: bytes of a file that was not recorded were left behind");
+    }
+}
+
+/// Store a file as the service, for a server-side function: see the module's notes. Nothing is stored when the
+/// bucket does not take the file. `mimetype` is what the file is recorded (and later served) as; `owner` the
+/// user it is recorded as belonging to, if any.
+pub(crate) async fn store_as_service(
+    state: &AppState,
+    bucket: &str,
+    name: &str,
+    bytes: Bytes,
+    mimetype: &str,
+    owner: Option<Uuid>,
+) -> Result<StoredFile, FileError> {
+    Store::of(state).ok_or(FileError::NotSetUp)?;
+    if !(plain_bucket(bucket) && plain_name(name)) {
+        return Err(FileError::NotFound);
+    }
+    let settings = find_bucket(state, bucket).await?.ok_or(FileError::NotFound)?;
+    if bytes.len() > settings.size_limit {
+        return Err(FileError::TooLarge);
+    }
+    let mimetype = declared_type(Some(mimetype));
+    if !type_allowed(&settings.allowed_types, &mimetype) {
+        return Err(FileError::TypeNotAllowed);
+    }
+    // From here the work is finished whatever the caller does: a caller who goes away must not be able to stop
+    // it between the bytes and their row. (If nobody is left to commit, dropping the answer removes the bytes.)
+    let (state, bucket, name) = (state.clone(), bucket.to_string(), name.to_string());
+    let task = tokio::spawn(async move { store_and_open(state, bucket, name, bytes, mimetype, owner).await });
+    task.await.map_err(|_| FileError::Unavailable)?
+}
+
+async fn store_and_open(
+    state: AppState,
+    bucket: String,
+    name: String,
+    bytes: Bytes,
+    mimetype: String,
+    owner: Option<Uuid>,
+) -> Result<StoredFile, FileError> {
+    let version = Uuid::new_v4();
+    let metadata = object_metadata(version, bytes.len(), &mimetype, &cache_control(None));
+    let key = key_for(&bucket, Some(&version.to_string())).ok_or(FileError::Unavailable)?;
+    {
+        let store = Store::of(&state).ok_or(FileError::NotSetUp)?;
+        store.put(&key, bytes).await.map_err(|e| {
+            tracing::error!(error = ?e, "file storage: the object store failed");
+            FileError::Unavailable
+        })?;
+    }
+    // The bytes are in the store: from here this answer owns them, and dropping it uncommitted removes them.
+    let mut stored = StoredFile {
+        id: Uuid::nil(),
+        tx: None,
+        owns_bytes: true,
+        state,
+        bucket,
+        name,
+        version,
+    };
+    let mut tx = service_tx(&stored.state).await?;
+    let new = NewObject {
+        bucket: &stored.bucket,
+        name: &stored.name,
+        owner,
+        metadata: &metadata,
+        version,
+        replace: false,
+    };
+    let (id, _) =
+        record(&mut tx, &new)
+            .await
+            .map_err(|e| match e.as_database_error().and_then(|d| d.code()).as_deref() {
+                Some("23505") => FileError::NameTaken,
+                _ => FileError::Database(e),
+            })?;
+    scan_again(&mut tx, &stored.bucket, &stored.name).await?;
+    stored.id = id;
+    stored.tx = Some(tx);
+    Ok(stored)
 }
 
 #[cfg(test)]
@@ -1163,6 +1538,22 @@ mod tests {
         ] {
             assert_eq!(link_target(SECRET, junk, "files", "t/a.pdf", 1_999), None, "{junk:?}");
         }
+    }
+
+    #[test]
+    fn a_link_made_in_process_is_a_path_on_this_service_with_the_name_encoded() {
+        assert_eq!(
+            link_path("files", "t/c/My file (1)?#%.pdf", "1.ab.cd-_", None),
+            "/storage/v1/object/sign/files/t/c/My%20file%20%281%29%3F%23%25.pdf?token=1.ab.cd-_"
+        );
+        assert_eq!(
+            link_path("files", "t/é.pdf", "x", Some("Care plan/é & co.pdf")),
+            "/storage/v1/object/sign/files/t/%C3%A9.pdf?token=x&download=Care%20plan%2F%C3%A9%20%26%20co.pdf"
+        );
+        assert_eq!(
+            link_path("files", "t/a.pdf", "x", Some("")),
+            "/storage/v1/object/sign/files/t/a.pdf?token=x&download="
+        );
     }
 
     #[test]
