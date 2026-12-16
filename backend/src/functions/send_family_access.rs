@@ -24,12 +24,19 @@
 //!   first and the contact was left with neither).
 //! - A record whose request has not been approved (`approval_status` other than approved) is refused (409, with a
 //!   sentence the page shows, `code` access_not_approved). Its token would not have opened the portal.
-//! - A record for a participant with no consent on record to share their information with family is refused
-//!   (409, with a sentence the page shows, `code` consent_required): `has_active_consent(participant,
-//!   'share_information', null, 'family', null)`, the question the staff page and `family-verify` ask before
-//!   access is granted. Each send is a new 90-day link (it also renews a record whose link has lapsed), so a
-//!   consent withdrawn since the record was created stops it; before, a resend after a withdrawal emailed a fresh
-//!   link. A record with no participant is not asked about.
+//! - A record whose participant has not consented to share their information with this contact is refused (409,
+//!   with a sentence the page shows, `code` consent_required). Consent is either of the two records the schema
+//!   keeps: a current consent to share with family (`has_active_consent(participant, 'share_information', null,
+//!   'family', null)`, the question the staff page and `family-verify` ask before access is granted), or the
+//!   participant's current choice for this contact (`family_portal_access`, `evidence_ref` the record's id,
+//!   written by `mportal_set_family_access` when they choose in the app or staff record their choice on the
+//!   contact's sharing setting). Each send is a new 90-day link (it also renews a record whose link has lapsed),
+//!   so a consent withdrawn or expired since the record was created stops it; before, a resend after a
+//!   withdrawal emailed a fresh link. Who is refused that the edge function emailed: a contact the participant
+//!   nominated in the app, once approved, until the participant has chosen what to share with them (the schema
+//!   says nothing is shared until they do); and a contact staff added for a participant with neither record
+//!   (one created before the staff page asked for consent, or whose consent has since been withdrawn or has
+//!   expired). A record with no participant is not asked about.
 //! - The link is built on the app's own address (`SITE_URL`). Where that is not set nothing is sent (503
 //!   `site_url_not_configured`); the edge function sent a relative link that opened nothing.
 //! - A failure never carries the database's own error text.
@@ -67,18 +74,38 @@ fn internal(e: sqlx::Error) -> FnError {
     error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
 }
 
-/// Whether the participant has consented to their information being shared with family: the question the staff
-/// page asks before it creates a record, asked as the service (the schema's function recognises the service by
-/// its claim, which a service transaction does not otherwise carry; the claim is set for this question only).
-async fn family_consent(tx: &mut Transaction<'_, Postgres>, participant: Uuid) -> Result<bool, sqlx::Error> {
+/// Whether the participant has consented to their information being shared with this contact, in either of the
+/// two ways the schema records it:
+///
+/// - a consent to share their information with family (`share_information`, shared with `family`): the question
+///   the staff page asks before it creates a record, and `family-verify` before it grants access;
+/// - their choice for this contact (`family_portal_access`, shared with `family`, `evidence_ref` the record's id):
+///   what `mportal_set_family_access` writes when the participant chooses what to share in the app, or staff
+///   record that choice from paper or verbal consent. The schema's own withdrawal (`mportal_revoke_family_access`)
+///   closes exactly these records.
+///
+/// Either must be current (not withdrawn, not expired). Asked as the service (the schema's function recognises
+/// the service by its claim, which a service transaction does not otherwise carry; the claim is set for this
+/// question only).
+async fn family_consent(
+    tx: &mut Transaction<'_, Postgres>,
+    participant: Uuid,
+    contact: Uuid,
+) -> Result<bool, sqlx::Error> {
     sqlx::query("select set_config('request.jwt.claim.role', 'service_role', true)")
         .execute(&mut **tx)
         .await?;
-    let consented: Option<bool> =
-        sqlx::query_scalar("select public.has_active_consent($1, 'share_information', null, 'family', null)")
-            .bind(participant)
-            .fetch_one(&mut **tx)
-            .await?;
+    let consented: Option<bool> = sqlx::query_scalar(
+        "select public.has_active_consent($1, 'share_information', null, 'family', null) \
+             or exists (select 1 from public.client_consents c \
+                         where c.client_id = $1 and c.consent_type = 'family_portal_access' \
+                           and c.share_with_kind = 'family' and c.evidence_ref = $2::text \
+                           and c.revoked_at is null and (c.expires_at is null or c.expires_at > now()))",
+    )
+    .bind(participant)
+    .bind(contact)
+    .fetch_one(&mut **tx)
+    .await?;
     sqlx::query("select set_config('request.jwt.claim.role', '', true)")
         .execute(&mut **tx)
         .await?;
@@ -190,12 +217,12 @@ pub(crate) async fn handle(
         return Err(error(StatusCode::CONFLICT, "access_inactive"));
     }
     if let Some(client) = client
-        && !family_consent(&mut tx, client).await.map_err(internal)?
+        && !family_consent(&mut tx, client, fid).await.map_err(internal)?
     {
         return Err(FnError::with_body(
             StatusCode::CONFLICT,
             json!({
-                "error": "no active consent to share this person's information with family is on record. Record it under Client Management → Consent first, then send the access email.",
+                "error": "the participant has not consented to share their information with this family member. Once they choose what to share in the app, or you record their choice in this contact's sharing setting (or a consent shared with family under Client Management → Consent), send the access email.",
                 "code": "consent_required",
             }),
         ));

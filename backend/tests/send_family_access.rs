@@ -137,6 +137,74 @@ impl World {
         }
     }
 
+    /// A participant who signs in to the app, with no consent on record to share their information with family.
+    async fn participant(&self, tenant: Uuid) -> (Uuid, Uuid) {
+        let (account, _) = live_session(&self.admin).await;
+        self.users.lock().unwrap().push(account.id);
+        sqlx::query("update public.profiles set tenant_id = $2 where id = $1")
+            .bind(account.id)
+            .bind(tenant)
+            .execute(&self.admin)
+            .await
+            .unwrap();
+        let client = sqlx::query_scalar(
+            "insert into public.clients (tenant_id, name, segment, status, user_id) \
+             values ($1, 'Sarah Nguyen', 'ndis', 'active', $2) returning id",
+        )
+        .bind(tenant)
+        .bind(account.id)
+        .fetch_one(&self.admin)
+        .await
+        .unwrap();
+        (client, account.id)
+    }
+
+    /// One of the schema's own functions, called as a signed-in user (as the app and the staff page call them).
+    async fn as_user(&self, user: Uuid, sql: &str, args: &[Uuid]) -> Value {
+        let mut tx = self.admin.begin().await.unwrap();
+        sqlx::query("select set_config('request.jwt.claims', $1, true), set_config('role', 'authenticated', true)")
+            .bind(json!({ "sub": user, "role": "authenticated" }).to_string())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let mut query = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_string()));
+        for arg in args {
+            query = query.bind(*arg);
+        }
+        let out: Value = query.fetch_one(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
+        out
+    }
+
+    /// A contact the participant nominates in the app (`mportal_nominate_family`).
+    async fn nominated(&self, participant: Uuid, client: Uuid) -> Family {
+        let email = format!("nominee-{}@example.test", Uuid::new_v4().simple());
+        let out = self
+            .as_user(
+                participant,
+                &format!("select public.mportal_nominate_family('Dana & Co', '{email}', 'daughter', null)"),
+                &[],
+            )
+            .await;
+        Family {
+            id: out["id"].as_str().unwrap().parse().unwrap(),
+            client,
+            email,
+            token: String::new(),
+        }
+    }
+
+    /// The participant's sharing choice for a contact (`mportal_set_family_access`), made by them in the app or
+    /// recorded by staff through the contact's "What the participant shares" choice.
+    async fn shares(&self, by: Uuid, family: Uuid, scope: &str) {
+        self.as_user(
+            by,
+            &format!("select public.mportal_set_family_access($1, '{scope}')"),
+            &[family],
+        )
+        .await;
+    }
+
     async fn set(&self, family: Uuid, assignment: &str) {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "update public.family_portal_users set {assignment} where id = $1"
@@ -215,6 +283,7 @@ impl World {
             .await
             .unwrap();
         for sql in [
+            "delete from public.notifications where tenant_id = any($1)",
             "delete from public.family_portal_users where tenant_id = any($1)",
             "delete from public.clients where tenant_id = any($1)",
         ] {
@@ -642,17 +711,22 @@ async fn nothing_is_sent_without_the_apps_address() {
     w.clean().await;
 }
 
+/// The refusal for a contact the participant has not consented to share their information with.
+fn consent_required() -> (StatusCode, Value) {
+    (
+        StatusCode::CONFLICT,
+        json!({ "error": "the participant has not consented to share their information with this family member. Once they choose what to share in the app, or you record their choice in this contact's sharing setting (or a consent shared with family under Client Management → Consent), send the access email.",
+                "code": "consent_required" }),
+    )
+}
+
 #[tokio::test]
 async fn a_participant_who_has_not_consented_to_share_with_family_is_not_sent_a_link() {
     let w = world().await;
     let tenant = w.tenant("Harbour Care").await;
     let manager = w.staff(Some(tenant), &["manager"]).await;
     let t = Some(manager.token.as_str());
-    let refused = (
-        StatusCode::CONFLICT,
-        json!({ "error": "no active consent to share this person's information with family is on record. Record it under Client Management → Consent first, then send the access email.",
-                "code": "consent_required" }),
-    );
+    let refused = consent_required();
     for (what, change) in [
         (
             "withdrawn",
@@ -698,6 +772,95 @@ async fn a_participant_who_has_not_consented_to_share_with_family_is_not_sent_a_
             .unwrap()
             .contains("access to your family member's care information")
     );
+    w.clean().await;
+}
+
+#[tokio::test]
+async fn a_contact_the_participant_has_chosen_to_share_with_is_sent_a_link() {
+    let w = world().await;
+    let tenant = w.tenant("Harbour Care").await;
+    let manager = w.staff(Some(tenant), &["manager"]).await;
+    let t = Some(manager.token.as_str());
+    // no consent to share with family in general: only the participant's choice for each contact
+    let (client, participant) = w.participant(tenant).await;
+    let send = |f: Uuid, resend: bool| w.send(&w.state, t, json!({ "family_user_id": f, "resend": resend }));
+
+    // a contact the participant nominates in the app, which a manager approves
+    let nominee = w.nominated(participant, client).await;
+    w.as_user(
+        manager.id,
+        "select public.staff_decide_family_nomination($1, true, null)",
+        &[nominee.id],
+    )
+    .await;
+    // approved, but the participant has not yet chosen what to share with them: nothing is shared until they do
+    for resend in [false, true] {
+        assert_eq!(send(nominee.id, resend).await, consent_required(), "not chosen yet");
+    }
+    assert!(w.queued(&nominee).await.is_empty());
+
+    // the participant chooses in the app: sent
+    w.shares(participant, nominee.id, "care").await;
+    let (status, out) = send(nominee.id, false).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(
+        out,
+        json!({ "ok": true, "status": "queued", "emailed_to": nominee.email, "message_id": out["message_id"],
+                "delivery_configured": false })
+    );
+    let queued = w.queued(&nominee).await;
+    assert_eq!(queued.len(), 1);
+    assert_eq!(w.stored(nominee.id).await.0, Some(hash(&code_in(&queued[0]))));
+
+    // a contact staff add, whose sharing choice staff record from the participant's paper or verbal consent
+    // ("What the participant shares" on the contact): sent
+    let added = w.family(tenant).await;
+    sqlx::query("delete from public.client_consents where client_id = $1")
+        .bind(added.client)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+    assert_eq!(send(added.id, true).await, consent_required(), "not recorded yet");
+    w.shares(manager.id, added.id, "full").await;
+    let (status, out) = send(added.id, true).await;
+    assert_eq!((status, &out["status"]), (StatusCode::OK, &json!("queued")), "{out}");
+
+    // a choice covers only the contact it was made for: another contact of the same participant is not sent a link
+    let other = w.nominated(participant, client).await;
+    w.as_user(
+        manager.id,
+        "select public.staff_decide_family_nomination($1, true, null)",
+        &[other.id],
+    )
+    .await;
+    assert_eq!(send(other.id, true).await, consent_required(), "another contact");
+    assert!(w.queued(&other).await.is_empty());
+
+    // and a choice that is withdrawn or has lapsed no longer covers it
+    for (what, change) in [
+        ("withdrawn", "set revoked_at = now(), revoked_by = gen_random_uuid()"),
+        ("expired", "set expires_at = now() - interval '1 day'"),
+    ] {
+        let f = w.nominated(participant, client).await;
+        w.as_user(
+            manager.id,
+            "select public.staff_decide_family_nomination($1, true, null)",
+            &[f.id],
+        )
+        .await;
+        w.shares(participant, f.id, "full").await;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "update public.client_consents {change} where evidence_ref = $1::text and revoked_at is null"
+        )))
+        .bind(f.id)
+        .execute(&w.admin)
+        .await
+        .unwrap();
+        let (before, _) = w.stored(f.id).await;
+        assert_eq!(send(f.id, true).await, consent_required(), "{what}");
+        assert_eq!(w.stored(f.id).await.0, before, "{what}: the token is unchanged");
+        assert!(w.queued(&f).await.is_empty(), "{what}");
+    }
     w.clean().await;
 }
 
