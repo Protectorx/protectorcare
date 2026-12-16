@@ -15,9 +15,9 @@
 //! did not sign falls through to the body's access token, as before (it was `auth.getUser`, then the token).
 //!
 //! An access token that names no contact is counted against the network it came from (the `ClientIp` bucket):
-//! after `INVALID_TOKENS_PER_NETWORK` in a minute, that network's access tokens are not looked up until the minute
-//! has passed (429). Tokens are random UUIDs, so a network sending that many wrong ones is guessing or flooding;
-//! the edge functions looked up every one. Valid tokens and signed-in logins are not counted.
+//! after `INVALID_TOKENS_PER_NETWORK` in a minute, that network's wrong tokens get 429 instead of 401 until the
+//! minute has passed. Every token is still looked up, so a valid token is never refused because others on its
+//! network (a shared or carrier NAT address) sent wrong ones. Valid tokens and signed-in logins are not counted.
 //!
 //! What follows runs as the service (`service_role`), because a token holder has no login for the schema's
 //! policies to recognise. Each function therefore scopes every read and write to the contact's own organisation
@@ -42,8 +42,8 @@ const VALID: &str = "f.is_active = true and f.revoked_at is null and f.approval_
 /// An access token longer than this is not one the service issued (they are UUIDs); it is refused unread.
 const MAX_TOKEN_CHARS: usize = 256;
 
-/// Access tokens naming no contact that one network may send in `INVALID_TOKEN_WINDOW_SECONDS` before its tokens
-/// are no longer looked up. Generous: a page left open on a withdrawn token polls the chat 12 times a minute.
+/// Access tokens naming no contact that one network may send in `INVALID_TOKEN_WINDOW_SECONDS` before its wrong
+/// tokens get 429. Generous: a page left open on a withdrawn token polls the chat 12 times a minute.
 const INVALID_TOKENS_PER_NETWORK: i32 = 60;
 const INVALID_TOKEN_WINDOW_SECONDS: i32 = 60;
 const INVALID_TOKEN_ENDPOINT: &str = "family-portal:invalid-token";
@@ -87,7 +87,7 @@ pub(crate) enum Family<'a> {
     Missing,
     /// An access token that names no valid contact: 401 `Invalid or expired token`.
     Invalid,
-    /// An access token from a network that has sent too many invalid ones lately: 429, not looked up.
+    /// An access token that names no valid contact, from a network that has sent too many of them lately: 429.
     Limited,
 }
 
@@ -144,19 +144,6 @@ pub(crate) async fn resolve<'a>(
     }
     let mut tx = state.pool.begin().await?;
     as_service(&mut tx).await?;
-    let blocked: bool = sqlx::query_scalar(
-        "select count(*) >= $3 from public.rate_limit_log \
-          where identifier = $1 and endpoint = $2 and hit_at > now() - make_interval(secs => $4)",
-    )
-    .bind(network)
-    .bind(INVALID_TOKEN_ENDPOINT)
-    .bind(i64::from(INVALID_TOKENS_PER_NETWORK))
-    .bind(f64::from(INVALID_TOKEN_WINDOW_SECONDS))
-    .fetch_one(&mut *tx)
-    .await?;
-    if blocked {
-        return Ok(Family::Limited);
-    }
     let sql = format!(
         "select {CONTACT} from public.family_portal_user_from_token($1) t \
            join public.family_portal_users f on f.id = t.user_id"
@@ -169,16 +156,17 @@ pub(crate) async fn resolve<'a>(
         Some(row) => Ok(Family::Contact(row.into(), tx)),
         None => {
             // Counted against the network (never past the allowance: `check_rate_limit_window` stops recording
-            // there), and committed, since the request itself is refused.
-            sqlx::query("select public.check_rate_limit_window($1, $2, $3, $4)")
+            // there), and committed, since the request itself is refused. Over the allowance the answer is 429
+            // rather than 401; a token that names a contact is never refused for its network.
+            let within: bool = sqlx::query_scalar("select public.check_rate_limit_window($1, $2, $3, $4)")
                 .bind(network)
                 .bind(INVALID_TOKEN_ENDPOINT)
                 .bind(INVALID_TOKENS_PER_NETWORK)
                 .bind(INVALID_TOKEN_WINDOW_SECONDS)
-                .execute(&mut *tx)
+                .fetch_one(&mut *tx)
                 .await?;
             tx.commit().await?;
-            Ok(Family::Invalid)
+            Ok(if within { Family::Invalid } else { Family::Limited })
         }
     }
 }

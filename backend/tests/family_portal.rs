@@ -767,17 +767,18 @@ async fn invalid_tokens_are_limited_per_network() {
     }
     assert_eq!(w.invalid_from(&w.ip).await, 0);
 
-    // 59 wrong tokens this minute: the 60th is looked up (and counted), then none from this network
+    // 59 wrong tokens this minute: the 60th is refused as invalid (and counted), then wrong ones get 429
     w.already_counted_for(&w.ip, INVALID_TOKENS, 59).await;
     assert_eq!(w.post("family-portal-data", None, wrong.clone()).await, invalid);
     assert_eq!(w.invalid_from(&w.ip).await, 60);
     for function in ["family-portal-data", "family-portal-chat", "family-portal-feedback"] {
         assert_eq!(w.post(function, None, wrong.clone()).await, limited, "{function}");
+        // a valid token from the same network still works: it is never refused for its network
         let valid = json!({ "access_token": c.token, "action": "open", "rating": "positive" });
         assert_eq!(
-            w.post(function, None, valid).await,
-            limited,
-            "{function}: not looked up"
+            w.post(function, None, valid).await.0,
+            StatusCode::OK,
+            "{function}: a valid token is not held back"
         );
     }
     assert_eq!(w.invalid_from(&w.ip).await, 60, "a refusal is not counted again");
