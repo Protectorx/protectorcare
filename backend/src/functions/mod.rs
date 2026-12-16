@@ -5,6 +5,7 @@
 mod ndis;
 mod onboard;
 mod payslips;
+mod public_api;
 mod rate_limit;
 mod reports;
 mod ses_feedback;
@@ -44,6 +45,7 @@ pub fn router() -> Router<AppState> {
         .route("/deliver-payslips", post(payslips::deliver))
         .route("/mportal-statement-resend", post(statement_resend::handle))
         .route("/send-transactional-email", post(transactional::send))
+        .route("/public-api/{*rest}", get(public_api::handle).post(public_api::handle))
         .route(
             "/preview-transactional-email",
             get(transactional::preview).post(transactional::preview),
