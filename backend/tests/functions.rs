@@ -29,6 +29,30 @@ fn unique(name: &str) -> String {
     format!("{name} {}", Uuid::new_v4().simple())
 }
 
+/// Run a test's change to a shared table's definition (its triggers) without holding up other tests: a DDL statement
+/// waiting for a table's lock holds up every query on that table behind it, so each try waits at most 200 ms, and
+/// it is tried again until it gets through.
+async fn ddl(admin: &PgPool, sql: &str) {
+    for attempt in 0.. {
+        let mut tx = admin.begin().await.unwrap();
+        sqlx::query("select set_config('lock_timeout', '200ms', true)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        match sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string()))
+            .execute(&mut *tx)
+            .await
+        {
+            Ok(_) => return tx.commit().await.unwrap(),
+            Err(e) if e.as_database_error().and_then(|d| d.code()).as_deref() == Some("55P03") && attempt < 600 => {
+                drop(tx);
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            Err(e) => panic!("{sql}: {e}"),
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_new_login_creates_its_organisation() {
     let (state, admin) = (state(2).await, admin().await);
@@ -361,23 +385,23 @@ async fn onboarding_is_all_or_nothing() {
     let a = account(&admin).await;
     let bearer = token(&state, &a).await;
     let fn_name = format!("fail_role_{}", a.id.simple());
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "create function public.{fn_name}() returns trigger language plpgsql as $$ begin \
+    ddl(
+        &admin,
+        &format!(
+            "create function public.{fn_name}() returns trigger language plpgsql as $$ begin \
            if new.user_id = '{}' then raise exception 'forced failure for a test'; end if; return new; end $$; \
          create trigger {fn_name} before insert on public.user_roles for each row execute function public.{fn_name}();",
-        a.id
-    )))
-    .execute(&admin)
-    .await
-    .unwrap();
+            a.id
+        ),
+    )
+    .await;
     let name = unique("Half Made");
     let (status, out) = onboard(&state, Some(&bearer), json!({ "company_name": name })).await;
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "drop trigger {fn_name} on public.user_roles; drop function public.{fn_name}();"
-    )))
-    .execute(&admin)
-    .await
-    .unwrap();
+    ddl(
+        &admin,
+        &format!("drop trigger {fn_name} on public.user_roles; drop function public.{fn_name}();"),
+    )
+    .await;
     assert_eq!(
         (status, &out),
         (StatusCode::INTERNAL_SERVER_ERROR, &json!({ "error": "internal_error" })),
@@ -448,9 +472,85 @@ async fn onboarding_is_all_or_nothing() {
     assert_eq!(made, 1);
 }
 
+/// The titles of the sample notifications (the seed's own; "Clear demo data" removes them by title).
+const SEED_TITLES: [&str; 3] = [
+    "Welcome to your demo workspace",
+    "Demo: 2 onboarding submissions awaiting review",
+    "Demo: 1 invoice overdue",
+];
+
+/// A demo workspace's sample data, its recorded outcome, and the login that made it, removed. The organisation and
+/// its audit trail stay, as for every onboarding test here.
+async fn remove_demo_workspace(admin: &PgPool, tenant: Uuid, user: Uuid) {
+    let cleared: Value = sqlx::query_scalar("select public.clear_demo_data($1, null, $2)")
+        .bind(tenant)
+        .bind(&SEED_TITLES[..])
+        .fetch_one(admin)
+        .await
+        .unwrap();
+    assert_eq!(cleared["success"], true, "{cleared}");
+    for sql in [
+        "delete from public.notifications where tenant_id = $1",
+        "delete from public.tenant_settings where tenant_id = $1",
+        "delete from public.subscriptions where tenant_id = $1",
+        "delete from public.tenant_capabilities where tenant_id = $1",
+    ] {
+        sqlx::query(sql).bind(tenant).execute(admin).await.unwrap();
+    }
+    for sql in [
+        "delete from public.user_roles where user_id = $1",
+        "delete from auth.sessions where user_id = $1",
+        "delete from auth.users where id = $1",
+    ] {
+        sqlx::query(sql).bind(user).execute(admin).await.unwrap();
+    }
+}
+
+/// How many demo participants and invoices an organisation holds, and its recorded seed outcome's status.
+async fn demo_state(admin: &PgPool, tenant: Uuid) -> (i64, i64, Option<String>) {
+    sqlx::query_as(
+        "select (select count(*) from public.clients where tenant_id = $1 and is_demo_data), \
+                (select count(*) from public.invoices where tenant_id = $1 and is_demo_data), \
+                (select settings -> 'demo_seed' ->> 'status' from public.tenant_settings where tenant_id = $1)",
+    )
+    .bind(tenant)
+    .fetch_one(admin)
+    .await
+    .unwrap()
+}
+
+/// A trigger on `public.tenant_settings` that refuses to record a complete sample-data load for the organisation
+/// named `company` (made by the onboarding about to run), with words that must not reach the caller. Returns its
+/// name, for `drop_trigger`.
+async fn refuse_complete_record(admin: &PgPool, company: &str) -> String {
+    let name = format!("refuse_record_{}", Uuid::new_v4().simple());
+    ddl(admin, &format!(
+        "create function public.{name}() returns trigger language plpgsql as $$ begin \
+           if new.settings -> 'demo_seed' ->> 'status' = 'complete' \
+              and exists (select 1 from public.tenants t where t.id = new.tenant_id and t.name = '{company}') then \
+             raise exception 'internal detail for a test'; end if; return new; end $$; \
+         create trigger {name} before insert or update on public.tenant_settings for each row execute function public.{name}();"
+    )).await;
+    name
+}
+
+async fn drop_trigger(admin: &PgPool, table: &str, name: &str) {
+    ddl(
+        admin,
+        &format!("drop trigger {name} on public.{table}; drop function public.{name}();"),
+    )
+    .await;
+}
+
+/// In production too (where `seed-demo-data` loads nothing unless `ALLOW_DEMO_SEED=true`): a new organisation that
+/// asks for a demo workspace gets one, as the edge function gave it. On the free plan, with its one care programme,
+/// the sample incidents are not reported to a regulator (migration 20261217120000), and "Clear demo data" works.
 #[tokio::test]
-async fn sample_data_is_reported_as_not_loaded() {
-    let (state, admin) = (state(2).await, admin().await);
+async fn a_demo_workspace_gets_the_sample_data() {
+    let mut config = common::config();
+    config.environment = "production".into();
+    assert!(!config.demo_seed_load_allowed());
+    let (state, admin) = (common::state_with(config, 2).await, admin().await);
     let a = account(&admin).await;
     let bearer = token(&state, &a).await;
     let (status, out) = onboard(
@@ -460,11 +560,159 @@ async fn sample_data_is_reported_as_not_loaded() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(out["success"], true);
+    assert_eq!(out["capabilities_enabled"], json!(["care.ndis"]));
     assert_eq!(
-        (&out["demo_seeded"], out["seed_status"].as_str()),
-        (&json!(false), Some("failed"))
+        (
+            &out["demo_seeded"],
+            &out["seed_status"],
+            &out["seed_error"],
+            &out["seed_failed"]
+        ),
+        (&json!(true), &json!("complete"), &Value::Null, &Value::Null)
     );
-    assert!(out["seed_error"].as_str().is_some_and(|m| !m.is_empty()));
+    let tenant: Uuid = out["tenant_id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(demo_state(&admin, tenant).await, (6, 8, Some("complete".into())));
+    let (filed, alerts): (i64, i64) = sqlx::query_as(
+        "select (select count(*) from public.regulatory_notifications where tenant_id = $1), \
+                (select count(*) from public.notifications where tenant_id = $1 and title like 'Reportable incident%')",
+    )
+    .bind(tenant)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        (filed, alerts),
+        (0, 0),
+        "nothing is reported to a regulator for sample data"
+    );
+
+    // the new administrator can clear it there, through the app's own path
+    let (status, cleared) = call(
+        &state,
+        "POST",
+        "/functions/v1/seed-demo-data",
+        Some(&bearer),
+        Some(json!({ "action": "clear" })),
+    )
+    .await;
+    assert_eq!(
+        (status, &cleared["success"], &cleared["cleared"]["incidents"]),
+        (StatusCode::OK, &json!(true), &json!(4)),
+        "{cleared}"
+    );
+    assert_eq!(demo_state(&admin, tenant).await, (0, 0, None));
+    remove_demo_workspace(&admin, tenant, a.id).await;
+}
+
+#[tokio::test]
+async fn a_failed_sample_data_load_keeps_the_organisation() {
+    let (state, admin) = (state(2).await, admin().await);
+    let a = account(&admin).await;
+    let bearer = token(&state, &a).await;
+    // invoices come late in the seed, after participants, workers and shifts
+    let fn_name = format!("fail_invoice_{}", a.id.simple());
+    ddl(
+        &admin,
+        &format!(
+            "create function public.{fn_name}() returns trigger language plpgsql as $$ begin \
+           if new.created_by = '{}' then raise exception 'internal detail for a test'; end if; return new; end $$; \
+         create trigger {fn_name} before insert on public.invoices for each row execute function public.{fn_name}();",
+            a.id
+        ),
+    )
+    .await;
+    let (status, out) = onboard(
+        &state,
+        Some(&bearer),
+        json!({ "company_name": unique("Demo Co"), "seed_demo_data": true }),
+    )
+    .await;
+    ddl(
+        &admin,
+        &format!("drop trigger {fn_name} on public.invoices; drop function public.{fn_name}();"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(out["success"], true, "the organisation is made");
+    assert_eq!(
+        (
+            &out["demo_seeded"],
+            &out["seed_status"],
+            &out["seed_error"],
+            &out["seed_failed"]
+        ),
+        (
+            &json!(false),
+            &json!("failed"),
+            &json!("The sample data couldn't be loaded: invoices (refused by a data rule)"),
+            &json!({ "invoices": "refused by a data rule" })
+        )
+    );
+    assert!(!out.to_string().contains("internal detail"));
+    let tenant: Uuid = out["tenant_id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(
+        demo_state(&admin, tenant).await,
+        (0, 0, Some("failed".into())),
+        "none of the sample set is kept, and the failure is recorded for the demo banner"
+    );
+    let (linked,): (Option<Uuid>,) = sqlx::query_as("select tenant_id from public.profiles where id = $1")
+        .bind(a.id)
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+    assert_eq!(linked, Some(tenant));
+    assert_eq!(
+        count(
+            &admin,
+            "select count(*) from public.user_roles where user_id = $1 and role = 'company_admin'",
+            a.id
+        )
+        .await,
+        1
+    );
+    remove_demo_workspace(&admin, tenant, a.id).await;
+}
+
+#[tokio::test]
+async fn a_sample_data_failure_outside_the_seed_is_reported_and_recorded() {
+    let (state, admin) = (state(2).await, admin().await);
+    let a = account(&admin).await;
+    let bearer = token(&state, &a).await;
+    // the whole set is written, then recording it as complete is refused (as a lock timeout or a guard would)
+    let company = unique("Demo Co");
+    let refusal = refuse_complete_record(&admin, &company).await;
+    let (status, out) = onboard(
+        &state,
+        Some(&bearer),
+        json!({ "company_name": company, "seed_demo_data": true }),
+    )
+    .await;
+    drop_trigger(&admin, "tenant_settings", &refusal).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(out["success"], true, "the organisation is made");
+    assert_eq!(
+        (
+            &out["demo_seeded"],
+            &out["seed_status"],
+            &out["seed_error"],
+            &out["seed_failed"]
+        ),
+        (
+            &json!(false),
+            &json!("failed"),
+            &json!("The sample data couldn't be loaded: seeding stopped (refused by a data rule)"),
+            &json!({ "_seed": "refused by a data rule" })
+        )
+    );
+    assert!(!out.to_string().contains("internal detail"));
+    let tenant: Uuid = out["tenant_id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(
+        demo_state(&admin, tenant).await,
+        (0, 0, Some("failed".into())),
+        "none of the sample set is kept, and the failure is recorded for the demo banner"
+    );
+    remove_demo_workspace(&admin, tenant, a.id).await;
 }
 
 #[tokio::test]
@@ -691,22 +939,18 @@ async fn a_step_that_may_fail_does_not_undo_the_organisation_and_the_service_rol
     let bearer = token(&state, &a).await;
     let company = unique("No Subscription");
     let fn_name = format!("fail_sub_{}", a.id.simple());
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+    ddl(&admin, &format!(
         "create function public.{fn_name}() returns trigger language plpgsql as $$ begin \
            if new.created_by = '{}' then raise exception 'forced failure for a test'; end if; return new; end $$; \
          create trigger {fn_name} before insert on public.subscriptions for each row execute function public.{fn_name}();",
         a.id
-    )))
-    .execute(&admin)
-    .await
-    .unwrap();
+    )).await;
     let (status, out) = onboard(&state, Some(&bearer), json!({ "company_name": company })).await;
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "drop trigger {fn_name} on public.subscriptions; drop function public.{fn_name}();"
-    )))
-    .execute(&admin)
-    .await
-    .unwrap();
+    ddl(
+        &admin,
+        &format!("drop trigger {fn_name} on public.subscriptions; drop function public.{fn_name}();"),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{out}");
     let tenant: Uuid = out["tenant_id"].as_str().unwrap().parse().unwrap();
     assert_eq!(

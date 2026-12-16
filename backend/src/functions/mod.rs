@@ -3,7 +3,9 @@
 //! been ported yet answers 404.
 
 mod auto_reorder;
+mod demo_data;
 mod demo_request;
+mod demo_seed;
 mod family;
 mod family_chat;
 mod family_data;
@@ -70,6 +72,8 @@ pub fn router() -> Router<AppState> {
         .route("/send-transactional-email", post(transactional::send))
         .route("/public-api/{*rest}", get(public_api::handle).post(public_api::handle))
         .route("/auto-reorder", post(auto_reorder::handle))
+        // reads its request itself (at most `SMALL_REQUEST_BYTES`): which action decides what it may do
+        .route("/seed-demo-data", post(demo_data::handle))
         // These read their requests themselves, once the caller has been checked, each with its own limit
         // (`SMALL_REQUEST_BYTES`; a 15 MB report as base64 for participant-reports).
         .route("/qualification-signed-url", post(qualification_link::handle))

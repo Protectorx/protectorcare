@@ -69,6 +69,8 @@ pub fn config() -> Config {
         av_clamav_token: None,
         holidays_endpoint: None,
         preview_api_key: None,
+        environment: "test".into(),
+        allow_demo_seed: false,
     }
 }
 
