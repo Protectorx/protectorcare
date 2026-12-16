@@ -9,10 +9,16 @@
 //!   `plan_default_modules(plan)` by trigger and `plan_max_modules(plan)` gives the cap, so there is one list, in
 //!   the database.
 //!
-//! Sample data (`seed_demo_data`) is not ported yet: the organisation is created and the answer says the sample
-//! set was not loaded.
+//! Sample data (`seed_demo_data`) is loaded once the organisation exists and is committed, in a transaction of its
+//! own (`demo_seed::load_as_service`: all of it or none). Its outcome is reported in the edge function's fields
+//! (`demo_seeded`, `seed_status`, `seed_error`, `seed_failed`) and recorded on the organisation; a seed that fails
+//! never undoes the organisation. Different: `seed_status` is never `partial`, and `seed_error` and `seed_failed`
+//! are in plain words (`{ table: reason }`, or `{ _seed: reason }` when what failed was outside the seed itself),
+//! never the database's. As before, this is not subject to `seed-demo-data`'s production setting: a new
+//! organisation that asks for a demo workspace gets one.
 
 use super::FnError;
+use super::demo_seed::{self, Load};
 use crate::{AppState, auth::Caller};
 use axum::Json;
 use axum::extract::State;
@@ -359,7 +365,12 @@ pub(crate) async fn handle(
             .await?;
     tx.commit().await?;
 
-    let sample_data_note = "Sample data is not available on this backend yet.";
+    // Demo workspace: the sample set, once the organisation exists. "demo_seeded" is true only when all of it landed.
+    let seed = if body.seed_demo_data {
+        sample_data(&state, tenant_id, who.user_id).await
+    } else {
+        Seeded::default()
+    };
     Ok(Json(json!({
         "success": true,
         "tenant_id": tenant_id,
@@ -368,11 +379,48 @@ pub(crate) async fn handle(
         "plan_downgraded_from": plan.clamped_from_enterprise.then_some("enterprise"),
         "modules_enabled": modules_enabled,
         "capabilities_enabled": enabled,
-        "demo_seeded": false,
-        "seed_status": body.seed_demo_data.then_some("failed"),
-        "seed_error": body.seed_demo_data.then_some(sample_data_note),
-        "seed_failed": null,
+        "demo_seeded": seed.complete,
+        "seed_status": seed.status,
+        "seed_error": seed.error,
+        "seed_failed": seed.failed,
     })))
+}
+
+/// What became of a new organisation's sample data, in the answer's terms.
+#[derive(Default)]
+struct Seeded {
+    complete: bool,
+    status: Option<&'static str>,
+    error: Option<String>,
+    failed: Option<Value>,
+}
+
+/// Load the sample set into a new organisation, in its own transaction as the service. A failure is reported,
+/// never raised: the organisation is already made.
+async fn sample_data(state: &AppState, tenant: Uuid, user: Uuid) -> Seeded {
+    seeded(demo_seed::load_as_service(state, tenant, user).await)
+}
+
+/// A load's outcome in the answer's terms. A failure, wherever it happened, is `failed` with the sentence and the
+/// `{ table or _seed: reason }` recorded for the demo banner.
+fn seeded(load: Load) -> Seeded {
+    let refused = |error: &str| Seeded {
+        complete: false,
+        status: Some("failed"),
+        error: Some(error.to_string()),
+        failed: None,
+    };
+    match load {
+        Load::Done(outcome) => Seeded {
+            complete: outcome.complete,
+            status: Some(outcome.status()),
+            failed: (!outcome.failed.is_empty()).then(|| json!(outcome.failed)),
+            error: outcome.message,
+        },
+        // a brand-new organisation holds no demo data and has no other load running; said plainly if it ever does
+        Load::Busy => refused("The sample data couldn't be loaded: another load for this workspace was under way."),
+        Load::AlreadyLoaded => refused("The sample data couldn't be loaded: the workspace already has demo data."),
+    }
 }
 
 /// Run a step that is allowed to fail: in a savepoint, so a failure is logged and rolled back on its own and the
@@ -452,6 +500,41 @@ mod tests {
         assert!(
             slug_for("日本語").len() == 9,
             "nothing usable in the name leaves just the suffix"
+        );
+    }
+
+    #[test]
+    fn sample_data_answers() {
+        let fields = |s: Seeded| (s.complete, s.status, s.error, s.failed);
+        assert_eq!(
+            fields(seeded(Load::Busy)),
+            (
+                false,
+                Some("failed"),
+                Some("The sample data couldn't be loaded: another load for this workspace was under way.".into()),
+                None
+            )
+        );
+        assert_eq!(
+            fields(seeded(Load::AlreadyLoaded)),
+            (
+                false,
+                Some("failed"),
+                Some("The sample data couldn't be loaded: the workspace already has demo data.".into()),
+                None
+            )
+        );
+        assert_eq!(
+            fields(seeded(Load::Done(demo_seed::Outcome::failed(
+                "_seed",
+                "the database took too long"
+            )))),
+            (
+                false,
+                Some("failed"),
+                Some("The sample data couldn't be loaded: seeding stopped (the database took too long)".into()),
+                Some(json!({ "_seed": "the database took too long" }))
+            )
         );
     }
 

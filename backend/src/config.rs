@@ -77,11 +77,25 @@ pub struct Config {
     pub holidays_endpoint: Option<String>,
     /// The key internal preview tooling presents to `preview-transactional-email`. Unset: that function answers 404.
     pub preview_api_key: Option<String>,
+    /// What kind of deployment this is: `production` (the default), `staging`, `preview`, `development` or `test`.
+    pub environment: String,
+    /// Whether `seed-demo-data` may load sample data in production too. One switch for the whole deployment: every
+    /// organisation's administrators may then load it into their own organisation.
+    pub allow_demo_seed: bool,
 }
+
+/// The values `ENVIRONMENT` may take.
+pub const ENVIRONMENTS: [&str; 5] = ["production", "staging", "preview", "development", "test"];
 
 impl Config {
     pub fn from_env() -> Result<Self> {
         Self::from_vars(|name| std::env::var(name).ok())
+    }
+
+    /// Whether `seed-demo-data` loads sample data here: outside production, or in production where
+    /// `ALLOW_DEMO_SEED=true`. Closed unless the deployment says otherwise, as the edge function was.
+    pub fn demo_seed_load_allowed(&self) -> bool {
+        self.environment != "production" || self.allow_demo_seed
     }
 
     /// Build and check the configuration from a lookup of named settings.
@@ -345,6 +359,24 @@ impl Config {
             );
         }
 
+        // A misspelt name must not open what production keeps closed ("prod" would have counted as not production
+        // to the edge function), so only these are taken; unset or empty is production (the edge function took an
+        // empty value as not production).
+        let environment = var("ENVIRONMENT")
+            .map(|e| e.trim().to_string())
+            .filter(|e| !e.is_empty())
+            .unwrap_or_else(|| "production".into());
+        anyhow::ensure!(
+            ENVIRONMENTS.contains(&environment.as_str()),
+            "ENVIRONMENT must be one of {}",
+            ENVIRONMENTS.join(", ")
+        );
+        let allow_demo_seed = match var("ALLOW_DEMO_SEED").as_deref().map(str::trim) {
+            None | Some("" | "false") => false,
+            Some("true") => true,
+            Some(_) => anyhow::bail!("ALLOW_DEMO_SEED must be true or false"),
+        };
+
         let config = Self {
             database_url: required("DATABASE_URL")?,
             auth_database_url: required("AUTH_DATABASE_URL")?,
@@ -381,6 +413,8 @@ impl Config {
             av_clamav_token,
             holidays_endpoint,
             preview_api_key,
+            environment,
+            allow_demo_seed,
         };
         anyhow::ensure!(
             config.job_timeout_seconds <= 24 * 3600,
@@ -628,6 +662,40 @@ mod tests {
             vec![("JOB_TIMEOUT_SECONDS", "86401")],
         ] {
             assert!(config(&bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_demo_data_settings() {
+        // closed unless the deployment says otherwise
+        let c = config(&[]).unwrap();
+        assert_eq!((c.environment.as_str(), c.allow_demo_seed), ("production", false));
+        assert!(!c.demo_seed_load_allowed());
+        assert!(
+            !config(&[("ALLOW_DEMO_SEED", "false")])
+                .unwrap()
+                .demo_seed_load_allowed()
+        );
+        // set but empty is production too (the edge function took it as not production)
+        for empty in ["", " "] {
+            let c = config(&[("ENVIRONMENT", empty)]).unwrap();
+            assert_eq!(c.environment, "production", "{empty:?}");
+            assert!(!c.demo_seed_load_allowed(), "{empty:?}");
+        }
+        assert!(config(&[("ALLOW_DEMO_SEED", "true")]).unwrap().demo_seed_load_allowed());
+        for environment in ["staging", "preview", "development", "test"] {
+            let c = config(&[("ENVIRONMENT", environment)]).unwrap();
+            assert!(c.demo_seed_load_allowed(), "{environment}");
+        }
+        for bad in [
+            ("ENVIRONMENT", "prod"),
+            ("ENVIRONMENT", "Production"),
+            ("ENVIRONMENT", "dev"),
+            ("ALLOW_DEMO_SEED", "1"),
+            ("ALLOW_DEMO_SEED", "yes"),
+            ("ALLOW_DEMO_SEED", "TRUE"),
+        ] {
+            assert!(config(&[bad]).is_err(), "{bad:?}");
         }
     }
 
