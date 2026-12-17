@@ -235,7 +235,7 @@ jobs:
             entity_document_verification_regression.sql \
             close_unused_definer_grants_regression.sql \
             worker_scope_exempt_regression.sql \
-            auditor_assignment_live_regression.sql \
+            auditor_access_live_regression.sql \
             ; do
             echo "Running $t…"
             # Suites end in ROLLBACK, so a DEFERRABLE INITIALLY DEFERRED check never reaches commit. Run the
