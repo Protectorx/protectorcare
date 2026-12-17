@@ -853,11 +853,12 @@ begin
         pg_temp.sp_try(p.role, p.uid, format('select public.set_qualification_document_url(%L, %L)', v_q,
           v_ta || '/' || v_ea || '/' || e.v || '/' || e.v || '/' || v_tb || '/' || v_eb || '/cert.pdf')),
         case when p.k = 'anon' then 'denied' when p.k in ('manager_a', 'company_admin_a', 'worker_a') then 'err:42501:path' else 'err:P0001' end);
+      -- (the partner cannot see worker A's qualification at all since 20261217150000, so it touches no row)
       perform pg_temp.sp_check(format('E4 point A''s qualification through %s at B''s certificate directly as %s', e.v, p.k),
         pg_temp.sp_try(p.role, p.uid, format('update public.employee_qualifications set document_url = %L where id = %L',
           v_ta || '/' || v_ea || '/' || e.v || '/' || e.v || '/' || v_tb || '/' || v_eb || '/cert.pdf', v_q)),
         case when p.k = 'anon' then 'denied' when p.k = 'auditor' then 'err:42501:auditor'
-             when p.k in ('partner', 'worker_a', 'manager_a', 'company_admin_a') then 'err:42501:path' else 'rows:0' end);
+             when p.k in ('worker_a', 'manager_a', 'company_admin_a') then 'err:42501:path' else 'rows:0' end);
       -- E5 document_compliance.file_path (print-document signs it)
       perform pg_temp.sp_check(format('E5 file a worker document that climbs (%s) into the other tenant''s folder as %s', e.v, p.k),
         pg_temp.sp_try(p.role, p.uid, format('insert into public.document_compliance (tenant_id, employee_id, document_type, document_name, file_path, file_bucket) values (%L, %L, %L, %L, %L, %L)',
@@ -982,11 +983,12 @@ begin
         pg_temp.sp_try(p.role, p.uid, format('select public.set_qualification_document_url(%L, %L)', v_q,
           v_ta || '/' || v_ea || '/' || e.v)),
         case when p.k = 'anon' then 'denied' when p.k in ('manager_a', 'company_admin_a', 'worker_a') then 'err:42501:path' else 'err:P0001' end);
+      -- (the partner cannot see worker A's qualification at all since 20261217150000, so it touches no row)
       perform pg_temp.sp_check(format('F4 point A''s qualification at a cut (%s) directly as %s', e.v, p.k),
         pg_temp.sp_try(p.role, p.uid, format('update public.employee_qualifications set document_url = %L where id = %L',
           v_ta || '/' || v_ea || '/' || v_q || '/' || e.v, v_q)),
         case when p.k = 'anon' then 'denied' when p.k = 'auditor' then 'err:42501:auditor'
-             when p.k in ('partner', 'worker_a', 'manager_a', 'company_admin_a') then 'err:42501:path' else 'rows:0' end);
+             when p.k in ('worker_a', 'manager_a', 'company_admin_a') then 'err:42501:path' else 'rows:0' end);
       -- F5 document_compliance.file_path: the tenant's folder, cut back to the bucket's root
       perform pg_temp.sp_check(format('F5 file a worker document cut (%s) back out of the tenant''s folder as %s', e.v, p.k),
         pg_temp.sp_try(p.role, p.uid, format('insert into public.document_compliance (tenant_id, employee_id, document_type, document_name, file_path, file_bucket) values (%L, %L, %L, %L, %L, %L)',

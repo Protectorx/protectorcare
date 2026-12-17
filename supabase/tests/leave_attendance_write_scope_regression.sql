@@ -9,8 +9,9 @@
 --
 -- Pins:
 --   LA  leave attacks: the viewer, the unlinked employee and the partner cannot approve, reject, re-review, create
---       (approved or pending) or delete anyone's request - and an update is refused with an error, not a silent 0-row
---       success; worker A cannot approve their own request, touch worker A2's, name another reviewer, cancel an
+--       (approved or pending) or delete anyone's request - and the viewer's update is refused with an error, not a
+--       silent 0-row success; since 20261217150000 the unlinked employee and the partner (not workers, not office
+--       read-only logins) cannot see another worker's request at all, so their update touches no row; worker A cannot approve their own request, touch worker A2's, name another reviewer, cancel an
 --       approved request, reopen a rejected one, edit a non-pending one, move one to another employee, create one that
 --       is not pending or has a reviewer, create one for A2, or delete one; manager B and the auditor change nothing
 --   LL  leave flows that must keep working: worker A creates their own pending request (TimeOff), edits it while
@@ -20,9 +21,9 @@
 --       start_approval_workflow, act_on_approval and the worker phone app's worker_mobile_request_leave (called as anon
 --       with a session token) still work
 --   LR  leave reads are unchanged: worker A sees only their own requests; the viewer and manager A see all of A's
---   AA  attendance attacks: the viewer, the unlinked employee and the partner cannot check anyone out (an error, not
---       a silent no-op), edit a closed record, check anyone in or delete - refused by RLS itself, not by the worker
---       clock trigger; worker A cannot check out A2, edit their own
+--   AA  attendance attacks: the viewer, the unlinked employee and the partner cannot check anyone out, edit a closed
+--       record, check anyone in or delete - the viewer refused by RLS itself with an error (not by the worker clock
+--       trigger), the unlinked employee and the partner unable to see the record at all (20261217150000); worker A cannot check out A2, edit their own
 --       closed record, delete their own record, insert a closed record, check A2 in, or move their record to A2;
 --       manager B and the auditor change nothing
 --   AL  attendance flows that must keep working: worker A checks in and checks out themselves; manager A and
@@ -215,13 +216,13 @@ begin
   -- LA: logins with no linked employees row (the old fall-through)
   for p in select * from (values ('viewer'), ('unlinked'), ('partner')) t(k) loop
     perform pg_temp.lw_check('LA1 ' || p.k || ' approves A2''s pending request',
-      pg_temp.lw_try(pg_temp.lw_id(p.k), format($s$update public.leave_requests set status = 'approved', reviewed_by = %L where id = %L$s$, pg_temp.lw_id(p.k), l_a2)), 'loud');
+      pg_temp.lw_try(pg_temp.lw_id(p.k), format($s$update public.leave_requests set status = 'approved', reviewed_by = %L where id = %L$s$, pg_temp.lw_id(p.k), l_a2)), case p.k when 'viewer' then 'loud' else 'rows:0' end);
     perform pg_temp.lw_check('LA2 ' || p.k || ' rejects A2''s pending request',
-      pg_temp.lw_try(pg_temp.lw_id(p.k), format($s$update public.leave_requests set status = 'rejected', reviewed_by = %L where id = %L$s$, pg_temp.lw_id(p.k), l_a2)), 'loud');
+      pg_temp.lw_try(pg_temp.lw_id(p.k), format($s$update public.leave_requests set status = 'rejected', reviewed_by = %L where id = %L$s$, pg_temp.lw_id(p.k), l_a2)), case p.k when 'viewer' then 'loud' else 'rows:0' end);
     perform pg_temp.lw_check('LA3 ' || p.k || ' names itself reviewer of A2''s pending request',
-      pg_temp.lw_try(pg_temp.lw_id(p.k), format($s$update public.leave_requests set reviewed_by = %L where id = %L$s$, pg_temp.lw_id(p.k), l_a2)), 'loud');
+      pg_temp.lw_try(pg_temp.lw_id(p.k), format($s$update public.leave_requests set reviewed_by = %L where id = %L$s$, pg_temp.lw_id(p.k), l_a2)), case p.k when 'viewer' then 'loud' else 'rows:0' end);
     perform pg_temp.lw_check('LA4 ' || p.k || ' re-reviews worker A''s approved request (to rejected)',
-      pg_temp.lw_try(pg_temp.lw_id(p.k), format($s$update public.leave_requests set status = 'rejected' where id = %L$s$, l_appr)), 'loud');
+      pg_temp.lw_try(pg_temp.lw_id(p.k), format($s$update public.leave_requests set status = 'rejected' where id = %L$s$, l_appr)), case p.k when 'viewer' then 'loud' else 'rows:0' end);
     perform pg_temp.lw_check('LA5 ' || p.k || ' deletes A2''s pending request',
       pg_temp.lw_try(pg_temp.lw_id(p.k), format($s$delete from public.leave_requests where id = %L$s$, l_a2)), 'refused');
     perform pg_temp.lw_check('LA6 ' || p.k || ' creates an approved request for A2',
@@ -337,11 +338,12 @@ declare
 begin
   -- AA: logins with no linked employees row
   for p in select * from (values ('viewer'), ('unlinked'), ('partner')) t(k) loop
-    -- refused by RLS itself: the clock trigger leaves logins with no employees row to it
+    -- the viewer is refused by RLS itself (the clock trigger leaves logins with no employees row to it); the unlinked
+    -- employee and the partner cannot see A2's records at all (20261217150000), so their updates touch no row
     perform pg_temp.lw_check('AA1 ' || p.k || ' checks A2 out (Attendances)',
-      pg_temp.lw_try(pg_temp.lw_id(p.k), format($s$update public.attendances set check_out = now(), worked_hours = 4 where id = %L$s$, a2_open)), 'rls');
+      pg_temp.lw_try(pg_temp.lw_id(p.k), format($s$update public.attendances set check_out = now(), worked_hours = 4 where id = %L$s$, a2_open)), case p.k when 'viewer' then 'rls' else 'rows:0' end);
     perform pg_temp.lw_check('AA2 ' || p.k || ' rewrites A2''s closed record',
-      pg_temp.lw_try(pg_temp.lw_id(p.k), format($s$update public.attendances set worked_hours = 40 where id = %L$s$, a2_closed)), 'rls');
+      pg_temp.lw_try(pg_temp.lw_id(p.k), format($s$update public.attendances set worked_hours = 40 where id = %L$s$, a2_closed)), case p.k when 'viewer' then 'rls' else 'rows:0' end);
     perform pg_temp.lw_check('AA3 ' || p.k || ' deletes A2''s open record',
       pg_temp.lw_try(pg_temp.lw_id(p.k), format($s$delete from public.attendances where id = %L$s$, a2_open)), 'refused');
     perform pg_temp.lw_check('AA4 ' || p.k || ' checks A2 in',
