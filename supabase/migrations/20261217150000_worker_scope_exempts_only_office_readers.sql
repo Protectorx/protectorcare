@@ -84,6 +84,6 @@ end $$;
 
 -- Two policy comments described the old arm.
 comment on policy worker_write_scope_update on public.attendances is
-  'Restrictive: tenant staff change any attendance; a worker changes (checks out) only their own open record. USING admits a login the worker-scope exemption covers (no organisation, or an office viewer/auditor) only so WITH CHECK refuses them loudly; any other login with no employee record reaches no row.';
+  'Restrictive: tenant staff change any attendance; a worker changes (checks out) only their own open record. USING admits an office viewer/auditor (the worker-scope exemption) only so WITH CHECK refuses them loudly; a login with no organisation or no employee record reaches no row.';
 comment on policy worker_write_scope_update on public.leave_requests is
-  'Restrictive: tenant staff change any request; a worker changes only their own pending request, and may move it only to rejected (withdraw), naming themselves or no one as reviewer. USING admits a login the worker-scope exemption covers (no organisation, or an office viewer/auditor) only so WITH CHECK refuses them loudly; any other login with no employee record reaches no row.';
+  'Restrictive: tenant staff change any request; a worker changes only their own pending request, and may move it only to rejected (withdraw), naming themselves or no one as reviewer. USING admits an office viewer/auditor (the worker-scope exemption) only so WITH CHECK refuses them loudly; a login with no organisation or no employee record reaches no row.';

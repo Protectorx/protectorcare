@@ -11,8 +11,8 @@
 --   U  a worker login never linked to an employee record sees none, and cannot write a leave request
 --   V  a viewer, an auditor, a listed auditor account without the auditor role, and a viewer whose only employee
 --      record is in another organisation read every row, as before
---   K  only those are exempt: a login of the organisation with no role, a viewer that is also a worker, partner or
---      participant, and a viewer with an archived employee record there see none; a viewer with a live employee
+--   K  only those are exempt: a login of the organisation with no role, a viewer that is also a worker, partner,
+--      participant, family member or provider, and a viewer with an archived employee record there see none; a viewer with a live employee
 --      record there sees only their own
 --   F  a family-portal login stamped into the organisation by mistake sees none
 --   P  a participant (no profile organisation) still reads their own shifts, and nothing else
@@ -83,7 +83,7 @@ begin
   insert into public.tenants (id, name, slug) values (t, 'WS Care', 'ws-' || substr(md5(random()::text), 1, 10)),
                                                     (o, 'WS Other', 'wso-' || substr(md5(random()::text), 1, 10));
   foreach k in array array['mgr', 'w1', 'w2', 'gone', 'unlinked', 'viewer', 'auditor', 'stamped', 'participant', 'space', 'outsider',
-                            'member', 'v_emp', 'v_par', 'v_cli', 'v_gone', 'v_away', 'v_own', 'listed']
+                            'member', 'v_emp', 'v_par', 'v_cli', 'v_fam', 'v_prov', 'v_gone', 'v_away', 'v_own', 'listed']
   loop
     insert into ws_ids values (k, gen_random_uuid());
     insert into auth.users (id, aud, role, email, created_at, updated_at)
@@ -94,7 +94,8 @@ begin
   update public.profiles set tenant_id = t
    where id in (pg_temp.ws('mgr'), pg_temp.ws('w1'), pg_temp.ws('w2'), pg_temp.ws('gone'), pg_temp.ws('unlinked'),
                 pg_temp.ws('viewer'), pg_temp.ws('auditor'), pg_temp.ws('stamped'), pg_temp.ws('member'),
-                pg_temp.ws('v_emp'), pg_temp.ws('v_par'), pg_temp.ws('v_cli'), pg_temp.ws('v_gone'), pg_temp.ws('v_away'),
+                pg_temp.ws('v_emp'), pg_temp.ws('v_par'), pg_temp.ws('v_cli'), pg_temp.ws('v_fam'), pg_temp.ws('v_prov'),
+                pg_temp.ws('v_gone'), pg_temp.ws('v_away'),
                 pg_temp.ws('v_own'), pg_temp.ws('listed'));
   update public.profiles set tenant_id = o where id = pg_temp.ws('outsider');
   insert into public.user_roles (user_id, role) values
@@ -104,6 +105,8 @@ begin
     (pg_temp.ws('outsider'), 'manager'),
     (pg_temp.ws('v_emp'), 'viewer'), (pg_temp.ws('v_emp'), 'employee'), (pg_temp.ws('v_par'), 'viewer'),
     (pg_temp.ws('v_par'), 'partner'), (pg_temp.ws('v_cli'), 'viewer'), (pg_temp.ws('v_cli'), 'client'),
+    (pg_temp.ws('v_fam'), 'viewer'), (pg_temp.ws('v_fam'), 'family'), (pg_temp.ws('v_prov'), 'viewer'),
+    (pg_temp.ws('v_prov'), 'provider'),
     (pg_temp.ws('v_gone'), 'viewer'), (pg_temp.ws('v_away'), 'viewer'), (pg_temp.ws('v_own'), 'viewer');
   -- an auditor account listed in auditor_accounts, stamped into the organisation, without the auditor role
   insert into public.auditor_accounts (user_id, source, first_tenant_id) values (pg_temp.ws('listed'), 'auditor_assignment', t);
@@ -165,6 +168,7 @@ begin
       ('V', 'listed', 'pay', 4), ('V', 'listed', 'shift', 3), ('V', 'v_away', 'pay', 4), ('V', 'v_away', 'shift', 3),
       ('K', 'member', 'pay', 0), ('K', 'member', 'shift', 0), ('K', 'v_emp', 'pay', 0), ('K', 'v_emp', 'shift', 0),
       ('K', 'v_par', 'pay', 0), ('K', 'v_par', 'shift', 0), ('K', 'v_cli', 'pay', 0), ('K', 'v_cli', 'shift', 0),
+      ('K', 'v_fam', 'pay', 0), ('K', 'v_fam', 'shift', 0), ('K', 'v_prov', 'pay', 0), ('K', 'v_prov', 'shift', 0),
       ('K', 'v_gone', 'pay', 0), ('K', 'v_gone', 'shift', 0), ('K', 'v_own', 'pay', 1), ('K', 'v_own', 'shift', 0)
     ) as p(pin, who, tbl, expected)
   loop
@@ -245,7 +249,7 @@ begin
   for r in select msg from ws_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 62 then
+  if v_n is null or v_n < 66 then
     fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)), '[worker_scope_exempt_regression.sql: the probe count message had a NULL part]');
   end if;
   if fails is distinct from '' then
