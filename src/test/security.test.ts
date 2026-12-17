@@ -93,8 +93,8 @@ describe("Module tier system", () => {
     // Subset of Growth — otherwise Growth's "Everything in Starter" is false.
     for (const m of STARTER_MODULES) expect(PROFESSIONAL_MODULES).toContain(m);
     // Not free, and capped at exactly what it grants.
-    // Pricing v4 (2026-09-23): per worker, minimum 5.
-    expect(TIER_CONFIGS.starter.price).toBe("A$7");
+    // Pricing v5 (2026-12-17): per worker, minimum 5.
+    expect(TIER_CONFIGS.starter.price).toBe("A$9");
     expect(TIER_CONFIGS.starter.period).toBe("worker / month");
     expect(TIER_CONFIGS.starter.maxModules).toBe(STARTER_MODULES.length);
   });

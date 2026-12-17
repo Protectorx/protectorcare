@@ -13,14 +13,14 @@ interface Section {
   rows: Row[];
 }
 
-// Pricing v4 (2026-09-23): per worker, minimum 5, unlimited clients. Multi-Segment is retired.
+// Pricing v5 (2026-12-17): A$9 / A$15 / A$22 per worker ex GST, minimum 5, unlimited clients. Multi-Segment is retired.
 const TIERS = ["Starter", "Growth", "Business", "Enterprise"] as const;
 
 const SECTIONS: Section[] = [
   {
     title: "Operations",
     rows: [
-      { label: "Price per worker / month", values: ["A$7", "A$12", "A$18", "Custom"] },
+      { label: "Price per worker / month", values: ["A$9", "A$15", "A$22", "Custom"] },
       { label: "Minimum billable workers", values: ["5", "5", "5", "By contract"] },
       { label: "Active clients / participants", values: ["Unlimited", "Unlimited", "Unlimited", "Unlimited"] },
       { label: "Care segments included", values: ["2", "2", "2", "All"] },
