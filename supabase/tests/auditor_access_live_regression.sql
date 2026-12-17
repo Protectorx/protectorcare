@@ -15,9 +15,11 @@
 --   M  active assignments to U, X and W (a module or the portal off): nothing there, and cannot submit
 --   O  the live auditor of T reads nothing of U, V or W
 --   S  T's manager still reads T's qualifications and files
---   N  the notes thread: the live auditor reads their own; the portal-off, revoked and expired auditors read none
---   G  the portal gate: the live auditor's session starts and their portal RPCs answer; the expired auditor's portal
---      RPCs return nothing and their session is reported expired, with the organisation stamp cleared
+--   N  the notes thread: the live and result-submitted auditors read their own; the portal-off, revoked and expired
+--      auditors read none
+--   G  the portal gate: the live, expiring-tomorrow and result-submitted auditors' sessions start and their portal RPCs
+--      answer; the expired auditor's portal RPCs return nothing or refuse, and their session is reported expired,
+--      with the organisation stamp cleared
 --   P  get_qualification_document_path: the live auditor gets T's path; the portal-off and expired auditors do not;
 --      an unknown id is refused as not authorised, not reported missing
 --   C  the four assignment policies use _auditor_active_tenant_ids and look up auditor_assignments no other way
@@ -206,7 +208,7 @@ end $$;
 do $$
 declare r record;
 begin
-  for r in select * from (values ('live', 1), ('off', 0), ('revoked', 0), ('expired', 0)) as p(who, expected) loop
+  for r in select * from (values ('live', 1), ('submitted', 1), ('off', 0), ('revoked', 0), ('expired', 0)) as p(who, expected) loop
     perform pg_temp.aa_expect(format('N %s reads the notes of their assignment', r.who),
       pg_temp.aa_count(pg_temp.aa(r.who), format('select count(*) from public.audit_notes where assignment_id = %L',
                                                  pg_temp.aa('a_' || r.who)))::text, r.expected::text);
@@ -236,6 +238,14 @@ begin
     pg_temp.aa_count(pg_temp.aa('live'), format('select count(*) from public.list_employee_qualifications_for_auditor(%L)', pg_temp.aa('T_e')))::text, '1');
   perform pg_temp.aa_expect('G the expired auditor lists a T worker''s qualifications',
     pg_temp.aa_count(pg_temp.aa('expired'), format('select count(*) from public.list_employee_qualifications_for_auditor(%L)', pg_temp.aa('T_e')))::text, '0');
+  perform pg_temp.aa_expect('G the auditor whose assignment expires tomorrow lists a T worker''s qualifications',
+    pg_temp.aa_count(pg_temp.aa('future'), format('select count(*) from public.list_employee_qualifications_for_auditor(%L)', pg_temp.aa('T_e')))::text, '1');
+  perform pg_temp.aa_expect('G the expired auditor is told there is no live assignment',
+    pg_temp.aa_msg(pg_temp.aa('expired'), 'select count(*) from public.auditor_screening_audit()'), 'no live audit assignment');
+  perform pg_temp.aa_expect('G the session of the auditor whose assignment expires tomorrow starts',
+    pg_temp.aa_count(pg_temp.aa('future'), 'select count(*) from public.auditor_begin_session() where not expired and module_enabled')::text, '1');
+  perform pg_temp.aa_expect('G the submitted auditor''s session starts',
+    pg_temp.aa_count(pg_temp.aa('submitted'), 'select count(*) from public.auditor_begin_session() where not expired and module_enabled')::text, '1');
   perform pg_temp.aa_expect('G the live auditor''s session starts in T with the portal on',
     pg_temp.aa_count(pg_temp.aa('live'), 'select count(*) from public.auditor_begin_session() where not expired and module_enabled')::text, '1');
   perform pg_temp.aa_expect('G the live auditor is stamped into T',
@@ -270,7 +280,7 @@ begin
   for r in select msg from aa_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 45 then
+  if v_n is null or v_n < 50 then
     fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)), '[auditor_access_live_regression.sql: the probe count message had a NULL part]');
   end if;
   if fails is distinct from '' then

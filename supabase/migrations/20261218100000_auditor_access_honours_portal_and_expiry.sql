@@ -16,7 +16,7 @@
 --                                                                                      restrictive worker_self_scope
 --                                                                                      refuses first; changed to match)
 -- And no auditor path looked at expires_at: claim_auditor_access did, but it is retired. Nothing sets expires_at in
--- the current model, but an assignment whose expiry has passed should admit nothing, wherever the auditor comes in.
+-- the current model, but an assignment whose expiry has passed should not admit its auditor.
 --
 -- public._auditor_active_tenant_ids() lists, for the caller only, the organisations where they hold an active,
 -- unexpired assignment and the Auditor Portal is on (auditor_portal_enabled, the portal's own test). The direct
@@ -24,6 +24,13 @@
 -- auditor_begin_session, which every portal RPC and the Rust functions go through, now also skip an expired
 -- assignment; an expired auditor's session is cleared as for one with no assignment. Nothing is widened: the same
 -- statuses as before admit an auditor on each path.
+--
+-- What expiry does not do on its own: an auditor stamped into the organisation by an earlier session keeps the
+-- organisation-wide reads that stamp gives until their next session start clears it (the portal starts one every
+-- minute; a client calling the API directly need not). Switching the portal off, revoking and confirming clear the
+-- stamp when they happen; expiry is only time passing, and there is no sweep. Nothing sets expires_at today; if it
+-- comes into use, a scheduled sweep that moves lapsed assignments to 'expired' and clears the stamp (as
+-- prtcas_revoke_auditor does) should come with it.
 
 create or replace function public._auditor_active_tenant_ids()
 returns setof uuid
