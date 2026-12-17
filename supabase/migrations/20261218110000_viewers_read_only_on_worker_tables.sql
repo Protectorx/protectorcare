@@ -7,13 +7,24 @@
 -- update an incident. Nothing in the product needs that. Every screen and API that writes these tables is for staff
 -- (manager, company_admin, platform_admin), the worker themselves, a subcontractor space or the worker phone app,
 -- none of which a viewer reaches, and the schema already calls the viewer the read-only role
--- (20260816100000: "viewer and auditor never write"; 20261114110000: "a viewer is not staff"). Auditors are already
--- refused by auditor_no_* and tg_block_auditor_writes.
+-- (20260924130000: "the read-only role"; 20261114110000: "a viewer is not staff"). Auditors are already refused by
+-- auditor_no_* and tg_block_auditor_writes.
 --
 -- public._worker_scope_office_reader() names that login (and is now the second half of _worker_scope_exempt, which
 -- is otherwise unchanged); every table whose policies use the exemption gets three restrictive policies that refuse
--- it any write. An update is refused loudly (WITH CHECK), not as a silent no-op; a delete reaches no row.
--- Staff, workers, portal and subcontractor-space logins are untouched, and what a viewer reads is unchanged.
+-- it any write. An update is refused loudly (WITH CHECK), not as a silent no-op; a delete reaches no row (a viewer's
+-- delete of an incident, which the retention trigger used to refuse, now reaches no row).
+--
+-- Two other ways in are closed too. Deleting a client cascades into ten of these tables, and deleting a client
+-- contact clears client_clinical_profile.epoa_contact_id; foreign-key actions run as the owner, past these policies,
+-- and clients and client_contacts let any member of the organisation write. They get the same three policies (the
+-- other tables whose deletes reach these - employees, payroll_runs, medications, invoices, locations, form_submissions
+-- - already refuse a viewer). And upsert_client_allergy, a definer RPC that writes client_allergies and
+-- client_clinical_conflicts, checked only the organisation; it now refuses an office reader.
+--
+-- Staff, workers, portal and subcontractor-space logins are untouched, and what a viewer reads is unchanged. (Viewers -
+-- and workers alike - still write many other organisation tables whose policies check only the organisation; that
+-- wider gap is not closed here.)
 
 create or replace function public._worker_scope_office_reader()
 returns boolean
@@ -44,6 +55,8 @@ as $$
   select public.get_user_tenant_id(auth.uid()) is null
       or public._worker_scope_office_reader();
 $$;
+comment on function public._worker_scope_exempt() is
+  'Worker-scoped policies: true when the caller''s profile has no organisation, or the caller is an office reader (_worker_scope_office_reader: not staff, a viewer or auditor, no worker or portal role, no employee record in its organisation). Such logins are left to each table''s other policies; any other non-staff login is held to its own employee record. Every policy that uses it admits staff first.';
 
 do $$
 declare
@@ -55,7 +68,9 @@ begin
       from pg_policies
      where schemaname = 'public'
        and strpos(coalesce(qual, '') || coalesce(with_check, ''), '_worker_scope_exempt()') > 0
-     order by tablename
+    union
+    select 'public', x from unnest(array['clients', 'client_contacts']) x
+     order by 2
   loop
     execute format('drop policy if exists office_reader_no_insert on %I.%I', t.schemaname, t.tablename);
     execute format('drop policy if exists office_reader_no_update on %I.%I', t.schemaname, t.tablename);
@@ -67,15 +82,73 @@ begin
     execute format('create policy office_reader_no_delete on %I.%I as restrictive for delete to authenticated '
                    'using (not (select public._worker_scope_office_reader()))', t.schemaname, t.tablename);
     execute format('comment on policy office_reader_no_insert on %I.%I is %L', t.schemaname, t.tablename,
-                   'Restrictive: an office reader (viewer or auditor with no worker role or employee record) reads this worker-scoped table but adds no rows.');
+                   'Restrictive: an office reader (viewer or auditor with no worker role or employee record) reads this table but adds no rows.');
     execute format('comment on policy office_reader_no_update on %I.%I is %L', t.schemaname, t.tablename,
-                   'Restrictive: an office reader changes no row of this worker-scoped table; refused with an error, not a silent no-op.');
+                   'Restrictive: an office reader changes no row of this table; refused with an error, not a silent no-op.');
     execute format('comment on policy office_reader_no_delete on %I.%I is %L', t.schemaname, t.tablename,
-                   'Restrictive: an office reader deletes no row of this worker-scoped table.');
+                   'Restrictive: an office reader deletes no row of this table.');
     v_done := v_done + 1;
   end loop;
-  if v_done < 34 then
-    raise exception 'viewers read-only: expected 34 worker-scoped tables, found %', v_done;
+  if v_done < 36 then
+    raise exception 'viewers read-only: expected 34 worker-scoped tables and clients, client_contacts; found %', v_done;
   end if;
-  raise notice 'viewers read-only: % worker-scoped tables refuse office readers any write', v_done;
+  raise notice 'viewers read-only: % tables refuse office readers any write', v_done;
 end $$;
+
+-- upsert_client_allergy as 20261029130000 left it, with one change: an office reader is refused.
+create or replace function public.upsert_client_allergy(_client_id uuid, _allergen text, _reaction text DEFAULT NULL::text, _severity text DEFAULT 'unknown'::text, _source text DEFAULT 'manual'::text, _source_document_id uuid DEFAULT NULL::uuid, _notes text DEFAULT NULL::text)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_catalog'
+AS $function$
+declare
+  v_tenant uuid; v_existing record; v_id uuid;
+begin
+  select tenant_id into v_tenant from public.clients where id = _client_id;
+  if v_tenant is null then raise exception 'client not found' using errcode='42704'; end if;
+  if v_tenant is distinct from public.get_user_tenant_id(auth.uid()) then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+  -- An office reader (a viewer or auditor with no worker role or employee record) records nothing (20261218110000).
+  if public._worker_scope_office_reader() then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+  if coalesce(btrim(_allergen),'') = '' then
+    raise exception 'an allergy needs an allergen' using errcode='22023';
+  end if;
+
+  select * into v_existing from public.client_allergies
+   where client_id = _client_id and lower(allergen) = lower(btrim(_allergen)) and ended_at is null;
+
+  if v_existing.id is null then
+    insert into public.client_allergies (tenant_id, client_id, allergen, reaction, severity,
+                                         notes, source, source_document_id, recorded_by)
+    values (v_tenant, _client_id, btrim(_allergen), _reaction, coalesce(_severity,'unknown'),
+            _notes, _source, _source_document_id, auth.uid())
+    returning id into v_id;
+    return v_id;
+  end if;
+
+  -- Same allergen already known. A weaker source may not downgrade or contradict a stronger one.
+  if public.clinical_source_rank(_source) < public.clinical_source_rank(v_existing.source)
+     and (coalesce(_severity,'unknown') is distinct from v_existing.severity
+          or coalesce(_reaction,'') is distinct from coalesce(v_existing.reaction,'')) then
+    insert into public.client_clinical_conflicts (
+      tenant_id, client_id, field_path, held_value, held_source,
+      proposed_value, proposed_source, proposed_document_id)
+    values (v_tenant, _client_id, 'allergy:' || lower(btrim(_allergen)),
+            v_existing.severity || coalesce(' / ' || v_existing.reaction, ''), v_existing.source,
+            coalesce(_severity,'unknown') || coalesce(' / ' || _reaction, ''), _source, _source_document_id);
+    return v_existing.id;
+  end if;
+
+  update public.client_allergies
+     set reaction = coalesce(_reaction, reaction),
+         severity = case when _severity is null or _severity = 'unknown' then severity else _severity end,
+         notes = coalesce(_notes, notes),
+         source = _source,
+         source_document_id = coalesce(_source_document_id, source_document_id)
+   where id = v_existing.id;
+  return v_existing.id;
+end $function$;
