@@ -1,19 +1,25 @@
 -- 20261217150000_worker_scope_exempts_only_office_readers: the worker-scoped policies exempt only logins with no
--- organisation on their profile and office read-only logins (viewer, auditor) that are not workers. A worker whose
+-- organisation on their profile and office viewer/auditor logins that are not workers. A worker whose
 -- employee record was archived, a worker login with no employee record, and a portal login stamped into an
 -- organisation see none of the organisation's worker-scoped rows; everyone else sees what they saw before.
 -- Runs in CI against a database built from migrations; everything is rolled back.
 --
--- Pins (rows visible to each login, and two writes):
+-- Pins (rows visible to each login, and writes):
 --   S  staff (a manager) sees every row of the organisation
 --   W  a linked worker sees their own rows only
 --   G  a worker whose employee record was archived sees none, and cannot write a leave request
 --   U  a worker login never linked to an employee record sees none, and cannot write a leave request
---   V  a viewer and an auditor of the organisation read every row, as before
+--   V  a viewer, an auditor, a listed auditor account without the auditor role, and a viewer whose only employee
+--      record is in another organisation read every row, as before
+--   K  only those are exempt: a login of the organisation with no role, a viewer that is also a worker, partner or
+--      participant, and a viewer with an archived employee record there see none; a viewer with a live employee
+--      record there sees only their own
 --   F  a family-portal login stamped into the organisation by mistake sees none
 --   P  a participant (no profile organisation) still reads their own shifts, and nothing else
 --   X  a subcontractor-space admin (no profile organisation) still reads the space's shifts
 --   O  a manager of another organisation sees none
+--   A  a write the exemption governs: a no-role or archived login cannot file availability for a worker
+--      (worker_self_scope's WITH CHECK), and the worker still can
 --   N  no policy still exempts every login without an employee record
 
 begin;
@@ -76,7 +82,8 @@ begin
   insert into ws_ids values ('t', t), ('o', o), ('run', run), ('c', c), ('ent', ent);
   insert into public.tenants (id, name, slug) values (t, 'WS Care', 'ws-' || substr(md5(random()::text), 1, 10)),
                                                     (o, 'WS Other', 'wso-' || substr(md5(random()::text), 1, 10));
-  foreach k in array array['mgr', 'w1', 'w2', 'gone', 'unlinked', 'viewer', 'auditor', 'stamped', 'participant', 'space', 'outsider']
+  foreach k in array array['mgr', 'w1', 'w2', 'gone', 'unlinked', 'viewer', 'auditor', 'stamped', 'participant', 'space', 'outsider',
+                            'member', 'v_emp', 'v_par', 'v_cli', 'v_gone', 'v_away', 'v_own', 'listed']
   loop
     insert into ws_ids values (k, gen_random_uuid());
     insert into auth.users (id, aud, role, email, created_at, updated_at)
@@ -86,24 +93,37 @@ begin
   end loop;
   update public.profiles set tenant_id = t
    where id in (pg_temp.ws('mgr'), pg_temp.ws('w1'), pg_temp.ws('w2'), pg_temp.ws('gone'), pg_temp.ws('unlinked'),
-                pg_temp.ws('viewer'), pg_temp.ws('auditor'), pg_temp.ws('stamped'));
+                pg_temp.ws('viewer'), pg_temp.ws('auditor'), pg_temp.ws('stamped'), pg_temp.ws('member'),
+                pg_temp.ws('v_emp'), pg_temp.ws('v_par'), pg_temp.ws('v_cli'), pg_temp.ws('v_gone'), pg_temp.ws('v_away'),
+                pg_temp.ws('v_own'), pg_temp.ws('listed'));
   update public.profiles set tenant_id = o where id = pg_temp.ws('outsider');
   insert into public.user_roles (user_id, role) values
     (pg_temp.ws('mgr'), 'manager'), (pg_temp.ws('w1'), 'employee'), (pg_temp.ws('w2'), 'employee'),
     (pg_temp.ws('gone'), 'employee'), (pg_temp.ws('unlinked'), 'employee'), (pg_temp.ws('viewer'), 'viewer'),
     (pg_temp.ws('auditor'), 'auditor'), (pg_temp.ws('stamped'), 'family'), (pg_temp.ws('participant'), 'client'),
-    (pg_temp.ws('outsider'), 'manager');
+    (pg_temp.ws('outsider'), 'manager'),
+    (pg_temp.ws('v_emp'), 'viewer'), (pg_temp.ws('v_emp'), 'employee'), (pg_temp.ws('v_par'), 'viewer'),
+    (pg_temp.ws('v_par'), 'partner'), (pg_temp.ws('v_cli'), 'viewer'), (pg_temp.ws('v_cli'), 'client'),
+    (pg_temp.ws('v_gone'), 'viewer'), (pg_temp.ws('v_away'), 'viewer'), (pg_temp.ws('v_own'), 'viewer');
+  -- an auditor account listed in auditor_accounts, stamped into the organisation, without the auditor role
+  insert into public.auditor_accounts (user_id, source, first_tenant_id) values (pg_temp.ws('listed'), 'auditor_assignment', t);
 
-  insert into ws_ids values ('e1', gen_random_uuid()), ('e2', gen_random_uuid()), ('e3', gen_random_uuid());
+  insert into ws_ids values ('e1', gen_random_uuid()), ('e2', gen_random_uuid()), ('e3', gen_random_uuid()),
+                            ('e4', gen_random_uuid()), ('e5', gen_random_uuid()), ('e6', gen_random_uuid());
   insert into public.employees (id, tenant_id, full_name, user_id, deleted_at) values
     (pg_temp.ws('e1'), t, 'Worker One', pg_temp.ws('w1'), null),
     (pg_temp.ws('e2'), t, 'Worker Two', pg_temp.ws('w2'), null),
-    (pg_temp.ws('e3'), t, 'Worker Gone', pg_temp.ws('gone'), now() - interval '1 day');
+    (pg_temp.ws('e3'), t, 'Worker Gone', pg_temp.ws('gone'), now() - interval '1 day'),
+    -- a viewer who was once on the payroll here (archived), one on another organisation's, one on this one's
+    (pg_temp.ws('e4'), t, 'Viewer Archived', pg_temp.ws('v_gone'), now() - interval '1 day'),
+    (pg_temp.ws('e5'), o, 'Viewer Elsewhere', pg_temp.ws('v_away'), null),
+    (pg_temp.ws('e6'), t, 'Viewer On Payroll', pg_temp.ws('v_own'), null);
 
-  -- pay: one entry per employee
+  -- pay: one entry per employee of the organisation who has worked (e1, e2, e3, and the viewer on the payroll)
   insert into public.payroll_runs (id, tenant_id, run_number, period_start, period_end) values (run, t, 'WS-1', '2026-11-01', '2026-11-14');
   insert into public.payroll_entries (tenant_id, payroll_run_id, employee_id, gross_pay, net_pay) values
-    (t, run, pg_temp.ws('e1'), 100, 80), (t, run, pg_temp.ws('e2'), 200, 160), (t, run, pg_temp.ws('e3'), 300, 240);
+    (t, run, pg_temp.ws('e1'), 100, 80), (t, run, pg_temp.ws('e2'), 200, 160), (t, run, pg_temp.ws('e3'), 300, 240),
+    (t, run, pg_temp.ws('e6'), 400, 320);
   -- leave: one request per employee
   insert into public.leave_requests (tenant_id, employee_id, start_date, end_date) values
     (t, pg_temp.ws('e1'), '2026-12-01', '2026-12-02'), (t, pg_temp.ws('e2'), '2026-12-03', '2026-12-04'),
@@ -132,16 +152,20 @@ declare
 begin
   for r in
     select * from (values
-      ('S', 'mgr', 'pay', 3), ('S', 'mgr', 'leave', 3), ('S', 'mgr', 'shift', 3), ('S', 'mgr', 'allergy', 1),
+      ('S', 'mgr', 'pay', 4), ('S', 'mgr', 'leave', 3), ('S', 'mgr', 'shift', 3), ('S', 'mgr', 'allergy', 1),
       ('W', 'w1', 'pay', 1), ('W', 'w1', 'leave', 1), ('W', 'w1', 'shift', 1),
       ('G', 'gone', 'pay', 0), ('G', 'gone', 'leave', 0), ('G', 'gone', 'shift', 0), ('G', 'gone', 'allergy', 0),
       ('U', 'unlinked', 'pay', 0), ('U', 'unlinked', 'leave', 0), ('U', 'unlinked', 'shift', 0), ('U', 'unlinked', 'allergy', 0),
-      ('V', 'viewer', 'pay', 3), ('V', 'viewer', 'leave', 3), ('V', 'viewer', 'shift', 3), ('V', 'viewer', 'allergy', 1),
-      ('V', 'auditor', 'pay', 3), ('V', 'auditor', 'leave', 3), ('V', 'auditor', 'shift', 3), ('V', 'auditor', 'allergy', 1),
+      ('V', 'viewer', 'pay', 4), ('V', 'viewer', 'leave', 3), ('V', 'viewer', 'shift', 3), ('V', 'viewer', 'allergy', 1),
+      ('V', 'auditor', 'pay', 4), ('V', 'auditor', 'leave', 3), ('V', 'auditor', 'shift', 3), ('V', 'auditor', 'allergy', 1),
       ('F', 'stamped', 'pay', 0), ('F', 'stamped', 'leave', 0), ('F', 'stamped', 'shift', 0), ('F', 'stamped', 'allergy', 0),
       ('P', 'participant', 'pay', 0), ('P', 'participant', 'leave', 0), ('P', 'participant', 'shift', 2), ('P', 'participant', 'allergy', 0),
       ('X', 'space', 'pay', 0), ('X', 'space', 'shift', 1),
-      ('O', 'outsider', 'pay', 0), ('O', 'outsider', 'leave', 0), ('O', 'outsider', 'shift', 0), ('O', 'outsider', 'allergy', 0)
+      ('O', 'outsider', 'pay', 0), ('O', 'outsider', 'leave', 0), ('O', 'outsider', 'shift', 0), ('O', 'outsider', 'allergy', 0),
+      ('V', 'listed', 'pay', 4), ('V', 'listed', 'shift', 3), ('V', 'v_away', 'pay', 4), ('V', 'v_away', 'shift', 3),
+      ('K', 'member', 'pay', 0), ('K', 'member', 'shift', 0), ('K', 'v_emp', 'pay', 0), ('K', 'v_emp', 'shift', 0),
+      ('K', 'v_par', 'pay', 0), ('K', 'v_par', 'shift', 0), ('K', 'v_cli', 'pay', 0), ('K', 'v_cli', 'shift', 0),
+      ('K', 'v_gone', 'pay', 0), ('K', 'v_gone', 'shift', 0), ('K', 'v_own', 'pay', 1), ('K', 'v_own', 'shift', 0)
     ) as p(pin, who, tbl, expected)
   loop
     n := pg_temp.ws_count(pg_temp.ws(r.who), case r.tbl when 'pay' then q_pay when 'leave' then q_leave
@@ -181,6 +205,24 @@ begin
   end if;
 end $$;
 
+-- A: availability is worker-scoped and has no write policy of its own for non-staff, so worker_self_scope's WITH CHECK
+-- is what refuses a no-role or archived login filing it for a worker (under the old arm both got rows:1)
+do $$
+declare v text; who text; expected text;
+begin
+  foreach who in array array['member', 'gone', 'w1'] loop
+    expected := case who when 'w1' then 'rows:1' else 'err:42501' end;
+    v := pg_temp.ws_try(pg_temp.ws(who), format(
+      'insert into public.worker_availability (tenant_id, employee_id, day_of_week, start_time, end_time) values (%L, %L, 1, %L, %L)',
+      pg_temp.ws('t'), pg_temp.ws('e1'), '09:00', '17:00'));
+    insert into ws_res values ('A ' || who);
+    if v is distinct from expected then
+      insert into ws_fail values (coalesce(format('[A %s files availability for worker one: %s, expected %s]', who, v, expected),
+                                           '[worker_scope_exempt_regression.sql: an A message had a NULL part]'));
+    end if;
+  end loop;
+end $$;
+
 -- N
 do $$
 declare v_old int; v_new int;
@@ -203,13 +245,13 @@ begin
   for r in select msg from ws_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 43 then
+  if v_n is null or v_n < 62 then
     fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)), '[worker_scope_exempt_regression.sql: the probe count message had a NULL part]');
   end if;
   if fails is distinct from '' then
     raise exception 'worker scope exempt regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
-  raise notice 'worker scope exempt regression PASS (% probes: S, W, G, U, V, F, P, X, O, N)', v_n;
+  raise notice 'worker scope exempt regression PASS (% probes: S, W, G, U, V, K, F, P, X, O, A, N)', v_n;
 end $$;
 
 rollback;
