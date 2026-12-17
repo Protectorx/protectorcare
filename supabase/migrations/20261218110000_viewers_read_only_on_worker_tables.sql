@@ -19,8 +19,10 @@
 -- contact clears client_clinical_profile.epoa_contact_id; foreign-key actions run as the owner, past these policies,
 -- and clients and client_contacts let any member of the organisation write. They get the same three policies (the
 -- other tables whose deletes reach these - employees, payroll_runs, medications, invoices, locations, form_submissions
--- - already refuse a viewer). And upsert_client_allergy, a definer RPC that writes client_allergies and
--- client_clinical_conflicts, checked only the organisation; it now refuses an office reader.
+-- - already refuse a viewer). And two definer RPCs wrote these tables for an office reader: upsert_client_allergy
+-- (client_allergies, client_clinical_conflicts) checked only the organisation, and cancel_profile_change
+-- (profile_change_requests) let a login cancel a request it raised earlier as staff or a worker. Both now refuse an
+-- office reader.
 --
 -- Staff, workers, portal and subcontractor-space logins are untouched, and what a viewer reads is unchanged. (Viewers -
 -- and workers alike - still write many other organisation tables whose policies check only the organisation; that
@@ -152,3 +154,43 @@ begin
    where id = v_existing.id;
   return v_existing.id;
 end $function$;
+
+-- cancel_profile_change as 20261029130000 left it, with one change: an office reader is refused.
+create or replace function public.cancel_profile_change(p_id uuid, p_reason text DEFAULT NULL::text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_catalog'
+AS $function$
+DECLARE v_uid uuid := auth.uid(); r public.profile_change_requests; v_is_staff boolean;
+BEGIN
+  SELECT * INTO r FROM public.profile_change_requests WHERE id = p_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'change request not found'; END IF;
+  v_is_staff := public.is_tenant_staff(v_uid) AND r.tenant_id IS NOT DISTINCT FROM public.get_user_tenant_id(v_uid);
+  -- An office reader (a viewer or auditor with no worker role or employee record) cancels nothing, even a request it
+  -- raised while it was staff or a worker (20261218110000).
+  IF NOT (v_is_staff OR (coalesce(r.requested_by = v_uid, false) AND NOT public._worker_scope_office_reader())) THEN
+    RAISE EXCEPTION 'you may only cancel your own change request';
+  END IF;
+  IF r.status <> 'approved' OR r.applied_at IS NOT NULL OR r.cancelled_at IS NOT NULL THEN
+    RAISE EXCEPTION 'only a queued (approved, not-yet-applied) change can be cancelled';
+  END IF;
+  IF r.effective_at IS NOT NULL AND r.effective_at <= now() THEN
+    RAISE EXCEPTION 'the cooling-off window has closed; this change is being applied';
+  END IF;
+
+  UPDATE public.profile_change_requests
+     SET status='cancelled', cancelled_at=now(), cancelled_by=v_uid,
+         review_notes = COALESCE(review_notes,'') || CASE WHEN p_reason IS NOT NULL THEN ' | cancelled: '||p_reason ELSE ' | cancelled' END
+   WHERE id=p_id;
+
+  INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, new_data)
+    VALUES (r.tenant_id, v_uid, 'profile_change_cancelled', 'profile_change_requests', r.id,
+            jsonb_build_object('section', r.field_section));
+
+  -- notify the counterparty (worker if staff cancelled; back to worker either way)
+  PERFORM public._pcr_notify(r.tenant_id, r.requested_by, 'Change request cancelled',
+    format('Your queued %s change was cancelled%s.', replace(r.field_section,'_',' '),
+           CASE WHEN v_is_staff AND v_uid <> r.requested_by THEN ' by an administrator' ELSE '' END), 'warning');
+  RETURN jsonb_build_object('status','cancelled');
+END; $function$;

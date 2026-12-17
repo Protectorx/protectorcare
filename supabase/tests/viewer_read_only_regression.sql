@@ -12,8 +12,9 @@
 --      another's; a viewer holding the worker role but no record reads no shifts and adds nothing
 --   D  the viewer deletes no availability row or incident; the manager deletes availability
 --   K  the other ways in: the viewer cannot delete a client (which would cascade into its shifts, allergies and more)
---      or a client contact (which would clear a clinical profile's EPOA), cannot add or change a client, and cannot
---      record an allergy through upsert_client_allergy; the manager can do each
+--      or a client contact (which would clear a clinical profile's EPOA), cannot add or change a client, cannot record
+--      an allergy through upsert_client_allergy, and cannot cancel (cancel_profile_change) a queued change request it
+--      raised earlier; the manager can do each
 --   C  every table whose policies use the worker-scope exemption, and clients and client_contacts, carry the three
 --      office_reader_no_* policies
 
@@ -97,7 +98,8 @@ begin
 
   insert into vr_ids values ('e1', gen_random_uuid()), ('e2', gen_random_uuid()), ('s1', gen_random_uuid()),
                             ('s2', gen_random_uuid()), ('inc', gen_random_uuid()), ('av1', gen_random_uuid()),
-                            ('ex1', gen_random_uuid()), ('cc', gen_random_uuid()), ('c2', gen_random_uuid());
+                            ('ex1', gen_random_uuid()), ('cc', gen_random_uuid()), ('c2', gen_random_uuid()),
+                            ('pcr', gen_random_uuid());
   insert into public.employees (id, tenant_id, full_name, user_id) values
     (pg_temp.vr('e1'), t, 'Worker One', pg_temp.vr('w1')), (pg_temp.vr('e2'), t, 'Viewer Worker', pg_temp.vr('vrow'));
   insert into public.clients (id, tenant_id, name) values (c, t, 'Val Client'), (pg_temp.vr('c2'), t, 'Second Client');
@@ -106,6 +108,11 @@ begin
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
   values (t, pg_temp.vr('c2'), pg_temp.vr('e1'), '2026-12-22', '09:00', '10:00', 'scheduled');
   insert into public.client_allergies (tenant_id, client_id, allergen) values (t, pg_temp.vr('c2'), 'Latex');
+  -- a queued change to worker one's record that the viewer raised (say, while it was an administrator)
+  insert into public.profile_change_requests (id, tenant_id, employee_id, field_section, requested_changes, status,
+                                              requested_by, effective_at)
+  values (pg_temp.vr('pcr'), t, pg_temp.vr('e1'), 'contact', '{"phone": "0400 000 000"}'::jsonb, 'approved',
+          pg_temp.vr('viewer'), now() + interval '2 days');
   insert into public.client_shifts (id, tenant_id, client_id, employee_id, shift_date, start_time, end_time, status) values
     (pg_temp.vr('s1'), t, c, pg_temp.vr('e1'), '2026-12-20', '09:00', '10:00', 'scheduled'),
     (pg_temp.vr('s2'), t, c, pg_temp.vr('e2'), '2026-12-21', '09:00', '10:00', 'scheduled');
@@ -193,6 +200,9 @@ begin
     perform pg_temp.vr_expect('K ' || who || ' records an allergy through upsert_client_allergy',
       pg_temp.vr_try(pg_temp.vr(who), format('select public.upsert_client_allergy(%L, %L)', c, 'Peanuts')),
       case who when 'viewer' then 'err:42501' else 'rows:1' end);
+    perform pg_temp.vr_expect('K ' || who || ' cancels the queued change request the viewer raised',
+      pg_temp.vr_try(pg_temp.vr(who), format('select public.cancel_profile_change(%L, %L)', pg_temp.vr('pcr'), 'not needed')),
+      case who when 'viewer' then 'err:P0001' else 'rows:1' end);
   end loop;
 end $$;
 
@@ -230,7 +240,7 @@ begin
   for r in select msg from vr_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 38 then
+  if v_n is null or v_n < 40 then
     fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)), '[viewer_read_only_regression.sql: the probe count message had a NULL part]');
   end if;
   if fails is distinct from '' then
