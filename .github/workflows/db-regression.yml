@@ -32,7 +32,10 @@ on:
     paths:
       - "supabase/**"
       - "!supabase/functions/**"
-      - "supabase/functions/**/deno.json" # supabase start mounts the functions with their import maps
+      # supabase start mounts the functions with their import maps
+      - "supabase/functions/**/deno.json"
+      - "supabase/functions/**/deno.jsonc"
+      - "supabase/functions/**/import_map.json"
       - ".github/workflows/db-regression.yml"
       - ".github/actions/tested-on-pr/**"
   workflow_dispatch:
@@ -41,7 +44,10 @@ on:
     paths:
       - "supabase/**"
       - "!supabase/functions/**"
-      - "supabase/functions/**/deno.json" # supabase start mounts the functions with their import maps
+      # supabase start mounts the functions with their import maps
+      - "supabase/functions/**/deno.json"
+      - "supabase/functions/**/deno.jsonc"
+      - "supabase/functions/**/import_map.json"
       - ".github/workflows/db-regression.yml"
       - ".github/actions/tested-on-pr/**"
 
@@ -52,7 +58,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') }}
 
 jobs:
   money-regression:

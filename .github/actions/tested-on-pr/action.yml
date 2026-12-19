@@ -52,11 +52,12 @@ runs:
 
         # Did this same workflow pass on that commit? Its LATEST pull-request run there must be a finished
         # pass: an earlier pass does not count once a later run failed, was cancelled or is still running.
+        # "Latest" by start time of the latest attempt, so re-running an older run counts too.
         wf=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .workflow_id 2>/dev/null) || wf=""
         passed=""
         if [[ $wf =~ ^[0-9]+$ ]]; then
-          passed=$(gh api "repos/$REPO/actions/workflows/$wf/runs?head_sha=$head&event=pull_request&per_page=1" \
-            --jq '.workflow_runs[0] | select(.status == "completed" and .conclusion == "success") | .html_url' 2>/dev/null) || passed=""
+          passed=$(gh api "repos/$REPO/actions/workflows/$wf/runs?head_sha=$head&event=pull_request&per_page=100" \
+            --jq '.workflow_runs | max_by(.run_started_at) | select(. != null and .status == "completed" and .conclusion == "success") | .html_url' 2>/dev/null) || passed=""
         fi
         if [[ ! $passed =~ ^https://github\.com/[^[:space:]]+/actions/runs/[0-9]+$ ]]; then
           note "The latest run of this workflow on the pull request's last commit ${head:0:8} is not a pass: running in full."; finish

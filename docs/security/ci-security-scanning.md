@@ -38,8 +38,9 @@ When they run (changed 2026-12-19 to save GitHub Actions minutes; the repo is pr
   applying migrations to the test project.
 - Draft pull requests run none of them; marking one ready for review does. A newer push to a pull request
   cancels its run in progress.
-- GitHub's path filters look at only a pull request's first 300 changed files. For a larger one,
-  `large-pr.yml` starts the path-filtered workflows in full on its branch. CI, DB regression, Backend (Rust),
+- GitHub's path filters look at only the first 300 changed files. For a pull request that changes more,
+  `large-pr.yml` starts the path-filtered workflows in full on its branch, and again on `main` when it
+  merges. CI, DB regression, Backend (Rust),
   Security tests, Dependency audit and Docs staleness can also be run by hand from the Actions tab.
 
 ## Why Semgrep, not CodeQL
