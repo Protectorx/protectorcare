@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { FileText, AlertTriangle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatCalendarDate, NDIA_PRICING_URL, type PriceCatalogue } from "@/lib/ndis-price-catalogue";
@@ -51,9 +52,13 @@ export function PriceListError({ onRetry }: { onRetry: () => void }) {
     <div role="alert" className="flex flex-col gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm sm:flex-row sm:items-center sm:justify-between">
       <p className="flex items-start gap-2">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
-        We couldn't load the NDIS price list just now. Please try again in a moment.
+        <span>
+          We couldn't load the NDIS price list just now. Please try again in a moment, or{" "}
+          <Link to="/contact" className="font-medium text-primary underline">talk to us</Link> and our team will walk
+          you through prices and your budget.
+        </span>
       </p>
-      <Button variant="outline" size="sm" onClick={onRetry}>Try again</Button>
+      <Button variant="outline" size="sm" className="shrink-0" onClick={onRetry}>Try again</Button>
     </div>
   );
 }

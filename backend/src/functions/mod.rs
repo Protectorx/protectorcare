@@ -34,7 +34,7 @@ mod worker_invite;
 mod worker_pin_verify;
 mod worker_setup;
 
-pub(crate) use price_catalogue::Cached as CachedPriceCatalogue;
+pub(crate) use price_catalogue::Cache as PriceCatalogueCache;
 pub(crate) use rate_limit::RateLimiter;
 pub(crate) use ses_feedback::MAX_CERTIFICATE_FETCHES;
 pub(crate) use submit_form::{MAX_FORM_DOCUMENTS_IN_PROGRESS, MAX_FORMS_BEING_CHECKED, NetworkTurns};

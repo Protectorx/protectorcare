@@ -188,6 +188,15 @@ describe("whatBudgetBuys (reverse mode)", () => {
     expect(at("very_remote")).toBe(90.6); // 10000 / 110.37 = 90.604...
   });
 
+  it("never counts a session the budget does not fully cover", () => {
+    // a budget one cent short of 3 sessions of 1.5 h at $73.58 ($110.37 each, $331.11 for 3)
+    expect(whatBudgetBuys({ budget: 331.1, rate: 73.58, sessionLength: 1.5 })).toMatchObject({ sessions: 2, spentCents: 22_074, leftCents: 11_036 });
+    expect(whatBudgetBuys({ budget: 331.11, rate: 73.58, sessionLength: 1.5 })).toMatchObject({ sessions: 3, spentCents: 33_111, leftCents: 0 });
+    // large sessions too
+    expect(whatBudgetBuys({ budget: 99_999.99, rate: 33_333.33, sessionLength: 1 })).toMatchObject({ sessions: 3, leftCents: 0 });
+    expect(whatBudgetBuys({ budget: 99_999.98, rate: 33_333.33, sessionLength: 1 }).sessions).toBe(2);
+  });
+
   it("buys exactly what divides evenly, and nothing at no rate", () => {
     expect(whatBudgetBuys({ budget: 100, rate: 25 }).units).toBe(4);
     expect(whatBudgetBuys({ budget: 100, rate: 25, sessionLength: 2 }).sessions).toBe(2);

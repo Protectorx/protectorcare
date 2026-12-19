@@ -14,8 +14,10 @@
 //!   catalogue's 976 items). A price is a number, or `null` where the catalogue sets none (quotable items, and items
 //!   with no price limit).
 //! - Anonymous visitors cannot make it read the database more than once in a while: the document is built at most
-//!   once every ten minutes, by one request at a time, and every other request is served the one built. A failed
-//!   build answers 503 and is tried again after half a minute, not on every request. The read is a read-only
+//!   once every ten minutes, by one build at a time, and every other request is served the last one built, also
+//!   while a newer one is being built and after a build fails (tried again after half a minute, not on every
+//!   request). Only before anything has been built does a request wait for the build, and a failure then answers
+//!   503. A build runs in a task of its own, so a visitor who leaves does not cancel it. The read is a read-only
 //!   transaction with short time limits.
 
 use crate::AppState;
@@ -30,9 +32,11 @@ use std::time::{Duration, Instant};
 
 /// How long a document that was built is served before it is built again.
 const FRESH: Duration = Duration::from_secs(600);
-/// After a failed build, how long requests are answered 503 before it is tried again.
+/// After a failed build, how long the last document (or 503, before there is one) is served before it is tried again.
 const RETRY: Duration = Duration::from_secs(30);
-/// More items than the catalogue has ever had (976 in 2026-27): a bound on what one build reads.
+/// How long browsers and shared caches may keep it.
+const CACHE_CONTROL: &str = "public, max-age=600";
+/// More items than the catalogue has ever had (976 in 2026-27): a bound on the rows one build returns.
 const MAX_ITEMS: i64 = 10_000;
 /// The order of each item's fields in `items`.
 const COLUMNS: [&str; 11] = [
@@ -49,8 +53,22 @@ const COLUMNS: [&str; 11] = [
     "version",
 ];
 
-/// The cached document, and until when it is served: `None` while a failed build is waiting to be tried again.
-pub(crate) type Cached = Option<(Instant, Option<Bytes>)>;
+/// The last document built, if any, and until when it is served before a new one is built.
+#[derive(Default)]
+pub(crate) struct Cache {
+    last: std::sync::Mutex<Option<(Instant, Option<Bytes>)>>,
+    /// Held by the one request building a new document.
+    building: tokio::sync::Mutex<()>,
+}
+
+impl Cache {
+    fn read(&self) -> Option<(Instant, Option<Bytes>)> {
+        self.last.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    fn write(&self, until: Instant, body: Option<Bytes>) {
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some((until, body));
+    }
+}
 
 type Row = (
     String,
@@ -70,24 +88,11 @@ type Row = (
 
 /// `GET /functions/v1/ndis-price-catalogue`.
 pub(crate) async fn handle(State(state): State<AppState>) -> Response {
-    let body = {
-        let mut cached = state.price_catalogue.lock().await;
-        match cached.as_ref() {
-            Some((until, body)) if Instant::now() < *until => body.clone(),
-            _ => {
-                let built = match build(&state).await {
-                    Ok(document) => Some(Bytes::from(document.to_string())),
-                    Err(e) => {
-                        tracing::error!(error = %e, "ndis-price-catalogue: catalogue not read");
-                        None
-                    }
-                };
-                let fresh_for = if built.is_some() { FRESH } else { RETRY };
-                *cached = Some((Instant::now() + fresh_for, built.clone()));
-                built
-            }
-        }
-    };
+    // In a task of its own: a build a visitor starts is finished and kept even if they leave before it ends.
+    let body = tokio::spawn(current(state)).await.unwrap_or_else(|e| {
+        tracing::error!(error = %e, "ndis-price-catalogue: build task failed");
+        None
+    });
     let Some(body) = body else {
         return ApiError::refused(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -99,8 +104,46 @@ pub(crate) async fn handle(State(state): State<AppState>) -> Response {
     let mut response = body.into_response();
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=3600"));
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(CACHE_CONTROL));
     response
+}
+
+/// The document to serve: the last one built while it is fresh; otherwise one request builds a new one while the
+/// others are served the last (or, before there is one, wait for the build).
+async fn current(state: AppState) -> Option<Bytes> {
+    let cache = &state.price_catalogue;
+    let stale = match cache.read() {
+        Some((until, body)) if Instant::now() < until => return body,
+        Some((_, body)) => body,
+        None => None,
+    };
+    let _building = match cache.building.try_lock() {
+        Ok(guard) => guard,
+        // someone else is building: serve the last document, or wait for the first one
+        Err(_) if stale.is_some() => return stale,
+        Err(_) => {
+            let _wait = cache.building.lock().await;
+            return cache.read().and_then(|(_, body)| body);
+        }
+    };
+    // another request may have finished a build between the read and the lock
+    if let Some((until, body)) = cache.read()
+        && Instant::now() < until
+    {
+        return body;
+    }
+    match build(&state).await {
+        Ok(document) => {
+            let body = Some(Bytes::from(document.to_string()));
+            cache.write(Instant::now() + FRESH, body.clone());
+            body
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "ndis-price-catalogue: catalogue not read");
+            cache.write(Instant::now() + RETRY, stale.clone());
+            stale
+        }
+    }
 }
 
 /// Read the catalogue and make the document. As the service, since the table is the service's alone (no policy

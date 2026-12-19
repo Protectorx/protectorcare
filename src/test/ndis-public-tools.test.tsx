@@ -88,6 +88,8 @@ describe("NDIS price search page", () => {
     // the page asks once more before giving up
     expect(await screen.findByText(/couldn't load the NDIS price list/, {}, { timeout: 5000 })).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    // and still offers a person to talk to, as the page it replaced did
+    expect(screen.getByRole("link", { name: "talk to us" })).toHaveAttribute("href", "/contact");
   });
 });
 
@@ -112,6 +114,10 @@ describe("NDIS plan budget calculator page", () => {
     expect(screen.getAllByText("Over budget").length).toBeGreaterThan(0);
     expect(screen.getByText("Over by")).toBeInTheDocument();
     expect(screen.getByText("$2,652.32")).toBeInTheDocument();
+
+    // nothing typed leaves the tab: the price list was the only request, and nothing is kept beyond the tab
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(window.localStorage.length).toBe(0);
   });
 
   it("follows the region and the day type, and says which it used", async () => {

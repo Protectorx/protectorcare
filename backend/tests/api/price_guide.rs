@@ -957,12 +957,13 @@ fn price_row<'a>(doc: &'a Value, number: &str) -> Option<&'a Value> {
 
 #[tokio::test]
 async fn the_public_price_list_is_today_s_national_catalogue_for_anyone() {
-    let (state, admin) = (state(2).await, admin().await);
+    // one connection, so the check at the end sees the connection the list was read on
+    let (state, admin) = (state(1).await, admin().await);
     let today = sydney_today(&admin).await;
     let (status, content_type, cache, doc) = price_list(&state, None).await;
     assert_eq!(status, StatusCode::OK, "{doc}");
     assert_eq!(content_type, "application/json");
-    assert_eq!(cache, "public, max-age=3600");
+    assert_eq!(cache, "public, max-age=600");
 
     // only these fields, and the items only as the listed columns: nothing from any organisation
     let mut keys: Vec<&str> = doc.as_object().unwrap().keys().map(String::as_str).collect();
@@ -970,17 +971,29 @@ async fn the_public_price_list_is_today_s_national_catalogue_for_anyone() {
     assert_eq!(keys, ["as_of", "categories", "columns", "items", "price_lists"]);
     assert_eq!(doc["columns"], json!(CATALOGUE_COLUMNS));
     assert_eq!(doc["as_of"], today);
+    for list in doc["price_lists"].as_array().unwrap() {
+        let mut keys: Vec<&str> = list.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["effective_from", "items", "source", "version"]);
+    }
+    // the other test here adds items numbered ZZ_... (versions zz-...) while this one runs: leave them out
+    let real = |number: &str| !number.starts_with("ZZ_");
 
     // one row per item number in effect today, in item-number order
     let in_effect: i64 = sqlx::query_scalar(
-        "select count(distinct item_number) from ndis.papl_catalogue \
-          where effective_from <= $1::date and (effective_to is null or effective_to >= $1::date)",
+        "select count(distinct item_number) from ndis.papl_catalogue where left(item_number, 3) <> 'ZZ_' \
+            and effective_from <= $1::date and (effective_to is null or effective_to >= $1::date)",
     )
     .bind(&today)
     .fetch_one(&admin)
     .await
     .unwrap();
-    let items = doc["items"].as_array().unwrap();
+    let items: Vec<&Value> = doc["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| real(r[0].as_str().unwrap()))
+        .collect();
     assert!(
         in_effect > 900,
         "the 2026-27 catalogue is loaded by the migrations ({in_effect} items)"
@@ -997,6 +1010,7 @@ async fn the_public_price_list_is_today_s_national_catalogue_for_anyone() {
         .as_array()
         .unwrap()
         .iter()
+        .filter(|l| !l["version"].as_str().unwrap().starts_with("zz-"))
         .map(|l| l["items"].as_u64().unwrap())
         .sum();
     assert_eq!(listed as i64, in_effect);
@@ -1011,7 +1025,7 @@ async fn the_public_price_list_is_today_s_national_catalogue_for_anyone() {
     // each price is the cap claims are checked against (`ndis_price_cap`), region by region
     let sample: Vec<(String,)> = sqlx::query_as(
         "select item_number from (select distinct item_number from ndis.papl_catalogue \
-          where price_national is not null and effective_from <= $1::date \
+          where price_national is not null and left(item_number, 3) <> 'ZZ_' and effective_from <= $1::date \
             and (effective_to is null or effective_to >= $1::date)) s order by md5(item_number) limit 25",
     )
     .bind(&today)
@@ -1036,7 +1050,7 @@ async fn the_public_price_list_is_today_s_national_catalogue_for_anyone() {
     // a quotable item is listed with no prices
     let quotable: Option<String> = sqlx::query_scalar(
         "select item_number from ndis.papl_catalogue where quotable and price_national is null \
-          and effective_from <= $1::date and (effective_to is null or effective_to >= $1::date) order by 1 limit 1",
+          and left(item_number, 3) <> 'ZZ_' and effective_from <= $1::date and (effective_to is null or effective_to >= $1::date) order by 1 limit 1",
     )
     .bind(&today)
     .fetch_optional(&admin)
@@ -1056,12 +1070,26 @@ async fn the_public_price_list_is_today_s_national_catalogue_for_anyone() {
     assert_eq!(again, doc);
     let (status, _) = call(&state, "POST", CATALOGUE_URI, None, Some(json!({}))).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+
+    // the service's role and time limits ended with the read: the next request on that connection is not the service
+    let (user, role, timeout): (String, String, String) =
+        sqlx::query_as("select current_user::text, current_setting('role'), current_setting('statement_timeout')")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    assert_eq!((user.as_str(), role.as_str()), ("authenticator", "none"));
+    assert_ne!(timeout, "5s");
 }
 
 #[tokio::test]
 async fn the_public_price_list_follows_the_dates_and_is_built_once_in_a_while() {
     let admin = admin().await;
     let today = sydney_today(&admin).await;
+    // items an earlier run left behind when it failed before its clean-up
+    sqlx::query("delete from ndis.papl_catalogue where left(item_number, 3) = 'ZZ_' and loaded_at < now() - interval '10 minutes'")
+        .execute(&admin)
+        .await
+        .unwrap();
     let tag = format!("ZZ_{}", &Uuid::new_v4().simple().to_string()[..10]);
     let (changed, future, expired, quoted, late) = (
         format!("{tag}_A"),

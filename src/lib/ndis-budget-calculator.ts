@@ -126,9 +126,10 @@ export function whatBudgetBuys(input: ReverseInput): ReverseResult {
   let sessions: number | null = null;
   let spentCents: number;
   if (session) {
-    const sessionCents = rateCents * session;
-    sessions = Math.floor(Number((budgetCents / sessionCents).toFixed(6)));
-    spentCents = roundHalfUp(sessions * sessionCents);
+    // in hundredths of a cent, so every number is whole: a session of 1.5 hours at 7358 cents is 1103700
+    const sessionHundredths = rateCents * roundHalfUp(session * 100);
+    sessions = sessionHundredths > 0 ? Math.floor((budgetCents * 100) / sessionHundredths) : 0;
+    spentCents = roundHalfUp((sessions * sessionHundredths) / 100);
   } else {
     spentCents = roundHalfUp(units * rateCents);
   }

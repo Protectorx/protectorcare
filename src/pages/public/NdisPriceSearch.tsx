@@ -11,6 +11,7 @@ import { usePriceCatalogue } from "@/components/public/ndis-tools/usePriceCatalo
 import { formatDollars } from "@/lib/ndis-budget-calculator";
 import {
   formatCalendarDate,
+  priceFor,
   priceListOf,
   QUICK_CATEGORIES,
   searchCatalogue,
@@ -162,9 +163,9 @@ export default function NdisPriceSearch() {
                             <ItemMeta item={item} catalogue={catalogue} />
                           </th>
                           <td className="px-4 py-3 capitalize">{unitLabel(item.unit)}</td>
-                          <td className="px-4 py-3 text-right"><Price item={item} value={item.national} /></td>
-                          <td className="px-4 py-3 text-right"><Price item={item} value={item.remote} /></td>
-                          <td className="px-4 py-3 text-right"><Price item={item} value={item.veryRemote} /></td>
+                          <td className="px-4 py-3 text-right"><Price item={item} value={priceFor(item, "national")} /></td>
+                          <td className="px-4 py-3 text-right"><Price item={item} value={priceFor(item, "remote")} /></td>
+                          <td className="px-4 py-3 text-right"><Price item={item} value={priceFor(item, "very_remote")} /></td>
                           <td className="px-4 py-3 text-right">
                             <Link
                               to={`/ndis/plan-budget-calculator?item=${encodeURIComponent(item.itemNumber)}`}
@@ -187,7 +188,7 @@ export default function NdisPriceSearch() {
                       <p className="font-medium leading-snug">{item.itemName}</p>
                       <ItemMeta item={item} catalogue={catalogue} />
                       <dl className="mt-3 grid grid-cols-3 gap-2 text-sm">
-                        {([["National", item.national], ["Remote", item.remote], ["Very remote", item.veryRemote]] as const).map(([label, value]) => (
+                        {([["National", priceFor(item, "national")], ["Remote", priceFor(item, "remote")], ["Very remote", priceFor(item, "very_remote")]] as const).map(([label, value]) => (
                           <div key={label} className="rounded-md bg-secondary/40 p-2">
                             <dt className="text-xs text-muted-foreground">{label}</dt>
                             <dd className="mt-0.5 font-semibold"><Price item={item} value={value} /></dd>
