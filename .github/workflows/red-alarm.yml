@@ -11,6 +11,7 @@ on:
   workflow_run:
     workflows:
       - CI
+      - Dependency audit
       - DB regression (money, incidents, entitlements)
       - Security tests
       - Semgrep (SAST)

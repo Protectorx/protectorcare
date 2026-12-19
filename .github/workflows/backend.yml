@@ -2,23 +2,40 @@ name: Backend (Rust)
 
 # The Rust API and the database it runs on: build the schema on plain Postgres 17 through backend/db/compat,
 # run every SQL regression suite against it, then the API's own tests.
+#
+# GitHub Actions minutes: runs only for the paths below; draft pull requests run nothing; a newer push
+# cancels the run in progress; after a merge, main skips the repeat when its files are exactly the pull
+# request's last commit, which already passed (tested-on-pr). Path filters see only a pull request's first
+# 300 changed files; large-pr.yml runs this in full for larger ones. Run it by hand at any time.
+
 on:
   pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "backend/**"
       - "supabase/migrations/**"
       - "supabase/tests/**"
+      - "src/test/fixtures/**" # backend/src/storage_path.rs compiles in storage-paths.json
       - ".github/workflows/backend.yml"
-      - ".github/workflows/db-regression.yml"
+      - ".github/workflows/db-regression.yml" # backend/db/test.sh takes its suite list from it
+      - ".github/actions/tested-on-pr/**"
   push:
     branches: [main]
     paths:
       - "backend/**"
       - "supabase/migrations/**"
       - "supabase/tests/**"
+      - "src/test/fixtures/**"
+      - ".github/workflows/backend.yml"
+      - ".github/workflows/db-regression.yml"
+      - ".github/actions/tested-on-pr/**"
+  workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read # tested-on-pr: this workflow's runs on the pull request
+  pull-requests: read # tested-on-pr: the pull request a main commit merged
 
 concurrency:
   group: backend-${{ github.ref }}
@@ -27,23 +44,32 @@ concurrency:
 jobs:
   backend:
     name: Plain-Postgres build, SQL suites, API tests
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - id: tested
+        uses: ./.github/actions/tested-on-pr
       - name: Build the database (compat layer + every migration)
+        if: steps.tested.outputs.skip != 'true'
         run: bash backend/db/build.sh
       - name: SQL regression suites
+        if: steps.tested.outputs.skip != 'true'
         run: bash backend/db/test.sh
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.tested.outputs.skip != 'true'
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        if: steps.tested.outputs.skip != 'true'
         with:
           workspaces: backend
       - name: Lint
+        if: steps.tested.outputs.skip != 'true'
         working-directory: backend
         run: cargo clippy --all-targets -- -D warnings
       - name: API tests
+        if: steps.tested.outputs.skip != 'true'
         working-directory: backend
         run: cargo test
