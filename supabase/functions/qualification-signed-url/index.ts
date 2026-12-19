@@ -56,13 +56,23 @@ serveWithSentry("qualification-signed-url", async (req) => {
   // Authorisation: tenant admin/manager OR active auditor for the tenant
   const [{ data: roles }, { data: assigns }] = await Promise.all([
     admin.from('user_roles').select('role, tenant_id').eq('user_id', userId),
-    admin.from('auditor_assignments').select('tenant_id, status').eq('auditor_user_id', userId).eq('status', 'active'),
+    admin.from('auditor_assignments').select('tenant_id, status, expires_at').eq('auditor_user_id', userId).eq('status', 'active'),
   ])
   const isTenantAdmin = (roles ?? []).some((r: { role: string; tenant_id: string | null }) =>
     r.tenant_id === qual.tenant_id &&
     ['company_admin', 'manager', 'platform_admin'].includes(r.role),
   )
-  const isAuditor = (assigns ?? []).some((a: { tenant_id: string }) => a.tenant_id === qual.tenant_id)
+  // An auditor only while the assignment is unexpired and the organisation has the Auditor Portal on: the same rule
+  // as public._auditor_active_tenant_ids() (20261218100000), which the qualification-documents bucket uses.
+  const now = Date.now()
+  const assignedHere = (assigns ?? []).some((a: { tenant_id: string; expires_at: string | null }) =>
+    a.tenant_id === qual.tenant_id && (!a.expires_at || new Date(a.expires_at).getTime() > now),
+  )
+  let isAuditor = false
+  if (assignedHere) {
+    const { data: portalOn, error: portalErr } = await admin.rpc('auditor_portal_enabled', { _tenant_id: qual.tenant_id })
+    isAuditor = !portalErr && portalOn === true
+  }
   if (!isTenantAdmin && !isAuditor) return json({ error: 'Forbidden' }, 403)
   // Only the qualification's own {tenant}/{employee}/ folder (task #12 round 4): the path comes from the row, and the
   // service role signs any path.

@@ -176,7 +176,14 @@ begin
     (pr_e, v_tp, 'provider', 'ST Provider', 'active', now()), (pr_e2, v_tp, 'provider', 'ST Provider 2', 'active', now());
   insert into public.business_entity_members (entity_id, user_id, role, active) values
     (be_a, v_ent, 'owner', true), (pm_e, v_pm, 'owner', true), (pr_e, v_prov, 'owner', true);
-  -- the auditor holds an active assignment to tenant A; the second auditor's assignment to A was revoked
+  -- the auditor holds an active assignment to tenant A; the second auditor's assignment to A was revoked. Tenant A
+  -- has the Auditor Portal on (both its modules), as any organisation an auditor works in does: since
+  -- 20261218100000 an assignment admits its auditor only while the portal is on.
+  insert into public.tenant_modules (tenant_id, module_id, is_enabled)
+  values (v_ta, 'auditor-portal', true), (v_ta, 'compliance-docs', true)
+  on conflict do nothing;
+  update public.tenant_modules set is_enabled = true
+   where tenant_id = v_ta and module_id in ('auditor-portal', 'compliance-docs');
   insert into public.auditor_assignments (auditor_user_id, tenant_id, assigned_by, status, approved_by, approved_at)
   values (v_aud, v_ta, v_cad, 'active', v_op, now()), (v_aud_x, v_ta, v_cad, 'revoked', v_op, now());
   set local session_replication_role = origin;
