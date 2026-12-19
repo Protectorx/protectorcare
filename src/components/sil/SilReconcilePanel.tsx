@@ -14,7 +14,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Scale, Loader2, FileCheck2 } from "lucide-react";
+import { Scale, Loader2, FileCheck2, AlertTriangle } from "lucide-react";
+import { REGION_LABEL } from "@/lib/ndis-remoteness";
 import { toast } from "sonner";
 import { format } from "date-fns";
 
@@ -207,7 +208,19 @@ export default function SilReconcilePanel({ tenantId, houseId, houseName, userId
               <span>Written off: <strong>{money(run.summary.writeoff_amount)}</strong></span>
               <span>Extra hours: <strong>{(run.summary.extra_minutes / 60).toFixed(1)}h</strong></span>
               <span>Sleepover nights: <strong>{run.summary.sleepover_nights}</strong></span>
+              <span>Price region: <strong>{run.pricing.start === run.pricing.end
+                ? REGION_LABEL[run.pricing.start]
+                : `${REGION_LABEL[run.pricing.start]} → ${REGION_LABEL[run.pricing.end]}`}</strong>
+                {run.pricing.postcode && ` (${[run.pricing.locality, run.pricing.postcode].filter(Boolean).join(" ")})`}</span>
             </div>
+            {(run.pricing.source === "none" || run.pricing.ambiguous) && (
+              <p className="flex gap-1.5 text-xs text-warning-emphasis">
+                <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                {run.pricing.source === "none"
+                  ? "This house has no postcode, so it is priced at national rates. Add its suburb and postcode to price a remote house correctly."
+                  : "This house's postcode spans more than one price region, so the lowest applies. Add the suburb to the house to price it exactly."}
+              </p>
+            )}
             {run.datesWithoutRoc.length > 0 && (
               <p className="text-xs text-destructive">No active RoC on: {run.datesWithoutRoc.join(", ")}</p>
             )}
