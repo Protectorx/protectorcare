@@ -7,7 +7,7 @@ management) and **A.8.29** (security testing in development). Added 2026-07-29.
 
 | Check | Workflow | Gates on | SoA control |
 |---|---|---|---|
-| **Dependency audit** | `.github/workflows/dependency-audit.yml` (npm `audit` job + `laya-audit`) | HIGH/CRITICAL advisories in **production** deps (`audit-ci --config audit-ci.jsonc`, `skip-dev`) | A.8.8 |
+| **Dependency audit** | `.github/workflows/dependency-audit.yml` | npm `audit` job: HIGH/CRITICAL advisories in **production** deps (`audit-ci --config audit-ci.jsonc`, `skip-dev`). `laya-audit` job: **any** known vulnerability in laya-server's pinned Python deps (`pip-audit`) | A.8.8 |
 | **Dependabot** | `.github/dependabot.yml` | Weekly update PRs for npm (`/` and `/clamav`) + GitHub Actions | A.8.8 |
 | **Semgrep (SAST)** | `.github/workflows/semgrep.yml` | ERROR-severity findings across `p/typescript`, `p/react`, `p/owasp-top-ten`, `p/secrets` | A.8.8, A.8.29 |
 | **RLS / authz integration** | `.github/workflows/security-tests.yml` | The cross-tenant isolation + SECURITY DEFINER guard suite | A.8.29 |
@@ -38,6 +38,9 @@ When they run (changed 2026-12-19 to save GitHub Actions minutes; the repo is pr
   applying migrations to the test project.
 - Draft pull requests run none of them; marking one ready for review does. A newer push to a pull request
   cancels its run in progress.
+- GitHub's path filters look at only a pull request's first 300 changed files. For a larger one,
+  `large-pr.yml` starts the path-filtered workflows in full on its branch. CI, DB regression, Backend (Rust),
+  Security tests, Dependency audit and Docs staleness can also be run by hand from the Actions tab.
 
 ## Why Semgrep, not CodeQL
 

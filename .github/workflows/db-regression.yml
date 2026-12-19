@@ -22,6 +22,8 @@ name: DB regression (money, incidents, entitlements)
 # GitHub Actions minutes: runs only when a file the build or the suites read changes; draft pull requests
 # run nothing; a newer push cancels the pull request's run in progress; after a merge, main skips the
 # repeat when its files are exactly the pull request's last commit, which already passed (tested-on-pr).
+# Path filters see only a pull request's first 300 changed files; large-pr.yml runs this in full for
+# larger ones. Run it by hand from the Actions tab at any time.
 
 on:
   pull_request:
@@ -30,13 +32,16 @@ on:
     paths:
       - "supabase/**"
       - "!supabase/functions/**"
+      - "supabase/functions/**/deno.json" # supabase start mounts the functions with their import maps
       - ".github/workflows/db-regression.yml"
       - ".github/actions/tested-on-pr/**"
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
       - "supabase/**"
       - "!supabase/functions/**"
+      - "supabase/functions/**/deno.json" # supabase start mounts the functions with their import maps
       - ".github/workflows/db-regression.yml"
       - ".github/actions/tested-on-pr/**"
 
@@ -46,7 +51,7 @@ permissions:
   pull-requests: read # tested-on-pr: the pull request a main commit merged
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

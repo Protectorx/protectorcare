@@ -1,8 +1,10 @@
 name: CI
 
 # Lint, typecheck, unit tests and build. The unit tests also read migrations, SQL suites, edge functions,
-# docs, scripts, laya-server and db-regression.yml, so a change anywhere runs this except in the folders
-# below, which nothing here reads. The dependency audits moved to dependency-audit.yml.
+# docs, scripts, laya-server and db-regression.yml, so a change anywhere runs this, except in the folders
+# excluded below; JS/TS files there still run it, because ESLint parses them. The dependency audits moved
+# to dependency-audit.yml. GitHub's path filters see only a pull request's first 300 changed files;
+# large-pr.yml runs this in full for larger ones. Run it by hand from the Actions tab at any time.
 #
 # GitHub Actions minutes (the repo is private on a free plan):
 #   * draft pull requests run nothing; marking one ready for review runs it;
@@ -14,30 +16,47 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
-    paths-ignore:
-      - "backend/**"
-      - "handoff/**"
-      - "outputs/**"
-      - "clamav/**"
-      - ".github/workflows/backend.yml"
-      - ".github/workflows/dependency-audit.yml"
-      - ".github/workflows/docs-stale.yml"
-      - ".github/workflows/red-alarm.yml"
-      - ".github/workflows/security-tests.yml"
-      - ".github/workflows/semgrep.yml"
+    paths:
+      - "**"
+      - "!backend/**"
+      - "!handoff/**"
+      - "!outputs/**"
+      - "!clamav/**"
+      - "!.github/workflows/backend.yml"
+      - "!.github/workflows/dependency-audit.yml"
+      - "!.github/workflows/docs-stale.yml"
+      - "!.github/workflows/large-pr.yml"
+      - "!.github/workflows/red-alarm.yml"
+      - "!.github/workflows/security-tests.yml"
+      - "!.github/workflows/semgrep.yml"
+      # ESLint parses every JS/TS file, wherever it is (a syntax error there fails Lint)
+      - "**/*.js"
+      - "**/*.mjs"
+      - "**/*.cjs"
+      - "**/*.ts"
+      - "**/*.tsx"
+  workflow_dispatch:
   push:
     branches: [main]
-    paths-ignore:
-      - "backend/**"
-      - "handoff/**"
-      - "outputs/**"
-      - "clamav/**"
-      - ".github/workflows/backend.yml"
-      - ".github/workflows/dependency-audit.yml"
-      - ".github/workflows/docs-stale.yml"
-      - ".github/workflows/red-alarm.yml"
-      - ".github/workflows/security-tests.yml"
-      - ".github/workflows/semgrep.yml"
+    paths:
+      - "**"
+      - "!backend/**"
+      - "!handoff/**"
+      - "!outputs/**"
+      - "!clamav/**"
+      - "!.github/workflows/backend.yml"
+      - "!.github/workflows/dependency-audit.yml"
+      - "!.github/workflows/docs-stale.yml"
+      - "!.github/workflows/large-pr.yml"
+      - "!.github/workflows/red-alarm.yml"
+      - "!.github/workflows/security-tests.yml"
+      - "!.github/workflows/semgrep.yml"
+      # ESLint parses every JS/TS file, wherever it is (a syntax error there fails Lint)
+      - "**/*.js"
+      - "**/*.mjs"
+      - "**/*.cjs"
+      - "**/*.ts"
+      - "**/*.tsx"
 
 permissions:
   contents: read
@@ -45,7 +64,7 @@ permissions:
   pull-requests: read # tested-on-pr: the pull request a main commit merged
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

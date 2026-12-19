@@ -5,17 +5,20 @@ name: Backend (Rust)
 #
 # GitHub Actions minutes: runs only for the paths below; draft pull requests run nothing; a newer push
 # cancels the run in progress; after a merge, main skips the repeat when its files are exactly the pull
-# request's last commit, which already passed (tested-on-pr).
+# request's last commit, which already passed (tested-on-pr). Path filters see only a pull request's first
+# 300 changed files; large-pr.yml runs this in full for larger ones. Run it by hand at any time.
 
 on:
   pull_request:
+    branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "backend/**"
       - "supabase/migrations/**"
       - "supabase/tests/**"
+      - "src/test/fixtures/**" # backend/src/storage_path.rs compiles in storage-paths.json
       - ".github/workflows/backend.yml"
-      - ".github/workflows/db-regression.yml"
+      - ".github/workflows/db-regression.yml" # backend/db/test.sh takes its suite list from it
       - ".github/actions/tested-on-pr/**"
   push:
     branches: [main]
@@ -23,7 +26,11 @@ on:
       - "backend/**"
       - "supabase/migrations/**"
       - "supabase/tests/**"
+      - "src/test/fixtures/**"
+      - ".github/workflows/backend.yml"
+      - ".github/workflows/db-regression.yml"
       - ".github/actions/tested-on-pr/**"
+  workflow_dispatch:
 
 permissions:
   contents: read

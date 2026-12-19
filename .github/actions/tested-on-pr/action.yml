@@ -1,7 +1,7 @@
 name: Already tested on its pull request?
 description: >
   For a push to main only. Outputs skip=true when the pushed commit is the merge of a pull request whose
-  last commit has exactly the same files, and this same workflow already passed on that commit. Running the
+  last commit has exactly the same files, and this same workflow's latest run on that commit passed. Running the
   same files again proves nothing new, so the calling job skips its remaining steps (the job then takes
   seconds instead of minutes). Any other event, any difference in files, a missing pass or any API error
   gives skip=false, and the job runs in full as before. The calling workflow needs the permissions
@@ -50,15 +50,16 @@ runs:
           note "Main's files differ from the pull request's last commit ${head:0:8}: running in full."; finish
         fi
 
-        # Did this same workflow pass on that commit?
+        # Did this same workflow pass on that commit? Its LATEST pull-request run there must be a finished
+        # pass: an earlier pass does not count once a later run failed, was cancelled or is still running.
         wf=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .workflow_id 2>/dev/null) || wf=""
         passed=""
         if [[ $wf =~ ^[0-9]+$ ]]; then
-          passed=$(gh api "repos/$REPO/actions/workflows/$wf/runs?head_sha=$head&event=pull_request&status=success&per_page=1" \
-            --jq '.workflow_runs[0].html_url // empty' 2>/dev/null) || passed=""
+          passed=$(gh api "repos/$REPO/actions/workflows/$wf/runs?head_sha=$head&event=pull_request&per_page=1" \
+            --jq '.workflow_runs[0] | select(.status == "completed" and .conclusion == "success") | .html_url' 2>/dev/null) || passed=""
         fi
         if [[ ! $passed =~ ^https://github\.com/[^[:space:]]+/actions/runs/[0-9]+$ ]]; then
-          note "No passing run of this workflow on the pull request's last commit ${head:0:8}: running in full."; finish
+          note "The latest run of this workflow on the pull request's last commit ${head:0:8} is not a pass: running in full."; finish
         fi
 
         skip=true
