@@ -20,7 +20,7 @@ npm run dev                    # http://localhost:8080
 | `OPERATIONAL_READINESS.md` | The launch checklist (Tier 0 → Tier 5). Hand this to Claude Code. |
 | `CHANGES.md` | What was fixed vs. the original codebase. |
 | `.env.example` | Every env var the app and edge functions need, with comments. |
-| `.github/workflows/ci.yml` | CI: runs lint, typecheck, tests, build on every PR. |
+| `.github/workflows/ci.yml` | CI: lint, typecheck, tests, build on pull requests and main (draft PRs once marked ready; see the file for the paths that skip it). |
 | `vercel.json` | Deploy config with HSTS, CSP-ready headers, asset caching. |
 | `public/robots.txt` | Set to **disallow all** during beta. Swap to GA version when launching publicly. |
 | `docs/proda-setup.md` | PRODA B2B deploy steps + operational runbook. |

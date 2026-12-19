@@ -1,0 +1,45 @@
+name: Large pull requests
+
+# GitHub's path filters look at only the first 300 changed files, on a pull request and on the push that
+# merges it. A change bigger than that (a release merge, say) could skip CI, DB regression, Backend (Rust),
+# Security tests and the dependency audits even when it changes what they test. For a pull request that
+# changes more than 300 files, this starts all five in full: on its branch while it is open, and on main
+# when it merges (the red-CI alarm watches those runs). For every other pull request its one job is
+# skipped, which takes no runner and no minutes.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
+
+permissions:
+  actions: write # start the other workflows (workflow_dispatch)
+
+jobs:
+  run-filtered-checks:
+    name: Run the path-filtered checks in full
+    if: >-
+      github.event.pull_request.changed_files > 300 && (
+        (github.event.action == 'closed' && github.event.pull_request.merged) ||
+        (github.event.action != 'closed' && !github.event.pull_request.draft))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.action == 'closed' && 'main' || github.head_ref }}
+          FILES: ${{ github.event.pull_request.changed_files }}
+        run: |
+          set -u
+          failed=""
+          for wf in ci.yml db-regression.yml backend.yml security-tests.yml dependency-audit.yml; do
+            # A branch cut before workflow_dispatch was added to a workflow refuses it (HTTP 422); keep going.
+            gh workflow run "$wf" --repo "$REPO" --ref "$BRANCH" || failed="$failed $wf"
+          done
+          echo "This pull request changes $FILES files, more than the 300 GitHub's path filters look at, so the path-filtered workflows were started in full on $BRANCH." | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ -n "$failed" ]; then
+            echo "::error::Could not start:$failed on $BRANCH. Merge main into the branch, or run them by hand from the Actions tab."
+            exit 1
+          fi

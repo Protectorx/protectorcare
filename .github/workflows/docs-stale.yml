@@ -2,11 +2,12 @@ name: Docs staleness
 
 # Lists docs/platform pages whose source files changed after the commit in their `last_verified`
 # (scripts/docs/stale-report.mjs) and writes the list to the job summary. Report only: it never fails
-# the build — a writer re-checks each listed page and bumps its `last_verified`.
+# the build — a writer re-checks each listed page and bumps its `last_verified`. Weekly rather than on every
+# push to main (saves GitHub Actions minutes; the list only grows between runs). Run by hand at any time.
 
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: "57 3 * * 1" # weekly Monday
   workflow_dispatch:
 
 permissions:
