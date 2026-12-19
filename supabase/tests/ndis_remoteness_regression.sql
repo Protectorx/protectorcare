@@ -149,13 +149,22 @@ begin
     end;
   end loop;
 
+  -- C6: a claim made at a remote region from the participant's address is audited, so it can be
+  -- lined up with the address history it came from.
+  select count(*) into n from public.audit_logs a join public.ndis_claims c on c.id = a.entity_id
+   where c.client_id = v_alice and a.action = 'claim_pricing_region_set'
+     and a.new_data ->> 'region' = 'remote' and a.new_data ->> 'location_source' = 'participant';
+  if n < 1 then
+    fails := fails || coalesce('[C6 a remote claim priced from the participant''s address was not audited] ', '[ndis_remoteness_regression.sql:158 failure (message had a NULL part)]');
+  end if;
+
   -- C5: a metro participant's claim at the REMOTE price is refused (the old national default had
   -- the opposite failure; this one proves the region is not simply "the highest").
   begin
     insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total,
                                     claim_date, status, supports_delivered_from)
     values (v_tenant, v_sydney, v_item, 1, v_rem, v_rem, v_on, 'draft', v_on);
-    fails := fails || coalesce('[C5 a metro claim was accepted at the remote price] ', '[ndis_remoteness_regression.sql:158 failure (message had a NULL part)]');
+    fails := fails || coalesce('[C5 a metro claim was accepted at the remote price] ', '[ndis_remoteness_regression.sql:167 failure (message had a NULL part)]');
   exception when others then null;
   end;
 
@@ -168,17 +177,17 @@ begin
     returning pricing_region, pricing_region_detail into v_region, v_detail;
     if v_region is distinct from 'national' or v_detail ->> 'location_kind' is distinct from 'provider_location'
        or v_detail ->> 'postcode' is distinct from '2000' then
-      fails := fails || coalesce(format('[T1 telehealth (THLT) to a very remote participant was not priced at the provider''s site: %s %s] ', v_region, v_detail), '[ndis_remoteness_regression.sql:171 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[T1 telehealth (THLT) to a very remote participant was not priced at the provider''s site: %s %s] ', v_region, v_detail), '[ndis_remoteness_regression.sql:180 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[T1 telehealth claim at the national price refused: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:174 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[T1 telehealth claim at the national price refused: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:183 failure (message had a NULL part)]');
   end;
   -- T2: the same through delivery_mode, and the very remote price is refused.
   begin
     insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total,
                                     claim_date, status, supports_delivered_from, delivery_mode)
     values (v_tenant, v_halls, v_item, 1, v_vrem, v_vrem, v_on, 'draft', v_on, 'telehealth');
-    fails := fails || coalesce('[T2 a telehealth claim from a Sydney provider was accepted at the very remote price] ', '[ndis_remoteness_regression.sql:181 failure (message had a NULL part)]');
+    fails := fails || coalesce('[T2 a telehealth claim from a Sydney provider was accepted at the very remote price] ', '[ndis_remoteness_regression.sql:190 failure (message had a NULL part)]');
   exception when others then null;
   end;
   -- T3: the participant agreed to the very remote price (PAPL: they may) -> recorded override.
@@ -191,15 +200,15 @@ begin
     returning id, pricing_region, pricing_region_detail into v_id, v_region, v_detail;
     if v_region is distinct from 'very_remote' or v_detail ->> 'derived_region' is distinct from 'national'
        or not coalesce((v_detail ->> 'override')::boolean, false) then
-      fails := fails || coalesce(format('[T3 the recorded override did not set the region: %s %s] ', v_region, v_detail), '[ndis_remoteness_regression.sql:194 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[T3 the recorded override did not set the region: %s %s] ', v_region, v_detail), '[ndis_remoteness_regression.sql:203 failure (message had a NULL part)]');
     end if;
     select count(*) into n from public.audit_logs
      where entity_id = v_id and action = 'claim_pricing_region_set' and new_data ->> 'override' = 'very_remote';
     if n <> 1 then
-      fails := fails || coalesce(format('[T3b the override was not audited (rows: %s)] ', n), '[ndis_remoteness_regression.sql:199 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[T3b the override was not audited (rows: %s)] ', n), '[ndis_remoteness_regression.sql:208 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[T3 telehealth claim with a recorded very remote override refused: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:202 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[T3 telehealth claim with a recorded very remote override refused: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:211 failure (message had a NULL part)]');
   end;
 
   -- O1: an override needs a reason.
@@ -207,11 +216,11 @@ begin
     insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total,
                                     claim_date, status, supports_delivered_from, pricing_region_override)
     values (v_tenant, v_sydney, v_item, 1, v_vrem, v_vrem, v_on, 'draft', v_on, 'very_remote');
-    fails := fails || coalesce('[O1 an override with no reason was accepted] ', '[ndis_remoteness_regression.sql:210 failure (message had a NULL part)]');
+    fails := fails || coalesce('[O1 an override with no reason was accepted] ', '[ndis_remoteness_regression.sql:219 failure (message had a NULL part)]');
   exception
     when check_violation then null;
     when others then
-      fails := fails || coalesce(format('[O1 an override with no reason failed for the wrong reason: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:214 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[O1 an override with no reason failed for the wrong reason: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:223 failure (message had a NULL part)]');
   end;
 
   -- ---- S1: the service address on the claim beats the participant's home -----------------------
@@ -220,10 +229,10 @@ begin
     insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total,
                                     claim_date, status, supports_delivered_from, service_postcode, service_locality)
     values (v_tenant, v_sydney, v_item, 1, v_nat, v_nat, v_on, 'draft', v_on, '6770', 'Halls Creek');
-    fails := fails || coalesce('[S1a a typed service address raised the region with no reason] ', '[ndis_remoteness_regression.sql:223 failure (message had a NULL part)]');
+    fails := fails || coalesce('[S1a a typed service address raised the region with no reason] ', '[ndis_remoteness_regression.sql:232 failure (message had a NULL part)]');
   exception when others then
     if sqlerrm not like '%Say why in the reason%' then
-      fails := fails || coalesce(format('[S1a refused for the wrong reason: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:226 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[S1a refused for the wrong reason: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:235 failure (message had a NULL part)]');
     end if;
   end;
   begin
@@ -234,15 +243,15 @@ begin
             'Respite week delivered at the Halls Creek house')
     returning id, pricing_region into v_id, v_region;
     if v_region is distinct from 'very_remote' then
-      fails := fails || coalesce(format('[S1 a support delivered in Halls Creek to a Sydney participant: %s] ', v_region), '[ndis_remoteness_regression.sql:237 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[S1 a support delivered in Halls Creek to a Sydney participant: %s] ', v_region), '[ndis_remoteness_regression.sql:246 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[S1 claim at the very remote price for a Halls Creek service address refused: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:240 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[S1 claim at the very remote price for a Halls Creek service address refused: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:249 failure (message had a NULL part)]');
   end;
   select count(*) into n from public.audit_logs
    where entity_id = v_id and action = 'claim_pricing_region_set' and new_data ->> 'location_source' = 'claim';
   if n <> 1 then
-    fails := fails || coalesce(format('[S1b a typed service address was not audited (rows: %s)] ', n), '[ndis_remoteness_regression.sql:245 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[S1b a typed service address was not audited (rows: %s)] ', n), '[ndis_remoteness_regression.sql:254 failure (message had a NULL part)]');
   end if;
   -- S1c: a typed address that is NOT higher than home needs no reason (Halls Creek participant, Alice Springs day program).
   begin
@@ -251,10 +260,10 @@ begin
     values (v_tenant, v_halls, v_item, 1, v_rem, v_rem, v_on, 'draft', v_on, '0870', 'Alice Springs')
     returning pricing_region into v_region;
     if v_region is distinct from 'remote' then
-      fails := fails || coalesce(format('[S1c Alice Springs service address for a Halls Creek participant: %s] ', v_region), '[ndis_remoteness_regression.sql:254 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[S1c Alice Springs service address for a Halls Creek participant: %s] ', v_region), '[ndis_remoteness_regression.sql:263 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[S1c a lower typed address was refused: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:257 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[S1c a lower typed address was refused: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:266 failure (message had a NULL part)]');
   end;
 
   -- ---- A1-A2: what the place cannot settle is the lowest, and flagged ---------------------------
@@ -264,10 +273,10 @@ begin
     values (v_tenant, v_ambig, v_item, 1, v_nat, v_nat, v_on, 'draft', v_on)
     returning pricing_region, pricing_region_detail into v_region, v_detail;
     if v_region is distinct from 'national' or not coalesce((v_detail ->> 'ambiguous')::boolean, false) then
-      fails := fails || coalesce(format('[A1 postcode 0822 without a suburb should be national and ambiguous: %s %s] ', v_region, v_detail), '[ndis_remoteness_regression.sql:267 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[A1 postcode 0822 without a suburb should be national and ambiguous: %s %s] ', v_region, v_detail), '[ndis_remoteness_regression.sql:276 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[A1 national claim for postcode 0822 refused: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:270 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[A1 national claim for postcode 0822 refused: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:279 failure (message had a NULL part)]');
   end;
   begin
     insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total,
@@ -275,10 +284,10 @@ begin
     values (v_tenant, v_none, v_item, 1, v_nat, v_nat, v_on, 'draft', v_on)
     returning pricing_region, pricing_region_detail into v_region, v_detail;
     if v_region is distinct from 'national' or v_detail ->> 'lookup_basis' is distinct from 'no_postcode' then
-      fails := fails || coalesce(format('[A2 a participant with no address: %s %s] ', v_region, v_detail), '[ndis_remoteness_regression.sql:278 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[A2 a participant with no address: %s %s] ', v_region, v_detail), '[ndis_remoteness_regression.sql:287 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[A2 national claim with no address refused: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:281 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[A2 national claim with no address refused: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:290 failure (message had a NULL part)]');
   end;
 
   -- ---- W1-W3: the stamps cannot be written around, and a move does not reprice ------------------
@@ -290,15 +299,15 @@ begin
     update public.ndis_claims set pricing_region = 'very_remote', price_cap_at_claim = v_vrem where id = v_id;
     select pricing_region, price_cap_at_claim into v_region, v_cap from public.ndis_claims where id = v_id;
     if v_region is distinct from 'national' or v_cap is distinct from v_nat then
-      fails := fails || coalesce(format('[W1 a direct write to pricing_region/price_cap_at_claim stuck: %s %s] ', v_region, v_cap), '[ndis_remoteness_regression.sql:293 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[W1 a direct write to pricing_region/price_cap_at_claim stuck: %s %s] ', v_region, v_cap), '[ndis_remoteness_regression.sql:302 failure (message had a NULL part)]');
     end if;
     update public.ndis_claims set pricing_region_detail = jsonb_build_object('region', 'very_remote') where id = v_id;
     select pricing_region_detail ->> 'postcode' into v_region from public.ndis_claims where id = v_id;
     if v_region is distinct from '2000' then
-      fails := fails || coalesce(format('[W2 a direct write to pricing_region_detail stuck: %s] ', v_region), '[ndis_remoteness_regression.sql:298 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[W2 a direct write to pricing_region_detail stuck: %s] ', v_region), '[ndis_remoteness_regression.sql:307 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[W1 metro claim and its edits refused: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:301 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[W1 metro claim and its edits refused: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:310 failure (message had a NULL part)]');
   end;
 
   -- W3: the Broken Hill participant moves to Sydney after the support; editing the claim later keeps
@@ -309,10 +318,10 @@ begin
     update public.ndis_claims set unit_price = v_rem - 1, total = v_rem - 1 where id = v_id;
     select pricing_region into v_region from public.ndis_claims where id = v_id;
     if v_region is distinct from 'remote' then
-      fails := fails || coalesce(format('[W3 a participant''s later move repriced an earlier support: %s] ', v_region), '[ndis_remoteness_regression.sql:312 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[W3 a participant''s later move repriced an earlier support: %s] ', v_region), '[ndis_remoteness_regression.sql:321 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[W3 editing an earlier Broken Hill claim refused: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:315 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[W3 editing an earlier Broken Hill claim refused: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:324 failure (message had a NULL part)]');
   end;
 
   -- ---- K1-K2: telehealth with no shift is never priced at the participant's branch ---------------
@@ -328,10 +337,10 @@ begin
     returning pricing_region, pricing_region_detail into v_region, v_detail;
     if v_region is distinct from 'national' or v_detail ->> 'location_source' = 'participant_site'
        or v_detail ->> 'lookup_basis' is distinct from 'no_postcode' then
-      fails := fails || coalesce(format('[K1 telehealth fell back to the participant''s branch: %s %s] ', v_region, v_detail), '[ndis_remoteness_regression.sql:331 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[K1 telehealth fell back to the participant''s branch: %s %s] ', v_region, v_detail), '[ndis_remoteness_regression.sql:340 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[K1 telehealth claim at the national price refused: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:334 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[K1 telehealth claim at the national price refused: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:343 failure (message had a NULL part)]');
   end;
   -- K2: the worker's location typed on a telehealth claim is used (lower than home: no reason needed).
   begin
@@ -340,10 +349,10 @@ begin
     values (v_tenant, v_halls, v_item, 1, v_rem, v_rem, v_on, 'draft', v_on, 'telehealth', '0870', 'Alice Springs')
     returning pricing_region, pricing_region_detail into v_region, v_detail;
     if v_region is distinct from 'remote' or v_detail ->> 'location_kind' is distinct from 'provider_location' then
-      fails := fails || coalesce(format('[K2 typed worker location for telehealth: %s %s] ', v_region, v_detail), '[ndis_remoteness_regression.sql:343 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[K2 typed worker location for telehealth: %s %s] ', v_region, v_detail), '[ndis_remoteness_regression.sql:352 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[K2 telehealth with a typed worker location refused: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:346 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[K2 telehealth with a typed worker location refused: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:355 failure (message had a NULL part)]');
   end;
 
   -- ---- X1-X4: once exported or submitted the region is fixed; changes are audited ---------------
@@ -360,7 +369,7 @@ begin
      where entity_id = v_id2 and action = 'claim_pricing_region_set'
        and old_data ->> 'region' = 'national' and new_data ->> 'region' = 'remote';
     if n <> 1 then
-      fails := fails || coalesce(format('[X1 a draft''s region change was not audited with before/after (rows: %s)] ', n), '[ndis_remoteness_regression.sql:363 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[X1 a draft''s region change was not audited with before/after (rows: %s)] ', n), '[ndis_remoteness_regression.sql:372 failure (message had a NULL part)]');
     end if;
     -- X2: exported (payment pending): the region can no longer change.
     update public.ndis_claims set payment_status = 'pending' where id = v_id2;
@@ -368,26 +377,47 @@ begin
       update public.ndis_claims set service_postcode = '6770', service_locality = 'Halls Creek',
                                     pricing_region_reason = 'Moved to the Halls Creek house'
        where id = v_id2;
-      fails := fails || coalesce('[X2 an exported claim''s region was changed] ', '[ndis_remoteness_regression.sql:371 failure (message had a NULL part)]');
+      fails := fails || coalesce('[X2 an exported claim''s region was changed] ', '[ndis_remoteness_regression.sql:380 failure (message had a NULL part)]');
     exception when others then
       if sqlerrm not like '%cannot change%' then
-        fails := fails || coalesce(format('[X2 refused for the wrong reason: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:374 failure (message had a NULL part)]');
+        fails := fails || coalesce(format('[X2 refused for the wrong reason: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:383 failure (message had a NULL part)]');
       end if;
     end;
-    -- X3: submitted: same, through an override.
-    update public.ndis_claims set payment_status = null, status = 'submitted' where id = v_id2;
+    -- X2b: clearing payment_status does not lift the lock.
+    update public.ndis_claims set payment_status = null where id = v_id2;
+    update public.ndis_claims set unit_price = v_nat, total = v_nat where id = v_id2; -- an ordinary edit in between
+    begin
+      update public.ndis_claims set service_postcode = '6770', service_locality = 'Halls Creek',
+                                    pricing_region_reason = 'Moved to the Halls Creek house'
+       where id = v_id2;
+      fails := fails || coalesce('[X2b the lock was lifted by clearing payment_status] ', '[ndis_remoteness_regression.sql:393 failure (message had a NULL part)]');
+    exception when others then
+      if sqlerrm not like '%cannot change%' then
+        fails := fails || coalesce(format('[X2b refused for the wrong reason: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:396 failure (message had a NULL part)]');
+      end if;
+    end;
+    -- X3: submitting (a status-only update) stamps the lock; an override then cannot move the region.
+    insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total,
+                                    claim_date, status, supports_delivered_from)
+    values (v_tenant, v_sydney, v_item, 1, v_nat, v_nat, v_on, 'draft', v_on)
+    returning id into v_id2;
+    update public.ndis_claims set status = 'submitted' where id = v_id2;
+    if not exists (select 1 from public.ndis_claims where id = v_id2 and pricing_region_detail ? 'locked_at') then
+      fails := fails || coalesce('[X3a submitting did not stamp the region lock] ', '[ndis_remoteness_regression.sql:406 failure (message had a NULL part)]');
+    end if;
+    update public.ndis_claims set status = 'draft' where id = v_id2;
     begin
       update public.ndis_claims set pricing_region_override = 'very_remote',
                                     pricing_region_reason = 'Participant agreed to very remote prices'
        where id = v_id2;
-      fails := fails || coalesce('[X3 a submitted claim''s region was overridden] ', '[ndis_remoteness_regression.sql:383 failure (message had a NULL part)]');
+      fails := fails || coalesce('[X3 a submitted claim''s region was overridden] ', '[ndis_remoteness_regression.sql:413 failure (message had a NULL part)]');
     exception when others then
       if sqlerrm not like '%cannot change%' then
-        fails := fails || coalesce(format('[X3 refused for the wrong reason: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:386 failure (message had a NULL part)]');
+        fails := fails || coalesce(format('[X3 refused for the wrong reason: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:416 failure (message had a NULL part)]');
       end if;
     end;
   exception when others then
-    fails := fails || coalesce(format('[X1-X3 setup failed: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:390 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[X1-X3 setup failed: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:420 failure (message had a NULL part)]');
   end;
   -- X4: removing an override is audited.
   begin
@@ -400,11 +430,30 @@ begin
      where entity_id = v_id and action = 'claim_pricing_region_set'
        and old_data ->> 'override' = 'very_remote' and new_data ->> 'override' is null;
     if n <> 1 then
-      fails := fails || coalesce(format('[X4 removing an override was not audited (rows: %s)] ', n), '[ndis_remoteness_regression.sql:403 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[X4 removing an override was not audited (rows: %s)] ', n), '[ndis_remoteness_regression.sql:433 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[X4 removing an override failed: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:406 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[X4 removing an override failed: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:436 failure (message had a NULL part)]');
   end;
+
+  -- X5: an Alice Springs participant's claim typed at Alice Springs (same as home, no reason); the
+  -- participant then moves to Sydney. Exporting the claim must still work.
+  begin
+    insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total,
+                                    claim_date, status, supports_delivered_from, service_postcode, service_locality)
+    values (v_tenant, v_alice, v_item, 1, v_rem, v_rem, v_on, 'draft', v_on, '0870', 'Alice Springs')
+    returning id into v_id2;
+    update public.clients set city = 'Sydney', zip_code = '2000' where id = v_alice;
+    update public.ndis_claims set claim_type = null, supports_delivered_from = v_on, payment_status = 'pending',
+                                  claim_reference = 'RM-X5'
+     where id = v_id2;
+    if not exists (select 1 from public.ndis_claims where id = v_id2 and claim_reference = 'RM-X5' and pricing_region = 'remote') then
+      fails := fails || coalesce('[X5 the export update did not land] ', '[ndis_remoteness_regression.sql:451 failure (message had a NULL part)]');
+    end if;
+  exception when others then
+    fails := fails || coalesce(format('[X5 a participant''s move made a correctly priced claim unwritable: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:454 failure (message had a NULL part)]');
+  end;
+  update public.clients set city = 'Alice Springs', zip_code = '0870' where id = v_alice;
 
   -- ---- P1: the claims screen's preview runs as the user and agrees with the trigger -------------
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
@@ -412,20 +461,20 @@ begin
   begin
     v_detail := public.ndis_claim_pricing_preview(v_alice, v_on);
     if v_detail ->> 'region' is distinct from 'remote' then
-      fails := fails || coalesce(format('[P1 preview for a remote participant: %s] ', v_detail), '[ndis_remoteness_regression.sql:415 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P1 preview for a remote participant: %s] ', v_detail), '[ndis_remoteness_regression.sql:464 failure (message had a NULL part)]');
     end if;
     v_detail := public.ndis_claim_pricing_preview(v_halls, v_on, 'THLT', null, '2000', 'Sydney');
     if v_detail ->> 'region' is distinct from 'national' or v_detail ->> 'home_region' is distinct from 'very_remote' then
-      fails := fails || coalesce(format('[P1b preview for telehealth from Sydney: %s] ', v_detail), '[ndis_remoteness_regression.sql:419 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P1b preview for telehealth from Sydney: %s] ', v_detail), '[ndis_remoteness_regression.sql:468 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[P1 preview failed for a staff user: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:422 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P1 preview failed for a staff user: %s] ', sqlerrm), '[ndis_remoteness_regression.sql:471 failure (message had a NULL part)]');
   end;
   -- P1c: a staff user cannot write a look-alike region audit row.
   begin
     insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, new_data)
     values (v_tenant, v_admin, 'claim_pricing_region_set', 'ndis_claims', v_id, '{"region": "very_remote"}');
-    fails := fails || coalesce('[P1c a user inserted a claim_pricing_region_set audit row] ', '[ndis_remoteness_regression.sql:428 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P1c a user inserted a claim_pricing_region_set audit row] ', '[ndis_remoteness_regression.sql:477 failure (message had a NULL part)]');
   exception when others then null;
   end;
   perform set_config('role', 'postgres', true);
@@ -436,7 +485,7 @@ begin
   perform set_config('role', 'authenticated', true);
   begin
     perform 1 from ndis.mmm_postcodes limit 1;
-    fails := fails || coalesce('[P2 authenticated can read ndis.mmm_postcodes directly] ', '[ndis_remoteness_regression.sql:439 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P2 authenticated can read ndis.mmm_postcodes directly] ', '[ndis_remoteness_regression.sql:488 failure (message had a NULL part)]');
   exception when insufficient_privilege then null;
   end;
   perform set_config('role', 'postgres', true);

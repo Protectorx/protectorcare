@@ -208,7 +208,7 @@ export default function NDISClaimsManager() {
           service_postcode: form.service_postcode || null,
           service_locality: form.service_postcode ? (form.service_locality.trim() || null) : null,
           pricing_region_override: parseRegion(form.region_override) ?? null,
-          pricing_region_reason: form.region_override_reason.trim() || null,
+          pricing_region_reason: reasonRequired ? form.region_override_reason.trim() : null,
         });
       }
       return parts.length;
