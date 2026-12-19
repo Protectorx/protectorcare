@@ -19,16 +19,45 @@ name: Security tests
 #   2026-08-04 with an admin token). So a red run here is advisory only: someone can still merge or
 #   push over it. Until the plan changes, CHECK THIS JOB BEFORE MERGING — it is the only thing
 #   proving multi-tenant isolation still holds. See docs/security/ci-security-scanning.md.
+#
+# WHEN IT RUNS. The suite tests the TEST project as it stands: no pull request's migrations ever reach it.
+# So a pull request can only change the result through the suite's own files or its packages, and only
+# those run it. It also runs every Monday on main, and by hand from the Actions tab: run it after applying
+# migrations to the test project. Draft pull requests run nothing; a newer push cancels the run in progress.
 
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "src/test/**"
+      - "package.json"
+      - "package-lock.json"
+      - "vitest.config.ts"
+      - ".github/workflows/security-tests.yml"
   push:
     branches: [main]
+    paths:
+      - "src/test/**"
+      - "package.json"
+      - "package-lock.json"
+      - "vitest.config.ts"
+      - ".github/workflows/security-tests.yml"
+  schedule:
+    - cron: "47 3 * * 1" # weekly Monday, catches changes made to the test project itself
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   rls-and-authz:
     name: RLS & authorization integration
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

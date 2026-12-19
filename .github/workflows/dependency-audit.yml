@@ -1,0 +1,86 @@
+name: Dependency audit
+
+# The npm and laya-server vulnerability gates (moved out of ci.yml). A known vulnerability can appear in
+# two ways: a dependency changes, or an advisory is published for one already pinned. So these run when a
+# dependency file changes, and every Monday on main for new advisories. A red Monday run files an issue
+# (red-alarm.yml). Dependabot alerts cover the days in between. Run by hand from the Actions tab at any time.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "audit-ci.jsonc"
+      - "laya-server/requirements.txt"
+      - "laya-server/laya-pin.txt"
+      - "laya-server/Dockerfile"
+      - ".github/workflows/dependency-audit.yml"
+  push:
+    branches: [main]
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "audit-ci.jsonc"
+      - "laya-server/requirements.txt"
+      - "laya-server/laya-pin.txt"
+      - "laya-server/Dockerfile"
+      - ".github/workflows/dependency-audit.yml"
+  schedule:
+    - cron: "37 3 * * 1" # weekly Monday, catches newly published advisories
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  audit:
+    name: Dependency audit
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      # Fail on HIGH/CRITICAL advisories in production dependencies. Assessed-and-deferred advisories
+      # are recorded in audit-ci.jsonc (the risk-acceptance record) — everything else gates the build.
+      # Closes SoA A.8.8 (technical vulnerability management).
+      - name: Dependency vulnerability gate
+        run: npx audit-ci --config audit-ci.jsonc
+
+  laya-audit:
+    name: Laya server dependency audit
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install pip-audit==2.10.1
+      # audit-ci above only sees the npm tree; the Laya server image is Python and was invisible to CI
+      # (Dependabot found a critical certifi and five transformers advisories there first). Audits the
+      # exact pins the image installs: requirements.txt, the hash-pinned laya, and the Dockerfile's torch.
+      # Any known vulnerability fails the build. To defer an assessed one, add --ignore-vuln <ID> here
+      # with the reason, and record it in the risk register like an audit-ci.jsonc entry.
+      - name: Python vulnerability gate (laya-server)
+        run: |
+          set -euo pipefail
+          printf 'torch==%s\n' "$(sed -n 's/^ARG TORCH_VERSION=//p' laya-server/Dockerfile)" > "$RUNNER_TEMP/torch.txt"
+          grep -q '^torch==[0-9]' "$RUNNER_TEMP/torch.txt" || { echo "TORCH_VERSION not found in laya-server/Dockerfile"; exit 1; }
+          # requirements.txt is fully pinned (no hashes); laya-pin.txt is hash-pinned, so it is audited
+          # separately (pip-audit applies hash mode to a whole run).
+          pip-audit --no-deps --disable-pip --progress-spinner off --vulnerability-service osv \
+            -r laya-server/requirements.txt -r "$RUNNER_TEMP/torch.txt"
+          pip-audit --require-hashes --disable-pip --progress-spinner off --vulnerability-service osv \
+            -r laya-server/laya-pin.txt

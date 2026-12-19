@@ -18,22 +18,50 @@ name: DB regression (money, incidents, entitlements)
 # ⚠ ADVISORY ONLY: like the RLS security job, branch protection cannot BLOCK a merge on this repo's
 #   plan (GitHub Free/private — required-status-checks and rulesets return 403; verified 2026-08-04).
 #   Check this job before merging until the plan allows enforcement. See docs/security/ci-security-scanning.md.
+#
+# GitHub Actions minutes: runs only when a file the build or the suites read changes; draft pull requests
+# run nothing; a newer push cancels the pull request's run in progress; after a merge, main skips the
+# repeat when its files are exactly the pull request's last commit, which already passed (tested-on-pr).
 
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "supabase/**"
+      - "!supabase/functions/**"
+      - ".github/workflows/db-regression.yml"
+      - ".github/actions/tested-on-pr/**"
   push:
     branches: [main]
+    paths:
+      - "supabase/**"
+      - "!supabase/functions/**"
+      - ".github/workflows/db-regression.yml"
+      - ".github/actions/tested-on-pr/**"
+
+permissions:
+  contents: read
+  actions: read # tested-on-pr: this workflow's runs on the pull request
+  pull-requests: read # tested-on-pr: the pull request a main commit merged
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   money-regression:
     name: Build-from-migrations + SQL regressions
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - id: tested
+        uses: ./.github/actions/tested-on-pr
 
       - uses: supabase/setup-cli@v1
+        if: steps.tested.outputs.skip != 'true'
         with:
           # Keep `latest`. Two failure modes were observed here, and this is the lesser one:
           #   * `latest` resolves through the GitHub releases API, which is occasionally rate-limited
@@ -51,9 +79,11 @@ jobs:
       # Boots the local stack and applies EVERY committed migration from scratch. A migration that
       # references an object no migration creates (drift) fails here — which is the point.
       - name: Start local Supabase (applies all migrations)
+        if: steps.tested.outputs.skip != 'true'
         run: supabase start
 
       - name: Run money-path regression
+        if: steps.tested.outputs.skip != 'true'
         run: |
           set -euo pipefail
           DB_URL="$(supabase status -o env | sed -n 's/^DB_URL="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p')"
@@ -215,5 +245,5 @@ jobs:
           exit $failed
 
       - name: Stop local Supabase
-        if: always()
+        if: always() && steps.tested.outputs.skip != 'true'
         run: supabase stop --no-backup || true

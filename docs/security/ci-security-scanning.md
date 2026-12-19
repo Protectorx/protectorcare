@@ -7,7 +7,7 @@ management) and **A.8.29** (security testing in development). Added 2026-07-29.
 
 | Check | Workflow | Gates on | SoA control |
 |---|---|---|---|
-| **Dependency audit** | `.github/workflows/ci.yml` → `audit` job | HIGH/CRITICAL advisories in **production** deps (`audit-ci --config audit-ci.jsonc`, `skip-dev`) | A.8.8 |
+| **Dependency audit** | `.github/workflows/dependency-audit.yml` (npm `audit` job + `laya-audit`) | HIGH/CRITICAL advisories in **production** deps (`audit-ci --config audit-ci.jsonc`, `skip-dev`) | A.8.8 |
 | **Dependabot** | `.github/dependabot.yml` | Weekly update PRs for npm (`/` and `/clamav`) + GitHub Actions | A.8.8 |
 | **Semgrep (SAST)** | `.github/workflows/semgrep.yml` | ERROR-severity findings across `p/typescript`, `p/react`, `p/owasp-top-ten`, `p/secrets` | A.8.8, A.8.29 |
 | **RLS / authz integration** | `.github/workflows/security-tests.yml` | The cross-tenant isolation + SECURITY DEFINER guard suite | A.8.29 |
@@ -24,7 +24,20 @@ Currently allowlisted (1): `GHSA-337j-9hxr-rhxg` — react-router `deserializeEr
 Not reachable (client-only SPA, no SSR); real fix is the react-router v6→v7 upgrade, tracked in the risk
 register. Remove the entry after that upgrade.
 
-All four run on every PR and push to `main`; Semgrep also runs weekly to pick up new rules.
+When they run (changed 2026-12-19 to save GitHub Actions minutes; the repo is private on a free plan):
+
+- **Semgrep** runs on every pull request and push to `main` (`p/secrets` looks at every file), and weekly
+  for new rules.
+- **Dependency audit** runs when a dependency file changes (`package.json`, `package-lock.json`,
+  `audit-ci.jsonc`, laya-server's `requirements.txt`, `laya-pin.txt` or `Dockerfile`), and every Monday on
+  `main` for newly published advisories. A red Monday run files an issue (`red-alarm.yml`); Dependabot
+  alerts cover the days between.
+- **RLS / authz integration** tests the test project as it stands, which no pull request's migrations
+  reach. So it runs when its own files or packages change (`src/test/**`, `package*.json`,
+  `vitest.config.ts`), every Monday on `main`, and by hand from the Actions tab. Run it by hand after
+  applying migrations to the test project.
+- Draft pull requests run none of them; marking one ready for review does. A newer push to a pull request
+  cancels its run in progress.
 
 ## Why Semgrep, not CodeQL
 

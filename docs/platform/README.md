@@ -145,8 +145,8 @@ writes nothing and says whether anything is out of date.
 ## Keeping pages true
 
 `npm run docs:stale` lists the pages whose `sources` have changed since the commit in their
-`last_verified`. The `Docs staleness` workflow runs it on every push to main and writes the list to the job
-summary. It never fails the build. Re-check each listed page against its sources, fix what changed, then
+`last_verified`. The `Docs staleness` workflow runs it every Monday (or by hand from the Actions tab) and
+writes the list to the job summary. It never fails the build. Re-check each listed page against its sources, fix what changed, then
 set `last_verified` to the commit you checked.
 
 ## While the documentation is being written

@@ -1,30 +1,81 @@
 name: CI
 
+# Lint, typecheck, unit tests and build. The unit tests also read migrations, SQL suites, edge functions,
+# docs, scripts, laya-server and db-regression.yml, so a change anywhere runs this except in the folders
+# below, which nothing here reads. The dependency audits moved to dependency-audit.yml.
+#
+# GitHub Actions minutes (the repo is private on a free plan):
+#   * draft pull requests run nothing; marking one ready for review runs it;
+#   * a newer push to a pull request cancels that pull request's run still in progress;
+#   * after a merge, main skips the repeat when its files are exactly the pull request's last commit,
+#     which already passed (.github/actions/tested-on-pr).
+
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - "backend/**"
+      - "handoff/**"
+      - "outputs/**"
+      - "clamav/**"
+      - ".github/workflows/backend.yml"
+      - ".github/workflows/dependency-audit.yml"
+      - ".github/workflows/docs-stale.yml"
+      - ".github/workflows/red-alarm.yml"
+      - ".github/workflows/security-tests.yml"
+      - ".github/workflows/semgrep.yml"
   push:
     branches: [main]
+    paths-ignore:
+      - "backend/**"
+      - "handoff/**"
+      - "outputs/**"
+      - "clamav/**"
+      - ".github/workflows/backend.yml"
+      - ".github/workflows/dependency-audit.yml"
+      - ".github/workflows/docs-stale.yml"
+      - ".github/workflows/red-alarm.yml"
+      - ".github/workflows/security-tests.yml"
+      - ".github/workflows/semgrep.yml"
+
+permissions:
+  contents: read
+  actions: read # tested-on-pr: this workflow's runs on the pull request
+  pull-requests: read # tested-on-pr: the pull request a main commit merged
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
     name: Test, lint, typecheck, build
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - id: tested
+        uses: ./.github/actions/tested-on-pr
       - uses: actions/setup-node@v4
+        if: steps.tested.outputs.skip != 'true'
         with:
           node-version: 20
           cache: npm
       - run: npm ci
+        if: steps.tested.outputs.skip != 'true'
       - name: Lint (errors only — warnings allowed)
+        if: steps.tested.outputs.skip != 'true'
         run: npx eslint . --max-warnings 9999
       - name: Typecheck
+        if: steps.tested.outputs.skip != 'true'
         run: npx tsc --noEmit
       - name: Test
+        if: steps.tested.outputs.skip != 'true'
         run: npm test
       - name: Build
+        if: steps.tested.outputs.skip != 'true'
         run: npm run build
         env:
           # Dummy values: vite needs SOMETHING at build time; real values are
@@ -32,47 +83,3 @@ jobs:
           VITE_SUPABASE_URL: https://dummy.supabase.co
           VITE_SUPABASE_PUBLISHABLE_KEY: dummy-publishable-key
           VITE_SUPABASE_PROJECT_ID: dummy
-
-  audit:
-    name: Dependency audit
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-      - run: npm ci
-      # Fail on HIGH/CRITICAL advisories in production dependencies. Assessed-and-deferred advisories
-      # are recorded in audit-ci.jsonc (the risk-acceptance record) — everything else gates the build.
-      # Closes SoA A.8.8 (technical vulnerability management).
-      - name: Dependency vulnerability gate
-        run: npx audit-ci --config audit-ci.jsonc
-
-  laya-audit:
-    name: Laya server dependency audit
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - run: pip install pip-audit==2.10.1
-      # audit-ci above only sees the npm tree; the Laya server image is Python and was invisible to CI
-      # (Dependabot found a critical certifi and five transformers advisories there first). Audits the
-      # exact pins the image installs: requirements.txt, the hash-pinned laya, and the Dockerfile's torch.
-      # Any known vulnerability fails the build. To defer an assessed one, add --ignore-vuln <ID> here
-      # with the reason, and record it in the risk register like an audit-ci.jsonc entry.
-      - name: Python vulnerability gate (laya-server)
-        run: |
-          set -euo pipefail
-          printf 'torch==%s\n' "$(sed -n 's/^ARG TORCH_VERSION=//p' laya-server/Dockerfile)" > "$RUNNER_TEMP/torch.txt"
-          grep -q '^torch==[0-9]' "$RUNNER_TEMP/torch.txt" || { echo "TORCH_VERSION not found in laya-server/Dockerfile"; exit 1; }
-          # requirements.txt is fully pinned (no hashes); laya-pin.txt is hash-pinned, so it is audited
-          # separately (pip-audit applies hash mode to a whole run).
-          pip-audit --no-deps --disable-pip --progress-spinner off --vulnerability-service osv \
-            -r laya-server/requirements.txt -r "$RUNNER_TEMP/torch.txt"
-          pip-audit --require-hashes --disable-pip --progress-spinner off --vulnerability-service osv \
-            -r laya-server/laya-pin.txt
