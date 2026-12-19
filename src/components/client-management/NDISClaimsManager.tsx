@@ -27,7 +27,7 @@ import {
   loadCurrentPriceGuide, loadProviderProfile, logClaimEvent, deriveClaimReference, previewClaimPricingRegion,
 } from "@/lib/ndis-claim-repo";
 import {
-  NDIS_REGIONS, REGION_LABEL, describePricingRegion, parseRegion, priceForRegion, repriceForRegion,
+  NDIS_REGIONS, REGION_LABEL, describePricingRegion, parseRegion, priceForRegion, repriceForRegion, regionReasonRequired,
   type NdisRegion, type PricingRegionDetail,
 } from "@/lib/ndis-remoteness";
 import { RATES } from "@/lib/rates-engine";
@@ -122,8 +122,8 @@ export default function NDISClaimsManager() {
       on: form.service_from || today,
       claimType: form.claim_type,
       deliveryMode: form.delivery_mode,
-      servicePostcode: form.delivery_mode === "in_person" ? form.service_postcode : "",
-      serviceLocality: form.delivery_mode === "in_person" ? form.service_locality : "",
+      servicePostcode: form.service_postcode,
+      serviceLocality: form.service_locality,
       override: parseRegion(form.region_override) ?? null,
     }),
     enabled: !!tenant && open && !!form.client_id && servicePostcodeOk,
@@ -131,6 +131,7 @@ export default function NDISClaimsManager() {
   const effectiveRegion: NdisRegion =
     parseRegion(form.region_override) ?? parseRegion(regionPreview?.region) ?? "national";
   const regionLine = describePricingRegion(regionPreview as PricingRegionDetail | null | undefined);
+  const reasonRequired = regionReasonRequired(regionPreview as PricingRegionDetail | null | undefined, parseRegion(form.region_override));
 
   // When the region changes, move a pre-filled price to the new region's price. A price the user
   // typed themselves (not one of the item's three published prices) is left alone.
@@ -164,10 +165,11 @@ export default function NDISClaimsManager() {
         throw new Error("A cancellation claim needs its reason code (NSDH/NSDF/NSDT/NSDO)");
       }
       if (!servicePostcodeOk) throw new Error("The service postcode must be four digits.");
-      if (form.region_override && form.region_override_reason.trim().length < 10) {
-        throw new Error("Say why the price region is overridden (at least 10 characters), e.g. the participant agreed to remote prices for telehealth.");
+      if (reasonRequired && form.region_override_reason.trim().length < 10) {
+        throw new Error(form.region_override
+          ? "Say why the price region is overridden (at least 10 characters), e.g. the participant agreed to remote prices for telehealth."
+          : "This location prices the claim above the participant's own address. Say why (at least 10 characters).");
       }
-      const inPerson = form.delivery_mode === "in_person";
       const total = Number(form.quantity) * Number(form.unit_price);
       const priceRow = priceItems.find((p: any) => p.support_item_number === form.support_item_number);
       const isHourly = (priceRow?.unit ?? "H") === "H";
@@ -203,10 +205,10 @@ export default function NDISClaimsManager() {
           cancellation_reason: form.claim_type === "CANC" ? form.cancellation_reason : null,
           notes: form.notes || null,
           delivery_mode: form.delivery_mode,
-          service_postcode: inPerson && form.service_postcode ? form.service_postcode : null,
-          service_locality: inPerson && form.service_postcode ? (form.service_locality.trim() || null) : null,
+          service_postcode: form.service_postcode || null,
+          service_locality: form.service_postcode ? (form.service_locality.trim() || null) : null,
           pricing_region_override: parseRegion(form.region_override) ?? null,
-          pricing_region_override_reason: form.region_override ? form.region_override_reason.trim() : null,
+          pricing_region_reason: form.region_override_reason.trim() || null,
         });
       }
       return parts.length;
@@ -608,7 +610,7 @@ export default function NDISClaimsManager() {
                   </div>
                   <div>
                     <Label>Price region</Label>
-                    <Select value={form.region_override || "derived"} onValueChange={v => setForm(f => ({ ...f, region_override: v === "derived" ? "" : v, region_override_reason: v === "derived" ? "" : f.region_override_reason }))}>
+                    <Select value={form.region_override || "derived"} onValueChange={v => setForm(f => ({ ...f, region_override: v === "derived" ? "" : v }))}>
                       <SelectTrigger><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="derived">From the location</SelectItem>
@@ -617,23 +619,23 @@ export default function NDISClaimsManager() {
                     </Select>
                   </div>
                 </div>
-                {form.delivery_mode === "in_person" && (
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <Label>Service postcode</Label>
-                      <Input inputMode="numeric" maxLength={4} placeholder="Participant's address" value={form.service_postcode}
-                        onChange={e => setForm(f => ({ ...f, service_postcode: e.target.value.replace(/\D/g, "") }))} />
-                    </div>
-                    <div>
-                      <Label>Service suburb</Label>
-                      <Input placeholder="e.g. Broken Hill" value={form.service_locality} disabled={!form.service_postcode}
-                        onChange={e => setForm(f => ({ ...f, service_locality: e.target.value }))} />
-                    </div>
-                  </div>
-                )}
-                {form.region_override && (
+                <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <Label>Why is the region overridden? *</Label>
+                    <Label>{form.delivery_mode === "in_person" ? "Service postcode" : "Worker's postcode"}</Label>
+                    <Input inputMode="numeric" maxLength={4}
+                      placeholder={form.delivery_mode === "in_person" ? "Participant's address" : "Organisation's site"}
+                      value={form.service_postcode}
+                      onChange={e => setForm(f => ({ ...f, service_postcode: e.target.value.replace(/\D/g, "") }))} />
+                  </div>
+                  <div>
+                    <Label>{form.delivery_mode === "in_person" ? "Service suburb" : "Worker's suburb"}</Label>
+                    <Input placeholder="e.g. Broken Hill" value={form.service_locality} disabled={!form.service_postcode}
+                      onChange={e => setForm(f => ({ ...f, service_locality: e.target.value }))} />
+                  </div>
+                </div>
+                {reasonRequired && (
+                  <div>
+                    <Label>{form.region_override ? "Why is the region overridden? *" : "Why is this location priced above the participant's address? *"}</Label>
                     <Input value={form.region_override_reason} placeholder="e.g. Participant agreed to remote prices for telehealth"
                       onChange={e => setForm(f => ({ ...f, region_override_reason: e.target.value }))} />
                   </div>

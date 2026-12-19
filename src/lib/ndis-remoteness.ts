@@ -100,12 +100,14 @@ export function repriceForRegion(
   return prefilled && value !== target ? String(target) : null;
 }
 
-/** The postcode at the end of a free-text Australian address ("1 Oxide St, Broken Hill NSW 2880"). */
+/**
+ * The postcode at the end of a free-text Australian address, written after the state
+ * ("1 Oxide St, Broken Hill NSW 2880"). Anything else is not trusted: a street or lot number
+ * ("4825 Bruce Highway, Gin Gin QLD") would otherwise be read as a remote postcode.
+ */
 export function parseAuPostcode(address: string | null | undefined): string | null {
-  const matches = String(address ?? "").match(/(?:^|[^0-9])([0-9]{4})(?![0-9])/g);
-  if (!matches || matches.length === 0) return null;
-  const last = matches[matches.length - 1];
-  return last.slice(-4);
+  const m = /\b(?:NSW|VIC|QLD|SA|WA|TAS|NT|ACT)\b[\s,.]*([0-9]{4})\s*$/i.exec(String(address ?? "").trim());
+  return m ? m[1] : null;
 }
 
 /** What the database recorded about how a claim's region was decided (ndis_pricing_region_for()). */
@@ -122,11 +124,25 @@ export interface PricingRegionDetail {
   postcode: string | null;
   locality: string | null;
   on_date: string;
+  /** The participant's own region (preview, and claims with a typed location). */
+  home_region?: NdisRegion | null;
+}
+
+const REGION_RANK: Record<NdisRegion, number> = { national: 1, remote: 2, very_remote: 3 };
+
+/**
+ * Does saving this claim need a reason? An override always does; so does a location typed on the
+ * claim that prices it above the participant's own address (the claim trigger enforces both).
+ */
+export function regionReasonRequired(d: PricingRegionDetail | null | undefined, override: NdisRegion | null | undefined): boolean {
+  if (override) return true;
+  if (!d || d.location_source !== "claim") return false;
+  return REGION_RANK[d.derived_region] > REGION_RANK[d.home_region ?? "national"];
 }
 
 const LOCATION_WORDS: Record<string, string> = {
   participant: "the participant's address",
-  claim: "the service address on the claim",
+  claim: "the location entered on the claim",
   worker_site: "the worker's site",
   shift_site: "the shift's site",
   participant_site: "the participant's servicing site",
@@ -153,6 +169,8 @@ export function describePricingRegion(d: PricingRegionDetail | null | undefined)
     case "invalid_postcode":
     case "unknown_postcode":
       return { text, warning: `Postcode ${d.postcode ?? ""} is not an Australian postal area, so the national cap applies.` };
+    case "postcode_locality_unmatched":
+      return { text, warning: `"${d.locality ?? ""}" is not an ABS locality in postcode ${d.postcode ?? ""}, so the postcode as a whole was used. Check the suburb's spelling.` };
     case "no_classification_for_date":
       return { text, warning: "Supports delivered before 24 November 2025 used MMM 2019, which is not loaded: the national cap applies. Record an override if the place was remote." };
     default:

@@ -39,6 +39,9 @@ export default function SilHousesPage() {
   const [selectedHouse, setSelectedHouse] = useState<string | null>(null);
   const [selectedVersion, setSelectedVersion] = useState<string | null>(null);
   const [houseOpen, setHouseOpen] = useState(false);
+  // Editing a house's address: its suburb and postcode set the NDIS price region of its SIL claims.
+  const [addrOpen, setAddrOpen] = useState(false);
+  const [addrForm, setAddrForm] = useState({ address: "", suburb: "", postcode: "" });
   const [houseForm, setHouseForm] = useState({ name: "", address: "", suburb: "", postcode: "", capacity: "3", sda_enrolled: false, high_intensity: false });
   const [resOpen, setResOpen] = useState(false);
   const [resForm, setResForm] = useState({ client_id: "", room: "", move_in_date: new Date().toISOString().slice(0, 10), tenancy_reference: "", related_party_declared: false });
@@ -142,6 +145,21 @@ export default function SilHousesPage() {
       if (error) throw new Error(error.message);
     },
     onSuccess: (_d, v) => { invalidate(["sil_houses"]); toast.success(v.next ? "House marked high-intensity — future reconciliations claim the HI items" : "House marked standard intensity"); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  // Future reconciliations price at the new address; a saved run keeps the location it was priced at.
+  const saveAddress = useMutation({
+    mutationFn: async (id: string) => {
+      if (addrForm.postcode && !/^\d{4}$/.test(addrForm.postcode)) throw new Error("The postcode must be four digits");
+      const { error } = await dbUntyped.from("sil_houses").update({
+        address: addrForm.address.trim() || null,
+        suburb: addrForm.suburb.trim() || null,
+        postcode: addrForm.postcode || null,
+      }).eq("id", id);
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: () => { invalidate(["sil_houses"]); setAddrOpen(false); toast.success("Address saved — future reconciliations price at this location"); },
     onError: (e: Error) => toast.error(e.message),
   });
 
@@ -286,6 +304,11 @@ export default function SilHousesPage() {
                       title="High-intensity houses claim the HI SIL line items — flip this if the house was set up wrongly">
                       {house.high_intensity ? "High intensity" : "Standard intensity"}
                     </Button>
+                    <Button size="sm" variant="outline" className="h-7 text-xs"
+                      onClick={() => { setAddrForm({ address: house.address ?? "", suburb: house.suburb ?? "", postcode: house.postcode ?? "" }); setAddrOpen(true); }}
+                      title="The suburb and postcode set the NDIS price region (remote and very remote areas have higher price limits)">
+                      {house.postcode ? `${[house.suburb, house.postcode].filter(Boolean).join(" ")}` : "Add postcode"}
+                    </Button>
                     <Button size="sm" variant="outline" onClick={() => setResOpen(true)}>Add resident</Button>
                   </span>
                 </CardTitle>
@@ -415,6 +438,20 @@ export default function SilHousesPage() {
       </div>
 
       {/* dialogs */}
+      <Dialog open={addrOpen} onOpenChange={setAddrOpen}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>House address</DialogTitle></DialogHeader>
+          <div className="space-y-3">
+            <div><Label>Address</Label><Input value={addrForm.address} onChange={(e) => setAddrForm((p) => ({ ...p, address: e.target.value }))} /></div>
+            <div className="grid grid-cols-2 gap-3">
+              <div><Label>Suburb</Label><Input value={addrForm.suburb} placeholder="e.g. Broken Hill" onChange={(e) => setAddrForm((p) => ({ ...p, suburb: e.target.value }))} /></div>
+              <div><Label>Postcode</Label><Input inputMode="numeric" maxLength={4} value={addrForm.postcode} onChange={(e) => setAddrForm((p) => ({ ...p, postcode: e.target.value.replace(/\D/g, "") }))} /></div>
+            </div>
+            <p className="text-xs text-muted-foreground">The suburb and postcode set the NDIS price region for this house's SIL claims. Reconciliations already saved keep the location they were priced at.</p>
+            <Button className="w-full" disabled={!house || saveAddress.isPending} onClick={() => house && saveAddress.mutate(house.id)}>Save address</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       <Dialog open={houseOpen} onOpenChange={setHouseOpen}>
         <DialogContent>
           <DialogHeader><DialogTitle>New SIL house</DialogTitle></DialogHeader>

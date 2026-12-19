@@ -269,7 +269,12 @@ export async function saveReconciliation(
       tenant_id: tenantId, house_id: houseId,
       period_start: periodStart, period_end: periodEnd,
       status: "review",
-      summary: { ...run.summary, dates_without_roc: run.datesWithoutRoc },
+      // The location the run was priced at: claims are generated from it, not from whatever the
+      // house's address says by then.
+      summary: {
+        ...run.summary, dates_without_roc: run.datesWithoutRoc,
+        pricing_location: { postcode: run.pricing.postcode, locality: run.pricing.locality, source: run.pricing.source },
+      },
       created_by: userId ?? null,
     })
     .select("id").single();
@@ -322,7 +327,7 @@ export async function generateSilClaims(
   userId?: string,
 ): Promise<ClaimGenerationResult> {
   const { data: recon, error: reconErr } = await dbUntyped.from("sil_reconciliations")
-    .select("id, tenant_id, house_id, period_start, period_end, status")
+    .select("id, tenant_id, house_id, period_start, period_end, status, summary")
     .eq("id", reconciliationId).single();
   if (reconErr) throw new Error(reconErr.message);
   if (recon.status !== "review") throw new Error(`reconciliation is ${recon.status}, not review`);
@@ -334,9 +339,17 @@ export async function generateSilClaims(
 
   // The house is where SIL is delivered, so the claims carry it as the service address: the claim
   // trigger then caps them at the house's region, not the resident's recorded home address.
-  const { data: house } = await dbUntyped.from("sil_houses")
-    .select("postcode, suburb, address").eq("id", recon.house_id).maybeSingle();
-  const houseLoc = silHouseLocation(house ?? {});
+  const { data: house, error: houseErr } = await dbUntyped.from("sil_houses")
+    .select("name, postcode, suburb, address").eq("id", recon.house_id).maybeSingle();
+  if (houseErr) throw new Error(`Couldn't read the house's address for pricing: ${houseErr.message}`);
+  const priced = (recon.summary as { pricing_location?: { postcode?: string | null; locality?: string | null } } | null)?.pricing_location;
+  const houseLoc = priced
+    ? { postcode: priced.postcode ?? null, locality: priced.locality ?? null }
+    : silHouseLocation(house ?? {});
+  // The claim gate asks for a reason when this address prices a claim above the resident's own.
+  const locationReason = houseLoc.postcode
+    ? `SIL delivered at ${house?.name ?? "the house"} (${[houseLoc.locality, houseLoc.postcode].filter(Boolean).join(" ")})`
+    : null;
 
   type Line = ReconLine & { id: string; claim_id: string | null };
   const claimable = (lines as Line[]).filter(
@@ -377,6 +390,7 @@ export async function generateSilClaims(
         delivery_mode: "in_person",
         service_postcode: houseLoc.postcode,
         service_locality: houseLoc.postcode ? houseLoc.locality : null,
+        pricing_region_reason: locationReason,
         notes: `SIL reconciliation ${recon.period_start}–${recon.period_end} (${reconciliationId})`,
       })
       .select("id").single();

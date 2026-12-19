@@ -7,6 +7,7 @@ import {
   parseAuPostcode,
   describePricingRegion,
   repriceForRegion,
+  regionReasonRequired,
   type PricingRegionDetail,
 } from "@/lib/ndis-remoteness";
 import {
@@ -77,11 +78,15 @@ describe("parseRegion / parseAuPostcode", () => {
     expect(parseRegion("Remote")).toBeUndefined();
     expect(parseRegion(null)).toBeUndefined();
   });
-  it("takes the last four-digit group of an address", () => {
+  it("takes the postcode written after the state at the end of an address", () => {
     expect(parseAuPostcode("1 Oxide St, Broken Hill NSW 2880")).toBe("2880");
-    expect(parseAuPostcode("Unit 1234, 5 Main Rd, Alice Springs NT 0870")).toBe("0870");
+    expect(parseAuPostcode("Unit 1234, 5 Main Rd, Alice Springs nt, 0870 ")).toBe("0870");
+  });
+  it("never reads a street or lot number as a postcode", () => {
+    expect(parseAuPostcode("4825 Bruce Highway, Gin Gin QLD")).toBeNull();
+    expect(parseAuPostcode("Lot 6430 Coolgardie Rd")).toBeNull();
+    expect(parseAuPostcode("12 Smith St Broken Hill 2880")).toBeNull();
     expect(parseAuPostcode("12345 Long Rd")).toBeNull();
-    expect(parseAuPostcode("Somewhere")).toBeNull();
     expect(parseAuPostcode(null)).toBeNull();
   });
 });
@@ -102,9 +107,33 @@ describe("describePricingRegion", () => {
     expect(describePricingRegion({ ...base, region: "national", postcode: null, lookup_basis: "no_postcode" }).warning).toMatch(/No postcode/);
     expect(describePricingRegion({ ...base, lookup_basis: "no_classification_for_date" }).warning).toMatch(/24 November 2025/);
   });
+  it("warns when the suburb is not a locality in that postcode", () => {
+    expect(describePricingRegion({ ...base, locality: "Brokn Hill", lookup_basis: "postcode_locality_unmatched" }).warning)
+      .toMatch(/not an ABS locality in postcode 2880/);
+  });
   it("names an override and the region it replaced", () => {
     expect(describePricingRegion({ ...base, region: "very_remote", derived_region: "national", override: true }).text)
       .toBe("Very remote (MMM 7) — recorded override (derived: National).");
+  });
+});
+
+describe("regionReasonRequired (mirrors the claim trigger)", () => {
+  const typed = (derived: "national" | "remote" | "very_remote", home: "national" | "remote" | "very_remote" | null) => ({
+    region: derived, derived_region: derived, override: false, ndis_mmm: null, ambiguous: false,
+    lookup_basis: "locality", classification: "MMM 2023", location_kind: "service_address" as const,
+    location_source: "claim", postcode: "6770", locality: "Halls Creek", on_date: "2026-12-01", home_region: home,
+  });
+  it("an override always needs a reason", () => {
+    expect(regionReasonRequired(null, "remote")).toBe(true);
+  });
+  it("a typed location priced above the participant's own address needs one", () => {
+    expect(regionReasonRequired(typed("very_remote", "national"), null)).toBe(true);
+    expect(regionReasonRequired(typed("remote", null), null)).toBe(true);
+  });
+  it("a typed location at or below home, or the participant's own address, does not", () => {
+    expect(regionReasonRequired(typed("remote", "very_remote"), null)).toBe(false);
+    expect(regionReasonRequired(typed("remote", "remote"), null)).toBe(false);
+    expect(regionReasonRequired({ ...typed("very_remote", "national"), location_source: "participant" }, null)).toBe(false);
   });
 });
 
@@ -189,6 +218,8 @@ describe("SIL house location and pricing", () => {
       .toEqual({ postcode: "2880", locality: "Broken Hill", source: "house" });
     expect(silHouseLocation({ postcode: null, suburb: null, address: "4 Oxide St, Broken Hill NSW 2880" }))
       .toEqual({ postcode: "2880", locality: null, source: "address_text" });
+    expect(silHouseLocation({ postcode: null, address: "4825 Bruce Highway, Gin Gin QLD" }))
+      .toEqual({ postcode: null, locality: null, source: "none" });
     expect(silHouseLocation({ address: "Main house" })).toEqual({ postcode: null, locality: null, source: "none" });
   });
 
