@@ -7,6 +7,9 @@
 
 import { NDIS_NUMBER_RE } from "./ndis-number";
 import { decimalToHHMM } from "@/lib/rates-engine";
+import { REGION_LABEL, parseRegion, priceForRegion, type NdisRegion } from "./ndis-remoteness";
+
+export type { NdisRegion } from "./ndis-remoteness";
 
 // ── NDIA template columns, in exact left-to-right order ──────────────────────
 export const NDIA_BULK_COLUMNS = [
@@ -40,8 +43,6 @@ export const CANCELLATION_CLAIM_TYPE: ClaimType = "CANC";
 
 export const MAX_BULK_ROWS = 5000;
 
-export type NdisRegion = "national" | "remote" | "very_remote";
-
 // One claim line as entered/derived before CSV export.
 export interface NdisClaimRow {
   registrationNumber: string;
@@ -60,7 +61,9 @@ export interface NdisClaimRow {
   claimType: string;             // "" | CANC | REPW | TRAN | NF2F | THLT | IRSS
   cancellationReason?: string;
   abn?: string;                  // ABN of Support Provider
-  region?: NdisRegion;           // for cap selection; defaults to national
+  // Price region the cap is read for. Claims carry the region the database worked out from where
+  // the support was delivered (ndis_claims.pricing_region); a row without one is capped at national.
+  region?: NdisRegion;
 }
 
 // Price-guide entry for a support item (loaded from ndis_price_guide, current-effective).
@@ -95,10 +98,12 @@ export function parseDdMmYyyy(s: string): Date | null {
   return d;
 }
 
-function capForRegion(entry: PriceGuideEntry, region: NdisRegion): number {
-  if (region === "remote" && entry.priceRemote != null) return entry.priceRemote;
-  if (region === "very_remote" && entry.priceVeryRemote != null) return entry.priceVeryRemote;
-  return entry.priceNational;
+/** The cap for a region: the remote / very remote amount, or national where the item has none. */
+export function capForRegion(entry: PriceGuideEntry, region: NdisRegion): number {
+  return priceForRegion(
+    { price_national: entry.priceNational, price_remote: entry.priceRemote, price_very_remote: entry.priceVeryRemote },
+    region,
+  ) ?? entry.priceNational;
 }
 
 /**
@@ -172,14 +177,70 @@ export function validateClaimRow(
   if (Number.isNaN(unitPrice) || !(unitPrice > 0)) {
     errors.push({ field: "UnitPrice", message: "UnitPrice must be a positive number" });
   } else if (entry) {
-    const cap = capForRegion(entry, row.region ?? "national");
+    const region = row.region ?? "national";
+    const cap = capForRegion(entry, region);
     // Round to cents to avoid float noise on the boundary comparison.
     if (Math.round(unitPrice * 100) > Math.round(cap * 100)) {
-      errors.push({ field: "UnitPrice", message: `UnitPrice ${unitPrice.toFixed(2)} exceeds the price cap ${cap.toFixed(2)} for ${support}` });
+      errors.push({ field: "UnitPrice", message: `UnitPrice ${unitPrice.toFixed(2)} exceeds the ${REGION_LABEL[region] ?? region} price cap ${cap.toFixed(2)} for ${support}` });
     }
   }
 
   return { index, claimReference: String(row.claimReference || ""), valid: errors.length === 0, errors };
+}
+
+/** An ISO date (YYYY-MM-DD or a timestamp) as the NDIA's DD/MM/YYYY; "" when it is not one. */
+export function isoToDdMmYyyy(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = String(iso).split("T")[0];
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : "";
+}
+
+/** The ndis_claims columns the bulk file is built from. */
+export interface ClaimRecordForBulk {
+  id: string;
+  claim_date?: string | null;
+  supports_delivered_from?: string | null;
+  supports_delivered_to?: string | null;
+  registration_number?: string | null;
+  support_item_number?: string | null;
+  quantity?: number | string | null;
+  hours?: number | string | null;
+  unit_price: number | string;
+  gst_code?: string | null;
+  claim_type?: string | null;
+  cancellation_reason?: string | null;
+  abn?: string | null;
+  pricing_region?: string | null;
+}
+
+/**
+ * One bulk-file row from a saved claim. The cap it is checked against is the claim's own
+ * `pricing_region`, which the claim trigger worked out from where the support was delivered; a
+ * claim saved before remoteness pricing has none and is checked against the national cap.
+ */
+export function bulkRowFromClaim(
+  c: ClaimRecordForBulk,
+  ctx: { registrationNumber: string; abn: string; ndisNumber: string; claimReference: string },
+): NdisClaimRow & { _claimId: string } {
+  return {
+    _claimId: c.id,
+    registrationNumber: c.registration_number || ctx.registrationNumber,
+    // Blank when unreadable — validateBatch then blocks the row with a clear reason.
+    ndisNumber: ctx.ndisNumber,
+    supportsDeliveredFrom: isoToDdMmYyyy(c.supports_delivered_from || c.claim_date),
+    supportsDeliveredTo: isoToDdMmYyyy(c.supports_delivered_to || c.claim_date),
+    supportNumber: c.support_item_number || "",
+    claimReference: ctx.claimReference,
+    quantity: c.quantity == null ? null : Number(c.quantity),
+    hours: c.hours == null ? null : Number(c.hours),
+    unitPrice: Number(c.unit_price),
+    gstCode: c.gst_code || "P2", // most NDIS supports are GST-free
+    claimType: c.claim_type || "",
+    cancellationReason: c.cancellation_reason || undefined,
+    abn: c.abn || ctx.abn,
+    region: parseRegion(c.pricing_region) ?? "national",
+  };
 }
 
 /** Validate a batch; enforces the 5000-row cap. Returns per-row results. */

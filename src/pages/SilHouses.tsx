@@ -28,7 +28,7 @@ import { ModuleHeader } from "@/components/ModuleHeader";
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const COVERAGE_TYPES = ["active_day", "evening", "sleepover", "active_night"] as const;
 
-interface House { id: string; name: string; address: string | null; capacity: number; sda_enrolled: boolean; high_intensity: boolean; is_active: boolean; }
+interface House { id: string; name: string; address: string | null; postcode: string | null; suburb: string | null; capacity: number; sda_enrolled: boolean; high_intensity: boolean; is_active: boolean; }
 interface Residency { id: string; client_id: string; room: string | null; move_in_date: string; move_out_date: string | null; tenancy_reference: string | null; clients?: { name: string | null } | null; }
 interface RocVersion { id: string; version_no: number; status: string; effective_from: string; effective_to: string | null; ndia_submitted: boolean; created_by: string | null; }
 interface RocBlock { id: string; day_of_week: number; start_time: string; end_time: string; coverage_type: string; worker_count: number; ratio_label: string | null; shares: Record<string, number>; }
@@ -39,7 +39,10 @@ export default function SilHousesPage() {
   const [selectedHouse, setSelectedHouse] = useState<string | null>(null);
   const [selectedVersion, setSelectedVersion] = useState<string | null>(null);
   const [houseOpen, setHouseOpen] = useState(false);
-  const [houseForm, setHouseForm] = useState({ name: "", address: "", capacity: "3", sda_enrolled: false, high_intensity: false });
+  // Editing a house's address: its suburb and postcode set the NDIS price region of its SIL claims.
+  const [addrOpen, setAddrOpen] = useState(false);
+  const [addrForm, setAddrForm] = useState({ address: "", suburb: "", postcode: "" });
+  const [houseForm, setHouseForm] = useState({ name: "", address: "", suburb: "", postcode: "", capacity: "3", sda_enrolled: false, high_intensity: false });
   const [resOpen, setResOpen] = useState(false);
   const [resForm, setResForm] = useState({ client_id: "", room: "", move_in_date: new Date().toISOString().slice(0, 10), tenancy_reference: "", related_party_declared: false });
   const [verOpen, setVerOpen] = useState(false);
@@ -51,7 +54,7 @@ export default function SilHousesPage() {
   const { data: houses = [], isLoading } = useQuery({
     queryKey: ["sil_houses", tenant?.id],
     queryFn: async () => {
-      const { data, error } = await dbUntyped.from("sil_houses").select("id, name, address, capacity, sda_enrolled, high_intensity, is_active")
+      const { data, error } = await dbUntyped.from("sil_houses").select("id, name, address, postcode, suburb, capacity, sda_enrolled, high_intensity, is_active")
         .eq("tenant_id", tenant!.id).eq("is_active", true).order("name");
       if (error) throw error;
       return (data ?? []) as House[];
@@ -117,14 +120,19 @@ export default function SilHousesPage() {
   const createHouse = useMutation({
     mutationFn: async () => {
       if (!houseForm.name.trim()) throw new Error("Name the house");
-      await dbUntyped.from("sil_houses").insert({
+      if (houseForm.postcode && !/^\d{4}$/.test(houseForm.postcode)) throw new Error("The postcode must be four digits");
+      const { error } = await dbUntyped.from("sil_houses").insert({
         tenant_id: tenant!.id, name: houseForm.name.trim(), address: houseForm.address || null,
+        // The house's postcode and suburb set its NDIS price region (remote and very remote
+        // areas have higher price limits).
+        postcode: houseForm.postcode || null, suburb: houseForm.suburb.trim() || null,
         capacity: Math.max(1, Number(houseForm.capacity) || 1), sda_enrolled: houseForm.sda_enrolled,
         high_intensity: houseForm.high_intensity,
         created_by: user?.id ?? null,
       });
+      if (error) throw new Error(error.message);
     },
-    onSuccess: () => { invalidate(["sil_houses"]); setHouseOpen(false); setHouseForm({ name: "", address: "", capacity: "3", sda_enrolled: false, high_intensity: false }); toast.success("House created"); },
+    onSuccess: () => { invalidate(["sil_houses"]); setHouseOpen(false); setHouseForm({ name: "", address: "", suburb: "", postcode: "", capacity: "3", sda_enrolled: false, high_intensity: false }); toast.success("House created"); },
     onError: (e: Error) => toast.error(e.message),
   });
 
@@ -137,6 +145,21 @@ export default function SilHousesPage() {
       if (error) throw new Error(error.message);
     },
     onSuccess: (_d, v) => { invalidate(["sil_houses"]); toast.success(v.next ? "House marked high-intensity — future reconciliations claim the HI items" : "House marked standard intensity"); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  // Future reconciliations price at the new address; a saved run keeps the location it was priced at.
+  const saveAddress = useMutation({
+    mutationFn: async (id: string) => {
+      if (addrForm.postcode && !/^\d{4}$/.test(addrForm.postcode)) throw new Error("The postcode must be four digits");
+      const { error } = await dbUntyped.from("sil_houses").update({
+        address: addrForm.address.trim() || null,
+        suburb: addrForm.suburb.trim() || null,
+        postcode: addrForm.postcode || null,
+      }).eq("id", id);
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: () => { invalidate(["sil_houses"]); setAddrOpen(false); toast.success("Address saved — future reconciliations price at this location"); },
     onError: (e: Error) => toast.error(e.message),
   });
 
@@ -262,7 +285,7 @@ export default function SilHousesPage() {
                 className={`w-full text-left rounded border px-2.5 py-2 text-sm hover:bg-muted/40 ${house?.id === h.id ? "ring-1 ring-primary" : ""}`}
                 onClick={() => { setSelectedHouse(h.id); setSelectedVersion(null); }}>
                 <p className="font-medium">{h.name}</p>
-                <p className="text-xs text-muted-foreground">{h.address || "—"} · cap {h.capacity}{h.sda_enrolled ? " · SDA" : ""}{h.high_intensity ? " · HI" : ""}</p>
+                <p className="text-xs text-muted-foreground">{h.address || "—"}{h.postcode && !(h.address ?? "").includes(h.postcode) ? ` ${[h.suburb, h.postcode].filter(Boolean).join(" ")}` : ""} · cap {h.capacity}{h.sda_enrolled ? " · SDA" : ""}{h.high_intensity ? " · HI" : ""}</p>
               </button>
             ))}
           </CardContent>
@@ -280,6 +303,11 @@ export default function SilHousesPage() {
                       onClick={() => toggleHi.mutate({ id: house.id, next: !house.high_intensity })}
                       title="High-intensity houses claim the HI SIL line items — flip this if the house was set up wrongly">
                       {house.high_intensity ? "High intensity" : "Standard intensity"}
+                    </Button>
+                    <Button size="sm" variant="outline" className="h-7 text-xs"
+                      onClick={() => { setAddrForm({ address: house.address ?? "", suburb: house.suburb ?? "", postcode: house.postcode ?? "" }); setAddrOpen(true); }}
+                      title="The suburb and postcode set the NDIS price region (remote and very remote areas have higher price limits)">
+                      {house.postcode ? `${[house.suburb, house.postcode].filter(Boolean).join(" ")}` : "Add postcode"}
                     </Button>
                     <Button size="sm" variant="outline" onClick={() => setResOpen(true)}>Add resident</Button>
                   </span>
@@ -410,12 +438,31 @@ export default function SilHousesPage() {
       </div>
 
       {/* dialogs */}
+      <Dialog open={addrOpen} onOpenChange={setAddrOpen}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>House address</DialogTitle></DialogHeader>
+          <div className="space-y-3">
+            <div><Label>Address</Label><Input value={addrForm.address} onChange={(e) => setAddrForm((p) => ({ ...p, address: e.target.value }))} /></div>
+            <div className="grid grid-cols-2 gap-3">
+              <div><Label>Suburb</Label><Input value={addrForm.suburb} placeholder="e.g. Broken Hill" onChange={(e) => setAddrForm((p) => ({ ...p, suburb: e.target.value }))} /></div>
+              <div><Label>Postcode</Label><Input inputMode="numeric" maxLength={4} value={addrForm.postcode} onChange={(e) => setAddrForm((p) => ({ ...p, postcode: e.target.value.replace(/\D/g, "") }))} /></div>
+            </div>
+            <p className="text-xs text-muted-foreground">The suburb and postcode set the NDIS price region for this house's SIL claims. Reconciliations already saved keep the location they were priced at.</p>
+            <Button className="w-full" disabled={!house || saveAddress.isPending} onClick={() => house && saveAddress.mutate(house.id)}>Save address</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       <Dialog open={houseOpen} onOpenChange={setHouseOpen}>
         <DialogContent>
           <DialogHeader><DialogTitle>New SIL house</DialogTitle></DialogHeader>
           <div className="space-y-3">
             <div><Label>Name *</Label><Input value={houseForm.name} onChange={(e) => setHouseForm((p) => ({ ...p, name: e.target.value }))} /></div>
             <div><Label>Address</Label><Input value={houseForm.address} onChange={(e) => setHouseForm((p) => ({ ...p, address: e.target.value }))} /></div>
+            <div className="grid grid-cols-2 gap-3">
+              <div><Label>Suburb</Label><Input value={houseForm.suburb} placeholder="e.g. Broken Hill" onChange={(e) => setHouseForm((p) => ({ ...p, suburb: e.target.value }))} /></div>
+              <div><Label>Postcode</Label><Input inputMode="numeric" maxLength={4} value={houseForm.postcode} onChange={(e) => setHouseForm((p) => ({ ...p, postcode: e.target.value.replace(/\D/g, "") }))} /></div>
+            </div>
+            <p className="text-xs text-muted-foreground">The suburb and postcode set the NDIS price region for this house's SIL claims (remote and very remote areas have higher price limits).</p>
             <div className="grid grid-cols-2 gap-3 items-end">
               <div><Label>Capacity (rooms)</Label><Input type="number" min={1} value={houseForm.capacity} onChange={(e) => setHouseForm((p) => ({ ...p, capacity: e.target.value }))} /></div>
               <label className="flex items-center gap-2 text-sm pb-2">

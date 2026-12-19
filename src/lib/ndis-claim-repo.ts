@@ -2,8 +2,9 @@
 // guide, the provider profile (RegistrationNumber + ABN), and log every claim
 // state transition to ndis_claim_events. Keeps NDISClaimsManager thin.
 import { supabase } from "@/integrations/supabase/client";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import type { PriceGuideMap } from "@/lib/ndis-bulk-claim";
+import type { PricingRegionDetail, NdisRegion } from "@/lib/ndis-remoteness";
 
 /** Load the CURRENT-EFFECTIVE NDIS price guide into a PriceGuideMap keyed by
  *  support_item_number. Caps come from here (versioned, effective-dated) — never
@@ -82,4 +83,51 @@ export async function logClaimEvent(tenantId: string, userId: string | null, ev:
  *  the DB index). */
 export function deriveClaimReference(claimId: string): string {
   return `CLM-${claimId.slice(0, 8).toUpperCase()}`;
+}
+
+export interface PricingPreviewArgs {
+  clientId: string;
+  /** Delivery date (YYYY-MM-DD): the MMM release and isolated-town list in force that day apply. */
+  on: string;
+  claimType?: string | null;
+  deliveryMode?: string | null;
+  servicePostcode?: string | null;
+  serviceLocality?: string | null;
+  override?: NdisRegion | null;
+}
+
+/** The price region a new claim would get: the same rules the claim trigger applies on save
+ *  (ndis_claim_pricing_preview), run as the signed-in user. */
+export async function previewClaimPricingRegion(a: PricingPreviewArgs): Promise<PricingRegionDetail | null> {
+  const { data, error } = await dbRpc<PricingRegionDetail>("ndis_claim_pricing_preview", {
+    _client_id: a.clientId,
+    _on: a.on,
+    _claim_type: a.claimType || null,
+    _delivery_mode: a.deliveryMode || null,
+    _service_postcode: a.servicePostcode || null,
+    _service_locality: a.serviceLocality || null,
+    _override: a.override || null,
+  });
+  if (error) throw new Error(error.message);
+  return data ?? null;
+}
+
+export interface RemotenessLookup {
+  region: NdisRegion;
+  ndis_mmm: number | null;
+  ambiguous: boolean;
+  basis: string;
+  classification: string | null;
+}
+
+/** NDIS price region of a place on a date (ndis_remoteness): isolated town, else the locality's
+ *  MMM 2023 rating in that postcode, else the postcode's; a place spanning regions gets the lowest. */
+export async function lookupNdisRemoteness(postcode: string | null, locality: string | null, on: string): Promise<RemotenessLookup> {
+  const { data, error } = await dbRpc<RemotenessLookup[]>("ndis_remoteness", {
+    _postcode: postcode, _locality: locality, _on: on,
+  });
+  if (error) throw new Error(error.message);
+  const row = Array.isArray(data) ? data[0] : (data as unknown as RemotenessLookup | null);
+  if (!row) throw new Error("The remoteness lookup returned nothing.");
+  return row;
 }
