@@ -201,8 +201,10 @@ export interface ReconcileArgs {
   absences: AbsenceInput[];
   sleepoverPeriods: SleepoverPeriodInput[];
   publicHolidays: string[];
-  /** item number -> unit price; missing items fall back to the engine constants. */
-  priceFor?: (item: string) => number | null;
+  /** (item number, service date) -> unit price; missing items fall back to the engine constants.
+   *  The date matters: the house's price region (national / remote / very remote) can change on a
+   *  date inside the period (a new MMM release or isolated-town list). */
+  priceFor?: (item: string, date: string) => number | null;
 }
 
 export function reconcileSil(args: ReconcileArgs): ReconResult {
@@ -211,8 +213,8 @@ export function reconcileSil(args: ReconcileArgs): ReconResult {
   const engineHourly: Record<RateWindow, number> = highIntensity
     ? RATES.ndis.silItems.highIntensityHourly
     : RATES.ndis.hourly;
-  const price = (item: string, fallback: number): number => {
-    const p = args.priceFor?.(item);
+  const price = (item: string, fallback: number, date: string): number => {
+    const p = args.priceFor?.(item, date);
     return p != null && p > 0 ? p : fallback;
   };
 
@@ -234,7 +236,7 @@ export function reconcileSil(args: ReconcileArgs): ReconResult {
     note?: string,
   ) => {
     const item = items[window];
-    const unitPrice = price(item, engineHourly[window]);
+    const unitPrice = price(item, engineHourly[window], date);
     const perResident = weightedSplitMinutes(minutes, shares);
     const totalAmount = round2((minutes / 60) * unitPrice);
     const perAmount = weightedSplitAmount(totalAmount, shares);
@@ -300,19 +302,19 @@ export function reconcileSil(args: ReconcileArgs): ReconResult {
           lines.push({
             service_date: date, client_id: null, kind: "gap", rate_window: null,
             support_item_number: RATES.ndis.silItems.sleepover, unit: "E", minutes: be - bs,
-            quantity: 1, unit_price: price(RATES.ndis.silItems.sleepover, RATES.ndis.sleepoverEach),
-            amount: price(RATES.ndis.silItems.sleepover, RATES.ndis.sleepoverEach),
+            quantity: 1, unit_price: price(RATES.ndis.silItems.sleepover, RATES.ndis.sleepoverEach, date),
+            amount: price(RATES.ndis.silItems.sleepover, RATES.ndis.sleepoverEach, date),
             share_fraction: null,
             note: "sleepover NOT covered — a coverage gap in SIL is an incident, not an inconvenience",
           });
           summary.gap_minutes += be - bs;
           summary.gap_foregone_amount = round2(
-            summary.gap_foregone_amount + price(RATES.ndis.silItems.sleepover, RATES.ndis.sleepoverEach));
+            summary.gap_foregone_amount + price(RATES.ndis.silItems.sleepover, RATES.ndis.sleepoverEach, date));
           continue;
         }
         summary.sleepover_nights += 1;
         const slpItem = RATES.ndis.silItems.sleepover;
-        const slpPrice = price(slpItem, RATES.ndis.sleepoverEach);
+        const slpPrice = price(slpItem, RATES.ndis.sleepoverEach, date);
         const perAmount = weightedSplitAmount(slpPrice, block.shares);
         for (const [client, share] of Object.entries(block.shares)) {
           const ab = absentOn(client, date);
@@ -351,7 +353,7 @@ export function reconcileSil(args: ReconcileArgs): ReconResult {
         }
         for (const bm of bandMinutes) {
           const item = items[bm.window];
-          const unitPrice = price(item, engineHourly[bm.window]);
+          const unitPrice = price(item, engineHourly[bm.window], bm.onDate);
           const total = round2((bm.minutes / 60) * unitPrice);
           const perResidentM = weightedSplitMinutes(bm.minutes, block.shares);
           const perResidentA = weightedSplitAmount(total, block.shares);

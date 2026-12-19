@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -20,24 +20,20 @@ import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } f
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { getClientsNdis } from "@/lib/client-pii";
 import {
-  validateBatch, generateBulkCsv, parsePaymentOutcomes, NDIA_BULK_COLUMNS, CLAIM_TYPES,
+  validateBatch, generateBulkCsv, parsePaymentOutcomes, bulkRowFromClaim, NDIA_BULK_COLUMNS, CLAIM_TYPES,
   type NdisClaimRow, type RowValidationResult,
 } from "@/lib/ndis-bulk-claim";
 import {
-  loadCurrentPriceGuide, loadProviderProfile, logClaimEvent, deriveClaimReference,
+  loadCurrentPriceGuide, loadProviderProfile, logClaimEvent, deriveClaimReference, previewClaimPricingRegion,
 } from "@/lib/ndis-claim-repo";
+import {
+  NDIS_REGIONS, REGION_LABEL, describePricingRegion, parseRegion, priceForRegion, repriceForRegion, regionReasonRequired,
+  type NdisRegion, type PricingRegionDetail,
+} from "@/lib/ndis-remoteness";
 import { RATES } from "@/lib/rates-engine";
 import { autoSplitClaimRange } from "@/lib/funding-periods";
 import { deriveGstCode, groupRejections, mapRejection } from "@/lib/claim-rejection-map";
 import ClaimGateSettings from "@/components/client-management/ClaimGateSettings";
-
-// Format an ISO date (YYYY-MM-DD or timestamp) to NDIA DD/MM/YYYY.
-function toDdMmYyyy(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const d = String(iso).split("T")[0];
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d);
-  return m ? `${m[3]}/${m[2]}/${m[1]}` : "";
-}
 
 const statusColors: Record<string, string> = {
   draft: "secondary",
@@ -70,6 +66,12 @@ export default function NDISClaimsManager() {
     service_to: today,
     claim_type: "",
     cancellation_reason: "",
+    // Where the support was delivered decides the price region (national / remote / very remote).
+    delivery_mode: "in_person",
+    service_postcode: "",
+    service_locality: "",
+    region_override: "",
+    region_override_reason: "",
   });
 
   const { data: clients = [] } = useQuery({
@@ -86,7 +88,7 @@ export default function NDISClaimsManager() {
 
   const { data: priceItems = [] } = useQuery({
     queryKey: ["ndis-price-guide"],
-    queryFn: async () => { const { data, error } = await dbUntyped.from("ndis_price_guide").select("support_item_number, support_item_name, price_national, unit, gst_treatment"); if (error) throw error; return data || []; },
+    queryFn: async () => { const { data, error } = await dbUntyped.from("ndis_price_guide").select("support_item_number, support_item_name, price_national, price_remote, price_very_remote, unit, gst_treatment"); if (error) throw error; return data || []; },
     enabled: !!tenant,
   });
 
@@ -109,6 +111,39 @@ export default function NDISClaimsManager() {
       ? "This participant is a current SIL resident. Daily-living support normally claims through the house reconciliation on the 0138 series (SIL Homes page) — a hand-picked core item here is only right for genuinely separate supports."
       : null;
 
+  // Price region the new claim will get. The database decides it again on save (the claim trigger),
+  // so this preview only steers the price and explains it; it never sets the cap.
+  const servicePostcodeOk = form.service_postcode === "" || /^\d{4}$/.test(form.service_postcode);
+  const { data: regionPreview, error: regionPreviewError } = useQuery({
+    queryKey: ["ndis-pricing-preview", form.client_id, form.service_from, form.claim_type, form.delivery_mode,
+      form.service_postcode, form.service_locality, form.region_override],
+    queryFn: () => previewClaimPricingRegion({
+      clientId: form.client_id,
+      on: form.service_from || today,
+      claimType: form.claim_type,
+      deliveryMode: form.delivery_mode,
+      servicePostcode: form.service_postcode,
+      serviceLocality: form.service_locality,
+      override: parseRegion(form.region_override) ?? null,
+    }),
+    enabled: !!tenant && open && !!form.client_id && servicePostcodeOk,
+  });
+  const effectiveRegion: NdisRegion =
+    parseRegion(form.region_override) ?? parseRegion(regionPreview?.region) ?? "national";
+  const regionLine = describePricingRegion(regionPreview as PricingRegionDetail | null | undefined);
+  const reasonRequired = regionReasonRequired(regionPreview as PricingRegionDetail | null | undefined, parseRegion(form.region_override));
+
+  // When the region changes, move a pre-filled price to the new region's price. A price the user
+  // typed themselves (not one of the item's three published prices) is left alone.
+  useEffect(() => {
+    const item = priceItems.find((p: any) => p.support_item_number === form.support_item_number);
+    if (!item) return;
+    setForm((f) => {
+      const next = repriceForRegion(item, effectiveRegion, f.unit_price);
+      return next == null ? f : { ...f, unit_price: next };
+    });
+  }, [effectiveRegion, form.support_item_number, priceItems]);
+
   const { data: claims = [], isLoading: claimsLoading, error: claimsError, refetch: refetchClaims, isFetching: claimsFetching } = useQuery({
     queryKey: ["ndis-claims"],
     meta: { errorInline: true },
@@ -128,6 +163,12 @@ export default function NDISClaimsManager() {
       if (!tenant) throw new Error("No tenant");
       if (form.claim_type === "CANC" && !form.cancellation_reason) {
         throw new Error("A cancellation claim needs its reason code (NSDH/NSDF/NSDT/NSDO)");
+      }
+      if (!servicePostcodeOk) throw new Error("The service postcode must be four digits.");
+      if (reasonRequired && form.region_override_reason.trim().length < 10) {
+        throw new Error(form.region_override
+          ? "Say why the price region is overridden (at least 10 characters), e.g. the participant agreed to remote prices for telehealth."
+          : "This location prices the claim above the participant's own address. Say why (at least 10 characters).");
       }
       const total = Number(form.quantity) * Number(form.unit_price);
       const priceRow = priceItems.find((p: any) => p.support_item_number === form.support_item_number);
@@ -163,6 +204,11 @@ export default function NDISClaimsManager() {
           claim_type: form.claim_type || null,
           cancellation_reason: form.claim_type === "CANC" ? form.cancellation_reason : null,
           notes: form.notes || null,
+          delivery_mode: form.delivery_mode,
+          service_postcode: form.service_postcode || null,
+          service_locality: form.service_postcode ? (form.service_locality.trim() || null) : null,
+          pricing_region_override: parseRegion(form.region_override) ?? null,
+          pricing_region_reason: reasonRequired ? form.region_override_reason.trim() : null,
         });
       }
       return parts.length;
@@ -173,7 +219,7 @@ export default function NDISClaimsManager() {
         ? `Claim split into ${partCount} lines at the funding-period boundary`
         : "Claim created");
       setOpen(false);
-      setForm({ client_id: "", service_booking_id: "", support_item_number: "", quantity: "", unit_price: "", notes: "", service_from: today, service_to: today, claim_type: "", cancellation_reason: "" });
+      setForm({ client_id: "", service_booking_id: "", support_item_number: "", quantity: "", unit_price: "", notes: "", service_from: today, service_to: today, claim_type: "", cancellation_reason: "", delivery_mode: "in_person", service_postcode: "", service_locality: "", region_override: "", region_override_reason: "" });
     },
     onError: (e: any) => toast.error(e.message),
   });
@@ -247,27 +293,13 @@ export default function NDISClaimsManager() {
         if (vErr) throw new Error(`Couldn't read the NDIS number on claim ${c.claim_reference ?? c.id}: ${vErr.message}`);
         if (v) claimNdis[c.id] = v;
       }
-      const rows: Array<NdisClaimRow & { _claimId: string }> = drafts.map((c: any) => {
-        const fromDate = toDdMmYyyy(c.supports_delivered_from || c.claim_date);
-        const toDate = toDdMmYyyy(c.supports_delivered_to || c.claim_date);
-        return {
-          _claimId: c.id,
-          registrationNumber: c.registration_number || provider.registrationNumber,
-          // Blank when unreadable — validateBatch then blocks the row with a clear reason.
-          ndisNumber: claimNdis[c.id] || ndisByClient[c.client_id] || "",
-          supportsDeliveredFrom: fromDate,
-          supportsDeliveredTo: toDate,
-          supportNumber: c.support_item_number || "",
-          claimReference: c.claim_reference || deriveClaimReference(c.id),
-          quantity: c.quantity == null ? null : Number(c.quantity),
-          hours: c.hours == null ? null : Number(c.hours),
-          unitPrice: Number(c.unit_price),
-          gstCode: c.gst_code || "P2", // most NDIS supports are GST-free
-          claimType: c.claim_type || "",
-          cancellationReason: c.cancellation_reason || undefined,
-          abn: c.abn || provider.abn,
-        };
-      });
+      // Each row is checked against the cap for the claim's own price region (bulkRowFromClaim).
+      const rows: Array<NdisClaimRow & { _claimId: string }> = drafts.map((c: any) => bulkRowFromClaim(c, {
+        registrationNumber: provider.registrationNumber,
+        abn: provider.abn,
+        ndisNumber: claimNdis[c.id] || ndisByClient[c.client_id] || "",
+        claimReference: c.claim_reference || deriveClaimReference(c.id),
+      }));
       const { results } = validateBatch(rows, priceGuide);
       setBulkRows(rows);
       setBulkResults(results);
@@ -427,7 +459,7 @@ export default function NDISClaimsManager() {
     setForm(f => ({
       ...f,
       support_item_number: itemNumber,
-      unit_price: priceItem ? String(priceItem.price_national) : f.unit_price,
+      unit_price: priceItem ? String(priceForRegion(priceItem, effectiveRegion) ?? priceItem.price_national) : f.unit_price,
     }));
   };
 
@@ -563,6 +595,62 @@ export default function NDISClaimsManager() {
                   </div>
                 )}
               </div>
+              <div className="space-y-2 rounded-md border p-2.5">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label>Delivered</Label>
+                    <Select value={form.delivery_mode} onValueChange={v => setForm(f => ({ ...f, delivery_mode: v }))}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="in_person">In person</SelectItem>
+                        <SelectItem value="telehealth">Telehealth (priced where the worker is)</SelectItem>
+                        <SelectItem value="non_face_to_face">Non-face-to-face (priced where the worker is)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label>Price region</Label>
+                    <Select value={form.region_override || "derived"} onValueChange={v => setForm(f => ({ ...f, region_override: v === "derived" ? "" : v }))}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="derived">From the location</SelectItem>
+                        {NDIS_REGIONS.map((r) => <SelectItem key={r} value={r}>Override: {REGION_LABEL[r]}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label>{form.delivery_mode === "in_person" ? "Service postcode" : "Worker's postcode"}</Label>
+                    <Input inputMode="numeric" maxLength={4}
+                      placeholder={form.delivery_mode === "in_person" ? "Participant's address" : "Organisation's site"}
+                      value={form.service_postcode}
+                      onChange={e => setForm(f => ({ ...f, service_postcode: e.target.value.replace(/\D/g, "") }))} />
+                  </div>
+                  <div>
+                    <Label>{form.delivery_mode === "in_person" ? "Service suburb" : "Worker's suburb"}</Label>
+                    <Input placeholder="e.g. Broken Hill" value={form.service_locality} disabled={!form.service_postcode}
+                      onChange={e => setForm(f => ({ ...f, service_locality: e.target.value }))} />
+                  </div>
+                </div>
+                {reasonRequired && (
+                  <div>
+                    <Label>{form.region_override ? "Why is the region overridden? *" : "Why is this location priced above the participant's address? *"}</Label>
+                    <Input value={form.region_override_reason} placeholder="e.g. Participant agreed to remote prices for telehealth"
+                      onChange={e => setForm(f => ({ ...f, region_override_reason: e.target.value }))} />
+                  </div>
+                )}
+                {form.client_id && (
+                  <div className="text-xs">
+                    {regionPreviewError
+                      ? <p className="text-destructive">Couldn't work out the price region: {(regionPreviewError as Error).message}</p>
+                      : <p className="text-muted-foreground">{regionLine.text}</p>}
+                    {regionLine.warning && (
+                      <p className="mt-1 flex gap-1.5 text-warning-emphasis"><AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />{regionLine.warning}</p>
+                    )}
+                  </div>
+                )}
+              </div>
               {form.quantity && form.unit_price && (
                 <div className="flex items-center gap-2 p-2 bg-muted rounded">
                   <DollarSign className="h-4 w-4" />
@@ -607,7 +695,10 @@ export default function NDISClaimsManager() {
                           <TableRow key={r.index} className={r.valid ? "" : "bg-destructive/5"}>
                             <TableCell className="font-mono text-xs">{row.claimReference}</TableCell>
                             <TableCell className="font-mono text-xs">{row.ndisNumber || "—"}</TableCell>
-                            <TableCell className="font-mono text-xs">{row.supportNumber || "—"}</TableCell>
+                            <TableCell className="font-mono text-xs">
+                              {row.supportNumber || "—"}
+                              <div className="font-sans text-muted-foreground">{REGION_LABEL[row.region ?? "national"]}</div>
+                            </TableCell>
                             <TableCell className="text-right">${Number(row.unitPrice).toFixed(2)}</TableCell>
                             <TableCell>
                               {r.valid ? <Badge variant="default">valid</Badge> : (
@@ -648,6 +739,7 @@ export default function NDISClaimsManager() {
                 <TableHead className="w-8" />
                 <TableHead>Client</TableHead>
                 <TableHead>Support Item</TableHead>
+                <TableHead>Region</TableHead>
                 <TableHead className="text-right">Qty</TableHead>
                 <TableHead className="text-right">Unit Price</TableHead>
                 <TableHead className="text-right">Total</TableHead>
@@ -665,6 +757,9 @@ export default function NDISClaimsManager() {
                   </TableCell>
                   <TableCell className="font-medium">{c.clients?.name || "—"}</TableCell>
                   <TableCell className="font-mono text-xs">{c.support_item_number}</TableCell>
+                  <TableCell className="text-xs">
+                    <RegionCell region={parseRegion(c.pricing_region)} detail={c.pricing_region_detail as PricingRegionDetail | null} />
+                  </TableCell>
                   <TableCell className="text-right">{c.quantity}</TableCell>
                   <TableCell className="text-right">${Number(c.unit_price).toFixed(2)}</TableCell>
                   <TableCell className="text-right font-semibold">${Number(c.total).toFixed(2)}</TableCell>
@@ -679,5 +774,18 @@ export default function NDISClaimsManager() {
         </Card>
       )}
     </div>
+  );
+}
+
+// The region a claim was capped at, with a marker when it was overridden or the place was uncertain.
+function RegionCell({ region, detail }: { region: NdisRegion | undefined; detail: PricingRegionDetail | null }) {
+  if (!region) return <span className="text-muted-foreground" title="Saved before remoteness pricing: checked against the national cap.">—</span>;
+  const line = describePricingRegion(detail);
+  return (
+    <span title={[line.text, line.warning].filter(Boolean).join(" ")} className="whitespace-nowrap">
+      {REGION_LABEL[region]}
+      {detail?.override && <Badge variant="outline" className="ml-1">override</Badge>}
+      {!detail?.override && line.warning && <AlertTriangle className="ml-1 inline h-3.5 w-3.5 text-warning-emphasis" aria-label={line.warning} />}
+    </span>
   );
 }
