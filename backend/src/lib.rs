@@ -61,6 +61,8 @@ pub struct AppState {
     pub(crate) rate_limiter: Arc<functions::RateLimiter>,
     /// The public sitemap as last built, and until when it is served.
     pub(crate) sitemap: Arc<tokio::sync::Mutex<Option<(std::time::Instant, String)>>>,
+    /// The public NDIS price list (`ndis-price-catalogue`) as last built, and until when it is served.
+    pub(crate) price_catalogue: Arc<tokio::sync::Mutex<functions::CachedPriceCatalogue>>,
     /// Set when the service has been asked to stop: background work finishes what it is doing and starts
     /// nothing new.
     pub(crate) shutting_down: Arc<std::sync::atomic::AtomicBool>,
@@ -131,6 +133,7 @@ impl AppState {
             rest_slots_anon: Arc::new(Semaphore::new(rest::MAX_IN_FLIGHT_ANON)),
             rate_limiter: Arc::default(),
             sitemap: Arc::default(),
+            price_catalogue: Arc::default(),
             shutting_down: Arc::default(),
             stop: Arc::default(),
             sns_keys: Arc::default(),
