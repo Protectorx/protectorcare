@@ -118,6 +118,12 @@ worse than no gate. So the test project must stay a faithful copy of prod. Verif
 Re-check that parity table after any significant schema change; if test drifts below prod, the
 gates are under-measuring.
 
+**On every pull request (19 Dec 2026).** The same whole-schema checks also run in the DB regression job as
+`supabase/tests/security_catalogue_gate_regression.sql`, on the database built from the pull request's own
+migrations, so they no longer depend on this project being current (it never saw a PR's migrations, and is paused).
+That suite holds the allowlists (anon-executable definer functions, auditor-writable tables, `true` write
+policies); `security-definer-guard.test.ts` reads them from it, so there is one copy of each.
+
 **How it was built.** Replaying the 365 local migrations gets ~94% of the way; the rest is the
 documented ledger drift (DDL applied out-of-band, so some migrations reference objects that a
 clean replay creates later or not at all). Objects that exist only in prod and had to be copied

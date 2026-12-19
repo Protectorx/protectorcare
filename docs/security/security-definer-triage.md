@@ -106,7 +106,7 @@ Return `trigger`/`event_trigger`; never RPC-callable. The 10 currently anon-exec
 2. ✅ 2 HIGH logic flaws — `20260718130000_fix_high_definer_flaws.sql` + cross-tenant negative test.
 3. ✅ SELF-FIRE decision (Ozzie: retire `claim_auditor_access`) — `20260718140000_retire_claim_auditor_self_fire.sql` + `AuthContext` change. `claim_client/family` kept (bounded).
 4. ✅ Grant-sweep — `20260718150000_definer_grant_sweep.sql` (EDGE-WRAP 6 · REVOKE-ANON 15 · TRIGGER-LOCK 10). RLS-helper check done: `has_role`/`get_user_tenant_id`/`is_childcare_manager` kept anon (used in `{public}` policies).
-5. ✅ CI gate — `src/test/security-definer-guard.test.ts` + helper `20260718170000_ci_definer_guard_helper.sql`.
+5. ✅ CI gate — `src/test/security-definer-guard.test.ts` + helper `20260718170000_ci_definer_guard_helper.sql`. Since 19 Dec 2026 the same checks run on every pull request as `supabase/tests/security_catalogue_gate_regression.sql`, on the database CI builds from the branch's migrations; that suite holds the allowlists and the TypeScript test reads them from it.
 6. ✅ **HIGH 4** — `demo_requests`/`family_verification_attempts` `WITH CHECK(true)` INSERT. The "intentional public form" premise did not hold for either: `demo_requests` left the anon surface in `20260929070000` (Turnstile-verified submit-demo-request function), and nothing in the app inserts `family_verification_attempts` as a client — the only writer is the service-role client in `supabase/functions/family-verify` (`index.ts:328`, `:482`). The public insert let anon future-date `attempted_at` and lock any IP out of family verification (BYP-4, task #12). `20261029150000_cross_tenant_write_ties.sql` dropped the policy and revoked INSERT from anon and authenticated; family-verify is unaffected. Pinned by `cross_tenant_write_ties_regression` N3 and `restrictive_auditor_policies_regression` R6.
 7. ⬜ **HIGH 5** — `usign_signing_authority`, `worker_mobile_pin_ip_attempts` zero-policy: deny-all by design (service-role only via edge fns), they do NOT silently fail today → **confirm-intended, document**. Optional: add explicit `TO service_role` comment policies for clarity.
 8. ⬜ **MED 6** — move `pgcrypto` out of `public`: **deferred** — needs a search_path dependency audit first (breaks unqualified `crypt()`/`pgp_sym_*` in definer fns like the `*_get_decrypted_private_key` set). Do as its own change.
@@ -233,8 +233,9 @@ tied: the exemptions and the open items are listed below.
 - **Helper surface (E4, V8):** `ref_in_tenant`, `ref_in_tenant_of` and `person_in_tenant_scope` are SECURITY
   DEFINER and executable by `authenticated` and `service_role` only (revoked from PUBLIC and anon). Each raises for
   a relation that is not a parent in the reference map (`_tie_parent_ok`), so none is a tenant-of-any-row oracle.
-  The tie policies are `TO authenticated`. None of the helpers is in `ANON_ALLOWLIST`, and
-  `src/test/security-definer-guard.test.ts` asserts that they never join it and are not anon-executable.
+  The tie policies are `TO authenticated`. None of the helpers is on the anon allowlist (`anon_definer` in
+  `supabase/tests/security_catalogue_gate_regression.sql`), and `src/test/security-definer-guard.test.ts` asserts
+  that they never join it and are not anon-executable.
 - **Gate (BYP-6):** `public.client_write_tie_gaps()` splits each client write policy into its OR-branches and reads
   each branch's dependencies from pg_depend. Rules: G1 row tie, G2 `tenant_id` tie, G3 every reference tied (FK and
   declared, per kind, and a line table's anchor; logins on UPDATE by an enabled guard trigger), G4 every uuid column of a client-writable table
@@ -897,8 +898,10 @@ and non-definer function bodies (a definer helper called from invoker code keeps
   `20261001010000`; return published positions only).
 - Policy helpers `tenant_tz`, `upload_read_allowed` (already allowlisted, phase A4).
 - 61 `worker_mobile_*` RPCs the `/m` worker app calls with the anon key and a PIN session token; each validates the
-  token (directly or through `_worker_mobile_space_guard`). `ANON_ALLOWLIST` in `security-definer-guard.test.ts`
-  lists only 7 of them and must be brought up to the 61 (follow-up once PR 121, which edits the same list, merges).
+  token (directly or through `_worker_mobile_space_guard`). The anon allowlist now holds all 68 (`anon_definer` in
+  `supabase/tests/security_catalogue_gate_regression.sql`, read by `security-definer-guard.test.ts`; 19 Dec 2026).
+  The TypeScript list it replaces held 7 worker RPCs (3 of them closed below), `has_role` and `get_user_tenant_id`;
+  on a database built from the migrations anon can execute none of those five.
 
 **Signed-in use, authenticated kept (~600):** ~530 called from `src/`; 44 RLS / invoker helpers; 6 called by edge
 functions with the caller's JWT (`_caller_delivery_entity`, `auditor_open_worker_document`, `mportal_document_access`,

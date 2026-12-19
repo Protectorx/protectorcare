@@ -217,6 +217,7 @@ jobs:
             swap_blocker_overlap_regression.sql \
             cross_tenant_function_guards_regression.sql \
             restrictive_auditor_policies_regression.sql \
+            security_catalogue_gate_regression.sql \
             cross_tenant_write_ties_regression.sql \
             storage_audit_ties_regression.sql \
             external_ids_audit_ties_regression.sql \
