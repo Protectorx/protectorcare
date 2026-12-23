@@ -256,7 +256,7 @@ begin
 
   select * into r from public.invoices where id = v_inv;
   if r.status::text is distinct from 'sent' or r.total is distinct from 12.50 or r.source_type is distinct from 'sah_contribution'
-     or r.source_id is distinct from v_st or r.billing_client_id is distinct from v_p or r.due_date is distinct from current_date + 14 then
+     or r.source_id is distinct from v_st or r.billing_client_id is distinct from v_p or r.due_date is distinct from (now() at time zone 'Australia/Sydney')::date + 14 then
     fails := fails || coalesce(format('[I3 the contribution invoice: %s] ', to_jsonb(r)), '[sah_contribution_statements_regression.sql:260 failure (message had a NULL part)]');
   end if;
   select string_agg(round(unit_price, 2)::text, ',' order by sort_order) into v_txt from public.invoice_line_items where invoice_id = v_inv;
@@ -307,7 +307,7 @@ begin
   exception when check_violation then null;
   end;
   begin
-    perform public.sah_issue_monthly_statement(v_p, current_date);
+    perform public.sah_issue_monthly_statement(v_p, (now() at time zone 'Australia/Sydney')::date);
     fails := fails || coalesce('[I14 the current month was issued before it ended] ', '[sah_contribution_statements_regression.sql:311 failure (message had a NULL part)]');
   exception when invalid_parameter_value then null;
   end;
@@ -443,7 +443,7 @@ begin
   exception when insufficient_privilege then null;
   end;
   begin
-    perform public.sah_issue_monthly_statement(v_n, date '2026-11-01');
+    perform public.sah_issue_monthly_statement(v_n, date '2026-09-01');
     fails := fails || coalesce('[A2c a worker issued a statement] ', '[sah_contribution_statements_regression.sql:447 failure (message had a NULL part)]');
   exception when insufficient_privilege then null;
   end;
@@ -466,7 +466,7 @@ begin
   exception when insufficient_privilege then null;
   end;
   begin
-    perform public.sah_issue_monthly_statement(v_n, date '2026-11-01');
+    perform public.sah_issue_monthly_statement(v_n, date '2026-09-01');
     fails := fails || coalesce('[A3b B issued A''s participant''s statement] ', '[sah_contribution_statements_regression.sql:470 failure (message had a NULL part)]');
   exception when insufficient_privilege then null;
   end;
