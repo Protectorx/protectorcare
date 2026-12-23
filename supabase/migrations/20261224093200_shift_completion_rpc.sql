@@ -21,13 +21,15 @@
 --   3. client_shifts.completion_evidence says what each completion rested on: 'attendance', 'compliance_record', or
 --      'none' (a staff or server completion with no attendance on the shift). The trigger fills it in for every
 --      completion that does not set it, and clears it when a shift is moved back out of completed.
---   4. Attendance counts by one rule, _shift_attended_hours, for the evidence and for billing: closed records of the
---      shift's own worker at the shift's client, linked to the shift, checked in inside its window (2 hours either
---      side, as attendance_roster_guard), with a real span; records without a manager-approved overrun are capped
---      together at the roster (+30 minutes held at the roster), as _compute_shift_pay does for pay. _shift_billable_amount
---      now bills those hours (before: every record linked to the shift, of anyone, uncapped).
+--   4. What counts as attendance evidence is one rule, _shift_attended_hours: closed records of the shift's own worker at
+--      the shift's client, linked to the shift, checked in inside its window (2 hours either side, as
+--      attendance_roster_guard), with a real span; records without a manager-approved overrun are capped together at
+--      the roster, as _compute_shift_pay does for pay. Billing is unchanged (_shift_billable_amount still bills the
+--      linked records' worked_hours, each held at the roster by attendance_roster_guard, else the rostered span):
+--      moving billing to pay's rule needs re-billing on an approved overrun and is left to its own task.
 --   5. A worker's login cannot add, move, change or delete attendance on a shift that is already completed, so the
---      evidence a completion and its invoice rested on stays as it was.
+--      evidence a completion and its invoice rested on stays as it was. It can still close a record left open (a
+--      clock-out after the office completed the shift).
 --
 -- What this cannot stop: a plausible attendance a worker writes for their own shift. The browser still writes check-in
 -- and check-out times itself (the Attendance tab, the worker portal); only the mobile app's are stamped by the server.
@@ -80,69 +82,8 @@ grant execute on function public._shift_attended_hours(uuid) to service_role;
 comment on function public._shift_attended_hours(uuid) is
   'SEC9: hours attended on a shift, by the rule pay uses (the shift''s own worker, linked, closed, capped together at the '
   'roster unless a manager approved the overrun), and only records at the shift''s client checked in inside its window '
-  'with a real span. Null when none count. Used by complete_shift as evidence and by _shift_billable_amount for billing.';
+  'with a real span. Null when none count. complete_shift''s evidence; billing does not use it.';
 
--- Billing hours by the same rule (SEC9): the attended hours above, else the rostered span (unchanged below).
-CREATE OR REPLACE FUNCTION public._shift_billable_amount(_shift_id uuid)
- RETURNS TABLE(hours numeric, quantity numeric, unit text, total numeric, item text, item_name text)
- LANGUAGE plpgsql
- STABLE SECURITY DEFINER
- SET search_path TO 'public', 'pg_catalog'
-AS $function$
-declare
-  s record; v_hours numeric; v_unit text; v_qty numeric; v_name text; v_item text;
-begin
-  select cs.tenant_id, cs.shift_date, cs.start_time, cs.end_time, cs.unit_price, cs.ndis_support_item_number
-    into s
-  from public.client_shifts cs where cs.id = _shift_id;
-  if not found then return; end if;
-  v_item := public._support_item_code(s.ndis_support_item_number);
-
-  v_hours := public._shift_attended_hours(_shift_id);
-  if v_hours is null or v_hours <= 0 then
-    v_hours := round((extract(epoch from (
-      (s.shift_date + s.end_time + case when s.end_time < s.start_time then interval '24 hours' else interval '0' end)
-      - (s.shift_date + s.start_time)
-    )) / 3600.0)::numeric, 2);
-  end if;
-
-  -- ---- UNIT OF MEASURE (phase A2): 'H' bills worked hours, anything else one occurrence ----
-  if v_item is not null then
-    select pc.unit, pc.item_name into v_unit, v_name
-      from ndis.papl_catalogue pc
-     where pc.item_number = v_item
-       and pc.effective_from <= s.shift_date
-       and (pc.effective_to is null or pc.effective_to >= s.shift_date)
-     order by pc.effective_from desc
-     limit 1;
-    if v_unit is null then
-      select case g.unit when 'Hour' then 'H' when 'Each' then 'E' when 'Day' then 'D'
-                         when 'Week' then 'WK' when 'Month' then 'MON' when 'Year' then 'YR'
-                         else g.unit end
-        into v_unit
-        from public.ndis_price_guide g
-       where g.tenant_id = s.tenant_id and public._support_item_code(g.support_item_number) = v_item
-       order by g.effective_from desc nulls last
-       limit 1;
-    end if;
-    -- round 6 (D17): the item's name, for the card (the PAPL item's, else the tenant price guide's)
-    if public._support_item_code(v_name) is null then
-      select g.support_item_name into v_name
-        from public.ndis_price_guide g
-       where g.tenant_id = s.tenant_id and public._support_item_code(g.support_item_number) = v_item
-       order by g.effective_from desc nulls last
-       limit 1;
-    end if;
-  end if;
-  if coalesce(v_unit, 'H') in ('H', 'Hour') then
-    v_qty := v_hours;
-  else
-    v_qty := 1;
-  end if;
-
-  return query select v_hours, v_qty, coalesce(v_unit, 'H'), round(v_qty * s.unit_price, 2),
-                      v_item, public._support_item_code(v_name);
-end $function$;
 
 
 -- ===================================================================================================================
@@ -217,8 +158,10 @@ begin
       and exists (select 1 from public.client_shifts cs where cs.id = old.shift_id and cs.status = 'completed')
       and (tg_op = 'DELETE'
            or new.shift_id is distinct from old.shift_id or new.check_in is distinct from old.check_in
-           or new.check_out is distinct from old.check_out or new.worked_hours is distinct from old.worked_hours
-           or new.employee_id is distinct from old.employee_id or new.client_id is distinct from old.client_id))
+           or new.employee_id is distinct from old.employee_id or new.client_id is distinct from old.client_id
+           -- closing a record left open is the one change allowed (check_out, and the hours it gives)
+           or ((new.check_out is distinct from old.check_out or new.worked_hours is distinct from old.worked_hours)
+               and not (old.check_out is null and new.check_out is not null))))
      or (tg_op in ('INSERT', 'UPDATE') and new.shift_id is not null
          and (tg_op = 'INSERT' or new.shift_id is distinct from old.shift_id)
          and exists (select 1 from public.client_shifts cs where cs.id = new.shift_id and cs.status = 'completed')) then

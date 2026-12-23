@@ -209,12 +209,20 @@ export async function hasShiftPendingCompletion(shiftId: string): Promise<boolea
   // A queued complete_shift call (SEC9) that will still be sent, or a direct completed write queued before that change on
   // this device. A call the server kept refusing (out of retries, or held for manual action) no longer counts, so the
   // worker can complete the shift again online and see why.
-  const rpc = await offlineDb.syncQueue
+  const stillSending = (i: { status: string; retries: number; max_retries: number }) =>
+    i.status === "pending" || i.status === "syncing" || (i.status === "failed" && i.retries < i.max_retries);
+  const calls = await offlineDb.syncQueue
     .where("table")
     .equals("complete_shift")
-    .and(item => item.action === "rpc" && item.payload?.p_shift_id === shiftId
-      && (item.status === "pending" || item.status === "syncing" || (item.status === "failed" && item.retries < item.max_retries)))
-    .count();
+    .and(item => item.action === "rpc" && item.payload?.p_shift_id === shiftId && stillSending(item))
+    .toArray();
+  // A call waiting on a form that will never be sent (refused past its retries, in conflict, held for manual action)
+  // will never run either: it does not block completing the shift again.
+  let rpc = 0;
+  for (const call of calls) {
+    const dep = call.depends_on ? await offlineDb.syncQueue.where("temp_id").equals(call.depends_on).first() : undefined;
+    if (!dep || dep.status === "synced" || stillSending(dep)) rpc += 1;
+  }
   const legacy = await offlineDb.syncQueue
     .where("table")
     .equals("client_shifts")

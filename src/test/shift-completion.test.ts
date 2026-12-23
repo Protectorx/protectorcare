@@ -90,6 +90,21 @@ describe("an offline completion", () => {
     expect(await hasShiftPendingCompletion("shift-3")).toBe(true);
   });
 
+  it("waiting on a form that will never be sent, it no longer blocks completing the shift again", async () => {
+    signInAs(A);
+    await enqueueWrite({
+      table: "shift_compliance_records", action: "insert", tempId: "rec-x", tenantId: T, shiftId: "shift-4", userId: A,
+      payload: { id: "rec-x", tenant_id: T, shift_id: "shift-4", status: "completed" },
+    });
+    await queueShiftCompletion({ shiftId: "shift-4", recordTempId: "rec-x", userId: A, tenantId: T });
+    expect(await hasShiftPendingCompletion("shift-4")).toBe(true);
+    const form = (await offlineDb.syncQueue.toArray()).find((i) => i.temp_id === "rec-x")!;
+    await offlineDb.syncQueue.update(form.id!, { status: "conflict" });
+    expect(await hasShiftPendingCompletion("shift-4")).toBe(false);
+    await offlineDb.syncQueue.update(form.id!, { status: "failed", retries: 2 });
+    expect(await hasShiftPendingCompletion("shift-4")).toBe(true);
+  });
+
   it("never runs a queued call to a server function that is not on the list", async () => {
     signInAs(A);
     await enqueueWrite({

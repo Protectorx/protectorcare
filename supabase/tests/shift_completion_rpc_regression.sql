@@ -16,10 +16,11 @@
 --      window, with a real span (not a record at another client, a week-old record re-linked, a zero-length one); an
 --      unlinked record is linked only to the shift whose start it is nearest (back-to-back visits keep their own), and
 --      through the roster guard, so hours over the roster are held at the roster; a form counts only when signed
---   L  a worker's login cannot add, move, change or delete attendance on a completed shift; staff can
---   B  billing follows the evidence: attended hours (several records capped together at the roster, as pay does), not
---      the roster; a form alone bills the rostered time and alerts the office; complete_shift runs billing, and does
---      not pass a worker as billing's actor (so a line staff removed is not billed again by the worker's completion)
+--   L  a worker's login cannot add, move, change or delete attendance on a completed shift, but can close a record left
+--      open (clocking out after the office completed it); staff can change it
+--   B  complete_shift bills: an attended shift is invoiced at the hours worked, not the roster (a real invoice line); a
+--      form alone bills the rostered time and alerts the office; a worker is not passed as billing's actor (so a line
+--      staff removed is not billed again by the worker's completion). Billing's own hours rule is unchanged.
 --   A  each completion through complete_shift is audited as server-only
 
 \set ON_ERROR_STOP on
@@ -149,6 +150,23 @@ begin
   perform pg_temp.sc_shift('removed', tA, pg_temp.sc('e1'), interval '-4 hours', 180);
   perform pg_temp.sc_shift('bbA', tA, pg_temp.sc('e1'), interval '-7 hours', 180);
   perform pg_temp.sc_shift('bbB', tA, pg_temp.sc('e1'), interval '-4 hours', 180, 'scheduled', pg_temp.sc('c_bbA'));
+  perform pg_temp.sc_shift('strand', tA, pg_temp.sc('e1'), interval '-4 hours', 180, 'completed');
+  -- a shift that bills for real: a registered NDIS provider, a priced support item on an active plan
+  insert into public.tenant_registrations (tenant_id, program, status, verified_at) values (tA, 'ndis', 'registered', now());
+  insert into sc_ids values ('c_billed', gen_random_uuid()), ('plan_billed', gen_random_uuid()), ('billed', gen_random_uuid());
+  insert into public.clients (id, tenant_id, name, segment, plan_management_type)
+  values (pg_temp.sc('c_billed'), tA, 'Client billed', 'ndis', 'ndia_managed');
+  insert into public.care_plans (id, tenant_id, client_id, plan_type, segment, status, review_status, plan_start_date, plan_end_date, total_budget)
+  values (pg_temp.sc('plan_billed'), tA, pg_temp.sc('c_billed'), 'ndis', 'ndis', 'active', 'active', current_date - 60, current_date + 300, 100000);
+  insert into public.engagement_classifications (tenant_id, care_plan_id, client_id, version, config_key, program, management_type, status, effective_from, reason)
+  values (tA, pg_temp.sc('plan_billed'), pg_temp.sc('c_billed'), 1, 'ndis.ndia_managed', 'ndis', 'ndia_managed', 'active', current_date - 60, 'regression fixture');
+  insert into public.funding_buckets (tenant_id, client_id, segment, category_name, category_code, allocated_amount, is_active)
+  values (tA, pg_temp.sc('c_billed'), 'ndis', 'Core', public.ndis_item_bucket_code('01_011_0107_1_1'), 100000, true);
+  insert into public.client_shifts (id, tenant_id, client_id, employee_id, care_plan_id, shift_date, start_time, end_time, status,
+                                    unit_price, segment, ndis_support_item_number, created_at)
+  select pg_temp.sc('billed'), tA, pg_temp.sc('c_billed'), pg_temp.sc('e1'), pg_temp.sc('plan_billed'), st::date, st::time,
+         (st + interval '3 hours')::time, 'scheduled', 100, 'ndis', '01_011_0107_1_1', now() - interval '3 days'
+    from (select (now() at time zone 'Australia/Sydney') - interval '4 hours' as st) x;
   -- w2's shift, an unassigned one, the office's, and another organisation's
   perform pg_temp.sc_shift('w2s', tA, pg_temp.sc('e2'), interval '-4 hours', 180);
   perform pg_temp.sc_shift('unassigned', tA, null, interval '-4 hours', 180);
@@ -170,6 +188,8 @@ begin
   select tA, pg_temp.sc('c_zero'), pg_temp.sc('e1'), pg_temp.sc('zero'), b.starts_at, b.starts_at, 0
     from public._shift_bounds(pg_temp.sc('zero')) b;
   perform pg_temp.sc_att(pg_temp.sc('removed'), true, interval '0 minutes', 120);
+  perform pg_temp.sc_att(pg_temp.sc('billed'), true, interval '0 minutes', 90);
+  perform pg_temp.sc_att(pg_temp.sc('strand'), true, interval '0 minutes', null);
   -- back-to-back visits to one client: bbA ends as bbB starts; bbB's check-in is 10 minutes early (inside bbA's window)
   perform pg_temp.sc_att(pg_temp.sc('bbA'), false, interval '5 minutes', 170);
   perform pg_temp.sc_att(pg_temp.sc('bbB'), false, interval '-10 minutes', 180);
@@ -320,6 +340,9 @@ begin
   select v || '/' || string_agg(coalesce(recorded_hours::text, '-') || ':' || worked_hours::text, ',') into v from public.client_attendance where shift_id = pg_temp.sc('long');
   fails := fails || coalesce(pg_temp.sc_eq('E6 a 20-hour record is linked through the roster guard and held at the roster', v, 'ok:3.00/20.00:3.00'), '[shift_completion_rpc_regression.sql E6 failure (message had a NULL part)]');
 
+  v := pg_temp.sc_as(w1, format('select (public.complete_shift(%L)->>%L)', pg_temp.sc('two'), 'attended_hours'));
+  fails := fails || coalesce(pg_temp.sc_eq('E7 two full records on one shift count as the roster, not double (as pay)', v, 'ok:3.00'), '[shift_completion_rpc_regression.sql E7 failure (message had a NULL part)]');
+
   -- ===================================================================== L: attendance on a completed shift is frozen for workers
   v := pg_temp.sc_as(w1, format('update public.client_attendance set check_out = check_out + interval %L where shift_id = %L returning id', '2 hours', pg_temp.sc('att')));
   fails := fails || coalesce(pg_temp.sc_re('L1 a worker cannot stretch the attendance of a completed shift', v, '^err:attendance_shift_completed'), '[shift_completion_rpc_regression.sql L1 failure (message had a NULL part)]');
@@ -335,6 +358,10 @@ begin
   fails := fails || coalesce(pg_temp.sc_eq('L5 the attendance is unchanged', v, '1/1.50'), '[shift_completion_rpc_regression.sql L5 failure (message had a NULL part)]');
   v := pg_temp.sc_as(mgrA, format('update public.client_attendance set worked_hours = worked_hours where shift_id = %L returning id', pg_temp.sc('att')));
   fails := fails || coalesce(pg_temp.sc_re('L6 staff still can', v, '^ok:[0-9a-f-]{36}$'), '[shift_completion_rpc_regression.sql L6 failure (message had a NULL part)]');
+  v := pg_temp.sc_as(w1, format('update public.client_attendance set check_out = check_in + interval %L, worked_hours = 2 where shift_id = %L and check_out is null returning id', '2 hours', pg_temp.sc('strand')));
+  fails := fails || coalesce(pg_temp.sc_re('L7 a worker can still clock out of a record left open on a completed shift', v, '^ok:[0-9a-f-]{36}$'), '[shift_completion_rpc_regression.sql L7 failure (message had a NULL part)]');
+  v := pg_temp.sc_as(w1, format('update public.client_attendance set check_out = check_out + interval %L where shift_id = %L returning id', '1 hour', pg_temp.sc('strand')));
+  fails := fails || coalesce(pg_temp.sc_re('L8 but not then stretch it', v, '^err:attendance_shift_completed'), '[shift_completion_rpc_regression.sql L8 failure (message had a NULL part)]');
 
   -- ===================================================================== B: billing follows the evidence
   select b.hours::text into v from public._shift_billable_amount(pg_temp.sc('att')) b;
@@ -347,16 +374,19 @@ begin
   fails := fails || coalesce(pg_temp.sc_eq('B4 and the office is alerted', v_n::text, '1'), '[shift_completion_rpc_regression.sql B4 failure (message had a NULL part)]');
   select count(*) into v_n from public.shift_alerts where shift_id = pg_temp.sc('att') and alert_type = 'completed_without_attendance';
   fails := fails || coalesce(pg_temp.sc_eq('B4b not for an attended shift', v_n::text, '0'), '[shift_completion_rpc_regression.sql B4b failure (message had a NULL part)]');
-  select b.hours::text into v from public._shift_billable_amount(pg_temp.sc('two')) b;
-  fails := fails || coalesce(pg_temp.sc_eq('B5 two full records on one shift bill the roster, not double (as pay)', v, '3.00'), '[shift_completion_rpc_regression.sql B5 failure (message had a NULL part)]');
-  select b.hours::text into v from public._shift_billable_amount(pg_temp.sc('fakeclient')) b;
-  fails := fails || coalesce(pg_temp.sc_eq('B6 a record at another client is not billed as attendance', v, '3.00'), '[shift_completion_rpc_regression.sql B6 failure (message had a NULL part)]');
+  v := pg_temp.sc_as(w1, format('select public.complete_shift(%L)::text', pg_temp.sc('billed')));
+  v_j := case when v like 'ok:%' then substr(v, 4)::jsonb end;
+  fails := fails || coalesce(pg_temp.sc_eq('B5 the worker''s completion bills the shift', concat_ws('/', v_j->'bill'->>'billed', v_j->'bill'->>'hours'), 'true/1.50'), '[shift_completion_rpc_regression.sql B5 failure (message had a NULL part)]');
+  select string_agg(li.quantity::text || ' x ' || li.unit_price::text, ',') into v
+    from public.invoice_shift_links l join public.invoice_line_items li on li.id = l.line_item_id
+   where l.shift_id = pg_temp.sc('billed') and l.released_at is null;
+  fails := fails || coalesce(pg_temp.sc_eq('B6 on an invoice line at the hours worked, not the roster', v, '1.50 x 100'), '[shift_completion_rpc_regression.sql B6 failure (message had a NULL part)]');
   v := pg_temp.sc_as(w1, format('select (public.complete_shift(%L)->%L->>%L)', pg_temp.sc('removed'), 'bill', 'reason'));
   fails := fails || coalesce(pg_temp.sc_eq('B7 a worker''s completion does not re-bill a line staff removed', v, 'ok:removed_by_staff'), '[shift_completion_rpc_regression.sql B7 failure (message had a NULL part)]');
 
   -- ===================================================================== A: audit
   select count(*) into v_n from public.audit_logs where tenant_id = tA and user_id = w1 and action = 'shift_completion_recorded';
-  fails := fails || coalesce(pg_temp.sc_eq('A1 each completion is audited (att, unlinked, form, bbA, bbB, long, removed)', v_n::text, '7'), '[shift_completion_rpc_regression.sql A1 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.sc_eq('A1 each completion is audited (att, unlinked, form, bbA, bbB, long, two, removed, billed)', v_n::text, '9'), '[shift_completion_rpc_regression.sql A1 failure (message had a NULL part)]');
   fails := fails || coalesce(pg_temp.sc_eq('A2 as a server-only action',
     ('shift_completion_recorded' = any (public.audit_server_only_actions()))::text, 'true'), '[shift_completion_rpc_regression.sql A2 failure (message had a NULL part)]');
   v := pg_temp.sc_as(w1, format('insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id) values (%L, %L, %L, %L, %L) returning id',
