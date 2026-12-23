@@ -411,6 +411,7 @@ begin
     ('D16 a rating 0 to 100',            '[{"key":"a","label":"A","type":"rating","min":0,"max":100}]'),
     ('D17 a rating of halves',           '[{"key":"a","label":"A","type":"rating","min":1.5,"max":5}]'),
     ('D18 a rating 5 to 5',              '[{"key":"a","label":"A","type":"rating","min":5,"max":5}]'),
+    ('D28 an empty option',             '[{"key":"a","label":"A","type":"single_choice","options":["One",""]}]'),
     ('D22 a key that is not text',      '[{"key":true,"label":"A","type":"short_text"}]'),
     ('D23 a type that is not text',     '[{"key":"a","label":"A","type":["short_text"]}]'),
     ('D24 an option with spaces around it', '[{"key":"a","label":"A","type":"single_choice","options":[" One","Two"]}]'),
@@ -527,6 +528,9 @@ begin
   select count(*) into v_n from public.notifications
    where user_id = pg_temp.fc('mgr') and title = 'Form answered' and tenant_id = pg_temp.fc('t');
   perform pg_temp.fc_expect('P24 the sender is told', v_n::text, '1');
+  -- only the sender: not every manager of the organisation (mgr_aud is one too)
+  select count(*) into v_n from public.notifications where title = 'Form answered' and tenant_id = pg_temp.fc('t');
+  perform pg_temp.fc_expect('P24 and only the sender', v_n::text, '1');
   v := pg_temp.fc_run(pg_temp.fc('part'), 'authenticated', 'select public.mportal_forms()::text');
   if v like 'ok:%' then v_j := substr(v, 4)::jsonb; end if;
   perform pg_temp.fc_expect('P25 the answered form is listed with its answers',
@@ -567,6 +571,8 @@ begin
     $q$select public.form_send_request(%L, %L, %L)$q$, pg_temp.fc('f1'), pg_temp.fc('c1'), pg_temp.fc('fu_m_new'))), 'ok:');
   v := pg_temp.fc_run(pg_temp.fc('fam_multi'), 'authenticated', 'select jsonb_array_length(public.mportal_forms() -> ''open'')::text');
   perform pg_temp.fc_expect('P34 and that login sees it', v, 'ok:1');
+  v := pg_temp.fc_run(pg_temp.fc('fam'), 'authenticated', 'select jsonb_array_length(public.mportal_forms() -> ''open'')::text');
+  perform pg_temp.fc_expect('P34 but another family contact of the same participant does not', v, 'ok:0');
   perform pg_temp.fc_expect('P35 a contact row whose login is a participant''s', pg_temp.fc_run(pg_temp.fc('mgr'), 'authenticated', format(
     $q$select public.form_send_request(%L, %L, %L)$q$, pg_temp.fc('f1'), pg_temp.fc('c2'), pg_temp.fc('fu_p'))), 'err:recipient_sees_another_record');
   perform pg_temp.fc_prefix('P36 staff send a form to a participant stamped into the organisation', pg_temp.fc_run(pg_temp.fc('mgr'), 'authenticated', format(
@@ -613,6 +619,8 @@ begin
   perform pg_temp.fc_expect('M4 another worker''s shift', pg_temp.fc_run(null, 'anon', format(
     $q$select public.worker_mobile_submit_form('fc-token-w1', %L, %L, '{"visit_summary":"x"}')::text$q$, pg_temp.fc('s2'), pg_temp.fc('f1'))),
     'err:Shift not found for this worker');
+  perform pg_temp.fc_expect('M25 forms are not listed for another worker''s shift', pg_temp.fc_run(null, 'anon', format(
+    $q$select public.worker_mobile_get_forms('fc-token-w1', %L)::text$q$, pg_temp.fc('s2'))), 'err:Shift not found for this worker');
   perform pg_temp.fc_expect('M5 another organisation''s shift', pg_temp.fc_run(null, 'anon', format(
     $q$select public.worker_mobile_get_forms('fc-token-w1', %L)::text$q$, pg_temp.fc('so'))), 'err:Shift not found for this worker');
   perform pg_temp.fc_expect('M6 a bad token', pg_temp.fc_run(null, 'anon', format(

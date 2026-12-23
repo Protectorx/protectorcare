@@ -48,11 +48,13 @@ function useNames(ids: { users: string[]; employees: string[] }) {
     queryFn: async () => {
       const out: Record<string, string> = {};
       if (ids.users.length) {
-        const { data } = await supabase.from("profiles").select("id, full_name").in("id", ids.users);
+        const { data, error } = await supabase.from("profiles").select("id, full_name").in("id", ids.users);
+        if (error) throw error;
         for (const p of (data ?? []) as Array<{ id: string; full_name: string | null }>) if (p.full_name) out[p.id] = p.full_name;
       }
       if (ids.employees.length) {
-        const { data } = await dbUntyped.from("employees").select("id, full_name").in("id", ids.employees);
+        const { data, error } = await dbUntyped.from("employees").select("id, full_name").in("id", ids.employees);
+        if (error) throw error;
         for (const e of (data ?? []) as Array<{ id: string; full_name: string | null }>) if (e.full_name) out[e.id] = e.full_name;
       }
       return out;
