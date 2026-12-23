@@ -20,6 +20,10 @@
 --   M   the mark: platform staff (company_admin, manager, platform_admin) set and clear it, the service role too; a
 --       worker, an auditor, subcontractor L's admin and O's admin cannot; nobody can mark a worker outside the
 --       platform organisation
+--   O   offers: a staff broadcast holds back a worker the rule refuses and says so; a pending offer to them is refused
+--       whoever writes it, an aged care one is not; the hourly sweep expires a pending offer the rule now holds back
+--       and keeps a good one; a swap onto them gives the reason; the client portal's re-offer passes over them; roster
+--       fill suggestions apply the rule
 --   R   platform_worker_clearance: each organisation's staff see their platform workers and who is not ready; O sees
 --       none; workers and anon are refused
 --   K   the predicates stay closed to client roles
@@ -305,6 +309,112 @@ begin
   alter table public.client_attendance enable trigger user;
 end $$;
 
+-- ---- O: offers --------------------------------------------------------------------------------------------------
+do $$
+declare v text; v_j jsonb; v_s1 uuid; v_s2 uuid; v_s3 uuid; v_sa uuid; v_o uuid := gen_random_uuid(); v_pick uuid;
+begin
+  -- Open January shifts (no worker yet): s1 for the client portal's re-offer, s2 for offers, s3 for the sweep, sa aged care.
+  insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status)
+  values (pg_temp.id('tp'), pg_temp.id('c_p'), date '2027-01-12', '09:00', '11:00', 'scheduled') returning id into v_s1;
+  insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status)
+  values (pg_temp.id('tp'), pg_temp.id('c_p'), date '2027-01-13', '09:00', '11:00', 'scheduled') returning id into v_s2;
+  insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status)
+  values (pg_temp.id('tp'), pg_temp.id('c_p'), date '2027-01-20', '09:00', '11:00', 'scheduled') returning id into v_s3;
+  insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status)
+  values (pg_temp.id('tp'), pg_temp.id('c_aged'), date '2027-01-13', '13:00', '15:00', 'scheduled') returning id into v_sa;
+
+  -- O1 a staff broadcast offers the cleared worker and holds back the one in process, saying so
+  v := pg_temp.pw('p_mgr', format('select public.broadcast_shift_offer(%L, array[%L, %L]::uuid[])::text',
+                                  v_s2, pg_temp.id('e_marked_ip'), pg_temp.id('e_marked_ok')));
+  insert into pw_res values ('O1');
+  if v not like 'ok:%' then
+    insert into pw_fail values (coalesce('[O1 the broadcast failed: ' || v || ']', '[platform_worker_clearance_regression.sql:O1 failure (message had a NULL part)]'));
+  else
+    v_j := substr(v, 4)::jsonb;
+    if v_j->>'offered' is distinct from '1' or v_j->>'held_back' is distinct from '1'
+       or exists (select 1 from public.shift_offers where shift_id = v_s2 and offered_to_employee_id = pg_temp.id('e_marked_ip'))
+       or not exists (select 1 from public.shift_offers where shift_id = v_s2 and offered_to_employee_id = pg_temp.id('e_marked_ok')
+                                                           and status = 'pending') then
+      insert into pw_fail values (coalesce('[O1 the broadcast did not hold back the worker in process: ' || v || ']', '[platform_worker_clearance_regression.sql:O1b failure (message had a NULL part)]'));
+    end if;
+  end if;
+
+  -- O2 a pending offer to the worker in process is refused with the reason, whoever writes it
+  begin
+    insert into public.shift_offers (tenant_id, shift_id, offered_to_employee_id, status)
+    values (pg_temp.id('tp'), v_s2, pg_temp.id('e_marked_ip'), 'pending');
+    insert into pw_fail values ('[O2 a pending offer was written for a worker the rule holds back]');
+  exception when others then
+    if sqlstate <> '23514' or sqlerrm not like 'Cannot offer this shift: from 1 January 2027%' then
+      insert into pw_fail values (coalesce('[O2 refused for another reason: ' || sqlstate || ' ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:O2 failure (message had a NULL part)]'));
+    end if;
+  end;
+  insert into pw_res values ('O2');
+
+  -- O3 an aged care offer to the same worker is not covered
+  begin
+    insert into public.shift_offers (tenant_id, shift_id, offered_to_employee_id, status)
+    values (pg_temp.id('tp'), v_sa, pg_temp.id('e_marked_ip'), 'pending');
+  exception when others then
+    insert into pw_fail values (coalesce('[O3 an aged care offer was refused: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:O3 failure (message had a NULL part)]'));
+  end;
+  insert into pw_res values ('O3');
+
+  -- O4 the hourly sweep expires a pending offer the rule now holds back and keeps a good one: Lou's clearance runs to
+  -- 15 January, and an offer for 20 January was made earlier (written as history, triggers off).
+  set local session_replication_role = replica;
+  insert into public.shift_offers (id, tenant_id, shift_id, offered_to_employee_id, status, offered_at, expires_at)
+  values (v_o, pg_temp.id('tp'), v_s3, pg_temp.id('e_space_lapse'), 'pending', now(), now() + interval '2 days');
+  set local session_replication_role = origin;
+  begin
+    perform public.expire_stale_shift_offers();
+  exception when others then
+    insert into pw_fail values (coalesce('[O4 the sweep failed: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:O4 failure (message had a NULL part)]'));
+  end;
+  insert into pw_res values ('O4');
+  if not exists (select 1 from public.shift_offers where id = v_o and status = 'expired') then
+    insert into pw_fail values ('[O4 the sweep left a pending offer the rule holds back]');
+  end if;
+  if not exists (select 1 from public.shift_offers where shift_id = v_s2 and offered_to_employee_id = pg_temp.id('e_marked_ok')
+                                                     and status = 'pending') then
+    insert into pw_fail values ('[O4b the sweep expired the cleared worker''s offer]');
+  end if;
+
+  -- O5 a swap onto the worker in process gives the reason; onto the cleared worker, none
+  insert into pw_res values ('O5');
+  v := public._swap_blocker(pg_temp.id('e_marked_ip'), v_s2, null);
+  if v is null or v not like 'Mia Marked InProcess: from 1 January 2027%' then
+    insert into pw_fail values (coalesce('[O5 swap onto the worker in process: ' || coalesce(v, 'no blocker') || ']', '[platform_worker_clearance_regression.sql:O5 failure (message had a NULL part)]'));
+  end if;
+  if public._swap_blocker(pg_temp.id('e_marked_ok'), v_s2, null) is not null then
+    insert into pw_fail values ('[O5b a swap onto the cleared worker was blocked]');
+  end if;
+
+  -- O6 the client portal's re-offer passes over the worker in process even though they know the client best (a
+  -- completed visit with Paula in December, written as history)
+  set local session_replication_role = replica;
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_marked_ip'), date '2026-12-20', '09:00', '11:00', 'completed');
+  update public.employees set onboarding_status = 'approved'   -- the re-offer considers onboarded workers only
+   where id in (pg_temp.id('e_marked_ip'), pg_temp.id('e_marked_ok'), pg_temp.id('e_space_ok'));
+  set local session_replication_role = origin;
+  begin
+    v_pick := public._mportal_offer_next(v_s1, pg_temp.id('p_mgr'));
+    if v_pick is null or public._platform_offer_gap(v_pick, v_s1) is not null then
+      insert into pw_fail values (coalesce('[O6 the client portal re-offer picked ' || coalesce(v_pick::text, 'nobody') || ']', '[platform_worker_clearance_regression.sql:O6 failure (message had a NULL part)]'));
+    end if;
+  exception when others then
+    insert into pw_fail values (coalesce('[O6 the client portal re-offer failed: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:O6b failure (message had a NULL part)]'));
+  end;
+  insert into pw_res values ('O6');
+
+  -- O7 roster fill suggestions use the rule (they look only 14 days ahead of today, so this pins the text)
+  insert into pw_res values ('O7');
+  if pg_get_functiondef('public.suggest_roster_fills()'::regprocedure) not like '%public._platform_offer_gap(e.id, rec.id)%' then
+    insert into pw_fail values ('[O7 suggest_roster_fills does not apply the platform rule]');
+  end if;
+end $$;
+
 -- ---- M: who sets the mark -----------------------------------------------------------------------------------------
 do $$
 declare upd text := 'update public.employees set platform_worker = %s where id = %L';
@@ -365,7 +475,8 @@ do $$
 declare f text;
 begin
   foreach f in array array['public._works_through_platform(uuid)', 'public.worker_compliance_gap(uuid,date)',
-                           'public._platform_clearance_gap(uuid,date)', 'public._platform_shift_gap(uuid)', 'public._client_is_ndis(uuid)']
+                           'public._platform_clearance_gap(uuid,date)', 'public._platform_shift_gap(uuid)', 'public._client_is_ndis(uuid)',
+                           'public._platform_offer_gap(uuid,uuid)', 'public.tg_shift_offers_platform_clearance()']
   loop
     if has_function_privilege('authenticated', f, 'EXECUTE') or has_function_privilege('anon', f, 'EXECUTE') then
       insert into pw_fail values (coalesce('[K1 a client role can run ' || f || ']', '[platform_worker_clearance_regression.sql:272 failure (message had a NULL part)]'));
@@ -384,7 +495,7 @@ begin
     fails := fails || coalesce(r.msg || ' ', '[platform_worker_clearance_regression.sql:284 failure (message had a NULL part)]');
   end loop;
   select count(*) into n from pw_res;
-  if n < 48 then
+  if n < 55 then
     fails := fails || coalesce('[only ' || n || ' probes ran]', '[platform_worker_clearance_regression.sql:288 failure (message had a NULL part)]');
   end if;
   if fails is distinct from '' then

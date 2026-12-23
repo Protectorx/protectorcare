@@ -243,6 +243,92 @@ begin
   execute d;
 end $$;
 
+-- ── 3b. offers: a worker the rule holds back is not offered the shift ─────────────────────────────────────────────
+-- The condition is about who may hold themselves out on the platform as able to provide supports, so a worker it
+-- holds back must not see or be sent an offer for an NDIS shift, not only be refused when accepting one.
+
+-- The rule for one worker on one shift: the shift's day and client, any worker (not only the one rostered).
+create or replace function public._platform_offer_gap(_employee uuid, _shift uuid)
+returns text
+language sql stable security definer set search_path to 'public', 'pg_catalog' as $$
+  select case when _employee is not null and public._client_is_ndis(s.client_id)
+              then public._platform_clearance_gap(_employee, s.shift_date) end
+    from public.client_shifts s where s.id = _shift;
+$$;
+revoke all on function public._platform_offer_gap(uuid, uuid) from public, anon, authenticated;
+grant execute on function public._platform_offer_gap(uuid, uuid) to service_role;
+
+-- No pending offer to such a worker, whoever writes it (staff broadcast, the client portal's re-offer, a direct write).
+create or replace function public.tg_shift_offers_platform_clearance()
+returns trigger
+language plpgsql security definer set search_path to 'public', 'pg_catalog' as $$
+declare v_reason text;
+begin
+  if new.status is distinct from 'pending' then return new; end if;
+  v_reason := public._platform_offer_gap(new.offered_to_employee_id, new.shift_id);
+  if v_reason is not null then
+    raise exception 'Cannot offer this shift: % (screening gate — no role may override)', v_reason using errcode = '23514';
+  end if;
+  return new;
+end; $$;
+revoke all on function public.tg_shift_offers_platform_clearance() from public, anon, authenticated;
+drop trigger if exists shift_offers_platform_clearance on public.shift_offers;
+create trigger shift_offers_platform_clearance
+  before insert or update of status on public.shift_offers
+  for each row execute function public.tg_shift_offers_platform_clearance();
+
+-- The paths that choose whom to offer or suggest a shift to, patched in place on their live definitions; each
+-- replacement must apply exactly as often as stated, or the migration stops.
+--   broadcast_shift_offer (20260809120000): skips such a worker and says how many it held back ('held_back');
+--   expire_stale_shift_offers (20260807104000, hourly cron): also expires a pending offer the rule now holds back
+--     (offered before the condition, or before the clearance lapsed), so it leaves the worker's offer lists and the
+--     client portal can re-offer the shift;
+--   _mportal_offer_next (20260928150000, the client portal's re-offer) and suggest_roster_fills (20260927160000):
+--     never pick such a worker;
+--   _swap_blocker (20261028120000): a swap onto such a worker gives the reason.
+do $$
+declare r record; d text; n int;
+begin
+  for r in
+    select * from (values
+      (1, 'public.broadcast_shift_offer(uuid,uuid[],text,timestamp with time zone)',
+          'v_expires timestamptz;',
+          'v_expires timestamptz; v_held int := 0;', 1),
+      (2, 'public.broadcast_shift_offer(uuid,uuid[],text,timestamp with time zone)',
+          E'and o.offered_to_employee_id = e and o.status = ''pending'');\n',
+          E'and o.offered_to_employee_id = e and o.status = ''pending'');\n'
+          || E'    -- the platform clearance rule (20261223235300): a worker it holds back is not offered the shift\n'
+          || E'    if public._platform_offer_gap(e, p_shift_id) is not null then v_held := v_held + 1; continue; end if;\n', 1),
+      (3, 'public.broadcast_shift_offer(uuid,uuid[],text,timestamp with time zone)',
+          'jsonb_build_object(''offered'', v_n, ''expires_at'', v_expires)',
+          'jsonb_build_object(''offered'', v_n, ''expires_at'', v_expires, ''held_back'', v_held)', 2),
+      (4, 'public.expire_stale_shift_offers()',
+          E'and (expires_at <= now() or (expires_at is null and offered_at < now() - interval ''7 days''))\n',
+          E'and (expires_at <= now() or (expires_at is null and offered_at < now() - interval ''7 days'')\n'
+          || E'           or public._platform_offer_gap(offered_to_employee_id, shift_id) is not null)\n', 1),
+      (5, 'public._mportal_offer_next(uuid,uuid)',
+          'and public.worker_compliance_gap(e.id, s.shift_date) is null',
+          'and coalesce(public.worker_compliance_gap(e.id, s.shift_date), public._platform_offer_gap(e.id, s.id)) is null', 1),
+      (6, 'public.suggest_roster_fills()',
+          'and public.worker_compliance_gap(e.id, rec.shift_date) is null',
+          'and coalesce(public.worker_compliance_gap(e.id, rec.shift_date), public._platform_offer_gap(e.id, rec.id)) is null', 1),
+      (7, 'public._swap_blocker(uuid,uuid,uuid)',
+          E'    return v_name || '': '' || public.worker_compliance_gap(_emp, s.shift_date);\n  end if;\n',
+          E'    return v_name || '': '' || public.worker_compliance_gap(_emp, s.shift_date);\n  end if;\n'
+          || E'  if public._platform_offer_gap(_emp, s.id) is not null then\n'
+          || E'    return v_name || '': '' || public._platform_offer_gap(_emp, s.id);\n  end if;\n', 1)
+    ) as t(ord, sig, old, new, want)
+    order by ord
+  loop
+    d := pg_get_functiondef(r.sig::regprocedure);
+    n := (length(d) - length(replace(d, r.old, ''))) / length(r.old);
+    if n <> r.want then
+      raise exception 'C17: patch % of % expected % match(es), found %', r.ord, r.sig, r.want, n;
+    end if;
+    execute replace(d, r.old, r.new);
+  end loop;
+end $$;
+
 -- ── 4. who is affected, for the organisation's staff ───────────────────────────────────────────────────────────────
 -- Each active worker of the caller's organisation who works through the platform, their screening state, and whether
 -- they can be rostered for a support on the given day (default: 1 January 2027).
