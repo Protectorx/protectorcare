@@ -41,6 +41,12 @@ import {
   claimDeadline, claimDeliveredOn, claimNeedsLodging, levelRank, localIsoDate, type ClaimDeadline,
 } from "@/lib/claim-deadline";
 
+/** The fields of a claim row this list reads to work out its lodging deadline; the rest stay as loaded. */
+type ClaimListRow = {
+  id: string; created_at?: string | null; status?: string | null; payment_status?: string | null;
+  supports_delivered_from?: string | null; claim_date?: string | null; [column: string]: unknown;
+};
+
 const statusColors: Record<string, string> = {
   draft: "secondary",
   submitted: "default",
@@ -157,12 +163,27 @@ export default function NDISClaimsManager() {
     queryKey: ["ndis-claims"],
     meta: { errorInline: true },
     queryFn: async () => {
-      const { data, error } = await dbUntyped.from("ndis_claims")
-        .select("*, clients(name)")
-        .order("created_at", { ascending: false })
-        .limit(200);
-      if (error) throw error;
-      return data || [];
+      // The newest 200, plus every claim still to be lodged however old it is: those are the ones the bulk
+      // claim file and the deadline warnings need, and they are the first to fall out of a newest-first page.
+      const [recent, unlodged] = await Promise.all([
+        dbUntyped.from("ndis_claims")
+          .select("*, clients(name)")
+          .order("created_at", { ascending: false })
+          .limit(200),
+        dbUntyped.from("ndis_claims")
+          .select("*, clients(name)")
+          .or("and(status.eq.draft,payment_status.is.null),status.eq.rejected")
+          .order("created_at", { ascending: false })
+          .limit(2000),
+      ]);
+      if (recent.error) throw recent.error;
+      if (unlodged.error) throw unlodged.error;
+      const seen = new Set<string>();
+      const merged: ClaimListRow[] = [];
+      for (const c of [...(recent.data ?? []), ...(unlodged.data ?? [])] as typeof merged) {
+        if (!seen.has(c.id)) { seen.add(c.id); merged.push(c); }
+      }
+      return merged.sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
     },
     enabled: !!tenant,
   });
@@ -473,11 +494,11 @@ export default function NDISClaimsManager() {
   };
 
   // How long is left to lodge a claim that has not reached the NDIA yet (null once it has been lodged).
-  const deadlineOf = (c: any): ClaimDeadline | null => {
+  const deadlineOf = (c: ClaimListRow): ClaimDeadline | null => {
     const delivered = claimDeliveredOn(c);
     return claimNeedsLodging(c) && delivered ? claimDeadline(delivered, deadlineToday, orgWindowDays) : null;
   };
-  const dueSoon = claims.filter((c: any) => {
+  const dueSoon = claims.filter((c: ClaimListRow) => {
     const d = deadlineOf(c);
     return d !== null && levelRank(d.level) >= levelRank("due_soon");
   });
@@ -598,10 +619,12 @@ export default function NDISClaimsManager() {
                   <AlertTriangle className="h-4 w-4 text-warning-emphasis mt-0.5 shrink-0" />
                   <p className="text-xs">
                     {formDeadline.level === "expired"
-                      ? `This support was delivered ${formDeadline.ageDays} days ago, past the ${formDeadline.windowDays}-day claim window, so the claim will be refused. Only a Claim and Payment Enquiry to the NDIA, with evidence, can get it paid. Do not change the service date to fit the window.`
+                      ? formDeadline.ageDays > formDeadline.statutoryWindowDays
+                        ? `This support was delivered ${formDeadline.ageDays} days ago, past the ${formDeadline.statutoryWindowDays}-day claiming timeframe, so the claim will be refused here. The NDIA pays a late claim only in exceptional circumstances, through a Claim and Payment Enquiry with evidence. Do not change the service date to fit the window.`
+                        : `This support was delivered ${formDeadline.ageDays} days ago, past your organisation's own ${formDeadline.windowDays}-day claim window, so the claim will be refused here. A company admin can change that window under Claim gates. Do not change the service date to fit the window.`
                       : formDeadline.level === "past_90_days"
-                        ? `This support was delivered ${formDeadline.ageDays} days ago, before 1 Dec 2026. It can still be saved, but the NDIA checks claims older than 90 days more closely and may ask for evidence. Lodge it now.`
-                        : `Lodge this claim by ${formDeadline.deadline}: ${formDeadline.daysLeft === 0 ? "today is the last day" : `${formDeadline.daysLeft} day${formDeadline.daysLeft === 1 ? "" : "s"} left`}.`}
+                        ? `This support was delivered ${formDeadline.ageDays} days ago, before 1 Dec 2026. It can still be saved until ${formDeadline.deadline}, but it is not settled that the old two-year window still applies, and the NDIA says it is increasing its scrutiny of older claims. Lodge it now.`
+                        : `Lodge this claim by ${formDeadline.warnDeadline}: ${formDeadline.daysLeft === 0 ? "today is the last day" : `${formDeadline.daysLeft} day${formDeadline.daysLeft === 1 ? "" : "s"} left`}.`}
                   </p>
                 </div>
               )}

@@ -18,7 +18,10 @@ export function useClaimAgeing() {
         .from("ndis_claim_ageing")
         .select("*")
         .eq("tenant_id", tenant!.id)
+        // The work order, so a cut-off at the limit drops the rows with the most time left, never the last days.
+        .order("work_order", { ascending: true })
         .order("days_left", { ascending: true })
+        .order("delivered_on", { ascending: true })
         .limit(AGEING_ROW_LIMIT);
       if (error) throw error;
       return sortByUrgency((data ?? []) as AgeingRow[]);

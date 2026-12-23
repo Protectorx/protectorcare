@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { CalendarClock } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClaimDeadlineBadge } from "@/components/finance/ClaimDeadlineBadge";
-import { useClaimAgeing } from "@/hooks/use-claim-ageing";
+import { AGEING_ROW_LIMIT, useClaimAgeing } from "@/hooks/use-claim-ageing";
 import { visitDateText } from "@/lib/billing-week";
 import { summariseAgeing, type ClaimDeadlineLevel } from "@/lib/claim-deadline";
 import { NOT_COMPUTABLE, NOT_COMPUTABLE_TITLE } from "@/lib/metric-format";
@@ -21,6 +21,7 @@ export function ClaimDeadlinesCard() {
   const ageing = useClaimAgeing();
   const summary = useMemo(() => summariseAgeing(ageing.data ?? []), [ageing.data]);
   const next = summary.nextDeadline;
+  const atLeast = (ageing.data?.length ?? 0) >= AGEING_ROW_LIMIT ? "at least " : "";
 
   return (
     <Card>
@@ -35,7 +36,7 @@ export function ClaimDeadlinesCard() {
               ? "Claim deadlines could not be loaded"
               : summary.needsAction === 0
                 ? "Nothing is within 30 days of the 90-day claiming deadline"
-                : `${summary.needsAction} delivered support${summary.needsAction === 1 ? " needs" : "s need"} claiming soon`}
+                : `${atLeast}${summary.needsAction} delivered support${summary.needsAction === 1 ? " needs" : "s need"} claiming soon`}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -57,7 +58,7 @@ export function ClaimDeadlinesCard() {
             {next && (
               <p className="text-xs text-muted-foreground">
                 Next: {next.client_name ?? "Participant"}, delivered {visitDateText(next.delivered_on)}{" "}
-                <ClaimDeadlineBadge d={{ level: next.level, daysLeft: next.days_left, deadline: next.deadline }} />
+                <ClaimDeadlineBadge d={{ level: next.level, daysLeft: next.days_left, deadline: next.deadline, warnDeadline: next.warn_deadline }} />
               </p>
             )}
             <Link to="/admin/billing-ops#claim-deadlines" className="inline-block text-xs font-medium text-primary hover:underline">

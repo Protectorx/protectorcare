@@ -7,8 +7,7 @@ import { ClaimDeadlineBadge } from "@/components/finance/ClaimDeadlineBadge";
 import { AGEING_ROW_LIMIT, useClaimAgeing } from "@/hooks/use-claim-ageing";
 import { visitDateText } from "@/lib/billing-week";
 import {
-  LEVEL_LABEL, STAGE_LABEL, STAGE_NEXT_STEP, summariseAgeing,
-  type AgeingRow, type ClaimDeadlineLevel,
+  LEVEL_LABEL, STAGE_LABEL, STAGE_NEXT_STEP, ageingRowLink, summariseAgeing, type ClaimDeadlineLevel,
 } from "@/lib/claim-deadline";
 
 const money = (n: number) => new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(n);
@@ -22,13 +21,6 @@ const TILES: Array<{ level: ClaimDeadlineLevel; title: string }> = [
   { level: "ok", title: "More than 30 days left" },
   { level: "expired", title: "Deadline passed" },
 ];
-
-/** Where to act on a row: the claims list for a claim, the shift itself for a shift. */
-export function ageingRowLink(r: Pick<AgeingRow, "source_kind" | "source_id" | "delivered_on">): string {
-  return r.source_kind === "claim"
-    ? "/client-management?tab=ndis_claims"
-    : `/client-management?tab=shifts&shift=${encodeURIComponent(r.source_id)}&date=${encodeURIComponent(r.delivered_on)}`;
-}
 
 /**
  * Billing Ops: NDIS supports delivered but not yet claimed, with the days left before the 90-day claiming
@@ -56,7 +48,7 @@ export default function ClaimDeadlinesPanel() {
         as="h2"
         icon={CalendarClock}
         title="Claim deadlines"
-        description="NDIS supports delivered but not yet claimed. Since 1 Dec 2026 the NDIA pays a claim only if it is made within 90 days of the day the support was delivered."
+        description="NDIS supports delivered but not yet claimed. Since 1 Dec 2026 the NDIA does not pay a claim made more than 90 days after the support was delivered, unless exceptional circumstances apply."
         actions={
           <Button variant="outline" size="sm" onClick={() => ageing.refetch()} disabled={ageing.isFetching}>
             <RefreshCw className={`h-4 w-4 ${ageing.isFetching ? "animate-spin" : ""}`} /> Refresh
@@ -92,20 +84,22 @@ export default function ClaimDeadlinesPanel() {
           </div>
           {summary.unpriced > 0 && (
             <p className="text-xs text-muted-foreground">
-              {summary.unpriced} support{summary.unpriced === 1 ? " is" : "s are"} not billed yet, so {summary.unpriced === 1 ? "its" : "their"} value is not in the totals.
+              {summary.unpriced} support{summary.unpriced === 1 ? " has" : "s have"} no amount yet (not billed, or on an old invoice with no line for the shift), so {summary.unpriced === 1 ? "it is" : "they are"} not in the totals.
             </p>
           )}
           {summary.counts.past_90_days > 0 && (
             <p className="rounded-md border border-warning/30 bg-warning/10 p-3 text-sm">
-              Supports delivered before 1 Dec 2026 can still be saved as claims here for two years, but the NDIA checks
-              claims older than 90 days more closely and may ask for evidence before paying. Claim them now.
+              Supports delivered before 1 Dec 2026 can still be saved as claims here for two years, but it is not settled
+              that the old two-year window still applies to them, and the NDIA says it is increasing its scrutiny of older
+              claims and may ask for evidence before paying. Claim them now.
             </p>
           )}
           {summary.counts.expired > 0 && (
             <p className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm">
-              A claim made more than 90 days after the support was delivered is paid only in exceptional circumstances,
-              through a Claim and Payment Enquiry to the NDIA with evidence of why it was late. Never change a service
-              date to bring a claim inside the window.
+              A claim made more than 90 days after a support delivered from 1 Dec 2026 is paid only in exceptional
+              circumstances, through a Claim and Payment Enquiry to the NDIA with evidence of why it was late. Where only
+              your organisation&apos;s own shorter claim window has passed, a company admin can change it under Claim gates.
+              Never change a service date to bring a claim inside the window.
             </p>
           )}
           <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -119,7 +113,7 @@ export default function ClaimDeadlinesPanel() {
             )}
           </div>
           {rows.length >= AGEING_ROW_LIMIT && (
-            <p className="text-xs text-warning-emphasis">Only the first {AGEING_ROW_LIMIT} supports are shown, those with the least time left.</p>
+            <p className="text-xs text-warning-emphasis">Only the first {AGEING_ROW_LIMIT} supports are shown and counted, the most urgent first: the counts for supports with more time left, and past the deadline, may be higher.</p>
           )}
           {shown.length === 0 ? (
             <p className="rounded-lg border border-border bg-secondary/30 p-6 text-center text-sm text-muted-foreground">
@@ -138,7 +132,7 @@ export default function ClaimDeadlinesPanel() {
                   {r.claim_route === "participant_invoice" && <span className="text-xs text-muted-foreground">participant claims</span>}
                   {r.note && <span className="text-xs text-muted-foreground">{r.note}</span>}
                   <span className="ml-auto flex items-center gap-3">
-                    <ClaimDeadlineBadge d={{ level: r.level, daysLeft: r.days_left, deadline: r.deadline }} />
+                    <ClaimDeadlineBadge d={{ level: r.level, daysLeft: r.days_left, deadline: r.deadline, warnDeadline: r.warn_deadline }} />
                     <Link className="text-xs font-medium text-primary hover:underline" to={ageingRowLink(r)}>
                       {r.source_kind === "claim" ? "Open claims" : "Open shift"}
                     </Link>

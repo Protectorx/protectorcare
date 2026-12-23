@@ -31,11 +31,16 @@ export const WARN_DAYS_LEFT = { due_soon: 30, urgent: 15, final: 5 } as const;
 export const NDIA_CLAIM_DAYS = 90;
 
 export interface ClaimDeadline {
+  /** The statutory window for the delivery date: 90 days from 1 Dec 2026, 730 before. */
+  statutoryWindowDays: number;
   /** Days the claim gate allows: the statutory window, narrowed by the organisation's own setting. */
   windowDays: number;
   /** Days the warnings count against: the window, but never more than 90. */
   warnWindowDays: number;
-  /** Last day the claim gate accepts a new claim for this support (yyyy-mm-dd). */
+  /** The date to claim by: delivery plus warnWindowDays (yyyy-mm-dd). */
+  warnDeadline: string;
+  /** Last day the claim gate accepts a new claim for this support (yyyy-mm-dd). Later than warnDeadline only
+   *  for supports delivered before 1 Dec 2026. */
   deadline: string;
   /** Days from `on` to the 90-day mark (or to the narrower window). Negative once it has passed. */
   daysLeft: number;
@@ -61,9 +66,9 @@ function isoFromDayNumber(n: number): string {
  * `orgWindowDays` is claim_gate_config.claim_window_days: 0 means the statutory window only; a positive value
  * narrows it and never widens it, as in the claim gate.
  *
- * Supports delivered before 1 Dec 2026 keep the claim gate's 730-day window, but the NDIA has not said plainly
- * that the old window still applies to them, so their warnings still count against 90 days and they show as
- * past_90_days, not expired, once that mark has gone.
+ * Supports delivered before 1 Dec 2026 keep the claim gate's 730-day window, but whether the old window still
+ * applies to them is not settled, so their warnings still count against 90 days and they show as past_90_days,
+ * not expired, once that mark has gone.
  */
 export function claimDeadline(delivered: string, on: string, orgWindowDays = 0): ClaimDeadline {
   const statutory = claimWindowDaysFor(delivered.slice(0, 10));
@@ -79,7 +84,11 @@ export function claimDeadline(delivered: string, on: string, orgWindowDays = 0):
   else if (daysLeft <= WARN_DAYS_LEFT.urgent) level = "urgent";
   else if (daysLeft <= WARN_DAYS_LEFT.due_soon) level = "due_soon";
   else level = "ok";
-  return { windowDays, warnWindowDays, deadline: isoFromDayNumber(start + windowDays), daysLeft, ageDays, level };
+  return {
+    statutoryWindowDays: statutory, windowDays, warnWindowDays,
+    warnDeadline: isoFromDayNumber(start + warnWindowDays), deadline: isoFromDayNumber(start + windowDays),
+    daysLeft, ageDays, level,
+  };
 }
 
 /** Higher is more urgent. */
@@ -106,6 +115,13 @@ export const LEVEL_BADGE: Record<ClaimDeadlineLevel, "secondary" | "outline" | "
   expired: "destructive",
 };
 
+/** When to claim by, and (for supports delivered before 1 Dec 2026) how long the claim gate still accepts it. */
+export function deadlineTitle(d: Pick<ClaimDeadline, "warnDeadline" | "deadline">): string {
+  return d.deadline === d.warnDeadline
+    ? `Claim by ${d.warnDeadline}`
+    : `Claim by ${d.warnDeadline}, 90 days after delivery (the claim gate still accepts it until ${d.deadline})`;
+}
+
 /** One line saying how long is left, for a table cell or a tooltip. */
 export function daysLeftText(d: Pick<ClaimDeadline, "daysLeft" | "level" | "deadline">): string {
   if (d.level === "expired") return `Deadline passed (${d.deadline})`;
@@ -121,6 +137,7 @@ export type AgeingStage =
   | "invoice_returned"
   | "claim_missing"
   | "claim_draft"
+  | "awaiting_outcome"
   | "claim_rejected";
 
 export const STAGE_LABEL: Record<AgeingStage, string> = {
@@ -129,15 +146,17 @@ export const STAGE_LABEL: Record<AgeingStage, string> = {
   invoice_returned: "Invoice returned",
   claim_missing: "No claim made",
   claim_draft: "Claim not lodged",
+  awaiting_outcome: "Exported, no outcome",
   claim_rejected: "Claim rejected",
 };
 
 export const STAGE_NEXT_STEP: Record<AgeingStage, string> = {
-  not_invoiced: "Billing has not picked this shift up. Check the shift's alerts (price, plan or authorisation), fix the cause, and billing will retry.",
+  not_invoiced: "Billing has not picked this shift up. Check the shift's alerts (price, plan or authorisation), fix the cause, then bill it from Finance, From Shifts.",
   invoice_draft: "The shift is on an invoice that has not been issued. Issue it so the claim (or the plan manager's claim) can be made.",
-  invoice_returned: "The payer sent the invoice back. Correct it and send it again so they can claim in time.",
+  invoice_returned: "The payer or plan manager sent the invoice back. Correct it and send it again so they can claim in time.",
   claim_missing: "The invoice was issued but no NDIS claim was created. Create the claim from NDIS Claims.",
   claim_draft: "The claim is saved but has not been lodged with the NDIA. Lodge it (bulk claim file or myplace).",
+  awaiting_outcome: "The claim went into a bulk claim file a week or more ago and no payment outcome has been imported. Check the file was uploaded to myplace; if it was not, lodge it now.",
   claim_rejected: "The NDIA rejected the claim. Fix the cause and lodge it again before the deadline.",
 };
 
@@ -146,6 +165,8 @@ export interface AgeingRow {
   source_id: string;
   tenant_id: string;
   client_id: string;
+  /** The shift this support is (a claim's own shift, or the shift itself), if any. */
+  shift_id: string | null;
   client_name: string | null;
   stage: AgeingStage;
   delivered_on: string;
@@ -156,11 +177,22 @@ export interface AgeingRow {
   note: string | null;
   today: string;
   age_days: number;
+  statutory_window_days: number;
   window_days: number;
   warn_window_days: number;
+  warn_deadline: string;
   deadline: string;
   days_left: number;
   level: ClaimDeadlineLevel;
+  /** The order to work through rows: final 0, past_90_days 1, urgent 2, due_soon 3, ok 4, expired 5. */
+  work_order: number;
+}
+
+/** Where to act on a row: the claims list for a claim, the shift itself for a shift. */
+export function ageingRowLink(r: Pick<AgeingRow, "source_kind" | "source_id" | "delivered_on">): string {
+  return r.source_kind === "claim"
+    ? "/client-management?tab=ndis_claims"
+    : `/client-management?tab=shifts&shift=${encodeURIComponent(r.source_id)}&date=${encodeURIComponent(r.delivered_on)}`;
 }
 
 export interface AgeingSummary {
@@ -168,7 +200,7 @@ export interface AgeingSummary {
   counts: Record<ClaimDeadlineLevel, number>;
   /** Known dollar value at each level (rows without an amount count as zero; see `unpriced`). */
   amounts: Record<ClaimDeadlineLevel, number>;
-  /** Rows with no amount yet (not billed), at any level. */
+  /** Rows with no amount yet (not billed, or an old invoice that has no line for the shift), at any level. */
   unpriced: number;
   /** Rows that need attention now: due_soon or worse. */
   needsAction: number;
@@ -193,8 +225,8 @@ export function summariseAgeing(rows: readonly AgeingRow[]): AgeingSummary {
 }
 
 /** Order to work through: the last few days first, then what is already past 90 days but can still be claimed,
- *  then the rest by time left. Expired rows go last: they can only be paid through a Claim and Payment Enquiry. */
-const WORK_ORDER: Record<ClaimDeadlineLevel, number> = {
+ *  then the rest by time left. Expired rows go last. The same order as the view's work_order column. */
+export const WORK_ORDER: Record<ClaimDeadlineLevel, number> = {
   final: 0, past_90_days: 1, urgent: 2, due_soon: 3, ok: 4, expired: 5,
 };
 

@@ -3,8 +3,8 @@
 // supabase/tests/ndis_claim_deadline_regression.sql pins on the SQL side, so the two cannot drift apart.
 import { describe, expect, it } from "vitest";
 import {
-  claimDeadline, claimDeliveredOn, claimNeedsLodging, daysLeftText, levelRank, localIsoDate, sortByUrgency,
-  summariseAgeing, CLAIM_DEADLINE_LEVELS, type AgeingRow, type ClaimDeadlineLevel,
+  ageingRowLink, claimDeadline, claimDeliveredOn, claimNeedsLodging, daysLeftText, deadlineTitle, levelRank,
+  localIsoDate, sortByUrgency, summariseAgeing, CLAIM_DEADLINE_LEVELS, WORK_ORDER, type AgeingRow, type ClaimDeadlineLevel,
 } from "@/lib/claim-deadline";
 
 // [delivered, on, org window, window, warn window, deadline, days left, level]
@@ -43,6 +43,21 @@ describe("claimDeadline: same cases as the SQL suite", () => {
   it.each(CASES)("delivered %s, on %s, org window %i", (delivered, on, org, win, warn, deadline, left, level) => {
     const d = claimDeadline(delivered, on, org);
     expect(d).toMatchObject({ windowDays: win, warnWindowDays: warn, deadline, daysLeft: left, level });
+  });
+
+  it("gives the statutory window and the 90-day date to claim by (SQL suite D1b, D1c)", () => {
+    expect(claimDeadline("2026-10-01", "2026-12-23")).toMatchObject({
+      statutoryWindowDays: 730, windowDays: 730, warnDeadline: "2026-12-30", deadline: "2028-09-30", daysLeft: 7, level: "urgent",
+    });
+    expect(claimDeadline("2026-12-10", "2026-12-20", 30)).toMatchObject({
+      statutoryWindowDays: 90, windowDays: 30, warnDeadline: "2027-01-09", deadline: "2027-01-09",
+    });
+  });
+
+  it("says when to claim by, and how long the gate still accepts an older support", () => {
+    expect(deadlineTitle(claimDeadline("2026-12-01", "2027-01-30"))).toBe("Claim by 2027-03-01");
+    expect(deadlineTitle(claimDeadline("2026-10-01", "2026-12-23")))
+      .toBe("Claim by 2026-12-30, 90 days after delivery (the claim gate still accepts it until 2028-09-30)");
   });
 
   it("counts age in whole days, ignoring any time part", () => {
@@ -106,9 +121,10 @@ describe("helpers", () => {
 function row(over: Partial<AgeingRow>): AgeingRow {
   return {
     source_kind: "claim", source_id: Math.random().toString(36).slice(2), tenant_id: "t1", client_id: "c1",
-    client_name: "Sam", stage: "claim_draft", delivered_on: "2026-12-01", support_item_number: "01_011_0107_1_1",
-    amount: 100, claim_route: null, claim_reference: null, note: null, today: "2027-01-30", age_days: 60,
-    window_days: 90, warn_window_days: 90, deadline: "2027-03-01", days_left: 30, level: "due_soon",
+    shift_id: null, client_name: "Sam", stage: "claim_draft", delivered_on: "2026-12-01",
+    support_item_number: "01_011_0107_1_1", amount: 100, claim_route: null, claim_reference: null, note: null,
+    today: "2027-01-30", age_days: 60, statutory_window_days: 90, window_days: 90, warn_window_days: 90,
+    warn_deadline: "2027-03-01", deadline: "2027-03-01", days_left: 30, level: "due_soon", work_order: 3,
     ...over,
   };
 }
@@ -160,10 +176,22 @@ describe("sortByUrgency", () => {
     ]);
   });
 
+  it("uses the same work order as the view's work_order column", () => {
+    expect(WORK_ORDER).toEqual({ final: 0, past_90_days: 1, urgent: 2, due_soon: 3, ok: 4, expired: 5 });
+  });
+
   it("does not reorder its input", () => {
     const rows = [row({ level: "ok" }), row({ level: "final", days_left: 2 })];
     const before = rows.map((r) => r.level);
     sortByUrgency(rows);
     expect(rows.map((r) => r.level)).toEqual(before);
+  });
+});
+
+describe("ageingRowLink", () => {
+  it("links a claim to the claims list and a shift to the shift", () => {
+    expect(ageingRowLink({ source_kind: "claim", source_id: "abc", delivered_on: "2026-12-01" })).toBe("/client-management?tab=ndis_claims");
+    expect(ageingRowLink({ source_kind: "shift", source_id: "s 1", delivered_on: "2026-12-01" }))
+      .toBe("/client-management?tab=shifts&shift=s%201&date=2026-12-01");
   });
 });

@@ -1,7 +1,7 @@
 // NDIS claim deadlines through the UI (board task C03): the Billing Ops panel, the dashboard card and the
 // NDIS Claims list. The data comes from public.ndis_claim_ageing, mocked here as a PostgREST-ish chain.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AgeingRow } from "@/lib/claim-deadline";
@@ -11,10 +11,17 @@ let tables: Record<string, Res>;
 let calls: Array<{ table: string; method: string; args: unknown[] }>;
 function chain(table: string) {
   const c: Record<string, unknown> = {};
-  for (const m of ["select", "is", "order", "limit", "in", "eq", "neq", "gte", "lte"]) {
-    c[m] = (...args: unknown[]) => { calls.push({ table, method: m, args }); return c; };
+  // A query with an .or() filter reads tables["<table>:or"] when the test sets one, so two queries on one table
+  // can return different rows.
+  let key = table;
+  for (const m of ["select", "is", "order", "limit", "in", "eq", "neq", "gte", "lte", "or"]) {
+    c[m] = (...args: unknown[]) => {
+      calls.push({ table, method: m, args });
+      if (m === "or" && tables[`${table}:or`]) key = `${table}:or`;
+      return c;
+    };
   }
-  const res = () => tables[table] ?? { data: [], error: null };
+  const res = () => tables[key] ?? { data: [], error: null };
   c.maybeSingle = () => Promise.resolve({ data: (res().data as unknown[] | null)?.[0] ?? null, error: res().error });
   c.single = c.maybeSingle;
   c.then = (ok: (r: Res) => unknown, bad?: (e: unknown) => unknown) => Promise.resolve(res()).then(ok, bad);
@@ -45,16 +52,17 @@ vi.mock("@/lib/ndis-claim-repo", () => ({
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() } }));
 
-import ClaimDeadlinesPanel, { ageingRowLink } from "@/components/finance/ClaimDeadlinesPanel";
+import ClaimDeadlinesPanel from "@/components/finance/ClaimDeadlinesPanel";
 import { ClaimDeadlinesCard } from "@/components/dashboard/ClaimDeadlinesCard";
 import NDISClaimsManager from "@/components/client-management/NDISClaimsManager";
 
 function row(over: Partial<AgeingRow>): AgeingRow {
   return {
     source_kind: "claim", source_id: `id-${Math.random().toString(36).slice(2)}`, tenant_id: "t1", client_id: "c1",
-    client_name: "Sam Lee", stage: "claim_draft", delivered_on: "2026-12-01", support_item_number: "01_011_0107_1_1",
-    amount: 120, claim_route: null, claim_reference: null, note: null, today: "2027-01-30", age_days: 60,
-    window_days: 90, warn_window_days: 90, deadline: "2027-03-01", days_left: 30, level: "due_soon",
+    shift_id: null, client_name: "Sam Lee", stage: "claim_draft", delivered_on: "2026-12-01",
+    support_item_number: "01_011_0107_1_1", amount: 120, claim_route: null, claim_reference: null, note: null,
+    today: "2027-01-30", age_days: 60, statutory_window_days: 90, window_days: 90, warn_window_days: 90,
+    warn_deadline: "2027-03-01", deadline: "2027-03-01", days_left: 30, level: "due_soon", work_order: 3,
     ...over,
   };
 }
@@ -72,6 +80,9 @@ describe("Billing Ops: claim deadlines panel", () => {
     show(<ClaimDeadlinesPanel />);
     await screen.findByText(/Nothing is waiting to be claimed/);
     expect(calls).toContainEqual({ table: "ndis_claim_ageing", method: "eq", args: ["tenant_id", "t1"] });
+    // sorted by the work order first, so a cut-off at the row limit keeps the most urgent rows
+    const orders = calls.filter((c) => c.table === "ndis_claim_ageing" && c.method === "order").map((c) => c.args[0]);
+    expect(orders).toEqual(["work_order", "days_left", "delivered_on"]);
   });
 
   it("shows tiles per level and, by default, only what needs action, most urgent first", async () => {
@@ -127,7 +138,7 @@ describe("Billing Ops: claim deadlines panel", () => {
     show(<ClaimDeadlinesPanel />);
     await screen.findByText("Old One");
     expect(screen.getByRole("button", { name: /Over 90 days old/ })).toBeTruthy();
-    expect(screen.getByText(/checks claims older than 90 days more closely/)).toBeTruthy();
+    expect(screen.getByText(/increasing its scrutiny of older claims/)).toBeTruthy();
     expect(screen.getByText("40 days past the 90-day mark")).toBeTruthy();
   });
 
@@ -138,10 +149,21 @@ describe("Billing Ops: claim deadlines panel", () => {
     expect(screen.queryByText(/Nothing is waiting/)).toBeNull();
   });
 
-  it("links a claim to the claims list and a shift to the shift", () => {
-    expect(ageingRowLink({ source_kind: "claim", source_id: "abc", delivered_on: "2026-12-01" })).toBe("/client-management?tab=ndis_claims");
-    expect(ageingRowLink({ source_kind: "shift", source_id: "s 1", delivered_on: "2026-12-01" }))
-      .toBe("/client-management?tab=shifts&shift=s%201&date=2026-12-01");
+  it("a support delivered before 1 Dec 2026 shows its 90-day date and how long the gate still accepts it", async () => {
+    tables.ndis_claim_ageing = {
+      data: [row({ client_name: "Pre Dec", level: "urgent", days_left: 7, delivered_on: "2026-10-01", statutory_window_days: 730,
+                   window_days: 730, warn_deadline: "2026-12-30", deadline: "2028-09-30", work_order: 2 })],
+      error: null,
+    };
+    show(<ClaimDeadlinesPanel />);
+    const li = (await screen.findByText("Pre Dec")).closest("li")!;
+    expect(within(li).getByTitle("Claim by 2026-12-30, 90 days after delivery (the claim gate still accepts it until 2028-09-30)")).toBeTruthy();
+  });
+
+  it("says when only the first rows are shown", async () => {
+    tables.ndis_claim_ageing = { data: Array.from({ length: 2000 }, (_, i) => row({ client_name: `P${i}`, level: "final", days_left: 1, work_order: 0 })), error: null };
+    show(<ClaimDeadlinesPanel />);
+    expect(await screen.findByText(/Only the first 2000 supports are shown and counted, the most urgent first/)).toBeTruthy();
   });
 });
 
@@ -175,6 +197,12 @@ describe("Dashboard: claim deadlines card", () => {
     tables.ndis_claim_ageing = { data: [row({ level: "ok", days_left: 80 })], error: null };
     show(<ClaimDeadlinesCard />);
     expect(await screen.findByText("Nothing is within 30 days of the 90-day claiming deadline")).toBeTruthy();
+  });
+
+  it("says 'at least' when the row limit was reached", async () => {
+    tables.ndis_claim_ageing = { data: Array.from({ length: 2000 }, () => row({ level: "final", days_left: 2, work_order: 0 })), error: null };
+    show(<ClaimDeadlinesCard />);
+    expect(await screen.findByText("at least 2000 delivered supports need claiming soon")).toBeTruthy();
   });
 
   it("is not computable when the view fails to load", async () => {
@@ -226,6 +254,17 @@ describe("NDIS Claims: lodge-by deadlines", () => {
     expect(screen.getByRole("status").textContent).toContain("2 claims have 30 days or fewer left");
   });
 
+  it("loads claims still to be lodged even when they are not among the newest 200", async () => {
+    tables.ndis_claims = { data: [claim({ clients: { name: "Newest" }, supports_delivered_from: "2027-01-25", claim_date: "2027-01-25", created_at: "2027-01-25T00:00:00Z" })], error: null };
+    tables["ndis_claims:or"] = { data: [claim({ clients: { name: "Old Draft" }, created_at: "2026-12-01T00:00:00Z" })], error: null };
+    show(<NDISClaimsManager />);
+    const tr = (await screen.findByText("Old Draft")).closest("tr")!;
+    expect(within(tr).getByText("30 days left")).toBeTruthy();
+    expect(screen.getByText("Newest")).toBeTruthy();
+    expect(calls).toContainEqual({ table: "ndis_claims", method: "or", args: ["and(status.eq.draft,payment_status.is.null),status.eq.rejected"] });
+    expect(screen.getByRole("status").textContent).toContain("1 claim has 30 days or fewer left");
+  });
+
   it("the organisation's narrower window counts", async () => {
     tables.claim_gate_config = { data: [{ price_cap_mode: "warn", claim_window_days: 30, require_attendance: false }], error: null };
     tables.ndis_claims = { data: [claim({ clients: { name: "Narrow" }, supports_delivered_from: "2027-01-10", claim_date: "2027-01-10" })], error: null };
@@ -254,10 +293,26 @@ describe("NDIS Claims: lodge-by deadlines", () => {
     expect(screen.queryByTestId("claim-form-deadline")).toBeNull();
     fireEvent.change(from, { target: { value: "2026-12-01" } });   // 60 days: 30 left
     expect(screen.getByTestId("claim-form-deadline").textContent).toContain("Lodge this claim by 2027-03-01: 30 days left");
+    fireEvent.change(from, { target: { value: "2026-11-30" } });   // before 1 Dec 2026, 61 days: the 90-day date, not 2028
+    expect(screen.getByTestId("claim-form-deadline").textContent).toContain("Lodge this claim by 2027-02-28: 29 days left");
     fireEvent.change(from, { target: { value: "2026-10-01" } });   // before 1 Dec 2026, 121 days
-    expect(screen.getByTestId("claim-form-deadline").textContent).toContain("before 1 Dec 2026");
+    expect(screen.getByTestId("claim-form-deadline").textContent).toContain("before 1 Dec 2026. It can still be saved until 2028-09-30");
     fireEvent.change(from, { target: { value: "2024-12-01" } });   // past the 730-day window
-    expect(screen.getByTestId("claim-form-deadline").textContent).toContain("the claim will be refused");
-    expect(screen.getByTestId("claim-form-deadline").textContent).toContain("Do not change the service date");
+    const text = screen.getByTestId("claim-form-deadline").textContent;
+    expect(text).toContain("past the 730-day claiming timeframe, so the claim will be refused here");
+    expect(text).toContain("Claim and Payment Enquiry");
+    expect(text).toContain("Do not change the service date");
+  });
+
+  it("the form says when only the organisation's own window has passed", async () => {
+    tables.claim_gate_config = { data: [{ price_cap_mode: "warn", claim_window_days: 30, require_attendance: false }], error: null };
+    tables.ndis_claims = { data: [], error: null };
+    show(<NDISClaimsManager />);
+    fireEvent.click(await screen.findByRole("button", { name: /New Claim/ }));
+    const from = (await screen.findByText("Service from *")).parentElement!.querySelector("input")!;
+    fireEvent.change(from, { target: { value: "2026-12-21" } });   // 40 days, statutory 90, organisation 30
+    await waitFor(() => expect(screen.getByTestId("claim-form-deadline").textContent)
+      .toContain("past your organisation's own 30-day claim window"));
+    expect(screen.getByTestId("claim-form-deadline").textContent).not.toContain("Claim and Payment Enquiry");
   });
 });
