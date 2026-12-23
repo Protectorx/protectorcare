@@ -29,7 +29,7 @@ begin
   -- ---- R: reference data ------------------------------------------------------------------------
   select count(*) into v_n from public.sah_service_types;
   if v_n is distinct from 14 then
-    fails := fails || coalesce(format('[R1 expected the 14 official service types, got %s] ', v_n), '[sah_contribution_category_regression.sql:31 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[R1 expected the 14 official service types, got %s] ', v_n), '[sah_contribution_category_regression.sql:32 failure (message had a NULL part)]');
   end if;
 
   for r in select * from (values
@@ -52,7 +52,7 @@ begin
   loop
     v_txt := public.sah_contribution_category(r.t, r.cat, r.d);
     if v_txt is distinct from r.want then
-      fails := fails || coalesce(format('[%s: got %s, want %s] ', r.label, coalesce(v_txt, 'NULL'), r.want), '[sah_contribution_category_regression.sql:56 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[%s: got %s, want %s] ', r.label, coalesce(v_txt, 'NULL'), r.want), '[sah_contribution_category_regression.sql:55 failure (message had a NULL part)]');
     end if;
   end loop;
 
@@ -60,14 +60,14 @@ begin
   if public.sah_contribution_category('personal_care', 'independence', null) is not null
      or public.sah_contribution_category(null, 'mx-something', date '2026-10-01') is not null
      or public.sah_contribution_category(null, null, date '2026-10-01') is not null then
-    fails := fails || coalesce('[R3 a missing date or an unknown category resolved to a category] ', '[sah_contribution_category_regression.sql:64 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R3 a missing date or an unknown category resolved to a category] ', '[sah_contribution_category_regression.sql:63 failure (message had a NULL part)]');
   end if;
 
   -- R4: the periods of one service type cannot overlap.
   begin
     insert into public.sah_service_type_categories (service_type, contribution_category, effective_from, effective_to, source, verified_on)
     values ('personal_care', 'everyday_living', date '2026-09-15', date '2026-10-15', 'test', current_date);
-    fails := fails || coalesce('[R4 an overlapping category period for personal care was accepted] ', '[sah_contribution_category_regression.sql:71 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R4 an overlapping category period for personal care was accepted] ', '[sah_contribution_category_regression.sql:70 failure (message had a NULL part)]');
   exception when exclusion_violation then null;
   end;
 
@@ -75,7 +75,7 @@ begin
   begin
     insert into public.sah_price_guide (tenant_id, service_code, service_name, service_category, service_type, price_cap, effective_from)
     select id, 'X', 'X', 'independence', 'not_a_type', 1, date '2026-01-01' from public.tenants limit 1;
-    fails := fails || coalesce('[R5 a price row named an unknown service type] ', '[sah_contribution_category_regression.sql:79 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R5 a price row named an unknown service type] ', '[sah_contribution_category_regression.sql:78 failure (message had a NULL part)]');
   exception when foreign_key_violation then null;
   end;
 
@@ -122,8 +122,10 @@ begin
     (v_a, 'independence',    'self_funded',    50,   date '2025-11-01'),
     (v_b, 'independence',    'full_pensioner', 5,    date '2025-11-01');
 
-  -- Shifts and delivered services (fixture rows: triggers off while they are written).
+  -- Shifts and delivered services (fixture rows: triggers off while they are written; each shift in its own
+  -- hour so the worker is never double-booked either way).
   set local session_replication_role = replica;
+  v_n := 0;
   for r in select * from (values
       ('pc_sep',   v_fp,   'SAH-PC',        date '2026-09-30', 2::numeric, 90::numeric),
       ('pc_oct',   v_fp,   'SAH-PC',        date '2026-10-01', 2,          80),
@@ -139,8 +141,9 @@ begin
       ('unk',      v_fp,   'community_access', date '2026-10-07', 1,       50)
     ) v(k, client, svc, d, hrs, rate)
   loop
+    v_n := v_n + 1;
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, segment, service_type)
-    values (v_a, r.client, v_emp, r.d, '09:00', '11:00', 'completed', 'aged_care', r.svc) returning id into v_sh;
+    values (v_a, r.client, v_emp, r.d, make_time(6 + v_n, 0, 0), make_time(6 + v_n, 50, 0), 'completed', 'aged_care', r.svc) returning id into v_sh;
     insert into public.service_records (tenant_id, client_id, shift_id, employee_id, service_date, service_type, hours, rate, total, status)
     values (v_a, r.client, v_sh, v_emp, r.d, r.svc, r.hrs, r.rate, r.hrs * r.rate, 'approved') returning id into v_sh;
     case r.k
@@ -177,7 +180,7 @@ begin
        or q.contribution_category is distinct from r.cat or q.unit_price is distinct from r.up or q.total is distinct from r.tot
        or q.contribution_percent is distinct from r.pct or q.participant_contribution is distinct from r.contrib
        or q.subsidy_amount is distinct from r.subsidy or q.problem is distinct from r.problem then
-      fails := fails || coalesce(format('[%s: got %s] ', r.label, to_jsonb(q)), '[sah_contribution_category_regression.sql:178 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[%s: got %s] ', r.label, to_jsonb(q)), '[sah_contribution_category_regression.sql:183 failure (message had a NULL part)]');
     end if;
   end loop;
 
@@ -185,31 +188,31 @@ begin
   select * into q from public.sah_quote_service_records(array[s_raw_pc]);
   if q.service_type is distinct from 'personal_care' or q.contribution_category is distinct from 'clinical'
      or q.problem is distinct from 'no_price_cap' or q.participant_contribution is distinct from 0::numeric then
-    fails := fails || coalesce(format('[Q7 an unpriced personal care record: %s] ', to_jsonb(q)), '[sah_contribution_category_regression.sql:186 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[Q7 an unpriced personal care record: %s] ', to_jsonb(q)), '[sah_contribution_category_regression.sql:191 failure (message had a NULL part)]');
   end if;
 
   -- Q8-Q10: what cannot be priced has no contribution (NULL), never 0.
   select * into q from public.sah_quote_service_records(array[s_noclass]);
   if q.problem is distinct from 'no_means_test_class' or q.participant_contribution is not null or q.subsidy_amount is not null then
-    fails := fails || coalesce(format('[Q8 a client with no means-test class: %s] ', to_jsonb(q)), '[sah_contribution_category_regression.sql:192 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[Q8 a client with no means-test class: %s] ', to_jsonb(q)), '[sah_contribution_category_regression.sql:197 failure (message had a NULL part)]');
   end if;
   select * into q from public.sah_quote_service_records(array[s_sf_da]);
   if q.problem is distinct from 'no_contribution_rate' or q.participant_contribution is not null then
-    fails := fails || coalesce(format('[Q9 no rate for the client''s class and category: %s] ', to_jsonb(q)), '[sah_contribution_category_regression.sql:196 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[Q9 no rate for the client''s class and category: %s] ', to_jsonb(q)), '[sah_contribution_category_regression.sql:201 failure (message had a NULL part)]');
   end if;
   select * into q from public.sah_quote_service_records(array[s_unk]);
   if q.problem is distinct from 'no_price_cap' or q.contribution_category is not null or q.participant_contribution is not null then
-    fails := fails || coalesce(format('[Q10 a service that is neither priced nor a known type: %s] ', to_jsonb(q)), '[sah_contribution_category_regression.sql:200 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[Q10 a service that is neither priced nor a known type: %s] ', to_jsonb(q)), '[sah_contribution_category_regression.sql:205 failure (message had a NULL part)]');
   end if;
 
   -- Q11: another organisation's record is not quoted, and the batch returns only the caller's rows.
   select count(*) into v_n from public.sah_quote_service_records(array[s_b, s_pc_oct, s_pc_sep]);
   if v_n is distinct from 2 then
-    fails := fails || coalesce(format('[Q11 tenant B''s record was quoted to tenant A (rows: %s)] ', v_n), '[sah_contribution_category_regression.sql:206 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[Q11 tenant B''s record was quoted to tenant A (rows: %s)] ', v_n), '[sah_contribution_category_regression.sql:211 failure (message had a NULL part)]');
   end if;
   select count(*) into v_n from public.sah_quote_service_records(null);
   if v_n is distinct from 0 then
-    fails := fails || coalesce(format('[Q12 a null id list returned rows: %s] ', v_n), '[sah_contribution_category_regression.sql:210 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[Q12 a null id list returned rows: %s] ', v_n), '[sah_contribution_category_regression.sql:215 failure (message had a NULL part)]');
   end if;
 
   perform set_config('role', 'postgres', true);
@@ -221,10 +224,11 @@ begin
                                        quantity, unit, unit_price, participant_contribution, subsidy_amount, total, status)
   values (v_a, v_fp, 'SAHC-SENT', 'SAH-PC', 'independence', date '2026-10-01', date '2026-10-01', 2, 'Hour', 80, 11.20, 148.80, 160, 'submitted')
   returning id into c_sent;
-  -- c_ok: personal care on 30 Sep, correctly at 7%.
-  insert into public.aged_care_claims (tenant_id, client_id, claim_reference, service_record_id, service_code, service_category, service_date_from, service_date_to,
+  -- c_ok: personal care on 30 Sep, correctly at 7%, as this change builds it (service type and rate recorded).
+  insert into public.aged_care_claims (tenant_id, client_id, claim_reference, service_record_id, service_code, service_category, sah_service_type,
+                                       contribution_percent, service_date_from, service_date_to,
                                        quantity, unit, unit_price, participant_contribution, subsidy_amount, total, status)
-  values (v_a, v_fp, 'SAHC-OK', s_pc_sep, 'SAH-PC', 'independence', date '2026-09-30', date '2026-09-30', 2, 'Hour', 80, 11.20, 148.80, 160, 'draft')
+  values (v_a, v_fp, 'SAHC-OK', s_pc_sep, 'SAH-PC', 'independence', 'personal_care', 7, date '2026-09-30', date '2026-09-30', 2, 'Hour', 80, 11.20, 148.80, 160, 'draft')
   returning id into c_ok;
   -- c_draft: personal care on 1 Oct built with the old rule.
   insert into public.aged_care_claims (tenant_id, client_id, claim_reference, service_record_id, service_code, service_category, service_date_from, service_date_to,
@@ -264,33 +268,33 @@ begin
   select * into q from public.sah_recheck_claims(array[c_sent]);
   if q.claim_id is null or q.contribution_mismatch is distinct from true or q.expected_contribution is distinct from 0::numeric
      or q.expected_subsidy is distinct from 160::numeric or q.contribution_category is distinct from 'clinical' or q.problem is not null then
-    fails := fails || coalesce(format('[K1 a submitted claim charging 7%% for personal care on 1 Oct is not flagged: %s] ', to_jsonb(q)), '[sah_contribution_category_regression.sql:266 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[K1 a submitted claim charging 7%% for personal care on 1 Oct is not flagged: %s] ', to_jsonb(q)), '[sah_contribution_category_regression.sql:271 failure (message had a NULL part)]');
   end if;
   select * into q from public.sah_recheck_claims(array[c_ok]);
   if q.contribution_mismatch is distinct from false or q.expected_contribution is distinct from 11.20::numeric or q.problem is not null then
-    fails := fails || coalesce(format('[K2 a correct 30 Sep personal care claim is flagged: %s] ', to_jsonb(q)), '[sah_contribution_category_regression.sql:270 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[K2 a correct 30 Sep personal care claim is flagged: %s] ', to_jsonb(q)), '[sah_contribution_category_regression.sql:275 failure (message had a NULL part)]');
   end if;
   select * into q from public.sah_recheck_claims(array[c_exported]);
   if q.contribution_mismatch is distinct from true or q.expected_contribution is distinct from 25.20::numeric or q.price_cap is distinct from 75::numeric then
-    fails := fails || coalesce(format('[K3 an exported claim with no contribution is not flagged, or the 1 Oct cap was not used: %s] ', to_jsonb(q)), '[sah_contribution_category_regression.sql:274 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[K3 an exported claim with no contribution is not flagged, or the 1 Oct cap was not used: %s] ', to_jsonb(q)), '[sah_contribution_category_regression.sql:279 failure (message had a NULL part)]');
   end if;
   select * into q from public.sah_recheck_claims(array[c_span]);
   if q.problem is distinct from 'category_changes_within_dates' then
-    fails := fails || coalesce(format('[K4 a personal care line across 1 Oct is not refused: %s] ', to_jsonb(q)), '[sah_contribution_category_regression.sql:278 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[K4 a personal care line across 1 Oct is not refused: %s] ', to_jsonb(q)), '[sah_contribution_category_regression.sql:283 failure (message had a NULL part)]');
   end if;
   select * into q from public.sah_recheck_claims(array[c_noclass]);
   if q.problem is distinct from 'no_means_test_class' or q.expected_contribution is not null or q.contribution_mismatch is distinct from false then
-    fails := fails || coalesce(format('[K5 a claim for a client with no class: %s] ', to_jsonb(q)), '[sah_contribution_category_regression.sql:282 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[K5 a claim for a client with no class: %s] ', to_jsonb(q)), '[sah_contribution_category_regression.sql:287 failure (message had a NULL part)]');
   end if;
   select count(*) into v_n from public.sah_recheck_claims(array[c_b, c_ok]);
   if v_n is distinct from 1 then
-    fails := fails || coalesce(format('[K6 tenant B''s claim was rechecked for tenant A (rows: %s)] ', v_n), '[sah_contribution_category_regression.sql:286 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[K6 tenant B''s claim was rechecked for tenant A (rows: %s)] ', v_n), '[sah_contribution_category_regression.sql:291 failure (message had a NULL part)]');
   end if;
 
   -- ---- P: reprice --------------------------------------------------------------------------------
   v_j := public.sah_reprice_draft_claims(array[c_sent, c_ok, c_draft, c_valid, c_exported, c_noclass, c_b]);
   if v_j is distinct from '{"repriced": 3, "unchanged": 1, "not_draft": 2}'::jsonb then
-    fails := fails || coalesce(format('[P1 reprice counts: %s] ', v_j), '[sah_contribution_category_regression.sql:292 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P1 reprice counts: %s] ', v_j), '[sah_contribution_category_regression.sql:297 failure (message had a NULL part)]');
   end if;
   perform set_config('role', 'postgres', true);
   reset role;
@@ -299,42 +303,42 @@ begin
   if r.participant_contribution is distinct from 0::numeric or r.subsidy_amount is distinct from 160::numeric
      or r.service_category is distinct from 'clinical' or r.sah_service_type is distinct from 'personal_care'
      or r.contribution_percent is distinct from 0::numeric or r.status is distinct from 'draft' then
-    fails := fails || coalesce(format('[P2 the 1 Oct personal care draft was not repriced: %s] ', to_jsonb(r)), '[sah_contribution_category_regression.sql:301 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P2 the 1 Oct personal care draft was not repriced: %s] ', to_jsonb(r)), '[sah_contribution_category_regression.sql:306 failure (message had a NULL part)]');
   end if;
   select * into r from public.aged_care_claims where id = c_valid;
   if r.participant_contribution is distinct from 0::numeric or r.status is distinct from 'draft' then
-    fails := fails || coalesce(format('[P3 a repriced validated claim must go back to draft: %s] ', to_jsonb(r)), '[sah_contribution_category_regression.sql:305 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P3 a repriced validated claim must go back to draft: %s] ', to_jsonb(r)), '[sah_contribution_category_regression.sql:310 failure (message had a NULL part)]');
   end if;
   select * into r from public.aged_care_claims where id = c_noclass;
   if r.participant_contribution is not null or r.subsidy_amount is not null then
-    fails := fails || coalesce(format('[P4 a claim that cannot be priced kept a contribution of 0: %s] ', to_jsonb(r)), '[sah_contribution_category_regression.sql:309 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P4 a claim that cannot be priced kept a contribution of 0: %s] ', to_jsonb(r)), '[sah_contribution_category_regression.sql:314 failure (message had a NULL part)]');
   end if;
   select * into r from public.aged_care_claims where id = c_sent;
   if r.participant_contribution is distinct from 11.20::numeric or r.status is distinct from 'submitted' then
-    fails := fails || coalesce(format('[P5 a submitted claim was changed: %s] ', to_jsonb(r)), '[sah_contribution_category_regression.sql:313 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P5 a submitted claim was changed: %s] ', to_jsonb(r)), '[sah_contribution_category_regression.sql:318 failure (message had a NULL part)]');
   end if;
   select * into r from public.aged_care_claims where id = c_exported;
   if r.participant_contribution is distinct from 0::numeric or r.status is distinct from 'exported' then
-    fails := fails || coalesce(format('[P6 an exported claim was changed: %s] ', to_jsonb(r)), '[sah_contribution_category_regression.sql:317 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P6 an exported claim was changed: %s] ', to_jsonb(r)), '[sah_contribution_category_regression.sql:322 failure (message had a NULL part)]');
   end if;
   select * into r from public.aged_care_claims where id = c_b;
   if r.participant_contribution is distinct from 4::numeric then
-    fails := fails || coalesce(format('[P7 tenant A repriced tenant B''s claim: %s] ', to_jsonb(r)), '[sah_contribution_category_regression.sql:321 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P7 tenant A repriced tenant B''s claim: %s] ', to_jsonb(r)), '[sah_contribution_category_regression.sql:326 failure (message had a NULL part)]');
   end if;
   select count(*) into v_n from public.aged_care_claim_events
    where claim_id in (c_draft, c_valid, c_noclass) and event_type = 'repriced' and created_by = v_admin;
   if v_n is distinct from 3 then
-    fails := fails || coalesce(format('[P8 expected 3 repriced events, got %s] ', v_n), '[sah_contribution_category_regression.sql:326 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P8 expected 3 repriced events, got %s] ', v_n), '[sah_contribution_category_regression.sql:331 failure (message had a NULL part)]');
   end if;
   select count(*) into v_n from public.audit_logs
    where entity_id in (c_draft, c_valid, c_noclass) and action = 'sah_claim_repriced' and user_id = v_admin
      and (old_data ->> 'participant_contribution') is not null;
   if v_n is distinct from 3 then
-    fails := fails || coalesce(format('[P9 expected 3 audit rows with the old amounts, got %s] ', v_n), '[sah_contribution_category_regression.sql:332 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P9 expected 3 audit rows with the old amounts, got %s] ', v_n), '[sah_contribution_category_regression.sql:337 failure (message had a NULL part)]');
   end if;
   select count(*) into v_n from public.aged_care_claim_events where claim_id = c_ok and event_type = 'repriced';
   if v_n is distinct from 0 then
-    fails := fails || coalesce('[P10 an unchanged claim was logged as repriced] ', '[sah_contribution_category_regression.sql:336 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P10 an unchanged claim was logged as repriced] ', '[sah_contribution_category_regression.sql:341 failure (message had a NULL part)]');
   end if;
 
   -- ---- A: who may call what ------------------------------------------------------------------------
@@ -343,42 +347,42 @@ begin
   perform set_config('role', 'authenticated', true);
   begin
     perform * from public.sah_quote_service_records(array[s_pc_oct]);
-    fails := fails || coalesce('[A1a a worker quoted service records] ', '[sah_contribution_category_regression.sql:345 failure (message had a NULL part)]');
+    fails := fails || coalesce('[A1a a worker quoted service records] ', '[sah_contribution_category_regression.sql:350 failure (message had a NULL part)]');
   exception when insufficient_privilege then null;
   end;
   begin
     perform * from public.sah_recheck_claims(array[c_ok]);
-    fails := fails || coalesce('[A1b a worker rechecked claims] ', '[sah_contribution_category_regression.sql:350 failure (message had a NULL part)]');
+    fails := fails || coalesce('[A1b a worker rechecked claims] ', '[sah_contribution_category_regression.sql:355 failure (message had a NULL part)]');
   exception when insufficient_privilege then null;
   end;
   begin
     perform public.sah_reprice_draft_claims(array[c_span]);
-    fails := fails || coalesce('[A1c a worker repriced claims] ', '[sah_contribution_category_regression.sql:355 failure (message had a NULL part)]');
+    fails := fails || coalesce('[A1c a worker repriced claims] ', '[sah_contribution_category_regression.sql:360 failure (message had a NULL part)]');
   exception when insufficient_privilege then null;
   end;
   -- A2: the internal quote is not callable by a client role, even an administrator.
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
   begin
     perform * from public._sah_line_quote(v_a, v_fp, 'SAH-PC', date '2026-10-01', 1, 80);
-    fails := fails || coalesce('[A2 authenticated can call _sah_line_quote] ', '[sah_contribution_category_regression.sql:362 failure (message had a NULL part)]');
+    fails := fails || coalesce('[A2 authenticated can call _sah_line_quote] ', '[sah_contribution_category_regression.sql:367 failure (message had a NULL part)]');
   exception when insufficient_privilege then null;
   end;
   -- A3: the reference data is read-only to clients.
   begin
     insert into public.sah_service_type_categories (service_type, contribution_category, effective_from, source, verified_on)
     values ('meals', 'clinical', date '2030-01-01', 'x', current_date);
-    fails := fails || coalesce('[A3 authenticated wrote sah_service_type_categories] ', '[sah_contribution_category_regression.sql:369 failure (message had a NULL part)]');
+    fails := fails || coalesce('[A3 authenticated wrote sah_service_type_categories] ', '[sah_contribution_category_regression.sql:374 failure (message had a NULL part)]');
   exception when insufficient_privilege then null;
   end;
   select count(*) into v_n from public.sah_service_type_categories where service_type = 'personal_care';
   if v_n is distinct from 2 then
-    fails := fails || coalesce(format('[A4 authenticated cannot read the category periods (personal care rows: %s)] ', v_n), '[sah_contribution_category_regression.sql:374 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[A4 authenticated cannot read the category periods (personal care rows: %s)] ', v_n), '[sah_contribution_category_regression.sql:379 failure (message had a NULL part)]');
   end if;
   -- A5: tenant B's administrator sees only tenant B.
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin_b, 'role', 'authenticated')::text, true);
   select count(*) into v_n from public.sah_recheck_claims(array[c_sent, c_ok, c_b]);
   if v_n is distinct from 1 then
-    fails := fails || coalesce(format('[A5 tenant B''s administrator rechecked %s claims, expected only its own] ', v_n), '[sah_contribution_category_regression.sql:380 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[A5 tenant B''s administrator rechecked %s claims, expected only its own] ', v_n), '[sah_contribution_category_regression.sql:385 failure (message had a NULL part)]');
   end if;
   perform set_config('role', 'postgres', true);
   reset role;
@@ -388,7 +392,7 @@ begin
      or has_function_privilege('anon', 'public.sah_recheck_claims(uuid[])', 'execute')
      or has_function_privilege('anon', 'public.sah_reprice_draft_claims(uuid[])', 'execute')
      or has_function_privilege('anon', 'public._sah_line_quote(uuid, uuid, text, date, numeric, numeric)', 'execute') then
-    fails := fails || coalesce('[A6 anon can execute a Support at Home pricing function] ', '[sah_contribution_category_regression.sql:390 failure (message had a NULL part)]');
+    fails := fails || coalesce('[A6 anon can execute a Support at Home pricing function] ', '[sah_contribution_category_regression.sql:395 failure (message had a NULL part)]');
   end if;
 
   if fails is distinct from '' then
