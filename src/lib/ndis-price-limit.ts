@@ -12,7 +12,7 @@ export interface PriceLimit {
 }
 
 /** NDIS support item numbers, including the suffixed forms (e.g. 01_801_0138_1_1_ADL). */
-export const SUPPORT_ITEM_RE = /^\d{2}_\d{3}_\d{4}_\d_\d(_[A-Z]+)?$/;
+export const SUPPORT_ITEM_RE = /^\d{2}_[0-9A-Z]{3,9}_\d{4}_\d_\d(_[A-Z]+)?$/;
 
 /** The first row of an RPC that returns a table (PostgREST gives an array). */
 export function firstLimit(rows: PriceLimit[] | PriceLimit | null | undefined): PriceLimit | null {
@@ -34,17 +34,33 @@ export function registrationLimitNote(limit: PriceLimit | null | undefined): str
   return null;
 }
 
+const same = (a: number, b: number) => Math.abs(a - b) < 0.005;
+
 /**
- * The price to pre-fill once the registration cap is known: when the form still holds one of the item's
- * published (registered) prices and the cap for this provider is lower, the cap. A price the user typed
- * themselves is left alone, as is a price already at or below the cap. null = no change.
+ * The price to pre-fill once the registration cap is known. It only ever moves a price this screen put
+ * there: one of the item's published (registered) prices, or the cap it pre-filled last time
+ * (`previousPrefill`, e.g. before the region changed). A price the user typed is left alone.
+ * - unregistered: a published price above the cap goes down to the cap; an earlier pre-filled cap
+ *   follows the new cap.
+ * - registered / not differentiated: an earlier pre-filled cap goes back to the registered cap.
+ * null = no change.
  */
 export function prefillForLimit(
   limit: PriceLimit | null | undefined, current: string, published: Array<number | null | undefined>,
+  previousPrefill?: string | null,
 ): string | null {
-  if (!limit || limit.basis !== "unregistered" || limit.cap == null) return null;
+  if (!limit) return null;
   const price = Number(current);
   if (current.trim() === "" || !Number.isFinite(price)) return null;
-  if (!published.some((p) => p != null && Math.abs(Number(p) - price) < 0.005)) return null;
-  return price > limit.cap ? String(limit.cap) : null;
+  const ours = previousPrefill != null && previousPrefill.trim() !== "" && same(Number(previousPrefill), price);
+  const isPublished = published.some((p) => p != null && same(Number(p), price));
+  if (!ours && !isPublished) return null;
+  if (limit.basis === "unregistered" && limit.cap != null) {
+    if (same(price, limit.cap)) return null;
+    return ours || price > limit.cap ? String(limit.cap) : null;
+  }
+  if (ours && limit.basis !== "registered_only" && limit.registered_cap != null && !same(price, limit.registered_cap)) {
+    return String(limit.registered_cap);
+  }
+  return null;
 }

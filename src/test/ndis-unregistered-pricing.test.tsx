@@ -26,6 +26,8 @@ import { RegistrationGroupsCard } from "@/components/admin/RegistrationGroupsCar
 import { RegistrationGroupsAdmin } from "@/components/admin/RegistrationGroupsAdmin";
 import { describeGroupPeriod, isRegistrationGroup } from "@/lib/registration-groups";
 import { SUPPORT_ITEM_RE, firstLimit, prefillForLimit, registrationLimitNote, type PriceLimit } from "@/lib/ndis-price-limit";
+import { bulkRowFromClaim, validateClaimRow, type NdisClaimRow } from "@/lib/ndis-bulk-claim";
+import { markThenKeep } from "@/lib/ndis-claim-export";
 
 const wrap = (ui: ReactNode) => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -204,5 +206,84 @@ describe("registration groups by organisation (Protector & Care)", () => {
     // Opening an organisation shows its editable groups card.
     fireEvent.click(screen.getByRole("button", { name: /Blue Care Co/ }));
     await screen.findByRole("button", { name: /Record/ });
+  });
+});
+
+describe("NDIA bulk file and the registration cap stamped on the claim", () => {
+  const guide = new Map([["04_104_0125_6_1", { priceNational: 73.58, priceRemote: 103.01, priceVeryRemote: 110.37, unit: "H" }],
+                         ["01_801_0138_1_1", { priceNational: 73.58, priceRemote: 103.01, priceVeryRemote: 110.37, unit: "H" }]]);
+  const row = (o: Partial<NdisClaimRow> = {}): NdisClaimRow => ({
+    registrationNumber: "4050001234", ndisNumber: "430000001", supportsDeliveredFrom: "04/01/2027",
+    supportsDeliveredTo: "04/01/2027", supportNumber: "04_104_0125_6_1", claimReference: "CLM-1", quantity: 1,
+    hours: 1, unitPrice: 73.58, gstCode: "P2", claimType: "", ...o,
+  });
+
+  it("refuses a row above the unregistered cap even though the price guide allows it", () => {
+    const r = validateClaimRow(row({ capBasis: "unregistered", capAtClaim: 58.86 }), guide);
+    expect(r.valid).toBe(false);
+    expect(r.errors.map((e) => e.message).join(" ")).toMatch(/exceeds the limit of 58\.86 for 04_104_0125_6_1 for a provider not registered for registration group 0125/);
+    expect(validateClaimRow(row({ capBasis: "unregistered", capAtClaim: 58.86, unitPrice: 58.86 }), guide).valid).toBe(true);
+  });
+
+  it("refuses a registered-only item for an organisation without the group, at any price", () => {
+    const r = validateClaimRow(row({ supportNumber: "01_801_0138_1_1", unitPrice: 10, capBasis: "registered_only", capAtClaim: 73.58 }), guide);
+    expect(r.valid).toBe(false);
+    expect(r.errors[0].message).toMatch(/registration group 0138/);
+  });
+
+  it("leaves registered, exempt and older claims to the price guide", () => {
+    expect(validateClaimRow(row({ capBasis: "registered", capAtClaim: 73.58 }), guide).valid).toBe(true);
+    expect(validateClaimRow(row({ capBasis: "not_differentiated", capAtClaim: 73.58 }), guide).valid).toBe(true);
+    expect(validateClaimRow(row(), guide).valid).toBe(true);
+  });
+
+  it("the bulk row carries the stamped cap and basis from the claim", () => {
+    const b = bulkRowFromClaim({ id: "c1", unit_price: 73.58, support_item_number: "04_104_0125_6_1", supports_delivered_from: "2027-01-04",
+                                 price_cap_at_claim: "58.86", price_cap_basis: "unregistered" },
+                               { registrationNumber: "4050001234", abn: "", ndisNumber: "430000001", claimReference: "CLM-1" });
+    expect(b.capAtClaim).toBe(58.86);
+    expect(b.capBasis).toBe("unregistered");
+    expect(validateClaimRow(b, guide).valid).toBe(false);
+  });
+});
+
+describe("export marks claims first and keeps only what the database accepted", () => {
+  it("splits accepted and refused claims, including thrown errors", async () => {
+    const rows = [{ id: "a" }, { id: "b" }, { id: "c" }];
+    const { accepted, refused } = await markThenKeep(rows, async (r) => {
+      if (r.id === "b") return { error: { message: "This claim was priced for a provider registered for registration group 0107" } };
+      if (r.id === "c") throw new Error("network");
+      return { error: null };
+    });
+    expect(accepted.map((r) => r.id)).toEqual(["a"]);
+    expect(refused.map((r) => [r.row.id, r.message])).toEqual([
+      ["b", "This claim was priced for a provider registered for registration group 0107"], ["c", "network"],
+    ]);
+  });
+});
+
+describe("pre-filled price follows the registration cap across region changes", () => {
+  const nat: PriceLimit = { cap: 58.86, registered_cap: 73.58, basis: "unregistered", registration_group: "0125" };
+  const rem: PriceLimit = { cap: 82.4, registered_cap: 103.01, basis: "unregistered", registration_group: "0125" };
+  const published = [73.58, 103.01, 110.37];
+
+  it("an earlier pre-filled cap follows the new region's cap", () => {
+    expect(prefillForLimit(rem, "58.86", published, "58.86")).toBe("82.4");
+    expect(prefillForLimit(nat, "82.4", published, "82.4")).toBe("58.86");
+  });
+
+  it("an earlier pre-filled cap goes back to the registered cap when the cap is no longer lower", () => {
+    expect(prefillForLimit({ ...nat, basis: "registered", cap: 73.58 }, "58.86", published, "58.86")).toBe("73.58");
+    expect(prefillForLimit({ ...nat, basis: "registered_only", cap: null }, "58.86", published, "58.86")).toBeNull();
+  });
+
+  it("a price the user typed is never moved", () => {
+    expect(prefillForLimit(rem, "60", published, "58.86")).toBeNull();
+    expect(prefillForLimit({ ...nat, basis: "registered", cap: 73.58 }, "60", published, "58.86")).toBeNull();
+  });
+
+  it("capital and other long item numbers are item numbers", () => {
+    expect(SUPPORT_ITEM_RE.test("05_221203111_0103_1_2")).toBe(true);
+    expect(SUPPORT_ITEM_RE.test("03_040000111_0103_1_1")).toBe(true);
   });
 });

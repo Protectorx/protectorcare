@@ -46,9 +46,9 @@
 --   stamped 'registered' leaves draft (exported, submitted or paid), the registration is checked again:
 --   a group removed or ended since the claim was priced re-prices it (refused in enforce/strict mode
 --   if it is now over the cap, flagged in warn mode).
---   Known limits: a verified registration is read as it stands now (it has no dated history); a claim
---   spanning 31 Dec 2026 to 1 Jan 2027 is capped by its start date, the platform's existing rule for
---   price changes. The lower caps are not indexed until 30 Jun 2030 and 2027-28 prices are paused
+--   A claim spanning 1 Jan 2027 (or any date on which the cap for this provider gets stricter) is
+--   capped by the stricter of its first and last day, in both paths.
+--   Known limit: a verified registration is read as it stands now (it has no dated history). The lower caps are not indexed until 30 Jun 2030 and 2027-28 prices are paused
 --   (NDIA, 21 Dec 2026), so the rows stay open-ended; a new schedule still needs the generator re-run.
 
 begin;
@@ -367,6 +367,10 @@ declare
   v_group text;
   v_who text;
   v_reg_cap numeric;
+  v_end date;
+  v_end_registered boolean;
+  e record;
+  v_rank_basis constant jsonb := '{"not_differentiated": 0, "registered": 0, "unregistered": 1, "registered_only": 2}';
 begin
   cfg := public.claim_gates_for(new.tenant_id);
 
@@ -472,25 +476,39 @@ begin
   -- ---- price cap -------------------------------------------------------
   -- From 1 Jan 2027 some caps depend on whether this organisation is registered with the NDIS
   -- Commission for the item's registration group on the service date (header of
-  -- 20261223100000_ndis_unregistered_price_limits.sql). Once the claim has gone to the NDIA, the
-  -- answer it was made with is kept while the item and date are unchanged, so recording a group
-  -- later does not reprice an exported claim.
+  -- 20261223100000_ndis_unregistered_price_limits.sql). While the claim is with the NDIA (exported,
+  -- submitted or paid), the answer it was made with is kept while the item and dates are unchanged,
+  -- so recording a group later does not reprice it; a claim re-opened to draft is priced afresh.
+  -- A claim whose last day is later is capped by the stricter of its first and last day.
   new.price_cap_basis := null;
+  v_end := greatest(coalesce(new.supports_delivered_to, v_date), v_date);
   if new.support_item_number is not null then
     v_group := split_part(new.support_item_number, '_', 3);
     if tg_op = 'UPDATE'
        and old.price_cap_basis in ('registered', 'unregistered', 'registered_only')
-       and (old.pricing_region_detail ? 'locked_at'
-            or old.status in ('submitted', 'paid') or old.payment_status in ('pending', 'paid', 'partial'))
+       and (old.status in ('submitted', 'paid') or old.payment_status in ('pending', 'paid', 'partial'))
+       and (new.status in ('submitted', 'paid') or new.payment_status in ('pending', 'paid', 'partial'))
        and new.support_item_number is not distinct from old.support_item_number
        and coalesce(new.supports_delivered_from, new.claim_date) is not distinct from
-           coalesce(old.supports_delivered_from, old.claim_date) then
+           coalesce(old.supports_delivered_from, old.claim_date)
+       and new.supports_delivered_to is not distinct from old.supports_delivered_to then
       v_registered := (old.price_cap_basis = 'registered');
+      v_end_registered := v_registered;
     else
       v_registered := public.ndis_provider_registered_for(new.tenant_id, v_group, v_date);
+      v_end_registered := case when v_end > v_date
+                               then public.ndis_provider_registered_for(new.tenant_id, v_group, v_end)
+                               else v_registered end;
     end if;
     select l.cap, l.registered_cap, l.basis into v_cap, v_reg_cap, v_basis
       from public.ndis_price_limit(new.support_item_number, v_geo, v_date, v_registered) l;
+    if v_end > v_date then
+      select l.cap, l.registered_cap, l.basis into e
+        from public.ndis_price_limit(new.support_item_number, v_geo, v_end, v_end_registered) l;
+      if (v_rank_basis ->> e.basis)::int > (v_rank_basis ->> v_basis)::int then
+        v_cap := e.cap; v_reg_cap := e.registered_cap; v_basis := e.basis; v_date := v_end;
+      end if;
+    end if;
     new.price_cap_basis := v_basis;
     -- An item only a registered provider may claim has no amount for this one: it is stamped and
     -- checked against the published (registered) amount, and never counts as verified.
@@ -673,9 +691,10 @@ comment on function public.tg_enforce_claim_gates() is
 drop trigger if exists trg_ndis_claims_gates on public.ndis_claims;
 create trigger trg_ndis_claims_gates
   before insert or update of
-    unit_price, support_item_number, supports_delivered_from, claim_date, client_id, shift_id, claim_type,
-    delivery_mode, service_postcode, service_locality, pricing_region_override, pricing_region_reason,
-    pricing_region, pricing_region_detail, price_cap_at_claim, price_cap_verified, price_cap_basis
+    unit_price, support_item_number, supports_delivered_from, supports_delivered_to, claim_date, client_id,
+    shift_id, claim_type, delivery_mode, service_postcode, service_locality, pricing_region_override,
+    pricing_region_reason, pricing_region, pricing_region_detail, price_cap_at_claim, price_cap_verified,
+    price_cap_basis
   on public.ndis_claims
   for each row execute function public.tg_enforce_claim_gates();
 
@@ -685,7 +704,9 @@ revoke execute on function public.tg_enforce_claim_gates() from public, anon, au
 -- submitted or paid): if the registration group has been removed or ended since, the claim is
 -- re-priced for an unregistered provider. Over the lower cap it is refused (enforce, strict) or
 -- flagged (warn), like any over-cap claim. The claim gate itself is deliberately not re-run on status
--- changes (20261220100000), so this checks only the registration, only on that first transition.
+-- changes (20261220100000), so this checks only the registration, each time a claim goes from draft
+-- to the NDIA (a claim re-opened and sent again is checked again). A claim stamped before this
+-- migration has no basis and was priced at the registered cap, so it is checked the same way.
 create or replace function public.tg_ndis_claims_registration_recheck()
 returns trigger
 language plpgsql
@@ -700,19 +721,25 @@ declare
   v_reg_cap numeric;
   v_basis text;
   v_note text;
+  v_end date;
 begin
-  if new.price_cap_basis is distinct from 'registered' or new.support_item_number is null then
+  -- A claim stamped before this migration (no basis) was priced at the registered cap: check it too.
+  if coalesce(new.price_cap_basis, 'registered') <> 'registered' or new.support_item_number is null then
     return new;
   end if;
+  -- Each time a claim goes from draft to the NDIA, including a claim re-opened and sent again.
   if old.status in ('submitted', 'paid') or old.payment_status in ('pending', 'paid', 'partial')
-     or coalesce(old.pricing_region_detail ? 'locked_at', false)
      or not (new.status in ('submitted', 'paid') or new.payment_status in ('pending', 'paid', 'partial')) then
     return new;
   end if;
   v_date := coalesce(new.supports_delivered_from, new.claim_date, current_date);
+  v_end := greatest(coalesce(new.supports_delivered_to, v_date), v_date);
   v_group := split_part(new.support_item_number, '_', 3);
   if public.ndis_provider_registered_for(new.tenant_id, v_group, v_date) then
-    return new;
+    if v_end = v_date or public.ndis_provider_registered_for(new.tenant_id, v_group, v_end) then
+      return new;
+    end if;
+    v_date := v_end; -- registered on the first day but not the last: priced for the last
   end if;
   select l.cap, l.registered_cap, l.basis into v_cap, v_reg_cap, v_basis
     from public.ndis_price_limit(new.support_item_number, coalesce(new.pricing_region, 'national'), v_date, false) l;
@@ -824,8 +851,9 @@ grant execute on function public.list_ndis_registration_groups() to authenticate
 --    Latest definition: 20261019110200_pm_invoice_numbers_per_provider.sql. Changed: the cap is
 --    ndis_price_limit(..., provider_registered) where the line says so (false when it does not); a
 --    registered-only item for an unregistered provider is refused; the answer and the basis are
---    stored on the claim line; a line may not say "registered" for a provider whose record says it is
---    not (ndis.providers.ndis_registration_status). Error codes: over_price_cap:<item>:<cap> (as
+--    stored on the claim line; a line may not say "registered" for a provider whose record gives any
+--    other status (ndis.providers.ndis_registration_status); a line spanning a date on which the cap
+--    gets stricter is capped by the stricter day. Error codes: over_price_cap:<item>:<cap> (as
 --    before), over_unregistered_price_cap:<item>:<cap>, registered_provider_only:<item>,
 --    provider_recorded_unregistered:<item>.
 -- ---------------------------------------------------------------------------------------------
@@ -836,6 +864,7 @@ DECLARE
   v_qty numeric; v_hours numeric; v_unit numeric; v_line_total numeric; v_sum numeric := 0; v_cap numeric;
   v_item text; v_from date; v_to date; v_seq integer; v_ref_base text;
   v_registered boolean; v_basis text; v_provider_status text; v_recorded_unregistered boolean;
+  e record; v_rank_basis constant jsonb := '{"not_differentiated": 0, "registered": 0, "unregistered": 1, "registered_only": 2}';
 BEGIN
   IF v_uid IS NULL THEN RAISE EXCEPTION 'unauthenticated'; END IF;
   IF public.current_user_is_auditor() THEN RAISE EXCEPTION 'read_only'; END IF;
@@ -873,11 +902,12 @@ BEGIN
     v_ref_base := left(v_ref_base, 33) || '-' || upper(left(replace(_invoice_id::text, '-', ''), 6));
   END IF;
   SELECT count(*) INTO v_seq FROM public.pm_ndia_claims WHERE invoice_id = _invoice_id;
-  -- A provider whose record says it is not registered cannot be claimed at the registered price.
-  -- (A blank status says nothing either way: the plan manager decides per line.)
+  -- A provider whose record gives any status other than registered (unregistered, suspended,
+  -- revoked, pending, ...) cannot be claimed at the registered price. A blank status says nothing
+  -- either way: the plan manager decides per line.
   SELECT p.ndis_registration_status INTO v_provider_status FROM ndis.providers p WHERE p.id = r.provider_id;
   v_recorded_unregistered := nullif(btrim(coalesce(v_provider_status, '')), '') IS NOT NULL
-                             AND NOT public._claims_registration(v_provider_status);
+                             AND lower(btrim(v_provider_status)) !~ '^registered( |$)';
 
   FOR v_line IN SELECT * FROM jsonb_array_elements(_lines) LOOP
     v_item  := nullif(btrim(v_line->>'support_item_number'), '');
@@ -901,6 +931,14 @@ BEGIN
     END IF;
     SELECT l.cap, l.basis INTO v_cap, v_basis
       FROM public.ndis_price_limit(v_item, coalesce(nullif(v_line->>'geography', ''), 'national'), v_from, v_registered) l;
+    -- A line whose last day is later is capped by the stricter of its first and last day.
+    IF v_to > v_from THEN
+      SELECT l.cap, l.basis INTO e
+        FROM public.ndis_price_limit(v_item, coalesce(nullif(v_line->>'geography', ''), 'national'), v_to, v_registered) l;
+      IF (v_rank_basis ->> e.basis)::int > (v_rank_basis ->> v_basis)::int THEN
+        v_cap := e.cap; v_basis := e.basis;
+      END IF;
+    END IF;
     IF v_basis = 'registered_only' THEN RAISE EXCEPTION 'registered_provider_only:%', v_item; END IF;
     IF v_cap IS NOT NULL AND v_unit > v_cap THEN
       IF v_basis = 'unregistered' THEN RAISE EXCEPTION 'over_unregistered_price_cap:%:%', v_item, v_cap; END IF;

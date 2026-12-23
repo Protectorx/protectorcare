@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -35,6 +35,7 @@ import { autoSplitClaimRange } from "@/lib/funding-periods";
 import { deriveGstCode, groupRejections, mapRejection } from "@/lib/claim-rejection-map";
 import ClaimGateSettings from "@/components/client-management/ClaimGateSettings";
 import { SUPPORT_ITEM_RE, firstLimit, prefillForLimit, registrationLimitNote, type PriceLimit } from "@/lib/ndis-price-limit";
+import { markThenKeep } from "@/lib/ndis-claim-export";
 
 const statusColors: Record<string, string> = {
   draft: "secondary",
@@ -161,13 +162,18 @@ export default function NDISClaimsManager() {
     enabled: !!tenant && open && SUPPORT_ITEM_RE.test(form.support_item_number),
   });
   const registrationNote = registrationLimitNote(priceLimit);
+  // The last price this screen set from the registration cap, so a region change can move it again.
+  const lastLimitPrefill = useRef<string | null>(null);
   useEffect(() => {
     type PriceRow = { support_item_number: string; price_national: number | null; price_remote: number | null; price_very_remote: number | null };
     const item = (priceItems as PriceRow[]).find((p) => p.support_item_number === form.support_item_number);
     if (!item) return;
     setForm((f) => {
-      const next = prefillForLimit(priceLimit, f.unit_price, [item.price_national, item.price_remote, item.price_very_remote]);
-      return next == null ? f : { ...f, unit_price: next };
+      const next = prefillForLimit(priceLimit, f.unit_price, [item.price_national, item.price_remote, item.price_very_remote],
+                                   lastLimitPrefill.current);
+      if (next == null) return f;
+      lastLimitPrefill.current = next;
+      return { ...f, unit_price: next };
     });
   }, [priceLimit, form.support_item_number, priceItems]);
 
@@ -354,18 +360,10 @@ export default function NDISClaimsManager() {
     if (validRows.length === 0) { toast.error("No valid rows to export"); return; }
     setBulkBusy(true);
     try {
-      const csv = generateBulkCsv(validRows);
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      // NDIA rejects filenames over 20 characters — "bpr-YYYYMMDD.csv" is 16.
-      a.download = `bpr-${new Date().toISOString().split("T")[0].replace(/-/g, "")}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
-
-      for (const r of validRows) {
-        await dbUntyped.from("ndis_claims").update({
+      // Mark each claim exported first; the file holds only the claims the database accepted (a claim
+      // it refuses stays a draft and would otherwise be sent twice).
+      const { accepted, refused } = await markThenKeep(validRows, (r) =>
+        dbUntyped.from("ndis_claims").update({
           claim_reference: r.claimReference,
           registration_number: r.registrationNumber,
           ndis_number: r.ndisNumber,
@@ -375,14 +373,34 @@ export default function NDISClaimsManager() {
           claim_type: r.claimType || null,
           abn: r.abn,
           payment_status: "pending",
-        }).eq("id", r._claimId).eq("tenant_id", tenant.id);
+        }).eq("id", r._claimId).eq("tenant_id", tenant.id));
+      qc.invalidateQueries({ queryKey: ["ndis-claims"] });
+      if (accepted.length === 0) {
+        toast.error("No claim could be exported", { description: refused[0]?.message });
+        return;
+      }
+      const csv = generateBulkCsv(accepted);
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      // NDIA rejects filenames over 20 characters — "bpr-YYYYMMDD.csv" is 16.
+      a.download = `bpr-${new Date().toISOString().split("T")[0].replace(/-/g, "")}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      for (const r of accepted) {
         await logClaimEvent(tenant.id, user?.id ?? null, {
           claimId: r._claimId, claimReference: r.claimReference,
           fromStatus: "validated", toStatus: "exported", eventType: "exported",
         });
       }
-      qc.invalidateQueries({ queryKey: ["ndis-claims"] });
-      toast.success(`Exported ${validRows.length} claim line(s) to NDIA CSV`);
+      if (refused.length > 0) {
+        toast.warning(`Exported ${accepted.length} claim line(s); ${refused.length} refused and left as drafts`, {
+          description: `${refused[0].row.claimReference}: ${refused[0].message}`,
+        });
+      } else {
+        toast.success(`Exported ${accepted.length} claim line(s) to NDIA CSV`);
+      }
       setBulkOpen(false);
     } catch (e: any) {
       toast.error(e.message || "Export failed");
@@ -482,6 +500,7 @@ export default function NDISClaimsManager() {
   const clientBookings = bookings.filter((b: any) => b.client_id === form.client_id);
 
   const handleItemSelect = (itemNumber: string) => {
+    lastLimitPrefill.current = null;
     const priceItem = priceItems.find((p: any) => p.support_item_number === itemNumber);
     setForm(f => ({
       ...f,

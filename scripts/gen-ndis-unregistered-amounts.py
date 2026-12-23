@@ -37,7 +37,9 @@ CHECKS (the script stops rather than skip anything)
   yield rows, in increasing table order (a caption the script failed to read would show here);
 - each differentiated table's header must list the amounts as national, remote, very remote for a
   registered provider, then the same three for an unregistered one;
-- a row's unregistered amounts are all N/A or none are, and none is above its registered amount.
+- a row's unregistered amounts are all N/A or none are, and none is above its registered amount;
+- inside a differentiated table, a line that starts like an item number but does not parse as one
+  (a footnote marker, a typo) and an amount line that no item consumed both stop the script.
 """
 import hashlib
 import pathlib
@@ -81,6 +83,7 @@ def paragraphs(docx: pathlib.Path):
 EXPECTED_HEADER = [("National", "Registered"), ("Remote", "Registered"), ("Very Remote", "Registered"),
                    ("National", "Unregistered"), ("Remote", "Unregistered"), ("Very Remote", "Unregistered")]
 HEADER_RE = re.compile(r"(Very Remote|National|Remote)\s+(Registered|Unregistered)")
+NEAR_ITEM_RE = re.compile(r"^\d{2}_\w")
 
 
 def rows(docx: pathlib.Path):
@@ -101,6 +104,11 @@ def rows(docx: pathlib.Path):
             continue
         if header is not None and not ITEM_RE.match(line):
             header.append(line)
+        if table in DIFFERENTIATED_TABLES and not ITEM_RE.match(line):
+            if NEAR_ITEM_RE.match(line):
+                raise SystemExit(f"table {table}: {line!r} looks like a support item number but does not parse as one")
+            if AMOUNT_RE.match(line):
+                raise SystemExit(f"table {table}: amount {line!r} is not under any support item (line {i + 1})")
         if ITEM_RE.match(line):
             if header is not None:
                 found = HEADER_RE.findall(" ".join(header))
