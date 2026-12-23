@@ -29,7 +29,8 @@ import { authorisationResetNote, withdrawOffers, workerClash } from "@/lib/sched
 import { REGION_LABEL } from "@/lib/ndis-remoteness";
 import {
   defaultServiceLocation, isParticipantAddress, serviceLocationPatch, serviceLocationProblem,
-  type ServiceLocationInput, type ShiftLocationCheck,
+  MAX_LOCALITY_LENGTH, MAX_REASON_LENGTH,
+  type LocationCheckState, type ServiceLocationInput, type ShiftLocationCheck,
 } from "@/lib/shift-service-location";
 import {
   normalizeSegment, segmentOf, segmentConfig, resolveShiftBilling, toBillingItem, shiftBillingCode,
@@ -121,7 +122,8 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
     : null;
 
   const { data: clients = [] } = useQuery({
-    queryKey: ["clients", tenantId],
+    // Own cache key: other screens cache ["clients", tenantId] without the address columns.
+    queryKey: ["clients", tenantId, "shift-form"],
     queryFn: async () => {
       const { data, error } = await supabase.from("clients").select("id, name, segment, zip_code, city").order("name");
       if (error) throw error;
@@ -168,19 +170,30 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
     setLocation((l) => ({ ...l, [key]: key === "postcode" ? val.replace(/\D/g, "").slice(0, 4) : val }));
   };
   const atHome = isParticipantAddress(location, selectedClient);
+  // The place as typed, settled for 300 ms, so the check doesn't run on every keystroke.
+  const placeKey = `${location.postcode}|${location.locality.trim()}`;
+  const [settledPlace, setSettledPlace] = useState(placeKey);
+  useEffect(() => {
+    const t = setTimeout(() => setSettledPlace(placeKey), 300);
+    return () => clearTimeout(t);
+  }, [placeKey]);
+  const [checkPostcode, checkLocality] = settledPlace.split("|");
   const locationCheck = useQuery({
-    queryKey: ["shift_location_check", form.client_id, location.postcode, location.locality.trim().toLowerCase(), form.shift_date],
+    queryKey: ["shift_location_check", form.client_id, checkPostcode, checkLocality, form.shift_date],
     queryFn: async () => {
       const { data, error } = await dbRpc<ShiftLocationCheck>("ndis_shift_location_check", {
-        _client_id: form.client_id, _postcode: location.postcode, _locality: location.locality.trim() || null, _on: form.shift_date,
+        _client_id: form.client_id, _postcode: checkPostcode, _locality: checkLocality || null, _on: form.shift_date,
       });
       if (error) throw error;
       return (data ?? null) as ShiftLocationCheck | null;
     },
-    enabled: open && isNdis && !!form.client_id && !!form.shift_date && /^\d{4}$/.test(location.postcode) && !atHome,
+    enabled: open && isNdis && !!form.client_id && !!form.shift_date && /^\d{4}$/.test(checkPostcode) && !atHome,
   });
+  // The check only counts for the place now in the boxes; until it has answered for it, it is "loading".
+  const checkState: LocationCheckState = settledPlace !== placeKey || locationCheck.isFetching ? "loading"
+    : locationCheck.isError ? "error" : "ok";
   const locationProblem = isNdis && (!editing || locationTouched)
-    ? serviceLocationProblem(location, selectedClient, locationCheck.data)
+    ? serviceLocationProblem(location, selectedClient, locationCheck.data, checkState)
     : null;
 
   const { data: employees = [] } = useQuery({
@@ -434,15 +447,16 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
                 <Input aria-label="Service postcode" placeholder="Postcode" inputMode="numeric" value={location.postcode}
                   onChange={(e) => setLoc("postcode", e.target.value)} />
                 <Input aria-label="Service suburb" placeholder="Suburb or town" className="col-span-2" value={location.locality}
-                  disabled={!location.postcode} onChange={(e) => setLoc("locality", e.target.value)} />
+                  maxLength={MAX_LOCALITY_LENGTH} disabled={!location.postcode} onChange={(e) => setLoc("locality", e.target.value)} />
               </div>
               <p className="text-xs text-muted-foreground">
                 {atHome
-                  ? "The participant's address. Change it if the support happens somewhere else: claims from this shift are priced (national, remote or very remote) where it happens."
-                  : locationCheck.data?.region
-                    ? `Claims from this shift are priced ${REGION_LABEL[locationCheck.data.region] ?? locationCheck.data.region} here` +
-                      (locationCheck.data.home_region ? ` (the participant's address is ${REGION_LABEL[locationCheck.data.home_region] ?? locationCheck.data.home_region}).` : ".")
-                    : "Claims from this shift are priced where it happens."}
+                  ? "The participant's address. Change it if the support happens somewhere else: the price limit for claims from this shift (national, remote or very remote) follows where it happens."
+                  : checkState === "ok" && locationCheck.data?.region
+                    ? `Claims from this shift can be charged up to the ${REGION_LABEL[locationCheck.data.region] ?? locationCheck.data.region} price limit here` +
+                      (locationCheck.data.home_region ? ` (the participant's address is ${REGION_LABEL[locationCheck.data.home_region] ?? locationCheck.data.home_region}).` : ".") +
+                      " The shift's rate above is the national price."
+                    : "The price limit for claims from this shift follows where it happens."}
               </p>
               {locationCheck.data?.ambiguous && !atHome && (
                 <p className="text-xs text-warning-emphasis">This place spans more than one price region, so the lowest applies. Add the suburb to price it exactly.</p>
@@ -450,9 +464,12 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
               {locationCheck.error && (
                 <p role="alert" className="text-xs text-destructive">Couldn't check the price region: {(locationCheck.error as Error).message}</p>
               )}
-              {!atHome && (locationCheck.data?.reason_required || location.reason) && (
-                <Input aria-label="Reason for the service location" placeholder="Why the support happens there (at least 10 characters)"
-                  value={location.reason} onChange={(e) => setLoc("reason", e.target.value)} />
+              {!atHome && (
+                <Input aria-label="Reason for the service location"
+                  placeholder={checkState === "ok" && locationCheck.data && !locationCheck.data.reason_required
+                    ? "Why the support happens there (optional)"
+                    : "Why the support happens there (at least 10 characters)"}
+                  maxLength={MAX_REASON_LENGTH} value={location.reason} onChange={(e) => setLoc("reason", e.target.value)} />
               )}
               {editing && locationTouched && (
                 <p className="text-xs text-muted-foreground">Claims already made from this shift keep the location they were priced at.</p>

@@ -14,6 +14,10 @@ let stored: Record<string, unknown> | null = null;
 const clientRows = [
   { id: "c1", name: "Sam Sydney", segment: "ndis", zip_code: "2000", city: "Sydney" },
   { id: "c2", name: "Ada Aged", segment: "aged_care", zip_code: "2000", city: "Sydney" },
+  { id: "c3", name: "Alex Alice", segment: "ndis", zip_code: "0870", city: "Alice Springs" },
+];
+const priceRows = [
+  { support_item_number: "01_011_0107_1_1", support_item_name: "Assistance with self-care", price_national: 70, unit: "H", registration_group: "0107" },
 ];
 
 const chain = (result: () => unknown) => {
@@ -32,7 +36,9 @@ vi.mock("@/integrations/supabase/client", () => ({
 vi.mock("@/integrations/supabase/db", () => ({
   dbRpc: (...args: unknown[]) => rpc(...args),
   dbUntyped: {
-    from: (table: string) => chain(() => ({ data: table === "client_shifts" ? stored : [], error: null })),
+    from: (table: string) => chain(() => ({
+      data: table === "client_shifts" ? stored : table === "ndis_price_guide" ? priceRows : [], error: null,
+    })),
   },
 }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ tenantId: "t1", user: { id: "u1" } }) }));
@@ -51,6 +57,32 @@ vi.mock("@/lib/schedule-actions", () => ({
   workerClash: vi.fn(async () => null),
 }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }));
+// The Radix select can't be driven in jsdom: a native <select> stands in, labelled by its trigger.
+vi.mock("@/components/ui/select", async () => {
+  const React = await import("react");
+  type P = { children?: React.ReactNode; value?: string; [k: string]: unknown };
+  const SelectTrigger = (_: P) => null;
+  const SelectItem = (_: P) => null;
+  const pass = ({ children }: P) => React.createElement(React.Fragment, null, children);
+  const Select = ({ value, onValueChange, disabled, children }: P & { onValueChange?: (v: string) => void; disabled?: boolean }) => {
+    let label = "";
+    const options: string[] = [];
+    const walk = (nodes: React.ReactNode) => React.Children.forEach(nodes, (c) => {
+      if (!React.isValidElement(c)) return;
+      const el = c as React.ReactElement<P>;
+      if (el.type === SelectTrigger) label = String(el.props["aria-label"] ?? "");
+      else if (el.type === SelectItem) options.push(String(el.props.value));
+      else if (el.props.children) walk(el.props.children);
+    });
+    walk(children);
+    return React.createElement("select", {
+      "aria-label": label, value: value ?? "", disabled,
+      onChange: (e: React.ChangeEvent<HTMLSelectElement>) => onValueChange?.(e.target.value),
+    }, [React.createElement("option", { key: "", value: "" }, "-"),
+        ...options.map((o) => React.createElement("option", { key: o, value: o }, o))]);
+  };
+  return { Select, SelectTrigger, SelectItem, SelectValue: () => null, SelectContent: pass };
+});
 
 import { ShiftFormDialog } from "@/components/schedule/ShiftFormDialog";
 import type { ScheduleShift } from "@/lib/schedule";
@@ -154,7 +186,7 @@ describe("shift form: where the support happens", () => {
     fireEvent.change(pc, { target: { value: "08a70" } });
     expect(pc.value).toBe("0870");
     fireEvent.change(screen.getByLabelText("Service suburb"), { target: { value: "Alice Springs" } });
-    await screen.findByText(/priced Remote \(MMM 6\) here \(the participant's address is National\)/);
+    await screen.findByText(/charged up to the Remote \(MMM 6\) price limit here \(the participant's address is National\)\. The shift's rate above is the national price\./);
     expect(rpc).toHaveBeenCalledWith("ndis_shift_location_check",
       { _client_id: "c1", _postcode: "0870", _locality: "Alice Springs", _on: "2026-12-20" });
     const save = screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement;
@@ -184,6 +216,88 @@ describe("shift form: where the support happens", () => {
     expect(updateMutation.mock.calls[0][2]).toMatchObject({
       service_postcode: null, service_locality: null, service_location_reason: null,
     });
+  });
+
+  it("asks for a reason when the region check fails, and saves with one", async () => {
+    rpc.mockImplementation(async (name: string) => name === "ndis_shift_location_check"
+      ? { data: null, error: { message: "network down" } }
+      : { data: null, error: null });
+    wrap(<ShiftFormDialog open onOpenChange={() => {}} shift={shift()} />);
+    const pc = await screen.findByLabelText("Service postcode") as HTMLInputElement;
+    await waitFor(() => expect(pc.value).toBe("2000"));
+    fireEvent.change(pc, { target: { value: "2010" } });
+    fireEvent.change(screen.getByLabelText("Service suburb"), { target: { value: "Surry Hills" } });
+    const save = screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement;
+    // The reason box is there straight away, before any answer.
+    expect(screen.getByLabelText("Reason for the service location")).toBeTruthy();
+    await screen.findByText(/Couldn't check the price region for this place/);
+    expect(save.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Reason for the service location"), { target: { value: "Weekly swim at the Surry Hills pool" } });
+    await waitFor(() => expect(save.disabled).toBe(false));
+    fireEvent.click(save);
+    await waitFor(() => expect(updateMutation).toHaveBeenCalled());
+    expect(updateMutation.mock.calls[0][2]).toMatchObject({ service_postcode: "2010", service_location_reason: "Weekly swim at the Surry Hills pool" });
+  });
+
+  it("blocks saving while the check for a new place is still running", async () => {
+    let release: (v: unknown) => void = () => {};
+    rpc.mockImplementation((name: string) => name === "ndis_shift_location_check"
+      ? new Promise((r) => { release = r; })
+      : Promise.resolve({ data: null, error: null }));
+    wrap(<ShiftFormDialog open onOpenChange={() => {}} shift={shift()} />);
+    const pc = await screen.findByLabelText("Service postcode") as HTMLInputElement;
+    await waitFor(() => expect(pc.value).toBe("2000"));
+    fireEvent.change(pc, { target: { value: "2010" } });
+    const save = screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    await waitFor(() => expect(rpc.mock.calls.some((c) => c[0] === "ndis_shift_location_check")).toBe(true));
+    expect(save.disabled).toBe(true);
+    release({ data: { region: "national", derived_region: "national", home_region: "national", reason_required: false }, error: null });
+    await waitFor(() => expect(save.disabled).toBe(false));
+  });
+
+  it("new shift: stores nothing at the participant's address, and the typed place elsewhere", async () => {
+    rpc.mockImplementation(async (name: string) => name === "ndis_shift_location_check"
+      ? { data: { region: "remote", derived_region: "remote", home_region: "national", reason_required: true }, error: null }
+      : { data: null, error: null });
+    const { unmount } = wrap(<ShiftFormDialog open onOpenChange={() => {}} initial={{ client_id: "c1", employee_id: null, shift_date: "2026-12-20" }} />);
+    const item = await screen.findByLabelText("NDIS Support Item (for billing)") as HTMLSelectElement;
+    await waitFor(() => expect(item.querySelectorAll("option").length).toBeGreaterThan(1));
+    fireEvent.change(item, { target: { value: "01_011_0107_1_1" } });
+    const pc = await screen.findByLabelText("Service postcode") as HTMLInputElement;
+    await waitFor(() => expect(pc.value).toBe("2000"));
+    fireEvent.click(screen.getByRole("button", { name: "Create Shift" }));
+    await waitFor(() => expect(insertMutation).toHaveBeenCalled());
+    expect(insertMutation.mock.calls[0][1]).toMatchObject({ client_id: "c1", service_postcode: null, service_locality: null, service_location_reason: null });
+    unmount();
+
+    insertMutation.mockClear();
+    wrap(<ShiftFormDialog open onOpenChange={() => {}} initial={{ client_id: "c1", employee_id: null, shift_date: "2026-12-20" }} />);
+    const item2 = await screen.findByLabelText("NDIS Support Item (for billing)") as HTMLSelectElement;
+    await waitFor(() => expect(item2.querySelectorAll("option").length).toBeGreaterThan(1));
+    fireEvent.change(item2, { target: { value: "01_011_0107_1_1" } });
+    const pc2 = await screen.findByLabelText("Service postcode") as HTMLInputElement;
+    await waitFor(() => expect(pc2.value).toBe("2000"));
+    fireEvent.change(pc2, { target: { value: "0870" } });
+    fireEvent.change(screen.getByLabelText("Service suburb"), { target: { value: "Alice Springs" } });
+    fireEvent.change(screen.getByLabelText("Reason for the service location"), { target: { value: "Respite week at the camp" } });
+    const create = screen.getByRole("button", { name: "Create Shift" }) as HTMLButtonElement;
+    await waitFor(() => expect(create.disabled).toBe(false));
+    fireEvent.click(create);
+    await waitFor(() => expect(insertMutation).toHaveBeenCalled());
+    expect(insertMutation.mock.calls[0][1]).toMatchObject({
+      client_id: "c1", service_postcode: "0870", service_locality: "Alice Springs", service_location_reason: "Respite week at the camp",
+    });
+  });
+
+  it("new shift: picking another participant goes back to their address", async () => {
+    wrap(<ShiftFormDialog open onOpenChange={() => {}} initial={{ client_id: "c1", employee_id: null, shift_date: "2026-12-20" }} />);
+    const pc = await screen.findByLabelText("Service postcode") as HTMLInputElement;
+    await waitFor(() => expect(pc.value).toBe("2000"));
+    fireEvent.change(pc, { target: { value: "6770" } });
+    fireEvent.change(screen.getByLabelText("participant"), { target: { value: "c3" } });
+    await waitFor(() => expect((screen.getByLabelText("Service postcode") as HTMLInputElement).value).toBe("0870"));
+    expect((screen.getByLabelText("Service suburb") as HTMLInputElement).value).toBe("Alice Springs");
   });
 
   it("is not shown for an aged-care shift, and nothing is written for it", async () => {

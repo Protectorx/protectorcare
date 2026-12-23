@@ -16,12 +16,19 @@
 --    date needs a reason of at least 10 characters (the same control a typed claim location has).
 --    The check runs when the shift is written, against the address the participant has then.
 -- 3. ndis_pricing_location(): for a face-to-face support with no location typed on the claim, the
---    shift's service location comes before the participant's address (location_source 'shift').
---    Telehealth and other provider-located supports are unchanged (they price where the deliverer
---    was). A shift of another tenant or another participant is ignored.
--- 4. tg_enforce_claim_gates(): a claim priced at a shift location is audited like a typed one
---    (claim_pricing_region_set, with the shift's reason). As before, the location found when the
---    claim is made is kept: editing the shift later does not move a claim already made from it.
+--    shift's service location comes before the participant's address (location_source 'shift'),
+--    but only for a claim whose delivery dates cover the shift's date. Telehealth and other
+--    provider-located supports are unchanged (they price where the deliverer was). A shift of
+--    another tenant or another participant is ignored. The function gains the claim's dates
+--    (_from, _to), so it is dropped and made again with the same grants.
+-- 4. tg_enforce_claim_gates(): passes the claim's dates to the lookup; a claim priced at a shift
+--    location is audited like a typed one (claim_pricing_region_set, with the shift's reason). As
+--    before, the location found when the claim is made is kept: editing the shift later does not
+--    move a claim already made from it; changing the claim's own dates looks it up again.
+--    Two shift guards learn the new columns, as the location is now a price input:
+--    tg_client_shift_worker_pay_guard() refuses a worker setting or changing it, and
+--    tg_client_shift_authorization_scope() resets the coordinator and PRTCAS sign-offs when it
+--    changes. All three functions are patched in place (each anchor must occur exactly once).
 -- 5. ndis_shift_location_check(): what the shift form shows (region, participant's region, whether
 --    a reason is needed), run as the signed-in user.
 
@@ -109,6 +116,8 @@ comment on function public.tg_client_shifts_service_location() is
   'client_shifts: tidies the service location and refuses one that prices above the participant''s '
   'address without a reason (10+ characters). Runs as the writer.';
 
+revoke execute on function public.tg_client_shifts_service_location() from public, anon, authenticated;
+
 drop trigger if exists trg_client_shifts_service_location on public.client_shifts;
 create trigger trg_client_shifts_service_location
   before insert or update of service_postcode, service_locality, service_location_reason, client_id, shift_date
@@ -119,9 +128,11 @@ create trigger trg_client_shifts_service_location
 -- 3. Where a claim is priced: the shift's service location before the participant's address
 --    (unchanged from 20261220100000 apart from the marked block)
 -- ---------------------------------------------------------------------------------------------
-create or replace function public.ndis_pricing_location(
+drop function if exists public.ndis_pricing_location(uuid, uuid, uuid, text, text, text, text);
+create function public.ndis_pricing_location(
   _tenant_id uuid, _client_id uuid, _shift_id uuid,
-  _claim_type text, _delivery_mode text, _service_postcode text, _service_locality text)
+  _claim_type text, _delivery_mode text, _service_postcode text, _service_locality text,
+  _from date default null, _to date default null)
 returns table (kind text, postcode text, locality text, source text)
 language plpgsql
 stable
@@ -140,12 +151,14 @@ begin
 
   if v_kind = 'participant_address' then
     -- M06: the service location recorded on the shift the claim came from. Only a shift of this
-    -- tenant and this participant counts; its reason was checked when the shift was written.
-    if _shift_id is not null then
+    -- tenant and this participant, on a day the claim covers, counts (no dates = not used); its
+    -- reason was checked when the shift was written.
+    if _shift_id is not null and _from is not null then
       return query
         select v_kind, s.service_postcode, s.service_locality, 'shift'::text
           from public.client_shifts s
          where s.id = _shift_id and s.tenant_id = _tenant_id and s.client_id = _client_id
+           and s.shift_date between _from and greatest(_from, coalesce(_to, _from))
            and s.service_postcode is not null;
       if found then
         return;
@@ -190,34 +203,98 @@ begin
     return query select v_kind, null::text, null::text, 'provider'::text;
   end if;
 end $$;
+revoke all on function public.ndis_pricing_location(uuid, uuid, uuid, text, text, text, text, date, date) from public, anon;
+grant execute on function public.ndis_pricing_location(uuid, uuid, uuid, text, text, text, text, date, date)
+  to authenticated, service_role;
 
 -- ---------------------------------------------------------------------------------------------
--- 4. Claim gate: audit a claim priced at a shift location like a typed one. Patched in place
---    (each anchor must occur exactly once) so the C01 version of the function is otherwise kept.
+-- 4. Patched in place, so the current versions of these functions are otherwise kept. Each anchor
+--    must occur exactly once in its function, or the migration stops.
 -- ---------------------------------------------------------------------------------------------
 do $do$
 declare
-  v_src text := pg_get_functiondef('public.tg_enforce_claim_gates()'::regprocedure);
-  v_pairs text[][] := array[
-    array[
+  -- (function, anchor, replacement)
+  v_patches text[][] := array[
+    -- claim gate: give the lookup the claim's dates
+    array['public.tg_enforce_claim_gates()',
+      $a$new.delivery_mode, new.service_postcode, new.service_locality) l;$a$,
+      $a$new.delivery_mode, new.service_postcode, new.service_locality,
+                                        v_date, coalesce(new.supports_delivered_to, v_date)) l;$a$],
+    -- claim gate: a claim priced at a shift is looked up again when its own dates change
+    array['public.tg_enforce_claim_gates()',
+      $a$     and new.shift_id is not distinct from old.shift_id then
+    v_loc_pc := old.pricing_region_detail ->> 'postcode';$a$,
+      $a$     and new.shift_id is not distinct from old.shift_id
+     and (old.pricing_region_detail ->> 'location_source' is distinct from 'shift'
+          or (new.supports_delivered_from is not distinct from old.supports_delivered_from
+              and new.supports_delivered_to is not distinct from old.supports_delivered_to
+              and new.claim_date is not distinct from old.claim_date)) then
+    v_loc_pc := old.pricing_region_detail ->> 'postcode';$a$],
+    -- claim gate: audit a claim priced at a shift location, with the shift's reason
+    array['public.tg_enforce_claim_gates()',
       $a$(new.pricing_region_override is not null or v_loc_source = 'claim'$a$,
       $a$(new.pricing_region_override is not null or v_loc_source in ('claim', 'shift')$a$],
-    array[
+    array['public.tg_enforce_claim_gates()',
       $a$'location_source', v_loc_source,$a$,
       $a$'location_source', v_loc_source,
                                'location_reason', case when v_loc_source = 'shift' then
                                  (select s.service_location_reason from public.client_shifts s
-                                   where s.id = new.shift_id and s.tenant_id = new.tenant_id) end,$a$]
+                                   where s.id = new.shift_id and s.tenant_id = new.tenant_id) end,$a$],
+    -- worker guard: a worker cannot set where the support happens on a new shift ...
+    array['public.tg_client_shift_worker_pay_guard()',
+      $a$      raise exception 'workers cannot set the price, support item, approval, authorisation or lock of a shift — the office sets these'
+        using errcode = '42501';
+    end if;
+    return new;$a$,
+      $a$      raise exception 'workers cannot set the price, support item, approval, authorisation or lock of a shift — the office sets these'
+        using errcode = '42501';
+    end if;
+    if nullif(btrim(coalesce(new.service_postcode, '')), '') is not null
+       or nullif(btrim(coalesce(new.service_locality, '')), '') is not null
+       or nullif(btrim(coalesce(new.service_location_reason, '')), '') is not null then
+      raise exception 'workers cannot set where the support happens on a shift — the office records the service location'
+        using errcode = '42501';
+    end if;
+    return new;$a$],
+    -- ... or change it on their own shift
+    array['public.tg_client_shift_worker_pay_guard()',
+      $a$  if old.employee_id is distinct from v_emp then return new; end if;
+$a$,
+      $a$  if old.employee_id is distinct from v_emp then return new; end if;
+  if nullif(btrim(coalesce(new.service_postcode, '')), '') is distinct from old.service_postcode
+     or nullif(btrim(coalesce(new.service_locality, '')), '') is distinct from old.service_locality
+     or nullif(btrim(coalesce(new.service_location_reason, '')), '') is distinct from old.service_location_reason then
+    raise exception 'workers cannot change where the support happens on their shift — ask the office'
+      using errcode = '42501';
+  end if;
+$a$],
+    -- sign-offs: a new service location is a new price input, like the price itself
+    array['public.tg_client_shift_authorization_scope()',
+      $a$      if new.unit_price is distinct from old.unit_price then v_changed := v_changed || 'price'::text; end if;
+$a$,
+      $a$      if new.unit_price is distinct from old.unit_price then v_changed := v_changed || 'price'::text; end if;
+      if nullif(btrim(coalesce(new.service_postcode, '')), '') is distinct from old.service_postcode
+         or nullif(btrim(coalesce(new.service_locality, '')), '') is distinct from old.service_locality then
+        v_changed := v_changed || 'service location'::text;
+      end if;
+$a$]
   ];
+  v_fn text := '';
+  v_src text;
   i int;
   n int;
 begin
-  for i in 1 .. array_length(v_pairs, 1) loop
-    n := (length(v_src) - length(replace(v_src, v_pairs[i][1], ''))) / length(v_pairs[i][1]);
-    if n <> 1 then
-      raise exception 'tg_enforce_claim_gates: anchor % found % times (expected 1): %', i, n, v_pairs[i][1];
+  for i in 1 .. array_length(v_patches, 1) loop
+    if v_patches[i][1] is distinct from v_fn then
+      if v_src is not null then execute v_src; end if;
+      v_fn := v_patches[i][1];
+      v_src := pg_get_functiondef(v_fn::regprocedure);
     end if;
-    v_src := replace(v_src, v_pairs[i][1], v_pairs[i][2]);
+    n := (length(v_src) - length(replace(v_src, v_patches[i][2], ''))) / length(v_patches[i][2]);
+    if n <> 1 then
+      raise exception '%: patch % anchor found % times (expected 1): %', v_fn, i, n, v_patches[i][2];
+    end if;
+    v_src := replace(v_src, v_patches[i][2], v_patches[i][3]);
   end loop;
   execute v_src;
 end $do$;

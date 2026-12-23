@@ -64,16 +64,33 @@ export function serviceLocationPatch(v: ServiceLocationInput, home: ParticipantA
   };
 }
 
-/** Why the form can't be saved yet, or null. The database applies the same rules on save. */
+export const MAX_REASON_LENGTH = 500;
+export const MAX_LOCALITY_LENGTH = 100;
+
+/** Where the price-region check for the typed place stands. */
+export type LocationCheckState = "ok" | "loading" | "error";
+
+/**
+ * Why the form can't be saved yet, or null. The database applies the same rules on save. Until the
+ * check has said no reason is needed (still running, or it failed), a reason is asked for anyway:
+ * the database would refuse a place priced above home without one, and the form must not let that
+ * through just because the answer hasn't arrived.
+ */
 export function serviceLocationProblem(
   v: ServiceLocationInput,
   home: ParticipantAddress | null | undefined,
   check: ShiftLocationCheck | null | undefined,
+  state: LocationCheckState = "ok",
 ): string | null {
   const postcode = tidy(v.postcode);
   if (postcode && !/^\d{4}$/.test(postcode)) return "The service postcode must be four digits.";
   if (isParticipantAddress(v, home)) return null;
-  if (check?.reason_required && tidy(v.reason).length < MIN_REASON_LENGTH) {
+  if (tidy(v.reason).length >= MIN_REASON_LENGTH) return null;
+  if (state === "loading") return "Checking the price region for this place...";
+  if (state === "error") {
+    return `Couldn't check the price region for this place. Say why the support happens there (at least ${MIN_REASON_LENGTH} characters) to save anyway.`;
+  }
+  if (check?.reason_required) {
     return `This place prices the shift higher than the participant's address. Say why the support happens there (at least ${MIN_REASON_LENGTH} characters).`;
   }
   return null;
