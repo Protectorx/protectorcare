@@ -115,6 +115,7 @@ jobs:
             plan_entitlement_regression.sql \
             registration_workflow_regression.sql \
             consent_regression.sql \
+            aged_care_rights_regression.sql \
             field_visibility_regression.sql \
             change_request_regression.sql \
             claiming_gates_regression.sql \

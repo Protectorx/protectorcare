@@ -212,8 +212,14 @@ export function validateRightsForm(f: RightsForm, today: string): string | null 
   return null;
 }
 
+/** The fields describeRecord reads (staff rows and the portal's list both have them). */
+export interface RecordLine {
+  copy_given: boolean; copy_format: string | null; explained: boolean; explained_how: string | null;
+  acknowledgement: string; received_by: string; received_by_name: string | null; relationship: string | null;
+}
+
 /** One line for a record, for staff lists and the portal. */
-export function describeRecord(r: Pick<RightsRecord, "copy_given" | "copy_format" | "explained" | "explained_how" | "acknowledgement" | "received_by" | "received_by_name" | "relationship">): string {
+export function describeRecord(r: RecordLine): string {
   const parts: string[] = [];
   if (r.copy_given) parts.push(`copy given (${copyFormatLabel(r.copy_format).toLowerCase()})`);
   if (r.explained) parts.push(`explained ${explainedHowLabel(r.explained_how).toLowerCase()}`);
