@@ -1,0 +1,94 @@
+// C17: from 1 January 2027 a worker providing NDIS supports through the Protector & Care platform needs a current NDIS
+// worker screening clearance. The database enforces it (supabase/tests/platform_worker_clearance_regression.sql); this
+// pins that the app's date matches the migration's, and the staff card.
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { PLATFORM_CLEARANCE_FROM, platformScreeningLabel, type PlatformWorkerRow } from "@/lib/platform-clearance";
+
+const MIGRATION = readFileSync(join(process.cwd(), "supabase/migrations/20261223235300_platform_worker_clearance.sql"), "utf8");
+
+describe("platform clearance rule", () => {
+  it("starts on the day the migration enforces", () => {
+    expect(MIGRATION).toContain(`create or replace function public._platform_clearance_from()\nreturns date language sql immutable set search_path to 'pg_catalog' as $$ select date '${PLATFORM_CLEARANCE_FROM.iso}' $$;`);
+  });
+  it("labels screening states", () => {
+    expect(platformScreeningLabel({ screening_state: null, expiry_date: null })).toBe("No screening record");
+    expect(platformScreeningLabel({ screening_state: "in_process_s14", expiry_date: null })).toBe("Application in process");
+    expect(platformScreeningLabel({ screening_state: "cleared", expiry_date: "2028-06-30" })).toBe("Cleared until 30 Jun 2028");
+  });
+});
+
+let tenant: { id: string; name: string; is_platform?: boolean };
+const roles = new Set<string>();
+let rows: PlatformWorkerRow[];
+const rpc = vi.fn();
+const updates: Array<{ values: unknown; id: unknown }> = [];
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ tenant, hasRole: (r: string) => roles.has(r) }) }));
+vi.mock("@/integrations/supabase/db", () => ({
+  dbRpc: (...a: unknown[]) => rpc(...a),
+  dbUntyped: {
+    from: () => {
+      const b: Record<string, unknown> = {};
+      for (const m of ["select", "eq", "is", "order"]) b[m] = () => b;
+      b.limit = async () => ({ data: [{ id: "e9", full_name: "Ivy Independent" }], error: null });
+      b.update = (values: unknown) => ({ eq: async (_c: string, id: unknown) => { updates.push({ values, id }); return { error: null }; } });
+      return b;
+    },
+  },
+}));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+import PlatformClearancePanel from "@/components/PlatformClearancePanel";
+
+const at = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><PlatformClearancePanel /></QueryClientProvider>);
+const row = (over: Partial<PlatformWorkerRow>): PlatformWorkerRow => ({
+  employee_id: "e1", full_name: "Sam Space", platform_worker: true, marked: false, screening_state: "in_process_s14",
+  expiry_date: null, ready: false, reason: "from 1 January 2027 a worker providing NDIS supports through the Protector & Care platform needs a current NDIS worker screening clearance; an application in process is not enough", ...over,
+});
+
+beforeEach(() => {
+  roles.clear();
+  updates.length = 0;
+  tenant = { id: "tp", name: "Protector & Care", is_platform: true };
+  rows = [row({}), row({ employee_id: "e2", full_name: "Mia Marked", marked: true, screening_state: "cleared", expiry_date: "2029-01-01", ready: true, reason: null })];
+  rpc.mockReset();
+  rpc.mockImplementation(async () => ({ data: rows, error: null }));
+});
+
+describe("platform workers card", () => {
+  it("says who is not ready on 1 January 2027, and why", async () => {
+    roles.add("manager");
+    at();
+    expect(await screen.findByText("1 of 2 can't be rostered from 1 January 2027.")).toBeTruthy();
+    expect(screen.getByText(/an application in process is not enough/)).toBeTruthy();
+    expect(screen.getByText("Application in process")).toBeTruthy();
+    expect(screen.getByText("Cleared until 1 Jan 2029")).toBeTruthy();
+    expect(rpc).toHaveBeenCalledWith("platform_worker_clearance", {});
+  });
+  it("Protector & Care staff mark and unmark workers", async () => {
+    roles.add("company_admin");
+    at();
+    await screen.findByText("Mia Marked");
+    fireEvent.click(screen.getByRole("button", { name: "Unmark Mia Marked as a platform worker" }));
+    await waitFor(() => expect(updates).toEqual([{ values: { platform_worker: false }, id: "e2" }]));
+  });
+  it("another organisation's staff see their workers but cannot mark anyone", async () => {
+    tenant = { id: "tl", name: "Legacy Sub", is_platform: false };
+    roles.add("company_admin");
+    at();
+    await screen.findByText("Sam Space");
+    expect(screen.queryByRole("button", { name: /Unmark/ })).toBeNull();
+    expect(screen.queryByText("Mark as platform worker")).toBeNull();
+  });
+  it("shows nothing to an organisation with no platform workers", async () => {
+    tenant = { id: "to", name: "Ordinary", is_platform: false };
+    roles.add("company_admin");
+    rows = [];
+    const { container } = at();
+    await waitFor(() => expect(rpc).toHaveBeenCalled());
+    await waitFor(() => expect(container.textContent).toBe(""));
+  });
+});

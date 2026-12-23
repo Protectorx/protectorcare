@@ -1,0 +1,302 @@
+-- 20261223235300_platform_worker_clearance: from 1 January 2027 a worker providing NDIS supports through the Protector &
+-- Care platform needs a current NDIS worker screening clearance (NDIS Commission, group 0137 conditions). Runs in CI
+-- against a database built from migrations; everything is rolled back.
+--
+-- Organisations: the platform (Protector & Care; the database's own platform organisation if it has one), a
+-- subcontractor that still runs its own organisation under the platform (L), one that has exited (X), and an
+-- ordinary provider (O).
+--
+-- Pins:
+--   G   worker_compliance_gap by the day of the support: a platform worker (a subcontractor space worker, a worker of
+--       subcontractor L, a worker platform staff marked) with an application in process, or no record, passes on
+--       31 December 2026 and is refused from 1 January 2027; a current clearance passes and one that lapses is
+--       refused once it lapses; a barred worker still gets the barred reason; an unmarked worker of the platform, a
+--       worker of the exited subcontractor and a worker of O are not affected
+--   T   the roster trigger refuses a January shift for a marked worker in process, with the reason, and allows the
+--       December one; moving a December shift into January is refused; a cleared worker is rostered in January
+--   M   the mark: platform staff (company_admin, manager, platform_admin) set and clear it, the service role too; a
+--       worker, an auditor, subcontractor L's admin and O's admin cannot; nobody can mark a worker outside the
+--       platform organisation
+--   R   platform_worker_clearance: each organisation's staff see their platform workers and who is not ready; O sees
+--       none; workers and anon are refused
+--   K   the predicates stay closed to client roles
+
+\set ON_ERROR_STOP on
+begin;
+
+create temp table pw_ids (k text primary key, v uuid not null) on commit drop;
+create temp table pw_fail (msg text not null) on commit drop;
+create temp table pw_res (probe text not null) on commit drop;
+
+create function pg_temp.id(p_k text) returns uuid language sql stable as $$ select v from pw_ids where k = p_k $$;
+
+create function pg_temp.pw(p_who text, p_sql text) returns text language plpgsql as $f$
+declare n bigint; v text; v_state text; v_msg text;
+begin
+  if p_who = 'anon' then
+    perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
+    perform set_config('role', 'anon', true);
+  else
+    perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.id(p_who), 'role', 'authenticated')::text, true);
+    perform set_config('role', 'authenticated', true);
+  end if;
+  begin
+    if lower(ltrim(p_sql)) like 'select%' then
+      execute p_sql into v;
+      v := 'ok:' || coalesce(v, '');
+    else
+      execute p_sql;
+      get diagnostics n = row_count;
+      v := 'rows:' || n;
+    end if;
+  exception when others then
+    get stacked diagnostics v_state = returned_sqlstate, v_msg = message_text;
+    v := 'err:' || v_state || ':' || v_msg;
+  end;
+  perform set_config('role', 'postgres', true);
+  reset role;
+  perform set_config('request.jwt.claims', null, true);
+  return coalesce(v, 'err:<null>');
+end $f$;
+
+create function pg_temp.expect(p_label text, p_got text, p_prefix text) returns void language plpgsql as $f$
+begin
+  insert into pw_res values (p_label);
+  if p_got is null or left(p_got, length(p_prefix)) is distinct from p_prefix then
+    insert into pw_fail values (coalesce('[' || p_label || ' expected ' || p_prefix || ', got ' || p_got || ']',
+                                         '[platform_worker_clearance_regression.sql:72 failure (message had a NULL part)]'));
+  end if;
+end $f$;
+
+-- The gap of a worker on a day: '' when clear, else the reason.
+create function pg_temp.gap(p_emp text, p_on date) returns text language sql stable as $f$
+  select coalesce(public.worker_compliance_gap(pg_temp.id(p_emp), p_on), '');
+$f$;
+
+create function pg_temp.check_gap(p_label text, p_emp text, p_on date, p_want text) returns void language plpgsql as $f$
+declare g text := pg_temp.gap(p_emp, p_on);
+begin
+  insert into pw_res values (p_label);
+  if (p_want = '' and g <> '') or (p_want <> '' and g not like p_want || '%') then
+    insert into pw_fail values (coalesce('[' || p_label || ': gap on ' || p_on || ' is "' || g || '", wanted "' || p_want || '"]',
+                                         '[platform_worker_clearance_regression.sql:86 failure (message had a NULL part)]'));
+  end if;
+end $f$;
+
+-- ---- fixtures, written as the owner with triggers off ------------------------------------------------------------
+do $$
+declare k text; tp uuid; tl uuid := gen_random_uuid(); tx uuid := gen_random_uuid(); tor uuid := gen_random_uuid();
+begin
+  set local session_replication_role = replica;
+  select t.id into tp from public.tenants t where t.is_platform is true limit 1;
+  if tp is null then
+    tp := gen_random_uuid();
+    insert into public.tenants (id, name, slug, is_platform) values (tp, 'PW Platform', 'pw-p-' || substr(md5(random()::text), 1, 10), true);
+  end if;
+  insert into pw_ids values ('tp', tp), ('tl', tl), ('tx', tx), ('to', tor);
+  insert into public.tenants (id, name, slug) values
+    (tl, 'PW Legacy Sub', 'pw-l-' || substr(md5(random()::text), 1, 10)),
+    (tx, 'PW Exited Sub', 'pw-x-' || substr(md5(random()::text), 1, 10)),
+    (tor, 'PW Ordinary', 'pw-o-' || substr(md5(random()::text), 1, 10));
+  foreach k in array array['p_admin', 'p_mgr', 'p_worker', 'p_auditor', 'plat', 'l_admin', 'o_admin']
+  loop
+    insert into pw_ids values (k, gen_random_uuid());
+    insert into auth.users (id, aud, role, email, created_at, updated_at)
+    values (pg_temp.id(k), 'authenticated', 'authenticated', k || '-' || pg_temp.id(k) || '@pw.test', now(), now());
+    insert into public.profiles (id, tenant_id, full_name) values (pg_temp.id(k), null, k)
+    on conflict (id) do update set tenant_id = null;
+  end loop;
+  update public.profiles set tenant_id = tp where id in (pg_temp.id('p_admin'), pg_temp.id('p_mgr'), pg_temp.id('p_worker'), pg_temp.id('p_auditor'), pg_temp.id('plat'));
+  update public.profiles set tenant_id = tl where id = pg_temp.id('l_admin');
+  update public.profiles set tenant_id = tor where id = pg_temp.id('o_admin');
+  insert into public.user_roles (user_id, role) values
+    (pg_temp.id('p_admin'), 'company_admin'), (pg_temp.id('p_mgr'), 'manager'), (pg_temp.id('p_worker'), 'employee'),
+    (pg_temp.id('p_auditor'), 'auditor'), (pg_temp.id('plat'), 'platform_admin'),
+    (pg_temp.id('l_admin'), 'company_admin'), (pg_temp.id('o_admin'), 'company_admin');
+
+  insert into pw_ids values ('be_space', gen_random_uuid()), ('be_legacy', gen_random_uuid()), ('be_exited', gen_random_uuid());
+  insert into public.business_entities (id, tenant_id, entity_type, legal_name, status, space_activated_at, own_tenant_id, exited_at) values
+    (pg_temp.id('be_space'), tp, 'provider', 'Space Sub Pty Ltd', 'active', now(), null, null),
+    (pg_temp.id('be_legacy'), tp, 'provider', 'Legacy Sub Pty Ltd', 'active', null, tl, null),
+    (pg_temp.id('be_exited'), tp, 'provider', 'Exited Sub Pty Ltd', 'exited', null, tx, now() - interval '10 days');
+
+  foreach k in array array['e_space_ip', 'e_space_none', 'e_space_ok', 'e_space_lapse', 'e_space_barred', 'e_legacy_ip',
+                            'e_exited_ip', 'e_own_ip', 'e_marked_ip', 'e_marked_ok', 'e_ord_ip', 'e_self']
+  loop insert into pw_ids values (k, gen_random_uuid()); end loop;
+  insert into public.employees (id, tenant_id, full_name, is_active, subcontractor_entity_id, platform_worker, user_id) values
+    (pg_temp.id('e_space_ip'), tp, 'Sam Space InProcess', true, pg_temp.id('be_space'), false, null),
+    (pg_temp.id('e_space_none'), tp, 'Nia Space NoRecord', true, pg_temp.id('be_space'), false, null),
+    (pg_temp.id('e_space_ok'), tp, 'Cleo Space Cleared', true, pg_temp.id('be_space'), false, null),
+    (pg_temp.id('e_space_lapse'), tp, 'Lou Space Lapsing', true, pg_temp.id('be_space'), false, null),
+    (pg_temp.id('e_space_barred'), tp, 'Bo Space Barred', true, pg_temp.id('be_space'), false, null),
+    (pg_temp.id('e_own_ip'), tp, 'Oli Own InProcess', true, null, false, null),
+    (pg_temp.id('e_marked_ip'), tp, 'Mia Marked InProcess', true, null, true, null),
+    (pg_temp.id('e_marked_ok'), tp, 'Max Marked Cleared', true, null, true, null),
+    (pg_temp.id('e_self'), tp, 'Pat Platform Worker', true, null, false, pg_temp.id('p_worker')),
+    (pg_temp.id('e_legacy_ip'), tl, 'Lena Legacy InProcess', true, null, false, null),
+    (pg_temp.id('e_exited_ip'), tx, 'Xavi Exited InProcess', true, null, false, null),
+    (pg_temp.id('e_ord_ip'), tor, 'Ora Ordinary InProcess', true, null, false, null);
+  insert into public.screening_records (tenant_id, employee_id, state, check_number, expiry_date) values
+    (tp, pg_temp.id('e_space_ip'), 'in_process_s14', null, null),
+    (tp, pg_temp.id('e_space_ok'), 'cleared', 'C-1', date '2028-06-30'),
+    (tp, pg_temp.id('e_space_lapse'), 'cleared', 'C-2', date '2027-01-15'),
+    (tp, pg_temp.id('e_space_barred'), 'interim_bar', null, null),
+    (tp, pg_temp.id('e_own_ip'), 'in_process_s14', null, null),
+    (tp, pg_temp.id('e_marked_ip'), 'in_process_s14', null, null),
+    (tp, pg_temp.id('e_marked_ok'), 'cleared', 'C-3', date '2029-01-01'),
+    (tl, pg_temp.id('e_legacy_ip'), 'in_process_s14', null, null),
+    (tx, pg_temp.id('e_exited_ip'), 'in_process_s14', null, null),
+    (tor, pg_temp.id('e_ord_ip'), 'in_process_s14', null, null);
+
+  insert into pw_ids values ('c_p', gen_random_uuid());
+  insert into public.clients (id, tenant_id, name, segment, status) values (pg_temp.id('c_p'), tp, 'Paula Participant', 'ndis', 'active');
+  set local session_replication_role = origin;
+end $$;
+
+-- ---- G: the predicate by the day of the support -------------------------------------------------------------------
+do $$
+declare msg text := 'from 1 January 2027 a worker providing NDIS supports through the Protector & Care platform';
+begin
+  perform pg_temp.check_gap('G1 space worker in process, 31 Dec 2026', 'e_space_ip', date '2026-12-31', '');
+  perform pg_temp.check_gap('G1b space worker in process, 1 Jan 2027', 'e_space_ip', date '2027-01-01', msg);
+  perform pg_temp.check_gap('G2 space worker with no record, 31 Dec 2026', 'e_space_none', date '2026-12-31', '');
+  perform pg_temp.check_gap('G2b space worker with no record, 1 Jan 2027', 'e_space_none', date '2027-01-01', msg);
+  perform pg_temp.check_gap('G3 space worker cleared', 'e_space_ok', date '2027-01-01', '');
+  perform pg_temp.check_gap('G4 cleared until 15 Jan: fine on 15 Jan', 'e_space_lapse', date '2027-01-15', '');
+  perform pg_temp.check_gap('G4b and refused after it lapses', 'e_space_lapse', date '2027-01-16', 'the worker''s NDIS screening clearance is barred, suspended, excluded or expired');
+  perform pg_temp.check_gap('G5 a barred worker keeps the barred reason', 'e_space_barred', date '2027-01-05', 'the worker''s NDIS screening clearance is barred');
+  perform pg_temp.check_gap('G6 own-organisation subcontractor worker in process', 'e_legacy_ip', date '2027-01-01', msg);
+  perform pg_temp.check_gap('G7 exited subcontractor worker is not a platform worker', 'e_exited_ip', date '2027-01-01', '');
+  perform pg_temp.check_gap('G8 unmarked platform employee in process is not affected', 'e_own_ip', date '2027-01-01', '');
+  perform pg_temp.check_gap('G9 marked platform worker in process', 'e_marked_ip', date '2027-01-01', msg);
+  perform pg_temp.check_gap('G9b marked platform worker cleared', 'e_marked_ok', date '2027-01-01', '');
+  perform pg_temp.check_gap('G10 an ordinary provider''s worker in process is not affected', 'e_ord_ip', date '2027-03-01', '');
+end $$;
+
+-- ---- T: the roster trigger ----------------------------------------------------------------------------------------
+do $$
+declare v text; v_shift uuid;
+begin
+  begin
+    insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+    values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_marked_ip'), date '2027-01-05', '09:00', '11:00', 'scheduled');
+    insert into pw_fail values ('[T1 a January shift was rostered for a marked worker in process]');
+  exception when others then
+    if sqlstate <> '23514' or sqlerrm not like '%needs a current NDIS worker screening clearance%' then
+      insert into pw_fail values (coalesce('[T1 refused for another reason: ' || sqlstate || ' ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:186 failure (message had a NULL part)]'));
+    end if;
+  end;
+  insert into pw_res values ('T1');
+  begin
+    insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+    values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_marked_ip'), date '2026-12-30', '09:00', '11:00', 'scheduled')
+    returning id into v_shift;
+    insert into pw_ids values ('s_dec', v_shift);
+  exception when others then
+    insert into pw_fail values (coalesce('[T2 the December shift was refused: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:196 failure (message had a NULL part)]'));
+  end;
+  insert into pw_res values ('T2');
+  begin
+    update public.client_shifts set shift_date = date '2027-01-06' where id = pg_temp.id('s_dec');
+    insert into pw_fail values ('[T3 a December shift was moved into January for a worker in process]');
+  exception when others then
+    if sqlstate <> '23514' then insert into pw_fail values (coalesce('[T3 refused for another reason: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:203 failure (message had a NULL part)]')); end if;
+  end;
+  insert into pw_res values ('T3');
+  begin
+    insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+    values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_marked_ok'), date '2027-01-05', '13:00', '15:00', 'scheduled');
+  exception when others then
+    insert into pw_fail values (coalesce('[T4 a cleared worker was refused in January: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:210 failure (message had a NULL part)]'));
+  end;
+  insert into pw_res values ('T4');
+end $$;
+
+-- ---- M: who sets the mark -----------------------------------------------------------------------------------------
+do $$
+declare upd text := 'update public.employees set platform_worker = %s where id = %L';
+begin
+  perform pg_temp.expect('M1 platform company_admin marks a worker', pg_temp.pw('p_admin', format(upd, 'true', pg_temp.id('e_own_ip'))), 'rows:1');
+  perform pg_temp.check_gap('M1b which then needs a clearance in January', 'e_own_ip', date '2027-01-01', 'from 1 January 2027');
+  perform pg_temp.expect('M2 platform manager clears it', pg_temp.pw('p_mgr', format(upd, 'false', pg_temp.id('e_own_ip'))), 'rows:1');
+  perform pg_temp.expect('M3 platform_admin marks it', pg_temp.pw('plat', format(upd, 'true', pg_temp.id('e_own_ip'))), 'rows:1');
+  perform pg_temp.expect('M4 a worker cannot unmark themselves', pg_temp.pw('p_worker', format(upd, 'true', pg_temp.id('e_self'))), 'err:');
+  perform pg_temp.expect('M5 an auditor cannot', pg_temp.pw('p_auditor', format(upd, 'false', pg_temp.id('e_marked_ip'))), 'err:');
+  perform pg_temp.expect('M6 subcontractor L''s admin cannot mark their worker', pg_temp.pw('l_admin', format(upd, 'true', pg_temp.id('e_legacy_ip'))), 'err:22023');
+  perform pg_temp.expect('M7 O''s admin cannot mark their worker', pg_temp.pw('o_admin', format(upd, 'true', pg_temp.id('e_ord_ip'))), 'err:22023');
+  perform pg_temp.expect('M8 a platform admin cannot mark a worker outside the platform', pg_temp.pw('plat', format(upd, 'true', pg_temp.id('e_ord_ip'))), 'rows:0');
+  -- The service role (no session) can.
+  update public.employees set platform_worker = false where id = pg_temp.id('e_own_ip');
+  insert into pw_res values ('M9');
+  if (select platform_worker from public.employees where id = pg_temp.id('e_own_ip')) then
+    insert into pw_fail values ('[M9 the service role could not clear the mark]');
+  end if;
+  -- Nobody, not even the owner, marks a worker of another organisation.
+  begin
+    update public.employees set platform_worker = true where id = pg_temp.id('e_ord_ip');
+    insert into pw_fail values ('[M10 a worker outside the platform organisation was marked]');
+  exception when others then
+    if sqlstate <> '22023' then insert into pw_fail values (coalesce('[M10 refused for another reason: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:239 failure (message had a NULL part)]')); end if;
+  end;
+  insert into pw_res values ('M10');
+  if (select platform_worker from public.employees where id = pg_temp.id('e_marked_ip')) is not true then
+    insert into pw_fail values ('[M11 a refused attempt cleared Mia''s mark]');
+  end if;
+end $$;
+
+-- ---- R: the staff view --------------------------------------------------------------------------------------------
+do $$
+declare v text;
+begin
+  v := pg_temp.pw('p_admin', 'select string_agg(full_name || ''='' || ready::text, '','' order by full_name) from public.platform_worker_clearance()');
+  perform pg_temp.expect('R1 platform staff see their platform workers', v, 'ok:');
+  if v not like '%Sam Space InProcess=false%' or v not like '%Mia Marked InProcess=false%' or v not like '%Cleo Space Cleared=true%'
+     or v not like '%Max Marked Cleared=true%' or v like '%Oli Own%' or v like '%Lena%' or v like '%Ora%' then
+    insert into pw_fail values (coalesce('[R1b wrong list for the platform: ' || v || ']', '[platform_worker_clearance_regression.sql:253 failure (message had a NULL part)]'));
+  end if;
+  v := pg_temp.pw('l_admin', 'select string_agg(full_name || ''='' || ready::text, '','') from public.platform_worker_clearance()');
+  perform pg_temp.expect('R2 subcontractor L sees its worker is not ready', v, 'ok:Lena Legacy InProcess=false');
+  perform pg_temp.expect('R3 an ordinary provider has none', pg_temp.pw('o_admin', 'select count(*)::text from public.platform_worker_clearance()'), 'ok:0');
+  perform pg_temp.expect('R4 a worker is refused', pg_temp.pw('p_worker', 'select count(*)::text from public.platform_worker_clearance()'), 'err:42501');
+  perform pg_temp.expect('R5 an auditor is refused', pg_temp.pw('p_auditor', 'select count(*)::text from public.platform_worker_clearance()'), 'err:42501');
+  perform pg_temp.expect('R6 anon is refused', pg_temp.pw('anon', 'select count(*)::text from public.platform_worker_clearance()'), 'err:42501');
+  v := pg_temp.pw('p_admin', 'select string_agg(full_name, '','') from public.platform_worker_clearance(date ''2026-12-31'') where not ready');
+  insert into pw_res values ('R7');
+  if v is null or v not like '%Bo Space Barred%' or v like '%Sam Space%' or v like '%Nia Space%' or v like '%Mia Marked%' or v like '%Lou Space%' then
+    insert into pw_fail values (coalesce('[R7 on 31 December only the barred worker is held back, got: ' || v || ']', '[platform_worker_clearance_regression.sql:262 failure (message had a NULL part)]'));
+  end if;
+end $$;
+
+-- ---- K: closed predicates -----------------------------------------------------------------------------------------
+do $$
+declare f text;
+begin
+  foreach f in array array['public._works_through_platform(uuid)', 'public.worker_compliance_gap(uuid,date)']
+  loop
+    if has_function_privilege('authenticated', f, 'EXECUTE') or has_function_privilege('anon', f, 'EXECUTE') then
+      insert into pw_fail values (coalesce('[K1 a client role can run ' || f || ']', '[platform_worker_clearance_regression.sql:272 failure (message had a NULL part)]'));
+    end if;
+  end loop;
+  if has_function_privilege('anon', 'public.platform_worker_clearance(date)', 'EXECUTE') then
+    insert into pw_fail values ('[K2 anon can run platform_worker_clearance]');
+  end if;
+  insert into pw_res values ('K1'), ('K2');
+end $$;
+
+do $$
+declare fails text := ''; r record; n int;
+begin
+  for r in select msg from pw_fail loop
+    fails := fails || coalesce(r.msg || ' ', '[platform_worker_clearance_regression.sql:284 failure (message had a NULL part)]');
+  end loop;
+  select count(*) into n from pw_res;
+  if n < 40 then
+    fails := fails || coalesce('[only ' || n || ' probes ran]', '[platform_worker_clearance_regression.sql:288 failure (message had a NULL part)]');
+  end if;
+  if fails is distinct from '' then
+    raise exception 'platform worker clearance regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
+  end if;
+  raise notice 'platform worker clearance regression PASS (% probes)', n;
+end $$;
+
+rollback;
