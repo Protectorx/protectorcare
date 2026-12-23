@@ -7,8 +7,13 @@ import {
   parseSahPaymentOutcomes,
   SAH_CLAIM_COLUMNS,
   MAX_BULK_ROWS,
+  sahCheckFromRecheck,
+  summariseSentContributionErrors,
+  sahProblemMessage,
   type SahClaimRow,
   type SahCapMap,
+  type SahServerCheck,
+  type SahRecheckRow,
 } from "@/lib/agedcare-bulk-claim";
 
 // Loaded Support at Home price caps (mirrors sah_price_guide → SahCapMap, keyed by lowercased code).
@@ -176,5 +181,113 @@ describe("parseSahPaymentOutcomes (reconciliation)", () => {
 
   it("skips rows without a claim reference", () => {
     expect(parseSahPaymentOutcomes([{ Status: "Paid" }])).toHaveLength(0);
+  });
+});
+
+// The server's view of a line at its SERVICE DATE (sah_recheck_claims). Personal care delivered from
+// 1 Oct 2026 is a Clinical support: the server says the contribution should be 0.
+function check(overrides: Partial<SahServerCheck> = {}): SahServerCheck {
+  return { priceCap: 70, contributionCategory: "everyday_living", expectedContribution: 0, contributionMismatch: false, problem: null, ...overrides };
+}
+
+describe("validateSahClaimRow with the server's service-date check", () => {
+  it("passes when the server agrees with the stored contribution", () => {
+    expect(validateSahClaimRow(baseRow(), caps, 0, check()).valid).toBe(true);
+  });
+
+  it("refuses a personal care line from 1 Oct 2026 still charging the Independence rate", () => {
+    const row = baseRow({ serviceCategory: "independence", participantContribution: 9.8, subsidyAmount: 130.2 });
+    const r = validateSahClaimRow(row, caps, 0, check({ contributionCategory: "clinical", expectedContribution: 0, contributionMismatch: true }));
+    expect(r.valid).toBe(false);
+    const e = r.errors.find((x) => x.field === "ParticipantContribution");
+    expect(e?.message).toContain("$0");
+    expect(e?.message).toContain("clinical on the service date");
+  });
+
+  it("uses the cap in force on the service date, not today's cap map", () => {
+    // Today's map says 70 (row at 70 passes against it), but the service date's cap was 65.
+    const r = validateSahClaimRow(baseRow(), caps, 0, check({ priceCap: 65 }));
+    expect(r.valid).toBe(false);
+    expect(r.errors.some((x) => x.field === "UnitPrice" && x.message.includes("$65"))).toBe(true);
+    // And the other way: today's map has no such service, the service date had a cap.
+    const unknownToday = baseRow({ serviceCode: "OLD01" });
+    expect(validateSahClaimRow(unknownToday, caps).valid).toBe(false);
+    expect(validateSahClaimRow(unknownToday, caps, 0, check()).valid).toBe(true);
+  });
+
+  it("FAIL-CLOSED: no cap on the service date is refused even when today's map has one", () => {
+    const r = validateSahClaimRow(baseRow(), caps, 0, check({ priceCap: null, problem: "no_price_cap" }));
+    expect(r.valid).toBe(false);
+    expect(r.errors.some((x) => x.field === "ServiceCode" && x.message.includes("on the service date"))).toBe(true);
+  });
+
+  it.each(["no_means_test_class", "no_contribution_rate", "unknown_category", "no_service_date", "category_changes_within_dates"])(
+    "refuses a line the server cannot price (%s), whatever contribution is stored", (problem) => {
+      const r = validateSahClaimRow(baseRow(), caps, 0, check({ problem, expectedContribution: null }));
+      expect(r.valid).toBe(false);
+      expect(r.errors.some((x) => x.field === "ParticipantContribution" && x.message === sahProblemMessage(problem))).toBe(true);
+    });
+
+  it("refuses a stored contribution of null (never claimed as 0)", () => {
+    const r = validateSahClaimRow(baseRow({ participantContribution: null }), caps, 0, check());
+    expect(r.valid).toBe(false);
+    expect(r.errors.some((x) => x.field === "ParticipantContribution")).toBe(true);
+  });
+
+  it("does not report a mismatch the server did not flag", () => {
+    const r = validateSahClaimRow(baseRow(), caps, 0, check({ expectedContribution: 5, contributionMismatch: false }));
+    expect(r.valid).toBe(true);
+  });
+});
+
+describe("validateBatch with checks", () => {
+  it("refuses a row the server returned no check for (fail-closed)", () => {
+    const { results, validCount } = validateBatch([baseRow({ claimReference: "A" }), baseRow({ claimReference: "B" })], caps, [check(), undefined]);
+    expect(validCount).toBe(1);
+    expect(results[1].valid).toBe(false);
+    expect(results[1].errors[0].message).toMatch(/service date/);
+  });
+});
+
+describe("sahCheckFromRecheck", () => {
+  it("maps PostgREST's numeric strings and nulls", () => {
+    const c = sahCheckFromRecheck({
+      claim_id: "x", status: "draft", service_date: "2026-10-01", contribution_category: "clinical",
+      price_cap: "80.00", stored_contribution: "11.20", expected_contribution: "0.00", contribution_mismatch: true, problem: null,
+    });
+    expect(c).toEqual({ priceCap: 80, contributionCategory: "clinical", expectedContribution: 0, contributionMismatch: true, problem: null });
+    const d = sahCheckFromRecheck({
+      claim_id: "y", status: "draft", service_date: null, contribution_category: null,
+      price_cap: null, stored_contribution: null, expected_contribution: null, contribution_mismatch: null, problem: "no_service_date",
+    });
+    expect(d.priceCap).toBeNull();
+    expect(d.expectedContribution).toBeNull();
+    expect(d.contributionMismatch).toBe(false);
+  });
+});
+
+describe("summariseSentContributionErrors", () => {
+  const rc = (o: Partial<SahRecheckRow>): SahRecheckRow => ({
+    claim_id: "c", status: "submitted", service_date: "2026-10-01", contribution_category: "clinical", price_cap: 80,
+    stored_contribution: 0, expected_contribution: 0, contribution_mismatch: false, problem: null, ...o,
+  });
+  it("counts and totals only sent claims that charged more than the service-date rules", () => {
+    const s = summariseSentContributionErrors([
+      rc({ stored_contribution: "11.20", expected_contribution: "0", contribution_mismatch: true }),              // overcharged 11.20
+      rc({ status: "paid", stored_contribution: 5.6, expected_contribution: 0, contribution_mismatch: true }),    // overcharged 5.60
+      rc({ status: "exported", stored_contribution: 0, expected_contribution: 25.2, contribution_mismatch: true }), // undercharged
+      rc({ status: "draft", stored_contribution: 11.2, expected_contribution: 0, contribution_mismatch: true }),  // not sent: ignored
+      rc({ stored_contribution: 3, expected_contribution: 3, contribution_mismatch: false }),                     // correct
+      rc({ stored_contribution: 3, expected_contribution: null, contribution_mismatch: true, problem: "no_contribution_rate" }), // unknown
+    ]);
+    expect(s).toEqual({ overchargedCount: 2, overchargedTotal: 16.8, underchargedCount: 1 });
+  });
+});
+
+describe("generateSahClaimCsv with an unknown contribution", () => {
+  it("writes an empty cell, never 0", () => {
+    const csv = generateSahClaimCsv([baseRow({ participantContribution: null })]);
+    const cells = csv.split("\n")[1].split(",");
+    expect(cells[SAH_CLAIM_COLUMNS.indexOf("ParticipantContribution")]).toBe("");
   });
 });

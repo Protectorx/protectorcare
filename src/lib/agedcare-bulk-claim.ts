@@ -27,10 +27,85 @@ export interface SahClaimRow {
   quantity: number | null;         // hours / units delivered
   unit: string;
   unitPrice: number;               // must be <= the loaded SaH price cap
-  participantContribution: number; // participant's co-contribution
+  participantContribution: number | null; // participant's co-contribution; null = could not be worked out
   subsidyAmount: number;           // government-funded portion claimed = total - contribution
   total: number;
 }
+
+// What the server says a claim line should carry AT ITS SERVICE DATE (sah_recheck_claims): the cap in
+// force that day, the contribution category that day (personal care is Clinical from 1 Oct 2026), the
+// contribution the stored total should carry, and the first problem that stops it being claimable.
+// The contribution rule lives only in SQL (_sah_line_quote); this file never re-derives it.
+export interface SahServerCheck {
+  priceCap: number | null;
+  contributionCategory: string | null;
+  expectedContribution: number | null;
+  contributionMismatch: boolean;
+  problem: string | null;
+}
+
+// Plain-language text for each problem code _sah_line_quote / sah_recheck_claims return.
+export const SAH_PROBLEM_MESSAGES: Record<string, string> = {
+  no_service_date: "The line has no service date, so its contribution category cannot be worked out",
+  no_price_cap: "No Support at Home price cap was in force for this service on the service date",
+  unknown_category: "The service's contribution category is unknown (set its service type in the price guide)",
+  no_means_test_class: "The participant has no means-test class recorded, so their contribution cannot be worked out",
+  no_contribution_rate: "No contribution rate is loaded for the participant's means-test class and this category on the service date",
+  category_changes_within_dates: "The service dates cross a change of contribution category (e.g. personal care on 1 Oct 2026): split the line",
+};
+export function sahProblemMessage(code: string): string {
+  return SAH_PROBLEM_MESSAGES[code] ?? `Cannot be claimed (${code})`;
+}
+
+// One row of sah_recheck_claims, as PostgREST returns it.
+export interface SahRecheckRow {
+  claim_id: string;
+  status: string | null;
+  service_date: string | null;
+  contribution_category: string | null;
+  price_cap: number | string | null;
+  stored_contribution: number | string | null;
+  expected_contribution: number | string | null;
+  contribution_mismatch: boolean | null;
+  problem: string | null;
+}
+
+const numOrNull = (v: unknown): number | null => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+
+export function sahCheckFromRecheck(r: SahRecheckRow): SahServerCheck {
+  return {
+    priceCap: numOrNull(r.price_cap),
+    contributionCategory: r.contribution_category ?? null,
+    expectedContribution: numOrNull(r.expected_contribution),
+    contributionMismatch: r.contribution_mismatch === true,
+    problem: r.problem ?? null,
+  };
+}
+
+/** Claims already sent (exported / submitted / paid) whose participant contribution differs from what
+ *  the rules on their service date give: how many charged too much, and by how much in total; how many
+ *  charged too little. A sent claim cannot be repriced here: it needs an adjustment with Services
+ *  Australia and, when overcharged, a refund to the participant. */
+export function summariseSentContributionErrors(rows: SahRecheckRow[]): {
+  overchargedCount: number; overchargedTotal: number; underchargedCount: number;
+} {
+  let overchargedCount = 0, overchargedTotal = 0, underchargedCount = 0;
+  for (const r of rows) {
+    if (!["exported", "submitted", "paid"].includes(String(r.status))) continue;
+    if (r.contribution_mismatch !== true) continue;
+    const stored = numOrNull(r.stored_contribution) ?? 0;
+    const expected = numOrNull(r.expected_contribution);
+    if (expected == null) continue;
+    const diff = money(stored - expected);
+    if (diff > 0) { overchargedCount++; overchargedTotal = money(overchargedTotal + diff); }
+    else if (diff < 0) underchargedCount++;
+  }
+  return { overchargedCount, overchargedTotal, underchargedCount };
+}
+
+// A problem that stops a contribution being worked out at all (the cap one is reported by the cap check).
+const CONTRIBUTION_PROBLEMS = new Set(["no_service_date", "unknown_category", "no_means_test_class",
+  "no_contribution_rate", "category_changes_within_dates"]);
 
 // Loaded SaH price cap for a service (from sah_price_guide, current-effective).
 export interface SahPriceCap {
@@ -69,8 +144,10 @@ export function parseDdMmYyyy(s: string): Date | null {
 const money = (n: number) => Math.round(n * 100) / 100;
 
 /** Validate one SaH claim row against the loaded price caps + format rules. Never drops invalid
- *  rows silently — the caller surfaces per-row errors for correction. */
-export function validateSahClaimRow(row: SahClaimRow, caps: SahCapMap, index = 0): RowValidationResult {
+ *  rows silently — the caller surfaces per-row errors for correction.
+ *  With `check` (the server's view at the SERVICE DATE), the cap is the one in force that day, not
+ *  today's, and the participant contribution must be what that day's rules give. */
+export function validateSahClaimRow(row: SahClaimRow, caps: SahCapMap, index = 0, check?: SahServerCheck): RowValidationResult {
   const errors: RowError[] = [];
   const req = (v: unknown, field: string) => {
     if (v == null || String(v).trim() === "") errors.push({ field, message: `${field} is required` });
@@ -89,15 +166,33 @@ export function validateSahClaimRow(row: SahClaimRow, caps: SahCapMap, index = 0
 
   if (!(Number(row.quantity) > 0)) errors.push({ field: "Quantity", message: "Quantity must be greater than 0" });
   if (!(Number(row.unitPrice) > 0)) errors.push({ field: "UnitPrice", message: "UnitPrice must be greater than 0" });
-  if (Number(row.participantContribution) < 0) errors.push({ field: "ParticipantContribution", message: "cannot be negative" });
+  if (row.participantContribution == null) {
+    errors.push({ field: "ParticipantContribution", message: "could not be worked out for this participant and service date" });
+  } else if (Number(row.participantContribution) < 0) {
+    errors.push({ field: "ParticipantContribution", message: "cannot be negative" });
+  }
 
   // FAIL-CLOSED price-cap check: the service MUST have a loaded SaH cap, and the unit price must not
-  // exceed it. No loaded cap → invalid (we never assume a price).
-  const cap = caps.get(String(row.serviceCode || "").trim().toLowerCase());
-  if (!cap) {
-    errors.push({ field: "ServiceCode", message: `No Support at Home price cap loaded for service "${row.serviceCode}"` });
-  } else if (Number(row.unitPrice) > cap.priceCap + 0.005) {
-    errors.push({ field: "UnitPrice", message: `UnitPrice $${money(row.unitPrice)} exceeds the SaH cap $${money(cap.priceCap)}` });
+  // exceed it. No loaded cap → invalid (we never assume a price). The server's check gives the cap in
+  // force on the service date; without it, the caller's (current) cap map is used.
+  const priceCap = check ? check.priceCap : caps.get(String(row.serviceCode || "").trim().toLowerCase())?.priceCap ?? null;
+  if (priceCap == null) {
+    errors.push({ field: "ServiceCode", message: check
+      ? `No Support at Home price cap in force for service "${row.serviceCode}" on the service date`
+      : `No Support at Home price cap loaded for service "${row.serviceCode}"` });
+  } else if (Number(row.unitPrice) > priceCap + 0.005) {
+    errors.push({ field: "UnitPrice", message: `UnitPrice $${money(row.unitPrice)} exceeds the SaH cap $${money(priceCap)}` });
+  }
+
+  // The contribution the rules on the SERVICE DATE give (server-derived; e.g. none for personal care
+  // delivered from 1 Oct 2026). A line the server cannot price is refused, never claimed at 0.
+  if (check) {
+    if (check.problem && CONTRIBUTION_PROBLEMS.has(check.problem)) {
+      errors.push({ field: "ParticipantContribution", message: sahProblemMessage(check.problem) });
+    } else if (check.contributionMismatch && check.expectedContribution != null) {
+      const cat = check.contributionCategory ? ` (${check.contributionCategory.replace(/_/g, " ")} on the service date)` : "";
+      errors.push({ field: "ParticipantContribution", message: `ParticipantContribution should be $${money(check.expectedContribution)}${cat}` });
+    }
   }
 
   // Internal consistency: subsidy claimed = total - participant contribution.
@@ -109,13 +204,21 @@ export function validateSahClaimRow(row: SahClaimRow, caps: SahCapMap, index = 0
   return { index, claimReference: row.claimReference, valid: errors.length === 0, errors };
 }
 
-export function validateBatch(rows: SahClaimRow[], caps: SahCapMap): {
+/** `checks[i]` is the server's service-date view of `rows[i]`. When `checks` is given, a row with no
+ *  check is refused (fail-closed: the server did not vouch for it). */
+export function validateBatch(rows: SahClaimRow[], caps: SahCapMap, checks?: Array<SahServerCheck | undefined>): {
   results: RowValidationResult[]; validCount: number; invalidCount: number;
 } {
   if (rows.length > MAX_BULK_ROWS) {
     return { results: [{ index: -1, claimReference: "", valid: false, errors: [{ field: "batch", message: `Batch exceeds ${MAX_BULK_ROWS} rows` }] }], validCount: 0, invalidCount: rows.length };
   }
-  const results = rows.map((r, i) => validateSahClaimRow(r, caps, i));
+  const results = rows.map((r, i) => {
+    if (checks && !checks[i]) {
+      return { index: i, claimReference: r.claimReference, valid: false,
+        errors: [{ field: "batch", message: "Could not be checked against the rules on its service date" }] };
+    }
+    return validateSahClaimRow(r, caps, i, checks?.[i]);
+  });
   const validCount = results.filter((r) => r.valid).length;
   return { results, validCount, invalidCount: rows.length - validCount };
 }
@@ -131,7 +234,7 @@ export function generateSahClaimCsv(rows: SahClaimRow[]): string {
   const lines = rows.map((r) => [
     r.claimReference, r.agedCareId, r.serviceCode, r.serviceCategory,
     r.serviceDateFrom, r.serviceDateTo, r.quantity ?? "", r.unit,
-    money(r.unitPrice), money(r.participantContribution), money(r.subsidyAmount), money(r.total),
+    money(r.unitPrice), r.participantContribution == null ? "" : money(r.participantContribution), money(r.subsidyAmount), money(r.total),
   ].map(csvCell).join(","));
   return [header, ...lines].join("\n");
 }
