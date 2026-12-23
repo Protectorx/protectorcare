@@ -11,8 +11,9 @@
 --   O  the same refusals for the viewer, a coordinator (employee login with a coordinator assignment), a partner
 --      login, the auditor, a manager who is also an auditor, a family login, a client login, anon, and tenant B's
 --      worker and manager on tenant A's rows (the auditor and the manager-auditor are also stopped by the auditor
---      guard, and the family login and tenant B by the organisation check, so those probes are extra coverage rather
---      than pins of this change; tenant B's worker ending their own assignment is)
+--      guard, the family login and tenant B's logins on tenant A's rows by the organisation check, and tenant B's
+--      worker naming tenant A's client by the same-organisation tie, so those probes are extra coverage rather than
+--      pins of this change; tenant B's worker ending their own assignment is one)
 --   S  the legitimate flow (the Assign Workers dialog): a manager, a company admin and a platform admin of the
 --      organisation assign a worker, end the assignment (is_active = false), re-activate it and delete a row; the
 --      worker's is_my_client() follows each step
@@ -23,8 +24,9 @@
 --      none of tenant A's
 --   H  shifts: a worker cannot insert a shift (cancelled, scheduled, open or sick) for themselves, on any client, and
 --      the refusal is the worker_no_insert policy; nor can the coordinator with an employee row or tenant B's worker;
---      a worker cannot move their own shift to another client, take an open shift or another worker's, by update or
---      by upsert;
+--      an upsert that would take an open shift or another worker's, or move their own to another client, is refused
+--      by worker_no_insert too (the insert check runs on the proposed row first); the same moves by update are
+--      refused by the older guards (worker_self_scope, the worker pay guard), pinned here as extra coverage;
 --      afterwards is_my_client() still answers false; a worker still updates their own shift's notes and reads it;
 --      the manager, the company admin and the platform admin still book a worker or an open shift
 --   G  catalogue: RLS on; the three write policies name is_tenant_staff and no other permissive write policy exists;
@@ -352,17 +354,20 @@ begin
   perform pg_temp.sa_expect('H worker one upserts a shift for themselves',
     pg_temp.sa_try(pg_temp.sa('w1'), format(q_shift || ' on conflict (id) do nothing', t, c2, e1, 'cancelled')), 'err:42501');
   perform pg_temp.sa_expect('H worker one takes the open shift by upsert',
-    pg_temp.sa_try(pg_temp.sa('w1'), format('insert into public.client_shifts (id, tenant_id, client_id, employee_id, shift_date, start_time, end_time, status) '
+    pg_temp.sa_msg(pg_temp.sa('w1'), format('insert into public.client_shifts (id, tenant_id, client_id, employee_id, shift_date, start_time, end_time, status) '
       || 'values (%L, %L, %L, %L, current_date + 3, ''09:00'', ''11:00'', ''scheduled'') on conflict (id) do update set employee_id = excluded.employee_id',
-      s_open_c2, t, c2, e1)), 'err:42501');
+      s_open_c2, t, c2, e1)),
+    'new row violates row-level security policy "worker_no_insert" for table "client_shifts"');
   perform pg_temp.sa_expect('H worker one takes worker two''s shift by upsert',
-    pg_temp.sa_try(pg_temp.sa('w1'), format('insert into public.client_shifts (id, tenant_id, client_id, employee_id, shift_date, start_time, end_time, status) '
+    pg_temp.sa_msg(pg_temp.sa('w1'), format('insert into public.client_shifts (id, tenant_id, client_id, employee_id, shift_date, start_time, end_time, status) '
       || 'values (%L, %L, %L, %L, current_date + 4, ''09:00'', ''11:00'', ''scheduled'') on conflict (id) do update set employee_id = excluded.employee_id',
-      s_w2c3, t, pg_temp.sa('c3'), e1)), 'err:42501');
+      s_w2c3, t, pg_temp.sa('c3'), e1)),
+    'new row violates row-level security policy "worker_no_insert" for table "client_shifts"');
   perform pg_temp.sa_expect('H worker one moves their own shift to client two by upsert',
-    pg_temp.sa_try(pg_temp.sa('w1'), format('insert into public.client_shifts (id, tenant_id, client_id, employee_id, shift_date, start_time, end_time, status) '
+    pg_temp.sa_msg(pg_temp.sa('w1'), format('insert into public.client_shifts (id, tenant_id, client_id, employee_id, shift_date, start_time, end_time, status) '
       || 'values (%L, %L, %L, %L, current_date + 2, ''09:00'', ''11:00'', ''scheduled'') on conflict (id) do update set client_id = excluded.client_id',
-      s_w1c5, t, c2, e1)), 'err:42501');
+      s_w1c5, t, c2, e1)),
+    'new row violates row-level security policy "worker_no_insert" for table "client_shifts"');
   perform pg_temp.sa_expect('H the coordinator (with an employee row) inserts a shift for themselves on their client',
     pg_temp.sa_try(pg_temp.sa('coord'), format(q_shift, t, c1, ecoord, 'cancelled')), 'err:42501');
   perform pg_temp.sa_expect('H worker two inserts a shift for themselves on client two',

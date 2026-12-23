@@ -203,7 +203,7 @@ begin
   begin
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, service_type)
     values (v_t, v_a, v_e_w, current_date + 1, '09:00', '10:00', 'scheduled', 'community_access');
-    fails := fails || coalesce('[V6a worker created a shift with a service type] ', '[release_review_regression.sql:200 failure (message had a NULL part)]');
+    fails := fails || coalesce('[V6a worker created a shift with a service type] ', '[release_review_regression.sql V6a failure (message had a NULL part)]');
   exception when insufficient_privilege then
     if sqlerrm not like 'workers cannot set %' then
       fails := fails || coalesce('[V6a refused by something other than the worker pay guard: ' || sqlerrm || '] ', '[release_review_regression.sql V6a failure (message had a NULL part)]');
@@ -212,7 +212,7 @@ begin
   begin
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, care_plan_id)
     values (v_t, v_a, v_e_w, current_date + 1, '09:00', '10:00', 'scheduled', v_pa);
-    fails := fails || coalesce('[V6b worker created a shift charged to a care plan] ', '[release_review_regression.sql:205 failure (message had a NULL part)]');
+    fails := fails || coalesce('[V6b worker created a shift charged to a care plan] ', '[release_review_regression.sql V6b failure (message had a NULL part)]');
   exception when insufficient_privilege then
     if sqlerrm not like 'workers cannot set %' then
       fails := fails || coalesce('[V6b refused by something other than the worker pay guard: ' || sqlerrm || '] ', '[release_review_regression.sql V6b failure (message had a NULL part)]');
@@ -221,7 +221,7 @@ begin
   begin
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, allowances_json)
     values (v_t, v_a, v_e_w, current_date + 1, '09:00', '10:00', 'scheduled', '{"meal": 1}'::jsonb);
-    fails := fails || coalesce('[V6c worker created a shift with allowances] ', '[release_review_regression.sql:210 failure (message had a NULL part)]');
+    fails := fails || coalesce('[V6c worker created a shift with allowances] ', '[release_review_regression.sql V6c failure (message had a NULL part)]');
   exception when insufficient_privilege then
     if sqlerrm not like 'workers cannot set %' then
       fails := fails || coalesce('[V6c refused by something other than the worker pay guard: ' || sqlerrm || '] ', '[release_review_regression.sql V6c failure (message had a NULL part)]');
