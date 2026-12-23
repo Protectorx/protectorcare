@@ -2,23 +2,32 @@
 --
 -- 1. Missed check-in. The alert type 'missed_checkin' existed (the Shift alerts panel draws it) but nothing raised
 --    it: the only code that could, detectMissedCheckins() in geofence-engine.ts, was never called, and it read the
---    shift's times as UTC. sweep_missed_checkins() now runs every five minutes. A rostered shift whose worker has
---    not checked in once the organisation's grace period after the start has passed gets one missed_checkin alert,
---    and the organisation's managers (who do the rostering) and the worker are told. When the worker then checks
---    in, the alert closes itself and says how late they were, and the managers are told.
+--    shift's times as UTC. sweep_missed_checkins() now runs every five minutes. A rostered shift (scheduled,
+--    confirmed or approved: all before delivery) whose worker has not checked in once the organisation's grace
+--    period after the start has passed gets one missed_checkin alert for that worker, and the organisation's managers
+--    (who do the rostering) and the worker are told. A worker who took the shift over from an offer gets the grace
+--    period from when they accepted it. When the worker then checks in, the alert closes itself and says how late
+--    they were (or that the check-in was on time and only recorded late), and the managers are told.
+--    A check-in counts whether it names the shift or, as the Attendance tab records it, only the worker, the client
+--    and the day.
 --    Per organisation, in tenant_settings.settings: missed_checkin_alerts_enabled (default on) and
 --    missed_checkin_grace_minutes (default 15, from 1 to 240). Company admins set them on the Settings page.
---    Which shifts have been alerted is kept in missed_checkin_log, which only the database writes. Alerts are not
---    used for that: a signed-in worker may write alerts that name them (worker_self_scope), so a row there could
---    have been written to keep the real alert away.
+--    Which shift and worker have been alerted is kept in missed_checkin_log, which only the database writes. Alerts
+--    are not used for that: a signed-in worker could write alerts that name them (worker_self_scope).
+--    The sweep and a check-in both take the shift's row before they look at the log, so a check-in made while the
+--    sweep runs either stops the alert or closes it.
 --
 -- 2. Sick calls. A worker who cannot work a rostered shift (sick, or declining it) says so from the worker app
 --    (worker_mobile_report_absence) or the signed-in worker portal, or the office records the call
---    (report_shift_absence). The shift is released, so it is vacant, a shift alert is raised and the managers are
---    told. A manager then approves the replacements to offer it to (the app ranks them within the sick worker's
---    provider: triggerSickLeaveReplacement), and approve_sick_call_cover sends the offers through
---    broadcast_shift_offer, so the first to accept wins and the accept-time gates (leave, double booking,
---    compliance) apply as for any offer. The sick call closes itself when the shift is filled or cancelled.
+--    (report_shift_absence). The shift is released, so it is vacant; open swap requests on it are cancelled; a
+--    shift alert is raised and the managers are told. A manager then approves the replacements to offer it to (the
+--    app ranks them within the sick worker's provider: triggerSickLeaveReplacement), and approve_sick_call_cover sends
+--    the offers through broadcast_shift_offer, so the first to accept wins and the accept-time gates (leave, double
+--    booking, compliance) apply as for any offer. The sick call closes itself when the shift is filled or cancelled,
+--    or when it ends unfilled.
+--    Releasing a shift whose subcontractor comes from its worker resets the shift's authorisation (the provider is
+--    briefly none). When a worker of the same provider fills it, and nothing else about the shift changed, the
+--    authorisation it had is put back, as a direct swap within the provider would have kept it.
 --
 -- 3. Workers and shift alerts. A worker can no longer change an alert (worker_no_update): with worker_self_scope
 --    alone, a signed-in worker could mark their own missed check-in resolved. A worker can still add only the
@@ -48,14 +57,36 @@ as $$
 $$;
 revoke all on function public._missed_checkin_grace_minutes(uuid) from public, anon, authenticated;
 
--- One row per shift that has had its missed check-in alert. Written only by the definer functions below.
+-- Has this worker checked in to this shift? A check-in that names the shift, or one recorded without a shift (the
+-- Attendance tab) for the same client on the shift's day in the organisation's timezone.
+create or replace function public._shift_has_check_in(_shift uuid, _employee uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+  select exists (
+    select 1
+      from public.client_shifts cs
+      join public.client_attendance a
+        on a.employee_id = _employee
+       and (a.shift_id = cs.id
+            or (a.shift_id is null and a.client_id = cs.client_id
+                and (a.check_in at time zone public.tenant_tz(cs.tenant_id))::date = cs.shift_date))
+     where cs.id = _shift);
+$$;
+revoke all on function public._shift_has_check_in(uuid, uuid) from public, anon, authenticated;
+
+-- One row per shift and worker that has had a missed check-in alert. Written only by the definer functions below.
 create table if not exists public.missed_checkin_log (
-  shift_id uuid primary key references public.client_shifts(id) on delete cascade,
+  shift_id uuid not null references public.client_shifts(id) on delete cascade,
+  employee_id uuid not null references public.employees(id) on delete cascade,
   tenant_id uuid not null references public.tenants(id) on delete cascade,
   alert_id uuid references public.shift_alerts(id) on delete set null,
-  employee_id uuid references public.employees(id) on delete set null,
   raised_at timestamptz not null default now(),
-  checked_in_at timestamptz
+  checked_in_at timestamptz,
+  primary key (shift_id, employee_id)
 );
 alter table public.missed_checkin_log enable row level security;
 revoke all on public.missed_checkin_log from public, anon, authenticated;
@@ -63,137 +94,10 @@ revoke all on public.missed_checkin_log from public, anon, authenticated;
 create trigger trg_auditor_read_only before insert or update or delete or truncate on public.missed_checkin_log
   for each statement execute function public.tg_block_auditor_writes();
 comment on table public.missed_checkin_log is
-  'Shifts that have had a missed_checkin alert (sweep_missed_checkins), so each shift is alerted once. No policies: only the definer functions read or write it.';
-
-create or replace function public.sweep_missed_checkins()
-returns jsonb
-language plpgsql
-security definer
-set search_path to 'public', 'pg_catalog'
-as $$
-declare
-  r record;
-  v_alert uuid;
-  v_raised int := 0;
-  v_when text;
-  v_link text;
-begin
-  for r in
-    with t as (
-      select tn.id as tenant_id, public.tenant_tz(tn.id) as tz, public._missed_checkin_grace_minutes(tn.id) as grace
-        from public.tenants tn
-    )
-    select cs.id, cs.tenant_id, cs.client_id, cs.employee_id, cs.shift_date, cs.start_time, cs.end_time, t.grace,
-           c.name as client_name, e.full_name as employee_name, e.user_id as employee_user
-      from public.client_shifts cs
-      join t on t.tenant_id = cs.tenant_id and t.grace is not null
-      join public.employees e on e.id = cs.employee_id
-      left join public.clients c on c.id = cs.client_id
-     where cs.status = 'scheduled'
-       and cs.employee_id is not null
-       and cs.start_time is not null
-       and coalesce(cs.is_demo_data, false) = false
-       -- the index-friendly bound; the exact window is the next three lines
-       and cs.shift_date between current_date - 2 and current_date + 1
-       and (cs.shift_date + cs.start_time) at time zone t.tz <= now() - make_interval(mins => t.grace)
-       and (cs.shift_date + cs.start_time) at time zone t.tz > now() - interval '24 hours'
-       -- a shift entered after it started is a record of work, not a roster the worker could have missed
-       and cs.created_at < (cs.shift_date + cs.start_time) at time zone t.tz
-       and not exists (select 1 from public.client_attendance a where a.shift_id = cs.id)
-       and not exists (select 1 from public.missed_checkin_log l where l.shift_id = cs.id)
-     order by cs.shift_date, cs.start_time
-  loop
-    insert into public.missed_checkin_log (shift_id, tenant_id, employee_id)
-    values (r.id, r.tenant_id, r.employee_id)
-    on conflict (shift_id) do nothing;
-    continue when not found;
-
-    v_when := to_char(r.shift_date, 'FMDay DD Mon') || ' ' || to_char(r.start_time, 'HH24:MI');
-    v_link := format('/client-management?tab=shift_alerts&shift=%s&date=%s', r.id, r.shift_date);
-
-    insert into public.shift_alerts (tenant_id, shift_id, client_id, employee_id, alert_type, severity, status, title, description)
-    values (r.tenant_id, r.id, r.client_id, r.employee_id, 'missed_checkin', 'high', 'open', 'Missed check-in',
-            format('%s has not checked in to the shift with %s that started %s. The grace period is %s minutes.',
-                   coalesce(r.employee_name, 'The worker'), coalesce(r.client_name, 'the client'), v_when, r.grace))
-    returning id into v_alert;
-    update public.missed_checkin_log set alert_id = v_alert where shift_id = r.id;
-
-    perform public._notify_tenant_managers(r.tenant_id, 'Missed check-in',
-      format('%s has not checked in to the %s shift with %s, %s minutes after the start.',
-             coalesce(r.employee_name, 'A worker'), v_when, coalesce(r.client_name, 'a client'), r.grace),
-      'warning', v_link);
-    perform public._notify_user(r.tenant_id, r.employee_user, 'You have not checked in',
-      format('Your shift with %s started %s. Check in now, or tell the office if you cannot make it.',
-             coalesce(r.client_name, 'your client'), v_when),
-      'warning', '/m/today');
-    v_raised := v_raised + 1;
-  end loop;
-
-  return jsonb_build_object('raised', v_raised);
-end;
-$$;
-revoke all on function public.sweep_missed_checkins() from public, anon, authenticated;
-
--- A check-in after the alert closes it, with how late it was. Never blocks the check-in itself.
-create or replace function public.tg_attendance_closes_missed_checkin()
-returns trigger
-language plpgsql
-security definer
-set search_path to 'public', 'pg_catalog'
-as $$
-declare
-  l record;
-  v_tz text;
-  v_at timestamptz;
-  v_late int;
-  v_note text;
-begin
-  if new.shift_id is null then return null; end if;
-  select ml.shift_id, ml.alert_id, ml.tenant_id, cs.shift_date, cs.start_time, c.name as client_name, e.full_name as employee_name
-    into l
-    from public.missed_checkin_log ml
-    join public.client_shifts cs on cs.id = ml.shift_id
-    left join public.clients c on c.id = cs.client_id
-    left join public.employees e on e.id = new.employee_id
-   where ml.shift_id = new.shift_id and ml.checked_in_at is null
-   for update of ml;
-  if l.shift_id is null then return null; end if;
-
-  v_tz := public.tenant_tz(l.tenant_id);
-  v_at := coalesce(new.check_in, now());
-  v_late := greatest(0, floor(extract(epoch from (v_at - (l.shift_date + l.start_time) at time zone v_tz)) / 60))::int;
-  v_note := format('Checked in late at %s, %s minutes after the rostered start.', to_char(v_at at time zone v_tz, 'HH24:MI'), v_late);
-
-  update public.missed_checkin_log set checked_in_at = v_at where shift_id = l.shift_id;
-  update public.shift_alerts
-     set status = 'resolved', resolved_at = now(), resolution_notes = v_note, updated_at = now()
-   where id = l.alert_id and status in ('open', 'escalated');
-  perform public._notify_tenant_managers(l.tenant_id, 'Late check-in',
-    format('%s checked in to the shift with %s %s minutes after the start.',
-           coalesce(l.employee_name, 'A worker'), coalesce(l.client_name, 'a client'), v_late),
-    'info', format('/client-management?tab=shift_alerts&shift=%s&date=%s', l.shift_id, l.shift_date));
-  return null;
-exception when others then
-  raise warning '[tg_attendance_closes_missed_checkin] shift %: %', new.shift_id, sqlerrm;
-  return null;
-end;
-$$;
-revoke all on function public.tg_attendance_closes_missed_checkin() from public, anon, authenticated;
-
-drop trigger if exists attendance_closes_missed_checkin on public.client_attendance;
-create trigger attendance_closes_missed_checkin
-  after insert on public.client_attendance
-  for each row execute function public.tg_attendance_closes_missed_checkin();
-
-do $$
-begin
-  if not exists (select 1 from cron.job where jobname = 'sweep-missed-checkins') then
-    perform cron.schedule('sweep-missed-checkins', '*/5 * * * *', 'select public.sweep_missed_checkins();');
-  end if;
-end $$;
+  'Shifts and workers that have had a missed_checkin alert (sweep_missed_checkins), so each is alerted once. No policies: only the definer functions read or write it.';
 
 -- ---------------------------------------------------------------------------------------------------------------
--- 2. Sick calls
+-- 2. Sick calls (the table first: the sweep also closes sick calls whose shift ended unfilled)
 -- ---------------------------------------------------------------------------------------------------------------
 
 create table if not exists public.shift_sick_calls (
@@ -213,6 +117,8 @@ create table if not exists public.shift_sick_calls (
   approved_at timestamptz,
   offered_employee_ids uuid[] not null default '{}',
   covered_by_employee_id uuid references public.employees(id) on delete set null,
+  -- the shift's authorisation when it was released, to put back when the same provider fills it
+  held_authorization jsonb,
   closed_at timestamptz,
   close_note text,
   created_at timestamptz not null default now(),
@@ -229,15 +135,200 @@ create trigger trg_auditor_read_only before insert or update or delete or trunca
   for each statement execute function public.tg_block_auditor_writes();
 revoke all on public.shift_sick_calls from public, anon, authenticated;
 grant select on public.shift_sick_calls to authenticated;
+-- Staff and office readers of the organisation. Not workers: a sick call names who else was offered the shift.
 drop policy if exists shift_sick_calls_read on public.shift_sick_calls;
 create policy shift_sick_calls_read on public.shift_sick_calls
   for select to authenticated
   using (tenant_id = public.get_user_tenant_id(auth.uid())
-         and (public.is_tenant_staff(auth.uid())
-              or (select public._worker_scope_office_reader())
-              or employee_id = public.my_employee_id()));
+         and (public.is_tenant_staff(auth.uid()) or (select public._worker_scope_office_reader())));
 
--- Records the call for the worker assigned to the shift. Callers have checked who is asking.
+-- ---------------------------------------------------------------------------------------------------------------
+-- The sweep (every five minutes)
+-- ---------------------------------------------------------------------------------------------------------------
+
+create or replace function public.sweep_missed_checkins()
+returns jsonb
+language plpgsql
+security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+declare
+  r record;
+  v_alert uuid;
+  v_raised int := 0;
+  v_closed int := 0;
+  v_when text;
+  v_link text;
+begin
+  for r in
+    with t as (
+      select tn.id as tenant_id, public.tenant_tz(tn.id) as tz, public._missed_checkin_grace_minutes(tn.id) as grace
+        from public.tenants tn
+    )
+    select cs.id, cs.tenant_id, cs.client_id, cs.employee_id, cs.shift_date, cs.start_time, t.grace,
+           c.name as client_name, e.full_name as employee_name, e.user_id as employee_user
+      from public.client_shifts cs
+      join t on t.tenant_id = cs.tenant_id and t.grace is not null
+      join public.employees e on e.id = cs.employee_id
+      left join public.clients c on c.id = cs.client_id
+     where cs.status in ('scheduled', 'confirmed', 'approved')
+       and cs.employee_id is not null
+       and cs.start_time is not null
+       and coalesce(cs.is_demo_data, false) = false
+       -- the index-friendly bound; the exact window is the next three lines
+       and cs.shift_date between current_date - 2 and current_date + 1
+       and (cs.shift_date + cs.start_time) at time zone t.tz <= now() - make_interval(mins => t.grace)
+       and (cs.shift_date + cs.start_time) at time zone t.tz > now() - interval '24 hours'
+       -- a shift entered after it started is a record of work, not a roster the worker could have missed
+       and cs.created_at < (cs.shift_date + cs.start_time) at time zone t.tz
+       -- a worker who took the shift over from an offer has the grace period from when they accepted it
+       and not exists (select 1 from public.shift_offers o
+                        where o.shift_id = cs.id and o.offered_to_employee_id = cs.employee_id and o.status = 'accepted'
+                          and o.responded_at > now() - make_interval(mins => t.grace))
+       and not exists (select 1 from public.missed_checkin_log l where l.shift_id = cs.id and l.employee_id = cs.employee_id)
+       and not public._shift_has_check_in(cs.id, cs.employee_id)
+     order by cs.shift_date, cs.start_time
+  loop
+    -- Take the shift, then look again. A check-in or sick call that committed meanwhile is seen now; one still in
+    -- progress holds the shift, so it is left for the next run. A check-in that comes after this waits for the
+    -- shift, and so finds the log row below and closes the alert.
+    perform 1 from public.client_shifts cs
+     where cs.id = r.id and cs.employee_id = r.employee_id and cs.status in ('scheduled', 'confirmed', 'approved')
+     for update skip locked;
+    continue when not found;
+    continue when public._shift_has_check_in(r.id, r.employee_id);
+
+    insert into public.missed_checkin_log (shift_id, employee_id, tenant_id)
+    values (r.id, r.employee_id, r.tenant_id)
+    on conflict (shift_id, employee_id) do nothing;
+    continue when not found;
+
+    v_when := to_char(r.shift_date, 'FMDay DD Mon') || ' ' || to_char(r.start_time, 'HH24:MI');
+    v_link := format('/client-management?tab=shift_alerts&shift=%s&date=%s', r.id, r.shift_date);
+
+    insert into public.shift_alerts (tenant_id, shift_id, client_id, employee_id, alert_type, severity, status, title, description)
+    values (r.tenant_id, r.id, r.client_id, r.employee_id, 'missed_checkin', 'high', 'open', 'Missed check-in',
+            format('%s has not checked in to the shift with %s that started %s. The grace period is %s minutes.',
+                   coalesce(r.employee_name, 'The worker'), coalesce(r.client_name, 'the client'), v_when, r.grace))
+    returning id into v_alert;
+    update public.missed_checkin_log set alert_id = v_alert where shift_id = r.id and employee_id = r.employee_id;
+
+    perform public._notify_tenant_managers(r.tenant_id, 'Missed check-in',
+      format('%s has not checked in to the %s shift with %s, %s minutes after the start.',
+             coalesce(r.employee_name, 'A worker'), v_when, coalesce(r.client_name, 'a client'), r.grace),
+      'warning', v_link);
+    perform public._notify_user(r.tenant_id, r.employee_user, 'You have not checked in',
+      format('Your shift with %s started %s. Check in now, or tell the office if you cannot make it.',
+             coalesce(r.client_name, 'your client'), v_when),
+      'warning', '/m/today');
+    v_raised := v_raised + 1;
+  end loop;
+
+  -- A sick call whose shift ended with nobody covering it is over (its alert stays open for the office).
+  with closed as (
+    update public.shift_sick_calls sc
+       set status = 'closed', closed_at = now(), close_note = 'The shift ended without cover.', updated_at = now()
+     where sc.status in ('awaiting_approval', 'offered')
+       and (select b.ends_at from public._shift_bounds(sc.shift_id) b) <= now()
+    returning 1
+  )
+  select count(*) into v_closed from closed;
+
+  return jsonb_build_object('raised', v_raised, 'sick_calls_closed', v_closed);
+end;
+$$;
+revoke all on function public.sweep_missed_checkins() from public, anon, authenticated;
+
+-- A check-in after the alert closes it, saying when the worker checked in. Never blocks the check-in itself.
+create or replace function public.tg_attendance_closes_missed_checkin()
+returns trigger
+language plpgsql
+security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+declare
+  v_tz text := public.tenant_tz(new.tenant_id);
+  v_shift uuid := new.shift_id;
+  l record;
+  v_at timestamptz := coalesce(new.check_in, now());
+  v_late int;
+  v_grace int;
+  v_entered text := '';
+  v_title text;
+  v_note text;
+begin
+  if v_shift is null then
+    -- recorded without its shift (the Attendance tab): the worker's alerted shift with that client that day
+    select ml.shift_id into v_shift
+      from public.missed_checkin_log ml
+      join public.client_shifts cs on cs.id = ml.shift_id
+     where ml.employee_id = new.employee_id and ml.checked_in_at is null and cs.client_id = new.client_id
+       and cs.shift_date = (v_at at time zone v_tz)::date
+     order by cs.start_time
+     limit 1;
+    if v_shift is null then return null; end if;
+  end if;
+
+  -- The sweep takes the shift before it writes the log; taking it here first means that log row, if any, is there.
+  perform 1 from public.client_shifts where id = v_shift for update;
+  select ml.shift_id, ml.alert_id, ml.tenant_id, cs.shift_date, cs.start_time,
+         c.name as client_name, e.full_name as employee_name
+    into l
+    from public.missed_checkin_log ml
+    join public.client_shifts cs on cs.id = ml.shift_id
+    left join public.clients c on c.id = cs.client_id
+    left join public.employees e on e.id = ml.employee_id
+   where ml.shift_id = v_shift and ml.employee_id = new.employee_id and ml.checked_in_at is null
+   for update of ml;
+  if l.shift_id is null then return null; end if;
+
+  v_grace := coalesce(public._missed_checkin_grace_minutes(l.tenant_id), 15);
+  v_late := greatest(0, floor(extract(epoch from (v_at - (l.shift_date + l.start_time) at time zone v_tz)) / 60))::int;
+  -- the server's clock, not the check-in's own time: an offline check-in synced later, or a backdated one, shows
+  if now() - v_at > interval '2 minutes' then
+    v_entered := format(' (entered at %s)', to_char(now() at time zone v_tz, 'HH24:MI'));
+  end if;
+  if v_late > v_grace then
+    v_title := 'Late check-in';
+    v_note := format('Checked in late at %s, %s minutes after the rostered start%s.', to_char(v_at at time zone v_tz, 'HH24:MI'), v_late, v_entered);
+  else
+    v_title := 'Check-in recorded';
+    v_note := format('Check-in recorded for %s, within the grace period%s.', to_char(v_at at time zone v_tz, 'HH24:MI'), v_entered);
+  end if;
+
+  update public.missed_checkin_log set checked_in_at = v_at where shift_id = l.shift_id and employee_id = new.employee_id;
+  update public.shift_alerts
+     set status = 'resolved', resolved_at = now(), resolution_notes = v_note, updated_at = now()
+   where id = l.alert_id and status in ('open', 'escalated');
+  perform public._notify_tenant_managers(l.tenant_id, v_title,
+    format('%s, shift with %s: %s', coalesce(l.employee_name, 'A worker'), coalesce(l.client_name, 'a client'), v_note),
+    'info', format('/client-management?tab=shift_alerts&shift=%s&date=%s', l.shift_id, l.shift_date));
+  return null;
+exception when others then
+  raise warning '[tg_attendance_closes_missed_checkin] shift %: %', coalesce(v_shift, new.shift_id), sqlerrm;
+  return null;
+end;
+$$;
+revoke all on function public.tg_attendance_closes_missed_checkin() from public, anon, authenticated;
+
+drop trigger if exists attendance_closes_missed_checkin on public.client_attendance;
+create trigger attendance_closes_missed_checkin
+  after insert on public.client_attendance
+  for each row execute function public.tg_attendance_closes_missed_checkin();
+
+do $$
+begin
+  if not exists (select 1 from cron.job where jobname = 'sweep-missed-checkins') then
+    perform cron.schedule('sweep-missed-checkins', '*/5 * * * *', 'select public.sweep_missed_checkins();');
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- Reporting a sick call
+-- ---------------------------------------------------------------------------------------------------------------
+
+-- Records the call for the worker assigned to the shift. Callers have checked who is asking; this checks again,
+-- under the shift's row lock, that the worker is still the shift's.
 create or replace function public._record_shift_absence(_shift uuid, _employee uuid, _kind text, _reason text,
                                                         _via text, _by uuid)
 returns jsonb
@@ -246,10 +337,10 @@ security definer
 set search_path to 'public', 'pg_catalog'
 as $$
 declare
-  s record;
+  s public.client_shifts;
   v_id uuid;
-  v_tz text;
   v_reason text := nullif(btrim(coalesce(_reason, '')), '');
+  v_held jsonb;
   v_name text;
   v_when text;
   v_alert_type text;
@@ -259,33 +350,42 @@ begin
   if _kind is null or _kind not in ('sick', 'declined') then raise exception 'invalid_kind'; end if;
   if v_reason is not null and length(v_reason) > 1000 then raise exception 'reason_too_long'; end if;
 
-  select cs.id, cs.tenant_id, cs.client_id, cs.employee_id, cs.shift_date, cs.start_time, cs.end_time, cs.status,
-         coalesce(cs.is_locked, false) as is_locked
-    into s
-    from public.client_shifts cs
-   where cs.id = _shift
-   for update;
+  select * into s from public.client_shifts where id = _shift for update;
   if s.id is null or _employee is null or s.employee_id is distinct from _employee then
     raise exception 'Shift not found for this worker';
   end if;
-  if s.status is distinct from 'scheduled' or s.is_locked then raise exception 'shift_not_open'; end if;
-  v_tz := public.tenant_tz(s.tenant_id);
-  if s.start_time is null or s.end_time is null
-     or (s.shift_date + s.end_time + case when s.end_time < s.start_time then interval '1 day' else interval '0' end)
-          at time zone v_tz <= now() then
+  if s.status is null or s.status not in ('scheduled', 'confirmed', 'approved') or coalesce(s.is_locked, false) then
+    raise exception 'shift_not_open';
+  end if;
+  if s.start_time is null or s.end_time is null or (select b.ends_at from public._shift_bounds(s.id) b) <= now() then
     raise exception 'shift_ended';
   end if;
-  if exists (select 1 from public.client_attendance a where a.shift_id = s.id) then raise exception 'already_checked_in'; end if;
+  if public._shift_has_check_in(s.id, _employee) then raise exception 'already_checked_in'; end if;
   if exists (select 1 from public.shift_sick_calls sc where sc.shift_id = s.id and sc.status in ('awaiting_approval', 'offered')) then
     raise exception 'already_reported';
   end if;
 
-  insert into public.shift_sick_calls (tenant_id, shift_id, employee_id, kind, reason, reported_via, reported_by)
-  values (s.tenant_id, s.id, _employee, _kind, v_reason, _via, _by)
+  if s.authorization_status = 'authorized' or s.coordinator_authorized_at is not null or s.provider_authorized_at is not null then
+    v_held := jsonb_build_object(
+      'provider', public._shift_live_provider(s.employee_id, s.delivered_by_entity_id, s.subcontractor_entity_id),
+      'authorization_status', s.authorization_status,
+      'coordinator_authorized_by', s.coordinator_authorized_by, 'coordinator_authorized_at', s.coordinator_authorized_at,
+      'provider_authorized_by', s.provider_authorized_by, 'provider_authorized_at', s.provider_authorized_at,
+      'client_id', s.client_id, 'shift_date', s.shift_date, 'start_time', s.start_time, 'end_time', s.end_time,
+      'unit_price', s.unit_price, 'item', public._support_item_code(s.ndis_support_item_number));
+  end if;
+
+  insert into public.shift_sick_calls (tenant_id, shift_id, employee_id, kind, reason, reported_via, reported_by, held_authorization)
+  values (s.tenant_id, s.id, _employee, _kind, v_reason, _via, _by, v_held)
   returning id into v_id;
 
   -- Release the shift: it is vacant until a replacement accepts an offer (or the office assigns one).
   update public.client_shifts set employee_id = null, updated_at = now() where id = s.id;
+  -- a swap of this shift can no longer happen
+  update public.shift_swap_requests
+     set status = 'cancelled', decided_at = now(), updated_at = now(),
+         decision_reason = 'The shift was released: its worker cannot work it.'
+   where status in ('pending_colleague', 'pending_manager') and (shift_id = s.id or return_shift_id = s.id);
 
   select full_name into v_name from public.employees where id = _employee;
   v_when := to_char(s.shift_date, 'FMDay DD Mon') || ' ' || to_char(s.start_time, 'HH24:MI') || '-' || to_char(s.end_time, 'HH24:MI');
@@ -298,12 +398,12 @@ begin
            coalesce(v_name, 'The worker'),
            case _kind when 'sick' then 'called in sick for' else 'cannot work' end,
            v_when, coalesce(' (' || v_reason || ')', '')));
-  -- the worker said why they are not there, so the missed check-in, if any, is answered
+  -- the worker said why they are not there, so their missed check-in, if any, is answered
   update public.shift_alerts sa
      set status = 'resolved', resolved_at = now(), updated_at = now(),
          resolution_notes = case _kind when 'sick' then 'The worker called in sick.' else 'The worker said they cannot work the shift.' end
     from public.missed_checkin_log ml
-   where ml.shift_id = s.id and sa.id = ml.alert_id and sa.status in ('open', 'escalated');
+   where ml.shift_id = s.id and ml.employee_id = _employee and sa.id = ml.alert_id and sa.status in ('open', 'escalated');
 
   perform public._notify_tenant_managers(s.tenant_id, v_title,
     format('%s %s the shift on %s. Approve who to offer it to.', coalesce(v_name, 'A worker'),
@@ -376,6 +476,10 @@ $$;
 revoke all on function public.worker_mobile_report_absence(text, uuid, text, text) from public;
 grant execute on function public.worker_mobile_report_absence(text, uuid, text, text) to anon, authenticated;
 
+-- ---------------------------------------------------------------------------------------------------------------
+-- Approving cover, and closing the sick call
+-- ---------------------------------------------------------------------------------------------------------------
+
 -- A manager approves the workers to offer the shift to. The offers go out through broadcast_shift_offer (staff of
 -- the shift's organisation only; the shift must still be open). Can be repeated to offer to more workers.
 create or replace function public.approve_sick_call_cover(p_sick_call_id uuid, p_employee_ids uuid[],
@@ -406,6 +510,7 @@ begin
   if sc.status not in ('awaiting_approval', 'offered') then
     raise exception 'this sick call is already %', sc.status;
   end if;
+  if (select b.ends_at from public._shift_bounds(sc.shift_id) b) <= now() then raise exception 'shift_ended'; end if;
   select array_agg(distinct e.id) into v_ids
     from public.employees e
    where e.id = any(coalesce(p_employee_ids, '{}'::uuid[])) and e.tenant_id = sc.tenant_id;
@@ -431,7 +536,8 @@ revoke all on function public.approve_sick_call_cover(uuid, uuid[], text, timest
 grant execute on function public.approve_sick_call_cover(uuid, uuid[], text, timestamptz) to authenticated;
 
 -- An open sick call closes when its shift gets a worker (an accepted offer, or the office assigning one) or is
--- cancelled, and so does its alert. Never blocks the roster change itself.
+-- cancelled, and so does its alert. When a worker of the same provider fills the shift and nothing else about it
+-- changed, the authorisation it had when it was released is put back. Never blocks the roster change itself.
 create or replace function public.tg_shift_sick_call_follow()
 returns trigger
 language plpgsql
@@ -441,6 +547,7 @@ as $$
 declare
   v_status text;
   v_note text;
+  v_held jsonb;
 begin
   if new.employee_id is not null and new.employee_id is distinct from old.employee_id then
     v_status := 'covered';
@@ -456,11 +563,36 @@ begin
      set status = v_status,
          covered_by_employee_id = case when v_status = 'covered' then new.employee_id end,
          closed_at = now(), close_note = v_note, updated_at = now()
-   where shift_id = new.id and status in ('awaiting_approval', 'offered');
-  if found then
-    update public.shift_alerts
-       set status = 'resolved', resolved_at = now(), resolution_notes = v_note, updated_at = now()
-     where shift_id = new.id and alert_type in ('sick_leave', 'shift_declined') and status in ('open', 'escalated');
+   where shift_id = new.id and status in ('awaiting_approval', 'offered')
+  returning held_authorization into v_held;
+  if not found then return null; end if;
+
+  update public.shift_alerts
+     set status = 'resolved', resolved_at = now(), resolution_notes = v_note, updated_at = now()
+   where shift_id = new.id and alert_type in ('sick_leave', 'shift_declined') and status in ('open', 'escalated');
+
+  if v_status = 'covered' and v_held is not null and v_held->>'provider' is not null
+     and public._shift_live_provider(new.employee_id, new.delivered_by_entity_id, new.subcontractor_entity_id)
+           is not distinct from (v_held->>'provider')::uuid
+     -- the release reset it (the provider was briefly none) and nothing else changed since
+     and new.authorization_status is distinct from 'authorized'
+     and new.coordinator_authorized_at is null and new.provider_authorized_at is null
+     and new.client_id is not distinct from (v_held->>'client_id')::uuid
+     and new.shift_date is not distinct from (v_held->>'shift_date')::date
+     and new.start_time is not distinct from (v_held->>'start_time')::time
+     and new.end_time is not distinct from (v_held->>'end_time')::time
+     and new.unit_price is not distinct from (v_held->>'unit_price')::numeric
+     and public._support_item_code(new.ndis_support_item_number) is not distinct from v_held->>'item' then
+    update public.client_shifts
+       set authorization_status = v_held->>'authorization_status',
+           coordinator_authorized_by = (v_held->>'coordinator_authorized_by')::uuid,
+           coordinator_authorized_at = (v_held->>'coordinator_authorized_at')::timestamptz,
+           provider_authorized_by = (v_held->>'provider_authorized_by')::uuid,
+           provider_authorized_at = (v_held->>'provider_authorized_at')::timestamptz
+     where id = new.id;
+    insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, new_data)
+    values (new.tenant_id, auth.uid(), 'shift_authorization_restored', 'client_shift', new.id,
+            jsonb_build_object('reason', 'filled by the same provider after a sick call', 'employee_id', new.employee_id));
   end if;
   return null;
 exception when others then

@@ -13,11 +13,19 @@
 --   S  who may report a sick call (the shift's worker signed in or in the app, or the office) and what it does: the
 --      shift is released, an alert is raised, the managers are told, a missed check-in is answered; refusals for
 --      someone else's shift, another organisation, a viewer, a bad kind, a long reason, an ended or started shift
---   R  who reads sick calls (staff and office readers of the organisation, the worker their own) and that nobody
---      writes them or the missed check-in log directly
+--   R  who reads sick calls (staff and office readers of the organisation, not workers: a sick call names who else
+--      was offered the shift) and that nobody writes them or the missed check-in log directly
 --   A  approving cover: staff of the organisation only, never the worker who called in, only that organisation's
 --      workers; the offers go out through broadcast_shift_offer; an accept covers the sick call and closes its
 --      alert; a cancelled shift or an office assignment closes it too; a closed one cannot be approved again
+--   C  after cover: a replacement put on the shift is alerted when they do not check in, but a worker who has just
+--      accepted the shift from an offer has the grace period from when they accepted it
+--   Z  a shift whose subcontractor comes from its worker: released, its authorisation resets; filled by a worker of
+--      the same provider, the authorisation is put back; filled from another provider, it stays reset
+--   X  a sick call cancels open swap requests on the shift
+--   E  a sick call on a shift that has ended cannot be approved, and the sweep closes it
+-- Also in M and L: approved and confirmed shifts are alerted too; a check-in recorded without its shift (the Attendance
+-- tab) counts, before the alert and after it; a check-in that was on time but recorded after the alert says so.
 
 \set ON_ERROR_STOP on
 begin;
@@ -103,11 +111,15 @@ begin
     (pg_temp.mc('mgrA'), 'manager'), (pg_temp.mc('admA'), 'company_admin'), (pg_temp.mc('mgrB'), 'manager'),
     (pg_temp.mc('w1'), 'employee'), (pg_temp.mc('w2'), 'employee'), (pg_temp.mc('viewA'), 'viewer');
 
-  foreach k in array array['e1', 'e2', 'e3', 'e4', 'e5', 'e6', 'eB'] loop
+  insert into mc_ids values ('provZ', gen_random_uuid()), ('provY', gen_random_uuid());
+  foreach k in array array['e1', 'e2', 'e3', 'e4', 'e5', 'e6', 'e7', 'e8', 'e9', 'e10', 'e11', 'e12', 'e13', 'e14', 'e15',
+                           'e16', 'e17', 'e18', 'e19', 'e20', 'e21', 'e22', 'eB'] loop
     insert into mc_ids values (k, gen_random_uuid());
-    insert into public.employees (id, tenant_id, full_name, is_active, user_id)
+    -- e15 and e16 work for subcontractor Z, e17 for subcontractor Y; the rest are in-house
+    insert into public.employees (id, tenant_id, full_name, is_active, user_id, provider_id)
     values (pg_temp.mc(k), case when k = 'eB' then tB else tA end, 'Worker ' || k, true,
-            case k when 'e1' then pg_temp.mc('w1') when 'e2' then pg_temp.mc('w2') end);
+            case k when 'e1' then pg_temp.mc('w1') when 'e2' then pg_temp.mc('w2') end,
+            case k when 'e15' then pg_temp.mc('provZ') when 'e16' then pg_temp.mc('provZ') when 'e17' then pg_temp.mc('provY') end);
     insert into public.document_compliance (tenant_id, employee_id, document_type, document_name, status, expiry_date, blocks_shifts)
     values (case when k = 'eB' then tB else tA end, pg_temp.mc(k), 'worker_screening', 'NDIS Worker Screening', 'valid',
             current_date + 365, true);
@@ -131,21 +143,44 @@ begin
   -- in Sydney time that was more than a day ago (too old to alert); read as UTC it would be alerted.
   perform pg_temp.mc_shift('mTZ', tA, pg_temp.mc('e3'), (now() at time zone 'UTC') - interval '18 hours', 60, old);
   perform pg_temp.mc_shift('mB', tB, pg_temp.mc('eB'), nB - interval '60 minutes', 120, old);
+  perform pg_temp.mc_shift('m10', tA, pg_temp.mc('e7'), nA - interval '20 minutes', 120, old, 'approved');
+  perform pg_temp.mc_shift('m11', tA, pg_temp.mc('e8'), nA - interval '20 minutes', 120, old, 'confirmed');
+  perform pg_temp.mc_shift('m12', tA, pg_temp.mc('e9'), nA - interval '30 minutes', 120, old);
+  perform pg_temp.mc_shift('m13', tA, pg_temp.mc('e10'), nA - interval '20 minutes', 120, old);
+  perform pg_temp.mc_shift('m14', tA, pg_temp.mc('e11'), nA - interval '30 minutes', 120, old);
+  perform pg_temp.mc_shift('m15', tA, pg_temp.mc('e13'), nA - interval '30 minutes', 120, old);
   -- sick-call shifts (tomorrow, and one that ended yesterday)
   perform pg_temp.mc_shift('s1', tA, pg_temp.mc('e1'), (nA::date + 1) + time '10:00', 120, old);
   perform pg_temp.mc_shift('s2', tA, pg_temp.mc('e2'), (nA::date + 1) + time '13:00', 120, old);
   perform pg_temp.mc_shift('s3', tA, pg_temp.mc('e3'), (nA::date + 1) + time '16:00', 120, old);
   perform pg_temp.mc_shift('s5', tA, pg_temp.mc('e1'), (nA::date - 1) + time '09:00', 60, old);
   perform pg_temp.mc_shift('sB', tB, pg_temp.mc('eB'), (nB::date + 1) + time '10:00', 120, old);
+  perform pg_temp.mc_shift('s6', tA, pg_temp.mc('e15'), (nA::date + 1) + time '09:00', 120, old);
+  perform pg_temp.mc_shift('s7', tA, pg_temp.mc('e17'), (nA::date + 1) + time '09:00', 120, old);
+  perform pg_temp.mc_shift('s8', tA, pg_temp.mc('e19'), (nA::date + 1) + time '11:00', 120, old);
+  perform pg_temp.mc_shift('s9', tA, pg_temp.mc('e21'), (nA::date - 1) + time '09:00', 60, old);
+  -- a 24-hour shift (end = start) that began an hour ago, entered just now (so not a missed check-in)
+  perform pg_temp.mc_shift('s10', tA, pg_temp.mc('e22'), nA - interval '1 hour', 0, now());
+  -- s6 and s7 are authorised (the support coordinator and PRTCAS legs)
+  update public.client_shifts
+     set authorization_status = 'authorized', coordinator_authorized_by = pg_temp.mc('mgrA'), coordinator_authorized_at = now() - interval '1 day',
+         provider_authorized_by = pg_temp.mc('admA'), provider_authorized_at = now() - interval '1 day'
+   where id in (pg_temp.mc('s6'), pg_temp.mc('s7'));
+  -- e19 has asked e20 to swap s8
+  insert into public.shift_swap_requests (tenant_id, shift_id, requester_employee_id, target_employee_id, status)
+  values (tA, pg_temp.mc('s8'), pg_temp.mc('e19'), pg_temp.mc('e20'), 'pending_colleague');
 
   -- m3 was checked in; m8 already carries a resolved missed_checkin alert written by someone else
   insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in)
   values (tA, pg_temp.mc('c_m3'), pg_temp.mc('e3'), pg_temp.mc('m3'), now() - interval '28 minutes');
   insert into public.shift_alerts (tenant_id, shift_id, client_id, employee_id, alert_type, severity, status, title)
   values (tA, pg_temp.mc('m8'), pg_temp.mc('c_m8'), pg_temp.mc('e5'), 'missed_checkin', 'low', 'resolved', 'Written beforehand');
+  -- m12 was checked in from the Attendance tab, which records no shift: the worker, the client and the day
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in)
+  values (tA, pg_temp.mc('c_m12'), pg_temp.mc('e9'), null, now() - interval '25 minutes');
 
   set local session_replication_role = origin;
-  foreach k in array array['e3', 'e4', 'e6'] loop
+  foreach k in array array['e3', 'e4', 'e6', 'e14', 'e16', 'e18'] loop
     select session_token into v_tok from public.worker_mobile_issue_session(pg_temp.mc(k), '{}'::jsonb);
     insert into mc_tok values (k, v_tok);
   end loop;
@@ -158,6 +193,8 @@ declare
   w1 uuid := pg_temp.mc('w1'); w2 uuid := pg_temp.mc('w2'); viewA uuid := pg_temp.mc('viewA');
   e1 uuid := pg_temp.mc('e1'); e2 uuid := pg_temp.mc('e2'); e3 uuid := pg_temp.mc('e3'); e4 uuid := pg_temp.mc('e4');
   e5 uuid := pg_temp.mc('e5'); eB uuid := pg_temp.mc('eB');
+  e12 uuid := pg_temp.mc('e12'); e13 uuid := pg_temp.mc('e13'); e14 uuid := pg_temp.mc('e14'); e16 uuid := pg_temp.mc('e16');
+  e18 uuid := pg_temp.mc('e18'); e20 uuid := pg_temp.mc('e20'); e21 uuid := pg_temp.mc('e21');
   v text; v_n int; v_id uuid; v_sc1 uuid; v_sc2 uuid; v_sc3 uuid; v_offer uuid; v_r record;
   fails text := '';
 begin
@@ -185,10 +222,13 @@ begin
   fails := fails || coalesce(pg_temp.mc_eq('M1 raised past the grace period', v_n::text, '1'), '[missed_checkin_sick_call_regression.sql M1 failure (message had a NULL part)]');
   for v_r in
     select k, (select count(*) from public.shift_alerts sa where sa.shift_id = pg_temp.mc(k) and sa.alert_type = 'missed_checkin') as n
-      from unnest(array['m2', 'm3', 'm4', 'm5', 'm6', 'm7', 'mTZ', 'mB', 's1']) k
+      from unnest(array['m2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm12', 'mTZ', 'mB', 's1', 's10']) k
   loop
     fails := fails || coalesce(pg_temp.mc_eq('M2 not raised for ' || v_r.k, v_r.n::text, '0'), '[missed_checkin_sick_call_regression.sql M2 failure (message had a NULL part)]');
   end loop;
+  select count(*) into v_n from public.shift_alerts
+   where shift_id in (pg_temp.mc('m10'), pg_temp.mc('m11')) and alert_type = 'missed_checkin' and status = 'open';
+  fails := fails || coalesce(pg_temp.mc_eq('M2b approved and confirmed shifts are alerted too', v_n::text, '2'), '[missed_checkin_sick_call_regression.sql M2b failure (message had a NULL part)]');
   select count(*) into v_n from public.shift_alerts where shift_id = pg_temp.mc('m8') and alert_type = 'missed_checkin';
   fails := fails || coalesce(pg_temp.mc_eq('M3 an earlier alert row does not stop it', v_n::text, '2'), '[missed_checkin_sick_call_regression.sql M3 failure (message had a NULL part)]');
   select count(*) into v_n from public.missed_checkin_log l join public.shift_alerts sa on sa.id = l.alert_id
@@ -220,7 +260,7 @@ begin
   select count(*) into v_n from public.shift_alerts where shift_id = pg_temp.mc('m1') and alert_type = 'missed_checkin';
   fails := fails || coalesce(pg_temp.mc_eq('M6 not raised twice', v_n::text, '1'), '[missed_checkin_sick_call_regression.sql M6 failure (message had a NULL part)]');
   select count(*) into v_n from public.notifications where user_id = mgrA and title = 'Missed check-in';
-  fails := fails || coalesce(pg_temp.mc_eq('M7 managers told once per shift (m1, m8, m9)', v_n::text, '3'), '[missed_checkin_sick_call_regression.sql M7 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.mc_eq('M7 managers told once per shift (m1, m8, m9, m10, m11, m13, m14, m15)', v_n::text, '8'), '[missed_checkin_sick_call_regression.sql M7 failure (message had a NULL part)]');
 
   -- M: a shorter grace period reaches the shift that started 10 minutes ago
   insert into public.tenant_settings (tenant_id, settings) values (tA, '{"missed_checkin_grace_minutes": 5}');
@@ -243,6 +283,23 @@ begin
   select count(*) into v_n from public.notifications
    where user_id = mgrA and title = 'Late check-in' and link like '%' || pg_temp.mc('m1') || '%';
   fails := fails || coalesce(pg_temp.mc_eq('L4 managers told once', v_n::text, '1'), '[missed_checkin_sick_call_regression.sql L4 failure (message had a NULL part)]');
+  -- a check-in recorded without its shift (the Attendance tab) closes the alert too
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in)
+  select tA, pg_temp.mc('c_m13'), pg_temp.mc('e10'), null,
+         (cs.shift_date + cs.start_time) at time zone public.tenant_tz(tA) + interval '21 minutes'
+    from public.client_shifts cs where cs.id = pg_temp.mc('m13');
+  select status into v from public.shift_alerts where shift_id = pg_temp.mc('m13') and alert_type = 'missed_checkin';
+  fails := fails || coalesce(pg_temp.mc_eq('L5 closed by a check-in that names no shift', v, 'resolved'), '[missed_checkin_sick_call_regression.sql L5 failure (message had a NULL part)]');
+  -- on time (two minutes after the start, inside the grace period) but recorded after the alert
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in)
+  select tA, pg_temp.mc('c_m14'), pg_temp.mc('e11'), pg_temp.mc('m14'),
+         (cs.shift_date + cs.start_time) at time zone public.tenant_tz(tA) + interval '2 minutes'
+    from public.client_shifts cs where cs.id = pg_temp.mc('m14');
+  select resolution_notes into v from public.shift_alerts where shift_id = pg_temp.mc('m14') and alert_type = 'missed_checkin';
+  fails := fails || coalesce(pg_temp.mc_re('L6 on time but recorded late, said so', v, '^Check-in recorded for [0-9]{2}:[0-9]{2}, within the grace period \(entered at [0-9]{2}:[0-9]{2}\)\.$'), '[missed_checkin_sick_call_regression.sql L6 failure (message had a NULL part)]');
+  select count(*) into v_n from public.notifications
+   where user_id = mgrA and title = 'Check-in recorded' and link like '%' || pg_temp.mc('m14') || '%';
+  fails := fails || coalesce(pg_temp.mc_eq('L7 and not called late', v_n::text, '1'), '[missed_checkin_sick_call_regression.sql L7 failure (message had a NULL part)]');
 
   -- W: workers and alerts
   v := pg_temp.mc_as(w2, format('with u as (update public.shift_alerts set status = %L where shift_id = %L and alert_type = %L returning 1) select count(*) from u',
@@ -326,8 +383,8 @@ begin
   fails := fails || coalesce(pg_temp.mc_eq('S16 the worker on the shift, checked under the lock', v, 'err:Shift not found for this worker'), '[missed_checkin_sick_call_regression.sql S16 failure (message had a NULL part)]');
 
   -- R: who reads sick calls, and that nobody writes them directly
-  fails := fails || coalesce(pg_temp.mc_eq('R1 the worker reads their own', pg_temp.mc_as(w1, 'select count(*) from public.shift_sick_calls'), 'ok:1'), '[missed_checkin_sick_call_regression.sql R1 failure (message had a NULL part)]');
-  fails := fails || coalesce(pg_temp.mc_eq('R2 the other worker reads theirs', pg_temp.mc_as(w2, format('select count(*) from public.shift_sick_calls where employee_id = %L', e2)), 'ok:1'), '[missed_checkin_sick_call_regression.sql R2 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.mc_eq('R1 a worker reads none, not even their own', pg_temp.mc_as(w1, 'select count(*) from public.shift_sick_calls'), 'ok:0'), '[missed_checkin_sick_call_regression.sql R1 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.mc_eq('R2 nor the other worker', pg_temp.mc_as(w2, format('select count(*) from public.shift_sick_calls where employee_id = %L', e2)), 'ok:0'), '[missed_checkin_sick_call_regression.sql R2 failure (message had a NULL part)]');
   fails := fails || coalesce(pg_temp.mc_eq('R3 the manager reads all four', pg_temp.mc_as(mgrA, 'select count(*) from public.shift_sick_calls'), 'ok:4'), '[missed_checkin_sick_call_regression.sql R3 failure (message had a NULL part)]');
   fails := fails || coalesce(pg_temp.mc_eq('R4 the viewer reads all four', pg_temp.mc_as(viewA, 'select count(*) from public.shift_sick_calls'), 'ok:4'), '[missed_checkin_sick_call_regression.sql R4 failure (message had a NULL part)]');
   fails := fails || coalesce(pg_temp.mc_eq('R5 another organisation reads none', pg_temp.mc_as(mgrB, 'select count(*) from public.shift_sick_calls'), 'ok:0'), '[missed_checkin_sick_call_regression.sql R5 failure (message had a NULL part)]');
@@ -390,6 +447,64 @@ begin
   update public.client_shifts set employee_id = e5 where id = pg_temp.mc('s2');
   select status || '/' || coalesce(covered_by_employee_id::text, '-') into v from public.shift_sick_calls where id = v_sc2;
   fails := fails || coalesce(pg_temp.mc_eq('A12 the office assigning a worker covers it', v, 'covered/' || e5), '[missed_checkin_sick_call_regression.sql A12 failure (message had a NULL part)]');
+
+  -- C: after cover
+  update public.client_shifts set employee_id = e12 where id = pg_temp.mc('m9');
+  perform public.sweep_missed_checkins();
+  select count(*) into v_n from public.shift_alerts
+   where shift_id = pg_temp.mc('m9') and alert_type = 'missed_checkin' and employee_id = e12 and status = 'open';
+  fails := fails || coalesce(pg_temp.mc_eq('C1 the replacement is alerted too', v_n::text, '1'), '[missed_checkin_sick_call_regression.sql C1 failure (message had a NULL part)]');
+  v := pg_temp.mc_as(mgrA, format('select public.report_shift_absence(%L, %L, %L)', pg_temp.mc('m15'), 'sick', null));
+  select status into v from public.shift_alerts where shift_id = pg_temp.mc('m15') and alert_type = 'missed_checkin' and employee_id = e13;
+  fails := fails || coalesce(pg_temp.mc_eq('C2 the office''s call answers the missed check-in', v, 'resolved'), '[missed_checkin_sick_call_regression.sql C2 failure (message had a NULL part)]');
+  select id into v_id from public.shift_sick_calls where shift_id = pg_temp.mc('m15') and status = 'awaiting_approval';
+  v := pg_temp.mc_as(mgrA, format('select public.approve_sick_call_cover(%L, %L::uuid[], %L, %L)', v_id, array[e14], null, null));
+  select id into v_offer from public.shift_offers where shift_id = pg_temp.mc('m15') and offered_to_employee_id = e14 and status = 'pending';
+  v := pg_temp.mc_as(null, format('select public.worker_mobile_respond_offer(%L, %L, true)', pg_temp.mt('e14'), v_offer));
+  fails := fails || coalesce(pg_temp.mc_re('C3 a worker takes over a shift already under way', v, '^ok:.*accepted'), '[missed_checkin_sick_call_regression.sql C3 failure (message had a NULL part)]');
+  perform public.sweep_missed_checkins();
+  select count(*) into v_n from public.shift_alerts where shift_id = pg_temp.mc('m15') and alert_type = 'missed_checkin' and employee_id = e14;
+  fails := fails || coalesce(pg_temp.mc_eq('C4 who has just accepted has the grace period from then', v_n::text, '0'), '[missed_checkin_sick_call_regression.sql C4 failure (message had a NULL part)]');
+
+  -- Z: authorisation across a sick call
+  v := pg_temp.mc_as(mgrA, format('select public.report_shift_absence(%L, %L, %L)', pg_temp.mc('s6'), 'sick', null));
+  select coalesce(authorization_status, '-') || '/' || coalesce(coordinator_authorized_by::text, '-') into v from public.client_shifts where id = pg_temp.mc('s6');
+  fails := fails || coalesce(pg_temp.mc_eq('Z1 released, the authorisation resets', v, 'pending/-'), '[missed_checkin_sick_call_regression.sql Z1 failure (message had a NULL part)]');
+  select id into v_id from public.shift_sick_calls where shift_id = pg_temp.mc('s6') and status = 'awaiting_approval';
+  v := pg_temp.mc_as(mgrA, format('select public.approve_sick_call_cover(%L, %L::uuid[], %L, %L)', v_id, array[e16], null, null));
+  select id into v_offer from public.shift_offers where shift_id = pg_temp.mc('s6') and offered_to_employee_id = e16 and status = 'pending';
+  v := pg_temp.mc_as(null, format('select public.worker_mobile_respond_offer(%L, %L, true)', pg_temp.mt('e16'), v_offer));
+  select coalesce(employee_id::text, '-') || '/' || coalesce(authorization_status, '-') || '/' || coalesce(coordinator_authorized_by::text, '-')
+         || '/' || coalesce(provider_authorized_by::text, '-') into v from public.client_shifts where id = pg_temp.mc('s6');
+  fails := fails || coalesce(pg_temp.mc_eq('Z2 filled by the same provider, the authorisation is put back', v, e16 || '/authorized/' || mgrA || '/' || admA), '[missed_checkin_sick_call_regression.sql Z2 failure (message had a NULL part)]');
+  select count(*) into v_n from public.audit_logs where entity_id = pg_temp.mc('s6') and action = 'shift_authorization_restored';
+  fails := fails || coalesce(pg_temp.mc_eq('Z2b audited', v_n::text, '1'), '[missed_checkin_sick_call_regression.sql Z2b failure (message had a NULL part)]');
+  v := pg_temp.mc_as(mgrA, format('select public.report_shift_absence(%L, %L, %L)', pg_temp.mc('s7'), 'sick', null));
+  select id into v_id from public.shift_sick_calls where shift_id = pg_temp.mc('s7') and status = 'awaiting_approval';
+  v := pg_temp.mc_as(mgrA, format('select public.approve_sick_call_cover(%L, %L::uuid[], %L, %L)', v_id, array[e18], null, null));
+  select id into v_offer from public.shift_offers where shift_id = pg_temp.mc('s7') and offered_to_employee_id = e18 and status = 'pending';
+  v := pg_temp.mc_as(null, format('select public.worker_mobile_respond_offer(%L, %L, true)', pg_temp.mt('e18'), v_offer));
+  select coalesce(employee_id::text, '-') || '/' || coalesce(authorization_status, '-') || '/' || coalesce(coordinator_authorized_by::text, '-')
+    into v from public.client_shifts where id = pg_temp.mc('s7');
+  fails := fails || coalesce(pg_temp.mc_eq('Z3 filled from another provider, it stays reset', v, e18 || '/pending/-'), '[missed_checkin_sick_call_regression.sql Z3 failure (message had a NULL part)]');
+
+  -- X: the swap that can no longer happen
+  v := pg_temp.mc_as(mgrA, format('select public.report_shift_absence(%L, %L, %L)', pg_temp.mc('s8'), 'declined', null));
+  select string_agg(status, ',') into v from public.shift_swap_requests where shift_id = pg_temp.mc('s8');
+  fails := fails || coalesce(pg_temp.mc_eq('X1 the open swap request is cancelled', v, 'cancelled'), '[missed_checkin_sick_call_regression.sql X1 failure (message had a NULL part)]');
+
+  -- E: a sick call left on a shift that has ended
+  insert into public.shift_sick_calls (tenant_id, shift_id, employee_id, kind, reported_via)
+  values (tA, pg_temp.mc('s9'), e21, 'sick', 'office') returning id into v_id;
+  v := pg_temp.mc_as(mgrA, format('select public.approve_sick_call_cover(%L, %L::uuid[], %L, %L)', v_id, array[e20], null, null));
+  fails := fails || coalesce(pg_temp.mc_eq('E1 an ended shift is not offered', v, 'err:shift_ended'), '[missed_checkin_sick_call_regression.sql E1 failure (message had a NULL part)]');
+  perform public.sweep_missed_checkins();
+  select status || '/' || coalesce(close_note, '-') into v from public.shift_sick_calls where id = v_id;
+  fails := fails || coalesce(pg_temp.mc_eq('E2 the sweep closes it', v, 'closed/The shift ended without cover.'), '[missed_checkin_sick_call_regression.sql E2 failure (message had a NULL part)]');
+
+  -- S17: a 24-hour shift (end = start) an hour in has not ended
+  v := pg_temp.mc_as(mgrA, format('select public.report_shift_absence(%L, %L, %L)', pg_temp.mc('s10'), 'sick', null));
+  fails := fails || coalesce(pg_temp.mc_re('S17 a 24-hour shift an hour in', v, '^ok:.*awaiting_approval'), '[missed_checkin_sick_call_regression.sql S17 failure (message had a NULL part)]');
 
   if fails is distinct from '' then
     raise exception 'missed check-in and sick call regression failed: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
