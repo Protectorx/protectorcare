@@ -80,9 +80,9 @@ create function pg_temp.rc_json(p text) returns jsonb language sql immutable as 
 -- what schedule `p_id` runs (as the owner, with triggers off: the snapshot trigger keeps a saved snapshot otherwise)
 create function pg_temp.rc_set(p_id uuid, p_snapshot jsonb) returns void language plpgsql as $f$
 begin
-  perform set_config('session_replication_role', 'replica', true);
+  set local session_replication_role = replica;
   update public.report_schedules set run_snapshot = p_snapshot where id = p_id;
-  perform set_config('session_replication_role', 'origin', true);
+  set local session_replication_role = origin;
 end $f$;
 
 create function pg_temp.rc_expect(p_label text, p_got text, p_expected text) returns void
