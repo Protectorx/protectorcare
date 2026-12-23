@@ -35,13 +35,13 @@ import { autoSplitClaimRange } from "@/lib/funding-periods";
 import { deriveGstCode, groupRejections, mapRejection } from "@/lib/claim-rejection-map";
 import ClaimGateSettings from "@/components/client-management/ClaimGateSettings";
 import { SUPPORT_ITEM_RE, firstLimit, prefillForLimit, registrationLimitNote, type PriceLimit } from "@/lib/ndis-price-limit";
-import { markThenKeep } from "@/lib/ndis-claim-export";
 import { ClaimDeadlineBadge } from "@/components/finance/ClaimDeadlineBadge";
 import { useClaimAgeing, useOrgClaimWindowDays } from "@/hooks/use-claim-ageing";
 import { Link } from "react-router-dom";
 import {
   claimDeadline, levelRank, localIsoDate, type AgeingRow,
 } from "@/lib/claim-deadline";
+import { formatAbn } from "@/lib/abn";
 
 /** A claim row as loaded: its id and creation time are read here; the rest stay as they came. */
 type ClaimListRow = { id: string; created_at?: string | null; [column: string]: unknown };
@@ -65,6 +65,8 @@ export default function NDISClaimsManager() {
   const [bulkRows, setBulkRows] = useState<Array<NdisClaimRow & { _claimId: string }>>([]);
   const [bulkResults, setBulkResults] = useState<RowValidationResult[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
+  // The organisation's NDIS registration number and ABN the open bulk file was built with (for its notices).
+  const [bulkProvider, setBulkProvider] = useState<{ registrationNumber: string; abn: string } | null>(null);
   const today = new Date().toISOString().slice(0, 10);
   // Claim deadlines count from the local date (the UTC date is still yesterday on an Australian morning).
   const deadlineToday = localIsoDate();
@@ -365,6 +367,7 @@ export default function NDISClaimsManager() {
       const { results } = validateBatch(rows, priceGuide);
       setBulkRows(rows);
       setBulkResults(results);
+      setBulkProvider(provider);
       setBulkOpen(true);
       // Log a 'validated' event per row (best-effort).
       rows.forEach((r, i) => logClaimEvent(tenant.id, user?.id ?? null, {
@@ -389,10 +392,16 @@ export default function NDISClaimsManager() {
     if (validRows.length === 0) { toast.error("No valid rows to export"); return; }
     setBulkBusy(true);
     try {
-      // Mark each claim exported first; the file holds only the claims the database accepted (a claim
-      // it refuses stays a draft and would otherwise be sent twice).
-      const { accepted, refused } = await markThenKeep(validRows, (r) =>
-        dbUntyped.from("ndis_claims").update({
+      // Mark the claims exported FIRST, on the server, in one call (mark_ndis_claims_exported, 20261223233900): it
+      // marks each claim it can and logs its 'exported' event, and reports the ones it refused (the claim gate, for
+      // instance a claim priced for a registration group no longer on record, or not a draft of this organisation).
+      // The file then holds only the claims the server accepted: a refused claim stays a draft and is not sent.
+      const { data: result, error: markError } = await dbRpc<{
+        accepted: string[];
+        refused: Array<{ id: string; claim_reference: string | null; message: string }>;
+      }>("mark_ndis_claims_exported", {
+        _rows: validRows.map((r) => ({
+          id: r._claimId,
           claim_reference: r.claimReference,
           registration_number: r.registrationNumber,
           ndis_number: r.ndisNumber,
@@ -400,10 +409,16 @@ export default function NDISClaimsManager() {
           supports_delivered_to: r.supportsDeliveredTo.split("/").reverse().join("-"),
           gst_code: r.gstCode,
           claim_type: r.claimType || null,
-          abn: r.abn,
-          payment_status: "pending",
-        }).eq("id", r._claimId).eq("tenant_id", tenant.id));
+          abn: r.abn || null,
+        })),
+      });
       qc.invalidateQueries({ queryKey: ["ndis-claims"] });
+      if (markError || !result || !Array.isArray(result.accepted)) {
+        throw new Error(`The claims could not be marked as exported${markError ? `: ${markError.message.replace(/\.\s*$/, "")}` : ""}. No file was downloaded; fix this and export again.`);
+      }
+      const acceptedIds = new Set(result.accepted);
+      const accepted = validRows.filter((r) => acceptedIds.has(r._claimId));
+      const refused = result.refused ?? [];
       if (accepted.length === 0) {
         toast.error("No claim could be exported", { description: refused[0]?.message });
         return;
@@ -417,15 +432,9 @@ export default function NDISClaimsManager() {
       a.download = `bpr-${new Date().toISOString().split("T")[0].replace(/-/g, "")}.csv`;
       a.click();
       URL.revokeObjectURL(url);
-      for (const r of accepted) {
-        await logClaimEvent(tenant.id, user?.id ?? null, {
-          claimId: r._claimId, claimReference: r.claimReference,
-          fromStatus: "validated", toStatus: "exported", eventType: "exported",
-        });
-      }
       if (refused.length > 0) {
         toast.warning(`Exported ${accepted.length} claim line(s); ${refused.length} refused and left as drafts`, {
-          description: `${refused[0].row.claimReference}: ${refused[0].message}`,
+          description: `${refused[0].claim_reference ?? refused[0].id}: ${refused[0].message}`,
         });
       } else {
         toast.success(`Exported ${accepted.length} claim line(s) to NDIA CSV`);
@@ -789,6 +798,24 @@ export default function NDISClaimsManager() {
             const invalidCount = bulkResults.length - validCount;
             return (
               <>
+                {bulkProvider && (bulkProvider.registrationNumber || bulkProvider.abn) && (
+                  <p className="text-xs text-muted-foreground" data-testid="bulk-provider">
+                    On every row: registration number <span className="font-mono">{bulkProvider.registrationNumber || "none"}</span>
+                    {" · "}ABN <span className="font-mono">{bulkProvider.abn ? formatAbn(bulkProvider.abn) : "none"}</span>
+                  </p>
+                )}
+                {bulkProvider && !bulkProvider.registrationNumber && (
+                  <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-2.5 text-xs">
+                    Your organisation&apos;s NDIS registration number is not on record, or not verified yet, so no row can be
+                    exported. Add it under Admin, Registration; once it is verified it goes on every row.
+                  </p>
+                )}
+                {bulkProvider && bulkProvider.registrationNumber && !bulkProvider.abn && (
+                  <p className="rounded-md border border-warning/30 bg-warning/10 p-2.5 text-xs">
+                    Your organisation has no ABN on record (Settings, Company), so the ABN column will be blank. The NDIA lists
+                    missing ABN details among the reasons it rejects claims.
+                  </p>
+                )}
                 <div className="flex items-center gap-3 text-sm">
                   <span className="flex items-center gap-1 text-success"><CheckCircle2 className="h-4 w-4" /> {validCount} valid</span>
                   {invalidCount > 0 && <span className="flex items-center gap-1 text-destructive"><AlertTriangle className="h-4 w-4" /> {invalidCount} with errors</span>}

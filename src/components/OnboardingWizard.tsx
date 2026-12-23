@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { GuidedOnboardingWizard } from "@/components/onboarding/GuidedOnboardingWizard";
 import { onboardingDemoToast } from "@/lib/demo-seed-status";
 import { describeAbnProblem, normalizeAbn } from "@/lib/abn";
+import { ndisRegistrationNumberProblem, normalizeRegistrationNumber } from "@/lib/ndis-bulk-claim";
 
 type Capability = "care.ndis" | "care.aged_care";
 const CAPABILITY_OPTIONS: { id: Capability; title: string; desc: string; icon: typeof ShieldCheck }[] = [
@@ -68,6 +69,8 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
     "care.ndis": "ndis", "care.aged_care": "aged_care",
   };
   const program = CAP_TO_PROGRAM[selectedCaps[0]] ?? null;
+  // An NDIS number the bulk claim file would refuse is refused here, before it can be verified.
+  const ndisNumberProblem = program === "ndis" && regStatus === "registered" ? ndisRegistrationNumberProblem(regNumber) : null;
   const programLabel = program === "ndis" ? "NDIS" : program === "aged_care" ? "Aged Care" : "";
   const needsRegistration = !!program;
 
@@ -169,7 +172,8 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
         try {
           await supabase.rpc("set_tenant_registration" as any, {
             _program: program, _status: regStatus,
-            _registration_number: regStatus === "registered" ? regNumber.trim() : null,
+            _registration_number: regStatus === "registered"
+              ? (program === "ndis" ? normalizeRegistrationNumber(regNumber) : regNumber.trim()) : null,
           });
         } catch { /* non-fatal — surfaced again as "Not declared" in Admin → Registration */ }
       }
@@ -340,14 +344,18 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
                 <div className="space-y-2">
                   <Label>{program === "ndis" ? "NDIS registration number" : "Approved provider number"}</Label>
                   <Input value={regNumber} onChange={(e) => setRegNumber(e.target.value)}
-                    placeholder={program === "ndis" ? "e.g. 4-XXXXXXX" : "Approved provider number"} autoFocus />
+                    placeholder={program === "ndis" ? "e.g. 4050012345" : "Approved provider number"} autoFocus
+                    aria-invalid={ndisNumberProblem ? true : undefined} />
+                  {ndisNumberProblem && regNumber.trim() !== "" && (
+                    <p className="text-xs text-destructive">{ndisNumberProblem}</p>
+                  )}
                 </div>
               )}
 
               <div className="flex gap-2">
                 <Button variant="outline" className="flex-1" onClick={() => setStep(3)}>Back</Button>
                 <Button className="flex-1" onClick={handleFinish}
-                  disabled={loading || !regStatus || (regStatus === "registered" && regNumber.trim().length < 2)}>
+                  disabled={loading || !regStatus || (regStatus === "registered" && (regNumber.trim().length < 2 || !!ndisNumberProblem))}>
                   {loading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Check className="h-4 w-4 mr-2" />}
                   Create Workspace
                 </Button>
