@@ -502,6 +502,10 @@ begin
   select status || '/' || coalesce(close_note, '-') into v from public.shift_sick_calls where id = v_id;
   fails := fails || coalesce(pg_temp.mc_eq('E2 the sweep closes it', v, 'closed/The shift ended without cover.'), '[missed_checkin_sick_call_regression.sql E2 failure (message had a NULL part)]');
 
+  -- S18: an approved shift is still before delivery, so it can be called off too
+  v := pg_temp.mc_as(mgrA, format('select public.report_shift_absence(%L, %L, %L)', pg_temp.mc('m10'), 'sick', null));
+  fails := fails || coalesce(pg_temp.mc_re('S18 an approved shift', v, '^ok:.*awaiting_approval'), '[missed_checkin_sick_call_regression.sql S18 failure (message had a NULL part)]');
+
   -- S17: a 24-hour shift (end = start) an hour in has not ended
   v := pg_temp.mc_as(mgrA, format('select public.report_shift_absence(%L, %L, %L)', pg_temp.mc('s10'), 'sick', null));
   fails := fails || coalesce(pg_temp.mc_re('S17 a 24-hour shift an hour in', v, '^ok:.*awaiting_approval'), '[missed_checkin_sick_call_regression.sql S17 failure (message had a NULL part)]');

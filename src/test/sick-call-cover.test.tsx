@@ -98,6 +98,12 @@ describe("triggerSickLeaveReplacement", () => {
     expect(r.proposedIds).toEqual(["h1"]);
   });
 
+  it("does not guess a provider when the sick worker is no longer on file", async () => {
+    const { triggerSickLeaveReplacement } = await import("@/lib/worker-allocation-engine");
+    await expect(triggerSickLeaveReplacement("t", "shift-1", null)).rejects.toThrow(/no longer on file/);
+    expect(state.calls).toEqual([]);
+  });
+
   it("proposes nothing for a shift that is not there", async () => {
     const { triggerSickLeaveReplacement } = await import("@/lib/worker-allocation-engine");
     queue("client_shifts", ok(null));

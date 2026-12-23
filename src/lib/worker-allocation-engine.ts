@@ -392,8 +392,11 @@ export interface SickCallCoverProposal {
 export async function triggerSickLeaveReplacement(
   tenantId: string,
   shiftId: string,
-  sickEmployeeId: string,
+  sickEmployeeId: string | null,
 ): Promise<SickCallCoverProposal> {
+  // Without the sick worker there is no provider to keep the shift within; ranking the in-house pool instead could
+  // hand a subcontractor's shift to PRTCAS.
+  if (!sickEmployeeId) throw new Error("The worker who called in is no longer on file, so their provider is unknown. Broadcast from the shift instead.");
   const shift = orThrow(await supabase
     .from("client_shifts")
     .select("client_id, shift_date, start_time, end_time, schads_level")

@@ -92,7 +92,7 @@ export function SickCallCoverDialog({ sickCall, tenantId, onClose }: { sickCall:
   const [note, setNote] = useState("");
   const proposal = useQuery({
     queryKey: ["sick-call-cover", sickCall.id],
-    queryFn: () => triggerSickLeaveReplacement(tenantId, sickCall.shift_id, sickCall.employee_id ?? ""),
+    queryFn: () => triggerSickLeaveReplacement(tenantId, sickCall.shift_id, sickCall.employee_id),
   });
   const already = new Set(sickCall.offered_employee_ids ?? []);
   // Tick the proposed five once the ranking arrives (never ones already offered); the manager changes it from there.
