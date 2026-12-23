@@ -546,7 +546,8 @@ export function unitsText(n: number): string {
   return String(Math.round(n * 100) / 100);
 }
 
-const FORMULA_START = /^[=+\-@]/;
+/** A value a spreadsheet would run as a formula. The worker profile's payroll ID check uses it too (payroll-id.ts). */
+export const FORMULA_START = /^[=+\-@]/;
 
 function itemFor(mapping: PayItemMapping, category: PayCategory, isCasual: boolean): string {
   const ref = mapping[category];
