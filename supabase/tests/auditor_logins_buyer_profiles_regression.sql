@@ -86,9 +86,9 @@ begin
   select uid, 'auditor' from ab_login where persona = 'by_role';
   insert into public.auditor_assignments (auditor_user_id, tenant_id, status)
   select uid, v_tenant, 'requested' from ab_login where persona = 'by_assignment';
-  perform set_config('session_replication_role', 'replica', true);
+  set local session_replication_role = replica;
   delete from public.auditor_accounts where user_id in (select uid from ab_login where persona in ('by_role', 'by_assignment'));
-  perform set_config('session_replication_role', 'origin', true);
+  set local session_replication_role = origin;
   insert into public.auditor_accounts (user_id, source)
   select uid, 'backfill' from ab_login where persona = 'by_mark';
 end $$;
