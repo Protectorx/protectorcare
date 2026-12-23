@@ -1,8 +1,8 @@
--- 20261223204000_client_assignments_write_scope: only the organisation's managers and admins (public.is_tenant_staff)
--- add, change or remove a client_assignments row. An active row makes public.is_my_client() answer true for the
--- worker, which opens the client's clinical records to them, so a worker (or any other member) who could write their
--- own row could read any client's records. Runs in CI against a database built from migrations; everything is rolled
--- back.
+-- 20261223204000_client_assignments_write_scope: a worker cannot make themselves "my client" for a client they were
+-- not given. public.is_my_client() answers true for an active client_assignments row or any client_shifts row naming
+-- the worker, and that answer opens the client's clinical records; so only the organisation's managers and admins
+-- (public.is_tenant_staff) add, change or remove an assignment, and a worker cannot insert a shift. Runs in CI against a
+-- database built from migrations; everything is rolled back.
 --
 -- Pins:
 --   W  a worker cannot assign themselves or another worker to a client, re-activate an ended assignment (update or
@@ -18,9 +18,16 @@
 --      employee, by insert or update
 --   R  reading is unchanged: a worker still reads their own assignment, staff read the organisation's, tenant B reads
 --      none of tenant A's
+--   H  shifts: a worker cannot insert a shift (cancelled, scheduled, or by upsert) for themselves, on any client, and
+--      the refusal is the worker_no_insert policy; nor can the coordinator with an employee row or tenant B's worker;
+--      a worker cannot move their own shift to another client, take an open shift or another worker's by update;
+--      afterwards is_my_client() still answers false; a worker still updates their own shift's notes and reads it;
+--      the manager, the company admin and the platform admin still book a worker or an open shift
 --   G  catalogue: RLS on; the three write policies name is_tenant_staff and no other permissive write policy exists;
---      the RESTRICTIVE ties and the auditor trigger are still attached; anon holds no write grant and no client role
---      holds TRUNCATE; no SECURITY DEFINER function other than the read helpers below mentions the table
+--      the RESTRICTIVE ties, the auditor policies and the auditor trigger are still attached; anon holds no write
+--      grant and no client role holds TRUNCATE; no SECURITY DEFINER function other than is_my_client() mentions
+--      client_assignments; client_shifts.worker_no_insert is RESTRICTIVE, for inserts, and tests staff and the
+--      worker-scope exemption
 
 begin;
 
@@ -125,7 +132,8 @@ declare
 begin
   set local session_replication_role = replica;
   insert into sa_ids values ('t', t), ('tb', tb), ('c1', gen_random_uuid()), ('c2', gen_random_uuid()), ('c3', gen_random_uuid()),
-                            ('c4', gen_random_uuid()), ('cb', gen_random_uuid()), ('e1', gen_random_uuid()), ('e2', gen_random_uuid()),
+                            ('c4', gen_random_uuid()), ('c5', gen_random_uuid()), ('cb', gen_random_uuid()),
+                            ('s_w1c5', gen_random_uuid()), ('s_open_c2', gen_random_uuid()), ('s_w2c3', gen_random_uuid()), ('e1', gen_random_uuid()), ('e2', gen_random_uuid()),
                             ('e3', gen_random_uuid()), ('eb', gen_random_uuid()), ('ecoord', gen_random_uuid()),
                             ('a_e2c1', gen_random_uuid()), ('a_e1c3', gen_random_uuid()), ('a_ebcb', gen_random_uuid());
   insert into public.tenants (id, name, slug) values
@@ -148,7 +156,7 @@ begin
     (pg_temp.sa('cli'), 'client'), (pg_temp.sa('mgrb'), 'manager'), (pg_temp.sa('wb'), 'employee');
   insert into public.clients (id, tenant_id, name) values
     (pg_temp.sa('c1'), t, 'Ada Client'), (pg_temp.sa('c2'), t, 'Ben Client'), (pg_temp.sa('c3'), t, 'Cat Client'),
-    (pg_temp.sa('c4'), t, 'Dan Client'), (pg_temp.sa('cb'), tb, 'Other Client');
+    (pg_temp.sa('c4'), t, 'Dan Client'), (pg_temp.sa('c5'), t, 'Eve Client'), (pg_temp.sa('cb'), tb, 'Other Client');
   update public.clients set user_id = pg_temp.sa('cli') where id = pg_temp.sa('c4');
   insert into public.employees (id, tenant_id, full_name, user_id) values
     (pg_temp.sa('e1'), t, 'Worker One', pg_temp.sa('w1')), (pg_temp.sa('e2'), t, 'Worker Two', pg_temp.sa('w2')),
@@ -159,6 +167,11 @@ begin
     (pg_temp.sa('a_e2c1'), t, pg_temp.sa('c1'), pg_temp.sa('e2'), true),
     (pg_temp.sa('a_e1c3'), t, pg_temp.sa('c3'), pg_temp.sa('e1'), false),
     (pg_temp.sa('a_ebcb'), tb, pg_temp.sa('cb'), pg_temp.sa('eb'), true);
+  -- worker one is rostered to client five; client two has an open shift; worker two is rostered to client three
+  insert into public.client_shifts (id, tenant_id, client_id, employee_id, shift_date, start_time, end_time, status) values
+    (pg_temp.sa('s_w1c5'), t, pg_temp.sa('c5'), pg_temp.sa('e1'), current_date + 2, '09:00', '11:00', 'scheduled'),
+    (pg_temp.sa('s_open_c2'), t, pg_temp.sa('c2'), null, current_date + 3, '09:00', '11:00', 'scheduled'),
+    (pg_temp.sa('s_w2c3'), t, pg_temp.sa('c3'), pg_temp.sa('e2'), current_date + 4, '09:00', '11:00', 'scheduled');
   insert into public.coordinator_assignments (tenant_id, user_id, client_id, is_active, start_date) values
     (t, pg_temp.sa('coord'), pg_temp.sa('c1'), true, current_date - 30);
   set local session_replication_role = origin;
@@ -215,20 +228,20 @@ begin
       pg_temp.sa_try(pg_temp.sa(who), format(q_ins, t, c2, e1, pg_temp.sa(who))), 'err:42501');
     perform pg_temp.sa_expect('O ' || who || ' re-activates an ended assignment',
       pg_temp.sa_try(pg_temp.sa(who), format('update public.client_assignments set is_active = true where id = %L', a_e1c3)),
-      case when who = 'mgraud' then 'err:42501' else 'rows:0' end);
+      case when who in ('aud', 'mgraud') then 'err:42501' else 'rows:0' end);
     perform pg_temp.sa_expect('O ' || who || ' re-points an assignment',
       pg_temp.sa_try(pg_temp.sa(who), format('update public.client_assignments set employee_id = %L where id = %L', e3, a_e2c1)),
-      case when who = 'mgraud' then 'err:42501' else 'rows:0' end);
+      case when who in ('aud', 'mgraud') then 'err:42501' else 'rows:0' end);
     perform pg_temp.sa_expect('O ' || who || ' deletes an assignment',
       pg_temp.sa_try(pg_temp.sa(who), format('delete from public.client_assignments where id = %L', a_e2c1)),
-      case when who = 'mgraud' then 'err:42501' else 'rows:0' end);
+      case when who in ('aud', 'mgraud') then 'err:42501' else 'rows:0' end);
   end loop;
   perform pg_temp.sa_expect('O the coordinator assigns themselves (their employee row) to their own client',
     pg_temp.sa_try(pg_temp.sa('coord'), format(q_ins, t, c1, pg_temp.sa('ecoord'), pg_temp.sa('coord'))), 'err:42501');
   perform pg_temp.sa_expect('O worker two assigns themselves to client two',
     pg_temp.sa_try(pg_temp.sa('w2'), format(q_ins, t, c2, e2, pg_temp.sa('w2'))), 'err:42501');
   perform pg_temp.sa_expect('O the manager-auditor is stopped by the auditor guard',
-    pg_temp.sa_msg(pg_temp.sa('mgraud'), format(q_ins, t, c2, e1, pg_temp.sa('mgraud'))) like '%read-only%', 'true');
+    (pg_temp.sa_msg(pg_temp.sa('mgraud'), format(q_ins, t, c2, e1, pg_temp.sa('mgraud'))) like 'auditor_read_only:%')::text, 'true');
   perform pg_temp.sa_expect('O tenant B''s worker assigns themselves to tenant A''s client (their own organisation id)',
     pg_temp.sa_try(pg_temp.sa('wb'), format(q_ins, tb, c2, eb, pg_temp.sa('wb'))), 'err:42501');
   perform pg_temp.sa_expect('O tenant B''s worker adds a second assignment in their own organisation',
@@ -301,6 +314,70 @@ begin
     pg_temp.sa_do(null, 'select count(*)::text from public.client_assignments'), 'err:42501');
 end $$;
 
+-- ---- H: shifts ------------------------------------------------------------------------------------------------------
+do $$
+declare
+  t uuid := pg_temp.sa('t'); tb uuid := pg_temp.sa('tb');
+  c1 uuid := pg_temp.sa('c1'); c2 uuid := pg_temp.sa('c2'); c5 uuid := pg_temp.sa('c5'); cb uuid := pg_temp.sa('cb');
+  e1 uuid := pg_temp.sa('e1'); e2 uuid := pg_temp.sa('e2'); eb uuid := pg_temp.sa('eb'); ecoord uuid := pg_temp.sa('ecoord');
+  s_w1c5 uuid := pg_temp.sa('s_w1c5'); s_open_c2 uuid := pg_temp.sa('s_open_c2'); s_w2c3 uuid := pg_temp.sa('s_w2c3');
+  who text; v text; st text;
+  q_shift text := 'insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status) '
+               || 'values (%L, %L, %L, current_date + 10, ''14:00'', ''15:00'', %L)';
+  q_mine text := 'select public.is_my_client(%L)::text';
+begin
+  perform pg_temp.sa_expect('H worker one is not linked to client two before', pg_temp.sa_do(pg_temp.sa('w1'), format(q_mine, c2)), 'false');
+  foreach st in array array['cancelled', 'scheduled', 'open', 'sick'] loop
+    perform pg_temp.sa_expect('H worker one inserts a ' || st || ' shift for themselves on client two',
+      pg_temp.sa_try(pg_temp.sa('w1'), format(q_shift, t, c2, e1, st)), 'err:42501');
+  end loop;
+  perform pg_temp.sa_expect('H the refusal is the worker_no_insert policy',
+    pg_temp.sa_msg(pg_temp.sa('w1'), format(q_shift, t, c2, e1, 'cancelled')),
+    'new row violates row-level security policy "worker_no_insert" for table "client_shifts"');
+  perform pg_temp.sa_expect('H worker one inserts a shift for themselves on their own client',
+    pg_temp.sa_try(pg_temp.sa('w1'), format(q_shift, t, c5, e1, 'scheduled')), 'err:42501');
+  perform pg_temp.sa_expect('H worker one upserts a shift for themselves',
+    pg_temp.sa_try(pg_temp.sa('w1'), format(q_shift || ' on conflict (id) do nothing', t, c2, e1, 'cancelled')), 'err:42501');
+  perform pg_temp.sa_expect('H the coordinator (with an employee row) inserts a shift for themselves on their client',
+    pg_temp.sa_try(pg_temp.sa('coord'), format(q_shift, t, c1, ecoord, 'cancelled')), 'err:42501');
+  perform pg_temp.sa_expect('H worker two inserts a shift for themselves on client two',
+    pg_temp.sa_try(pg_temp.sa('w2'), format(q_shift, t, c2, e2, 'cancelled')), 'err:42501');
+  perform pg_temp.sa_expect('H tenant B''s worker inserts a shift for themselves on B''s client',
+    pg_temp.sa_try(pg_temp.sa('wb'), format(q_shift, tb, cb, eb, 'cancelled')), 'err:42501');
+  foreach who in array array['viewer', 'partner', 'aud', 'fam', 'cli'] loop
+    perform pg_temp.sa_expect('H ' || who || ' inserts a shift for worker one',
+      pg_temp.sa_try(pg_temp.sa(who), format(q_shift, t, c2, e1, 'cancelled')), 'err:42501');
+  end loop;
+  perform pg_temp.sa_expect('H worker one moves their own shift to client two',
+    pg_temp.sa_try(pg_temp.sa('w1'), format('update public.client_shifts set client_id = %L where id = %L', c2, s_w1c5)), 'err:42501');
+  perform pg_temp.sa_expect('H worker one takes the open shift on client two',
+    pg_temp.sa_try(pg_temp.sa('w1'), format('update public.client_shifts set employee_id = %L where id = %L', e1, s_open_c2)), 'rows:0');
+  perform pg_temp.sa_expect('H worker one takes worker two''s shift',
+    pg_temp.sa_try(pg_temp.sa('w1'), format('update public.client_shifts set employee_id = %L where id = %L', e1, s_w2c3)), 'rows:0');
+  perform pg_temp.sa_expect('H worker one is still not linked to client two', pg_temp.sa_do(pg_temp.sa('w1'), format(q_mine, c2)), 'false');
+  perform pg_temp.sa_expect('H no shift names worker one on client two',
+    (select count(*)::text from public.client_shifts where employee_id = e1 and client_id = c2), '0');
+  -- what a worker still does
+  perform pg_temp.sa_expect('H worker one updates their own shift''s notes',
+    pg_temp.sa_try(pg_temp.sa('w1'), format('update public.client_shifts set notes = ''Bring the hoist sling'' where id = %L', s_w1c5)), 'rows:1');
+  perform pg_temp.sa_expect('H worker one reads their own shift',
+    pg_temp.sa_do(pg_temp.sa('w1'), format('select count(*)::text from public.client_shifts where id = %L', s_w1c5)), '1');
+  perform pg_temp.sa_expect('H worker one is linked to the client they are rostered to', pg_temp.sa_do(pg_temp.sa('w1'), format(q_mine, c5)), 'true');
+  -- staff still book
+  foreach who in array array['mgr', 'adm', 'plat'] loop
+    perform pg_temp.sa_expect('H ' || who || ' books worker one on client two',
+      pg_temp.sa_try(pg_temp.sa(who), format(q_shift, t, c2, e1, 'scheduled')), 'rows:1');
+    perform pg_temp.sa_expect('H ' || who || ' adds an open shift',
+      pg_temp.sa_try(pg_temp.sa(who), format(q_shift, t, c2, null, 'open')), 'rows:1');
+    perform pg_temp.sa_expect('H ' || who || ' gives the open shift to worker one',
+      pg_temp.sa_try(pg_temp.sa(who), format('update public.client_shifts set employee_id = %L where id = %L', e1, s_open_c2)), 'rows:1');
+  end loop;
+  perform pg_temp.sa_expect('H tenant B''s manager books in their own organisation',
+    pg_temp.sa_try(pg_temp.sa('mgrb'), format(q_shift, tb, cb, eb, 'scheduled')), 'rows:1');
+  perform pg_temp.sa_expect('H the manager-auditor is still stopped by the auditor guard',
+    pg_temp.sa_try(pg_temp.sa('mgraud'), format(q_shift, t, c2, e1, 'scheduled')), 'err:42501');
+end $$;
+
 -- ---- G: catalogue ----------------------------------------------------------------------------------------------------
 do $$
 declare v_bad text;
@@ -323,7 +400,7 @@ begin
   perform pg_temp.sa_expect('G the RESTRICTIVE ties are attached',
     (select string_agg(policyname || ':' || cmd, ', ' order by policyname) from pg_policies
       where schemaname = 'public' and tablename = 'client_assignments' and permissive = 'RESTRICTIVE'),
-    'same_tenant_refs_insert:INSERT, same_tenant_refs_update:UPDATE');
+    'auditor_no_delete:DELETE, auditor_no_insert:INSERT, auditor_no_update:UPDATE, same_tenant_refs_insert:INSERT, same_tenant_refs_update:UPDATE');
   perform pg_temp.sa_expect('G the auditor read-only trigger is attached',
     (select count(*)::text from pg_trigger where tgrelid = 'public.client_assignments'::regclass and tgname = 'trg_auditor_read_only' and tgenabled <> 'D'), '1');
   perform pg_temp.sa_expect('G anon holds no write privilege',
@@ -331,6 +408,12 @@ begin
      or has_table_privilege('anon', 'public.client_assignments', 'delete'))::text, 'false');
   perform pg_temp.sa_expect('G no client role may truncate',
     (has_table_privilege('anon', 'public.client_assignments', 'truncate') or has_table_privilege('authenticated', 'public.client_assignments', 'truncate'))::text, 'false');
+  perform pg_temp.sa_expect('G client_shifts.worker_no_insert',
+    (select format('%s/%s/%s', permissive, cmd, with_check like '%is_tenant_staff(auth.uid())%' and with_check like '%_worker_scope_exempt()%')
+       from pg_policies where schemaname = 'public' and tablename = 'client_shifts' and policyname = 'worker_no_insert'),
+    'RESTRICTIVE/INSERT/t');
+  perform pg_temp.sa_expect('G client_shifts keeps RLS on',
+    (select relrowsecurity::text from pg_class where oid = 'public.client_shifts'::regclass), 'true');
   select string_agg(p.oid::regprocedure::text, ', ' order by p.oid::regprocedure::text) into v_bad
     from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prosecdef and p.prosrc ilike '%client_assignments%'
      and p.oid::regprocedure::text not in ('is_my_client(uuid)');
@@ -344,13 +427,13 @@ begin
   for r in select msg from sa_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 100 then
+  if v_n is null or v_n < 145 then
     fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)), '[client_assignments_write_scope_regression.sql: the probe count message had a NULL part]');
   end if;
   if fails is distinct from '' then
     raise exception 'client assignments write scope regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
-  raise notice 'client assignments write scope regression PASS (% probes: W, O, S, T, R, G)', v_n;
+  raise notice 'client assignments write scope regression PASS (% probes: W, O, S, T, R, H, G)', v_n;
 end $$;
 
 rollback;

@@ -11,7 +11,9 @@
 --          invoice is deleted: then the sweeper bills it like any released shift
 --   V5 (A) a re-issue whose <base>-NN number is taken stops with a clear message
 --   V6 (C) a web-signed-in worker can't create a shift carrying a service type, care plan, day type
---          or allowances; a plain shift still works
+--          or allowances (the pay guard refuses it first); since 20261223204000 a plain shift is refused
+--          too (client_shifts.worker_no_insert: a shift naming the worker would make is_my_client() true
+--          for any client, and no worker screen creates shifts)
 --   V7 (G) grace notices: a second run never notifies again; stuck SMS rows become 'failed'
 --   V8 CI gate helper: a table with the auditor trigger is protected, one with nothing is reported
 
@@ -216,7 +218,12 @@ begin
   begin
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
     values (v_t, v_a, v_e_w, current_date + 1, '09:00', '10:00', 'scheduled');
-  exception when others then fails := fails || coalesce('[V6d plain worker shift refused: ' || sqlerrm || '] ', '[release_review_regression.sql:215 failure (message had a NULL part)]'); end;
+    fails := fails || coalesce('[V6d worker created a plain shift for themselves] ', '[release_review_regression.sql:215 failure (message had a NULL part)]');
+  exception when insufficient_privilege then
+    if sqlerrm not like '%"worker_no_insert"%' then
+      fails := fails || coalesce('[V6d plain worker shift refused by something else: ' || sqlerrm || '] ', '[release_review_regression.sql:215 failure (message had a NULL part)]');
+    end if;
+  end;
   perform set_config('role', 'postgres', true); reset role;
 
   -- ---- V7 grace notices -------------------------------------------------------------------------------------

@@ -199,6 +199,7 @@ jobs:
             schads_pay_parity_regression.sql \
             payroll_lock_regression.sql \
             clinical_holiday_writes_regression.sql \
+            client_assignments_write_scope_regression.sql \
             resend_sms_trial_regression.sql \
             honest_ui_regression.sql \
             payroll_tenant_holidays_regression.sql \
