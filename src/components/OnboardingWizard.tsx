@@ -338,9 +338,9 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
 
               {regStatus === "registered" && (
                 <div className="space-y-2">
-                  <Label>{program === "ndis" ? "NDIS registration number" : "Approved provider number"}</Label>
+                  <Label>{program === "ndis" ? "NDIS registration number" : "Provider registration number (Aged Care Quality and Safety Commission)"}</Label>
                   <Input value={regNumber} onChange={(e) => setRegNumber(e.target.value)}
-                    placeholder={program === "ndis" ? "e.g. 4-XXXXXXX" : "Approved provider number"} autoFocus />
+                    placeholder={program === "ndis" ? "e.g. 4-XXXXXXX" : "Provider registration number"} autoFocus />
                 </div>
               )}
 

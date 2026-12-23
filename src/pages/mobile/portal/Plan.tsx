@@ -96,6 +96,15 @@ export default function Plan() {
           </div>
         </>
       )}
+      {/* Aged Care Act 2024: the Statement of Rights is for every aged care client and everyone helping them. */}
+      {ctx.funding === "aged_care" && (
+        <div style={ruled}>
+          <div style={{ ...caps, marginBottom: 6 }}>{family ? "Their rights" : "Your rights"}</div>
+          <Link to={family ? "/m/f/rights" : "/m/p/rights"} style={{ fontSize: 13, fontWeight: 600, color: "var(--color-accent-700)" }}>
+            Read the Statement of Rights ›
+          </Link>
+        </div>
+      )}
     </div>
   );
 }

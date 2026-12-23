@@ -296,7 +296,8 @@ begin
   select coalesce(jsonb_agg(jsonb_build_object(
            'given_on', r.given_on, 'copy_given', r.copy_given, 'copy_format', r.copy_format, 'explained', r.explained,
            'explained_how', r.explained_how, 'acknowledgement', r.acknowledgement, 'received_by', r.received_by,
-           'received_by_name', r.received_by_name, 'source', r.source, 'statement_version', r.statement_version)
+           'received_by_name', r.received_by_name, 'relationship', r.relationship, 'source', r.source,
+           'statement_version', r.statement_version)
            order by r.given_on desc, r.recorded_at desc), '[]'::jsonb)
     into v_records from public._aged_care_rights_current(v.vclient) r;
   select exists (select 1 from public._aged_care_rights_current(v.vclient) r

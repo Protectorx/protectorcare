@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Loader2, ShieldCheck, Building2, AlertTriangle, Clock, Check, X } from "lucide-react";
 import { REGISTRABLE_PROGRAMS, PROGRAM_NUMBER_LABEL, PROGRAM_REGISTRAR, PROGRAM_LABEL } from "@/lib/registration";
 import { logAuditAction } from "@/lib/audit-log";
+import { AgedCareRegistrationCategories } from "@/components/admin/AgedCareRegistrationCategories";
 
 type Reg = { program: string; status: string; registration_number: string | null; verified_at: string | null; verification_method: string | null; umbrella_name?: string | null };
 
@@ -186,6 +187,7 @@ export function TenantRegistrationPanel() {
         })}
       </CardContent>
     </Card>
+    <AgedCareRegistrationCategories registered={regs.some((r) => r.program === "aged_care" && r.status === "registered")} />
     </div>
   );
 }
