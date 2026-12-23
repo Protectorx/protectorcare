@@ -3,6 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { isDemo } from "@/lib/demo-data";
 import { toast } from "sonner";
+import type { PayItemMapping, PayrollFormat } from "@/lib/payroll-export";
 
 export interface TenantSettings {
   // Number format preferences
@@ -29,6 +30,9 @@ export interface TenantSettings {
   // approval request may wait before it escalates (default 48).
   expiry_reminders_enabled?: boolean;
   approval_sla_hours?: number;
+
+  // Payroll export: each SCHADS pay category's pay item in the organisation's payroll system, per format.
+  payroll_export_items?: Partial<Record<PayrollFormat, PayItemMapping>>;
 }
 
 const DEFAULT_SETTINGS: TenantSettings = {

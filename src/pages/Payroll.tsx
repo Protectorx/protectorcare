@@ -25,6 +25,7 @@ import SchadsRatesManager from "@/components/client-management/SchadsRatesManage
 import SchadsCutoverTab from "@/components/client-management/SchadsCutoverTab";
 import PayrollBankPayments from "@/components/payroll/PayrollBankPayments";
 import SuperBatchManager from "@/components/finance/SuperBatchManager";
+import PayrollExportPanel from "@/components/payroll/PayrollExportPanel";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
@@ -437,6 +438,7 @@ export default function Payroll() {
           <TabsTrigger value="super">Superannuation</TabsTrigger>
           <TabsTrigger value="payslips">Payslips</TabsTrigger>
           <TabsTrigger value="bank-payments">Bank Payments</TabsTrigger>
+          <TabsTrigger value="payroll-export">Export to Payroll System</TabsTrigger>
           <TabsTrigger value="schads-rates">SCHADS Rates</TabsTrigger>
           <TabsTrigger value="award-cutover">Award Cutover</TabsTrigger>
         </TabsList>
@@ -777,6 +779,10 @@ export default function Payroll() {
               </TableBody>
             </Table>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="payroll-export">
+          <PayrollExportPanel />
         </TabsContent>
 
         <TabsContent value="bank-payments">
