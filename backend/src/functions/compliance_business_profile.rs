@@ -482,7 +482,10 @@ async fn remove_logos(
 ) -> Result<Vec<RemovedFile>, sqlx::Error> {
     let mut removed = Vec::new();
     for name in names {
-        if let Some(file) = storage::remove_in(tx, LOGO_BUCKET, &name).await? {
+        let Some(logo) = storage::Removable::new(LOGO_BUCKET, &name) else {
+            continue;
+        };
+        if let Some(file) = storage::remove_in(tx, &logo).await? {
             removed.push(file);
         }
     }

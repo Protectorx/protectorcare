@@ -2153,7 +2153,7 @@ async fn logos_nobody_uses_are_removed() {
             .fetch_one(&w.admin)
             .await
             .unwrap();
-    assert_eq!(scans, 0, "and its scan entry");
+    assert_eq!(scans, 1, "its scan entry stays, the record of what was found in it");
     w.done().await;
 }
 

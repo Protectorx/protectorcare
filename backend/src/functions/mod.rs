@@ -33,9 +33,12 @@ mod super_batch;
 mod transactional;
 mod trial_plan;
 mod unsubscribe;
+mod worker_document_upload;
 mod worker_invite;
 mod worker_pin_verify;
+mod worker_qualification_upload;
 mod worker_setup;
+mod worker_uploads;
 
 pub(crate) use compliance_business_profile::{LogoSweep, sweep_old_logos_between};
 pub(crate) use price_catalogue::Cache as PriceCatalogueCache;
@@ -152,6 +155,16 @@ pub fn router() -> Router<AppState> {
         )
         .route("/worker-mobile-setup", any(worker_setup::not_found))
         .route("/worker-mobile-setup/{*rest}", any(worker_setup::not_found))
+        // The worker phone app's uploads. Each reads its own form, the file only once the PIN session in it has been
+        // checked (`worker_uploads`), at most a 10 MB file and the form around it.
+        .route(
+            "/worker-mobile-document-upload",
+            post(worker_document_upload::handle).layer(DefaultBodyLimit::max(worker_uploads::MAX_REQUEST_BYTES)),
+        )
+        .route(
+            "/worker-mobile-qualification-upload",
+            post(worker_qualification_upload::handle).layer(DefaultBodyLimit::max(worker_uploads::MAX_REQUEST_BYTES)),
+        )
 }
 
 /// The signed-in user behind a request, or `None` for an anonymous caller or a token this service does not accept.

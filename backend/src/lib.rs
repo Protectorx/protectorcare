@@ -33,6 +33,7 @@ mod templates;
 mod tracked_email;
 pub mod webhooks;
 mod worker_auth;
+mod worker_document;
 
 use axum::http::{HeaderName, HeaderValue, Method, header};
 use sqlx::PgPool;
@@ -95,7 +96,7 @@ pub struct AppState {
     /// process.
     pub(crate) logo_sweep: Arc<functions::LogoSweep>,
     /// For a function that caps them per user (participant-reports): how many requests that may be large each
-    /// signed-in user has in progress.
+    /// signed-in user has in progress. The worker phone's uploads are counted here by the worker's employee id.
     pub(crate) uploads_by_user: Arc<std::sync::Mutex<std::collections::HashMap<uuid::Uuid, usize>>>,
     /// The same for an anonymous public form (submit-form): by the visitor's network (`net::ClientIp::bucket`).
     pub(crate) uploads_by_network: Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>,

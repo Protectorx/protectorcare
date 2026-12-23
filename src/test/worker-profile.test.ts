@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { complianceSummary, employmentLabel, fyLabel, qualRow, suburbOf } from "@/lib/worker-profile";
+import { complianceSummary, employmentLabel, fyLabel, qualCheckRow, qualRow, suburbOf } from "@/lib/worker-profile";
 import type { ProfileQual } from "@/hooks/use-worker-profile";
 
 const q = (over: Partial<ProfileQual>): ProfileQual => ({ id: "x", type: "first_aid", number: null, issue_date: null, expiry_date: "2027-01-01", has_file: true, days: 400, verified: false, ai_read: null, ...over });
@@ -11,6 +11,17 @@ describe("employee file wording", () => {
     expect(qualRow(q({ days: 60, expiry_date: "2026-10-25" })).tag).toBe("Expiring");
     expect(qualRow(q({ days: -2 })).tag).toBe("Expired");
     expect(qualRow(q({ has_file: false })).tag).toBe("Upload needed");
+  });
+
+  it("shows the manager's check for every certificate on file, AI read or not", () => {
+    // a certificate replaced from the phone: its check was cleared, and this stack writes no AI read
+    expect(qualCheckRow(q({ has_file: true, verified: false, ai_read: null }))).toEqual({ k: "↳ Certificate on file", v: "", tag: "Awaiting manager check", cls: "tag-outline" });
+    expect(qualCheckRow(q({ has_file: true, verified: true, ai_read: null }))).toEqual({ k: "↳ Certificate on file", v: "", tag: "Verified", cls: "tag-neutral" });
+    // beside an AI read, as before
+    expect(qualCheckRow(q({ verified: false, ai_read: { expiry_date: "2028-02-03" } }))).toEqual({ k: "↳ AI read from upload", v: "expires 3 Feb 2028", tag: "Awaiting manager check", cls: "tag-outline" });
+    expect(qualCheckRow(q({ verified: true, ai_read: {} }))).toEqual({ k: "↳ AI read from upload", v: "no expiry found", tag: "Verified", cls: "tag-neutral" });
+    // nothing on file: nothing to check
+    expect(qualCheckRow(q({ has_file: false, verified: true, ai_read: null }))).toBeNull();
   });
 
   it("summarises compliance", () => {

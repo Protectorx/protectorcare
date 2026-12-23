@@ -57,6 +57,7 @@ files!(
     trial_plan,
     webhooks,
     worker_auth,
+    worker_uploads,
 );
 
 /// A file put in this folder runs only once it is declared above: without this, one left out would never run.

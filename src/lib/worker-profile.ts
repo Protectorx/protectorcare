@@ -26,6 +26,20 @@ export function qualRow(q: Pick<ProfileQual, "expiry_date" | "days" | "has_file"
   return { v: `to ${d(q.expiry_date)}`, tag: "Valid", cls: "tag-neutral" };
 }
 
+/** The line under a qualification that has a file (or an AI read): whether a manager has ticked the
+ *  certificate off ("Verified") or not yet ("Awaiting manager check"). A new file clears the manager's
+ *  check, so a replaced certificate shows as awaiting until it is ticked off again, AI read or not. */
+export function qualCheckRow(q: Pick<ProfileQual, "has_file" | "verified" | "ai_read">): { k: string; v: string; tag: string; cls: string } | null {
+  if (!q.has_file && !q.ai_read) return null;
+  const tag = q.verified ? "Verified" : "Awaiting manager check";
+  const cls = q.verified ? "tag-neutral" : "tag-outline";
+  if (q.ai_read) {
+    const v = q.ai_read.expiry_date ? `expires ${format(parseISO(q.ai_read.expiry_date), "d MMM yyyy")}` : "no expiry found";
+    return { k: "↳ AI read from upload", v, tag, cls };
+  }
+  return { k: "↳ Certificate on file", v: "", tag, cls };
+}
+
 /** The value and tag for an "Other documents" row. A worker's upload stays "Awaiting manager check"
  *  until a manager ticks it off; a failed virus scan is said plainly rather than hidden. */
 export function docRow(doc: Pick<ProfileDoc, "expiry_date" | "issued_date" | "status" | "verified" | "source" | "scan">, today: string): { v: string; tag?: string; cls?: string } {

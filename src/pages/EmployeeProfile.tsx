@@ -252,7 +252,7 @@ export default function EmployeeProfile() {
                         <TableCell>{formatDate(q.expiry_date)}</TableCell>
                         <TableCell>
                           <QualificationStatusBadge expiryDate={q.expiry_date} />
-                          {id && <QualificationCheck row={checks[q.id]} employeeId={id} />}
+                          {id && <QualificationCheck row={checks[q.id]} documentUrl={q.document_url} employeeId={id} />}
                         </TableCell>
                         <TableCell>
                           {q.document_url ? (

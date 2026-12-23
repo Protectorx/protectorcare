@@ -242,6 +242,7 @@ jobs:
             leave_attendance_write_scope_regression.sql \
             entity_document_verification_regression.sql \
             close_unused_definer_grants_regression.sql \
+            qualification_checks_follow_the_file_regression.sql \
             auditor_logins_buyer_profiles_regression.sql \
             worker_scope_exempt_regression.sql \
             auditor_access_live_regression.sql \
