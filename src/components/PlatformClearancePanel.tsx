@@ -56,7 +56,7 @@ export default function PlatformClearancePanel() {
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const rows = q.data ?? [];
+  const rows = useMemo(() => q.data ?? [], [q.data]);
   const notReady = useMemo(() => rows.filter((r) => !r.ready), [rows]);
   if (!q.isLoading && !q.isError && rows.length === 0 && !canMark) return null;
 
