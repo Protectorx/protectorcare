@@ -321,17 +321,23 @@ begin
      where client_id = p_client_id and is_key_worker and employee_id <> p_employee_id;
   end if;
 
-  insert into public.client_assignments as ca (tenant_id, client_id, employee_id, assigned_by, is_active,
-                                               discipline, qualification, is_key_worker)
-  values (v_tenant, p_client_id, p_employee_id, v_uid::text, true,
-          p_discipline, case when p_discipline is null then null else v_qual end, v_kw)
-  on conflict (client_id, employee_id) do update
+  -- Update first, insert only when there is no assignment yet: an INSERT ... ON CONFLICT would run the insert
+  -- trigger on the proposed row, re-checking the age of a key worker named before the child turned 9.
+  update public.client_assignments
      set is_active = true,
-         discipline = excluded.discipline,
-         qualification = excluded.qualification,
-         is_key_worker = excluded.is_key_worker,
+         discipline = p_discipline,
+         qualification = case when p_discipline is null then null else v_qual end,
+         is_key_worker = v_kw,
          updated_at = now()
-  returning ca.id into v_id;
+   where client_id = p_client_id and employee_id = p_employee_id and tenant_id = v_tenant
+  returning id into v_id;
+  if v_id is null then
+    insert into public.client_assignments (tenant_id, client_id, employee_id, assigned_by, is_active,
+                                           discipline, qualification, is_key_worker)
+    values (v_tenant, p_client_id, p_employee_id, v_uid::text, true,
+            p_discipline, case when p_discipline is null then null else v_qual end, v_kw)
+    returning id into v_id;
+  end if;
 
   insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, new_data)
   values (v_tenant, v_uid, 'ec_team_member_set', 'client', p_client_id,
@@ -555,6 +561,7 @@ as $$
     select ca.employee_id, e.full_name, ca.discipline, ca.qualification, ca.is_key_worker, ca.created_at
       from public.client_assignments ca join public.employees e on e.id = ca.employee_id, r
      where ca.client_id = r.client_id and ca.tenant_id = r.tenant_id and ca.is_active and ca.discipline is not null
+       and e.is_active and e.deleted_at is null
   ), goals as (
     select g.id, g.goal_text, g.status, g.target_date, g.created_at
       from public.care_plan_goals g join public.care_plans cp on cp.id = g.care_plan_id, r
@@ -731,7 +738,7 @@ begin
                        order by ca.is_key_worker desc, ca.discipline nulls last, e.full_name)
                         from public.client_assignments ca join public.employees e on e.id = ca.employee_id
                        where ca.client_id = c.id and ca.tenant_id = v_tenant and ca.is_active
-                         and e.deleted_at is null), '[]'::jsonb),
+                         and e.is_active and e.deleted_at is null), '[]'::jsonb),
     'goals', coalesce((select jsonb_agg(jsonb_build_object(
                          'id', g.id, 'goal_text', g.goal_text, 'status', g.status, 'target_date', g.target_date,
                          'parts', coalesce((select jsonb_agg(jsonb_build_object(
