@@ -19,6 +19,7 @@ const NDIS = [
   { to: "/ndis/plan-management-types", label: "Plan Management Types" },
   { to: "/ndis/support-categories", label: "Support Categories" },
   { to: "/ndis/plan-budget-calculator", label: "Plan Budget Calculator" },
+  { to: "/ndis/price-search", label: "NDIS Price Search" },
   { to: "/ndis/reviews-and-reassessments", label: "Reviews & Reassessments" },
   { to: "/faqs", label: "FAQs" },
 ];
@@ -102,7 +103,7 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
         Skip to main content
       </a>
 
-      <header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80">
+      <header className="sticky top-0 z-30 print:hidden border-b border-border bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
           <Link to="/" className="flex items-center gap-2 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <span className="flex h-9 w-9 items-center justify-center rounded-md bg-primary font-bold text-primary-foreground">P&amp;C</span>
@@ -169,7 +170,7 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
         {children}
       </main>
 
-      <footer className="border-t border-border bg-secondary/40">
+      <footer className="border-t border-border bg-secondary/40 print:hidden">
         <div className="mx-auto max-w-6xl px-4 py-10">
           <div className="mb-10 max-w-2xl">
             <p className="text-sm font-semibold text-foreground">Protector &amp; Care Advocacy Services Pty Ltd</p>

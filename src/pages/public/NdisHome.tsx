@@ -79,7 +79,7 @@ export default function NdisHome() {
               </Button>
             </div>
             <p className="mt-6 text-sm text-muted-foreground">
-              New to the NDIS? <Link to="/ndis/getting-started" className="font-medium text-primary underline">Read our getting-started guide</Link> or <Link to="/ndis/plan-budget-calculator" className="font-medium text-primary underline">try the budget calculator</Link>.
+              New to the NDIS? <Link to="/ndis/getting-started" className="font-medium text-primary underline">Read our getting-started guide</Link>, <Link to="/ndis/plan-budget-calculator" className="font-medium text-primary underline">try the budget calculator</Link>, or <Link to="/ndis/price-search" className="font-medium text-primary underline">look up NDIS prices</Link>.
             </p>
           </div>
         </div>

@@ -157,6 +157,8 @@ const ProfileChangeApprovals = lazy(() => import("./pages/ProfileChangeApprovals
 // PRTCAS NDIS public marketing site
 const NdisHome = lazy(() => import("./pages/public/NdisHome"));
 const PublicContentPage = lazy(() => import("./pages/public/ContentPage"));
+const NdisBudgetCalculator = lazy(() => import("./pages/public/NdisBudgetCalculator"));
+const NdisPriceSearch = lazy(() => import("./pages/public/NdisPriceSearch"));
 const PublicReferralPage = lazy(() => import("./pages/public/ReferralPage"));
 const PublicIntakePage = lazy(() => import("./pages/public/IntakePage"));
 const PublicIncidentPage = lazy(() => import("./pages/public/IncidentPage"));
@@ -516,7 +518,8 @@ const App = () => (
                   <Route path="/ndis/plan-management-types" element={<LP><PublicContentPage slug="ndis/plan-management-types" /></LP>} />
                   <Route path="/ndis/support-categories" element={<LP><PublicContentPage slug="ndis/support-categories" /></LP>} />
                   <Route path="/ndis/reviews-and-reassessments" element={<LP><PublicContentPage slug="ndis/reviews-and-reassessments" /></LP>} />
-                  <Route path="/ndis/plan-budget-calculator" element={<LP><PublicContentPage slug="ndis/plan-budget-calculator" /></LP>} />
+                  <Route path="/ndis/plan-budget-calculator" element={<LP><NdisBudgetCalculator /></LP>} />
+                  <Route path="/ndis/price-search" element={<LP><NdisPriceSearch /></LP>} />
                   <Route path="/knowledge" element={<LP><KnowledgeIndex /></LP>} />
                   <Route path="/knowledge/:slug" element={<LP><KnowledgeArticle /></LP>} />
                   <Route path="/events" element={<LP><PublicEvents /></LP>} />

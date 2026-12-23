@@ -898,3 +898,313 @@ async fn what_the_request_holds_besides_the_file_is_never_built_in_memory() {
     assert_eq!(guide(&w, tenant).await.len(), 1);
     w.done().await;
 }
+
+// ---- ndis-price-catalogue: the public price list ------------------------------------------------------------------
+
+const CATALOGUE_URI: &str = "/functions/v1/ndis-price-catalogue";
+const CATALOGUE_COLUMNS: [&str; 11] = [
+    "item_number",
+    "item_name",
+    "registration_group",
+    "category",
+    "unit",
+    "quotable",
+    "national",
+    "remote",
+    "very_remote",
+    "effective_from",
+    "version",
+];
+
+/// GET the public price list, with or without a token: status, content type, cache header, document.
+async fn price_list(state: &protectorcare_api::AppState, bearer: Option<&str>) -> (StatusCode, String, String, Value) {
+    let mut req = Request::builder().method("GET").uri(CATALOGUE_URI);
+    if let Some(token) = bearer {
+        req = req.header("authorization", format!("Bearer {token}"));
+    }
+    let res = protectorcare_api::app(state.clone())
+        .oneshot(req.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let header = |name: &str| {
+        res.headers()
+            .get(name)
+            .map(|v| v.to_str().unwrap().to_string())
+            .unwrap_or_default()
+    };
+    let (content_type, cache) = (header("content-type"), header("cache-control"));
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        content_type,
+        cache,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn sydney_today(admin: &sqlx::PgPool) -> String {
+    sqlx::query_scalar("select (now() at time zone 'Australia/Sydney')::date::text")
+        .fetch_one(admin)
+        .await
+        .unwrap()
+}
+
+/// The document's row for `number`, as a list in `CATALOGUE_COLUMNS` order.
+fn price_row<'a>(doc: &'a Value, number: &str) -> Option<&'a Value> {
+    doc["items"].as_array().unwrap().iter().find(|r| r[0] == number)
+}
+
+#[tokio::test]
+async fn the_public_price_list_is_today_s_national_catalogue_for_anyone() {
+    // one connection, so the check at the end sees the connection the list was read on
+    let (state, admin) = (state(1).await, admin().await);
+    let today = sydney_today(&admin).await;
+    let (status, content_type, cache, doc) = price_list(&state, None).await;
+    assert_eq!(status, StatusCode::OK, "{doc}");
+    assert_eq!(content_type, "application/json");
+    assert_eq!(cache, "public, max-age=600");
+
+    // only these fields, and the items only as the listed columns: nothing from any organisation
+    let mut keys: Vec<&str> = doc.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["as_of", "categories", "columns", "items", "price_lists"]);
+    assert_eq!(doc["columns"], json!(CATALOGUE_COLUMNS));
+    assert_eq!(doc["as_of"], today);
+    for list in doc["price_lists"].as_array().unwrap() {
+        let mut keys: Vec<&str> = list.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["effective_from", "items", "source", "version"]);
+    }
+    // the other test here adds items numbered ZZ_... (versions zz-...) while this one runs: leave them out
+    let real = |number: &str| !number.starts_with("ZZ_");
+
+    // one row per item number in effect today, in item-number order
+    let in_effect: i64 = sqlx::query_scalar(
+        "select count(distinct item_number) from ndis.papl_catalogue where left(item_number, 3) <> 'ZZ_' \
+            and effective_from <= $1::date and (effective_to is null or effective_to >= $1::date)",
+    )
+    .bind(&today)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    let items: Vec<&Value> = doc["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| real(r[0].as_str().unwrap()))
+        .collect();
+    assert!(
+        in_effect > 900,
+        "the 2026-27 catalogue is loaded by the migrations ({in_effect} items)"
+    );
+    assert_eq!(items.len() as i64, in_effect);
+    let numbers: Vec<&str> = items.iter().map(|r| r[0].as_str().unwrap()).collect();
+    assert!(numbers.windows(2).all(|w| w[0] < w[1]), "sorted and unique");
+    assert!(
+        items
+            .iter()
+            .all(|r| r.as_array().unwrap().len() == CATALOGUE_COLUMNS.len())
+    );
+    let listed: u64 = doc["price_lists"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|l| !l["version"].as_str().unwrap().starts_with("zz-"))
+        .map(|l| l["items"].as_u64().unwrap())
+        .sum();
+    assert_eq!(listed as i64, in_effect);
+    assert!(
+        doc["price_lists"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|l| !l["source"].as_str().unwrap().is_empty())
+    );
+
+    // each price is the cap claims are checked against (`ndis_price_cap`), region by region
+    let sample: Vec<(String,)> = sqlx::query_as(
+        "select item_number from (select distinct item_number from ndis.papl_catalogue \
+          where price_national is not null and left(item_number, 3) <> 'ZZ_' and effective_from <= $1::date \
+            and (effective_to is null or effective_to >= $1::date)) s order by md5(item_number) limit 25",
+    )
+    .bind(&today)
+    .fetch_all(&admin)
+    .await
+    .unwrap();
+    assert_eq!(sample.len(), 25);
+    for (number,) in &sample {
+        let caps: (Option<f64>, Option<f64>, Option<f64>) = sqlx::query_as(
+            "select ndis_price_cap($1, 'national', $2::date)::float8, ndis_price_cap($1, 'remote', $2::date)::float8, \
+                    ndis_price_cap($1, 'very_remote', $2::date)::float8",
+        )
+        .bind(number)
+        .bind(&today)
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+        let row = price_row(&doc, number).unwrap();
+        assert_eq!((row[6].as_f64(), row[7].as_f64(), row[8].as_f64()), caps, "{number}");
+    }
+
+    // a quotable item is listed with no prices
+    let quotable: Option<String> = sqlx::query_scalar(
+        "select item_number from ndis.papl_catalogue where quotable and price_national is null \
+          and left(item_number, 3) <> 'ZZ_' and effective_from <= $1::date and (effective_to is null or effective_to >= $1::date) order by 1 limit 1",
+    )
+    .bind(&today)
+    .fetch_optional(&admin)
+    .await
+    .unwrap();
+    if let Some(number) = quotable {
+        let row = price_row(&doc, &number).unwrap();
+        assert_eq!(
+            (row[5].clone(), row[6].clone(), row[8].clone()),
+            (json!(true), Value::Null, Value::Null)
+        );
+    }
+
+    // a token, even a forged one, changes nothing: the list is public and the same for everyone
+    let (status, _, _, again) = price_list(&state, Some("not-a-token")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again, doc);
+    let (status, _) = call(&state, "POST", CATALOGUE_URI, None, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+
+    // the service's role and time limits ended with the read: the next request on that connection is not the service
+    let (user, role, timeout): (String, String, String) =
+        sqlx::query_as("select current_user::text, current_setting('role'), current_setting('statement_timeout')")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    assert_eq!((user.as_str(), role.as_str()), ("authenticator", "none"));
+    assert_ne!(timeout, "5s");
+}
+
+#[tokio::test]
+async fn the_public_price_list_follows_the_dates_and_is_built_once_in_a_while() {
+    let admin = admin().await;
+    let today = sydney_today(&admin).await;
+    // items an earlier run left behind when it failed before its clean-up
+    sqlx::query("delete from ndis.papl_catalogue where left(item_number, 3) = 'ZZ_' and loaded_at < now() - interval '10 minutes'")
+        .execute(&admin)
+        .await
+        .unwrap();
+    let tag = format!("ZZ_{}", &Uuid::new_v4().simple().to_string()[..10]);
+    let (changed, future, expired, quoted, late) = (
+        format!("{tag}_A"),
+        format!("{tag}_B"),
+        format!("{tag}_C"),
+        format!("{tag}_D"),
+        format!("{tag}_E"),
+    );
+    // dates are SQL relative to today in Sydney ($7)
+    let add = |number: String,
+               from: &'static str,
+               to: Option<&'static str>,
+               prices: Option<[f64; 3]>,
+               version: &'static str| {
+        let (admin, today) = (admin.clone(), today.clone());
+        async move {
+            let sql = format!(
+                "insert into ndis.papl_catalogue (item_number, item_name, unit, quotable, price_national, price_remote, \
+                     price_very_remote, effective_from, effective_to, catalogue_version, source) \
+                 values ($1, 'Test support - Weekday Daytime', 'H', $2, $3, $4, $5, {from}, {}, $6, 'Test catalogue ' || $6)",
+                to.unwrap_or("null"),
+            );
+            sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(&number)
+                .bind(prices.is_none())
+                .bind(prices.map(|p| p[0]))
+                .bind(prices.map(|p| p[1]))
+                .bind(prices.map(|p| p[2]))
+                .bind(version)
+                .bind(&today)
+                .execute(&admin)
+                .await
+                .unwrap();
+        }
+    };
+    let (long_ago, yesterday, today_, tomorrow) = ("'2020-01-01'::date", "$7::date - 1", "$7::date", "$7::date + 1");
+    add(changed.clone(), long_ago, None, Some([10.0, 14.0, 15.0]), "zz-old").await;
+    add(changed.clone(), today_, None, Some([11.0, 15.4, 16.5]), "zz-new").await;
+    add(future.clone(), tomorrow, None, Some([1.0, 1.0, 1.0]), "zz-new").await;
+    add(
+        expired.clone(),
+        long_ago,
+        Some(yesterday),
+        Some([2.0, 2.0, 2.0]),
+        "zz-old",
+    )
+    .await;
+    add(quoted.clone(), yesterday, None, None, "zz-new").await;
+
+    let service = state(2).await; // a service of its own, so nothing has built its list yet
+    let (status, _, _, doc) = price_list(&service, None).await;
+    assert_eq!(status, StatusCode::OK, "{doc}");
+    // the newest version in effect, once
+    assert_eq!(
+        price_row(&doc, &changed).unwrap(),
+        &json!([
+            changed,
+            "Test support - Weekday Daytime",
+            null,
+            null,
+            "H",
+            false,
+            11.0,
+            15.4,
+            16.5,
+            today,
+            "zz-new"
+        ])
+    );
+    assert_eq!(
+        doc["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r[0] == changed.as_str())
+            .count(),
+        1
+    );
+    // not yet in effect, and no longer in effect
+    assert!(price_row(&doc, &future).is_none());
+    assert!(price_row(&doc, &expired).is_none());
+    // quotable, no prices
+    let q = price_row(&doc, &quoted).unwrap();
+    assert_eq!(
+        (q[5].clone(), q[6].clone(), q[7].clone(), q[8].clone()),
+        (json!(true), Value::Null, Value::Null, Value::Null)
+    );
+    // the version's source document, the date it took effect, and its items
+    let list = doc["price_lists"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["version"] == "zz-new")
+        .unwrap();
+    assert_eq!(list["source"], "Test catalogue zz-new");
+    assert_eq!(list["items"], 2);
+    assert!(list["effective_from"].as_str().unwrap() < today.as_str());
+    assert!(
+        !doc["price_lists"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l["version"] == "zz-old")
+    );
+
+    // built once: an item added now is served by a service started afterwards, not this one
+    add(late.clone(), today_, None, Some([3.0, 3.0, 3.0]), "zz-new").await;
+    let (_, _, _, cached) = price_list(&service, None).await;
+    assert_eq!(cached, doc);
+    let (_, _, _, rebuilt) = price_list(&state(2).await, None).await;
+    assert!(price_row(&rebuilt, &late).is_some());
+
+    sqlx::query("delete from ndis.papl_catalogue where item_number like $1")
+        .bind(format!("{tag}%"))
+        .execute(&admin)
+        .await
+        .unwrap();
+}

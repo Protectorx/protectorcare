@@ -15,6 +15,7 @@ mod onboard;
 mod participant_reports;
 mod payslips;
 mod portal_document;
+mod price_catalogue;
 mod price_guide;
 mod print_document;
 mod public_api;
@@ -33,6 +34,7 @@ mod worker_invite;
 mod worker_pin_verify;
 mod worker_setup;
 
+pub(crate) use price_catalogue::Cache as PriceCatalogueCache;
 pub(crate) use rate_limit::RateLimiter;
 pub(crate) use ses_feedback::MAX_CERTIFICATE_FETCHES;
 pub(crate) use submit_form::{MAX_FORM_DOCUMENTS_IN_PROGRESS, MAX_FORMS_BEING_CHECKED, NetworkTurns};
@@ -68,6 +70,8 @@ pub fn router() -> Router<AppState> {
             get(reports::security_scan).post(reports::security_scan),
         )
         .route("/sitemap-xml", get(reports::sitemap_xml))
+        // public: the national price limits only (no organisation's data), served from memory
+        .route("/ndis-price-catalogue", get(price_catalogue::handle))
         .route("/generate-payslip", post(payslips::generate))
         .route("/deliver-payslips", post(payslips::deliver))
         .route("/mportal-statement-resend", post(statement_resend::handle))
