@@ -38,8 +38,15 @@
 --                                        export, and the overcharge warning for claims already sent)
 --        sah_reprice_draft_claims(ids)   rewrite draft / validated claims to the quote (audited)
 --   A line that cannot be priced is never given a contribution of 0: its contribution is NULL and it
---   carries a problem (no_service_date, no_price_cap, unknown_category, no_means_test_class,
---   no_contribution_rate, category_changes_within_dates), so validation refuses it.
+--   carries a problem (no_service_date, no_unit_price, no_price_cap, service_type_needed, unknown_category,
+--   no_means_test_class, no_contribution_rate, category_changes_within_dates), so validation refuses it.
+--   service_type_needed: a price row with no official service type, in a category some service type moves into
+--   or out of on the service date (from 1 Oct 2026 an untyped Independence row may be personal care; before it an
+--   untyped Clinical row may be). Its stored category cannot be trusted, so the line is not priced.
+--
+-- KNOWN LIMITATION (handed to S01): the participant's means-test class is the one recorded now; there is no
+-- history of it. S01 replaces the class lookup with the participant's own dated contribution rates (as
+-- Services Australia notifies them).
 --
 -- Contribution rates are read as PERCENT (0-100), as the table's column name, its check constraint and
 -- the price guide form all say.
@@ -174,21 +181,6 @@ comment on column public.aged_care_claims.contribution_percent is
   'The participant contribution rate (percent) applied to this line; 0 for clinical supports; NULL when it '
   'could not be determined (the line then has no contribution and fails validation).';
 
--- Personal care rows already loaded: the name or code says so. Nothing else is guessed; the price guide
--- screen lists every other row without a service type for an administrator to set.
-do $$
-declare n int;
-begin
-  update public.sah_price_guide
-     set service_type = 'personal_care', updated_at = now()
-   where service_type is null
-     and (service_name || ' ' || service_code) ~* (
-           'personal[ _-]*care|self[ _-]*care|activities of daily living|self[ _-]*administ'
-           || '|non[ _-]*clinical[ _-]*continence|continence[^;,]*non[ _-]*clinical');
-  get diagnostics n = row_count;
-  raise notice 'sah_price_guide: % personal care row(s) given service_type personal_care', n;
-end $$;
-
 -- ---------------------------------------------------------------------------------------------
 -- 3. The contribution category on a date
 -- ---------------------------------------------------------------------------------------------
@@ -243,6 +235,42 @@ revoke all on function public.sah_contribution_category(text, text, date) from p
 grant execute on function public.sah_normalise_category(text) to authenticated, service_role;
 grant execute on function public.sah_contribution_category(text, text, date) to authenticated, service_role;
 
+-- Personal care rows already loaded: an INDEPENDENCE row whose name or code says personal care (personal
+-- care was Independence until 30 Sep 2026). Rows in other categories are left alone: "Assistant in Nursing /
+-- Personal Care Worker" or "OT self-care assessment" are clinical, and typing them as personal care would
+-- charge a contribution before 1 Oct 2026. Nothing else is guessed: an untyped row whose category a service
+-- type moves in or out of on the service date cannot be priced (problem service_type_needed, below), and the
+-- price guide screen lists every untyped row for an administrator to set.
+create or replace function public._sah_type_personal_care_prices(_tenant_id uuid default null)
+returns integer
+language plpgsql
+set search_path to 'public', 'pg_catalog'
+as $$
+declare n int;
+begin
+  update public.sah_price_guide g
+     set service_type = 'personal_care', updated_at = now()
+   where g.service_type is null
+     and (_tenant_id is null or g.tenant_id = _tenant_id)
+     and public.sah_normalise_category(g.service_category) = 'independence'
+     and (coalesce(g.service_name, '') || ' ' || coalesce(g.service_code, '')) ~* (
+           'personal[ _-]*care|self[ _-]*care|activities of daily living|self[ _-]*administ'
+           || '|non[ _-]*clinical[ _-]*continence|continence[^;,]*non[ _-]*clinical');
+  get diagnostics n = row_count;
+  return n;
+end;
+$$;
+comment on function public._sah_type_personal_care_prices(uuid) is
+  'Internal, run once by 20261223140100: gives untyped INDEPENDENCE price rows whose name or code says personal '
+  'care the service type personal_care (optionally for one tenant). Rows in other categories are never touched.';
+revoke all on function public._sah_type_personal_care_prices(uuid) from public, anon, authenticated;
+
+do $$
+begin
+  raise notice 'sah_price_guide: % personal care row(s) given service_type personal_care',
+    public._sah_type_personal_care_prices();
+end $$;
+
 -- ---------------------------------------------------------------------------------------------
 -- 4. One line, priced at its service date (internal: called by the RPCs below only)
 -- ---------------------------------------------------------------------------------------------
@@ -256,16 +284,19 @@ language plpgsql
 stable
 set search_path to 'public', 'pg_catalog'
 as $$
-#variable_conflict use_column
 declare
-  v_key   text := lower(btrim(coalesce(_service, '')));
-  v_code  text;
-  v_type  text;
-  v_cat   text;
-  v_unit  text;
-  v_cap   numeric;
-  v_class text;
-  v_pct   numeric;
+  v_key     text := lower(btrim(coalesce(_service, '')));
+  v_code    text;
+  v_type    text;
+  v_cat     text;
+  v_unit    text;
+  v_cap     numeric;
+  v_ccat    text;
+  v_moving  boolean := false;
+  v_class   text;
+  v_pct     numeric;
+  v_price   numeric;
+  v_total   numeric;
 begin
   -- The tenant's price row in force on the service date: matched on the service code first, then on the
   -- category (the same matching the claims screen has always used), latest effective_from first.
@@ -282,20 +313,38 @@ begin
      limit 1;
   end if;
 
-  service_code := coalesce(v_code, nullif(btrim(_service), ''));
   -- A price row's own service type; else the service named on the line, if it is an official type code.
-  service_type := coalesce(v_type, (select t.code from public.sah_service_types t where t.code = v_key));
-  contribution_category := public.sah_contribution_category(service_type, coalesce(v_cat, _service), _service_date);
-  unit := coalesce(v_unit, 'Hour');
-  price_cap := v_cap;
-  quantity := _quantity;
-  unit_price := case when v_cap is null then _rate else least(_rate, v_cap) end;
-  total := round(coalesce(_quantity, 0) * coalesce(unit_price, 0), 2);
+  v_type := coalesce(v_type, (select t.code from public.sah_service_types t where t.code = v_key));
+  v_ccat := public.sah_contribution_category(v_type, coalesce(v_cat, _service), _service_date);
 
-  if contribution_category = 'clinical' then
+  -- With no service type, a stored category is only trusted when no official service type moves into or out
+  -- of it on the service date. From 1 Oct 2026 an untyped Independence row may be personal care (now
+  -- Clinical), and before then an untyped Clinical row may be personal care (then Independence): neither can
+  -- be priced until the row's service type is set.
+  if v_type is null and v_ccat is not null then
+    select exists (
+      select 1
+        from public.sah_service_type_categories a
+        join public.sah_service_type_categories b on b.service_type = a.service_type
+       where a.effective_from <= _service_date
+         and (a.effective_to is null or a.effective_to >= _service_date)
+         and a.contribution_category <> v_ccat
+         and b.contribution_category = v_ccat)
+      into v_moving;
+    if v_moving then
+      v_ccat := null;
+    end if;
+  end if;
+
+  v_price := case when _rate is null or _rate <= 0 then null
+                  when v_cap is null then _rate
+                  else least(_rate, v_cap) end;
+  v_total := round(coalesce(_quantity, 0) * coalesce(v_price, 0), 2);
+
+  if v_ccat = 'clinical' then
     -- Clinical supports never carry a participant contribution, whatever rates are loaded.
-    contribution_percent := 0;
-  elsif contribution_category in ('independence', 'everyday_living') then
+    v_pct := 0;
+  elsif v_ccat in ('independence', 'everyday_living') then
     select c.means_test_class into v_class
       from public.clients c
      where c.id = _client_id and c.tenant_id = _tenant_id;
@@ -304,27 +353,36 @@ begin
         from public.sah_contribution_rates r
        where r.tenant_id = _tenant_id
          and r.is_active
-         and public.sah_normalise_category(r.service_category) = contribution_category
+         and public.sah_normalise_category(r.service_category) = v_ccat
          and lower(btrim(r.means_test_class)) = lower(btrim(v_class))
          and r.effective_from <= _service_date
          and (r.effective_to is null or r.effective_to >= _service_date)
        order by r.effective_from desc, r.id
        limit 1;
-      contribution_percent := v_pct;
     end if;
   end if;
 
-  if contribution_percent is not null then
-    participant_contribution := round(total * contribution_percent / 100, 2);
-    subsidy_amount := total - participant_contribution;
+  service_code := coalesce(v_code, nullif(btrim(_service), ''));
+  service_type := v_type;
+  contribution_category := v_ccat;
+  unit := coalesce(v_unit, 'Hour');
+  price_cap := v_cap;
+  quantity := _quantity;
+  unit_price := v_price;
+  total := v_total;
+  contribution_percent := v_pct;
+  if v_pct is not null then
+    participant_contribution := round(v_total * v_pct / 100, 2);
+    subsidy_amount := v_total - participant_contribution;
   end if;
-
   problem := case
     when _service_date is null then 'no_service_date'
+    when v_price is null then 'no_unit_price'
     when v_cap is null then 'no_price_cap'
-    when contribution_category is null then 'unknown_category'
-    when contribution_category <> 'clinical' and nullif(btrim(v_class), '') is null then 'no_means_test_class'
-    when contribution_percent is null then 'no_contribution_rate'
+    when v_moving then 'service_type_needed'
+    when v_ccat is null then 'unknown_category'
+    when v_ccat <> 'clinical' and nullif(btrim(v_class), '') is null then 'no_means_test_class'
+    when v_pct is null then 'no_contribution_rate'
     else null
   end;
   return next;
@@ -332,7 +390,8 @@ end;
 $$;
 comment on function public._sah_line_quote(uuid, uuid, text, date, numeric, numeric) is
   'Internal. One Support at Home line priced at its service date: the tenant''s price row in force that day '
-  '(by service code, then category), unit price capped, the contribution category that day, the client''s '
+  '(by service code, then category), unit price capped, the contribution category that day (an untyped row in a '
+  'category a service type moves in or out of that day cannot be priced: service_type_needed), the client''s '
   'means-test class and the tenant''s rate for it that day (clinical: 0), contribution and subsidy, and the '
   'first problem that stops it being claimable (contribution NULL when it cannot be determined).';
 revoke all on function public._sah_line_quote(uuid, uuid, text, date, numeric, numeric) from public, anon, authenticated;
@@ -381,7 +440,7 @@ returns table (
   claim_id uuid, status text, service_date date, service_type text, contribution_category text,
   stored_category text, price_cap numeric, contribution_percent numeric, stored_contribution numeric,
   expected_contribution numeric, stored_subsidy numeric, expected_subsidy numeric, total numeric,
-  contribution_mismatch boolean, problem text)
+  contribution_mismatch boolean, category_mismatch boolean, problem text)
 language plpgsql
 stable
 security definer
@@ -399,32 +458,36 @@ begin
     raise exception 'not authorised' using errcode = '42501';
   end if;
   return query
-    select x.id, x.status, x.service_date_from, x.service_type, x.contribution_category, x.service_category,
-           x.price_cap, x.contribution_percent, x.participant_contribution, x.expected_contribution,
-           x.subsidy_amount, x.expected_contribution_subsidy, x.total,
+    select x.id, x.status, x.service_date_from, x.q_type, x.q_cat, x.service_category,
+           x.q_cap, x.q_pct, x.participant_contribution, x.expected_contribution,
+           x.subsidy_amount, x.expected_subsidy_amount, x.total,
            (x.expected_contribution is not null
               and round(coalesce(x.participant_contribution, -1), 2) is distinct from x.expected_contribution),
-           coalesce(x.span_problem, x.problem)
+           (x.q_cat is not null and public.sah_normalise_category(x.service_category) is distinct from x.q_cat),
+           coalesce(x.q_problem, x.span_problem)
       from (
         select c.id, c.status, c.service_date_from, c.service_category, c.participant_contribution,
-               c.subsidy_amount, c.total, q.service_type, q.contribution_category, q.price_cap,
-               q.contribution_percent, q.problem,
+               c.subsidy_amount, c.total, q.service_type as q_type, q.contribution_category as q_cat,
+               q.price_cap as q_cap, q.contribution_percent as q_pct, q.problem as q_problem,
                case when q.contribution_percent is null then null
                     else round(coalesce(c.total, 0) * q.contribution_percent / 100, 2) end as expected_contribution,
                case when q.contribution_percent is null then null
                     else coalesce(c.total, 0) - round(coalesce(c.total, 0) * q.contribution_percent / 100, 2)
-               end as expected_contribution_subsidy,
-               -- A line whose dates straddle a category change (personal care across 1 Oct 2026) has no
-               -- single category: it must be split.
+               end as expected_subsidy_amount,
+               -- A line over several days must price the same on its last day as on its first (category,
+               -- rate and cap); one that straddles a change (personal care across 1 Oct 2026) must be split.
                case when c.service_date_to is not null and c.service_date_from is not null
                          and c.service_date_to <> c.service_date_from
-                         and public.sah_contribution_category(q.service_type, coalesce(c.service_category, q.contribution_category), c.service_date_to)
-                             is distinct from q.contribution_category
+                         and (qt.contribution_category, qt.contribution_percent, qt.price_cap)
+                             is distinct from (q.contribution_category, q.contribution_percent, q.price_cap)
                     then 'category_changes_within_dates' end as span_problem
           from public.aged_care_claims c
          cross join lateral public._sah_line_quote(c.tenant_id, c.client_id,
                   coalesce(nullif(btrim(c.service_code), ''), c.sah_service_type),
                   c.service_date_from, c.quantity, c.unit_price) q
+         cross join lateral public._sah_line_quote(c.tenant_id, c.client_id,
+                  coalesce(nullif(btrim(c.service_code), ''), c.sah_service_type),
+                  coalesce(c.service_date_to, c.service_date_from), c.quantity, c.unit_price) qt
          where c.id = any (coalesce(_claim_ids, '{}'))
            and c.tenant_id = v_tenant
       ) x
@@ -434,9 +497,10 @@ $$;
 comment on function public.sah_recheck_claims(uuid[]) is
   'For each of these Support at Home claims (caller''s organisation only): the contribution category, cap and '
   'rate in force on its service date, the contribution and subsidy its stored total should carry, whether the '
-  'stored contribution differs (contribution_mismatch), and the first problem that stops it being claimable. '
-  'Used by validation and export (fail-closed) and to flag claims already sent with the wrong contribution. '
-  'Managers and administrators only.';
+  'stored contribution or category differs (contribution_mismatch, category_mismatch), the stored figures '
+  '(status, total, stored_contribution, stored_subsidy) so a caller can tell its copy is current, and the first '
+  'problem that stops it being claimable. Used by validation and export (fail-closed) and to flag claims already '
+  'sent with the wrong contribution. Managers and administrators only.';
 
 create or replace function public.sah_reprice_draft_claims(_claim_ids uuid[])
 returns jsonb
@@ -454,6 +518,8 @@ declare
   v_locked int := 0;
   v_old jsonb;
   v_new jsonb;
+  v_from date;
+  v_to date;
 begin
   if v_uid is null or not public.is_tenant_staff(v_uid) then
     raise exception 'not authorised' using errcode = '42501';
@@ -476,14 +542,21 @@ begin
 
     -- From the delivered service when the claim came from one (its hours and rate as they are now);
     -- otherwise from the claim's own service, date, quantity and unit price.
+    -- From the delivered service when the claim came from one (its date, hours and rate as they are now,
+    -- so the claim's dates follow a corrected service record and recheck prices the same day); otherwise
+    -- from the claim's own service, dates, quantity and unit price.
+    v_from := c.service_date_from;
+    v_to := c.service_date_to;
     if c.service_record_id is not null and exists (
          select 1 from public.service_records sr where sr.id = c.service_record_id and sr.tenant_id = v_tenant) then
-      select q2.* into q
+      select q2.*, sr.service_date as sr_date into q
         from public.service_records sr
        cross join lateral public._sah_line_quote(sr.tenant_id, sr.client_id, sr.service_type, sr.service_date, sr.hours, sr.rate) q2
        where sr.id = c.service_record_id;
+      v_from := q.sr_date;
+      v_to := q.sr_date;
     else
-      select q2.* into q
+      select q2.*, null::date as sr_date into q
         from public._sah_line_quote(c.tenant_id, c.client_id, coalesce(nullif(btrim(c.service_code), ''), c.sah_service_type),
                                     c.service_date_from, c.quantity, c.unit_price) q2;
     end if;
@@ -491,12 +564,13 @@ begin
     v_old := jsonb_build_object('service_code', c.service_code, 'service_category', c.service_category,
       'sah_service_type', c.sah_service_type, 'unit', c.unit, 'quantity', c.quantity, 'unit_price', c.unit_price,
       'total', c.total, 'contribution_percent', c.contribution_percent,
-      'participant_contribution', c.participant_contribution, 'subsidy_amount', c.subsidy_amount, 'status', c.status);
+      'participant_contribution', c.participant_contribution, 'subsidy_amount', c.subsidy_amount,
+      'service_date_from', c.service_date_from, 'service_date_to', c.service_date_to, 'status', c.status);
     v_new := jsonb_build_object('service_code', q.service_code, 'service_category', q.contribution_category,
       'sah_service_type', q.service_type, 'unit', q.unit, 'quantity', q.quantity, 'unit_price', q.unit_price,
       'total', q.total, 'contribution_percent', q.contribution_percent,
       'participant_contribution', q.participant_contribution, 'subsidy_amount', q.subsidy_amount,
-      'status', 'draft');
+      'service_date_from', v_from, 'service_date_to', v_to, 'status', 'draft');
 
     -- Only the money and the category make a claim "repriced". A claim that already says the right amounts
     -- keeps its status; the service type and rate it was priced at are filled in where they are missing.
@@ -521,6 +595,8 @@ begin
            contribution_percent = q.contribution_percent,
            participant_contribution = q.participant_contribution,
            subsidy_amount = q.subsidy_amount,
+           service_date_from = v_from,
+           service_date_to = v_to,
            status = 'draft',
            updated_at = now()
      where id = c.id;

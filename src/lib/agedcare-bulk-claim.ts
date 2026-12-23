@@ -41,13 +41,22 @@ export interface SahServerCheck {
   contributionCategory: string | null;
   expectedContribution: number | null;
   contributionMismatch: boolean;
+  categoryMismatch: boolean;
   problem: string | null;
+  // The claim as the server holds it now. A row whose figures differ was changed after this page loaded
+  // it (another user repriced it, say): it is refused, so nothing is validated or exported from a stale copy.
+  status: string | null;
+  storedTotal: number | null;
+  storedContribution: number | null;
+  storedSubsidy: number | null;
 }
 
 // Plain-language text for each problem code _sah_line_quote / sah_recheck_claims return.
 export const SAH_PROBLEM_MESSAGES: Record<string, string> = {
   no_service_date: "The line has no service date, so its contribution category cannot be worked out",
+  no_unit_price: "The line has no unit price",
   no_price_cap: "No Support at Home price cap was in force for this service on the service date",
+  service_type_needed: "Set this service's official service type in the price guide: its category changes on the service date for some service types (personal care became a Clinical support on 1 Oct 2026)",
   unknown_category: "The service's contribution category is unknown (set its service type in the price guide)",
   no_means_test_class: "The participant has no means-test class recorded, so their contribution cannot be worked out",
   no_contribution_rate: "No contribution rate is loaded for the participant's means-test class and this category on the service date",
@@ -63,10 +72,14 @@ export interface SahRecheckRow {
   status: string | null;
   service_date: string | null;
   contribution_category: string | null;
+  stored_category?: string | null;
   price_cap: number | string | null;
+  total?: number | string | null;
   stored_contribution: number | string | null;
+  stored_subsidy?: number | string | null;
   expected_contribution: number | string | null;
   contribution_mismatch: boolean | null;
+  category_mismatch?: boolean | null;
   problem: string | null;
 }
 
@@ -78,7 +91,12 @@ export function sahCheckFromRecheck(r: SahRecheckRow): SahServerCheck {
     contributionCategory: r.contribution_category ?? null,
     expectedContribution: numOrNull(r.expected_contribution),
     contributionMismatch: r.contribution_mismatch === true,
+    categoryMismatch: r.category_mismatch === true,
     problem: r.problem ?? null,
+    status: r.status ?? null,
+    storedTotal: numOrNull(r.total),
+    storedContribution: numOrNull(r.stored_contribution),
+    storedSubsidy: numOrNull(r.stored_subsidy),
   };
 }
 
@@ -103,9 +121,9 @@ export function summariseSentContributionErrors(rows: SahRecheckRow[]): {
   return { overchargedCount, overchargedTotal, underchargedCount };
 }
 
-// A problem that stops a contribution being worked out at all (the cap one is reported by the cap check).
-const CONTRIBUTION_PROBLEMS = new Set(["no_service_date", "unknown_category", "no_means_test_class",
-  "no_contribution_rate", "category_changes_within_dates"]);
+// The cap problem is reported by the cap check; every other problem the server returns (including any code
+// this file does not know yet) refuses the line.
+const CAP_PROBLEM = "no_price_cap";
 
 // Loaded SaH price cap for a service (from sah_price_guide, current-effective).
 export interface SahPriceCap {
@@ -187,11 +205,22 @@ export function validateSahClaimRow(row: SahClaimRow, caps: SahCapMap, index = 0
   // The contribution the rules on the SERVICE DATE give (server-derived; e.g. none for personal care
   // delivered from 1 Oct 2026). A line the server cannot price is refused, never claimed at 0.
   if (check) {
-    if (check.problem && CONTRIBUTION_PROBLEMS.has(check.problem)) {
+    const cents = (n: number | null | undefined) => (n == null ? null : Math.round(Number(n) * 100));
+    // Total and subsidy read as 0 when absent on either side (a row with no contribution is refused below
+    // anyway); the contribution must match exactly, null included.
+    if (cents(check.storedTotal ?? 0) !== cents(row.total ?? 0)
+        || cents(check.storedContribution) !== cents(row.participantContribution)
+        || cents(check.storedSubsidy ?? 0) !== cents(row.subsidyAmount ?? 0)) {
+      errors.push({ field: "batch", message: "This claim changed since the page loaded: reload and check it again" });
+    }
+    if (check.problem && check.problem !== CAP_PROBLEM) {
       errors.push({ field: "ParticipantContribution", message: sahProblemMessage(check.problem) });
     } else if (check.contributionMismatch && check.expectedContribution != null) {
       const cat = check.contributionCategory ? ` (${check.contributionCategory.replace(/_/g, " ")} on the service date)` : "";
       errors.push({ field: "ParticipantContribution", message: `ParticipantContribution should be $${money(check.expectedContribution)}${cat}` });
+    }
+    if (!check.problem && check.categoryMismatch && check.contributionCategory) {
+      errors.push({ field: "ServiceCategory", message: `ServiceCategory should be ${check.contributionCategory.replace(/_/g, " ")} on the service date` });
     }
   }
 

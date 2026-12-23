@@ -257,10 +257,13 @@ export function AgedCareClaimsTab() {
       });
       if (quoteError) throw new Error(quoteError.message);
       const quotes = new Map((quoteRows ?? []).map((q) => [q.service_record_id, q]));
+      // Every selected record must have come back priced before anything is written (no partial build).
+      if (chosen.some((sr: any) => !quotes.has(sr.id))) {
+        throw new Error("A selected service record could not be priced (reload and try again)");
+      }
       let created = 0, skipped = 0, noCap = 0, unpriced = 0;
       for (const sr of chosen) {
-        const q = quotes.get(sr.id);
-        if (!q) throw new Error("A selected service record could not be priced (reload and try again)");
+        const q = quotes.get(sr.id)!;
         if (q.problem === "no_price_cap") noCap++;
         else if (q.problem) unpriced++;
         const claimReference = `SAH-${String(sr.id).replace(/-/g, "").slice(0, 8).toUpperCase()}`;
@@ -320,12 +323,14 @@ export function AgedCareClaimsTab() {
   // 2. Validate → flip the VALID drafts to 'validated'. Invalid drafts stay draft (surfaced).
   //    Each draft is checked against the rules on ITS SERVICE DATE (sah_recheck_claims): the cap that
   //    day and the contribution that day's category and the participant's rate give.
-  const checkRows = async (list: any[]) => {
+  //    A row the server holds in another status than expected (another user moved it) gets no check,
+  //    so it is refused (fail-closed), as is a row whose figures differ from the server's copy.
+  const checkRows = async (list: any[], expectedStatus: string) => {
     const rows = list.map(claimToRow);
     const rechecks = await recheckClaims(rows.map((r) => r._claimId));
     const checks: Array<SahServerCheck | undefined> = rows.map((r) => {
       const rc = rechecks.get(r._claimId);
-      return rc ? sahCheckFromRecheck(rc) : undefined;
+      return rc && rc.status === expectedStatus ? sahCheckFromRecheck(rc) : undefined;
     });
     return { rows, ...validateBatch(rows, capMap, checks) };
   };
@@ -335,7 +340,7 @@ export function AgedCareClaimsTab() {
     if (drafts.length === 0) { toast.info("No draft claims to validate"); return; }
     setValidateLoading(true);
     try {
-      const { rows, results } = await checkRows(drafts);
+      const { rows, results } = await checkRows(drafts, "draft");
       setValidateRows(rows);
       setValidateResults(results);
       setValidateOpen(true);
@@ -365,7 +370,7 @@ export function AgedCareClaimsTab() {
         .eq("tenant_id", tenantId!).eq("status", "draft")
         .in("id", validateRows.map((r) => r._claimId));
       try {
-        const { rows, results } = await checkRows((fresh ?? []) as any[]);
+        const { rows, results } = await checkRows((fresh ?? []) as any[], "draft");
         setValidateRows(rows);
         setValidateResults(results);
       } catch (e: any) {
@@ -402,12 +407,39 @@ export function AgedCareClaimsTab() {
       if (validated.length === 0) throw new Error("No validated claims to export");
       // Fail-closed re-check at each claim's service date: never export a row that no longer
       // validates (price guide, rates or the participant's class changed since validation).
-      const { rows, results } = await checkRows(validated);
+      const { rows, results } = await checkRows(validated, "validated");
       const validRows = results.filter((r) => r.valid).map((r) => rows[r.index]).filter(Boolean);
-      if (validRows.length === 0) throw new Error("No validated claims pass re-validation — reload the SaH price guide");
+      // A validated claim that no longer passes goes back to draft (only if it is still validated), so it
+      // shows in "Validate drafts" with its reason and can be updated there.
+      const failedIds = results.filter((r) => !r.valid && r.index >= 0).map((r) => rows[r.index]?._claimId).filter(Boolean) as string[];
+      if (failedIds.length > 0) {
+        await dbUntyped.from("aged_care_claims")
+          .update({ status: "draft", updated_at: new Date().toISOString() })
+          .in("id", failedIds).eq("tenant_id", tenantId).eq("status", "validated");
+        for (const id of failedIds) {
+          await logEvent({ claimId: id, fromStatus: "validated", toStatus: "draft", eventType: "returned_to_draft",
+            detail: { reason: "failed the service-date recheck at export" } });
+        }
+      }
+      if (validRows.length === 0) {
+        invalidateAll();
+        throw new Error(`No validated claims pass the service-date recheck; ${failedIds.length} returned to draft (see Validate drafts)`);
+      }
 
+      // Mark them exported first, only while they are still validated, and put in the file exactly the
+      // claims this call moved: a claim another user changed meanwhile is neither marked nor written.
       const batchId = crypto.randomUUID();
-      const csv = generateSahClaimCsv(validRows);
+      const validIds = validRows.map((r) => r._claimId);
+      const { data: moved, error } = await dbUntyped.from("aged_care_claims")
+        .update({ status: "exported", claim_batch_id: batchId, payment_status: "pending", updated_at: new Date().toISOString() })
+        .in("id", validIds).eq("tenant_id", tenantId).eq("status", "validated")
+        .select("id");
+      if (error) throw error;
+      const movedIds = new Set(((moved ?? []) as Array<{ id: string }>).map((m) => m.id));
+      const exportRows = validRows.filter((r) => movedIds.has(r._claimId));
+      if (exportRows.length === 0) throw new Error("No claims were exported: they changed meanwhile (reload)");
+
+      const csv = generateSahClaimCsv(exportRows);
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -416,17 +448,16 @@ export function AgedCareClaimsTab() {
       a.click();
       URL.revokeObjectURL(url);
 
-      const validIds = validRows.map((r) => r._claimId);
-      const { error } = await dbUntyped.from("aged_care_claims")
-        .update({ status: "exported", claim_batch_id: batchId, payment_status: "pending", updated_at: new Date().toISOString() })
-        .in("id", validIds).eq("tenant_id", tenantId);
-      if (error) throw error;
-      for (const r of validRows) {
+      for (const r of exportRows) {
         await logEvent({ claimId: r._claimId, claimReference: r.claimReference, fromStatus: "validated", toStatus: "exported", eventType: "exported", detail: { batch_id: batchId } });
       }
-      return { count: validRows.length };
+      return { count: exportRows.length, returned: failedIds.length };
     },
-    onSuccess: ({ count }) => { invalidateAll(); toast.success(`Exported ${count} claim line(s) to SaH bulk CSV (DRAFT format)`); },
+    onSuccess: ({ count, returned }) => {
+      invalidateAll();
+      toast.success(`Exported ${count} claim line(s) to SaH bulk CSV (DRAFT format)`
+        + (returned ? ` · ${returned} returned to draft: they no longer match the rules on their service date` : ""));
+    },
     onError: (e: any) => toast.error(e?.message ?? "Export failed"),
   });
 

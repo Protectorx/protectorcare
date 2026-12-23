@@ -187,7 +187,11 @@ describe("parseSahPaymentOutcomes (reconciliation)", () => {
 // The server's view of a line at its SERVICE DATE (sah_recheck_claims). Personal care delivered from
 // 1 Oct 2026 is a Clinical support: the server says the contribution should be 0.
 function check(overrides: Partial<SahServerCheck> = {}): SahServerCheck {
-  return { priceCap: 70, contributionCategory: "everyday_living", expectedContribution: 0, contributionMismatch: false, problem: null, ...overrides };
+  return {
+    priceCap: 70, contributionCategory: "everyday_living", expectedContribution: 0, contributionMismatch: false,
+    categoryMismatch: false, problem: null, status: "draft", storedTotal: 140, storedContribution: 0, storedSubsidy: 140,
+    ...overrides,
+  };
 }
 
 describe("validateSahClaimRow with the server's service-date check", () => {
@@ -197,7 +201,8 @@ describe("validateSahClaimRow with the server's service-date check", () => {
 
   it("refuses a personal care line from 1 Oct 2026 still charging the Independence rate", () => {
     const row = baseRow({ serviceCategory: "independence", participantContribution: 9.8, subsidyAmount: 130.2 });
-    const r = validateSahClaimRow(row, caps, 0, check({ contributionCategory: "clinical", expectedContribution: 0, contributionMismatch: true }));
+    const r = validateSahClaimRow(row, caps, 0, check({ contributionCategory: "clinical", expectedContribution: 0, contributionMismatch: true,
+      categoryMismatch: true, storedContribution: 9.8, storedSubsidy: 130.2 }));
     expect(r.valid).toBe(false);
     const e = r.errors.find((x) => x.field === "ParticipantContribution");
     expect(e?.message).toContain("$0");
@@ -221,7 +226,8 @@ describe("validateSahClaimRow with the server's service-date check", () => {
     expect(r.errors.some((x) => x.field === "ServiceCode" && x.message.includes("on the service date"))).toBe(true);
   });
 
-  it.each(["no_means_test_class", "no_contribution_rate", "unknown_category", "no_service_date", "category_changes_within_dates"])(
+  it.each(["no_means_test_class", "no_contribution_rate", "unknown_category", "no_service_date", "category_changes_within_dates",
+    "service_type_needed", "no_unit_price", "a_code_this_build_does_not_know"])(
     "refuses a line the server cannot price (%s), whatever contribution is stored", (problem) => {
       const r = validateSahClaimRow(baseRow(), caps, 0, check({ problem, expectedContribution: null }));
       expect(r.valid).toBe(false);
@@ -229,7 +235,7 @@ describe("validateSahClaimRow with the server's service-date check", () => {
     });
 
   it("refuses a stored contribution of null (never claimed as 0)", () => {
-    const r = validateSahClaimRow(baseRow({ participantContribution: null }), caps, 0, check());
+    const r = validateSahClaimRow(baseRow({ participantContribution: null }), caps, 0, check({ storedContribution: null }));
     expect(r.valid).toBe(false);
     expect(r.errors.some((x) => x.field === "ParticipantContribution")).toBe(true);
   });
@@ -237,6 +243,24 @@ describe("validateSahClaimRow with the server's service-date check", () => {
   it("does not report a mismatch the server did not flag", () => {
     const r = validateSahClaimRow(baseRow(), caps, 0, check({ expectedContribution: 5, contributionMismatch: false }));
     expect(r.valid).toBe(true);
+  });
+
+  it("refuses a row whose figures differ from the server's copy (changed after the page loaded)", () => {
+    // Another user repriced the claim to 0 / 140; this page still holds 11.20 / 128.80.
+    const stale = baseRow({ participantContribution: 11.2, subsidyAmount: 128.8 });
+    const r = validateSahClaimRow(stale, caps, 0, check({ storedContribution: 0, storedSubsidy: 140 }));
+    expect(r.valid).toBe(false);
+    expect(r.errors.some((x) => /changed since the page loaded/.test(x.message))).toBe(true);
+    const t = validateSahClaimRow(baseRow(), caps, 0, check({ storedTotal: 150 }));
+    expect(t.valid).toBe(false);
+  });
+
+  it("refuses a stored category that is not the category on the service date", () => {
+    // A $0 draft for personal care that still says "independence" on a 1 Oct 2026 line.
+    const r = validateSahClaimRow(baseRow({ serviceCategory: "independence" }), caps, 0,
+      check({ contributionCategory: "clinical", categoryMismatch: true }));
+    expect(r.valid).toBe(false);
+    expect(r.errors.some((x) => x.field === "ServiceCategory" && x.message.includes("clinical"))).toBe(true);
   });
 });
 
@@ -255,7 +279,8 @@ describe("sahCheckFromRecheck", () => {
       claim_id: "x", status: "draft", service_date: "2026-10-01", contribution_category: "clinical",
       price_cap: "80.00", stored_contribution: "11.20", expected_contribution: "0.00", contribution_mismatch: true, problem: null,
     });
-    expect(c).toEqual({ priceCap: 80, contributionCategory: "clinical", expectedContribution: 0, contributionMismatch: true, problem: null });
+    expect(c).toEqual({ priceCap: 80, contributionCategory: "clinical", expectedContribution: 0, contributionMismatch: true,
+      categoryMismatch: false, problem: null, status: "draft", storedTotal: null, storedContribution: 11.2, storedSubsidy: null });
     const d = sahCheckFromRecheck({
       claim_id: "y", status: "draft", service_date: null, contribution_category: null,
       price_cap: null, stored_contribution: null, expected_contribution: null, contribution_mismatch: null, problem: "no_service_date",
