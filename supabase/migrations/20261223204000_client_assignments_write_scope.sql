@@ -34,8 +34,9 @@
 --     worker's or an open shift, and the pay guard refuses moving it to another client.
 --
 -- Also: clients_delete let any member of the organisation hard-delete a client (and with it, by cascade, its
--- records). Nothing in the app hard-deletes a client: clients are archived (deleted_at), the recycle bin's permanent
--- delete does not list clients, and deleting an organisation goes through org_deletion_requests on the server. The
+-- records). No signed-in screen hard-deletes a client: clients are archived (deleted_at), the recycle bin's permanent
+-- delete does not list clients, and the delete-organisation wizard only files an org_deletion_requests row. The one
+-- function that deletes clients, clear_demo_data, is SECURITY DEFINER for the service role and is not affected. The
 -- delete policy now needs is_tenant_staff as well.
 
 drop policy if exists "client_assignments_insert" on public.client_assignments;
@@ -76,7 +77,8 @@ comment on policy "clients_delete" on public.clients is
   'SEC1: only the organisation''s staff (is_tenant_staff) hard-delete a client; the app archives clients (deleted_at) instead.';
 
 -- Self-check: RLS on both tables; every client_assignments policy that admits a write names
--- is_tenant_staff; the client_shifts insert guard is in place.
+-- is_tenant_staff; the client_shifts insert guard is in place; every permissive delete policy on clients names
+-- is_tenant_staff.
 do $$
 declare
   v_bad text;

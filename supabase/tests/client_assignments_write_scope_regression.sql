@@ -32,7 +32,8 @@
 --   K  clients: only staff hard-delete a client; a worker, the coordinator, the viewer, a partner, family and client
 --      logins, tenant B's worker delete none (rows 0); the auditor and the manager-auditor are stopped by the auditor
 --      guard; the manager, the company admin and the platform admin may; tenant B's manager, even unfiltered, reaches
---      only tenant B's clients
+--      only tenant B's clients (the viewer, the family login and tenant B's logins by id were refused before this
+--      change too, so those probes are extra coverage)
 --   G  catalogue: RLS on; the three write policies name is_tenant_staff and no other permissive write policy exists;
 --      the RESTRICTIVE ties, the auditor policies and the auditor trigger are still attached; anon holds no write
 --      grant and no client role holds TRUNCATE; no SECURITY DEFINER function other than is_my_client() mentions
@@ -428,7 +429,7 @@ begin
     perform pg_temp.sa_expect('K ' || who || ' deletes client four',
       pg_temp.sa_try(pg_temp.sa(who), format('delete from public.clients where id = %L', c4)), 'rows:1');
   end loop;
-  perform pg_temp.sa_expect('K tenant B''s manager deletes client four', 
+  perform pg_temp.sa_expect('K tenant B''s manager deletes client four',
     pg_temp.sa_try(pg_temp.sa('mgrb'), format('delete from public.clients where id = %L', c4)), 'rows:0');
   -- with no filter the read policy is not applied, so this shows the delete policy's own organisation check
   perform pg_temp.sa_expect('K tenant B''s manager, unfiltered, reaches only tenant B''s client',
@@ -476,6 +477,8 @@ begin
    where schemaname = 'public' and tablename = 'clients' and permissive = 'PERMISSIVE' and cmd in ('DELETE', 'ALL')
      and coalesce(qual, '') not like '%is_tenant_staff(auth.uid())%';
   perform pg_temp.sa_expect('G every permissive delete policy on clients names is_tenant_staff', coalesce(v_bad, '-'), '-');
+  perform pg_temp.sa_expect('G no client role may truncate clients',
+    (has_table_privilege('anon', 'public.clients', 'truncate') or has_table_privilege('authenticated', 'public.clients', 'truncate'))::text, 'false');
   perform pg_temp.sa_expect('G client_shifts keeps RLS on',
     (select relrowsecurity::text from pg_class where oid = 'public.client_shifts'::regclass), 'true');
   select string_agg(p.oid::regprocedure::text, ', ' order by p.oid::regprocedure::text) into v_bad
@@ -491,7 +494,7 @@ begin
   for r in select msg from sa_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 165 then
+  if v_n is null or v_n < 170 then
     fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)), '[client_assignments_write_scope_regression.sql: the probe count message had a NULL part]');
   end if;
   if fails is distinct from '' then
