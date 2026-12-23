@@ -3,17 +3,20 @@
 -- against a database built from migrations; everything is rolled back.
 --
 -- Organisations: the platform (Protector & Care; the database's own platform organisation if it has one), a
--- subcontractor that still runs its own organisation under the platform (L), one that has exited (X), and an
--- ordinary provider (O).
+-- subcontractor that still runs its own organisation under the platform (L), one that has exited (X), an organisation
+-- unregistered for NDIS under the platform's umbrella (U), and an ordinary provider (O).
 --
 -- Pins:
---   G   worker_compliance_gap by the day of the support: a platform worker (a subcontractor space worker, a worker of
---       subcontractor L, a worker platform staff marked) with an application in process, or no record, passes on
---       31 December 2026 and is refused from 1 January 2027; a current clearance passes and one that lapses is
---       refused once it lapses; a barred worker still gets the barred reason; an unmarked worker of the platform, a
---       worker of the exited subcontractor and a worker of O are not affected
---   T   the roster trigger refuses a January shift for a marked worker in process, with the reason, and allows the
---       December one; moving a December shift into January is refused; a cleared worker is rostered in January
+--   G   _platform_clearance_gap by the day of the support: a platform worker (a subcontractor space worker, a worker
+--       of subcontractor L, a worker of umbrella organisation U, a worker platform staff marked) with an application in
+--       process, or no record, passes on 31 December 2026 and is refused from 1 January 2027; a current clearance
+--       passes and one that lapses is refused once it lapses; an unmarked worker of the platform, a worker of the
+--       exited subcontractor and a worker of O are not affected; worker_compliance_gap itself is unchanged
+--   T   the roster trigger refuses a January NDIS shift for a marked worker in process, with the reason, and allows
+--       the December one; moving a December shift into January is refused; a cleared worker is rostered in January;
+--       an aged care shift is not covered; a January shift rostered before the condition cannot be started
+--       (in_progress), and a web check-in (client_attendance) for it is refused, while an aged care one is not; the
+--       roster flags say why; a SIL house shift (an NDIS support) is held to the same rule
 --   M   the mark: platform staff (company_admin, manager, platform_admin) set and clear it, the service role too; a
 --       worker, an auditor, subcontractor L's admin and O's admin cannot; nobody can mark a worker outside the
 --       platform organisation
@@ -68,9 +71,9 @@ begin
   end if;
 end $f$;
 
--- The gap of a worker on a day: '' when clear, else the reason.
+-- The platform gap of a worker on a day, after the worker-level gap: '' when clear, else the reason.
 create function pg_temp.gap(p_emp text, p_on date) returns text language sql stable as $f$
-  select coalesce(public.worker_compliance_gap(pg_temp.id(p_emp), p_on), '');
+  select coalesce(public.worker_compliance_gap(pg_temp.id(p_emp), p_on), public._platform_clearance_gap(pg_temp.id(p_emp), p_on), '');
 $f$;
 
 create function pg_temp.check_gap(p_label text, p_emp text, p_on date, p_want text) returns void language plpgsql as $f$
@@ -85,7 +88,7 @@ end $f$;
 
 -- ---- fixtures, written as the owner with triggers off ------------------------------------------------------------
 do $$
-declare k text; tp uuid; tl uuid := gen_random_uuid(); tx uuid := gen_random_uuid(); tor uuid := gen_random_uuid();
+declare k text; tp uuid; tl uuid := gen_random_uuid(); tx uuid := gen_random_uuid(); tor uuid := gen_random_uuid(); tu uuid := gen_random_uuid();
 begin
   set local session_replication_role = replica;
   select t.id into tp from public.tenants t where t.is_platform is true limit 1;
@@ -93,8 +96,9 @@ begin
     tp := gen_random_uuid();
     insert into public.tenants (id, name, slug, is_platform) values (tp, 'PW Platform', 'pw-p-' || substr(md5(random()::text), 1, 10), true);
   end if;
-  insert into pw_ids values ('tp', tp), ('tl', tl), ('tx', tx), ('to', tor);
+  insert into pw_ids values ('tp', tp), ('tl', tl), ('tx', tx), ('to', tor), ('tu', tu);
   insert into public.tenants (id, name, slug) values
+    (tu, 'PW Umbrella', 'pw-u-' || substr(md5(random()::text), 1, 10)),
     (tl, 'PW Legacy Sub', 'pw-l-' || substr(md5(random()::text), 1, 10)),
     (tx, 'PW Exited Sub', 'pw-x-' || substr(md5(random()::text), 1, 10)),
     (tor, 'PW Ordinary', 'pw-o-' || substr(md5(random()::text), 1, 10));
@@ -121,7 +125,7 @@ begin
     (pg_temp.id('be_exited'), tp, 'provider', 'Exited Sub Pty Ltd', 'exited', null, tx, now() - interval '10 days');
 
   foreach k in array array['e_space_ip', 'e_space_none', 'e_space_ok', 'e_space_lapse', 'e_space_barred', 'e_legacy_ip',
-                            'e_exited_ip', 'e_own_ip', 'e_marked_ip', 'e_marked_ok', 'e_ord_ip', 'e_self']
+                            'e_exited_ip', 'e_own_ip', 'e_marked_ip', 'e_marked_ok', 'e_ord_ip', 'e_self', 'e_umb_ip']
   loop insert into pw_ids values (k, gen_random_uuid()); end loop;
   insert into public.employees (id, tenant_id, full_name, is_active, subcontractor_entity_id, platform_worker, user_id) values
     (pg_temp.id('e_space_ip'), tp, 'Sam Space InProcess', true, pg_temp.id('be_space'), false, null),
@@ -135,7 +139,10 @@ begin
     (pg_temp.id('e_self'), tp, 'Pat Platform Worker', true, null, false, pg_temp.id('p_worker')),
     (pg_temp.id('e_legacy_ip'), tl, 'Lena Legacy InProcess', true, null, false, null),
     (pg_temp.id('e_exited_ip'), tx, 'Xavi Exited InProcess', true, null, false, null),
-    (pg_temp.id('e_ord_ip'), tor, 'Ora Ordinary InProcess', true, null, false, null);
+    (pg_temp.id('e_ord_ip'), tor, 'Ora Ordinary InProcess', true, null, false, null),
+    (pg_temp.id('e_umb_ip'), tu, 'Uma Umbrella InProcess', true, null, false, null);
+  insert into public.tenant_registrations (tenant_id, program, status, umbrella_tenant_id) values (tu, 'ndis', 'unregistered', tp)
+  on conflict (tenant_id, program) do update set status = 'unregistered', umbrella_tenant_id = excluded.umbrella_tenant_id;
   insert into public.screening_records (tenant_id, employee_id, state, check_number, expiry_date) values
     (tp, pg_temp.id('e_space_ip'), 'in_process_s14', null, null),
     (tp, pg_temp.id('e_space_ok'), 'cleared', 'C-1', date '2028-06-30'),
@@ -146,10 +153,16 @@ begin
     (tp, pg_temp.id('e_marked_ok'), 'cleared', 'C-3', date '2029-01-01'),
     (tl, pg_temp.id('e_legacy_ip'), 'in_process_s14', null, null),
     (tx, pg_temp.id('e_exited_ip'), 'in_process_s14', null, null),
-    (tor, pg_temp.id('e_ord_ip'), 'in_process_s14', null, null);
+    (tor, pg_temp.id('e_ord_ip'), 'in_process_s14', null, null),
+    (tu, pg_temp.id('e_umb_ip'), 'in_process_s14', null, null);
 
-  insert into pw_ids values ('c_p', gen_random_uuid());
-  insert into public.clients (id, tenant_id, name, segment, status) values (pg_temp.id('c_p'), tp, 'Paula Participant', 'ndis', 'active');
+  insert into pw_ids values ('c_p', gen_random_uuid()), ('c_aged', gen_random_uuid()), ('s_pre', gen_random_uuid());
+  insert into public.clients (id, tenant_id, name, segment, status) values
+    (pg_temp.id('c_p'), tp, 'Paula Participant', 'ndis', 'active'),
+    (pg_temp.id('c_aged'), tp, 'Alma Aged', 'aged_care', 'active');
+  -- A January shift rostered before the condition existed (written with triggers off, as history).
+  insert into public.client_shifts (id, tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (pg_temp.id('s_pre'), tp, pg_temp.id('c_p'), pg_temp.id('e_marked_ip'), date '2027-01-08', '09:00', '11:00', 'scheduled');
   set local session_replication_role = origin;
 end $$;
 
@@ -171,6 +184,15 @@ begin
   perform pg_temp.check_gap('G9 marked platform worker in process', 'e_marked_ip', date '2027-01-01', msg);
   perform pg_temp.check_gap('G9b marked platform worker cleared', 'e_marked_ok', date '2027-01-01', '');
   perform pg_temp.check_gap('G10 an ordinary provider''s worker in process is not affected', 'e_ord_ip', date '2027-03-01', '');
+  perform pg_temp.check_gap('G11 a worker of an organisation under the platform''s umbrella', 'e_umb_ip', date '2027-01-01', msg);
+  insert into pw_res values ('G12');
+  if public.worker_compliance_gap(pg_temp.id('e_space_ip'), date '2027-01-05') is not null then
+    insert into pw_fail values ('[G12 worker_compliance_gap itself changed for an in-process worker]');
+  end if;
+  insert into pw_res values ('G13');
+  if public._platform_clearance_gap(pg_temp.id('e_space_ip'), null) is not null then
+    insert into pw_fail values ('[G13 a NULL day (today, in December) refused an in-process worker]');
+  end if;
 end $$;
 
 -- ---- T: the roster trigger ----------------------------------------------------------------------------------------
@@ -200,7 +222,9 @@ begin
     update public.client_shifts set shift_date = date '2027-01-06' where id = pg_temp.id('s_dec');
     insert into pw_fail values ('[T3 a December shift was moved into January for a worker in process]');
   exception when others then
-    if sqlstate <> '23514' then insert into pw_fail values (coalesce('[T3 refused for another reason: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:203 failure (message had a NULL part)]')); end if;
+    if sqlstate <> '23514' or sqlerrm not like '%needs a current NDIS worker screening clearance%' then
+      insert into pw_fail values (coalesce('[T3 refused for another reason: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:203 failure (message had a NULL part)]'));
+    end if;
   end;
   insert into pw_res values ('T3');
   begin
@@ -210,6 +234,75 @@ begin
     insert into pw_fail values (coalesce('[T4 a cleared worker was refused in January: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:210 failure (message had a NULL part)]'));
   end;
   insert into pw_res values ('T4');
+  -- Aged care supports are outside the condition.
+  begin
+    insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+    values (pg_temp.id('tp'), pg_temp.id('c_aged'), pg_temp.id('e_marked_ip'), date '2027-01-05', '13:00', '15:00', 'scheduled');
+  exception when others then
+    insert into pw_fail values (coalesce('[T5 an aged care shift was refused: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:230 failure (message had a NULL part)]'));
+  end;
+  insert into pw_res values ('T5');
+  -- The January shift rostered before the condition cannot be started.
+  begin
+    update public.client_shifts set status = 'in_progress' where id = pg_temp.id('s_pre');
+    insert into pw_fail values ('[T6 a January shift rostered earlier was started by a worker in process]');
+  exception when others then
+    if sqlstate <> '23514' or sqlerrm not like 'Cannot start this shift: from 1 January 2027%' then
+      insert into pw_fail values (coalesce('[T6 refused for another reason: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:239 failure (message had a NULL part)]'));
+    end if;
+  end;
+  insert into pw_res values ('T6');
+  -- The roster flags say why.
+  -- SIL house coverage is an NDIS support.
+  begin
+    insert into public.sil_houses (id, tenant_id, name, capacity) values (gen_random_uuid(), pg_temp.id('tp'), 'PW House', 2)
+    returning id into v_shift;
+    insert into public.sil_coverage_shifts (tenant_id, house_id, employee_id, shift_date, start_time, end_time)
+    values (pg_temp.id('tp'), v_shift, pg_temp.id('e_marked_ip'), date '2027-01-05', '07:00', '15:00');
+    insert into pw_fail values ('[T11 a SIL house shift in January was rostered for a worker in process]');
+  exception when others then
+    if sqlstate <> '23514' or sqlerrm not like '%needs a current NDIS worker screening clearance%' then
+      insert into pw_fail values (coalesce('[T11 refused for another reason: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:246 failure (message had a NULL part)]'));
+    end if;
+  end;
+  insert into pw_res values ('T11');
+  insert into pw_res values ('T7');
+  if not exists (select 1 from public._roster_flags(pg_temp.id('tp'), date '2027-01-04') f
+                  where f::text like '%Protector & Care platform needs a current NDIS worker screening clearance%') then
+    insert into pw_fail values ('[T7 the roster flags do not show the platform rule on the January shift]');
+  end if;
+end $$;
+
+-- ---- T: web check-in (client_attendance), with the table's other triggers off so only this rule decides -----------
+do $$
+begin
+  alter table public.client_attendance disable trigger user;
+  alter table public.client_attendance enable trigger attendance_platform_clearance;
+  begin
+    insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in)
+    values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_marked_ip'), pg_temp.id('s_pre'), timestamptz '2027-01-08 09:00+11');
+    insert into pw_fail values ('[T8 a web check-in to the January shift was accepted]');
+  exception when others then
+    if sqlstate <> '23514' or sqlerrm not like 'Cannot check in: from 1 January 2027%' then
+      insert into pw_fail values (coalesce('[T8 refused for another reason: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:256 failure (message had a NULL part)]'));
+    end if;
+  end;
+  insert into pw_res values ('T8');
+  begin
+    insert into public.client_attendance (tenant_id, client_id, employee_id, check_in)
+    values (pg_temp.id('tp'), pg_temp.id('c_aged'), pg_temp.id('e_marked_ip'), timestamptz '2027-01-08 13:00+11');
+  exception when others then
+    insert into pw_fail values (coalesce('[T9 an aged care check-in was refused: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:263 failure (message had a NULL part)]'));
+  end;
+  insert into pw_res values ('T9');
+  begin
+    insert into public.client_attendance (tenant_id, client_id, employee_id, check_in)
+    values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_marked_ok'), timestamptz '2027-01-08 13:00+11');
+  exception when others then
+    insert into pw_fail values (coalesce('[T10 a cleared worker''s check-in was refused: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:270 failure (message had a NULL part)]'));
+  end;
+  insert into pw_res values ('T10');
+  alter table public.client_attendance enable trigger user;
 end $$;
 
 -- ---- M: who sets the mark -----------------------------------------------------------------------------------------
@@ -271,7 +364,8 @@ end $$;
 do $$
 declare f text;
 begin
-  foreach f in array array['public._works_through_platform(uuid)', 'public.worker_compliance_gap(uuid,date)']
+  foreach f in array array['public._works_through_platform(uuid)', 'public.worker_compliance_gap(uuid,date)',
+                           'public._platform_clearance_gap(uuid,date)', 'public._platform_shift_gap(uuid)', 'public._client_is_ndis(uuid)']
   loop
     if has_function_privilege('authenticated', f, 'EXECUTE') or has_function_privilege('anon', f, 'EXECUTE') then
       insert into pw_fail values (coalesce('[K1 a client role can run ' || f || ']', '[platform_worker_clearance_regression.sql:272 failure (message had a NULL part)]'));
@@ -290,7 +384,7 @@ begin
     fails := fails || coalesce(r.msg || ' ', '[platform_worker_clearance_regression.sql:284 failure (message had a NULL part)]');
   end loop;
   select count(*) into n from pw_res;
-  if n < 40 then
+  if n < 49 then
     fails := fails || coalesce('[only ' || n || ' probes ran]', '[platform_worker_clearance_regression.sql:288 failure (message had a NULL part)]');
   end if;
   if fails is distinct from '' then
