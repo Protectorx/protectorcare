@@ -6,28 +6,15 @@
 //   aged care     → "Statements": itemised service charges, and the provider's issued Support at Home monthly
 //                   statements (with the participant contribution invoice), from mportal_sah_statements
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Link, Navigate } from "react-router-dom";
 import { usePortal } from "@/components/mobile/PortalLayout";
-import { mcall, portalFn, usePortalAction, usePortalBudget, usePortalHome } from "@/hooks/use-mobile-portal";
+import { mcall, portalFn, usePortalAction, usePortalBudget, usePortalHome, usePortalSahStatements } from "@/hooks/use-mobile-portal";
 import { budgetSub, dayLabel, downloadText, firstName, groupNote, money, monthName, monthOnly, paceNote, planGroups, portalError, shortDate, statementCsv, type Funding } from "@/lib/mobile-portal";
 import { Bar, LoadFail, Spinner, caps, h1, muted, ruled, rowBtn, smallBtn, sub } from "./ui";
 import { statementHtml, statementKindLabel, type StatementRow } from "@/lib/portal-plan";
 import { printHtml } from "@/lib/print-html";
 import { statementResendMessage } from "@/lib/portal-docs";
-
-interface SahPortalStatement {
-  id: string;
-  period_month: string;
-  is_final: boolean;
-  contribution_total: number | string;
-  adjustments_total: number | string;
-  invoice_number: string | null;
-  invoice_total: number | string | null;
-  invoice_status: string | null;
-  invoice_due: string | null;
-}
 
 export default function ClientBudget() {
   const ctx = usePortal();
@@ -36,11 +23,7 @@ export default function ClientBudget() {
   const q = usePortalBudget(allowed);
   const home = usePortalHome();
   // The provider's issued Support at Home statements (program manual ch. 17), each with the HTML exactly as issued.
-  const sahStatements = useQuery({
-    queryKey: ["mp-sah-statements", ctx.client?.id],
-    queryFn: () => mcall<SahPortalStatement[]>("mportal_sah_statements"),
-    enabled: allowed && q.data?.funding === "aged_care",
-  });
+  const sahStatements = usePortalSahStatements(allowed && q.data?.funding === "aged_care");
   const today = home.data?.today ?? new Date().toISOString().slice(0, 10);
   const [busyMonth, setBusyMonth] = useState<string | null>(null);
   const coordFirst = firstName(ctx.coordinator?.split(",")[0]) || "your coordinator";

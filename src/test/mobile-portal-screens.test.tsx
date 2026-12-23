@@ -26,12 +26,16 @@ const budget = {
   invoices: [{ id: "i1", number: "INV-2026-081", total: 485.6, status: "sent", issued: "2026-08-11", approved_at: null, service: "Community access", date: "2026-08-04", lines: 3 }],
   plan_managed: null, ndia: null, charges: [], activity: [{ what: "Community access · 3h", at: "2026-08-08T00:00:00Z", amt: 129.24, new: false }],
 };
+// The budget screen's data, swapped per test (self-managed by default; aged care for the statements test).
+let budgetNow: unknown = budget;
+let sahNow: unknown[] = [];
 const ok = <T,>(data: T) => ({ data, isLoading: false, isError: false, refetch: vi.fn() });
 const action = { mutate: vi.fn(), isPending: false };
 vi.mock("@/hooks/use-mobile-portal", () => ({
   usePortalHome: () => ok(home),
   usePortalNotes: () => ok([{ id: "n1", created_at: "2026-08-08T03:00:00Z", date: "2026-08-08", start: "13:00:00", end: "16:00:00", checked_in_at: null, checked_out_at: null, service: "Daily activities", worker: "Alice Johnson", text: "Practised the bus route." }]),
-  usePortalBudget: () => ok(budget),
+  usePortalBudget: () => ok(budgetNow),
+  usePortalSahStatements: () => ok(sahNow),
   usePortalMessages: () => ok({ thread_id: null, coordinator: "Grace Kim", messages: [] }),
   usePortalAction: () => action,
   usePortalForms: () => ok({ open: [], answered: [] }),
@@ -63,10 +67,29 @@ describe("participant screens", () => {
     expect(screen.queryByText(/AI/)).toBeNull();
   });
   it("budget: invoice to approve", () => {
+    budgetNow = budget; sahNow = [];
     ctx = participant; at(<ClientBudget />);
     expect(screen.getByText("Awaiting your approval")).toBeTruthy();
     expect(screen.getByText("Invoice INV-2026-081 · $485.60")).toBeTruthy();
     expect(screen.getByText("July 2026 statement")).toBeTruthy();
+  });
+  it("aged care budget: the provider's issued Support at Home statements, with their contribution invoices", () => {
+    budgetNow = { ...budget, funding: "aged_care", charges: [], statement_months: [], invoices: [] };
+    sahNow = [
+      { id: "s2", period_month: "2026-11-01", is_final: false, contribution_total: 17.5, adjustments_total: -5,
+        invoice_number: "SAHC-0001", invoice_total: 12.5, invoice_status: "sent", invoice_due: "2027-01-06" },
+      { id: "s1", period_month: "2026-10-01", is_final: false, contribution_total: 0, adjustments_total: 0,
+        invoice_number: null, invoice_total: null, invoice_status: null, invoice_due: null },
+    ];
+    ctx = participant; at(<ClientBudget />);
+    expect(screen.getByText("Support at Home statements")).toBeTruthy();
+    expect(screen.getByText("November 2026 statement")).toBeTruthy();
+    expect(screen.getByText(/Contribution invoice SAHC-0001: \$12\.50/)).toBeTruthy();
+    expect(screen.getByText("No contribution to pay")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "View the November 2026 Support at Home statement" })).toBeTruthy();
+    // The old promise that no invoice is ever sent is gone.
+    expect(screen.queryByText(/never receive an invoice/)).toBeNull();
+    budgetNow = budget; sahNow = [];
   });
   it("notes and messages", () => {
     ctx = participant; at(<><ClientNotes /><ClientMessages /></>);
