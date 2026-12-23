@@ -7,8 +7,8 @@ import { dbRpc } from "@/integrations/supabase/db";
 import { PublicLayout } from "@/components/public/PublicLayout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Search, ArrowRight, Loader2, CalendarClock } from "lucide-react";
-import { AUDIENCE_LABELS, GUIDES, PROGRAM_LABELS, TOPIC_LABELS, type Audience, type Topic } from "@/content/knowledgeGuides";
+import { Search, ArrowRight, CalendarClock } from "lucide-react";
+import { AUDIENCE_LABELS, AUDIENCE_PHRASES, GUIDES, PROGRAM_LABELS, TOPIC_LABELS, type Audience, type Topic } from "@/content/knowledgeGuides";
 import { changeInEffect, changesNewestFirst, filterGuides, guideBySlug, isAudience, isTopic, longDate, todaySydney } from "@/lib/knowledge-guides";
 
 const SITE = "https://prtcas.com.au";
@@ -40,7 +40,7 @@ export default function KnowledgeIndex() {
 
   // Database articles carry no audience or topic, so they are listed only when neither filter is set.
   const showArticles = !audience && !topic;
-  const { data: articles = [], isLoading, error, refetch } = useQuery({
+  const { data: articles = [], error, refetch } = useQuery({
     queryKey: ["public_knowledge_list", q],
     enabled: showArticles,
     queryFn: async () => {
@@ -145,7 +145,7 @@ export default function KnowledgeIndex() {
                     <span className="text-xs font-semibold uppercase tracking-wide text-primary">{PROGRAM_LABELS[g.program]} · {g.topics.map((t) => TOPIC_LABELS[t]).join(", ")}</span>
                     <h3 className="mt-2 text-lg font-semibold group-hover:text-primary">{g.title}</h3>
                     <p className="mt-1 flex-1 text-sm text-foreground/80">{g.summary}</p>
-                    <span className="mt-3 text-xs text-muted-foreground">For {g.audiences.map((a) => AUDIENCE_LABELS[a].toLowerCase()).join(", ")} · Checked {longDate(g.reviewed)}</span>
+                    <span className="mt-3 text-xs text-muted-foreground">For {g.audiences.map((a) => AUDIENCE_PHRASES[a]).join(", ")} · Checked {longDate(g.reviewed)}</span>
                     <span className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-primary">Read <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" aria-hidden="true" /></span>
                   </Link>
                 </li>
@@ -154,12 +154,11 @@ export default function KnowledgeIndex() {
           )}
         </section>
 
-        {showArticles && (isLoading || error || extraArticles.length > 0) && (
+        {/* Shown only once there is something to show: most visits have no database articles, so no spinner first. */}
+        {showArticles && (error || extraArticles.length > 0) && (
           <section aria-labelledby="articles" className="mt-12">
             <h2 id="articles" className="text-xl font-semibold">More articles</h2>
-            {isLoading ? (
-              <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" aria-label="Loading articles" /></div>
-            ) : error ? (
+            {error ? (
               <div className="mt-4"><QueryError what="the articles" error={error} onRetry={() => refetch()} /></div>
             ) : (
               <ul className="mt-4 grid gap-5 sm:grid-cols-2">

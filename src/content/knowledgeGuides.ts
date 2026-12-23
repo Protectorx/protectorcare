@@ -64,6 +64,14 @@ export const AUDIENCE_LABELS: Record<Audience, string> = {
   "older-people": "Older people",
 };
 
+/** The audience inside a sentence ("For NDIS participants, families and carers"). */
+export const AUDIENCE_PHRASES: Record<Audience, string> = {
+  participants: "NDIS participants",
+  families: "families and carers",
+  providers: "providers",
+  "older-people": "older people",
+};
+
 export const TOPIC_LABELS: Record<Topic, string> = {
   claiming: "Claiming",
   funding: "Funding and budgets",

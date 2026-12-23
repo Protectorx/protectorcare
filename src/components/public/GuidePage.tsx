@@ -6,7 +6,7 @@ import { Helmet } from "react-helmet-async";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { PublicLayout } from "@/components/public/PublicLayout";
 import { Button } from "@/components/ui/button";
-import { AUDIENCE_LABELS, PROGRAM_LABELS, TOPIC_LABELS, type Guide } from "@/content/knowledgeGuides";
+import { AUDIENCE_PHRASES, PROGRAM_LABELS, TOPIC_LABELS, type Guide } from "@/content/knowledgeGuides";
 import { longDate, relatedGuides } from "@/lib/knowledge-guides";
 
 const SITE = "https://prtcas.com.au";
@@ -48,7 +48,7 @@ export function GuidePage({ guide }: { guide: Guide }) {
         <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">{guide.title}</h1>
         <p className="mt-4 text-lg leading-relaxed text-foreground/80">{guide.summary}</p>
         <p className="mt-3 text-sm text-muted-foreground">
-          For {guide.audiences.map((a) => AUDIENCE_LABELS[a].toLowerCase()).join(", ")}. Checked against the official sources on {longDate(guide.reviewed)}.
+          For {guide.audiences.map((a) => AUDIENCE_PHRASES[a]).join(", ")}. Checked against the official sources on {longDate(guide.reviewed)}.
         </p>
 
         <div className="mt-10 space-y-8">
