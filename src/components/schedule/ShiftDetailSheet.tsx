@@ -11,6 +11,7 @@ import { approvalBlock, moveBlock, STATUS_LABEL, time12, type ScheduleShift } fr
 import { segmentConfig, segmentOf, shiftBillingCode } from "@/lib/segment-config";
 import { humanise } from "@/lib/display-format";
 import type { OpenAlert } from "@/hooks/use-schedule";
+import { ClientAlertsPanel } from "@/components/clients/ClientAlertsPanel";
 import { cn } from "@/lib/utils";
 
 interface Estimate {
@@ -109,6 +110,9 @@ export function ShiftDetailSheet({
           </>)}
           {s.notes && (<><dt className="text-muted-foreground">Notes</dt><dd className="whitespace-pre-wrap">{s.notes}</dd></>)}
         </dl>
+
+        {/* What the worker on this shift is shown about the client, and the staff-only alerts too. */}
+        <ClientAlertsPanel clientId={s.client_id} onDate={s.shift_date} />
 
         {flags.length > 0 && (
           <section className="mt-5">

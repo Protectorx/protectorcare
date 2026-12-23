@@ -3,6 +3,7 @@ import { emitEvent } from "@/lib/event-bus";
 import { getUserContext } from "@/lib/user-context";
 import { insertMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { edgeFunctionMessage } from "@/lib/edge-function-error";
+import { preferenceLabel } from "@/lib/contact-preference";
 
 export interface SendEmailParams {
   toAddress: string;
@@ -45,6 +46,10 @@ export function classifySendReply(
   if (reply.already_sent) return { outcome: "already_sent", message: "This email had already been sent." };
   if (reply.reason === "email_suppressed") {
     return { outcome: "failed", message: "Not sent: the address is on the suppression list (bounced, complained or unsubscribed)." };
+  }
+  if (reply.reason === "contact_preference") {
+    const pref = preferenceLabel((reply as { preference?: string }).preference ?? null);
+    return { outcome: "failed", message: `Not sent: this client asked to be contacted ${pref ? `by ${pref.toLowerCase()}` : "another way"}, not by email.` };
   }
   if (reply.queued && reply.delivery_configured === false) {
     return { outcome: "not_configured", message: "Queued, but not delivered — outbound email is not configured yet." };

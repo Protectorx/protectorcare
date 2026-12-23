@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useWorkerSession } from "@/contexts/WorkerSessionContext";
 import { checkInMessage, getPosition, workerMobileError, type CheckInResult } from "@/lib/worker-mobile";
+import type { ClientAlertItem, ContactPreference } from "@/lib/contact-preference";
 
 // These functions post-date the generated Supabase types. Bound: supabase.rpc uses `this`, and an
 // unbound copy threw on every call, so the roster, offers, alerts and check-in never loaded.
@@ -149,7 +150,10 @@ export interface ShiftDetail {
   id: string; shift_date: string; start_time: string | null; end_time: string | null; status: string | null;
   service: string | null; funding_tag: string | null; ref: string; checked_in_at: string | null; checked_out_at: string | null;
   client: { name: string | null; first: string | null; address: string | null; address_short: string | null;
-    lat: number | null; lng: number | null; radius_m: number; about: string | null; about_detail: string | null };
+    lat: number | null; lng: number | null; radius_m: number; about: string | null; about_detail: string | null;
+    contact_preference?: ContactPreference | null; contact_preference_note?: string | null };
+  /** Most serious first; only the alerts staff show to workers (20261223140200). */
+  alerts?: ClientAlertItem[];
   tasks: string[]; medications: string[]; km_rate: number; schads_level: number | null; coordinator: string | null;
 }
 

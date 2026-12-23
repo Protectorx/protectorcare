@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { ClientAlertList, useClientAlerts } from "@/components/clients/ClientAlertsPanel";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -81,6 +82,11 @@ export default function PreShiftComplianceDialog({
     enabled: !!clientId && open,
   });
 
+  // The client's alerts as this worker is shown them (client_alert_summary): allergies, staff alerts, restrictive
+  // practices, conditions, needs, contact preference.
+  const clientAlerts = useClientAlerts(open ? clientId : null, shift?.shift_date ?? null);
+  const alertItems = clientAlerts.data?.alerts ?? [];
+
   const allChecked = workerVerified && clientVerified && carePlanReviewed && risksChecked && shiftConfirmed;
 
   const handleProceed = async () => {
@@ -148,6 +154,17 @@ export default function PreShiftComplianceDialog({
                     </ul>
                   </div>
                 )}
+              </CardContent>
+            </Card>
+          )}
+
+          {alertItems.length > 0 && (
+            <Card className={alertItems.some((a) => a.level === "critical") ? "border-destructive/40" : "border-warning/40"}>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-xs flex items-center gap-2"><AlertTriangle className="h-3.5 w-3.5 text-destructive" /> Know before you start</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <ClientAlertList alerts={alertItems} className="text-xs" />
               </CardContent>
             </Card>
           )}
