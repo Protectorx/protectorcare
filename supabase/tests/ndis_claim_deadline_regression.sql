@@ -291,10 +291,10 @@ begin
   -- a legacy per-shift invoice (no longer creatable through the app, so its guard is bypassed here)
   insert into public.client_shifts (tenant_id, client_id, care_plan_id, shift_date, start_time, end_time, status, unit_price, segment, ndis_support_item_number)
   values (v_t, v_pa, v_plan_a, v_today - 45, '09:00', '10:00', 'completed', 60, 'ndis', v_item) returning id into s_legacy;
-  perform set_config('session_replication_role', 'replica', true);
+  set local session_replication_role = replica;
   insert into public.invoices (tenant_id, invoice_number, status, subtotal, total, source_type, source_id)
   values (v_t, 'CDL-LEGACY-1', 'draft', 77, 77, 'client_shift', s_legacy);
-  perform set_config('session_replication_role', 'origin', true);
+  set local session_replication_role = origin;
   select * into r from public.ndis_claim_ageing where source_id = s_legacy;
   if (r.stage, r.amount) is distinct from ('invoice_draft'::text, 77.00::numeric) then
     fails := fails || coalesce(format('[V6b legacy per-shift invoice: %s %s] ', r.stage, r.amount), '[V6b failure (message had a NULL part)]');
@@ -378,15 +378,15 @@ begin
   end if;
   -- (cards resolve through the Ops Inbox actions; its guard is stepped round here to stand for that)
   -- "Fix the cause and resubmit" lodges nothing by itself: the claim stays listed until the new claim exists
-  perform set_config('session_replication_role', 'replica', true);
+  set local session_replication_role = replica;
   update public.ops_exceptions set status = 'resolved', resolution_action = 'resubmit', resolved_at = now() where source_id = c_rej_resolved::text;
-  perform set_config('session_replication_role', 'origin', true);
+  set local session_replication_role = origin;
   if not exists (select 1 from public.ndis_claim_ageing where source_id = c_rej_resolved) then
     fails := fails || coalesce('[V6j a rejection resolved as resubmit, with no new claim, was hidden] ', '[V6j failure (message had a NULL part)]');
   end if;
-  perform set_config('session_replication_role', 'replica', true);
+  set local session_replication_role = replica;
   update public.ops_exceptions set resolution_action = 'write_off' where source_id = c_rej_resolved::text;
-  perform set_config('session_replication_role', 'origin', true);
+  set local session_replication_role = origin;
   if exists (select 1 from public.ndis_claim_ageing where source_id = c_rej_resolved) then
     fails := fails || coalesce('[V6k a rejection written off in the Ops Inbox is still listed] ', '[V6k failure (message had a NULL part)]');
   end if;
