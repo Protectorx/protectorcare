@@ -27,10 +27,13 @@
 --     and is debited when that quarter is provisioned.
 --   * anyone else (NDIS, legacy aged care, and shifts before Support at Home began): unchanged, except that ties are
 --     broken by id and Support at Home buckets are never used for them.
---   The pricing a debit was worked out with (contribution percent and price cap) is frozen on the debit row
---   (budget_ledger.pricing). Later reconciliations (an attendance change, a corrected line) price the shift with it,
---   so a rate or price row retired or replaced after billing, or a change of means-test class, does not re-price a
---   billed shift.
+--   The pricing a debit was worked out with (contribution percent, price cap, service type, for the service and date
+--   it priced) is frozen with the debit, in budget_ledger_pricing: a table no client role can read, because the
+--   percent reveals the participant's means-test outcome. Later reconciliations (an attendance change, a corrected
+--   line) price and route the shift with the latest frozen pricing while the shift's service and date are unchanged,
+--   so a rate or price row retired or replaced after billing, or a change of means-test class, does not re-price or
+--   move a billed shift. When the service or date is edited, or a debit has no frozen pricing (billed before this
+--   migration, or unpriced), it is priced live and the re-post freezes that pricing.
 --   Callers:
 --   * bill_completed_shift (the debit) and tg_shift_funding_commit (the roster commit);
 --   * a new trigger on budget_ledger that puts every Support at Home roster commit ('commit:shift:<id>', whoever
@@ -39,8 +42,15 @@
 --     budget_bucket_id, and moves a net debit that sits on another bucket even when the amount is right; the roster
 --     commit of a Support at Home shift is then trued up to its debit on each bucket, so the bucket-wide netting in
 --     recompute_funding_bucket_balance releases it exactly. The remittance still follows the gross;
---   * provision_sah_quarter_budget posts the debits of shifts billed into that quarter before it had a budget.
+--   * provision_sah_quarter_budget posts the debits of shifts billed into that quarter before it had a budget (those
+--     with an open budget_not_provisioned alert, which it then resolves);
+--   * the cancel release in tg_shift_funding_commit releases what the shift still holds on each bucket (after a
+--     true-up that can differ from the original commit), not a copy of the original commit.
 --   Every function is patched in place (each anchor must match exactly once), so their last definitions stay the source.
+--
+-- KNOWN LIMITS (follow-ups): sah_carryover is a one-shot figure and is not recomputed when a shift is billed late
+-- into a past quarter; a price row with no service type is routed to the services bucket; PRTCAS mirror claims
+-- (review_subcontractor_claim) are not changed; a frozen pricing that was wrong at billing has no re-price action.
 --
 -- PAST ENTRIES. Nothing is backfilled. A Support at Home shift billed before this migration keeps its debit and commit
 -- until something reconciles it again (an attendance or invoice line change, an invoice cancelled, deleted or
@@ -62,11 +72,22 @@ begin
 end $$;
 
 -- ---- the frozen pricing of a debit ----------------------------------------------------------------------------
-alter table public.budget_ledger add column if not exists pricing jsonb;
-comment on column public.budget_ledger.pricing is
-  'Support at Home shift debits: the pricing the amount was worked out with at billing (basis, contribution_percent, '
-  'price_cap, contribution_category, service_type, or the quote problem when it could not be priced). The shift '
-  'charge reconciliation prices the shift again with it, so later price guide or rate changes do not re-price it.';
+-- One row per Support at Home shift debit (original, re-post, or posted at provisioning): what its amount was worked
+-- out with. Only definer functions read or write it; no client role has any privilege on it.
+create table if not exists public.budget_ledger_pricing (
+  ledger_id uuid primary key references public.budget_ledger(id) on delete cascade,
+  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  pricing jsonb not null,
+  created_at timestamptz not null default now()
+);
+comment on table public.budget_ledger_pricing is
+  'Support at Home shift debits: the pricing each amount was worked out with (basis, contribution_percent, price_cap, '
+  'contribution_category, service_type, and the service and date it priced; or the quote problem when it could not be '
+  'priced). The shift charge reconciliation prices the shift again with the latest one while the service and date are '
+  'unchanged. No client access: the percent reveals the participant''s means-test outcome.';
+alter table public.budget_ledger_pricing enable row level security;
+revoke all on public.budget_ledger_pricing from public, anon, authenticated;
+select public._attach_auditor_write_block();
 
 -- ---- the bucket and amount a shift draws ----------------------------------------------------------------------
 drop function if exists public._shift_budget_target(uuid, uuid, text, text, text, date, numeric, numeric, numeric);
@@ -92,8 +113,15 @@ begin
                   where b.client_id = _client_id and b.tenant_id = _tenant_id
                     and b.category_code in ('sah_service', 'sah_care_management')) then
     select * into q from public._sah_line_quote(_tenant_id, _client_id, _service, _date, _quantity, _unit_price);
-    service_type := q.service_type;
-    v_cm := coalesce(q.service_type, '') in ('care_management', 'restorative_care_management');
+    -- Frozen pricing applies only to the service and date it priced (an edited shift is priced afresh).
+    if _pricing->>'service' is not distinct from lower(btrim(coalesce(_service, '')))
+       and _pricing->>'date' is not distinct from _date::text then
+      v_pct := nullif(_pricing->>'contribution_percent', '')::numeric;
+      v_cap := nullif(_pricing->>'price_cap', '')::numeric;
+    end if;
+    service_type := case when v_pct is not null and v_cap is not null then nullif(_pricing->>'service_type', '')
+                         else q.service_type end;
+    v_cm := coalesce(service_type, '') in ('care_management', 'restorative_care_management');
     select b.id into bucket_id
       from public.funding_buckets b
      where b.client_id = _client_id and b.tenant_id = _tenant_id
@@ -102,8 +130,6 @@ begin
        and (b.effective_until is null or b.effective_until >= _date)
      order by b.effective_from desc, coalesce(b.is_active, true) desc, b.created_at, b.id
      limit 1;
-    v_pct := nullif(_pricing->>'contribution_percent', '')::numeric;
-    v_cap := nullif(_pricing->>'price_cap', '')::numeric;
     if v_pct is not null and v_cap is not null then
       -- Priced at billing: the same arithmetic as _sah_line_quote, with the percent and cap frozen then.
       v_price := case when _unit_price is null or _unit_price <= 0 then null else least(_unit_price, v_cap) end;
@@ -116,11 +142,13 @@ begin
       basis := 'sah_subsidy';
       pricing := jsonb_build_object('basis', 'sah_subsidy', 'contribution_percent', q.contribution_percent,
                                     'price_cap', q.price_cap, 'contribution_category', q.contribution_category,
-                                    'service_type', q.service_type);
+                                    'service_type', q.service_type, 'service', lower(btrim(coalesce(_service, ''))),
+                                    'date', _date);
     else
       amount := _gross;
       basis := 'sah_unpriced_gross';
-      pricing := jsonb_build_object('basis', 'sah_unpriced_gross', 'problem', q.problem);
+      pricing := jsonb_build_object('basis', 'sah_unpriced_gross', 'problem', q.problem,
+                                    'service', lower(btrim(coalesce(_service, ''))), 'date', _date);
     end if;
   else
     select b.id into bucket_id
@@ -140,7 +168,7 @@ $$;
 comment on function public._shift_budget_target(uuid, uuid, text, text, text, date, numeric, numeric, numeric, jsonb) is
   'Internal. The budget bucket and amount a shift draws: for a Support at Home participant (a shift from 1 Nov 2025) '
   'the quarter bucket that contains the shift date (care management or services) and the government subsidy '
-  '(_sah_line_quote: price less contribution, or the frozen _pricing of an earlier debit; the full price when it '
+  '(_sah_line_quote: price less contribution, or the frozen _pricing of an earlier debit of the same service and date; the full price when it '
   'cannot be priced, basis sah_unpriced_gross); otherwise the first active non-Support at Home bucket of the segment '
   '(matching the NDIS item''s category) and the full price.';
 revoke all on function public._shift_budget_target(uuid, uuid, text, text, text, date, numeric, numeric, numeric, jsonb) from public, anon, authenticated;
@@ -157,7 +185,8 @@ begin
   v_new := pg_temp._s03_swap(v_new, $o$  v_debited boolean := false;$o$, $n$  v_debited boolean := false;
   v_debit_amt numeric;
   v_debit_basis text;
-  v_debit_pricing jsonb;$n$, 'bill_completed_shift patch: declare');
+  v_debit_pricing jsonb;
+  v_debit_id uuid;$n$, 'bill_completed_shift patch: declare');
 
   v_new := pg_temp._s03_swap(v_new, $o$  v_code := public.ndis_item_bucket_code(v_item);
   select b.id into v_bucket from public.funding_buckets b
@@ -171,21 +200,24 @@ begin
     from public._shift_budget_target(s.tenant_id, s.client_id, coalesce(s.segment, 'ndis'), v_code, s.service_type,
                                      s.shift_date, v_qty, s.unit_price, v_total) t;$n$, 'bill_completed_shift patch: bucket');
 
-  v_new := pg_temp._s03_swap(v_new, $o$         source_type, source_id, shift_id, invoice_id, idempotency_key, description, created_by)
-      values
-        (s.tenant_id, s.client_id, v_bucket, 'debit', v_total,
+  v_new := pg_temp._s03_swap(v_new, $o$        (s.tenant_id, s.client_id, v_bucket, 'debit', v_total,
          'shift', _shift_id, _shift_id, v_invoice_id, 'debit:shift:' || _shift_id::text,
-         format('Invoice debit (week of %s)', v_week), _actor)$o$, $n$         source_type, source_id, shift_id, invoice_id, idempotency_key, description, created_by, pricing)
-      values
-        (s.tenant_id, s.client_id, v_bucket, 'debit', v_debit_amt,
+         format('Invoice debit (week of %s)', v_week), _actor)
+      on conflict (idempotency_key) where idempotency_key is not null do nothing;$o$, $n$        (s.tenant_id, s.client_id, v_bucket, 'debit', v_debit_amt,
          'shift', _shift_id, _shift_id, v_invoice_id, 'debit:shift:' || _shift_id::text,
-         format('Invoice debit (week of %s)', v_week), _actor, v_debit_pricing)$n$, 'bill_completed_shift patch: debit');
+         format('Invoice debit (week of %s)', v_week), _actor)
+      on conflict (idempotency_key) where idempotency_key is not null do nothing
+      returning id into v_debit_id;
+      if v_debit_id is not null and v_debit_pricing is not null then
+        insert into public.budget_ledger_pricing (ledger_id, tenant_id, pricing) values (v_debit_id, s.tenant_id, v_debit_pricing);
+      end if;$n$, 'bill_completed_shift patch: debit');
 
   v_new := pg_temp._s03_swap(v_new, $o$    end;
   end if;
 
   -- ---- SUBCONTRACTOR REMITTANCE: per shift ----$o$, $n$    end;
-    -- Outside the debit's own block, so a failing alert cannot undo the debit.
+    -- Outside the debit's own block, like the function's other alerts: a failing alert stops the billing instead of
+    -- silently dropping the debit.
     if v_debited and v_debit_basis = 'sah_unpriced_gross' then
       perform public._raise_shift_alert(s.tenant_id, _shift_id, s.client_id, s.employee_id,
         'budget_debit_estimated', 'low',
@@ -225,6 +257,26 @@ begin
       select t.bucket_id, t.amount into v_bucket, v_est
         from public._shift_budget_target(new.tenant_id, new.client_id, coalesce(new.segment, 'ndis'), v_code,
                                          new.service_type, new.shift_date, v_hours, new.unit_price, v_est) t;$n$, 'tg_shift_funding_commit patch: bucket');
+  -- The cancel release: what the shift still holds on each bucket (the reconciliation's true-up can have moved or
+  -- resized it), not a copy of the original commit. For a shift with only its original commit this is the same row
+  -- as before (same key, same amount).
+  v_new := pg_temp._s03_swap(v_new, $o$      select bl.tenant_id, bl.client_id, bl.funding_bucket_id, 'commit', -bl.amount,
+             'shift', new.id, new.id, 'release:shift:' || new.id::text,
+             'Released — shift cancelled'
+      from public.budget_ledger bl
+      where bl.idempotency_key = 'commit:shift:' || new.id::text$o$, $n$      select bl.tenant_id, bl.client_id, bl.funding_bucket_id, 'commit', -sum(bl.amount),
+             'shift', new.id, new.id,
+             'release:shift:' || new.id::text
+               || case when bl.funding_bucket_id is not distinct from
+                         (select o.funding_bucket_id from public.budget_ledger o
+                           where o.idempotency_key = 'commit:shift:' || new.id::text)
+                       then '' else ':' || bl.funding_bucket_id::text end,
+             'Released — shift cancelled'
+      from public.budget_ledger bl
+      where bl.entry_type = 'commit'
+        and (bl.shift_id = new.id or bl.idempotency_key = 'commit:shift:' || new.id::text)
+      group by bl.tenant_id, bl.client_id, bl.funding_bucket_id
+      having sum(bl.amount) > 0$n$, 'tg_shift_funding_commit patch: release');
   execute v_new;
 end $$;
 
@@ -277,6 +329,8 @@ create trigger trg_sah_commit_normalise before insert on public.budget_ledger
 --                    one; the gross otherwise). A legacy per-shift invoice has no line to price, so its total counts.
 --   budget_bucket_id the Support at Home bucket for the shift's quarter and service (null for anyone else).
 --   budget_estimated a Support at Home line could not be priced, so the budget follows the gross.
+--   budget_pricing   the pricing a re-post is worked out with (frozen, or live when the service or date changed or
+--                    there is none), for the reconciliation to freeze with the re-post.
 do $$
 declare
   v_def text := pg_get_functiondef('public._shift_charge_target(uuid)'::regprocedure);
@@ -286,7 +340,8 @@ begin
     return;  -- already patched
   end if;
   v_new := pg_temp._s03_swap(v_new, $o$  v_invoice uuid; v_lines int := 0;$o$, $n$  v_invoice uuid; v_lines int := 0;
-  sh record; bt record; v_btarget numeric := 0; v_bbucket uuid; v_pricing jsonb; v_estimated boolean := false;$n$,
+  sh record; bt record; v_btarget numeric := 0; v_bbucket uuid; v_pricing jsonb; v_bpricing jsonb;
+  v_estimated boolean := false;$n$,
     '_shift_charge_target patch: declare');
 
   v_new := pg_temp._s03_swap(v_new, $o$  v_left := v_supported;
@@ -294,10 +349,15 @@ begin
   -- The shift and the pricing of its debit, for the budget amount of each line (20261224003700).
   select cs.tenant_id, cs.client_id, coalesce(cs.segment, 'ndis') as segment, cs.service_type, cs.shift_date, cs.unit_price
     into sh from public.client_shifts cs where cs.id = _shift_id;
-  select bl.pricing into v_pricing from public.budget_ledger bl
-   where bl.shift_id = _shift_id and bl.entry_type = 'debit' and bl.source_type = 'shift' and bl.pricing is not null
-   order by bl.created_at, bl.id limit 1;
-  select t.bucket_id into v_bbucket
+  -- the latest priced debit: the highest re-post, else the original
+  select p.pricing into v_pricing
+    from public.budget_ledger bl join public.budget_ledger_pricing p on p.ledger_id = bl.id
+   where bl.shift_id = _shift_id and bl.entry_type = 'debit' and bl.source_type in ('shift', 'shift_rebill')
+   order by case when bl.source_type = 'shift_rebill'
+                 then coalesce(substring(bl.idempotency_key from ':re([0-9]+)$')::int, 0) else 0 end desc,
+            bl.created_at desc, bl.id desc
+   limit 1;
+  select t.bucket_id, t.pricing into v_bbucket, v_bpricing
     from public._shift_budget_target(sh.tenant_id, sh.client_id, sh.segment, null, sh.service_type, sh.shift_date,
                                      1, sh.unit_price, sh.unit_price, v_pricing) t
    where t.basis <> 'gross';
@@ -326,7 +386,7 @@ begin
 
   v_new := pg_temp._s03_swap(v_new, $o$'supported_hours', v_supported, 'invoice_id', v_invoice, 'lines', v_lines);$o$, $n$'supported_hours', v_supported, 'invoice_id', v_invoice, 'lines', v_lines,
                             'budget_target', round(v_btarget, 2), 'budget_bucket_id', v_bbucket,
-                            'budget_estimated', v_estimated);$n$, '_shift_charge_target patch: return');
+                            'budget_estimated', v_estimated, 'budget_pricing', v_bpricing);$n$, '_shift_charge_target patch: return');
   execute v_new;
 end $$;
 
@@ -345,7 +405,7 @@ begin
     return;  -- already patched
   end if;
   v_new := pg_temp._s03_swap(v_new, $o$  v_client_name text; v_superseded boolean := false; v_rebill uuid;$o$, $n$  v_client_name text; v_superseded boolean := false; v_rebill uuid;
-  v_btarget numeric; v_bbucket uuid; v_misplaced boolean := false;$n$, '_reconcile_shift_charges patch: declare');
+  v_btarget numeric; v_bbucket uuid; v_misplaced boolean := false; v_brow uuid;$n$, '_reconcile_shift_charges patch: declare');
 
   v_new := pg_temp._s03_swap(v_new, $o$  v_invoice := nullif(t->>'invoice_id', '')::uuid;
 $o$, $n$  v_invoice := nullif(t->>'invoice_id', '')::uuid;
@@ -381,8 +441,18 @@ $n$, '_reconcile_shift_charges patch: target');
   v_new := pg_temp._s03_swap(v_new, $o$        (s.tenant_id, s.client_id, v_bucket, 'debit', v_target, 'shift_rebill',$o$,
     $n$        (s.tenant_id, s.client_id, v_bucket, 'debit', v_btarget, 'shift_rebill',$n$, '_reconcile_shift_charges patch: rebill amount');
 
+  v_new := pg_temp._s03_swap(v_new, $o$         format('Shift debit re-posted from approved attendance (%s)', v_reason), _actor)
+      on conflict (idempotency_key) where idempotency_key is not null do nothing;$o$, $n$         format('Shift debit re-posted from approved attendance (%s)', v_reason), _actor)
+      on conflict (idempotency_key) where idempotency_key is not null do nothing
+      returning id into v_brow;
+      -- The re-post's pricing is frozen with it (20261224003700).
+      if v_brow is not null and v_bbucket is not null and nullif(t->>'budget_pricing', 'null') is not null then
+        insert into public.budget_ledger_pricing (ledger_id, tenant_id, pricing)
+        values (v_brow, s.tenant_id, t->'budget_pricing');
+      end if;$n$, '_reconcile_shift_charges patch: rebill pricing');
+
   v_new := pg_temp._s03_swap(v_new, $o$    v_posted := v_posted || jsonb_build_object('ledger', 'budget', 'before', v_budget_net, 'after', v_target);$o$, $n$    v_posted := v_posted || jsonb_build_object('ledger', 'budget', 'before', v_budget_net, 'after', v_btarget);
-    if v_bbucket is not null and coalesce((t->>'budget_estimated')::boolean, false) then
+    if v_bbucket is not null and v_btarget > 0 and coalesce((t->>'budget_estimated')::boolean, false) then
       select c.name into v_client_name from public.clients c where c.id = s.client_id;
       perform public._raise_shift_alert(s.tenant_id, _shift_id, s.client_id, s.employee_id,
         'budget_debit_estimated', 'low', 'Budget debited at the full price',
@@ -429,8 +499,11 @@ $n$, '_reconcile_shift_charges patch: target');
 end $$;
 
 -- ---- debits for shifts billed before their quarter had a budget ------------------------------------------------
--- A Support at Home shift billed into a quarter with no budget was not debited (budget_not_provisioned). When that
--- quarter is provisioned, each such shift on a live invoice line is debited now, as billing would have done.
+-- A Support at Home shift billed into a quarter with no budget was not debited and has an open budget_not_provisioned
+-- alert. When that quarter is provisioned, each such shift on a live invoice line is debited now, as billing would
+-- have done, and the alert is resolved. Only those shifts: a shift on a legacy per-shift invoice was debited by its
+-- invoice ('debit:invoice:<id>', no shift_id) and has no such alert. A shift that fails is left with an alert and
+-- does not stop the others.
 create or replace function public._sah_post_missing_debits(_client_id uuid, _from date, _to date, _actor uuid default null)
 returns integer
 language plpgsql
@@ -438,7 +511,7 @@ volatile
 set search_path to 'public', 'pg_catalog'
 as $$
 declare
-  r record; t jsonb; p jsonb; v_n int := 0;
+  r record; t jsonb; p jsonb; v_n int := 0; v_id uuid;
 begin
   for r in
     select cs.id, cs.tenant_id, cs.client_id, cs.service_type, cs.shift_date, cs.unit_price
@@ -449,30 +522,50 @@ begin
        and exists (select 1 from public.invoice_shift_links l join public.invoices i on i.id = l.invoice_id
                     where l.shift_id = cs.id and l.released_at is null
                       and i.deleted_at is null and i.status::text <> 'cancelled')
+       and exists (select 1 from public.shift_alerts a
+                    where a.shift_id = cs.id and a.alert_type = 'budget_not_provisioned' and a.status = 'open')
        and not exists (select 1 from public.budget_ledger bl
                         where bl.shift_id = cs.id and bl.entry_type = 'debit'
                           and bl.source_type in ('shift', 'shift_reversal', 'shift_rebill'))
      order by cs.shift_date, cs.id
   loop
-    t := public._shift_charge_target(r.id);
-    if nullif(t->>'budget_bucket_id', '') is null or coalesce((t->>'budget_target')::numeric, 0) <= 0 then
-      continue;
-    end if;
-    select x.pricing into p
-      from public._shift_budget_target(r.tenant_id, r.client_id, 'aged_care', null, r.service_type, r.shift_date,
-                                       1, r.unit_price, r.unit_price) x;
-    insert into public.budget_ledger
-      (tenant_id, client_id, funding_bucket_id, entry_type, amount, source_type, source_id, shift_id, invoice_id,
-       idempotency_key, description, created_by, pricing)
-    values
-      (r.tenant_id, r.client_id, (t->>'budget_bucket_id')::uuid, 'debit', (t->>'budget_target')::numeric, 'shift',
-       r.id, r.id, nullif(t->>'invoice_id', '')::uuid, 'debit:shift:' || r.id::text,
-       'Shift debit posted when the quarter''s budget was provisioned', _actor, p)
-    on conflict (idempotency_key) where idempotency_key is not null do nothing;
-    if found then
-      v_n := v_n + 1;
-      perform public._reconcile_shift_charges(r.id, 'quarter provisioned', _actor);
-    end if;
+    begin
+      t := public._shift_charge_target(r.id);
+      if nullif(t->>'budget_bucket_id', '') is null or coalesce((t->>'budget_target')::numeric, 0) <= 0 then
+        continue;
+      end if;
+      v_id := null;
+      insert into public.budget_ledger
+        (tenant_id, client_id, funding_bucket_id, entry_type, amount, source_type, source_id, shift_id, invoice_id,
+         idempotency_key, description, created_by)
+      values
+        (r.tenant_id, r.client_id, (t->>'budget_bucket_id')::uuid, 'debit', (t->>'budget_target')::numeric, 'shift',
+         r.id, r.id, nullif(t->>'invoice_id', '')::uuid, 'debit:shift:' || r.id::text,
+         'Shift debit posted when the quarter''s budget was provisioned', _actor)
+      on conflict (idempotency_key) where idempotency_key is not null do nothing
+      returning id into v_id;
+      if v_id is not null then
+        if nullif(t->>'budget_pricing', 'null') is not null then
+          insert into public.budget_ledger_pricing (ledger_id, tenant_id, pricing) values (v_id, r.tenant_id, t->'budget_pricing');
+        end if;
+        v_n := v_n + 1;
+        update public.shift_alerts
+           set status = 'resolved', resolved_at = now(), resolved_by = _actor, updated_at = now(),
+               resolution_notes = 'Debited when the quarter''s Support at Home budget was provisioned'
+         where shift_id = r.id and alert_type = 'budget_not_provisioned' and status = 'open';
+        if coalesce((t->>'budget_estimated')::boolean, false) then
+          perform public._raise_shift_alert(r.tenant_id, r.id, r.client_id, null,
+            'budget_debit_estimated', 'low', 'Budget debited at the full price',
+            format('%s: the Support at Home subsidy could not be worked out, so the budget was debited the full price of %s when the quarter was provisioned',
+                   r.shift_date, t->>'budget_target'));
+        end if;
+        perform public._reconcile_shift_charges(r.id, 'quarter provisioned', _actor);
+      end if;
+    exception when others then
+      perform public._raise_shift_alert(r.tenant_id, r.id, r.client_id, null,
+        'budget_debit_failed', 'medium', 'Shift not debited when the quarter was provisioned',
+        format('%s: %s', r.shift_date, sqlerrm));
+    end;
   end loop;
   return v_n;
 end $$;
