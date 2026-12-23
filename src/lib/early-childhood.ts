@@ -44,6 +44,14 @@ export function disciplineLabel(d: string | null | undefined): string {
   return (EC_DISCIPLINE_LABEL as Record<string, string>)[d] ?? d;
 }
 
+/** A YYYY-MM-DD day as "4 Dec 2026", read as a calendar date (never shifted by a time zone). */
+export function fmtDay(iso: string | null | undefined): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? "");
+  if (!m) return "-";
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}
+
 /** The age limit the server enforces for naming a key worker (younger than 9). */
 export const EC_AGE_LIMIT = 9;
 
@@ -64,6 +72,7 @@ export type EcTeamMember = {
   employee_id: string;
   name: string;
   discipline: string | null;
+  qualification: string | null;
   is_key_worker: boolean;
 };
 
@@ -84,6 +93,8 @@ export type EcContribution = {
   discipline: string;
   goal_id: string | null;
   progress: string;
+  baseline: string | null;
+  outcome_measure: string | null;
   recommendations: string | null;
   updated_at: string;
 };
@@ -103,6 +114,8 @@ export type EcReport = {
   period_end: string;
   status: "draft" | "final";
   summary: string | null;
+  next_steps: string | null;
+  people_involved: string | null;
   finalised_at: string | null;
   finalised_by_name: string | null;
   contributions: EcContribution[];
@@ -112,8 +125,10 @@ export type EcReport = {
 
 export type EcCollated = {
   child_name: string;
-  key_worker: { employee_id: string; name: string; discipline: string | null } | null;
-  team: Array<{ employee_id: string; name: string; discipline: string | null; is_key_worker: boolean }>;
+  ndis_number_mask: string | null;
+  services_started: string | null;
+  key_worker: { employee_id: string; name: string; discipline: string | null; qualification: string | null } | null;
+  team: Array<{ employee_id: string; name: string; discipline: string | null; qualification: string | null; is_key_worker: boolean }>;
   goals: Array<EcGoal & { contributions: EcContribution[] }>;
   general: EcContribution[];
 };
@@ -162,6 +177,7 @@ export function ecError(message: string | null | undefined): string {
     [/ec_owner_not_on_team/, "The person responsible must be on the child's team."],
     [/ec_text_too_long/, "That text is too long."],
     [/ec_text_required/, "Fill in the text first."],
+    [/ec_bad_status/, "Choose a status from the list."],
     [/ec_not_found/, "Not found, or not in your organisation."],
   ];
   for (const [re, words] of known) if (re.test(m)) return words;
@@ -177,9 +193,12 @@ async function call<T>(fn: string, args: Record<string, unknown>): Promise<T> {
 export const ecApi = {
   workspace: (clientId: string) => call<EcWorkspace>("ec_child_workspace", { p_client_id: clientId }),
   myChildren: () => call<EcMyChild[]>("ec_my_children", {}),
-  setTeamMember: (a: { clientId: string; employeeId: string; discipline: string | null; keyWorker: boolean }) =>
+  setTeamMember: (a: {
+    clientId: string; employeeId: string; discipline: string | null; qualification: string | null; keyWorker: boolean;
+  }) =>
     call<string>("set_ec_team_member", {
-      p_client_id: a.clientId, p_employee_id: a.employeeId, p_discipline: a.discipline, p_key_worker: a.keyWorker,
+      p_client_id: a.clientId, p_employee_id: a.employeeId, p_discipline: a.discipline,
+      p_qualification: a.qualification, p_key_worker: a.keyWorker,
     }),
   saveGoalPart: (a: {
     partId: string | null; goalId: string; discipline: string; ownerEmployeeId: string | null;
@@ -193,12 +212,18 @@ export const ecApi = {
     call<string>("open_ec_team_report", {
       p_client_id: a.clientId, p_period_start: a.periodStart, p_period_end: a.periodEnd, p_title: a.title,
     }),
-  saveContribution: (a: { reportId: string; goalId: string | null; progress: string; recommendations: string | null }) =>
+  saveContribution: (a: {
+    reportId: string; goalId: string | null; progress: string; baseline: string | null;
+    outcomeMeasure: string | null; recommendations: string | null;
+  }) =>
     call<string>("save_ec_report_contribution", {
-      p_report_id: a.reportId, p_goal_id: a.goalId, p_progress: a.progress, p_recommendations: a.recommendations,
+      p_report_id: a.reportId, p_goal_id: a.goalId, p_progress: a.progress, p_baseline: a.baseline,
+      p_outcome_measure: a.outcomeMeasure, p_recommendations: a.recommendations,
     }),
-  finaliseReport: (a: { reportId: string; summary: string }) =>
-    call<void>("finalise_ec_team_report", { p_report_id: a.reportId, p_summary: a.summary }),
+  finaliseReport: (a: { reportId: string; summary: string; nextSteps: string | null; peopleInvolved: string | null }) =>
+    call<void>("finalise_ec_team_report", {
+      p_report_id: a.reportId, p_summary: a.summary, p_next_steps: a.nextSteps, p_people_involved: a.peopleInvolved,
+    }),
   deleteReport: (reportId: string) => call<void>("delete_ec_team_report", { p_report_id: reportId }),
 };
 
@@ -210,7 +235,10 @@ export const ecApi = {
 export type EcReportSection = {
   heading: string;
   parts: Array<{ discipline: string; owner: string | null; strategy: string; routine: string | null; status: string }>;
-  entries: Array<{ who: string; discipline: string; progress: string; recommendations: string | null }>;
+  entries: Array<{
+    who: string; discipline: string; progress: string; baseline: string | null; outcome: string | null;
+    recommendations: string | null;
+  }>;
 };
 
 export function collateReport(report: EcReport, liveGoals: EcGoal[]): EcReportSection[] {
@@ -222,7 +250,8 @@ export function collateReport(report: EcReport, liveGoals: EcGoal[]): EcReportSe
     ? report.collated.general
     : report.contributions.filter((c) => c.goal_id === null || !liveGoals.some((g) => g.id === c.goal_id));
   const entry = (c: EcContribution) => ({
-    who: c.name, discipline: disciplineLabel(c.discipline), progress: c.progress, recommendations: c.recommendations,
+    who: c.name, discipline: disciplineLabel(c.discipline), progress: c.progress, baseline: c.baseline,
+    outcome: c.outcome_measure, recommendations: c.recommendations,
   });
   const sections: EcReportSection[] = goals.map((g) => ({
     heading: g.goal_text,

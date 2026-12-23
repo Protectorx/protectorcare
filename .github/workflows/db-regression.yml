@@ -137,6 +137,7 @@ jobs:
             fix_first_hardening_regression.sql \
             roster_flags_regression.sql \
             care_plan_intake_regression.sql \
+            early_childhood_key_worker_regression.sql \
             service_agreement_register_regression.sql \
             plan_reviews_regression.sql \
             billing_runs_regression.sql \

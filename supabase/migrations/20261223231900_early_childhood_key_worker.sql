@@ -74,6 +74,16 @@ declare
   c record;
   v_age int;
 begin
+  -- Only staff (or the server itself, with no signed-in user) set a discipline, a qualification or the key worker,
+  -- whatever path the write takes. SEC1 limits client_assignments writes to staff too; this holds without it.
+  if (tg_op = 'INSERT' and (new.discipline is not null or new.qualification is not null or new.is_key_worker))
+     or (tg_op = 'UPDATE' and (new.discipline is distinct from old.discipline
+                               or new.qualification is distinct from old.qualification
+                               or new.is_key_worker is distinct from old.is_key_worker)) then
+    if auth.uid() is not null and not public.is_tenant_staff(auth.uid()) then
+      raise exception 'ec_not_staff: only a manager or administrator can change the child''s team' using errcode = '42501';
+    end if;
+  end if;
   if not new.is_active then
     new.is_key_worker := false;
   end if;
