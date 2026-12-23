@@ -11,14 +11,29 @@
 // from the file's own ALL row when there is one; otherwise it is marked approximate (participants summed, providers
 // the largest single breakdown, rates averaged).
 //
-// Column names are matched by pattern, not exact text: the files use compact names (e.g. "SrvcDstrctNm",
-// "PrtcpntCnt") and the Explore Data tool plain ones ("Service district", "Participant count"). Small counts the
-// NDIA suppresses ("<11", "<5") and blanks are read as unknown, never as zero.
+// Column names are matched by pattern, not exact text: the files use compact names and the Explore Data tool plain
+// ones ("Service district", "Participant count"). Checked on 2026-12-23 against the September 2026 files and their
+// data rules (owner-approved download; nothing from them is committed):
+//   Participant numbers and plan budgets: RprtDt, StateCd, SrvcDstrctNm, DsbltyGrpNm, AgeBnd, SuppClass,
+//     AvgAnlsdCmtdSuppBdgt, ActvPrtcpnt
+//   Active providers: RprtDt, StateCd, SrvcDstrctNm, DsbltyGrpNm, AgeBnd, SuppClass, PrvdrCnt
+//   Market Concentration: RprtDt, StateCd, SrvcDstrctNm, SuppClass, PymntShareOfTop10, PymntBnd
+//   Utilisation of plan budgets: RprtDt, StateCd, SrvcDstrctNm, DsbltyGrpNm, AgeBnd, SILorSDA, suppclass, Utlstn
+// What the files do that matters here:
+//   - each named district appears twice, under its state and again under StateCd "ALL": the "ALL" copy is skipped;
+//   - "ALL" marks a total in every breakdown column (SILorSDA too); low counts in a breakdown are altered or shown
+//     as "<11", "<21" and so on, while totals are not (the data rules), so a total row is used where there is one;
+//   - Market Concentration holds every quarter since 2019 and names districts "District~STATE": only its latest
+//     quarter is read, and the suffix is dropped;
+//   - support classes are spelt "CapacityBuilding" in one file and "Capacity Building" in others;
+//   - "Missing", "MIS", "State_Missing", "SuppClass_Missing" rows are left out.
+// Suppressed counts and blanks are read as unknown, never as zero.
 //
 // Nothing here downloads anything: the panel reads files the user chooses.
 import Papa from "papaparse";
 
 export type DatasetKind = "participants" | "providers" | "concentration" | "utilisation";
+export const ALL_CLASSES = "All support classes";
 export type Field = "reportDate" | "state" | "district" | "disability" | "ageBand" | "supportClass"
   | "participants" | "avgBudget" | "providers" | "top10Share" | "utilisation";
 
@@ -76,6 +91,12 @@ export function num(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** The bound in a value written "<N" (a suppressed or privacy-modified count: "<11", or "<12729" for a total), or null. */
+export function below(v: unknown): number | null {
+  const m = /^<\s*([\d,.]+)$/.exec(String(v ?? "").trim());
+  return m ? num(m[1]) : null;
+}
+
 /** A share or rate as a fraction (0.42), whether written 0.42, 42 or 42%. */
 export function rate(v: unknown): number | null {
   const s = String(v ?? "").trim();
@@ -85,12 +106,41 @@ export function rate(v: unknown): number | null {
 }
 
 const isAll = (v: unknown) => /^(all|total|all\s+\w+|)$/i.test(String(v ?? "").trim());
+const isMissing = (v: unknown) => /(^|_)(missing|mis)$/i.test(String(v ?? "").trim());
 
-export const ALL_CLASSES = "All support classes";
+const MONTHS: Record<string, string> = { JAN: "01", FEB: "02", MAR: "03", APR: "04", MAY: "05", JUN: "06", JUL: "07", AUG: "08", SEP: "09", OCT: "10", NOV: "11", DEC: "12" };
+/** A report date as YYYY-MM-DD for comparing ("30SEP2026", "30/09/2026", "2026-09-30"); the text itself otherwise. */
+export function dateKey(v: string): string {
+  const s = v.trim().toUpperCase();
+  let m = /^(\d{1,2})([A-Z]{3})(\d{4})$/.exec(s);
+  if (m && MONTHS[m[2]]) return `${m[3]}-${MONTHS[m[2]]}-${m[1].padStart(2, "0")}`;
+  m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
+  if (m) return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  return s;
+}
+
+/** One spelling per support class ("CapacityBuilding" and "Capacity Building" are the same class). */
+export function canonicalClass(v: string): string {
+  const k = v.toLowerCase().replace(/[^a-z]/g, "");
+  if (isAll(v)) return ALL_CLASSES;
+  if (k === "core" || k === "coresupports") return "Core";
+  if (k === "capital" || k === "capitalsupports") return "Capital";
+  if (k === "capacitybuilding" || k === "capacitybuildingsupports") return "Capacity Building";
+  return v.trim();
+}
+
+/** "Central Coast~NSW" -> "Central Coast". */
+const districtName = (v: string) => v.split("~")[0].trim();
+export const districtKey = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, "");
+
 
 /** One measure of one district and class: the file's own ALL row, and running figures of the breakdown rows. */
 export interface Acc {
   total?: number | null;
+  /** the total row read "<N": fewer than N */
+  totalBelow?: number;
   sum: number;
   max: number | null;
   n: number;
@@ -102,7 +152,9 @@ export interface ParsedDataset {
   fileName: string;
   reportDate: string | null;
   rows: number;
-  /** "state|district|class" -> measure -> accumulator */
+  /** district key (letters and digits) -> the name as this file writes it */
+  names: Record<string, string>;
+  /** "state|district key|class" -> measure -> accumulator */
   cells: Record<string, Partial<Record<"participants" | "avgBudget" | "providers" | "top10Share" | "utilisation", Acc>>>;
 }
 
@@ -123,33 +175,56 @@ export function parseNdiaCsv(text: string, fileName: string): ParseResult {
   if (!kind) {
     return { ok: false, fileName, message: `Not one of the NDIA market data files this panel reads. Columns found: ${headers.join(", ") || "none"}. Expected a service district column and one of: participant count, active provider count, top 10 provider share, utilisation.` };
   }
-  const ds: ParsedDataset = { kind, fileName, reportDate: null, rows: 0, cells: {} };
-  const dates = new Set<string>();
+  const ds: ParsedDataset = { kind, fileName, reportDate: null, rows: 0, names: {}, cells: {} };
+  // only the latest quarter in the file (Market Concentration carries every quarter since 2019)
+  let latest: string | null = null;
+  if (map.reportDate) {
+    for (const r of parsed.data) {
+      const d = String(r[map.reportDate] ?? "").trim();
+      if (d && (latest == null || dateKey(d) > dateKey(latest))) latest = d;
+    }
+  }
+  // breakdown columns: disability and age, and any other column with "ALL" totals (SILorSDA); not an attribute
+  // such as PymntBnd, which has no "ALL"
+  const known = new Set(Object.values(map));
+  const breakdowns = [map.disability, map.ageBand, ...headers.filter((h) => !known.has(h) && parsed.data.some((r) => isAll(r[h]) && String(r[h] ?? "").trim() !== ""))]
+    .filter((h): h is string => !!h);
   for (const r of parsed.data) {
-    const district = String(r[map.district!] ?? "").trim();
-    if (!district) continue;
+    if (latest && map.reportDate && String(r[map.reportDate] ?? "").trim() !== latest) continue;
+    const district = districtName(String(r[map.district!] ?? ""));
+    if (!district || isMissing(district)) continue;
     const state = map.state ? String(r[map.state] ?? "").trim() : "";
-    const cls = map.supportClass ? String(r[map.supportClass] ?? "").trim() : "";
-    const breakdownAll = (!map.disability || isAll(r[map.disability])) && (!map.ageBand || isAll(r[map.ageBand]));
-    const cellKey = `${state}|${district}|${isAll(cls) ? ALL_CLASSES : cls}`;
+    // a named district repeated under state "ALL" is a copy of its own state's row
+    if (map.state && (isMissing(state) || (/^all$/i.test(state) && !isAll(district)))) continue;
+    const rawCls = map.supportClass ? String(r[map.supportClass] ?? "").trim() : "";
+    if (isMissing(rawCls)) continue;
+    const breakdownAll = breakdowns.every((h) => isAll(r[h]));
+    // the files spell some districts differently ("Caboolture/Strathpine", "Caboolture-Strathpine"): match on letters
+    const dKey = districtKey(district);
+    ds.names[dKey] ??= district;
+    const cellKey = `${state}|${dKey}|${canonicalClass(rawCls)}`;
     const cell = (ds.cells[cellKey] ??= {});
     for (const m of MEASURES[kind]) {
       const col = map[m];
       if (!col) continue;
       const v = m === "top10Share" || m === "utilisation" ? rate(r[col]) : num(r[col]);
       const a = (cell[m] ??= acc());
-      if (breakdownAll) a.total = v;
+      if (breakdownAll) {
+        a.total = v;
+        const b = v == null ? below(r[col]) : null;
+        if (b != null) a.totalBelow = b; else delete a.totalBelow;
+      }
       else if (v != null) { a.sum += v; a.max = a.max == null ? v : Math.max(a.max, v); a.n++; }
     }
-    if (map.reportDate && r[map.reportDate]) dates.add(String(r[map.reportDate]).trim());
     ds.rows++;
   }
   if (ds.rows === 0) return { ok: false, fileName, message: "The file has the right columns but no rows with a service district." };
-  ds.reportDate = [...dates].sort().pop() ?? null;
+  ds.reportDate = latest;
   return { ok: true, dataset: ds };
 }
 
-export interface Figure { value: number | null; approximate: boolean }
+/** A figure; when the NDIA wrote it as "<N", value is null and below is N. */
+export interface Figure { value: number | null; approximate: boolean; below?: number }
 export interface DistrictSummary {
   state: string;
   district: string;
@@ -165,7 +240,11 @@ export interface DistrictSummary {
 /** One measure of a cell: the ALL row when the file has one, else combined from the breakdown, marked approximate. */
 function figure(a: Acc | undefined, combine: "sum" | "max" | "mean"): Figure {
   if (!a) return { value: null, approximate: false };
-  if (a.total !== undefined) return { value: a.total ?? null, approximate: false };
+  if (a.total !== undefined) {
+    return a.total == null && a.totalBelow != null
+      ? { value: null, approximate: false, below: a.totalBelow }
+      : { value: a.total ?? null, approximate: false };
+  }
   if (!a.n) return { value: null, approximate: false };
   const v = combine === "sum" ? a.sum : combine === "max" ? a.max : a.sum / a.n;
   return { value: v, approximate: true };
@@ -186,9 +265,16 @@ export function summarise(datasets: ParsedDataset[]): DistrictSummary[] {
     }
     return { value: null, approximate: false };
   };
+  // a district's name as the participants file writes it, else the providers file, and so on
+  const ORDER: DatasetKind[] = ["participants", "providers", "utilisation", "concentration"];
+  const nameOf = (dk: string) => {
+    for (const kind of ORDER) { const n = byKind.get(kind)?.names?.[dk]; if (n) return n; }
+    return dk;
+  };
   const out: DistrictSummary[] = [];
   for (const k of keys) {
-    const [state, district, supportClass] = k.split("|");
+    const [state, dk, supportClass] = k.split("|");
+    const district = nameOf(dk);
     if (isAll(district) || /^(all|national|australia)$/i.test(district)) continue;
     const participants = pick("participants", k);
     const providers = pick("providers", k);
@@ -212,6 +298,5 @@ export function supportClassOfItem(item: string | null | undefined): string | nu
 
 /** The support class names a file uses that match one of ours ("Core" also matches "Core Supports"). */
 export function matchingClasses(available: string[], ours: string[]): string[] {
-  const k = (s: string) => s.toLowerCase().replace(/[^a-z]/g, "").replace(/supports?$/, "");
-  return available.filter((a) => ours.some((o) => k(a) === k(o)));
+  return available.filter((a) => a !== ALL_CLASSES && ours.some((o) => canonicalClass(a) === canonicalClass(o)));
 }

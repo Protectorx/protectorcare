@@ -70,6 +70,15 @@ describe("Market data panel", () => {
     expect(screen.getByText(/"~" is combined from the file's breakdown/)).toBeInTheDocument();
   });
 
+  it("shows a count the NDIA gives only as an upper bound as \"<N\"", async () => {
+    renderPanel();
+    await upload([file("participants.csv", PARTICIPANTS), file("providers.csv", PROVIDERS)]);
+    await waitFor(() => expect(screen.getByTestId("ndia-market-table")).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText("State"), { target: { value: "ACT" } });
+    fireEvent.change(screen.getByLabelText("Support class"), { target: { value: "All support classes" } });
+    expect(bodyRows()).toEqual([["Gamma Territory", "<4,321", "120", "—", "—", "—", "$78,000"]]);
+  });
+
   it("sorts by a column, most first, and back", async () => {
     renderPanel();
     await upload([file("participants.csv", PARTICIPANTS), file("providers.csv", PROVIDERS)]);

@@ -16,7 +16,8 @@ import {
   type DistrictSummary, type Figure, type ParsedDataset,
 } from "@/lib/ndia-market";
 
-const STORE_VERSION = 1;
+// 2: datasets carry district names, keyed by their letters (v1 summaries are dropped)
+const STORE_VERSION = 2;
 export const storeKey = (tenantId: string) => `ndia-market:v${STORE_VERSION}:${tenantId}`;
 
 function load(tenantId: string | undefined): ParsedDataset[] {
@@ -59,7 +60,7 @@ const whole = new Intl.NumberFormat("en-AU", { maximumFractionDigits: 0 });
 const oneDp = new Intl.NumberFormat("en-AU", { maximumFractionDigits: 1, minimumFractionDigits: 1 });
 const money = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD", maximumFractionDigits: 0 });
 function show(key: SortKey, f: Figure): string {
-  if (f.value == null) return "—";
+  if (f.value == null) return f.below != null ? `<${key === "avgBudget" ? money.format(f.below) : whole.format(f.below)}` : "—";
   const s = key === "participantsPerProvider" ? oneDp.format(f.value)
     : key === "top10Share" || key === "utilisation" ? `${Math.round(f.value * 100)}%`
     : key === "avgBudget" ? money.format(f.value)
@@ -242,7 +243,8 @@ export function NdiaMarketPanel() {
             </Table>
             {rows.length === 0 && <p className="text-sm text-muted-foreground">No districts for this state and support class.</p>}
             <p className="text-xs text-muted-foreground">
-              Source: NDIA public data. "—" is a figure the NDIA suppresses (small numbers) or a file you have not loaded.
+              Source: NDIA public data. "&lt;11" (and other "&lt;" figures) is a count the NDIA gives only as an upper bound,
+              to protect participants' privacy. "—" is a figure that is blank or from a file you have not loaded.
               {anyApprox && " \"~\" is combined from the file's breakdown because it has no total row for that district: participants added up, providers the largest group, rates averaged."}
             </p>
           </>
