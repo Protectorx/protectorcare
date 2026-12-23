@@ -625,6 +625,16 @@ begin
   return v;
 end $f$;
 -- a delivered visit (as postgres): rostered, checked in at the client's address, completed (stages a claim)
+-- From 1 January 2027 a platform worker needs a current clearance for NDIS supports (20261223235300). The suite's own
+-- platform workers (space and legacy) hold one, so what is tested here is the claim path, whatever the date. Called as the
+-- owner after each round adds workers.
+create or replace function pg_temp.tl_clear_platform_workers() returns void language sql as $f$
+  insert into public.screening_records (tenant_id, employee_id, state, check_number, expiry_date)
+  select e.tenant_id, e.id, 'cleared', 'TL-' || left(e.id::text, 8), current_date + 1800
+    from public.employees e
+   where e.full_name like 'TL %' and public._works_through_platform(e.id)
+     and not exists (select 1 from public.screening_records s where s.employee_id = e.id);
+$f$;
 create or replace function pg_temp.tl_visit(_tenant uuid, _client uuid, _plan uuid, _emp uuid, _entity uuid, _d date,
                                             _start time, _end time, _item text, _service text) returns uuid
 language plpgsql as $f$
@@ -910,6 +920,7 @@ begin
     returning id into v_emp_a;
   insert into public.employees (tenant_id, full_name, is_active, hire_date) values (v_t1, 'TL Legacy Worker B', true, current_date - 200)
     returning id into v_emp_b;
+  perform pg_temp.tl_clear_platform_workers();
 
   -- the visits
   sp1 := pg_temp.tl_visit(v_t, v_alice, v_pa, v_e_space, v_ent, w2,      '09:00', '11:00', v_item, null);
@@ -3876,6 +3887,7 @@ begin
   insert into public.user_roles (user_id, role) values (v_wk, 'employee') on conflict do nothing;
   insert into public.employees (tenant_id, full_name, is_active, provider_id, subcontractor_entity_id, user_id)
   values (v_t, 'TL Round4 Space Worker', true, v_ent_prov, v_ent, v_wk) returning id into v_e_r4s;
+  perform pg_temp.tl_clear_platform_workers();
   insert into public.employees (tenant_id, full_name, is_active, provider_id) values (v_t, 'TL Round4 P1 Worker', true, v_prov1)
     returning id into v_e_r4p;
   insert into public.document_compliance (tenant_id, employee_id, document_type, document_name, status, expiry_date, blocks_shifts)
@@ -4333,6 +4345,7 @@ begin
     returning id into v_e_r5in2;
   insert into public.employees (tenant_id, full_name, is_active, provider_id, subcontractor_entity_id)
   values (v_t, 'TL Round5 Space Worker', true, v_ent_prov, v_ent) returning id into v_e_r5s;
+  perform pg_temp.tl_clear_platform_workers();
   if v_patr5 is null or v_plan5 is null or v_prov5b is null or v_e_r5a is null or v_e_r5p2 is null or v_e_r5in is null
      or v_e_r5in2 is null or v_e_r5s is null then
     fails := fails || coalesce('[Y fixture: the round-5 participant or workers] ', '[Y fixture (failed; its message had a NULL)] ');
@@ -5328,6 +5341,7 @@ begin
     returning id into v_e_r7in;
   insert into public.employees (tenant_id, full_name, is_active, provider_id, subcontractor_entity_id)
   values (v_t, 'TL Round7 Space Worker', true, v_ent_prov, v_ent) returning id into v_e_r7s;
+  perform pg_temp.tl_clear_platform_workers();
   -- D23 / B03: a price-guide-only item whose number (tab) and name (tab, NBSP) are padded, one whose name is blank, and a
   -- PAPL item whose name is padded (BOM, ideographic space)
   insert into public.ndis_price_guide (tenant_id, support_item_number, support_item_name, unit, price_national, effective_from, gst_treatment)
