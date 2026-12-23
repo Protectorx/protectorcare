@@ -91,9 +91,15 @@ describe("helpers", () => {
   });
 
   it("local date is the browser's calendar date, not UTC", () => {
-    // 23 Dec 2026 08:00 in Sydney is still 22 Dec in UTC; the date parts come from the local clock.
-    const d = new Date(2026, 11, 23, 8, 0, 0);
-    expect(localIsoDate(d)).toBe("2026-12-23");
+    // 1 Jan 2027 08:00 in Sydney is still 31 Dec 2026 in UTC; the date parts come from the local clock.
+    const tz = process.env.TZ;
+    process.env.TZ = "Australia/Sydney";
+    try {
+      const d = new Date("2026-12-31T21:00:00Z");
+      expect(localIsoDate(d)).toBe("2027-01-01");
+    } finally {
+      if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
+    }
   });
 });
 
