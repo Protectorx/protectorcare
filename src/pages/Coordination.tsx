@@ -14,7 +14,9 @@ import CarePlansTab from "@/components/client-management/CarePlansTab";
 import GoalsTracker from "@/components/client-management/GoalsTracker";
 import CarePlanSupportsEditor from "@/components/client-management/CarePlanSupportsEditor";
 import EMARTab from "@/components/client-management/EMARTab";
+import RiskAssessmentsTab from "@/components/client-management/RiskAssessmentsTab";
 import { useCaseload, useClientOverview, useClientTimeline, useCoordinationAccess } from "@/hooks/use-coordination";
+import { useUrlTab } from "@/hooks/use-url-tab";
 import {
   filterCaseload, formatDate, formatMoney, formatWindow, planStatusLabel, sortAlerts, sortCaseload,
   type CaseloadAlert, type CaseloadRow, type FundingLine,
@@ -54,6 +56,8 @@ export default function Coordination() {
   const open = (id: string | null) => {
     const next = new URLSearchParams(params);
     if (id) next.set("client", id); else next.delete("client");
+    // a tab named by an earlier link (?tab=risks) is not carried to the next participant
+    next.delete("tab");
     setParams(next);
   };
 
@@ -101,7 +105,7 @@ export default function Coordination() {
 
             <div className="min-w-0">
               {selected ? (
-                <ClientRecord row={selected} onBack={() => open(null)} />
+                <ClientRecord key={selected.client_id} row={selected} onBack={() => open(null)} />
               ) : clientId ? (
                 <Card><CardContent className="py-10 text-center text-sm text-muted-foreground">
                   That participant isn't on your current caseload (the assignment may have ended or not started yet).
@@ -153,9 +157,13 @@ function CaseloadItem({ r, active, onOpen }: { r: CaseloadRow; active: boolean; 
   );
 }
 
+const RECORD_TABS = ["plan", "goals", "meds", "risks", "timeline", "funding"];
+
 function ClientRecord({ row, onBack }: { row: CaseloadRow; onBack: () => void }) {
   const { data: overview, error, refetch, isFetching, isLoading } = useClientOverview(row.client_id);
+  // ?tab= opens a tab directly (the risk-assessment review alert links to ?tab=risks), also when this record is open
   const [tab, setTab] = useState("plan");
+  useUrlTab((t) => { if (RECORD_TABS.includes(t)) setTab(t); });
   const alerts = sortAlerts(row.alerts);
 
   return (
@@ -198,6 +206,7 @@ function ClientRecord({ row, onBack }: { row: CaseloadRow; onBack: () => void })
           <TabsTrigger value="plan">Care plan</TabsTrigger>
           <TabsTrigger value="goals">Goals &amp; supports</TabsTrigger>
           <TabsTrigger value="meds">Medication chart</TabsTrigger>
+          <TabsTrigger value="risks">Risk assessments</TabsTrigger>
           <TabsTrigger value="timeline">Notes &amp; timeline</TabsTrigger>
           <TabsTrigger value="funding">Funding</TabsTrigger>
         </TabsList>
@@ -221,6 +230,9 @@ function ClientRecord({ row, onBack }: { row: CaseloadRow; onBack: () => void })
         </TabsContent>
         <TabsContent value="meds" className="mt-4">
           <EMARTab key={row.client_id} clientId={row.client_id} chartOnly />
+        </TabsContent>
+        <TabsContent value="risks" className="mt-4">
+          <RiskAssessmentsTab key={row.client_id} clientId={row.client_id} />
         </TabsContent>
         <TabsContent value="timeline" className="mt-4">
           <Timeline clientId={row.client_id} />
