@@ -1,4 +1,4 @@
--- 20261223194000_qualification_checks_follow_the_file: a manager's check (verified_by / verified_at) is of one file.
+-- 20261224000600_qualification_checks_follow_the_file: a manager's check (verified_by / verified_at) is of one file.
 -- Runs in CI against a database built from migrations; everything is rolled back. Fixture names start with 'wup-' /
 -- 'WUP' so they are recognisable.
 --

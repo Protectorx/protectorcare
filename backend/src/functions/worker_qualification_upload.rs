@@ -33,7 +33,7 @@
 //!   cleared (the check was of the previous file), and the employee page offers "Tick off" for any unchecked
 //!   certificate that has a file, AI read or not (`src/components/employees/QualificationCheck.tsx`; it offered it
 //!   only beside an AI read, which this stack does not write). The tick names the file the page showed
-//!   (`verify_employee_qualification(_qualification_id, _document_url)`, migration `20261223194000_qualification_checks_follow_the_file`): a file filed
+//!   (`verify_employee_qualification(_qualification_id, _document_url)`, migration `20261224000600_qualification_checks_follow_the_file`): a file filed
 //!   here after the manager's page loaded, or while the tick waits on this transaction's row lock, makes the tick
 //!   fail (`certificate_changed`), so no check is given to a file the manager did not see. `ai_read` and
 //!   `ai_read_at` are cleared too (they describe the previous file: left in place, the employee page would show the
@@ -45,7 +45,7 @@
 //!   no file, "<worker> uploaded a new <type>" for one that had, then " — its check was cleared; tick it off when
 //!   checked." if a manager had ticked it off, else " — tick it off when checked.", as
 //!   `worker_mobile_set_qualification_ai_read` words it), in the same transaction as the new `document_url`, as the
-//!   service. (Migration `20261223194000_qualification_checks_follow_the_file` reserves the action's name for the server, and has
+//!   service. (Migration `20261224000600_qualification_checks_follow_the_file` reserves the action's name for the server, and has
 //!   `set_qualification_document_url` do the same for a worker's own file changed through a web login.)
 //! - **The file's bytes must match its declared type**: PDF, JPEG and PNG as for "Other documents"
 //!   (`crate::worker_document`), HEIC and HEIF by their `ftyp` box (there was no check). Otherwise 400 "That file
