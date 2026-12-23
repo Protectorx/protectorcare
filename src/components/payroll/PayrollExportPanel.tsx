@@ -220,10 +220,13 @@ export default function PayrollExportPanel() {
                       <TableRow key={r.worker.employeeId}>
                         <TableCell>{name}{r.worker.isCasual && <Badge variant="outline" className="ml-2">casual</Badge>}</TableCell>
                         <TableCell>
-                          {r.worker.payrollId || (
-                            // Set on the worker's profile (P13); the export refuses the file until it is.
-                            <Link to={`/hr/employees/${r.worker.employeeId}`} className="text-destructive underline"
-                              aria-label={`Set the payroll ID of ${r.worker.fullName}`}>missing: set it</Link>
+                          {/* Set and changed on the worker's profile (P13); opens in a new tab so this export stays loaded. */}
+                          {r.worker.payrollId?.trim() ? (
+                            <Link to={`/hr/employees/${r.worker.employeeId}`} target="_blank" rel="noreferrer" className="underline"
+                              aria-label={`${r.worker.payrollId.trim()}: change the payroll ID of ${r.worker.fullName}`}>{r.worker.payrollId.trim()}</Link>
+                          ) : (
+                            <Link to={`/hr/employees/${r.worker.employeeId}`} target="_blank" rel="noreferrer" className="text-destructive underline"
+                              aria-label={`missing: set it (payroll ID of ${r.worker.fullName})`}>missing: set it</Link>
                           )}
                         </TableCell>
                         <TableCell className="text-right">

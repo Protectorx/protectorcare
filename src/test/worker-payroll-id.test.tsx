@@ -30,10 +30,22 @@ describe("checkPayrollId", () => {
     expect(payrollIdSaveError('duplicate key value violates unique constraint "idx_employees_tenant_external_id"', "EMP-1"))
       .toMatch(/Another worker in your organisation already has payroll ID "EMP-1"/);
     expect(payrollIdSaveError("permission denied", "EMP-1")).toBe("permission denied");
+    // Only that index: another unique refusal keeps its own message.
+    expect(payrollIdSaveError('duplicate key value violates unique constraint "employees_pkey"', "EMP-1")).toMatch(/employees_pkey/);
   });
 });
 
 describe("the profile and the export agree", () => {
+  it("on MYOB's 15-character card ID: a warning on the profile, a refusal in a MYOB file", () => {
+    const id = "x".repeat(MYOB_CARD_ID_MAX + 1);
+    expect(checkPayrollId(id).warning).toMatch(/MYOB/);
+    const myob = buildPayrollFile("myob_business", [{
+      worker: { employeeId: "e1", fullName: "Alex Citizen", payrollId: id, email: null, isCasual: false, weeks: [] },
+      lines: [{ date: "2026-07-06", category: "ordinary", units: 7.6 }],
+      workedHours: 7.6, topUp: 0, notices: [],
+    }] as never, { ordinary: { item: "Base Hourly" } } as never, { start: "2026-07-06", end: "2026-07-12" });
+    expect(myob.errors.some((e) => /Employee Card ID of Alex Citizen .* longer than the 15 characters/.test(e))).toBe(true);
+  });
   // Every ID the profile accepts, the export writes; every one it refuses, the export would refuse too.
   const fileFor = (payrollId: string) => buildPayrollFile("employment_hero", [{
     worker: { employeeId: "e1", fullName: "Alex Citizen", payrollId, email: null, isCasual: false, weeks: [] },
@@ -123,6 +135,24 @@ describe("worker profile: payroll ID", () => {
     expect(screen.getByText(/MYOB Employee Card IDs are at most 15 characters/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Save changes/ }));
     await waitFor(() => expect(update).toHaveBeenCalled());
+  });
+  it("an ID saved earlier that the check would refuse never blocks other edits, and is left as it is", async () => {
+    employeeRow = { ...employeeRow, external_id: "=OLD-1" };
+    at();
+    await screen.findByLabelText("Payroll ID");
+    fireEvent.change(screen.getByDisplayValue("Alex Citizen"), { target: { value: "Alex J Citizen" } });
+    fireEvent.click(screen.getByRole("button", { name: /Save changes/ }));
+    await waitFor(() => expect(update).toHaveBeenCalled());
+    const payload = update.mock.calls[0][2] as Record<string, unknown>;
+    expect(payload.full_name).toBe("Alex J Citizen");
+    expect("external_id" in payload).toBe(false);
+  });
+  it("an unchanged ID is not sent at all", async () => {
+    at();
+    await screen.findByLabelText("Payroll ID");
+    fireEvent.click(screen.getByRole("button", { name: /Save changes/ }));
+    await waitFor(() => expect(update).toHaveBeenCalled());
+    expect("external_id" in (update.mock.calls[0][2] as Record<string, unknown>)).toBe(false);
   });
   it("turns the database's duplicate refusal into a plain message", async () => {
     update.mockRejectedValue(new Error('duplicate key value violates unique constraint "idx_employees_tenant_external_id"'));

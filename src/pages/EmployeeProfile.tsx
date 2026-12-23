@@ -102,8 +102,10 @@ export default function EmployeeProfile() {
     mutationFn: async () => {
       if (!tenant || !user || !id) throw new Error("Not authenticated");
       // The payroll export refuses an ID that would break its file, so the same check runs before saving.
+      const saved = String((employee as any)?.external_id ?? "").trim();
       const pid = checkPayrollId(payrollId);
-      if (pid.error) throw new Error(pid.error);
+      const payrollIdChanged = (pid.value ?? "") !== saved;
+      if (payrollIdChanged && pid.error) throw new Error(pid.error);
       await updateMut("employees", id, {
         full_name: fullName,
         email: email || null,
@@ -113,7 +115,8 @@ export default function EmployeeProfile() {
         salary: salary ? Number(salary) : null,
         schads_level: schadsLevel ? Number(schadsLevel) : null,
         schads_employment_type: schadsEmploymentType || null,
-        external_id: pid.value,
+        // Only when changed: an ID saved earlier (e.g. by the data migration import) never blocks other edits.
+        ...(payrollIdChanged ? { external_id: pid.value } : {}),
       } as any, { tenantId: tenant.id, userId: user.id }).catch((e: any) => {
         throw new Error(payrollIdSaveError(e?.message ?? String(e), pid.value));
       });

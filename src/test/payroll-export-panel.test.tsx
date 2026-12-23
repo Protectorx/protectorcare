@@ -57,7 +57,7 @@ const downloadButton = () => screen.getByRole("button", { name: /download import
 
 describe("PayrollExportPanel", () => {
   it("previews the SCHADS split and holds the file back until every used category has a pay item", async () => {
-    render(<PayrollExportPanel />);
+    render(<MemoryRouter><PayrollExportPanel /></MemoryRouter>);
     fireEvent.click(loadButton());
     await screen.findByText("Alex Citizen");
     // Monday 8h: 7.6 ordinary + 0.4 overtime; Saturday 4h.
@@ -89,12 +89,29 @@ describe("PayrollExportPanel", () => {
     loadResult = d;
     render(<MemoryRouter><PayrollExportPanel /></MemoryRouter>);
     fireEvent.click(loadButton());
-    const link = await screen.findByRole("link", { name: "Set the payroll ID of Alex Citizen" });
+    const link = await screen.findByRole("link", { name: "missing: set it (payroll ID of Alex Citizen)" });
+    expect(link.getAttribute("href")).toBe("/hr/employees/e1");
+    // A new tab, so the loaded export is still here when they come back.
+    expect(link.getAttribute("target")).toBe("_blank");
+  });
+
+  it("an ID that is only spaces counts as missing; a real one links to the profile to change it", async () => {
+    const d = data();
+    d.workers[0] = { ...d.workers[0], payrollId: "   " };
+    loadResult = d;
+    const { unmount } = render(<MemoryRouter><PayrollExportPanel /></MemoryRouter>);
+    fireEvent.click(loadButton());
+    expect(await screen.findByRole("link", { name: /^missing: set it/ })).toBeTruthy();
+    unmount();
+    loadResult = data();
+    render(<MemoryRouter><PayrollExportPanel /></MemoryRouter>);
+    fireEvent.click(loadButton());
+    const link = await screen.findByRole("link", { name: "EMP-1: change the payroll ID of Alex Citizen" });
     expect(link.getAttribute("href")).toBe("/hr/employees/e1");
   });
 
   it("lists weeks that are not approved and pay the file does not carry", async () => {
-    render(<PayrollExportPanel />);
+    render(<MemoryRouter><PayrollExportPanel /></MemoryRouter>);
     fireEvent.click(loadButton());
     await screen.findByText(/Check before you import/);
     expect(screen.getByText(/Jo Casual: the week of 13\/07\/2026 is submitted, not approved/)).toBeTruthy();
@@ -109,7 +126,7 @@ describe("PayrollExportPanel", () => {
   };
 
   it("will not download a file for a period other than the one shown", async () => {
-    render(<PayrollExportPanel />);
+    render(<MemoryRouter><PayrollExportPanel /></MemoryRouter>);
     fireEvent.click(loadButton());
     await screen.findByText("Alex Citizen");
     mapAll();
@@ -121,7 +138,7 @@ describe("PayrollExportPanel", () => {
 
   it("will not write a file while the saved pay items have not loaded", async () => {
     settingsState = { isLoading: false, settingsError: new Error("permission denied for table tenant_settings") };
-    render(<PayrollExportPanel />);
+    render(<MemoryRouter><PayrollExportPanel /></MemoryRouter>);
     fireEvent.click(loadButton());
     await screen.findByText("Alex Citizen");
     mapAll();
@@ -132,7 +149,7 @@ describe("PayrollExportPanel", () => {
   it("says plainly which approved week is not in the file, and still offers the rest", async () => {
     loadResult = { ...data(), mismatches: [{ employeeName: "Jo Casual", weekStart: "2026-07-06",
       approvedHours: 12, approvedRecords: 2, foundHours: 14, foundRecords: 3 }] };
-    render(<PayrollExportPanel />);
+    render(<MemoryRouter><PayrollExportPanel /></MemoryRouter>);
     fireEvent.click(loadButton());
     await screen.findByText(/Jo Casual: the week of 06\/07\/2026 is NOT in the file\. It was approved with 12h in 2 record\(s\), but its attendance now holds 14h in 3/);
     expect(screen.getByText(/the week of Monday 13\/07\/2026 also has 4h on another timesheet/)).toBeTruthy();
@@ -142,14 +159,14 @@ describe("PayrollExportPanel", () => {
 
   it("shows a failed load as an error, with nothing to download", async () => {
     loadResult = new Error("Couldn't load the timesheets for the period: permission denied");
-    render(<PayrollExportPanel />);
+    render(<MemoryRouter><PayrollExportPanel /></MemoryRouter>);
     fireEvent.click(loadButton());
     expect((await screen.findByRole("alert")).textContent).toMatch(/permission denied/);
     expect(screen.queryByRole("button", { name: /download/i })).toBeNull();
   });
 
   it("saves the mapping to the organisation's settings", async () => {
-    render(<PayrollExportPanel />);
+    render(<MemoryRouter><PayrollExportPanel /></MemoryRouter>);
     fireEvent.click(loadButton());
     await screen.findByText("Alex Citizen");
     fireEvent.change(screen.getByLabelText("Pay category external ID for Saturday hours"), { target: { value: "SAT" } });
