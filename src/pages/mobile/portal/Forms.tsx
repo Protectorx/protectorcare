@@ -11,6 +11,9 @@ import { shortDate } from "@/lib/mobile-portal";
 import { MobileAnswers, MobileFormFields } from "@/components/mobile/FormFields";
 import { LoadFail, Spinner, caps, h1, muted, rowBtn, ruled, sub } from "./ui";
 
+/** The day a timestamp falls on here (not in UTC, which is the day before for a morning in Australia). */
+const localDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA");
+
 export default function Forms() {
   const ctx = usePortal();
   const q = usePortalForms();
@@ -37,7 +40,7 @@ export default function Forms() {
               <span>
                 <span style={{ display: "block", fontSize: 14, fontWeight: 600 }}>{f.title}</span>
                 <span style={{ display: "block", fontSize: 12, color: "var(--color-neutral-600)", marginTop: 2 }}>
-                  Sent {shortDate(f.sent_at.slice(0, 10))}{f.due_on ? ` · please answer by ${shortDate(f.due_on)}` : ""}
+                  Sent {shortDate(localDay(f.sent_at))}{f.due_on ? ` · please answer by ${shortDate(f.due_on)}` : ""}
                 </span>
               </span>
               <span aria-hidden>›</span>
@@ -55,7 +58,7 @@ export default function Forms() {
                       onClick={() => setShown(shown === a.id ? null : a.id)}>
                       <span>
                         <span style={{ display: "block", fontSize: 14, fontWeight: 600 }}>{a.title}</span>
-                        <span style={{ display: "block", fontSize: 12, color: "var(--color-neutral-600)", marginTop: 2 }}>Answered {shortDate(a.answered_at.slice(0, 10))}</span>
+                        <span style={{ display: "block", fontSize: 12, color: "var(--color-neutral-600)", marginTop: 2 }}>Answered {shortDate(localDay(a.answered_at))}</span>
                       </span>
                       <span aria-hidden>{shown === a.id ? "–" : "+"}</span>
                     </button>

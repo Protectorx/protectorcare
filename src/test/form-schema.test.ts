@@ -237,16 +237,69 @@ describe("answersForSubmit", () => {
   });
 });
 
-describe("fillableSchema", () => {
+describe("fillableSchema — the database's definition rules, no repairs", () => {
+  const one = (f: Record<string, unknown>) => fillableSchema({ title: "T", fields: [{ key: "a", label: "A", ...f }] });
   it("accepts a stored definition as it is", () => {
     const s = fillableSchema({ title: "T", fields: [{ key: "a", label: "A", type: "short_text", required: true }] });
-    expect(s?.fields[0].key).toBe("a");
+    expect(s?.fields[0]).toMatchObject({ key: "a", type: "short_text", required: true });
+    expect(one({ type: "rating" })?.fields[0]).toMatchObject({ min: 1, max: 5 });
+    expect(one({ type: "rating", min: 0, max: 10 })).not.toBeNull();
+    expect(one({ type: "number", min: 3, max: 3 })).not.toBeNull();
   });
-  it("refuses a definition the validator had to repair, whose keys the database would not recognise", () => {
-    expect(fillableSchema({ title: "T", fields: [{ key: "Bad Key", label: "A", type: "short_text" }] })).toBeNull();
-    expect(fillableSchema({ title: "T", fields: [{ key: "a", label: "A" }, { key: "a", label: "B" }] })).toBeNull();
+  it("refuses what _form_definition_check refuses (each case is a D probe in the SQL suite)", () => {
+    expect(one({ key: "Bad Key", type: "short_text" })).toBeNull();
+    expect(fillableSchema({ title: "T", fields: [{ key: "a", label: "A", type: "short_text" }, { key: "a", label: "B", type: "short_text" }] })).toBeNull();
     expect(fillableSchema({ title: "T", fields: [] })).toBeNull();
     expect(fillableSchema(null)).toBeNull();
+    expect(one({ type: "signature" })).toBeNull();
+    expect(one({})).toBeNull();
+    expect(one({ type: "short_text", label: " \t" })).toBeNull();
+    expect(one({ type: "short_text", required: "yes" })).toBeNull();
+    expect(one({ type: "single_choice", options: ["Only"] })).toBeNull();
+    expect(one({ type: "multi_choice", options: ["One", " "] })).toBeNull();
+    expect(one({ type: "single_choice", options: ["One", 2] })).toBeNull();
+    expect(one({ type: "number", min: "1" })).toBeNull();
+    expect(one({ type: "number", min: 5, max: 1 })).toBeNull();
+    expect(one({ type: "rating", min: 0, max: 100 })).toBeNull();
+    expect(one({ type: "rating", min: 1.5, max: 5 })).toBeNull();
+    expect(one({ type: "rating", min: 5, max: 5 })).toBeNull();
+    expect(fillableSchema({ title: "T", fields: Array.from({ length: 101 }, (_, i) => ({ key: `f${i}`, label: "F", type: "short_text" })) })).toBeNull();
+  });
+  it("accepts every definition the form builder's validator produces", () => {
+    const r = validateFormSchema({
+      title: "T",
+      fields: [
+        { key: "1st visit", label: "First visit", type: "date" },
+        { key: "x".repeat(70), label: "Long", type: "short_text" },
+        { label: "Dup", key: "dup", type: "short_text" }, { label: "Dup 2", key: "dup", type: "short_text" },
+        { label: "Dup 3", key: "dup_3", type: "short_text" },
+        { label: "Scale", type: "rating", min: 0, max: 100 },
+        { label: "Pick", type: "single_choice", options: [" A ", "B", ""] },
+        { label: "Odd", type: "mystery" },
+      ],
+    });
+    expect(r.ok).toBe(true);
+    expect(fillableSchema({ title: r.schema!.title, fields: JSON.parse(JSON.stringify(r.schema!.fields)) })).not.toBeNull();
+  });
+});
+
+describe("normaliseKey and duplicate keys", () => {
+  it("never exceeds 60 characters and never ends in an underscore", () => {
+    expect(normaliseKey("9" + "x".repeat(70))).toHaveLength(60);
+    expect(normaliseKey("9" + "x".repeat(70))).toMatch(/^f_/);
+    expect(normaliseKey("a".repeat(59) + " b")).not.toMatch(/_$/);
+  });
+  it("renames a duplicate to a key no other field holds", () => {
+    const r = validateFormSchema({ title: "T", fields: [
+      { key: "a_3", label: "One", type: "short_text" }, { key: "a", label: "Two", type: "short_text" }, { key: "a", label: "Three", type: "short_text" },
+    ] });
+    const keys = r.schema!.fields.map((f) => f.key);
+    expect(new Set(keys).size).toBe(3);
+  });
+  it("resets a rating scale the screens cannot draw", () => {
+    const r = validateFormSchema({ title: "T", fields: [{ key: "s", label: "S", type: "rating", min: 0, max: 100 }] });
+    expect(r.schema!.fields[0]).toMatchObject({ min: 1, max: 5 });
+    expect(r.warnings.join(" ")).toMatch(/rating range/);
   });
 });
 

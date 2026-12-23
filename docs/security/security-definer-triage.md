@@ -940,7 +940,9 @@ relationship with and only their own shift; office readers and auditors refused)
 `form_cancel_request` (staff only, auditors refused), `mportal_forms` and `mportal_form_answer` (the participant or
 family login through `_mportal_subject`; only requests addressed to that login).
 
-**Not executable by client roles (5):** `_form_definition_check`, `_form_answers_check` (invoker, immutable),
-`_form_snapshot`, `_form_fillable`, `_form_response_record` (definer).
+**Not executable by client roles (9):** `_form_definition_check`, `_form_definition_ok`, `_form_answers_check`,
+`_form_trim`, `_form_worker_shift_current` (invoker), `_form_snapshot`, `_form_fillable`, `_form_response_record`
+(definer), and the trigger function `tg_surveys_published_definition` (definer only so it can call the definition
+check when a form is published; it reads nothing else).
 
 Pinned by `supabase/tests/forms_capture_answers_regression.sql` (X1 to X4, plus the S, P and M probes).

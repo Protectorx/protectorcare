@@ -136,6 +136,17 @@ export default function ClientFormsTab() {
     onError: (e) => toast.error(formSaveError(e)),
   });
 
+  // The answers to a request: from the list when it is there, otherwise by id (the list holds the newest 200).
+  const openResponse = async (id: string) => {
+    const listed = responses.data?.find((x) => x.id === id);
+    if (listed) { setViewing(listed); return; }
+    const { data, error } = await dbUntyped.from("form_responses")
+      .select("id, survey_id, client_id, shift_id, respondent_kind, submitted_by, employee_id, family_portal_user_id, form_snapshot, answers, submitted_at")
+      .eq("id", id).maybeSingle();
+    if (error || !data) { toast.error("Couldn’t open those answers."); return; }
+    setViewing(data as ResponseRow);
+  };
+
   const client = clients.data?.find((c) => c.id === clientId) ?? null;
   const familyList = family.data ?? [];
   const recipientName = (r: RequestRow) => r.recipient_kind === "participant" ? "Participant"
@@ -232,7 +243,7 @@ export default function ClientFormsTab() {
                           <td><Badge variant={STATUS_BADGE[r.status].variant}>{STATUS_BADGE[r.status].label}</Badge></td>
                           <td className="text-right whitespace-nowrap">
                             {r.status === "answered" && r.response_id && (
-                              <Button size="sm" variant="ghost" onClick={() => { const resp = responses.data?.find((x) => x.id === r.response_id); if (resp) setViewing(resp); }}>View answers</Button>
+                              <Button size="sm" variant="ghost" onClick={() => openResponse(r.response_id!)}>View answers</Button>
                             )}
                             {r.status === "sent" && canWrite && (
                               <Button size="sm" variant="ghost" disabled={cancel.isPending} onClick={() => cancel.mutate(r.id)}>Withdraw</Button>

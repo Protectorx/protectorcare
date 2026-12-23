@@ -64,15 +64,18 @@ const looksClinical = (label: string, key: string): boolean => {
   return CLINICAL_HINTS.some((h) => hay.includes(h));
 };
 
-/** snake_case, ASCII, starts with a letter — safe as an object key and stable across renames. */
+/**
+ * snake_case, ASCII, starts with a letter, at most 60 characters — safe as an object key and stable across
+ * renames. (The database accepts exactly ^[a-z][a-z0-9_]{0,59}$.)
+ */
 export function normaliseKey(raw: string): string {
-  return String(raw ?? "")
+  const k = String(raw ?? "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "")
-    .replace(/_{2,}/g, "_")
-    .slice(0, 60)
-    .replace(/^([^a-z])/, "f_$1");
+    .replace(/_{2,}/g, "_");
+  if (!k) return "";
+  return (/^[a-z]/.test(k) ? k : `f_${k}`).slice(0, 60).replace(/_+$/, "");
 }
 
 const asString = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
@@ -132,8 +135,11 @@ export function validateFormSchema(raw: unknown): ValidationResult {
     let key = normaliseKey(asString(f.key) || label);
     if (!key) { warnings.push(`Dropped field ${i + 1}: key could not be derived.`); continue; }
     if (seen.has(key)) {
-      // Duplicate keys would silently overwrite answers, so make it unique rather than drop the field.
-      const uniq = `${key}_${i + 1}`.slice(0, 60);
+      // Duplicate keys would silently overwrite answers, so make it unique rather than drop the field (and
+      // unique against every key already taken, including one an earlier rename produced).
+      let n = i + 1;
+      let uniq = "";
+      do { uniq = `${key.slice(0, 59 - String(n).length)}_${n}`; n += 1; } while (seen.has(uniq));
       warnings.push(`Field "${label}": duplicate key "${key}", renamed to "${uniq}".`);
       key = uniq;
     }
@@ -156,7 +162,10 @@ export function validateFormSchema(raw: unknown): ValidationResult {
     if (type === "rating") {
       min = min ?? 1;
       max = max ?? 5;
-      if (max <= min) { warnings.push(`Field "${label}": rating range was invalid, reset to 1–5.`); min = 1; max = 5; }
+      // A scale the screens can draw as buttons: whole numbers, at most 10 steps (the database refuses others).
+      if (max <= min || !Number.isInteger(min) || !Number.isInteger(max) || max - min > 10) {
+        warnings.push(`Field "${label}": rating range was invalid, reset to 1–5.`); min = 1; max = 5;
+      }
     } else if (type !== "number") {
       min = undefined; max = undefined;
     } else if (min !== undefined && max !== undefined && max < min) {
@@ -310,19 +319,57 @@ export function answerText(f: FormField, v: unknown): string {
   return String(v);
 }
 
+const FIELD_KEY = /^[a-z][a-z0-9_]{0,59}$/;
+
 /**
- * A form as the server hands it out (the definition stored in surveys.questions, or the copy a
- * request or response keeps), checked before it is shown. Null when it cannot be filled in.
+ * A form as the server hands it out (the definition stored in surveys.questions, or the copy a request or
+ * response keeps), taken exactly as stored: no repairs. Null when it breaks any rule of the database's
+ * _form_definition_check (1 to 100 fields; unique snake_case keys; a label and a known type; a choice with at
+ * least two non-blank text options; min/max numbers where given, max not below min; a rating scale of whole
+ * numbers at most 10 steps wide), because answers to it would be refused. Repairing it here instead would show
+ * a different form from the one the database checks the answers against.
  */
 export function fillableSchema(raw: { title?: unknown; description?: unknown; fields?: unknown } | null | undefined): FormSchema | null {
-  if (!raw) return null;
-  const r = validateFormSchema({ title: raw.title, description: raw.description, fields: raw.fields });
-  if (!r.ok || !r.schema) return null;
-  // A definition that needed repair (renamed keys, downgraded types) no longer matches the copy the
-  // database checks the answers against, so it is not offered for filling in.
-  const keys = Array.isArray(raw.fields) ? raw.fields.map((f) => (f && typeof f === "object" ? (f as { key?: unknown }).key : undefined)) : [];
-  if (r.schema.fields.length !== keys.length || r.schema.fields.some((f, i) => f.key !== keys[i])) return null;
-  return r.schema;
+  if (!raw || !Array.isArray(raw.fields) || raw.fields.length === 0 || raw.fields.length > 100) return null;
+  const keys = new Set<string>();
+  const fields: FormField[] = [];
+  const num = (v: unknown): number | undefined | null =>
+    v === undefined || v === null ? undefined : typeof v === "number" && Number.isFinite(v) ? v : null;
+  for (const rf of raw.fields) {
+    if (!rf || typeof rf !== "object" || Array.isArray(rf)) return null;
+    const f = rf as Record<string, unknown>;
+    const { key, type, label } = f;
+    if (typeof key !== "string" || !FIELD_KEY.test(key) || keys.has(key)) return null;
+    if (typeof type !== "string" || !(FIELD_TYPES as readonly string[]).includes(type)) return null;
+    if (typeof label !== "string" || !label.trim()) return null;
+    if (f.required !== undefined && f.required !== null && typeof f.required !== "boolean") return null;
+    let min = num(f.min);
+    let max = num(f.max);
+    if (min === null || max === null) return null;
+    let options: string[] | undefined;
+    if (CHOICE_TYPES.includes(type as FieldType)) {
+      if (!Array.isArray(f.options) || f.options.length < 2
+          || f.options.some((o) => typeof o !== "string" || !o.trim())) return null;
+      options = f.options as string[];
+    }
+    if (type === "number" && min !== undefined && max !== undefined && max < min) return null;
+    if (type === "rating") {
+      min = min ?? 1; max = max ?? 5;
+      if (!Number.isInteger(min) || !Number.isInteger(max) || max <= min || max - min > 10) return null;
+    }
+    keys.add(key);
+    fields.push({
+      key, label: label.trim(), type: type as FieldType, required: f.required === true,
+      help: typeof f.help === "string" && f.help.trim() ? f.help.trim() : undefined,
+      options,
+      min: type === "number" || type === "rating" ? min : undefined,
+      max: type === "number" || type === "rating" ? max : undefined,
+      clinical: f.clinical === true,
+    });
+  }
+  const title = typeof raw.title === "string" && raw.title.trim() ? raw.title.trim() : "Form";
+  const description = typeof raw.description === "string" && raw.description.trim() ? raw.description.trim() : undefined;
+  return { version: FORM_SCHEMA_VERSION, title, description, fields };
 }
 
 /** Plain words for the database's refusals when answers are saved or a form is sent. */
@@ -351,6 +398,7 @@ export function formSaveError(e: unknown): string {
     form_already_answered: "You’ve already answered this form — thank you.",
     form_request_cancelled: "Your provider withdrew this form, so there’s nothing to send.",
     rate_limited: "Too many forms saved in the last hour — try again later.",
+    family_contact_sees_another_record: "This contact’s app login opens a different participant’s record, so they wouldn’t see the form there.",
   };
   return map[msg] ?? (msg || "Something went wrong — try again.");
 }

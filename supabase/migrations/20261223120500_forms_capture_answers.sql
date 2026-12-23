@@ -32,8 +32,15 @@
 -- Office readers (viewer, auditor) and auditors in any role write nothing.
 --
 -- Answers are checked in the database (_form_answers_check), not only in the browser: every key must be a field of
--- the form, required fields answered, text within its length, numbers and ratings in range, dates real, a yes/no a
--- boolean, choices among the options. The stored answers are the checked, trimmed values.
+-- the form, required fields answered (blank means any whitespace, as in the browser), text within its length,
+-- numbers and ratings in range, dates real, a yes/no a boolean, choices among the options. The stored answers are the
+-- checked, trimmed values. A form can be published only with a definition every answer can be checked against
+-- (_form_definition_check, run by trg_surveys_published_definition); the screens apply the same rules
+-- (fillableSchema in src/lib/form-schema.ts).
+--
+-- Also: a worker files forms only on a current shift of their own (not cancelled, from a week before to the day
+-- after); a form is not sent to a family contact whose login opens a different record in the portal (the portal
+-- shows one record per login); one respondent saves at most 100 responses an hour.
 
 -- ── tables ────────────────────────────────────────────────────────────────────────────────────────────────────────
 create table if not exists public.form_requests (
@@ -95,6 +102,8 @@ create index if not exists form_responses_tenant_client_idx on public.form_respo
 create index if not exists form_responses_survey_idx on public.form_responses (survey_id, submitted_at desc);
 create index if not exists form_responses_shift_idx on public.form_responses (shift_id) where shift_id is not null;
 create unique index if not exists form_responses_one_per_request on public.form_responses (request_id) where request_id is not null;
+create index if not exists form_responses_by_login_idx on public.form_responses (submitted_by, submitted_at) where submitted_by is not null;
+create index if not exists form_responses_by_employee_idx on public.form_responses (employee_id, submitted_at) where employee_id is not null;
 create index if not exists form_requests_tenant_client_idx on public.form_requests (tenant_id, client_id, sent_at desc);
 create index if not exists form_requests_family_open_idx on public.form_requests (family_portal_user_id) where status = 'sent';
 -- One open request per form and recipient: sending the same form again while it is unanswered is refused.
@@ -142,15 +151,30 @@ create policy form_requests_read on public.form_requests for select to authentic
          and (public.is_tenant_staff(auth.uid()) or public._worker_scope_office_reader()));
 
 -- ── the answer check ──────────────────────────────────────────────────────────────────────────────────────────────
--- A form definition every response can be checked against: a list of 1 to 100 fields, each an object with a unique
--- snake_case key and a known type, a choice field with a list of text options. Returns the keys; raises
--- form_definition_invalid otherwise.
-create or replace function public._form_definition_check(_fields jsonb)
-returns text[]
-language plpgsql immutable
+-- Text without the whitespace around it: every kind JavaScript's trim() removes (spaces, tabs, line breaks, no-break
+-- and other Unicode spaces), so "blank" means the same here as in the browser.
+create or replace function public._form_trim(_s text)
+returns text
+language sql immutable
 set search_path to 'public', 'pg_catalog'
 as $$
-declare f jsonb; k text; t text; v_keys text[] := '{}';
+  select regexp_replace(_s,
+    '^[[:space:]\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+|[[:space:]\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+$',
+    '', 'g');
+$$;
+revoke all on function public._form_trim(text) from public, anon, authenticated;
+
+-- A form definition every response can be checked against, with nothing left to repair: a list of 1 to 100 fields,
+-- each an object with a unique snake_case key, a label and a known type; a choice field with at least two options,
+-- each non-blank text; min and max, where given, numbers, with max not below min; a rating's scale (1 to 5 unless
+-- given) whole numbers, at most 10 steps wide. src/lib/form-schema.ts (fillableSchema) applies the same rules, so the
+-- screens offer only forms the database accepts. Returns the keys; raises form_definition_invalid otherwise.
+create or replace function public._form_definition_check(_fields jsonb)
+returns text[]
+language plpgsql stable
+set search_path to 'public', 'pg_catalog'
+as $$
+declare f jsonb; k text; t text; v_keys text[] := '{}'; lo numeric; hi numeric;
 begin
   if _fields is null or jsonb_typeof(_fields) <> 'array' or jsonb_array_length(_fields) = 0
      or jsonb_array_length(_fields) > 100 then
@@ -162,13 +186,27 @@ begin
     t := f ->> 'type';
     if k is null or k !~ '^[a-z][a-z0-9_]{0,59}$' or k = any (v_keys)
        or t is null or t not in ('short_text', 'long_text', 'number', 'date', 'yes_no', 'single_choice',
-                                 'multi_choice', 'rating', 'email', 'phone') then
+                                 'multi_choice', 'rating', 'email', 'phone')
+       or jsonb_typeof(f -> 'label') is distinct from 'string' or public._form_trim(f ->> 'label') = ''
+       or (f ? 'required' and jsonb_typeof(f -> 'required') not in ('boolean', 'null')) then
       raise exception 'form_definition_invalid';
     end if;
     if t in ('single_choice', 'multi_choice')
        and (jsonb_typeof(f -> 'options') is distinct from 'array' or jsonb_array_length(f -> 'options') < 2
-            or exists (select 1 from jsonb_array_elements(f -> 'options') o where jsonb_typeof(o) <> 'string')) then
+            or exists (select 1 from jsonb_array_elements(f -> 'options') o
+                        where jsonb_typeof(o) <> 'string' or public._form_trim(o #>> '{}') = '')) then
       raise exception 'form_definition_invalid';
+    end if;
+    if (f ? 'min' and jsonb_typeof(f -> 'min') not in ('number', 'null'))
+       or (f ? 'max' and jsonb_typeof(f -> 'max') not in ('number', 'null')) then
+      raise exception 'form_definition_invalid';
+    end if;
+    lo := case when jsonb_typeof(f -> 'min') = 'number' then (f ->> 'min')::numeric end;
+    hi := case when jsonb_typeof(f -> 'max') = 'number' then (f ->> 'max')::numeric end;
+    if t = 'number' and lo is not null and hi is not null and hi < lo then raise exception 'form_definition_invalid'; end if;
+    if t = 'rating' then
+      lo := coalesce(lo, 1); hi := coalesce(hi, 5);
+      if lo <> trunc(lo) or hi <> trunc(hi) or hi <= lo or hi - lo > 10 then raise exception 'form_definition_invalid'; end if;
     end if;
     v_keys := v_keys || k;
   end loop;
@@ -177,11 +215,26 @@ end;
 $$;
 revoke all on function public._form_definition_check(jsonb) from public, anon, authenticated;
 
+-- The same check as a yes/no, for lists that should offer only forms that can be answered.
+create or replace function public._form_definition_ok(_fields jsonb)
+returns boolean
+language plpgsql stable
+set search_path to 'public', 'pg_catalog'
+as $$
+begin
+  perform public._form_definition_check(_fields);
+  return true;
+exception when raise_exception then
+  return false;
+end;
+$$;
+revoke all on function public._form_definition_ok(jsonb) from public, anon, authenticated;
+
 -- The answers checked against the form's fields, returned as stored: only the form's keys, trimmed text, numbers as
 -- numbers. Raises with the reason (and the field key in DETAIL) instead of storing anything it cannot vouch for.
 create or replace function public._form_answers_check(_fields jsonb, _answers jsonb)
 returns jsonb
-language plpgsql immutable
+language plpgsql stable
 set search_path to 'public', 'pg_catalog'
 as $$
 declare
@@ -204,7 +257,7 @@ begin
 
     -- Unanswered: absent, null, blank text or an empty list. A false yes/no and a 0 are answers.
     if v is null or jsonb_typeof(v) = 'null'
-       or (jsonb_typeof(v) = 'string' and btrim(v #>> '{}') = '')
+       or (jsonb_typeof(v) = 'string' and public._form_trim(v #>> '{}') = '')
        or (jsonb_typeof(v) = 'array' and jsonb_array_length(v) = 0) then
       if f -> 'required' = 'true'::jsonb then raise exception 'answer_required' using detail = k; end if;
       continue;
@@ -212,7 +265,7 @@ begin
 
     if t in ('short_text', 'long_text', 'email', 'phone') then
       if jsonb_typeof(v) <> 'string' then raise exception 'answer_invalid' using detail = k; end if;
-      s := btrim(v #>> '{}');
+      s := public._form_trim(v #>> '{}');
       v_max := case t when 'long_text' then 10000 when 'short_text' then 1000 when 'email' then 320 else 50 end;
       if length(s) > v_max then raise exception 'answer_too_long' using detail = k; end if;
       if t = 'email' and s !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$' then
@@ -224,8 +277,8 @@ begin
     elsif t in ('number', 'rating') then
       if jsonb_typeof(v) = 'number' then
         n := (v #>> '{}')::numeric;
-      elsif jsonb_typeof(v) = 'string' and btrim(v #>> '{}') ~ '^-?[0-9]{1,12}(\.[0-9]{1,6})?$' then
-        n := btrim(v #>> '{}')::numeric;
+      elsif jsonb_typeof(v) = 'string' and public._form_trim(v #>> '{}') ~ '^-?[0-9]{1,12}(\.[0-9]{1,6})?$' then
+        n := public._form_trim(v #>> '{}')::numeric;
       else
         raise exception 'answer_invalid' using detail = k;
       end if;
@@ -241,10 +294,10 @@ begin
       v_out := v_out || jsonb_build_object(k, n);
 
     elsif t = 'date' then
-      if jsonb_typeof(v) <> 'string' or btrim(v #>> '{}') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then
+      if jsonb_typeof(v) <> 'string' or public._form_trim(v #>> '{}') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then
         raise exception 'answer_invalid' using detail = k;
       end if;
-      s := btrim(v #>> '{}');
+      s := public._form_trim(v #>> '{}');
       begin
         d := s::date;
       exception when others then
@@ -308,6 +361,19 @@ as $$
 $$;
 revoke all on function public._form_fillable(uuid, uuid) from public, anon, authenticated;
 
+-- A shift a worker may file a form on: not cancelled, and from a week before it to the day after it (the
+-- organisation's own date). Staff are not held to this.
+create or replace function public._form_worker_shift_current(_tenant uuid, _shift_date date, _status text)
+returns boolean
+language sql stable
+set search_path to 'public', 'pg_catalog'
+as $$
+  select coalesce(_status, '') not in ('cancelled', 'canceled')
+     and _shift_date between (now() at time zone public.tenant_tz(_tenant))::date - 7
+                         and (now() at time zone public.tenant_tz(_tenant))::date + 1;
+$$;
+revoke all on function public._form_worker_shift_current(uuid, date, text) from public, anon, authenticated;
+
 -- Store one response (after the callers' own checks): the answers are checked against the snapshot, the form's
 -- response count goes up, and a flood guard caps one respondent at 100 responses an hour.
 create or replace function public._form_response_record(
@@ -360,7 +426,8 @@ begin
   if _shift_id is not null and not exists (
        select 1 from public.client_shifts cs
         where cs.id = _shift_id and cs.tenant_id = v_tenant and cs.client_id = _client_id
-          and (v_staff or cs.employee_id = v_emp)) then
+          and (v_staff or (cs.employee_id = v_emp
+                           and public._form_worker_shift_current(v_tenant, cs.shift_date, cs.status)))) then
     raise exception 'shift_not_found';
   end if;
 
@@ -400,6 +467,18 @@ begin
        and coalesce(fu.is_active, true) and fu.revoked_at is null and coalesce(fu.approval_status, 'approved') = 'approved'
        and (fu.expires_at is null or fu.expires_at > now());
     if v_family is null then raise exception 'family_contact_not_found'; end if;
+    -- The portal opens one record per login (_mportal_viewer: a participant record first, then the newest valid
+    -- family record). A form sent to a contact whose login opens another record would never be seen.
+    if v_family_login is not null
+       and (exists (select 1 from public.clients cl where cl.user_id = v_family_login and cl.deleted_at is null)
+            or exists (select 1 from public.family_portal_users o
+                        where o.user_id = v_family_login and o.id <> v_family and o.client_id is not null
+                          and coalesce(o.is_active, true) and o.revoked_at is null
+                          and coalesce(o.approval_status, 'approved') = 'approved'
+                          and (o.expires_at is null or o.expires_at > now())
+                          and o.created_at > (select x.created_at from public.family_portal_users x where x.id = v_family))) then
+      raise exception 'family_contact_sees_another_record';
+    end if;
   end if;
 
   v_msg := nullif(btrim(coalesce(_message, '')), '');
@@ -553,8 +632,10 @@ begin
   select * into _session from public.worker_mobile_validate_session(_session_token) limit 1;
   if _session.session_id is null then raise exception 'Invalid or expired session'; end if;
   select cs.id, cs.client_id into s from public.client_shifts cs
-   where cs.id = _shift_id and cs.tenant_id = _session.tenant_id and cs.employee_id = _session.employee_id;
-  if s.id is null or s.client_id is null then raise exception 'Shift not found for this worker'; end if;
+    join public.clients c on c.id = cs.client_id and c.tenant_id = cs.tenant_id and c.deleted_at is null
+   where cs.id = _shift_id and cs.tenant_id = _session.tenant_id and cs.employee_id = _session.employee_id
+     and public._form_worker_shift_current(cs.tenant_id, cs.shift_date, cs.status);
+  if s.id is null then raise exception 'Shift not found for this worker'; end if;
   return jsonb_build_object(
     'forms', coalesce((
       select jsonb_agg(jsonb_build_object('id', f.id, 'title', f.title, 'description', f.description, 'kind', f.form_kind,
@@ -563,7 +644,7 @@ begin
                                 lower(f.title))
         from public.surveys f
        where f.tenant_id = _session.tenant_id and f.deleted_at is null and f.is_published
-         and jsonb_typeof(f.questions) = 'array' and jsonb_array_length(f.questions) > 0), '[]'::jsonb),
+         and public._form_definition_ok(f.questions)), '[]'::jsonb),
     'done', coalesce((
       select jsonb_agg(jsonb_build_object('id', r.id, 'survey_id', r.survey_id, 'title', r.form_snapshot ->> 'title',
                                           'submitted_at', r.submitted_at) order by r.submitted_at desc)
@@ -586,12 +667,10 @@ begin
   select * into _session from public.worker_mobile_validate_session(_session_token) limit 1;
   if _session.session_id is null then raise exception 'Invalid or expired session'; end if;
   select cs.id, cs.client_id into s from public.client_shifts cs
-   where cs.id = _shift_id and cs.tenant_id = _session.tenant_id and cs.employee_id = _session.employee_id;
-  if s.id is null or s.client_id is null then raise exception 'Shift not found for this worker'; end if;
-  if not exists (select 1 from public.clients c where c.id = s.client_id and c.tenant_id = _session.tenant_id
-                    and c.deleted_at is null) then
-    raise exception 'Shift not found for this worker';
-  end if;
+    join public.clients c on c.id = cs.client_id and c.tenant_id = cs.tenant_id and c.deleted_at is null
+   where cs.id = _shift_id and cs.tenant_id = _session.tenant_id and cs.employee_id = _session.employee_id
+     and public._form_worker_shift_current(cs.tenant_id, cs.shift_date, cs.status);
+  if s.id is null then raise exception 'Shift not found for this worker'; end if;
   if not public._form_fillable(_session.tenant_id, _survey_id) then raise exception 'form_not_found'; end if;
   select e.user_id into v_user from public.employees e where e.id = _session.employee_id;
   v_id := public._form_response_record(_session.tenant_id, _survey_id, public._form_snapshot(_survey_id), s.client_id,
@@ -603,6 +682,31 @@ revoke all on function public.worker_mobile_submit_form(text, uuid, uuid, jsonb)
 grant execute on function public.worker_mobile_submit_form(text, uuid, uuid, jsonb) to anon, authenticated;
 comment on function public.worker_mobile_submit_form(text, uuid, uuid, jsonb) is
   'Worker app: fill in a published form on one of the worker''s own shifts; the response is about the shift''s client.';
+
+-- ── surveys: a published form must be answerable ─────────────────────────────────────────────────────────────────
+-- Publishing (or editing the questions of a published form) checks the definition the answers will be checked
+-- against, so a form nobody could answer is refused when it is published rather than when someone opens it.
+-- Drafts are not checked; rows already published are checked only when their questions or publication change.
+-- Security definer only so it can call the check, which client roles cannot execute; it reads nothing else.
+create or replace function public.tg_surveys_published_definition()
+returns trigger
+language plpgsql security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+begin
+  if NEW.is_published and NEW.deleted_at is null
+     and (TG_OP = 'INSERT' or NEW.questions is distinct from OLD.questions or not OLD.is_published
+          or OLD.deleted_at is not null) then
+    perform public._form_definition_check(NEW.questions);
+  end if;
+  return NEW;
+end;
+$$;
+revoke all on function public.tg_surveys_published_definition() from public, anon, authenticated;
+drop trigger if exists trg_surveys_published_definition on public.surveys;
+create trigger trg_surveys_published_definition
+  before insert or update on public.surveys
+  for each row execute function public.tg_surveys_published_definition();
 
 -- ── surveys: only staff change form definitions ───────────────────────────────────────────────────────────────────
 -- The table's only policy was "Tenant isolation" FOR ALL, so any member of the organisation (a worker, a viewer)
