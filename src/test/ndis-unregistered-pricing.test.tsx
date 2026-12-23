@@ -27,7 +27,6 @@ import { RegistrationGroupsAdmin } from "@/components/admin/RegistrationGroupsAd
 import { describeGroupPeriod, isRegistrationGroup } from "@/lib/registration-groups";
 import { SUPPORT_ITEM_RE, firstLimit, prefillForLimit, registrationLimitNote, type PriceLimit } from "@/lib/ndis-price-limit";
 import { bulkRowFromClaim, validateClaimRow, type NdisClaimRow } from "@/lib/ndis-bulk-claim";
-import { markThenKeep } from "@/lib/ndis-claim-export";
 
 const wrap = (ui: ReactNode) => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -247,20 +246,10 @@ describe("NDIA bulk file and the registration cap stamped on the claim", () => {
   });
 });
 
-describe("export marks claims first and keeps only what the database accepted", () => {
-  it("splits accepted and refused claims, including thrown errors", async () => {
-    const rows = [{ id: "a" }, { id: "b" }, { id: "c" }];
-    const { accepted, refused } = await markThenKeep(rows, async (r) => {
-      if (r.id === "b") return { error: { message: "This claim was priced for a provider registered for registration group 0107" } };
-      if (r.id === "c") throw new Error("network");
-      return { error: null };
-    });
-    expect(accepted.map((r) => r.id)).toEqual(["a"]);
-    expect(refused.map((r) => [r.row.id, r.message])).toEqual([
-      ["b", "This claim was priced for a provider registered for registration group 0107"], ["c", "network"],
-    ]);
-  });
-});
+// "Export marks claims first and keeps only what the database accepted" moved to the server with M04:
+// mark_ndis_claims_exported marks each claim and reports the refused ones (supabase/tests/
+// ndis_claims_mark_exported_regression.sql E2), and NDIS Claims builds the file from the accepted ones
+// (src/test/ndis-bulk-claim-provider-ui.test.tsx).
 
 describe("pre-filled price follows the registration cap across region changes", () => {
   const nat: PriceLimit = { cap: 58.86, registered_cap: 73.58, basis: "unregistered", registration_group: "0125" };

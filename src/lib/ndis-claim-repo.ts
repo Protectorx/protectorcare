@@ -5,6 +5,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import type { PriceGuideMap } from "@/lib/ndis-bulk-claim";
 import type { PricingRegionDetail, NdisRegion } from "@/lib/ndis-remoteness";
+import { normalizeAbn } from "@/lib/abn";
+import { normalizeRegistrationNumber } from "@/lib/ndis-bulk-claim";
 
 /** Load the CURRENT-EFFECTIVE NDIS price guide into a PriceGuideMap keyed by
  *  support_item_number. Caps come from here (versioned, effective-dated) — never
@@ -38,16 +40,37 @@ export interface ProviderProfile {
   abn: string;
 }
 
-/** Provider NDIS RegistrationNumber + ABN for the bulk file (same on every row). */
+/**
+ * Provider NDIS RegistrationNumber + ABN for the bulk file (same on every row): the organisation's own NDIS
+ * registration (tenant_registrations, program 'ndis', set under Admin, Registration), only once it is registered
+ * and verified, and its ABN (tenants.abn, set under Settings, Company). The API's /v1/provider reads the same
+ * two (backend/src/functions/public_api.rs). The number goes out as digits only, as the NDIA asks.
+ *
+ * This used to read compliance_business_profiles by tenant_id. That table belongs to the compliance-pack
+ * purchase, is keyed by email and has no tenant_id, so the lookup always failed and every bulk file went out
+ * with a blank RegistrationNumber and ABN. A failed read now throws, so the file is never built from it.
+ */
 export async function loadProviderProfile(tenantId: string): Promise<ProviderProfile> {
-  const { data } = await dbUntyped
-    .from("compliance_business_profiles")
-    .select("ndis_provider_no, abn")
-    .eq("tenant_id", tenantId)
-    .maybeSingle();
+  const [reg, org] = await Promise.all([
+    dbUntyped.from("tenant_registrations")
+      .select("registration_number")
+      .eq("tenant_id", tenantId)
+      .eq("program", "ndis")
+      .eq("status", "registered")
+      .not("verified_at", "is", null)
+      .maybeSingle(),
+    dbUntyped.from("tenants")
+      .select("abn")
+      .eq("id", tenantId)
+      .maybeSingle(),
+  ]);
+  if (reg.error) throw new Error(`Couldn't read your organisation's NDIS registration: ${reg.error.message}`);
+  if (org.error) throw new Error(`Couldn't read your organisation's ABN: ${org.error.message}`);
+  const registration = reg.data as { registration_number?: string | null } | null;
+  const tenant = org.data as { abn?: string | null } | null;
   return {
-    registrationNumber: (data as any)?.ndis_provider_no ?? "",
-    abn: (data as any)?.abn ?? "",
+    registrationNumber: normalizeRegistrationNumber(registration?.registration_number),
+    abn: normalizeAbn(tenant?.abn),
   };
 }
 
