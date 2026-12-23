@@ -40,7 +40,8 @@ export function WorkerMobileInviteButton({ employeeId, employeeEmail, size = "sm
       );
       const rawMsg = ((res as any)?.error || error?.message || "").toString();
       if (error || (res && (res as any).error)) {
-        console.error("Worker mobile invite failed:", { error, res });
+        // Not the whole response: it can carry the worker's invite details (board task SEC3).
+        console.error("Worker mobile invite failed:", rawMsg || error);
         let userMessage =
           "We couldn't send the invite. Please try again, or email hello@prtcas.com.au if this keeps happening.";
         const lower = rawMsg.toLowerCase();

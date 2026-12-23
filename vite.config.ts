@@ -1,10 +1,32 @@
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, transformWithEsbuild, type Plugin } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import { VitePWA } from "vite-plugin-pwa";
 
+/**
+ * Script files Vite copies into the build without bundling them (the pdf.js worker, imported with `?url`) keep their
+ * own console calls and a `sourceMappingURL` comment pointing at a map that is not shipped. A production build drops
+ * both from them too, as esbuild's `drop` does for the bundled code. (Board task SEC3; scripts/check-bundle.mjs checks.)
+ */
+function stripCopiedScriptDebug(): Plugin {
+  return {
+    name: "strip-copied-script-debug",
+    apply: "build",
+    async generateBundle(_options, bundle) {
+      for (const file of Object.values(bundle)) {
+        if (file.type !== "asset" || !/\.m?js$/.test(file.fileName)) continue;
+        const code = typeof file.source === "string" ? file.source : new TextDecoder().decode(file.source);
+        const out = await transformWithEsbuild(code, file.fileName, {
+          loader: "js", target: "esnext", drop: ["console", "debugger"], sourcemap: false, legalComments: "inline",
+        });
+        file.source = out.code.replace(/^[ \t]*\/\/[#@][ \t]*sourceMappingURL=.*$/gm, "");
+      }
+    },
+  };
+}
+
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), "");
   const vercelUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL;
   const appUrlFallback =
@@ -33,6 +55,10 @@ export default defineConfig(({ mode }) => {
     build: {
       target: "es2022",
       chunkSizeWarningLimit: 700,
+      // No source maps in a production build: they would publish the original source (comments included) next
+      // to the minified bundle. scripts/check-bundle.mjs fails the build if a .map file or a sourceMappingURL
+      // appears in dist (board task SEC3).
+      sourcemap: false,
       // NOTE: manualChunks intentionally removed. Aggressive vendor splitting
       // created cross-chunk evaluation races where libraries reading React
       // internals at module top level (forwardRef, createContext) crashed when
@@ -43,6 +69,10 @@ export default defineConfig(({ mode }) => {
     },
     esbuild: {
       target: "es2022",
+      // A build drops every console call and debugger statement (ours and the libraries'): nothing is printed in
+      // the browser console in production, so no log can show a client's or worker's details there. Errors still
+      // reach Sentry through src/lib/error-logger.ts. The dev server keeps them. (Board task SEC3.)
+      ...(command === "build" && mode === "production" ? { drop: ["console", "debugger"] as ("console" | "debugger")[] } : {}),
     },
     optimizeDeps: {
       esbuildOptions: {
@@ -54,6 +84,7 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [
       react(),
+      mode === "production" && stripCopiedScriptDebug(),
       VitePWA({
         registerType: "autoUpdate",
         includeAssets: ["favicon.png", "placeholder.svg", "robots.txt"],

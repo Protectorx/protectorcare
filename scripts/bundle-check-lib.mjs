@@ -1,0 +1,129 @@
+// What the production bundle must not contain (board task SEC3). Used by scripts/check-bundle.mjs after `vite build`,
+// and by src/test/bundle-check.test.ts.
+//
+// The browser bundle is public: anyone can download it. So it must not carry
+//   - source maps (they publish the original source, comments included);
+//   - secrets: private keys, provider secret keys and tokens, Supabase secret or service-role keys;
+//   - any VITE_ setting other than the public ones the app is built to use (Vite inlines every VITE_ value the
+//     code reads, so a secret given a VITE_ name ends up in the bundle);
+//   - console calls (production builds drop them; see vite.config.ts) or debugger statements;
+//   - addresses on private networks.
+// Public by design and allowed: the Supabase URL and publishable (anon) key, the Stripe publishable key, the
+// Turnstile site key, the Sentry DSN, the Calendly booking URL, the app's own URL and version.
+
+/** The VITE_ settings the browser may read. Each is public by design. */
+export const ALLOWED_VITE = new Set([
+  "VITE_SUPABASE_URL",
+  "VITE_SUPABASE_PUBLISHABLE_KEY",
+  "VITE_APP_URL",
+  "VITE_APP_VERSION",
+  "VITE_STRIPE_PUBLISHABLE_KEY",
+  "VITE_TURNSTILE_SITE_KEY",
+  "VITE_SENTRY_DSN",
+  "VITE_SENTRY_ENABLE",
+  "VITE_CALENDLY_URL", // the public booking page on the landing site
+]);
+
+/** Secret shapes. Each match is a finding; none is allowed anywhere in the bundle. */
+export const SECRET_PATTERNS = [
+  { name: "private key", re: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----/g },
+  { name: "AWS access key id", re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
+  { name: "Stripe secret or restricted key", re: /\b(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{10,}/g },
+  { name: "Stripe webhook secret", re: /\bwhsec_[0-9A-Za-z]{20,}/g },
+  { name: "Supabase secret key", re: /\bsb_secret_[0-9A-Za-z_-]{10,}/g },
+  { name: "Anthropic API key", re: /\bsk-ant-[0-9A-Za-z_-]{20,}/g },
+  { name: "OpenAI-style API key", re: /\bsk-(?:proj-|live-)?[0-9A-Za-z_-]{32,}/g },
+  { name: "Google API key", re: /\bAIza[0-9A-Za-z_-]{35}\b/g },
+  { name: "GitHub token", re: /\b(?:gh[pousr]_[0-9A-Za-z]{36,}|github_pat_[0-9A-Za-z_]{40,})/g },
+  { name: "Slack token", re: /\bxox[abprs]-[0-9A-Za-z-]{10,}/g },
+  { name: "SendGrid API key", re: /\bSG\.[0-9A-Za-z_-]{20,}\.[0-9A-Za-z_-]{30,}/g },
+  { name: "Twilio API key", re: /\bSK[0-9a-f]{32}\b/g },
+];
+
+const JWT = /\beyJ[0-9A-Za-z_-]{10,}\.eyJ[0-9A-Za-z_-]{10,}\.[0-9A-Za-z_-]{10,}/g;
+const PRIVATE_URL = /\bhttps?:\/\/(?:10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|[0-9a-z.-]+\.(?:internal|corp|lan))(?::\d+)?\b/gi;
+const SOURCE_MAP_REF = /[#@]\s*sourceMappingURL\s*=/g;
+// A call on the global console itself (not a library's own `obj.console[...]` debug switch).
+const CONSOLE_CALL = /(?<![.\w$])console\s*(?:\.\s*(?:log|debug|info|warn|error|trace|table|dir|dirxml|group|groupCollapsed|groupEnd|time|timeEnd|timeLog|count|assert)|\[[^\]]{1,40}\])\s*\(/g;
+const DEBUGGER = /(?:^|[;{}\s])debugger\s*(?:;|$)/gm;
+const VITE_NAME = /\bVITE_[A-Z0-9_]+\b/g;
+
+/** The decoded payload of a JWT, or null. */
+export function jwtPayload(token) {
+  try {
+    const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    return JSON.parse(Buffer.from(part, "base64").toString("utf8"));
+  } catch {
+    return null;
+  }
+}
+
+const excerpt = (text, index, length) => {
+  const s = text.slice(Math.max(0, index - 20), index + Math.min(length, 40) + 20).replace(/\s+/g, " ");
+  return s.length > 100 ? `${s.slice(0, 100)}…` : s;
+};
+
+/**
+ * The findings in one file of the bundle. `name` is the file's path inside dist. Each finding:
+ * { file, kind, detail }. Secrets are reported by kind and position only, never in full.
+ */
+export function scanText(name, text) {
+  const out = [];
+  const add = (kind, index, length, detail) => out.push({ file: name, kind, detail: detail ?? `at ${index}: ${excerpt(text, index, length).replace(/[0-9A-Za-z_-]{24,}/g, (m) => `${m.slice(0, 6)}…`)}` });
+
+  for (const { name: kind, re } of SECRET_PATTERNS) {
+    for (const m of text.matchAll(re)) add(`secret: ${kind}`, m.index, m[0].length);
+  }
+  // A JWT is allowed only as the public anon key (role "anon"); anything else (service_role, a user's token) is a
+  // secret.
+  for (const m of text.matchAll(JWT)) {
+    const payload = jwtPayload(m[0]);
+    if (!payload || payload.role !== "anon") add("secret: JWT that is not the anon key", m.index, m[0].length, `at ${m.index}: role ${payload?.role ?? "unreadable"}`);
+  }
+  for (const m of text.matchAll(PRIVATE_URL)) add("private network address", m.index, m[0].length, `at ${m.index}: ${m[0]}`);
+
+  if (/\.(?:js|mjs|css)$/.test(name)) {
+    for (const m of text.matchAll(SOURCE_MAP_REF)) add("source map reference", m.index, m[0].length);
+  }
+  // The service worker (sw.js and the Workbox runtime, generated by vite-plugin-pwa) runs apart from the page and
+  // sees no page data; Workbox keeps a warning or two in it. It is still checked for everything else.
+  const serviceWorker = /(?:^|\/)(?:sw|workbox-[\w-]+)\.js$/.test(name);
+  if (/\.(?:js|mjs)$/.test(name)) {
+    if (!serviceWorker) {
+      for (const m of text.matchAll(CONSOLE_CALL)) add("console call", m.index, m[0].length);
+      for (const m of text.matchAll(DEBUGGER)) add("debugger statement", m.index, m[0].length);
+    }
+    for (const m of text.matchAll(VITE_NAME)) {
+      if (!ALLOWED_VITE.has(m[0])) add("VITE_ setting that is not on the allowlist", m.index, m[0].length, `at ${m.index}: ${m[0]}`);
+    }
+  }
+  return out;
+}
+
+/** The findings for a file name alone (a source map shipped in dist). */
+export function scanName(name) {
+  return /\.map$/i.test(name) ? [{ file: name, kind: "source map file", detail: "a .map file is in the build output" }] : [];
+}
+
+/** Every VITE_ setting the source reads (import.meta.env.VITE_X), with the files that read it. */
+export function viteReads(files) {
+  const reads = new Map();
+  for (const [name, text] of files) {
+    for (const m of text.matchAll(/import\.meta\.env\.(VITE_[A-Z0-9_]+)/g)) {
+      if (!reads.has(m[1])) reads.set(m[1], new Set());
+      reads.get(m[1]).add(name);
+    }
+  }
+  return reads;
+}
+
+/** Source that would inline every VITE_ value: import.meta.env used whole (passed, spread or indexed). */
+export function wholeEnvUses(files) {
+  const out = [];
+  for (const [name, text] of files) {
+    // `import.meta.env.X` is replaced key by key; anything else (passing it, spreading it, indexing it, `?.`, or a cast
+    // such as `(import.meta as any).env`) makes Vite inline an env object instead.
+    for (const m of text.matchAll(/import\.meta(?:\s+as\s+[\w<>{}\[\], ]+\))?\.env(?!\.[A-Za-z_$])/g)) out.push({ file: name, index: m.index });
+  }
+  return out;
+}

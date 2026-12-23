@@ -40,12 +40,6 @@ export function captureError(error: Error, context: ErrorContext = {}) {
     },
   });
 
-  if (import.meta.env.PROD) {
-    console.error(`[PROD ERROR] ${error.message}`, {
-      stack: error.stack,
-      ...context,
-    });
-  }
 }
 
 export function captureMessage(message: string, level: "info" | "warn" | "error" = "info", context: ErrorContext = {}) {
