@@ -11,10 +11,15 @@ const rpc = vi.fn();
 const updateMutation = vi.fn();
 const insertMutation = vi.fn();
 let stored: Record<string, unknown> | null = null;
+let storedError: { message: string } | null = null;
+let storedPending = false;
 const clientRows = [
   { id: "c1", name: "Sam Sydney", segment: "ndis", zip_code: "2000", city: "Sydney" },
   { id: "c2", name: "Ada Aged", segment: "aged_care", zip_code: "2000", city: "Sydney" },
   { id: "c3", name: "Alex Alice", segment: "ndis", zip_code: "0870", city: "Alice Springs" },
+];
+const sahRows = [
+  { service_code: "personal_care", service_name: "Personal care", price_cap: 60, unit: "hour", service_category: "clinical", is_active: true },
 ];
 const priceRows = [
   { support_item_number: "01_011_0107_1_1", support_item_name: "Assistance with self-care", price_national: 70, unit: "H", registration_group: "0107" },
@@ -36,9 +41,12 @@ vi.mock("@/integrations/supabase/client", () => ({
 vi.mock("@/integrations/supabase/db", () => ({
   dbRpc: (...args: unknown[]) => rpc(...args),
   dbUntyped: {
-    from: (table: string) => chain(() => ({
-      data: table === "client_shifts" ? stored : table === "ndis_price_guide" ? priceRows : [], error: null,
-    })),
+    from: (table: string) => chain(() => table === "client_shifts" && storedPending
+      ? new Promise(() => {})
+      : {
+        data: table === "client_shifts" ? stored : table === "ndis_price_guide" ? priceRows : table === "sah_price_guide" ? sahRows : [],
+        error: table === "client_shifts" ? storedError : null,
+      }),
   },
 }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ tenantId: "t1", user: { id: "u1" } }) }));
@@ -157,6 +165,8 @@ describe("shift form: where the support happens", () => {
     updateMutation.mockReset().mockResolvedValue(undefined);
     insertMutation.mockReset().mockResolvedValue(undefined);
     stored = null;
+    storedError = null;
+    storedPending = false;
   });
 
   it("pre-fills the participant's address and leaves it alone on an unrelated edit", async () => {
@@ -269,7 +279,10 @@ describe("shift form: where the support happens", () => {
     await waitFor(() => expect(pc.value).toBe("2000"));
     fireEvent.click(screen.getByRole("button", { name: "Create Shift" }));
     await waitFor(() => expect(insertMutation).toHaveBeenCalled());
-    expect(insertMutation.mock.calls[0][1]).toMatchObject({ client_id: "c1", service_postcode: null, service_locality: null, service_location_reason: null });
+    // At the participant's address the new columns are not sent at all.
+    expect(insertMutation.mock.calls[0][1]).toMatchObject({ client_id: "c1" });
+    expect(insertMutation.mock.calls[0][1]).not.toHaveProperty("service_postcode");
+    expect(insertMutation.mock.calls[0][1]).not.toHaveProperty("service_location_reason");
     unmount();
 
     insertMutation.mockClear();
@@ -299,6 +312,42 @@ describe("shift form: where the support happens", () => {
     fireEvent.change(screen.getByLabelText("participant"), { target: { value: "c3" } });
     await waitFor(() => expect((screen.getByLabelText("Service postcode") as HTMLInputElement).value).toBe("0870"));
     expect((screen.getByLabelText("Service suburb") as HTMLInputElement).value).toBe("Alice Springs");
+  });
+
+  it("keeps the boxes locked until the stored location has loaded", async () => {
+    storedPending = true;
+    wrap(<ShiftFormDialog open onOpenChange={() => {}} shift={shift()} />);
+    const pc = await screen.findByLabelText("Service postcode") as HTMLInputElement;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(pc.disabled).toBe(true);
+    expect((screen.getByLabelText("Service suburb") as HTMLInputElement).disabled).toBe(true);
+  });
+
+  it("says so, and keeps the boxes locked, when the stored location can't be loaded", async () => {
+    storedError = { message: "permission denied" };
+    wrap(<ShiftFormDialog open onOpenChange={() => {}} shift={shift()} />);
+    await screen.findByText(/Couldn't load this shift's service location: permission denied/);
+    expect((screen.getByLabelText("Service postcode") as HTMLInputElement).disabled).toBe(true);
+    // Other edits still save, without touching the location.
+    fireEvent.change(screen.getByPlaceholderText("Notes (optional)"), { target: { value: "still saves" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(updateMutation).toHaveBeenCalled());
+    expect(updateMutation.mock.calls[0][2]).not.toHaveProperty("service_postcode");
+  });
+
+  it("aged-care new shift: no location section and no location written", async () => {
+    wrap(<ShiftFormDialog open onOpenChange={() => {}} initial={{ client_id: "c2", employee_id: null, shift_date: "2026-12-20" }} />);
+    const item = await screen.findByLabelText("Support at Home service (for billing)") as HTMLSelectElement;
+    await waitFor(() => expect(item.querySelectorAll("option").length).toBeGreaterThan(1));
+    fireEvent.change(item, { target: { value: "personal_care" } });
+    expect(screen.queryByLabelText("Service postcode")).toBeNull();
+    const create = screen.getByRole("button", { name: "Create Shift" }) as HTMLButtonElement;
+    await waitFor(() => expect(create.disabled).toBe(false));
+    fireEvent.click(create);
+    await waitFor(() => expect(insertMutation).toHaveBeenCalled());
+    expect(insertMutation.mock.calls[0][1]).toMatchObject({ client_id: "c2", segment: "aged_care" });
+    expect(insertMutation.mock.calls[0][1]).not.toHaveProperty("service_postcode");
+    expect(rpc.mock.calls.filter((c) => c[0] === "ndis_shift_location_check")).toHaveLength(0);
   });
 
   it("is not shown for an aged-care shift, and nothing is written for it", async () => {

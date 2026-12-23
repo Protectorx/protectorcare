@@ -17,7 +17,8 @@
 --    The check runs when the shift is written, against the address the participant has then.
 -- 3. ndis_pricing_location(): for a face-to-face support with no location typed on the claim, the
 --    shift's service location comes before the participant's address (location_source 'shift'),
---    but only for a claim whose delivery dates cover the shift's date. Telehealth and other
+--    but only for a single-day claim on the shift's own date (a claim over several days is priced
+--    at the participant's address, or at a location typed on the claim). Telehealth and other
 --    provider-located supports are unchanged (they price where the deliverer was). A shift of
 --    another tenant or another participant is ignored. The function gains the claim's dates
 --    (_from, _to), so it is dropped and made again with the same grants.
@@ -29,6 +30,11 @@
 --    tg_client_shift_worker_pay_guard() refuses a worker setting or changing it, and
 --    tg_client_shift_authorization_scope() resets the coordinator and PRTCAS sign-offs when it
 --    changes. All three functions are patched in place (each anchor must occur exactly once).
+--    NOTE for later migrations: a full CREATE OR REPLACE of any of the three functions must carry
+--    these changes over (shift_service_location_regression.sql fails if it does not).
+-- 6. A billed shift's service location cannot change: the claim is made from the invoice later and
+--    reads the shift's location then, while the sign-offs are no longer reset once a shift is on an
+--    invoice. Take the shift off the invoice first (the same rule as for the subcontractor).
 -- 5. ndis_shift_location_check(): what the shift form shows (region, participant's region, whether
 --    a reason is needed), run as the signed-in user.
 
@@ -76,10 +82,23 @@ begin
   if new.service_postcode is null then
     new.service_locality := null;
     new.service_location_reason := null;
+  else
+    new.service_locality := nullif(btrim(coalesce(new.service_locality, '')), '');
+    new.service_location_reason := nullif(btrim(coalesce(new.service_location_reason, '')), '');
+  end if;
+
+  -- A billed shift keeps the place it was billed with (header, point 6).
+  if tg_op = 'UPDATE'
+     and (new.service_postcode is distinct from old.service_postcode
+          or new.service_locality is distinct from old.service_locality
+          or new.service_location_reason is distinct from old.service_location_reason)
+     and public.shift_invoice_id(new.id) is not null then
+    raise exception 'This shift is on an invoice, so where the support happened cannot change. Take it off the invoice first.'
+      using errcode = 'check_violation';
+  end if;
+  if new.service_postcode is null then
     return new;
   end if;
-  new.service_locality := nullif(btrim(coalesce(new.service_locality, '')), '');
-  new.service_location_reason := nullif(btrim(coalesce(new.service_location_reason, '')), '');
 
   -- Looked at again only when something that decides it changes.
   if tg_op = 'UPDATE'
@@ -151,14 +170,14 @@ begin
 
   if v_kind = 'participant_address' then
     -- M06: the service location recorded on the shift the claim came from. Only a shift of this
-    -- tenant and this participant, on a day the claim covers, counts (no dates = not used); its
-    -- reason was checked when the shift was written.
+    -- tenant and this participant counts, and only for a single-day claim on the shift's own date
+    -- (no dates = not used); its reason was checked when the shift was written.
     if _shift_id is not null and _from is not null then
       return query
         select v_kind, s.service_postcode, s.service_locality, 'shift'::text
           from public.client_shifts s
          where s.id = _shift_id and s.tenant_id = _tenant_id and s.client_id = _client_id
-           and s.shift_date between _from and greatest(_from, coalesce(_to, _from))
+           and s.shift_date = _from and coalesce(_to, _from) = _from
            and s.service_postcode is not null;
       if found then
         return;
@@ -226,9 +245,10 @@ declare
     v_loc_pc := old.pricing_region_detail ->> 'postcode';$a$,
       $a$     and new.shift_id is not distinct from old.shift_id
      and (old.pricing_region_detail ->> 'location_source' is distinct from 'shift'
-          or (new.supports_delivered_from is not distinct from old.supports_delivered_from
-              and new.supports_delivered_to is not distinct from old.supports_delivered_to
-              and new.claim_date is not distinct from old.claim_date)) then
+          or (coalesce(new.supports_delivered_from, new.claim_date)
+                is not distinct from coalesce(old.supports_delivered_from, old.claim_date)
+              and coalesce(new.supports_delivered_to, new.supports_delivered_from, new.claim_date)
+                is not distinct from coalesce(old.supports_delivered_to, old.supports_delivered_from, old.claim_date))) then
     v_loc_pc := old.pricing_region_detail ->> 'postcode';$a$],
     -- claim gate: audit a claim priced at a shift location, with the shift's reason
     array['public.tg_enforce_claim_gates()',
@@ -322,7 +342,7 @@ begin
     from public.clients c
     cross join lateral public.ndis_remoteness(nullif(btrim(coalesce(c.zip_code, '')), ''),
                                               nullif(btrim(coalesce(c.city, '')), ''), v_on) r
-   where c.id = _client_id;
+   where c.id = _client_id and c.tenant_id = public.get_user_tenant_id(auth.uid());
   if v_pc is null then
     return jsonb_build_object('home_region', v_home, 'reason_required', false);
   end if;

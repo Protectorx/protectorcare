@@ -165,6 +165,9 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
       setLocation(defaultServiceLocation(selectedClient));
     }
   }, [open, isNdis, locationTouched, storedLocation.data, selectedClient]);
+  // Editing: the boxes stay locked until the stored location has loaded, so a quick edit can't
+  // write the participant's address over a stored place it never saw.
+  const locationLoading = editing && isNdis && !storedLocation.isSuccess;
   const setLoc = (key: keyof ServiceLocationInput, val: string) => {
     setLocationTouched(true);
     setLocation((l) => ({ ...l, [key]: key === "postcode" ? val.replace(/\D/g, "").slice(0, 4) : val }));
@@ -285,8 +288,9 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
           id: shiftId, tenant_id: tenantId!, client_id: form.client_id, employee_id: employeeId,
           shift_date: form.shift_date, start_time: form.start_time, end_time: form.end_time, notes: form.notes,
           is_sleepover: form.is_sleepover, is_broken_shift: form.is_broken_shift,
-          // Where the support happens (NDIS): nothing stored when it is the participant's address.
-          ...(isNdis ? serviceLocationPatch(location, selectedClient) : {}),
+          // Where the support happens (NDIS). At the participant's address nothing is sent at all,
+          // so creating shifts keeps working even before the columns exist.
+          ...(isNdis && !atHome ? serviceLocationPatch(location, selectedClient) : {}),
           // segment + ndis_support_item_number + service_type + unit_price from the resolved patch: the
           // CLIENT's segment, with the other segment's column explicitly null.
           ...patch, created_by: user?.id,
@@ -443,11 +447,16 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
           {isNdis && !!form.client_id && (
             <fieldset className="grid gap-2 border border-border px-3 py-2">
               <legend className="px-1 text-xs text-muted-foreground">Where the support happens</legend>
+              {storedLocation.isError && (
+                <p role="alert" className="text-xs text-destructive">
+                  Couldn't load this shift's service location: {(storedLocation.error as Error).message}. It can't be changed until it loads.
+                </p>
+              )}
               <div className="grid grid-cols-3 gap-2">
                 <Input aria-label="Service postcode" placeholder="Postcode" inputMode="numeric" value={location.postcode}
-                  onChange={(e) => setLoc("postcode", e.target.value)} />
+                  disabled={locationLoading} onChange={(e) => setLoc("postcode", e.target.value)} />
                 <Input aria-label="Service suburb" placeholder="Suburb or town" className="col-span-2" value={location.locality}
-                  maxLength={MAX_LOCALITY_LENGTH} disabled={!location.postcode} onChange={(e) => setLoc("locality", e.target.value)} />
+                  maxLength={MAX_LOCALITY_LENGTH} disabled={locationLoading || !location.postcode} onChange={(e) => setLoc("locality", e.target.value)} />
               </div>
               <p className="text-xs text-muted-foreground">
                 {atHome
@@ -469,7 +478,7 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
                   placeholder={checkState === "ok" && locationCheck.data && !locationCheck.data.reason_required
                     ? "Why the support happens there (optional)"
                     : "Why the support happens there (at least 10 characters)"}
-                  maxLength={MAX_REASON_LENGTH} value={location.reason} onChange={(e) => setLoc("reason", e.target.value)} />
+                  maxLength={MAX_REASON_LENGTH} disabled={locationLoading} value={location.reason} onChange={(e) => setLoc("reason", e.target.value)} />
               )}
               {editing && locationTouched && (
                 <p className="text-xs text-muted-foreground">Claims already made from this shift keep the location they were priced at.</p>
