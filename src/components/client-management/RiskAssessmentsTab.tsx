@@ -140,8 +140,9 @@ export default function RiskAssessmentsTab({ clientId: fixedClientId }: Props = 
     queryKey: ["risk-coordinator", clientId, user?.id],
     enabled: !!clientId && !!user?.id && !isStaff && !hasRole("auditor"),
     queryFn: async () => {
-      const { data } = await dbUntyped.from("coordinator_assignments").select("id")
+      const { data, error } = await dbUntyped.from("coordinator_assignments").select("id")
         .eq("client_id", clientId).eq("user_id", user!.id).eq("is_active", true).limit(1);
+      if (error) throw error;
       return (data ?? []).length > 0;
     },
   });
