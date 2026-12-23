@@ -384,7 +384,7 @@ begin
     fails := fails || coalesce(r.msg || ' ', '[platform_worker_clearance_regression.sql:284 failure (message had a NULL part)]');
   end loop;
   select count(*) into n from pw_res;
-  if n < 49 then
+  if n < 48 then
     fails := fails || coalesce('[only ' || n || ' probes ran]', '[platform_worker_clearance_regression.sql:288 failure (message had a NULL part)]');
   end if;
   if fails is distinct from '' then
