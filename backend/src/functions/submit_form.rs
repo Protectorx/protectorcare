@@ -152,7 +152,7 @@ use super::{
     FnError, RateLimiter, SMALL_RECEIVE_LIMIT, Unread, as_service, hyphenated_uuid, receive, session_live, signed_in,
 };
 use crate::auth::SignedIn;
-use crate::net::{ClientIp, UNKNOWN_IP};
+use crate::net::{ClientIp, UNKNOWN_IP, wider_networks};
 use crate::{AppState, auth::Caller, error::ApiError, storage};
 use axum::Json;
 use axum::body::{Body, BodyDataStream, Bytes};
@@ -1068,17 +1068,6 @@ async fn turn(among: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, FnError> {
     }
 }
 
-/// For an IPv6 network (`net::ClientIp::bucket`, `a:b:c:d::/64`), the /56 it is in (what an ISP commonly gives one
-/// household) and the /48 (what one subscriber may be given whole, and an ISP may number 256 households' /56s
-/// from). `None` for an IPv4 address or `unknown`, which are limited as they are.
-fn wider_networks(bucket: &str) -> Option<[String; 2]> {
-    let prefix = bucket.strip_suffix("::/64")?;
-    let mut groups = prefix.split(':');
-    let (a, b, c, d) = (groups.next()?, groups.next()?, groups.next()?, groups.next()?);
-    let d = u16::from_str_radix(d, 16).ok()? & 0xff00;
-    Some([format!("{a}:{b}:{c}:{d:x}::/56"), format!("{a}:{b}:{c}::/48")])
-}
-
 /// Whether a network may ask for a turn to be checked now, counting the attempt (`RateLimiter::hit_chain`): for an
 /// IPv6 network, against its /56 and /48 (`wider`) too.
 fn may_ask(attempts: &RateLimiter, network: &str, wider: Option<&[String; 2]>, now: std::time::Instant) -> bool {
@@ -1836,39 +1825,6 @@ mod tests {
             (0..40).filter(|_| may_ask(&attempts, "203.0.113.7", None, now)).count(),
             30
         );
-    }
-
-    #[test]
-    fn an_ipv6_network_is_also_limited_by_its_56_and_48() {
-        assert_eq!(
-            wider_networks("2001:db8:a:b::/64").unwrap(),
-            ["2001:db8:a:0::/56", "2001:db8:a::/48"]
-        );
-        assert_eq!(
-            wider_networks("2001:db8:a:1ff::/64").unwrap(),
-            ["2001:db8:a:100::/56", "2001:db8:a::/48"]
-        );
-        assert_eq!(
-            wider_networks("2001:db8:a:ffff::/64").unwrap()[0],
-            "2001:db8:a:ff00::/56"
-        );
-        assert_eq!(wider_networks("0:0:0:0::/64").unwrap(), ["0:0:0:0::/56", "0:0:0::/48"]);
-        assert_eq!(wider_networks("2001:db8:a:zz::/64"), None);
-        // as `net` writes them, zero groups and all
-        let of = |address: &str| {
-            wider_networks(&crate::net::bucket(
-                address.parse::<std::net::IpAddr>().unwrap().to_canonical(),
-            ))
-        };
-        assert_eq!(of("2001:db8::1").unwrap(), ["2001:db8:0:0::/56", "2001:db8:0::/48"]);
-        assert_eq!(
-            of("2001:DB8:A:1FF:0:0:0:1").unwrap(),
-            ["2001:db8:a:100::/56", "2001:db8:a::/48"]
-        );
-        assert_eq!(of("::ffff:203.0.113.7"), None);
-        assert_eq!(of("203.0.113.7"), None);
-        assert_eq!(wider_networks("203.0.113.7"), None);
-        assert_eq!(wider_networks(UNKNOWN_IP), None);
     }
 
     fn body(v: Value) -> Map<String, Value> {
