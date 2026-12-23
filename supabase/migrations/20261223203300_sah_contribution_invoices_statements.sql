@@ -131,6 +131,20 @@ alter table public.aged_care_claims
 comment on column public.aged_care_claims.contribution_invoice_id is
   'The participant contribution invoice this line''s contribution was charged on (sah_issue_monthly_statement).';
 
+-- The new reference is tied to the claim's own organisation for client writes, like the claim's other references
+-- (the cross-tenant write-tie gate: 20261029150000's policies, with the invoice added).
+drop policy if exists same_tenant_refs_insert on public.aged_care_claims;
+create policy same_tenant_refs_insert on public.aged_care_claims as restrictive for insert to authenticated
+  with check (public.ref_in_tenant('public.clients'::regclass, client_id, tenant_id)
+        and created_by = auth.uid()
+        and public.ref_in_tenant('public.service_records'::regclass, service_record_id, tenant_id)
+        and public.ref_in_tenant('public.invoices'::regclass, contribution_invoice_id, tenant_id));
+drop policy if exists same_tenant_refs_update on public.aged_care_claims;
+create policy same_tenant_refs_update on public.aged_care_claims as restrictive for update to authenticated
+  with check (public.ref_in_tenant('public.clients'::regclass, client_id, tenant_id)
+        and public.ref_in_tenant('public.service_records'::regclass, service_record_id, tenant_id)
+        and public.ref_in_tenant('public.invoices'::regclass, contribution_invoice_id, tenant_id));
+
 -- Staff of the organisation read these; nobody writes them directly (the RPCs below do, and audit it).
 alter table public.sah_participant_contribution_rates enable row level security;
 alter table public.sah_contribution_adjustments enable row level security;
