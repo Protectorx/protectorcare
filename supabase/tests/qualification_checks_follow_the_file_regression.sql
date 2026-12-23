@@ -28,7 +28,12 @@
 --      only', as is an INSERT that carries any of them (a qualification that is already checked, or one with a file),
 --      and staff's own PATCH of verified_*; nothing changes; the worker still edits the rest of their own row (notes),
 --      the service role (the Rust service) still writes them, and a login of another organisation in verified_by is
---      still refused by the person guard first (the guard runs after trg_person_refs_guard and trg_storage_path_guard)
+--      still refused by the person guard first (the guard runs after trg_person_refs_guard and trg_storage_path_guard);
+--      on a checked row a client's UPDATE of what the check vouches for (qualification_type, expiry_date,
+--      qualification_number, issue_date, issuing_state, employee_id) is refused 42501 '<column> of a checked
+--      qualification is set by the platform only', the worker's (a type swap to a checked police check) and staff's
+--      (moving it to another employee) alike, while an unchecked row's details stay the worker's to edit; and
+--      worker_qualification_document_uploaded is one of audit_server_only_actions()
 --   P  worker_mobile_set_qualification_document_url (the Supabase edge function's phone upload, service role only): a
 --      new file clears the check and the AI read, writes the entry (the worker's login, via 'worker_mobile') and tells
 --      the managers in the same words; the same file again changes nothing; not executable by anon or authenticated
@@ -77,6 +82,8 @@ declare
   v_tok text := 'wup-qcf-tok-' || md5(random()::text);
   v_wrk2 uuid := gen_random_uuid(); v_e2 uuid; v_q2 uuid; v_qd uuid; v_qo uuid; v_qg uuid; v_qp uuid;
   v_col text; v_stmt text; v_refused text := 'err:42501:employee_qualifications: %s is set by the platform only';
+  v_refused_checked text := 'err:42501:employee_qualifications: %s of a checked qualification is set by the platform only';
+  v_qk uuid; v_ql uuid;
   fails text := '';
 begin
   insert into public.tenants (name, slug, plan) values ('WUP QCF A', 'wup-qcf-a-' || v_tag, 'business') returning id into v_ta;
@@ -421,6 +428,41 @@ begin
      and tgname in ('trg_person_refs_guard', 'trg_storage_path_guard', 'trg_tick_and_file_guard');
   if v_r is distinct from 'trg_person_refs_guard,trg_storage_path_guard,trg_tick_and_file_guard' then
     fails := fails || coalesce('[G6 the guards and their order: ' || v_r || '] ', '[qcf G6 failure (message had a NULL part)]');
+  end if;
+
+  -- a checked qualification's details are what the check vouches for: the worker cannot turn a checked palliative care into
+  -- a checked ECT diploma, or move its expiry, and staff cannot move it to another employee; an unchecked row's
+  -- details stay the worker's to edit
+  insert into public.employee_qualifications (tenant_id, employee_id, qualification_type, expiry_date, verified_by, verified_at)
+  values (v_ta, v_e, 'palliative_care', current_date + 300, v_mgr, now()) returning id into v_qk;
+  for v_col, v_u, v_stmt in select * from (values
+      ('qualification_type', v_wrk, format('update public.employee_qualifications set qualification_type = %L, expiry_date = %L where id = %L', 'ect_diploma', '2099-01-01', v_qk)),
+      ('expiry_date', v_wrk, format('update public.employee_qualifications set expiry_date = %L where id = %L', '2099-01-01', v_qk)),
+      ('qualification_number', v_wrk, format('update public.employee_qualifications set qualification_number = %L where id = %L', 'WUP-2', v_qk)),
+      ('issue_date', v_wrk, format('update public.employee_qualifications set issue_date = %L where id = %L', '2020-01-01', v_qk)),
+      ('issuing_state', v_wrk, format('update public.employee_qualifications set issuing_state = %L where id = %L', 'VIC', v_qk)),
+      ('employee_id', v_mgr, format('update public.employee_qualifications set employee_id = %L where id = %L', v_e_mgr, v_qk)),
+      ('expiry_date', v_mgr, format('update public.employee_qualifications set expiry_date = %L where id = %L', '2099-01-01', v_qk))
+    ) x(col, who, stmt) loop
+    v_r := pg_temp.qcf_as(v_u, v_stmt);
+    if v_r is distinct from format(v_refused_checked, v_col) then
+      fails := fails || coalesce(format('[G7 a checked row''s %s: %s] ', left(v_stmt, 80), v_r), '[qcf G7 failure (message had a NULL part)]');
+    end if;
+  end loop;
+  if not exists (select 1 from public.employee_qualifications where id = v_qk and employee_id = v_e and qualification_type = 'palliative_care'
+                   and expiry_date = current_date + 300 and qualification_number is null and issue_date is null
+                   and issuing_state is null and verified_by = v_mgr) then
+    fails := fails || coalesce('[G7 a refused write changed the checked row] ', '[qcf G7 row failure (message had a NULL part)]');
+  end if;
+  insert into public.employee_qualifications (tenant_id, employee_id, qualification_type, expiry_date)
+  values (v_ta, v_e, 'aged_care_quality_standards', current_date + 300) returning id into v_ql;
+  v_r := pg_temp.qcf_as(v_wrk, format('update public.employee_qualifications set expiry_date = %L, qualification_number = %L where id = %L', '2030-06-30', 'WUP-MH', v_ql));
+  if v_r is distinct from 'ok' or not exists (select 1 from public.employee_qualifications where id = v_ql and expiry_date = '2030-06-30') then
+    fails := fails || coalesce('[G8 the worker''s own unchecked row: ' || v_r || '] ', '[qcf G8 failure (message had a NULL part)]');
+  end if;
+  -- the phone upload's audit action is the server's: a client cannot write it for itself
+  if not ('worker_qualification_document_uploaded' = any (public.audit_server_only_actions())) then
+    fails := fails || coalesce('[G9 worker_qualification_document_uploaded is not server-only] ', '[qcf G9 failure (message had a NULL part)]');
   end if;
 
   -- ---- P: the Supabase edge function's phone upload ------------------------------------------------------------

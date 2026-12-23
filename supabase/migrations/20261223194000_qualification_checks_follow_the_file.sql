@@ -66,10 +66,15 @@
 --    these columns directly (src/ reads employee_qualifications and calls the functions). The service role (the Rust
 --    service, edge functions), definer functions, migrations and cron jobs pass untouched. The trigger's name sorts
 --    after trg_person_refs_guard and trg_storage_path_guard, so a login of another organisation or a path outside the
---    row's folder is still refused by those guards, in their words. Still open (backend/README.md): the details a check
---    vouches for (expiry_date, qualification_number, issue_date, issuing_state, qualification_type) stay writable by
---    the employee on their own row and by staff, so a checked row keeps its check when they change, and a tick records
---    the expiry the row has when it is made.
+--    row's folder is still refused by those guards, in their words. On a checked qualification (verified_at or verified_by
+--    set) a client's own UPDATE may not change what the check vouches for either: tenant_id, employee_id,
+--    qualification_type, qualification_number, issuing_state, issue_date, expiry_date (42501 "employee_qualifications:
+--    <column> of a checked qualification is set by the platform only"). Before, a worker with a web login could turn a
+--    checked first aid into a checked police check, or move its expiry, and staff could move a checked qualification
+--    to another employee, keeping the check, with no entry. Staff change details through QualificationDialog
+--    (add_employee_qualification, a new row with no check), so no screen is refused. Still open (backend/README.md):
+--    on an unchecked row those details stay writable, so a tick records the expiry the row has when it is made, which
+--    may have changed since the manager's page loaded.
 --
 -- 5. worker_mobile_set_qualification_document_url (service role only: the Supabase edge function
 --    worker-mobile-qualification-upload, which the Rust service replaces and which stays deployed until cut-over) does
@@ -238,6 +243,22 @@ begin
     raise exception 'employee_qualifications: % is set by the platform only', v_col
       using errcode = '42501',
             hint = 'verify_employee_qualification ticks a qualification off; set_qualification_document_url sets its file; delete_employee_qualification removes it.';
+  end if;
+  -- a checked qualification: what the check vouches for (whose it is, what it is, its number, state and dates) stays
+  -- as it was checked; a change is a new qualification, through add_employee_qualification, with no check
+  if tg_op = 'UPDATE' and (old.verified_at is not null or old.verified_by is not null) then
+    v_col := case when new.tenant_id is distinct from old.tenant_id then 'tenant_id'
+                  when new.employee_id is distinct from old.employee_id then 'employee_id'
+                  when new.qualification_type is distinct from old.qualification_type then 'qualification_type'
+                  when new.qualification_number is distinct from old.qualification_number then 'qualification_number'
+                  when new.issuing_state is distinct from old.issuing_state then 'issuing_state'
+                  when new.issue_date is distinct from old.issue_date then 'issue_date'
+                  when new.expiry_date is distinct from old.expiry_date then 'expiry_date' end;
+    if v_col is not null then
+      raise exception 'employee_qualifications: % of a checked qualification is set by the platform only', v_col
+        using errcode = '42501',
+              hint = 'add_employee_qualification records changed details as a new qualification, to be ticked off again.';
+    end if;
   end if;
   return new;
 end $function$;

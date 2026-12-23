@@ -1760,6 +1760,69 @@ async fn a_web_replacement_waits_for_a_tick_holding_the_row_and_says_the_check_w
     w.done().await;
 }
 
+/// A phone upload while a manager's tick holds the row: the upload waits for the tick and then replaces the checked
+/// file, so the check is cleared and the entry and the managers' notification say so. Without point_at's lock it read
+/// the row as it was before the tick (unchecked), then waited at its own update and cleared the check, recording
+/// `verification_cleared: false` and telling the managers nothing of it.
+#[tokio::test]
+async fn a_phone_upload_waits_for_a_tick_holding_the_row_and_says_the_check_was_cleared() {
+    let w = world().await;
+    let (me, manager) = w.worker().await;
+    let first = format!("{}/{}/{}/1-police.pdf", me.tenant, me.employee, Uuid::new_v4());
+    let q = w.qualification(&me, "police_check", Some(&first), None).await;
+
+    // the manager's tick, still being written
+    let mut conn = session_of_its_own().await;
+    let holder: i32 = sqlx::query_scalar("select pg_backend_pid()")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    let mut tick = sqlx::Connection::begin(&mut conn).await.unwrap();
+    sqlx::query("update public.employee_qualifications set verified_by = $2, verified_at = now() where id = $1")
+        .bind(q)
+        .bind(manager)
+        .execute(&mut *tick)
+        .await
+        .unwrap();
+
+    let body = form(&[
+        Part::Text("session_token", &me.token),
+        Part::Text("qualification_id", &q.to_string()),
+        pdf_file("Police check.pdf"),
+    ]);
+    let length = body.len();
+    let call = app(w.state.clone()).oneshot(request(QUALIFICATION, Body::from(body), Some(length)));
+    let upload = tokio::spawn(async move { answer(call.await.unwrap()).await });
+    w.wait_for_waiters(holder, 1).await;
+    tick.commit().await.unwrap();
+
+    let (status, body) = tokio::time::timeout(Duration::from_secs(60), upload)
+        .await
+        .expect("the service answered in time")
+        .unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let second = body["document_url"].as_str().unwrap().to_string();
+    assert_eq!(w.qualification_row(q).await, (Some(second.clone()), None, false));
+    let audit = w.certificate_audit(q).await;
+    assert_eq!(audit.len(), 1);
+    let (_, old, new) = &audit[0];
+    assert_eq!(
+        (&old["document_url"], &old["verified_by"]),
+        (&json!(first), &json!(manager))
+    );
+    assert_eq!(new["verification_cleared"], json!(true), "{new}");
+    assert_eq!(
+        w.notifications(manager).await,
+        vec![(
+            "Certificate uploaded".to_string(),
+            Some("Jamie Smith uploaded a new police check — its check was cleared; tick it off when checked.".to_string()),
+            "info".to_string(),
+            Some(format!("/hr/employees/{}", me.employee)),
+        )]
+    );
+    w.done().await;
+}
+
 /// The file a qualification named before is removed only from the worker's own folder, and not while another
 /// qualification still names it.
 #[tokio::test]
