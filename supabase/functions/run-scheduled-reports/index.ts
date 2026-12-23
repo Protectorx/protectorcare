@@ -1,5 +1,8 @@
 // Daily cron: run due saved-report schedules and email the result to recipients.
 // Service-role-guarded (cron-only). Enqueues via the transactional email queue.
+// A care report (one of the report_* views) runs through report_schedule_rows: as the manager who scheduled it, with
+// allowlisted columns and filters, and only to recipients who are staff of the organisation. A business report may
+// name only one of the builder's own tables.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { isServiceRoleAuth } from "../_shared/service-auth.ts";
@@ -10,6 +13,12 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 const SOFT_DELETE_TABLES = new Set(["invoices", "crm_deals", "employees", "products", "leads"]);
+// The report builder's business sources: the only tables a saved definition may name. (It used to be any table at
+// all, read with the service role.)
+const BUSINESS_TABLES = new Set(["invoices", "crm_deals", "sales_orders", "employees", "products", "expenses", "leads", "tickets"]);
+// Care sources (20261223182200): staff-only views. They return nothing to the service role, so they run through
+// report_schedule_rows, with the scheduling manager's own access, and go only to recipients who are staff.
+const CARE_TABLES = new Set(["report_clients", "report_shifts", "report_claims", "report_incidents", "report_budgets", "report_workers"]);
 const MAX_ROWS_EMAILED = 100;
 
 type Cfg = {
@@ -66,20 +75,33 @@ serveWithSentry("run-scheduled-reports", async (req) => {
       const name = (def?.name as string) || "Report";
       if (!cfg.table) { results.push({ schedule: s.id, skipped: "no_table" }); continue; }
 
-      const cols = (cfg.selectedCols && cfg.selectedCols.length ? cfg.selectedCols : ["*"]).join(",");
-      let q = admin.from(cfg.table).select(cols).eq("tenant_id", tenantId).limit(500);
-      for (const f of cfg.filters ?? []) {
-        if (!f.value) continue;
-        if (f.operator === "eq") q = q.eq(f.column, f.value);
-        else if (f.operator === "neq") q = q.neq(f.column, f.value);
-        else if (f.operator === "gt") q = q.gt(f.column, f.value);
-        else if (f.operator === "lt") q = q.lt(f.column, f.value);
-        else if (f.operator === "ilike") q = q.ilike(f.column, `%${f.value}%`);
+      let rows: Record<string, unknown>[];
+      let sendTo = recipients;
+      if (CARE_TABLES.has(cfg.table)) {
+        const { data: run, error } = await admin.rpc("report_schedule_rows", { _schedule_id: s.id as string, _limit: 500 });
+        if (error) { results.push({ schedule: s.id, error: error.message }); continue; }
+        rows = ((run as { rows?: unknown[] } | null)?.rows ?? []) as Record<string, unknown>[];
+        sendTo = ((run as { recipients?: string[] } | null)?.recipients ?? []) as string[];
+      } else if (BUSINESS_TABLES.has(cfg.table)) {
+        const cols = (cfg.selectedCols && cfg.selectedCols.length ? cfg.selectedCols : ["*"]).join(",");
+        let q = admin.from(cfg.table).select(cols).eq("tenant_id", tenantId).limit(500);
+        for (const f of cfg.filters ?? []) {
+          if (!f.value) continue;
+          if (f.operator === "eq") q = q.eq(f.column, f.value);
+          else if (f.operator === "neq") q = q.neq(f.column, f.value);
+          else if (f.operator === "gt") q = q.gt(f.column, f.value);
+          else if (f.operator === "lt") q = q.lt(f.column, f.value);
+          else if (f.operator === "ilike") q = q.ilike(f.column, `%${f.value}%`);
+        }
+        if (SOFT_DELETE_TABLES.has(cfg.table)) q = q.is("deleted_at", null);
+        const { data, error } = await q;
+        if (error) { results.push({ schedule: s.id, error: error.message }); continue; }
+        rows = (data ?? []) as Record<string, unknown>[];
+      } else {
+        results.push({ schedule: s.id, skipped: "not_a_report_source" });
+        continue;
       }
-      if (SOFT_DELETE_TABLES.has(cfg.table)) q = q.is("deleted_at", null);
-      const { data: rows, error } = await q;
-      if (error) { results.push({ schedule: s.id, error: error.message }); continue; }
-      const out = aggregate((rows ?? []) as Record<string, unknown>[], cfg);
+      const out = aggregate(rows, cfg);
 
       const { data: tenant } = await admin.from("tenants").select("name").eq("id", tenantId).maybeSingle();
       const tenantName = (tenant?.name as string) || "ProtectorCare";
@@ -91,7 +113,7 @@ serveWithSentry("run-scheduled-reports", async (req) => {
       const moreNote = out.length > MAX_ROWS_EMAILED ? `<p style="color:#666">Showing first ${MAX_ROWS_EMAILED} of ${out.length} rows — open ${tenantName} for the full export.</p>` : "";
       const html = `<p>Your scheduled report <strong>${esc(name)}</strong> (${today}):</p>${table}${moreNote}`;
 
-      for (const to of recipients) {
+      for (const to of sendTo) {
         if (!to) continue;
         await admin.rpc("enqueue_email", {
           queue_name: "transactional_emails",
@@ -106,7 +128,7 @@ serveWithSentry("run-scheduled-reports", async (req) => {
       }
       const next = advance(new Date(), s.frequency as string);
       await admin.from("report_schedules").update({ last_run_at: new Date().toISOString(), next_run_at: next }).eq("id", s.id as string);
-      results.push({ schedule: s.id, rows: out.length, emailed: recipients.length, next });
+      results.push({ schedule: s.id, rows: out.length, emailed: sendTo.length, withheld: recipients.length - sendTo.length, next });
     } catch (e) {
       results.push({ schedule: s.id, error: (e as Error).message });
     }

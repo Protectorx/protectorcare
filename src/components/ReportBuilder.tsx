@@ -4,7 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -18,10 +18,128 @@ import { exportRows } from "@/lib/report-export";
 interface DataSourceConfig {
   label: string;
   table: string;
+  /** "care": one of the staff-only report views (20261223182200); the database returns no rows to anyone else. */
+  group?: "care";
   columns: { key: string; label: string; type: "text" | "number" | "date" }[];
 }
 
-const DATA_SOURCES: DataSourceConfig[] = [
+// Care sources. Each is a database view that returns rows only to staff of the caller's own organisation and
+// carries reportable columns only (no contact details, scheme numbers, bank, super or tax details, salary or
+// incident narratives). Appended after the business sources so saved reports' sourceIdx keeps pointing where it did.
+export const CARE_SOURCES: DataSourceConfig[] = [
+  {
+    label: "Clients", table: "report_clients", group: "care",
+    columns: [
+      { key: "name", label: "Name", type: "text" },
+      { key: "preferred_name", label: "Preferred name", type: "text" },
+      { key: "status", label: "Status", type: "text" },
+      { key: "programme", label: "Programme", type: "text" },
+      { key: "support_level", label: "Support level", type: "text" },
+      { key: "primary_disability", label: "Primary disability", type: "text" },
+      { key: "plan_management", label: "Plan management", type: "text" },
+      { key: "is_complex", label: "Complex", type: "text" },
+      { key: "suburb", label: "Suburb", type: "text" },
+      { key: "state", label: "State", type: "text" },
+      { key: "age", label: "Age", type: "number" },
+      { key: "client_since", label: "Client since", type: "date" },
+    ],
+  },
+  {
+    label: "Shifts", table: "report_shifts", group: "care",
+    columns: [
+      { key: "shift_date", label: "Date", type: "date" },
+      { key: "start_time", label: "Start", type: "text" },
+      { key: "end_time", label: "End", type: "text" },
+      { key: "hours", label: "Hours", type: "number" },
+      { key: "status", label: "Status", type: "text" },
+      { key: "client", label: "Client", type: "text" },
+      { key: "worker", label: "Worker", type: "text" },
+      { key: "service", label: "Service", type: "text" },
+      { key: "programme", label: "Programme", type: "text" },
+      { key: "support_item", label: "Support item", type: "text" },
+      { key: "unit_price", label: "Unit price", type: "number" },
+      { key: "is_sleepover", label: "Sleepover", type: "text" },
+      { key: "mileage_km", label: "Km", type: "number" },
+      { key: "compliance_status", label: "Compliance", type: "text" },
+      { key: "authorization_status", label: "Authorisation", type: "text" },
+      { key: "day_type", label: "Day type", type: "text" },
+    ],
+  },
+  {
+    label: "Claims", table: "report_claims", group: "care",
+    columns: [
+      { key: "programme", label: "Programme", type: "text" },
+      { key: "claim_reference", label: "Claim ref", type: "text" },
+      { key: "client", label: "Client", type: "text" },
+      { key: "item", label: "Item", type: "text" },
+      { key: "service_from", label: "Service from", type: "date" },
+      { key: "service_to", label: "Service to", type: "date" },
+      { key: "quantity", label: "Quantity", type: "number" },
+      { key: "unit_price", label: "Unit price", type: "number" },
+      { key: "total", label: "Total", type: "number" },
+      { key: "status", label: "Status", type: "text" },
+      { key: "payment_status", label: "Payment", type: "text" },
+      { key: "payment_amount", label: "Paid", type: "number" },
+      { key: "reject_reason", label: "Reject reason", type: "text" },
+      { key: "submitted_at", label: "Submitted", type: "date" },
+      { key: "created_at", label: "Created", type: "date" },
+    ],
+  },
+  {
+    label: "Incidents", table: "report_incidents", group: "care",
+    columns: [
+      { key: "occurred_at", label: "Occurred", type: "date" },
+      { key: "reported_at", label: "Reported", type: "date" },
+      { key: "incident_type", label: "Type", type: "text" },
+      { key: "severity", label: "Severity", type: "text" },
+      { key: "status", label: "Status", type: "text" },
+      { key: "programme", label: "Programme", type: "text" },
+      { key: "reportable_category", label: "Reportable category", type: "text" },
+      { key: "reportable", label: "Reportable", type: "text" },
+      { key: "triage_status", label: "Triage", type: "text" },
+      { key: "follow_up_required", label: "Follow-up", type: "text" },
+      { key: "notification_due_at", label: "Notice due", type: "date" },
+      { key: "notified_at", label: "Notified", type: "date" },
+      { key: "resolution_date", label: "Resolved", type: "date" },
+      { key: "client", label: "Client", type: "text" },
+      { key: "worker", label: "Worker", type: "text" },
+    ],
+  },
+  {
+    label: "Budgets", table: "report_budgets", group: "care",
+    columns: [
+      { key: "client", label: "Client", type: "text" },
+      { key: "programme", label: "Programme", type: "text" },
+      { key: "category", label: "Category", type: "text" },
+      { key: "category_code", label: "Category code", type: "text" },
+      { key: "allocated", label: "Allocated", type: "number" },
+      { key: "spent", label: "Spent", type: "number" },
+      { key: "committed", label: "Committed", type: "number" },
+      { key: "remaining", label: "Remaining", type: "number" },
+      { key: "used_pct", label: "Used %", type: "number" },
+      { key: "effective_from", label: "From", type: "date" },
+      { key: "effective_until", label: "Until", type: "date" },
+      { key: "is_active", label: "Active", type: "text" },
+    ],
+  },
+  {
+    label: "Workers", table: "report_workers", group: "care",
+    columns: [
+      { key: "name", label: "Name", type: "text" },
+      { key: "position", label: "Position", type: "text" },
+      { key: "department", label: "Department", type: "text" },
+      { key: "employment_type", label: "Employment type", type: "text" },
+      { key: "schads_level", label: "SCHADS level", type: "number" },
+      { key: "is_active", label: "Active", type: "text" },
+      { key: "hire_date", label: "Hire date", type: "date" },
+      { key: "weekly_capacity_hours", label: "Weekly capacity (h)", type: "number" },
+      { key: "is_registered_nurse", label: "Registered nurse", type: "text" },
+      { key: "onboarding_status", label: "Onboarding", type: "text" },
+    ],
+  },
+];
+
+export const DATA_SOURCES: DataSourceConfig[] = [
   {
     label: "Invoices",
     table: "invoices",
@@ -117,7 +235,20 @@ const DATA_SOURCES: DataSourceConfig[] = [
       { key: "created_at", label: "Created", type: "date" },
     ],
   },
+  ...CARE_SOURCES,
 ];
+
+export function isCareTable(table: string | null | undefined): boolean {
+  return !!table && CARE_SOURCES.some((d) => d.table === table);
+}
+
+/** A saved report's source: by its table when it has one (older saves have only the index). */
+export function sourceIndexFor(cfg: { sourceIdx?: number; table?: string } | null | undefined): number {
+  const byTable = cfg?.table ? DATA_SOURCES.findIndex((d) => d.table === cfg.table) : -1;
+  if (byTable >= 0) return byTable;
+  const i = cfg?.sourceIdx ?? 0;
+  return i >= 0 && i < DATA_SOURCES.length ? i : 0;
+}
 
 type AggType = "none" | "count" | "sum" | "avg";
 interface FilterDef { column: string; operator: string; value: string }
@@ -150,7 +281,7 @@ export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig 
   // only on "Run", so this doesn't clobber in-progress edits.
   useEffect(() => {
     if (!initialConfig) return;
-    setSourceIdx(initialConfig.sourceIdx ?? 0);
+    setSourceIdx(sourceIndexFor(initialConfig as ReportConfig & { table?: string }));
     setSelectedCols(initialConfig.selectedCols ?? []);
     setGroupBy(initialConfig.groupBy ?? "");
     setAggType(initialConfig.aggType ?? "none");
@@ -267,7 +398,14 @@ export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig 
               <Select value={String(sourceIdx)} onValueChange={(v) => { setSourceIdx(Number(v)); setSelectedCols([]); setFilters([]); setGroupBy(""); setExecuted(false); }}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {DATA_SOURCES.map((ds, i) => <SelectItem key={i} value={String(i)}>{ds.label}</SelectItem>)}
+                  <SelectGroup>
+                    <SelectLabel>Care</SelectLabel>
+                    {DATA_SOURCES.map((ds, i) => ds.group === "care" ? <SelectItem key={i} value={String(i)}>{ds.label}</SelectItem> : null)}
+                  </SelectGroup>
+                  <SelectGroup>
+                    <SelectLabel>Business</SelectLabel>
+                    {DATA_SOURCES.map((ds, i) => ds.group !== "care" ? <SelectItem key={i} value={String(i)}>{ds.label}</SelectItem> : null)}
+                  </SelectGroup>
                 </SelectContent>
               </Select>
             </div>
@@ -307,6 +445,13 @@ export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig 
               )}
             </div>
           </div>
+
+          {source.group === "care" && (
+            <p className="text-xs text-muted-foreground" data-testid="care-source-note">
+              Care data: only managers and administrators of your organisation can run this, and it leaves out contact
+              details, scheme numbers, bank and pay details and incident descriptions.
+            </p>
+          )}
 
           {/* Column Selection */}
           <div className="space-y-1.5">
