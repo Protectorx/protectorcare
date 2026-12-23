@@ -34,6 +34,7 @@ import { RATES } from "@/lib/rates-engine";
 import { autoSplitClaimRange } from "@/lib/funding-periods";
 import { deriveGstCode, groupRejections, mapRejection } from "@/lib/claim-rejection-map";
 import ClaimGateSettings from "@/components/client-management/ClaimGateSettings";
+import { SUPPORT_ITEM_RE, firstLimit, prefillForLimit, registrationLimitNote, type PriceLimit } from "@/lib/ndis-price-limit";
 
 const statusColors: Record<string, string> = {
   draft: "secondary",
@@ -143,6 +144,32 @@ export default function NDISClaimsManager() {
       return next == null ? f : { ...f, unit_price: next };
     });
   }, [effectiveRegion, form.support_item_number, priceItems]);
+
+  // The cap for this organisation's registration (from 1 Jan 2027 some supports are capped lower for a
+  // provider not registered for their registration group). The claim trigger decides it again on save;
+  // this only explains it and moves a pre-filled registered price down to the cap.
+  const limitDate = form.service_from || today;
+  const { data: priceLimit } = useQuery({
+    queryKey: ["ndis-claim-price-limit", form.support_item_number, effectiveRegion, limitDate],
+    queryFn: async () => {
+      const { data, error } = await dbRpc<PriceLimit[]>("ndis_claim_price_limit_preview", {
+        _item_number: form.support_item_number, _geography: effectiveRegion, _service_date: limitDate,
+      });
+      if (error) throw new Error(error.message);
+      return firstLimit(data);
+    },
+    enabled: !!tenant && open && SUPPORT_ITEM_RE.test(form.support_item_number),
+  });
+  const registrationNote = registrationLimitNote(priceLimit);
+  useEffect(() => {
+    type PriceRow = { support_item_number: string; price_national: number | null; price_remote: number | null; price_very_remote: number | null };
+    const item = (priceItems as PriceRow[]).find((p) => p.support_item_number === form.support_item_number);
+    if (!item) return;
+    setForm((f) => {
+      const next = prefillForLimit(priceLimit, f.unit_price, [item.price_national, item.price_remote, item.price_very_remote]);
+      return next == null ? f : { ...f, unit_price: next };
+    });
+  }, [priceLimit, form.support_item_number, priceItems]);
 
   const { data: claims = [], isLoading: claimsLoading, error: claimsError, refetch: refetchClaims, isFetching: claimsFetching } = useQuery({
     queryKey: ["ndis-claims"],
@@ -565,6 +592,9 @@ export default function NDISClaimsManager() {
                 <div><Label>Quantity (hours/units) *</Label><Input type="number" value={form.quantity} onChange={e => setForm(f => ({ ...f, quantity: e.target.value }))} /></div>
                 <div><Label>Unit Price ($) *</Label><Input type="number" value={form.unit_price} onChange={e => setForm(f => ({ ...f, unit_price: e.target.value }))} /></div>
               </div>
+              {registrationNote && (
+                <p className="text-xs text-warning-emphasis" role="note">{registrationNote}</p>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <Label>Claim type</Label>

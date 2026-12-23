@@ -23,7 +23,9 @@ vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 import { pmClaimError, type ClaimLineInput } from "@/hooks/use-pm-ndia";
 import { CapHint } from "@/components/entities/pm/PmNdiaSections";
 import { RegistrationGroupsCard } from "@/components/admin/RegistrationGroupsCard";
+import { RegistrationGroupsAdmin } from "@/components/admin/RegistrationGroupsAdmin";
 import { describeGroupPeriod, isRegistrationGroup } from "@/lib/registration-groups";
+import { SUPPORT_ITEM_RE, firstLimit, prefillForLimit, registrationLimitNote, type PriceLimit } from "@/lib/ndis-price-limit";
 
 const wrap = (ui: ReactNode) => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -59,6 +61,20 @@ describe("plan-manager price limit hint", () => {
     expect(rpc.mock.calls[0][1]).toMatchObject({ _provider_registered: true });
   });
 
+  it("checks suffixed item numbers too (01_801_0138_1_1_ADL)", async () => {
+    rpc.mockResolvedValue({ data: [{ cap: null, registered_cap: null, basis: "registered_only", registration_group: "0138" }], error: null });
+    wrap(<CapHint line={line({ support_item_number: "01_801_0138_1_1_ADL" })} />);
+    await screen.findByText(/registration group 0138/);
+    expect(rpc.mock.calls[0][1]).toMatchObject({ _item_number: "01_801_0138_1_1_ADL" });
+  });
+
+  it("says so when the limit cannot be checked, rather than 'no price limit'", async () => {
+    rpc.mockResolvedValue({ data: null, error: { message: "function ndis_price_limit does not exist" } });
+    wrap(<CapHint line={line()} />);
+    await screen.findByText(/Couldn’t check the price limit/);
+    expect(screen.queryByText(/No price limit/)).toBeNull();
+  });
+
   it("says when only a registered provider may claim the item", async () => {
     rpc.mockResolvedValue({ data: [{ cap: null, registered_cap: 73.58, basis: "registered_only", registration_group: "0138" }], error: null });
     wrap(<CapHint line={line({ support_item_number: "01_801_0138_1_1" })} />);
@@ -72,6 +88,8 @@ describe("plan-manager claim errors", () => {
       .toBe("Line for 04_104_0125_6_1 is over the price limit for a provider not registered for this support ($58.86). If the provider is registered with the NDIS Commission for it, mark the line as registered.");
     expect(pmClaimError(new Error("registered_provider_only:01_801_0138_1_1")))
       .toBe("Only a provider registered with the NDIS Commission for this support can claim 01_801_0138_1_1.");
+    expect(pmClaimError(new Error("provider_recorded_unregistered:04_104_0125_6_1")))
+      .toMatch(/^This provider is recorded as not registered with the NDIS Commission, so 04_104_0125_6_1 can’t be claimed at the registered price/);
     expect(pmClaimError(new Error("over_price_cap:04_104_0125_6_1:73.58")))
       .toBe("Line for 04_104_0125_6_1 is over the NDIS price limit ($73.58).");
     // The amounts are the captured values, not a literal "$1"/"$2" (a "$$2" replacement printed "$2").
@@ -128,5 +146,63 @@ describe("registration groups", () => {
     fireEvent.change(screen.getByLabelText("Registered from"), { target: { value: "2027-02-01" } });
     fireEvent.change(screen.getByLabelText("Until (optional)"), { target: { value: "2027-01-01" } });
     expect((screen.getByRole("button", { name: /Record/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("price limit helpers (provider claims screen)", () => {
+  const unreg: PriceLimit = { cap: 58.86, registered_cap: 73.58, basis: "unregistered", registration_group: "0125" };
+
+  it("item numbers", () => {
+    expect(SUPPORT_ITEM_RE.test("04_104_0125_6_1")).toBe(true);
+    expect(SUPPORT_ITEM_RE.test("01_801_0138_1_1_ADL")).toBe(true);
+    expect(SUPPORT_ITEM_RE.test("01_801_0138_1")).toBe(false);
+  });
+
+  it("moves a pre-filled registered price down to the unregistered cap", () => {
+    expect(prefillForLimit(unreg, "73.58", [73.58, 103.01, 110.37])).toBe("58.86");
+    expect(prefillForLimit({ ...unreg, cap: 82.4, registered_cap: 103.01 }, "103.01", [73.58, 103.01, 110.37])).toBe("82.4");
+  });
+
+  it("leaves a typed price, a price within the cap, and registered or exempt items alone", () => {
+    expect(prefillForLimit(unreg, "70", [73.58, 103.01, 110.37])).toBeNull();
+    expect(prefillForLimit(unreg, "", [73.58])).toBeNull();
+    expect(prefillForLimit({ ...unreg, cap: 80 }, "73.58", [73.58])).toBeNull();
+    expect(prefillForLimit({ ...unreg, basis: "registered", cap: 73.58 }, "73.58", [73.58])).toBeNull();
+    expect(prefillForLimit({ ...unreg, basis: "not_differentiated", cap: 73.58 }, "73.58", [73.58])).toBeNull();
+    expect(prefillForLimit(null, "73.58", [73.58])).toBeNull();
+  });
+
+  it("explains a lower or absent cap", () => {
+    expect(registrationLimitNote(unreg)).toMatch(/^Capped at \$58\.86 \(registered \$73\.58\): this organisation is not recorded as registered for registration group 0125/);
+    expect(registrationLimitNote({ ...unreg, basis: "registered_only", cap: null, registration_group: "0138" }))
+      .toMatch(/^Only a provider registered with the NDIS Commission for registration group 0138/);
+    expect(registrationLimitNote({ ...unreg, basis: "registered" })).toBeNull();
+    expect(registrationLimitNote({ ...unreg, basis: "not_differentiated" })).toBeNull();
+    expect(firstLimit([unreg])).toBe(unreg);
+    expect(firstLimit(null)).toBeNull();
+  });
+});
+
+describe("registration groups by organisation (Protector & Care)", () => {
+  beforeEach(() => { rpc.mockReset(); groupsResult.data = []; });
+
+  it("lists every verified NDIS organisation and flags those with no groups", async () => {
+    rpc.mockResolvedValue({
+      data: [
+        { tenant_id: "t2", tenant_name: "Blue Care Co", registration_number: "4050011111", verified_at: "2026-08-01", groups: [] },
+        { tenant_id: "t1", tenant_name: "Protector & Care", registration_number: "4050000000", verified_at: "2026-08-01",
+          groups: [{ id: "g1", registration_group: "0107", registered_from: "2026-07-01", registered_to: null, note: null }] },
+      ],
+      error: null,
+    });
+    wrap(<RegistrationGroupsAdmin />);
+    await screen.findByText("Blue Care Co");
+    expect(rpc.mock.calls[0][0]).toBe("list_ndis_registration_groups");
+    expect(screen.getByText("1 with none recorded")).toBeTruthy();
+    expect(screen.getByText("No groups recorded")).toBeTruthy();
+    expect(screen.getByText("0107")).toBeTruthy();
+    // Opening an organisation shows its editable groups card.
+    fireEvent.click(screen.getByRole("button", { name: /Blue Care Co/ }));
+    await screen.findByRole("button", { name: /Record/ });
   });
 });

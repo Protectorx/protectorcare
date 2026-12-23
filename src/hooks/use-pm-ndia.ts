@@ -5,6 +5,9 @@ import { dbRpc } from "@/integrations/supabase/db";
 import { downloadCsv } from "@/lib/csv";
 import { generateBulkCsv, parsePaymentOutcomes } from "@/lib/ndis-bulk-claim";
 import { outcomesPayload, parseCsv, toBulkRows, type PmExportRow, type PmNdiaClaim } from "@/lib/pm-ndia";
+import { SUPPORT_ITEM_RE, firstLimit, type PriceLimit } from "@/lib/ndis-price-limit";
+
+export type { PriceLimit };
 
 export interface PmPayee { invoice_id: string; via_prtcas_subcontractor: boolean; payee_name: string | null; must_bill_via_prtcas: boolean }
 export interface PmReview {
@@ -40,6 +43,7 @@ const ERRORS: Array<[RegExp, string]> = [
   [/^over_price_cap:([^:]+):(.+)$/, "Line for $1 is over the NDIS price limit ($$$2)."],
   [/^over_unregistered_price_cap:([^:]+):(.+)$/, "Line for $1 is over the price limit for a provider not registered for this support ($$$2). If the provider is registered with the NDIS Commission for it, mark the line as registered."],
   [/^registered_provider_only:(.+)$/, "Only a provider registered with the NDIS Commission for this support can claim $1."],
+  [/^provider_recorded_unregistered:(.+)$/, "This provider is recorded as not registered with the NDIS Commission, so $1 can’t be claimed at the registered price. Update the provider’s record first if that has changed."],
   [/^claims_exceed_invoice:([^:]+):(.+)$/, "Lines total $$$1, more than the invoice ($$$2)."],
   [/^unknown_support_item:(.+)$/, "$1 isn’t in the NDIS support catalogue for that date."],
   [/^quantity_or_hours$/, "Each line needs either hours or a quantity, not both."],
@@ -78,17 +82,10 @@ export function usePmReviews() {
   });
 }
 
-export interface PriceLimit {
-  cap: number | null;
-  registered_cap: number | null;
-  basis: "not_differentiated" | "registered" | "unregistered" | "registered_only";
-  registration_group: string | null;
-}
-
 /** The cap in force for an item on a date and region, for a provider that is or is not registered for
  *  the item's registration group (ndis_price_limit) — advisory; the server enforces. */
 export function usePriceCap(item: string, date: string, geography: string, providerRegistered: boolean) {
-  const ok = /^\d{2}_\d{3}_\d{4}_\d_\d(_T)?$/.test(item.trim()) && /^\d{4}-\d{2}-\d{2}$/.test(date);
+  const ok = SUPPORT_ITEM_RE.test(item.trim()) && /^\d{4}-\d{2}-\d{2}$/.test(date);
   return useQuery({
     queryKey: ["ndis_price_limit", item.trim(), date, geography, providerRegistered],
     enabled: ok,
@@ -97,8 +94,7 @@ export function usePriceCap(item: string, date: string, geography: string, provi
       const rows = await rpc<PriceLimit[] | PriceLimit | null>("ndis_price_limit", {
         _item_number: item.trim(), _geography: geography, _service_date: date, _provider_registered: providerRegistered,
       });
-      const row = Array.isArray(rows) ? rows[0] : rows;
-      return row ?? null;
+      return firstLimit(rows);
     },
   });
 }

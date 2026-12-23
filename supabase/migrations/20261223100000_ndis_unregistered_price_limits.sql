@@ -42,7 +42,14 @@
 --   Plan-manager claims (pm_draft_ndia_claims): the provider is the one that invoiced; each line says
 --   whether it is registered for the support (provider_registered, recorded on the claim with who
 --   drafted it). A line that does not say is treated as not registered.
---   The basis is stamped on every claim (price_cap_basis) and cannot be written around.
+--   The basis is stamped on every claim (price_cap_basis) and cannot be written around. When a claim
+--   stamped 'registered' leaves draft (exported, submitted or paid), the registration is checked again:
+--   a group removed or ended since the claim was priced re-prices it (refused in enforce/strict mode
+--   if it is now over the cap, flagged in warn mode).
+--   Known limits: a verified registration is read as it stands now (it has no dated history); a claim
+--   spanning 31 Dec 2026 to 1 Jan 2027 is capped by its start date, the platform's existing rule for
+--   price changes. The lower caps are not indexed until 30 Jun 2030 and 2027-28 prices are paused
+--   (NDIA, 21 Dec 2026), so the rows stay open-ended; a new schedule still needs the generator re-run.
 
 begin;
 
@@ -359,6 +366,7 @@ declare
   v_basis text;
   v_group text;
   v_who text;
+  v_reg_cap numeric;
 begin
   cfg := public.claim_gates_for(new.tenant_id);
 
@@ -481,16 +489,21 @@ begin
     else
       v_registered := public.ndis_provider_registered_for(new.tenant_id, v_group, v_date);
     end if;
-    select l.cap, l.basis into v_cap, v_basis
+    select l.cap, l.registered_cap, l.basis into v_cap, v_reg_cap, v_basis
       from public.ndis_price_limit(new.support_item_number, v_geo, v_date, v_registered) l;
     new.price_cap_basis := v_basis;
+    -- An item only a registered provider may claim has no amount for this one: it is stamped and
+    -- checked against the published (registered) amount, and never counts as verified.
+    if v_basis = 'registered_only' then
+      v_cap := v_reg_cap;
+    end if;
   end if;
   v_who := case when v_basis = 'unregistered'
                 then format(' for a provider not registered for registration group %s', v_group)
                 else '' end;
 
   new.price_cap_at_claim := v_cap;
-  new.price_cap_verified := (v_cap is not null);
+  new.price_cap_verified := (v_cap is not null) and v_basis is distinct from 'registered_only';
 
   -- Only a registered provider may claim this item (the schedule shows no unregistered amount).
   if v_basis = 'registered_only' then
@@ -668,13 +681,153 @@ create trigger trg_ndis_claims_gates
 
 revoke execute on function public.tg_enforce_claim_gates() from public, anon, authenticated;
 
+-- A claim priced as 'registered' is checked again the first time it leaves draft (exported,
+-- submitted or paid): if the registration group has been removed or ended since, the claim is
+-- re-priced for an unregistered provider. Over the lower cap it is refused (enforce, strict) or
+-- flagged (warn), like any over-cap claim. The claim gate itself is deliberately not re-run on status
+-- changes (20261220100000), so this checks only the registration, only on that first transition.
+create or replace function public.tg_ndis_claims_registration_recheck()
+returns trigger
+language plpgsql
+security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+declare
+  cfg public.claim_gate_config;
+  v_date date;
+  v_group text;
+  v_cap numeric;
+  v_reg_cap numeric;
+  v_basis text;
+  v_note text;
+begin
+  if new.price_cap_basis is distinct from 'registered' or new.support_item_number is null then
+    return new;
+  end if;
+  if old.status in ('submitted', 'paid') or old.payment_status in ('pending', 'paid', 'partial')
+     or coalesce(old.pricing_region_detail ? 'locked_at', false)
+     or not (new.status in ('submitted', 'paid') or new.payment_status in ('pending', 'paid', 'partial')) then
+    return new;
+  end if;
+  v_date := coalesce(new.supports_delivered_from, new.claim_date, current_date);
+  v_group := split_part(new.support_item_number, '_', 3);
+  if public.ndis_provider_registered_for(new.tenant_id, v_group, v_date) then
+    return new;
+  end if;
+  select l.cap, l.registered_cap, l.basis into v_cap, v_reg_cap, v_basis
+    from public.ndis_price_limit(new.support_item_number, coalesce(new.pricing_region, 'national'), v_date, false) l;
+  if v_basis not in ('unregistered', 'registered_only') then
+    return new;
+  end if;
+
+  cfg := public.claim_gates_for(new.tenant_id);
+  if v_basis = 'registered_only' then
+    v_cap := v_reg_cap;
+  end if;
+  new.price_cap_basis := v_basis;
+  new.price_cap_at_claim := v_cap;
+  new.price_cap_verified := v_basis = 'unregistered' and v_cap is not null and coalesce(new.unit_price, 0) <= v_cap;
+  if not new.price_cap_verified then
+    if cfg.price_cap_mode in ('enforce', 'strict') then
+      raise exception
+        'This claim was priced for a provider registered for registration group %, but that registration is not on record for % any more. %',
+        v_group, to_char(v_date, 'DD Mon YYYY'),
+        case when v_basis = 'registered_only'
+             then 'Only a registered provider may claim this support.'
+             else format('Reprice it to %s or less before it goes to the NDIA.', to_char(v_cap, 'FM$999,999,990.00')) end
+        using errcode = '22023';
+    elsif cfg.price_cap_mode = 'warn' then
+      v_note := format('[registration group %s not on record for %s when this claim left draft: %s]',
+                       v_group, to_char(v_date, 'DD Mon YYYY'),
+                       case when v_basis = 'registered_only' then 'only a registered provider may claim this'
+                            else format('priced %s, limit %s', to_char(new.unit_price, 'FM$999,999,990.00'),
+                                        to_char(v_cap, 'FM$999,999,990.00')) end);
+      if position(v_note in coalesce(new.evidence_note, '')) = 0 then
+        new.evidence_note := left(coalesce(new.evidence_note || ' ', '') || v_note, 2000);
+        begin
+          insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, new_data)
+          values (new.tenant_id, null,
+                  case when v_basis = 'registered_only' then 'claim_registration_group_missing'
+                       else 'claim_priced_above_recommended_max' end,
+                  'ndis_claims', new.id,
+                  jsonb_build_object('support_item_number', new.support_item_number, 'unit_price', new.unit_price,
+                                     'price_cap', v_cap, 'price_cap_basis', v_basis, 'registration_group', v_group,
+                                     'on_date', v_date, 'stage', 'left_draft'));
+        exception when others then null; -- an audit hiccup must not abort the claim write
+        end;
+      end if;
+    end if;
+  end if;
+  return new;
+end $$;
+revoke execute on function public.tg_ndis_claims_registration_recheck() from public, anon, authenticated;
+-- Named to sort after trg_ndis_claims_gates and trg_ndis_claims_region_lock.
+drop trigger if exists trg_ndis_claims_registration_recheck on public.ndis_claims;
+create trigger trg_ndis_claims_registration_recheck
+  before update of status, payment_status on public.ndis_claims
+  for each row execute function public.tg_ndis_claims_registration_recheck();
+
+-- What a new claim's cap would be for the signed-in user's own organisation (the claims screen's
+-- price pre-fill). Reveals only that organisation's registration.
+create or replace function public.ndis_claim_price_limit_preview(_item_number text, _geography text, _service_date date)
+returns table (cap numeric, registered_cap numeric, basis text, registration_group text)
+language plpgsql
+stable
+security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+declare
+  v_tenant uuid := public.get_user_tenant_id(auth.uid());
+begin
+  if v_tenant is null or nullif(btrim(coalesce(_item_number, '')), '') is null then
+    return;
+  end if;
+  return query
+    select l.cap, l.registered_cap, l.basis, l.registration_group
+      from public.ndis_price_limit(btrim(_item_number), _geography, coalesce(_service_date, current_date),
+             public.ndis_provider_registered_for(v_tenant, split_part(btrim(_item_number), '_', 3),
+                                                 coalesce(_service_date, current_date))) l;
+end $$;
+revoke all on function public.ndis_claim_price_limit_preview(text, text, date) from public, anon;
+grant execute on function public.ndis_claim_price_limit_preview(text, text, date) to authenticated;
+
+-- Protector & Care's view: every organisation with a verified NDIS registration and the groups on
+-- record for it, the ones with none first (they are capped at the unregistered amounts).
+create or replace function public.list_ndis_registration_groups()
+returns table (tenant_id uuid, tenant_name text, registration_number text, verified_at timestamptz, groups jsonb)
+language plpgsql
+stable
+security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+begin
+  if not public.has_role(auth.uid(), 'platform_admin'::app_role) then
+    raise exception 'not authorised' using errcode = '42501';
+  end if;
+  return query
+    select tr.tenant_id, t.name, tr.registration_number, tr.verified_at,
+           coalesce((select jsonb_agg(jsonb_build_object('id', g.id, 'registration_group', g.registration_group,
+                                                         'registered_from', g.registered_from,
+                                                         'registered_to', g.registered_to, 'note', g.note)
+                                      order by g.registration_group, g.registered_from)
+                       from public.tenant_registration_groups g where g.tenant_id = tr.tenant_id), '[]'::jsonb)
+      from public.tenant_registrations tr
+      join public.tenants t on t.id = tr.tenant_id
+     where tr.program = 'ndis' and tr.status = 'registered' and tr.verified_at is not null
+     order by exists (select 1 from public.tenant_registration_groups g where g.tenant_id = tr.tenant_id), t.name;
+end $$;
+revoke all on function public.list_ndis_registration_groups() from public, anon;
+grant execute on function public.list_ndis_registration_groups() to authenticated;
+
 -- ---------------------------------------------------------------------------------------------
 -- 6. Plan-manager claims: each line is capped for the invoicing provider's registration.
 --    Latest definition: 20261019110200_pm_invoice_numbers_per_provider.sql. Changed: the cap is
 --    ndis_price_limit(..., provider_registered) where the line says so (false when it does not); a
 --    registered-only item for an unregistered provider is refused; the answer and the basis are
---    stored on the claim line. Error codes: over_price_cap:<item>:<cap> (as before),
---    over_unregistered_price_cap:<item>:<cap>, registered_provider_only:<item>.
+--    stored on the claim line; a line may not say "registered" for a provider whose record says it is
+--    not (ndis.providers.ndis_registration_status). Error codes: over_price_cap:<item>:<cap> (as
+--    before), over_unregistered_price_cap:<item>:<cap>, registered_provider_only:<item>,
+--    provider_recorded_unregistered:<item>.
 -- ---------------------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.pm_draft_ndia_claims(_invoice_id uuid, _lines jsonb)
 RETURNS integer LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public','pg_catalog' AS $$
@@ -682,7 +835,7 @@ DECLARE
   v_uid uuid := auth.uid(); r public.pm_invoice_reviews%ROWTYPE; v_inv record; v_line jsonb; v_n integer := 0;
   v_qty numeric; v_hours numeric; v_unit numeric; v_line_total numeric; v_sum numeric := 0; v_cap numeric;
   v_item text; v_from date; v_to date; v_seq integer; v_ref_base text;
-  v_registered boolean; v_basis text;
+  v_registered boolean; v_basis text; v_provider_status text; v_recorded_unregistered boolean;
 BEGIN
   IF v_uid IS NULL THEN RAISE EXCEPTION 'unauthenticated'; END IF;
   IF public.current_user_is_auditor() THEN RAISE EXCEPTION 'read_only'; END IF;
@@ -720,6 +873,11 @@ BEGIN
     v_ref_base := left(v_ref_base, 33) || '-' || upper(left(replace(_invoice_id::text, '-', ''), 6));
   END IF;
   SELECT count(*) INTO v_seq FROM public.pm_ndia_claims WHERE invoice_id = _invoice_id;
+  -- A provider whose record says it is not registered cannot be claimed at the registered price.
+  -- (A blank status says nothing either way: the plan manager decides per line.)
+  SELECT p.ndis_registration_status INTO v_provider_status FROM ndis.providers p WHERE p.id = r.provider_id;
+  v_recorded_unregistered := nullif(btrim(coalesce(v_provider_status, '')), '') IS NOT NULL
+                             AND NOT public._claims_registration(v_provider_status);
 
   FOR v_line IN SELECT * FROM jsonb_array_elements(_lines) LOOP
     v_item  := nullif(btrim(v_line->>'support_item_number'), '');
@@ -732,6 +890,7 @@ BEGIN
     v_registered := coalesce(v_line->'provider_registered' = 'true'::jsonb, false);
     IF v_item IS NULL OR v_from IS NULL OR v_unit IS NULL THEN RAISE EXCEPTION 'line_incomplete'; END IF;
     IF (coalesce(v_qty,0) > 0) = (coalesce(v_hours,0) > 0) THEN RAISE EXCEPTION 'quantity_or_hours'; END IF;
+    IF v_registered AND v_recorded_unregistered THEN RAISE EXCEPTION 'provider_recorded_unregistered:%', v_item; END IF;
 
     -- National PAPL catalogue (point-in-time, geography-aware) — the same source every other claim
     -- path validates against. A NULL cap is a quotable / unit-priced item.

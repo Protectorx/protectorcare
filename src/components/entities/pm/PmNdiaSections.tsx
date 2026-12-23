@@ -63,6 +63,7 @@ export function CapHint({ line }: { line: ClaimLineInput }) {
   const cap = usePriceCap(line.support_item_number, line.delivered_from, line.geography, line.provider_registered);
   if (!line.support_item_number.trim()) return null;
   if (cap.isLoading) return <span className="text-[11px] text-muted-foreground">Checking price limit…</span>;
+  if (cap.isError) return <span className="text-[11px] text-destructive">Couldn’t check the price limit. The claim is still checked when you draft it.</span>;
   if (cap.data?.basis === "registered_only") {
     return (
       <span className="text-[11px] font-semibold text-sidebar-primary">

@@ -98,7 +98,10 @@ export function RegistrationGroupsCard({ tenantId, canEdit }: { tenantId: string
                 </div>
                 {canEdit && (
                   <Button size="icon" variant="ghost" aria-label={`Remove registration group ${g.registration_group}`}
-                    disabled={remove.isPending} onClick={() => remove.mutate(g.id)}>
+                    disabled={remove.isPending}
+                    onClick={() => {
+                      if (window.confirm(`Remove registration group ${g.registration_group} (${describeGroupPeriod(g)})? Claims for its supports will then be capped at the unregistered limit. Use this only for a record made in error; to end a group, record it again with an end date.`)) remove.mutate(g.id);
+                    }}>
                     <Trash2 className="h-4 w-4" />
                   </Button>
                 )}

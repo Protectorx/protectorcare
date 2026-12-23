@@ -12,6 +12,7 @@ import { Loader2, ShieldCheck, Building2, AlertTriangle, Clock, Check, X } from 
 import { REGISTRABLE_PROGRAMS, PROGRAM_NUMBER_LABEL, PROGRAM_REGISTRAR, PROGRAM_LABEL } from "@/lib/registration";
 import { logAuditAction } from "@/lib/audit-log";
 import { RegistrationGroupsCard } from "./RegistrationGroupsCard";
+import { RegistrationGroupsAdmin } from "./RegistrationGroupsAdmin";
 
 type Reg = { program: string; status: string; registration_number: string | null; verified_at: string | null; verification_method: string | null; umbrella_name?: string | null };
 
@@ -91,6 +92,7 @@ export function TenantRegistrationPanel() {
   return (
     <div className="space-y-4">
     {isPlatform && <PendingVerifications />}
+    {isPlatform && <RegistrationGroupsAdmin />}
     <Card>
       <CardHeader className="pb-3">
         <CardTitle className="text-base font-semibold flex items-center gap-2">
@@ -187,8 +189,9 @@ export function TenantRegistrationPanel() {
         })}
       </CardContent>
     </Card>
-    {tenant?.id && regs.some((r) => r.program === "ndis" && r.status === "registered") && (
-      <RegistrationGroupsCard tenantId={tenant.id} canEdit={isPlatform} />
+    {/* Protector & Care records groups for every organisation in the list above; others see their own. */}
+    {!isPlatform && tenant?.id && regs.some((r) => r.program === "ndis" && r.status === "registered") && (
+      <RegistrationGroupsCard tenantId={tenant.id} canEdit={false} />
     )}
     </div>
   );

@@ -29,8 +29,15 @@ WHAT THIS SCRIPT LOADS
 - One row per item whose unregistered amounts are N/A, marked registered_only.
 - Items whose two sets are equal are not loaded: the registered (catalogue) cap applies to everyone.
 The draft effective 1 January 2027 gives 69 priced rows (44 in category 01 at 6% lower, 25 in
-category 04 at 20% lower) and 38 registered-only rows (Supported Independent Living items in
-registration group 0138).
+category 04 at 20% lower) and 38 registered-only rows (registration group 0138: Supported
+Independent Living and intensive behaviour support items).
+
+CHECKS (the script stops rather than skip anything)
+- every row with six amounts must be in a differentiated table, and every differentiated table must
+  yield rows, in increasing table order (a caption the script failed to read would show here);
+- each differentiated table's header must list the amounts as national, remote, very remote for a
+  registered provider, then the same three for an unregistered one;
+- a row's unregistered amounts are all N/A or none are, and none is above its registered amount.
 """
 import hashlib
 import pathlib
@@ -71,16 +78,35 @@ def paragraphs(docx: pathlib.Path):
             yield text
 
 
+EXPECTED_HEADER = [("National", "Registered"), ("Remote", "Registered"), ("Very Remote", "Registered"),
+                   ("National", "Unregistered"), ("Remote", "Unregistered"), ("Very Remote", "Unregistered")]
+HEADER_RE = re.compile(r"(Very Remote|National|Remote)\s+(Registered|Unregistered)")
+
+
 def rows(docx: pathlib.Path):
     lines = list(paragraphs(docx))
     table = None
+    header = None  # text between a differentiated table's caption and its first item
     i = 0
     while i < len(lines):
         line = lines[i]
         m = TABLE_RE.match(line)
         if m:
-            table = int(m.group(1))
+            number = int(m.group(1))
+            if table is not None and number <= table:
+                raise SystemExit(f"table captions out of order: {number} after {table}")
+            table = number
+            header = [] if table in DIFFERENTIATED_TABLES else None
+            i += 1
+            continue
+        if header is not None and not ITEM_RE.match(line):
+            header.append(line)
         if ITEM_RE.match(line):
+            if header is not None:
+                found = HEADER_RE.findall(" ".join(header))
+                if found != EXPECTED_HEADER:
+                    raise SystemExit(f"table {table}: amount columns are {found}, expected {EXPECTED_HEADER}")
+                header = None
             j = i + 1
             name = []
             while j < len(lines) and not AMOUNT_RE.match(lines[j]) and not ITEM_RE.match(lines[j]) and j - i < 8:
@@ -117,9 +143,14 @@ def main() -> int:
         return 1
 
     priced, registered_only, seen = [], [], set()
+    rows_per_table = {t: 0 for t in DIFFERENTIATED_TABLES}
     for table, item, name, unit, amounts in rows(docx):
         if table not in DIFFERENTIATED_TABLES:
+            if len(amounts) == 6:
+                raise SystemExit(f"{item} (table {table}) has six amounts but table {table} is not a differentiated "
+                                 f"table: update DIFFERENTIATED_TABLES from the schedule's section 2.6")
             continue
+        rows_per_table[table] += 1
         if len(amounts) != 6:
             raise SystemExit(f"{item} (table {table}): expected 6 amounts, found {amounts}")
         reg, unreg = [money(a) for a in amounts[:3]], [money(a) for a in amounts[3:]]
@@ -137,6 +168,10 @@ def main() -> int:
             if any(float(u) > float(r) for u, r in zip(unreg, reg)):
                 raise SystemExit(f"{item}: an unregistered amount is above the registered one: {amounts}")
             priced.append((item, group, name, table, reg, unreg))
+
+    empty = [t for t, n in rows_per_table.items() if n == 0]
+    if empty:
+        raise SystemExit(f"differentiated tables with no rows read: {sorted(empty)}")
 
     src = (f"{SOURCE['title']}, {SOURCE['url']} ({SOURCE['listed']}); "
            f"SHA-256 {SOURCE['sha256']}; retrieved {SOURCE['retrieved']}")
