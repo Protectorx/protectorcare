@@ -46,9 +46,12 @@ async fn registers() -> Registers {
     let tag = Uuid::new_v4().simple().to_string()[..12].to_string();
     let host = format!("files-{tag}.example.com");
     let inside = format!("inside-{tag}.example.com");
-    // sources a stopped run of these tests left behind
+    // sources a stopped run of these tests left behind: switched off whatever their age (each test takes its
+    // turn, so none of this run's is on now; a failed test's would make every refresh fail), removed after 15
+    // minutes
     let admin = admin().await;
     for sql in [
+        "update public.provider_register_sources set is_active = false where source_label like 'jobs-%' and is_active",
         "delete from public.provider_register where source like 'jobs-%' and imported_at < now() - interval '15 minutes'",
         "delete from public.provider_register_sources where source_label like 'jobs-%' and created_at < now() - interval '15 minutes'",
     ] {
@@ -389,6 +392,7 @@ async fn a_platform_administrator_refreshes_the_registers_as_the_screen_asks() {
 
 #[tokio::test]
 async fn only_a_platform_administrator_with_a_live_session_may_refresh_and_only_with_an_empty_request() {
+    let _turn = TURN.lock().await;
     let r = registers().await;
     let tenant = r.tenant("Jobs Refusals").await;
     let platform = r.person(Some(tenant), &["platform_admin"]).await;

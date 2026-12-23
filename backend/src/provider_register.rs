@@ -29,7 +29,7 @@ use crate::webhooks::{self, Outbound};
 use chrono::{Duration as Days, NaiveDate, Utc};
 use serde_json::{Value as Json, json};
 use sqlx::{Postgres, Transaction};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read as _};
 use std::time::Duration;
 use uuid::Uuid;
@@ -99,9 +99,10 @@ pub struct Entry {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Parsed {
     pub entries: Vec<Entry>,
-    /// Rows left out because their status was blank or not one this reads.
+    /// Rows left out because their status was blank or not one this reads. Another row of the same number is
+    /// then loaded as `expired` at most, never as registered.
     pub unknown_status: usize,
-    /// Rows left out because a date was there but could not be read.
+    /// Rows left out because a date was there but could not be read; as above for the number's other rows.
     pub unreadable_date: usize,
     /// Rows whose registration number came earlier in the file: merged into the first, which takes the most
     /// restrictive status and the earliest end of them all.
@@ -370,14 +371,22 @@ pub fn entries_of(rows: &[Vec<Cell>], is_1904: bool) -> Result<Parsed, String> {
     }
     let mut read = Parsed::default();
     let mut seen: HashMap<String, usize> = HashMap::new();
+    // Numbers with a row that could not be read: whatever that row said is unknown, so none of them is loaded as
+    // registered, whichever of its rows came first.
+    let mut doubtful: HashSet<String> = HashSet::new();
     let blank = Cell::Empty;
     for row in data {
         let cell = |col: Option<usize>| col.and_then(|c| row.get(c));
         let Some(number) = text_in(cell(Some(number_col)), 100) else {
             continue;
         };
+        let key = norm(&number);
+        if key.is_empty() {
+            continue;
+        }
         let Some(status) = status_of(&cell(Some(status_col)).map(Cell::text).unwrap_or_default()) else {
             read.unknown_status += 1;
+            doubtful.insert(key);
             continue;
         };
         let (Ok(effective_from), Ok(effective_to)) = (
@@ -385,12 +394,9 @@ pub fn entries_of(rows: &[Vec<Cell>], is_1904: bool) -> Result<Parsed, String> {
             date_in(cell(to_col).unwrap_or(&blank), is_1904),
         ) else {
             read.unreadable_date += 1;
+            doubtful.insert(key);
             continue;
         };
-        let key = norm(&number);
-        if key.is_empty() {
-            continue;
-        }
         // A number listed again (an outlet, a registration group) takes the most restrictive status of its rows
         // and the earliest end any of them gives, so a revoked row after a registered one is never lost.
         if let Some(&at) = seen.get(&key) {
@@ -415,6 +421,13 @@ pub fn entries_of(rows: &[Vec<Cell>], is_1904: bool) -> Result<Parsed, String> {
             effective_from,
             effective_to,
         });
+    }
+    // a number one of whose rows could not be read is loaded as no longer registered, unless a row it can read
+    // already says something more restrictive
+    for entry in &mut read.entries {
+        if restriction(entry.status) < restriction("expired") && doubtful.contains(&norm(&entry.registration_number)) {
+            entry.status = "expired";
+        }
     }
     if read.entries.is_empty() {
         if read.unknown_status + read.unreadable_date == 0 {
@@ -793,7 +806,16 @@ async fn refresh_alone(state: &AppState) -> Result<Refresh, sqlx::Error> {
     if !locked {
         return Ok(Refresh::Busy);
     }
-    let outcome = refresh_all(state).await;
+    // in a task of its own, so that a panic in it cannot send this connection back to the pool still holding
+    // the lock (every later refresh would then be "already running")
+    let inner = state.clone();
+    let outcome = match tokio::spawn(async move { refresh_all(&inner).await }).await {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            let _ = conn.detach().close_hard().await;
+            return Err(sqlx::Error::Protocol(format!("the refresh stopped: {e}")));
+        }
+    };
     let unlocked: Result<(bool,), _> = sqlx::query_as("select pg_advisory_unlock(hashtextextended($1, 0))")
         .bind(REFRESH_LOCK)
         .fetch_one(&mut *conn)
@@ -1099,6 +1121,58 @@ mod tests {
             text(&["4050000001", "Active"]),
         ];
         assert!(entries_of(&abn_status, false).is_err());
+    }
+
+    #[test]
+    fn a_number_with_a_row_that_cannot_be_read_is_never_loaded_as_registered() {
+        let header = text(&["Registration Number", "Registration Status", "Registration End Date"]);
+        let cases: [(&[[&str; 3]], &str); 6] = [
+            // a status this does not read, after a registered row and before one
+            (
+                &[
+                    ["4050012345", "Registered", ""],
+                    ["4050012345", "Revoked (banning order)", ""],
+                ],
+                "expired",
+            ),
+            (
+                &[
+                    ["4050012345", "Revoked (banning order)", ""],
+                    ["4050012345", "Registered", ""],
+                ],
+                "expired",
+            ),
+            // a date that cannot be read, either way round
+            (
+                &[["4050012345", "Registered", ""], ["4050012345", "Suspended", "TBC"]],
+                "expired",
+            ),
+            (
+                &[["4050012345", "Suspended", "TBC"], ["405-0012345", "Registered", ""]],
+                "expired",
+            ),
+            // a row that can be read and says more still wins
+            (
+                &[["4050012345", "Revoked", ""], ["4050012345", "Pending", ""]],
+                "revoked",
+            ),
+            (
+                &[["4050012345", "Suspended", ""], ["4050012345", "Suspended", "TBC"]],
+                "suspended",
+            ),
+        ];
+        for (at, (lines, status)) in cases.iter().enumerate() {
+            let mut rows = vec![header.clone()];
+            rows.extend(lines.iter().map(|l| text(l)));
+            // a number of its own, read in full, is not touched
+            rows.push(text(&["4050099999", "Registered", ""]));
+            let read = entries_of(&rows, false).unwrap();
+            assert_eq!(
+                read.entries.iter().map(|e| e.status).collect::<Vec<_>>(),
+                [*status, "registered"],
+                "case {at}"
+            );
+        }
     }
 
     #[test]

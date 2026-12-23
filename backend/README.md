@@ -455,11 +455,19 @@ Before switching it on:
       backlog empties about as fast as under the old dispatcher (50 events every two minutes, posted at
       once). An event may take 30 seconds; no new event is started after 90, and those claimed but not
       started are put back.
-      - **One organisation cannot hold up the others.** The organisations of a batch run side by side (4 at
-        a time), each its own events in order, and each may use at most 30 seconds of a run: once it has,
-        its events not started are put back and it is not claimed from again in that run. (Under the edge
-        function each event was its own request; run one after another here, a single organisation with
-        slow or dead receivers would otherwise take every run.)
+      - **One organisation's slow receivers take one place, for at most 30 seconds.** Four organisations'
+        events run side by side, each organisation's in order, as a work queue: when one organisation's
+        claimed events are done its place goes straight to the next one's, and more events are claimed as
+        soon as none are waiting (never of an organisation whose events are running or waiting), so a slow
+        organisation never makes the others wait for it to finish. Each organisation may use at most 30
+        seconds of a run: its first event of the run has an event's 30 seconds, each one after it only
+        what is left of the organisation's, and no event goes on past the run's 90 seconds; an event cut
+        short by either is put back without counting as a try (its finished actions are recorded and not
+        done again), and the organisation is not claimed from again in that run. The worst case: several
+        organisations with slow receivers each hold one of the four places for up to 30 seconds, so with
+        four or more of them the others wait for those seconds, and a run's other organisations get the
+        remaining places and time. (Under the edge function each event was its own request; run one after
+        another here, a single organisation with slow or dead receivers would otherwise take every run.)
       - **Only what `save_workflow` would have saved runs.** Migration
         `20261223185700_workflows_built_only_by_managers` lets only a manager, a company_admin or a
         platform_admin write `workflows` and `workflow_actions` (before it, any member, an employee, a viewer
@@ -467,8 +475,10 @@ Before switching it on:
         A manager can still write them directly, so the engine also checks, at every event: a workflow runs
         only while its author is a member of the organisation holding one of those three roles (otherwise it
         is logged `error`, "not run: its author is no longer a manager or administrator ...", and nothing of
-        it is done; so a workflow whose author has left or been demoted stops running); at most 25 workflows
-        a trigger and the first 10 actions of each are read; of an action's settings only `url` (at most
+        it is done; so a workflow whose author has left or been demoted stops running); at most 25 active
+        workflows a trigger are run, the oldest first (`save_workflow` sets no such limit: each one past
+        the 25th is logged `error`, "not run: only the first 25 active workflows of a trigger are run ...",
+        at every event), and the first 10 actions of each are read; of an action's settings only `url` (at most
         2,048 characters) and `to` (at most 320) are read, and of a workflow's name its first 200
         characters; and one event queues at most 20 emails (the rest are recorded as not sent, and the
         workflow's log is `partial`).

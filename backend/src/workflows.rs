@@ -8,10 +8,15 @@
 //! `20261223184800` no longer posts anything: it settles events the old dispatcher left behind, queues
 //! `invoice_overdue` for unpaid invoices past due, and removes finished events after 30 days); then batches of due
 //! events are claimed (`for update skip locked`; at most 20 a batch, 5 of any one organisation, taken in turn
-//! across organisations rather than oldest first), and batch after batch is run while the run's 90 seconds last,
-//! up to 500 events. The organisations of a batch run side by side (4 at a time), each its own events in order,
-//! and each organisation may use at most 30 seconds of a run: once it has, its events not started are put back
-//! and it is not claimed from again in that run, so one organisation's slow receivers cannot hold up the others.
+//! across organisations rather than oldest first) while the run's 90 seconds last, up to 500 events. Four
+//! organisations' events run side by side, each organisation's in order, as a work queue: a place freed goes
+//! straight to the next organisation's claimed events, and more are claimed as soon as none are waiting (never
+//! of an organisation whose events are running or waiting). Each organisation may use at most 30 seconds of a
+//! run: its first event of the run has an event's whole time, each one after it only what is left of the
+//! organisation's, and none goes on past the run's 90 seconds; an event cut short by either is put back, not
+//! counted as a try, and the organisation is not claimed from again in that run. So a slow organisation holds
+//! one place for at most 30 seconds; only with four or more of them at once do the others wait (for those
+//! seconds).
 //! Each event is settled through `_workflow_outbox_settle` (a failure waits 5, 10, 15 ... minutes; the fifth gives
 //! up and tells the workflows' authors).
 //!
@@ -19,7 +24,8 @@
 //! manager through the data API; migration `20261223185700` closes them to everyone else), so the engine checks
 //! again, at each event: a workflow runs only while its author is a member of the organisation holding the
 //! manager, company_admin or platform_admin role (otherwise it is logged as not run, with why); at most 25
-//! workflows a trigger and the first 10 actions of each are read; of an action's settings only `url` (at most
+//! active workflows a trigger are run, the oldest first (`save_workflow` sets no such limit, so each one past
+//! them is logged as not run, with why), and the first 10 actions of each are read; of an action's settings only `url` (at most
 //! 2,048 characters) and `to` (at most 320) are read, and of a workflow's name its first 200 characters; and at
 //! most 20 emails are queued for one event.
 //!
@@ -48,21 +54,23 @@
 use crate::AppState;
 use crate::webhooks::{self, Outbound, TestNetwork};
 use futures_util::StreamExt;
+use futures_util::stream::FuturesUnordered;
 use serde_json::{Map, Value, json};
 use sqlx::{Postgres, Transaction};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-/// Events claimed in one batch, and the most of them from one organisation in a batch.
+/// Events claimed at a time, and the most of them from one organisation in one claim.
 pub const BATCH: i64 = 20;
 pub const PER_TENANT: i64 = 5;
 /// The most events one run starts.
 pub const MAX_PER_RUN: usize = 500;
 /// Organisations whose events run at the same time.
 const SIDE_BY_SIDE: usize = 4;
-/// What `save_workflow` allows, and what is read of a workflow.
+/// The actions of a workflow read (what `save_workflow` allows), and the active workflows of a trigger run (a
+/// cap of the engine's own: those past it are logged as not run).
 pub const MAX_ACTIONS: i64 = 10;
 pub const MAX_WORKFLOWS: i64 = 25;
 /// Emails one event may queue, over all its workflows.
@@ -512,7 +520,7 @@ async fn run_event(
     limits: Limits,
     refused: &mut usize,
 ) -> Result<End, sqlx::Error> {
-    let (steps, logged, tenant_name) = {
+    let (steps, over, logged, tenant_name) = {
         let mut tx = as_service(state).await?;
         // Only what save_workflow keeps is read: so many workflows, their first actions, the address or the
         // recipient of each, and the name cut to save_workflow's length. Whether the author may build workflows
@@ -541,6 +549,16 @@ async fn run_event(
         .bind(MAX_ACTIONS)
         .fetch_all(&mut *tx)
         .await?;
+        // the active workflows past the cap are not run, and say so
+        let over: Vec<Uuid> = sqlx::query_scalar(
+            "select id from public.workflows where tenant_id = $1 and trigger_type::text = $2 and is_active \
+              order by created_at, id offset $3 limit 100",
+        )
+        .bind(event.tenant_id)
+        .bind(&event.trigger_type)
+        .bind(MAX_WORKFLOWS)
+        .fetch_all(&mut *tx)
+        .await?;
         let logged: Vec<Uuid> = sqlx::query_scalar(
             "select distinct workflow_id from public.workflow_logs \
               where tenant_id = $1 and trigger_data->>'outbox_id' = $2",
@@ -554,8 +572,17 @@ async fn run_event(
             .fetch_optional(&mut *tx)
             .await?;
         tx.commit().await?;
-        (steps, logged, name.unwrap_or_else(|| "ProtectorCare".into()))
+        (steps, over, logged, name.unwrap_or_else(|| "ProtectorCare".into()))
     };
+    for workflow in over {
+        if !logged.contains(&workflow) {
+            let why = format!(
+                "not run: only the first {MAX_WORKFLOWS} active workflows of a trigger are run, and this one was \
+                 made after them"
+            );
+            log_run(state, event, workflow, "error", Some(why)).await?;
+        }
+    }
     let mut workflows: Vec<Workflow> = Vec::new();
     for step in steps {
         if workflows.last().is_none_or(|w| w.id != step.workflow_id) {
@@ -734,9 +761,10 @@ pub async fn run(state: &AppState) -> Result<Ran, String> {
     run_for(state, None, Limits::default()).await
 }
 
-/// Claim a batch of due events: at most `BATCH`, `PER_TENANT` of any one organisation, the organisations taken in
-/// turn (each one's oldest first, then each one's second, and so on), none of those in `spent`.
-async fn claim(state: &AppState, only: Option<&[Uuid]>, spent: &[Uuid]) -> Result<Vec<Event>, sqlx::Error> {
+/// Claim due events: at most `most` (the caller asks for `BATCH` at most), `PER_TENANT` of any one organisation,
+/// the organisations taken in turn (each one's oldest first, then each one's second, and so on), none of those
+/// in `spent`.
+async fn claim(state: &AppState, only: Option<&[Uuid]>, spent: &[Uuid], most: i64) -> Result<Vec<Event>, sqlx::Error> {
     let mut tx = as_service(state).await?;
     let events = sqlx::query_as(
         "update public.workflow_event_outbox o \
@@ -757,7 +785,7 @@ async fn claim(state: &AppState, only: Option<&[Uuid]>, spent: &[Uuid]) -> Resul
          returning o.id, o.created_at, o.tenant_id, o.trigger_type::text as trigger_type, o.record, o.actor_user_id, o.depth, \
                    o.attempts, o.action_results",
     )
-    .bind(BATCH)
+    .bind(most)
     .bind(PER_TENANT)
     .bind(only)
     .bind(spent)
@@ -792,7 +820,25 @@ struct Tally {
     spent: HashMap<Uuid, Duration>,
 }
 
-/// One organisation's events of a batch, in order, while its time and the run's last.
+/// Put claimed events that were not started (or were cut short by the organisation's or the run's time) back.
+async fn put_back(state: &AppState, events: &[Uuid], tally: &Mutex<Tally>) {
+    let released = release(state, events).await;
+    let Ok(mut tally) = tally.lock() else { return };
+    match released {
+        Ok(n) => tally.ran.released += n as usize,
+        Err(e) => {
+            tracing::error!(error = %e, "workflows: events not started could not be put back");
+            tally
+                .troubles
+                .push("events not started could not be put back; they are tried again later".into());
+        }
+    }
+}
+
+/// One organisation's claimed events, in order, while its time and the run's last. Its first event of a run has
+/// an event's whole time; each one after has at most what is left of the organisation's time, and none goes on
+/// past the run's end. An event cut short by either is put back, not counted as a try (the actions it finished
+/// are recorded, and are not done again).
 async fn run_tenant(
     state: &AppState,
     tenant: Uuid,
@@ -807,29 +853,36 @@ async fn run_tenant(
         .map(|t| t.spent.get(&tenant).copied().unwrap_or_default())
         .unwrap_or_default();
     for (at, event) in events.iter().enumerate() {
-        if state.is_stopping() || started.elapsed() > limits.run || used >= limits.tenant {
+        let run_left = limits.run.saturating_sub(started.elapsed());
+        if state.is_stopping() || run_left.is_zero() || used >= limits.tenant {
             let rest: Vec<Uuid> = events[at..].iter().map(|e| e.id).collect();
-            let released = release(state, &rest).await;
-            let Ok(mut tally) = tally.lock() else { return };
-            match released {
-                Ok(n) => tally.ran.released += n as usize,
-                Err(e) => {
-                    tracing::error!(error = %e, "workflows: events not started could not be put back");
-                    tally
-                        .troubles
-                        .push("events not started could not be put back; they are tried again later".into());
-                }
-            }
+            put_back(state, &rest, tally).await;
             break;
         }
+        let allowed = if used.is_zero() {
+            limits.event
+        } else {
+            limits.event.min(limits.tenant - used)
+        }
+        .min(run_left);
         let began = Instant::now();
         let mut refused = 0usize;
-        let end = match tokio::time::timeout(limits.event, run_event(state, event, network, limits, &mut refused)).await
-        {
+        let end = match tokio::time::timeout(allowed, run_event(state, event, network, limits, &mut refused)).await {
             Ok(Ok(end)) => end,
             Ok(Err(e)) => {
                 tracing::error!(event = %event.id, error = %e, "workflows: an event failed on a database error");
                 End::Retry("the database failed while the workflows ran".into())
+            }
+            Err(_) if allowed < limits.event => {
+                // the organisation's or the run's time is up, not the event's
+                used += began.elapsed();
+                if let Ok(mut tally) = tally.lock() {
+                    tally.spent.insert(tenant, used);
+                    tally.ran.refused += refused;
+                }
+                let rest: Vec<Uuid> = events[at..].iter().map(|e| e.id).collect();
+                put_back(state, &rest, tally).await;
+                break;
             }
             Err(_) => End::Retry(format!(
                 "did not finish within {} seconds; the actions not yet done are tried again",
@@ -887,50 +940,80 @@ pub async fn run_for(state: &AppState, only: Option<&[Uuid]>, limits: Limits) ->
         }
     }
 
-    // batch after batch while the run's time lasts
+    // A work queue: as soon as an organisation's events are done and a place is free, the next organisation's
+    // claimed events start, and when none are waiting more are claimed (never of an organisation whose events are
+    // running or waiting, so each one's run in order, nor of one that has used its time).
     let mut claimed_so_far = 0usize;
-    while !state.is_stopping() && started.elapsed() <= limits.run && claimed_so_far < MAX_PER_RUN {
-        // organisations that have used their time are not claimed from again in this run
-        let spent: Vec<Uuid> = tally
-            .lock()
-            .map(|t| {
-                t.spent
-                    .iter()
-                    .filter(|(_, used)| **used >= limits.tenant)
-                    .map(|(tenant, _)| *tenant)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut events = match claim(state, only, &spent).await {
-            Ok(events) => events,
-            Err(e) => {
-                tracing::error!(error = %e, "workflows: due events could not be claimed");
-                if let Ok(mut tally) = tally.lock() {
-                    tally.troubles.push("due events could not be claimed".into());
+    let mut waiting: VecDeque<(Uuid, Vec<Event>)> = VecDeque::new();
+    let mut busy: HashSet<Uuid> = HashSet::new();
+    let mut running = FuturesUnordered::new();
+    // nothing more will be claimed in this run
+    let mut no_more = false;
+    loop {
+        while running.len() < SIDE_BY_SIDE {
+            if waiting.is_empty() && !no_more {
+                if state.is_stopping() || started.elapsed() > limits.run || claimed_so_far >= MAX_PER_RUN {
+                    no_more = true;
+                } else {
+                    let mut leave_out: Vec<Uuid> = busy.iter().copied().collect();
+                    if let Ok(t) = tally.lock() {
+                        leave_out.extend(
+                            t.spent
+                                .iter()
+                                .filter(|(_, used)| **used >= limits.tenant)
+                                .map(|(tenant, _)| *tenant),
+                        );
+                    }
+                    let most = BATCH.min(i64::try_from(MAX_PER_RUN - claimed_so_far).unwrap_or(BATCH));
+                    match claim(state, only, &leave_out, most).await {
+                        Ok(events) if events.is_empty() => {
+                            // the organisations running may have more once they are done
+                            if busy.is_empty() {
+                                no_more = true;
+                            }
+                        }
+                        Ok(mut events) => {
+                            claimed_so_far += events.len();
+                            // each organisation's oldest first; the organisations in the order of their oldest
+                            events.sort_by_key(|e| (e.created_at, e.id));
+                            for event in events {
+                                match waiting.iter_mut().find(|(tenant, _)| *tenant == event.tenant_id) {
+                                    Some((_, group)) => group.push(event),
+                                    None => {
+                                        busy.insert(event.tenant_id);
+                                        waiting.push_back((event.tenant_id, vec![event]));
+                                    }
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            tracing::error!(error = %e, "workflows: due events could not be claimed");
+                            if let Ok(mut tally) = tally.lock() {
+                                tally.troubles.push("due events could not be claimed".into());
+                            }
+                            no_more = true;
+                        }
+                    }
                 }
+            }
+            let Some((tenant, group)) = waiting.pop_front() else {
                 break;
-            }
-        };
-        if events.is_empty() {
-            break;
+            };
+            let tally = &tally;
+            running.push(async move {
+                run_tenant(state, tenant, &group, started, limits, tally).await;
+                tenant
+            });
         }
-        claimed_so_far += events.len();
-        // each organisation's oldest first; the organisations in the order of their oldest event
-        events.sort_by_key(|e| (e.created_at, e.id));
-        let mut groups: Vec<(Uuid, Vec<Event>)> = Vec::new();
-        for event in events {
-            match groups.iter_mut().find(|(tenant, _)| *tenant == event.tenant_id) {
-                Some((_, group)) => group.push(event),
-                None => groups.push((event.tenant_id, vec![event])),
+        match running.next().await {
+            Some(tenant) => {
+                busy.remove(&tenant);
             }
+            None => break,
         }
-        futures_util::stream::iter(groups.iter())
-            .for_each_concurrent(SIDE_BY_SIDE, |(tenant, group)| {
-                run_tenant(state, *tenant, group, started, limits, &tally)
-            })
-            .await;
     }
 
+    drop(running);
     let Tally { ran, troubles, .. } = tally.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
     if ran != Ran::default() {
         tracing::info!(

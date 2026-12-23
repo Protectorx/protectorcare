@@ -1184,3 +1184,148 @@ async fn a_chain_of_workflow_made_tasks_runs_in_one_run_and_stops_at_its_depth()
     assert_eq!(tasks, 3);
     f.done().await;
 }
+
+#[tokio::test]
+async fn only_the_first_twenty_five_active_workflows_of_a_trigger_run_and_the_rest_say_so() {
+    let _turn = TURN.lock().await;
+    let f = flows().await;
+    let mut made = Vec::new();
+    for n in 0..26 {
+        let (id, _) = f
+            .workflow(
+                &format!("Jobs cap {n:02}"),
+                "deal_created",
+                Some(f.author),
+                &[("send_notification", json!({}))],
+            )
+            .await;
+        // created_at orders them; one statement's now() would tie
+        sqlx::query("update public.workflows set created_at = now() - make_interval(mins => 100 - $2) where id = $1")
+            .bind(id)
+            .bind(n)
+            .execute(&f.admin)
+            .await
+            .unwrap();
+        made.push(id);
+    }
+    let event = f.event("deal_created", json!({ "id": Uuid::new_v4() }), None).await;
+    let ran = f.run(QUICK).await;
+    assert_eq!(ran.done, 1, "{ran:?}");
+    assert_eq!(f.notifications(f.author).await.len(), 25);
+    for workflow in &made[..25] {
+        assert_eq!(f.logs(*workflow, event).await, [("success".to_string(), None)]);
+    }
+    let last = f.logs(made[25], event).await;
+    assert_eq!(last.len(), 1, "{last:?}");
+    assert_eq!(last[0].0, "error");
+    assert!(
+        last[0]
+            .1
+            .as_deref()
+            .unwrap()
+            .starts_with("not run: only the first 25 active workflows")
+    );
+    f.done().await;
+}
+
+#[tokio::test]
+async fn a_run_starts_at_most_five_hundred_events() {
+    let _turn = TURN.lock().await;
+    let f = flows().await;
+    // no workflow listens for them, so each is quickly skipped
+    for tenant in [f.tenant, f.other] {
+        sqlx::query(
+            "insert into public.workflow_event_outbox (tenant_id, trigger_type, record) \
+             select $1, 'employee_added'::workflow_trigger, jsonb_build_object('id', gen_random_uuid()) \
+               from generate_series(1, 255)",
+        )
+        .bind(tenant)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    }
+    let ran = f.run(QUICK).await;
+    assert_eq!((ran.skipped, ran.released), (500, 0), "{ran:?}");
+    let pending: i64 = sqlx::query_scalar(
+        "select count(*) from public.workflow_event_outbox where tenant_id = any($1) and status = 'pending'",
+    )
+    .bind([f.tenant, f.other])
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(pending, 10);
+    f.done().await;
+}
+
+#[tokio::test]
+async fn a_slow_organisation_holds_one_place_for_its_time_and_no_longer() {
+    let _turn = TURN.lock().await;
+    let f = flows().await;
+    f.site.answer("/tarpit", 200, "");
+    f.site
+        .slow
+        .lock()
+        .unwrap()
+        .insert("/tarpit".into(), Duration::from_secs(3));
+    f.workflow(
+        "Tarpit",
+        "order_created",
+        Some(f.author),
+        &[("call_webhook", json!({ "url": f.url("/tarpit") }))],
+    )
+    .await;
+    let mut slow = Vec::new();
+    for _ in 0..6 {
+        slow.push(f.event("order_created", json!({ "id": Uuid::new_v4() }), None).await);
+    }
+    // the second organisation has more than one claim's share of events, all queued after the first's
+    let other_author = f.person(Some(f.other), &["manager"]).await.id;
+    f.workflow_in(
+        f.other,
+        "Quick",
+        "order_created",
+        Some(other_author),
+        &[("send_notification", json!({}))],
+    )
+    .await;
+    for _ in 0..12 {
+        f.event_in(f.other, "order_created", json!({ "id": Uuid::new_v4() }), None)
+            .await;
+    }
+    let limits = Limits {
+        event: Duration::from_secs(5),
+        webhook: Duration::from_secs(10),
+        run: Duration::from_secs(60),
+        tenant: Duration::from_secs(4),
+    };
+    let began: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("select now()").fetch_one(&f.admin).await.unwrap();
+    let started = std::time::Instant::now();
+    let ran = f.run(limits).await;
+    let took = started.elapsed();
+    // the first organisation: its first event had its whole time and finished (3 s); the second had only the
+    // second left of the organisation's 4, was cut short and put back without counting as a try, and so were
+    // the rest of its claim
+    assert_eq!((ran.done, ran.retrying, ran.released), (13, 0, 4), "{ran:?}");
+    assert!(took < Duration::from_secs(6), "{took:?}");
+    let mut attempts = Vec::new();
+    for event in &slow {
+        let (status, tries, _, _) = f.outbox(*event).await;
+        attempts.push((status, tries));
+    }
+    attempts.sort();
+    assert_eq!(attempts[0], ("done".to_string(), 1));
+    assert!(attempts[1..].iter().all(|a| *a == ("pending".to_string(), 0)), "{attempts:?}");
+    // the second organisation's twelve did not wait for the first's to finish
+    assert_eq!(f.notifications(other_author).await.len(), 12);
+    let last: f64 = sqlx::query_scalar(
+        "select extract(epoch from max(created_at) - $2)::float8 from public.notifications where user_id = $1",
+    )
+    .bind(other_author)
+    .bind(began)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    assert!(last < 2.5, "the second organisation's last event ran {last} s into the run");
+    f.site.slow.lock().unwrap().clear();
+    f.done().await;
+}
