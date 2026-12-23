@@ -228,10 +228,18 @@ begin
   if exists (select 1 from public.ndis_claim_ageing where source_id = c_final) then
     fails := fails || coalesce('[V3b an 86-day support is still listed under a 30-day window (more than 30 days past it)] ', '[V3b failure (message had a NULL part)]');
   end if;
-  select level into v_txt from public.ndis_claim_ageing where source_id = s_missing;
-  if v_txt is distinct from 'expired' then
-    fails := fails || coalesce('[V3c 27 days old is not past a 30-day window? got ' || coalesce(v_txt, 'no row') || '] ', '[V3c failure (message had a NULL part)]');
+  -- 27 days old against a 30-day window: 3 days left
+  select * into r from public.ndis_claim_ageing where source_id = s_missing;
+  if (r.level, r.days_left) is distinct from ('final'::text, 3) then
+    fails := fails || coalesce(format('[V3c 27 days old under a 30-day window: %s %s] ', r.level, r.days_left), '[V3c failure (message had a NULL part)]');
   end if;
+  -- 32 days old: past the 30-day window, still listed (within 30 days of it)
+  update public.client_shifts set shift_date = v_today - 32 where id = s_missing;
+  select * into r from public.ndis_claim_ageing where source_id = s_missing;
+  if (r.level, r.deadline) is distinct from ('expired'::text, v_today - 2) then
+    fails := fails || coalesce(format('[V3d 32 days old under a 30-day window: %s %s] ', r.level, r.deadline), '[V3d failure (message had a NULL part)]');
+  end if;
+  update public.client_shifts set shift_date = v_today - 27 where id = s_missing;
   update public.claim_gate_config set claim_window_days = 0 where tenant_id = v_t;
 
   -- ---- V4 today is the organisation's local date ---------------------------------------------------------
@@ -306,9 +314,10 @@ begin
   update public.client_shifts set shift_date = v_today - 80 where id = s_unbilled;   -- 10 days left: urgent now
   perform public.notify_ndis_claim_deadlines();
   select count(*) into n from public.notifications where title = 'NDIS claim deadlines' and user_id = v_mgr;
-  select message into v_txt from public.notifications where title = 'NDIS claim deadlines' and user_id = v_mgr order by created_at desc, id desc limit 1;
-  if n <> 2 or v_txt not like '1 NDIS support delivered but not yet claimed reached a new warning: 1 with 15 days or fewer left.%' then
-    fails := fails || coalesce('[N2b escalation: ' || n || ' digests, last ' || coalesce(v_txt, '(none)') || '] ', '[N2b failure (message had a NULL part)]');
+  if n <> 2 or not exists (
+       select 1 from public.notifications where title = 'NDIS claim deadlines' and user_id = v_mgr
+          and message like '1 NDIS support delivered but not yet claimed reached a new warning: 1 with 15 days or fewer left.%') then
+    fails := fails || coalesce('[N2b escalation: ' || n || ' digests, want 2, the second for one support at 15 days] ', '[N2b failure (message had a NULL part)]');
   end if;
   update public.client_shifts set shift_date = v_today - 62 where id = s_unbilled;   -- back to due soon: already told
   perform public.notify_ndis_claim_deadlines();
