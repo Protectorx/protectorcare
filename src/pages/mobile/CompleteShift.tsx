@@ -2,11 +2,15 @@
 // 2 progress note (dictation in the worker's own language, translated to English; draft from the
 // entries), 3 wellbeing & incidents, 4 medication, travel & submit. A note that already covers
 // wellbeing jumps from 2 to 4 with those answers filled in. The draft stays on the phone until it
-// is submitted.
+// is submitted. Step 3 also asks for the client's active observation charts (P03); those are recorded
+// (worker_mobile_record_observations) just before the shift is completed.
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Loader2 } from "lucide-react";
-import { useCompleteShift, useShift, useTranslateNote } from "@/hooks/use-worker-mobile";
+import { useCompleteShift, useObservationChart, useRecordObservations, useShift, useTranslateNote } from "@/hooks/use-worker-mobile";
+import { toast } from "sonner";
+import { ObservationFields } from "@/components/mobile/ObservationFields";
+import { observationsToSend } from "@/lib/observations";
 import { useDictation } from "@/hooks/use-dictation";
 import {
   cantSubmit, clearShiftDraft, composeDraft, loadShiftDraft, prefillFromNote, prefillSummary, saveShiftDraft, toCompletePayload,
@@ -56,6 +60,8 @@ export default function CompleteShift() {
   const navigate = useNavigate();
   const { data: shift, isLoading, isError, refetch, isFetching } = useShift(id);
   const complete = useCompleteShift();
+  const { data: chart } = useObservationChart(id);
+  const recordObs = useRecordObservations();
   const [d, setD] = useState<ShiftDraft | null>(null);
   const [wiz, setWiz] = useState(1);
   const [drafting, setDrafting] = useState(false);
@@ -103,13 +109,20 @@ export default function CompleteShift() {
   const next = () => {
     if (wiz === 2 && d.note.trim()) {
       const r = prefillFromNote(d.note, d);
-      if (r) { setD((p) => p && ({ ...p, ...r.patch })); setWiz(r.skip ? 4 : 3); return; }
+      // a note that covers wellbeing skips step 3, unless the client has observation charts to fill in
+      if (r) { setD((p) => p && ({ ...p, ...r.patch })); setWiz(r.skip && !chart?.charts.length ? 4 : 3); return; }
     }
     setWiz((w) => Math.min(4, w + 1));
   };
   const back = () => (wiz === 1 ? navigate(`/m/shift/${shift.id}/on`) : setWiz((w) => w - 1));
 
-  const submit = () => {
+  const submit = async () => {
+    // the observations first: a refused value stops here, before the shift is closed
+    const obs = observationsToSend(chart?.charts, d.obs ?? {});
+    if (obs.problem) { toast.error(obs.problem); setWiz(3); return; }
+    if (obs.payload.length) {
+      try { await recordObs.mutateAsync({ shiftId: shift.id, observations: obs.payload }); } catch { setWiz(3); return; }
+    }
     const payload = toCompletePayload(d);
     const withOriginal = d.translated && d.heard ? `${payload._note}\n\nOriginal (${d.heardLang}): ${d.heard}` : payload._note;
     const incident = payload._incident && d.incTranslated && d.incHeard
@@ -214,6 +227,7 @@ export default function CompleteShift() {
                 )}
               </>
             )}
+            {chart && <ObservationFields chart={chart} obs={d.obs ?? {}} onChange={(kind, v) => setD((p) => p && ({ ...p, obs: { ...(p.obs ?? {}), [kind]: v } }))} />}
           </>
         )}
 
@@ -260,7 +274,7 @@ export default function CompleteShift() {
         <button className="btn btn-ghost" onClick={back} style={{ minHeight: 48, minWidth: 88 }}>{wiz === 1 ? "Cancel" : "Back"}</button>
         {wiz < 4
           ? <button className="btn btn-primary" onClick={next} style={{ flex: 1, minHeight: 48 }}>Next</button>
-          : <button className="btn btn-primary" onClick={submit} disabled={cantSubmit(d) || complete.isPending} style={{ flex: 1, minHeight: 48 }}>{complete.isPending ? "Submitting…" : "Submit & check out"}</button>}
+          : <button className="btn btn-primary" onClick={submit} disabled={cantSubmit(d) || complete.isPending || recordObs.isPending} style={{ flex: 1, minHeight: 48 }}>{complete.isPending || recordObs.isPending ? "Submitting…" : "Submit & check out"}</button>}
       </div>
     </div>
   );

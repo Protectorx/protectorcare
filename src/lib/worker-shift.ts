@@ -1,4 +1,5 @@
 // Worker app shift helpers — the formatting and rules from the Worker design, pure so they're tested.
+import type { KindDraft, ObservationKind } from "@/lib/observations";
 
 /** "10:00:00" → "10:00 AM" */
 export function t12(t: string | null | undefined): string {
@@ -82,6 +83,8 @@ export interface ShiftDraft {
   km: string; transported: boolean; declared: boolean; missReason: string;
   prefilled: boolean; aiDone: boolean; translated: boolean; incTranslated: boolean;
   heard: string; heardLang: string; incHeard: string;
+  /** P03: observations entered for the client's active charts, by kind (an untouched kind is not sent) */
+  obs: Partial<Record<ObservationKind, KindDraft>>;
 }
 
 export function emptyDraft(tasks: string[] = []): ShiftDraft {
@@ -90,6 +93,7 @@ export function emptyDraft(tasks: string[] = []): ShiftDraft {
     note: "", mood: null, meals: null, mob: null, incident: null, incNote: "", sev: null, meds: null,
     km: "", transported: false, declared: false, missReason: "",
     prefilled: false, aiDone: false, translated: false, incTranslated: false, heard: "", heardLang: "", incHeard: "",
+    obs: {},
   };
 }
 
