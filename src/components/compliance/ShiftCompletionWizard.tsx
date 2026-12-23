@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
 import { recordKmReimbursement, getKmRateForDate } from "@/lib/km-reimbursement";
-import { enqueueWrite, hasShiftPendingCompletion, resolveServerId } from "@/lib/offline/sync-queue";
+import { enqueueWrite, hasShiftPendingCompletion, queuedWriteSynced, resolveServerId } from "@/lib/offline/sync-queue";
 import { completionBillingToast } from "@/lib/billing-week";
 import { completeShiftOnServer, queueShiftCompletion, type ShiftCompletionResult } from "@/lib/shift-completion";
 import { createAgedCareServiceRecord } from "@/lib/automations/agedcare-service-record";
@@ -741,7 +741,10 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
   // invoice for work that cannot have been delivered. Tenant-local, never the UTC date.
   const shiftIsFutureDated = !!shift?.shift_date && String(shift.shift_date).slice(0, 10) > todayIso();
 
-  const canComplete = arrivalValid && servicesValid && notesValid && checklistValid && incidentValid && exitValid && signoffValid && variationValid && !shiftIsFutureDated && !isPendingCompletion;
+  // The server refuses a completion while an attendance is open (complete_shift: attendance_open); say so before the
+  // form is sent.
+  const clockedOut = !attendance || !!attendance.check_out;
+  const canComplete = arrivalValid && servicesValid && notesValid && checklistValid && incidentValid && exitValid && signoffValid && variationValid && !shiftIsFutureDated && !isPendingCompletion && clockedOut;
 
   // Each reason is tagged with the step that can FIX it, so the step itself can say why its
   // Next button refused — the full list used to appear only on Sign-Off, six steps away
@@ -751,6 +754,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
     if (isPendingCompletion) reasons.push({ step: "signoff", text: "Shift completion already queued — awaiting sync" });
     if (shiftIsFutureDated) reasons.push({ step: "signoff", text: "Shift is dated in the future" });
     if (!attendance) reasons.push({ step: "arrival", text: "Arrival: no check-in record found — check in before completing" });
+    if (attendance && !attendance.check_out) reasons.push({ step: "signoff", text: "You are still clocked in: clock out before completing the shift" });
     // Only blame the fields that are actually missing. This used to fire "client condition
     // & risk assessment required" whenever attendance was null, even with both fields filled.
     if (!clientConditionStart) reasons.push({ step: "arrival", text: "Arrival: client condition at arrival required" });
@@ -945,7 +949,14 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
       let completion: ShiftCompletionResult | null = null;
       if (navigator.onLine) {
         await processSyncQueue();
-        completion = await completeShiftOnServer(shiftId, (await resolveServerId(recordTempId)) ?? null);
+        if (await queuedWriteSynced(recordTempId)) {
+          completion = await completeShiftOnServer(shiftId, (await resolveServerId(recordTempId)) ?? null);
+        } else {
+          // Another sync was already running, so the form has not gone through yet: queue the completion behind it
+          // rather than complete without it (the server then finds the form, and sets the compliance status).
+          await queueShiftCompletion({ shiftId, recordTempId, userId: user?.id, tenantId: tenantId! });
+          toast.info("Your completion form is still sending. The shift will be completed as soon as it has gone through.");
+        }
       } else {
         await queueShiftCompletion({ shiftId, recordTempId, userId: user?.id, tenantId: tenantId! });
       }

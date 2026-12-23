@@ -206,11 +206,14 @@ export async function retryFailedItem(tempId: string): Promise<boolean> {
 
 /** Device-wide on purpose (see the note at the top). */
 export async function hasShiftPendingCompletion(shiftId: string): Promise<boolean> {
-  // A queued complete_shift call (SEC9), or a direct completed write queued before that change on this device.
+  // A queued complete_shift call (SEC9) that will still be sent, or a direct completed write queued before that change on
+  // this device. A call the server kept refusing (out of retries, or held for manual action) no longer counts, so the
+  // worker can complete the shift again online and see why.
   const rpc = await offlineDb.syncQueue
     .where("table")
     .equals("complete_shift")
-    .and(item => item.status !== "synced" && item.action === "rpc" && item.payload?.p_shift_id === shiftId)
+    .and(item => item.action === "rpc" && item.payload?.p_shift_id === shiftId
+      && (item.status === "pending" || item.status === "syncing" || (item.status === "failed" && item.retries < item.max_retries)))
     .count();
   const legacy = await offlineDb.syncQueue
     .where("table")
@@ -218,6 +221,12 @@ export async function hasShiftPendingCompletion(shiftId: string): Promise<boolea
     .and(item => item.status !== "synced" && item.payload?.id === shiftId && item.payload?.status === "completed")
     .count();
   return rpc + legacy > 0;
+}
+
+/** True once the queued write with this temporary id has reached the server. */
+export async function queuedWriteSynced(tempId: string): Promise<boolean> {
+  const item = await offlineDb.syncQueue.where("temp_id").equals(tempId).first();
+  return item?.status === "synced";
 }
 
 export async function resolveServerId(tempId: string): Promise<string | undefined> {

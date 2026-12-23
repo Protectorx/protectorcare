@@ -21,7 +21,7 @@ import type FakeDexie from "./helpers/fake-dexie";
 import { refuseTable, resetFakeSupabase, sent, serveRpc, signInAs } from "./helpers/fake-supabase-session";
 import { offlineDb } from "@/lib/offline/db";
 import { startOwnerTracking } from "@/lib/offline/owner";
-import { enqueueWrite, hasShiftPendingCompletion } from "@/lib/offline/sync-queue";
+import { enqueueWrite, hasShiftPendingCompletion, queuedWriteSynced } from "@/lib/offline/sync-queue";
 import { processSyncQueue } from "@/lib/offline/sync-engine";
 import { completeShiftOnServer, completionError, queueShiftCompletion } from "@/lib/shift-completion";
 
@@ -58,6 +58,7 @@ describe("an offline completion", () => {
     expect(record.rows[0].id).toBe("rec-temp");
     expect(call.rows[0]).toEqual({ p_shift_id: "shift-1", p_compliance_record_id: "rec-temp" });
     expect(await hasShiftPendingCompletion("shift-1")).toBe(false);
+    expect(await queuedWriteSynced("rec-temp")).toBe(true);
     // and the browser never wrote the shift itself
     expect(sent().some((r) => r.table === "client_shifts")).toBe(false);
   });
@@ -73,6 +74,20 @@ describe("an offline completion", () => {
     const item = (await offlineDb.syncQueue.toArray()).find((i) => i.temp_id === "c1");
     expect(item?.status).not.toBe("synced");
     expect(await hasShiftPendingCompletion("shift-1")).toBe(true);
+  });
+
+  it("once the server has refused it past its retries, it no longer blocks completing the shift again", async () => {
+    signInAs(A);
+    await enqueueWrite({
+      table: "complete_shift", action: "rpc", tempId: "c2", tenantId: T, userId: A,
+      payload: { p_shift_id: "shift-3", p_compliance_record_id: null },
+    });
+    expect(await hasShiftPendingCompletion("shift-3")).toBe(true);
+    const item = (await offlineDb.syncQueue.toArray()).find((i) => i.temp_id === "c2")!;
+    await offlineDb.syncQueue.update(item.id!, { status: "failed", retries: item.max_retries });
+    expect(await hasShiftPendingCompletion("shift-3")).toBe(false);
+    await offlineDb.syncQueue.update(item.id!, { status: "failed", retries: 1 });
+    expect(await hasShiftPendingCompletion("shift-3")).toBe(true);
   });
 
   it("never runs a queued call to a server function that is not on the list", async () => {
@@ -119,11 +134,19 @@ describe("the completion wizard", () => {
   const src = fs.readFileSync(path.resolve(__dirname, "../components/compliance/ShiftCompletionWizard.tsx"), "utf8");
 
   it("completes through the server and never writes the shift as completed", () => {
-    expect(src).toContain("completion = await completeShiftOnServer(shiftId, (await resolveServerId(recordTempId)) ?? null);");
+    // online: only once the form has reached the server; otherwise queued behind it
+    expect(src).toMatch(/if \(await queuedWriteSynced\(recordTempId\)\) \{\s*completion = await completeShiftOnServer\(shiftId, \(await resolveServerId\(recordTempId\)\) \?\? null\);/);
     expect(src).toContain("await queueShiftCompletion({ shiftId, recordTempId, userId: user?.id, tenantId: tenantId! });");
     // no direct write of the completed status or the compliance status, online or queued
     expect(src).not.toMatch(/status:\s*"completed",\s*\n\s*compliance_status:\s*"completed"/);
     expect(src).not.toMatch(/compliance_status:\s*"completed"/);
     expect(src).not.toContain("bill_my_completed_shift\"");
+    // the shift row is written only for its sync stamp and lock, never queued, never with a status
+    expect(src).not.toMatch(/table:\s*"client_shifts"/);
+    const shiftWrites = src.match(/updateMutation\("client_shifts",[^)]*\)/g) ?? [];
+    expect(shiftWrites.length).toBeGreaterThan(0);
+    for (const w of shiftWrites) expect(w).not.toMatch(/\bstatus\s*:/);
+    // and it says so before sending when the worker is still clocked in
+    expect(src).toContain("const clockedOut = !attendance || !!attendance.check_out;");
   });
 });
