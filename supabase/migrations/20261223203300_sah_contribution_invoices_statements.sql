@@ -209,7 +209,9 @@ grant select on public.sah_contribution_charges to authenticated;
 -- ---------------------------------------------------------------------------------------------
 do $$
 declare
-  v_def text := pg_get_functiondef('public._sah_line_quote(uuid,uuid,text,date,numeric,numeric)'::regprocedure);
+  -- CRLF normalised first: the anchors below span lines, and stored function text can carry CRLF line endings.
+  v_def text := replace(pg_get_functiondef('public._sah_line_quote(uuid,uuid,text,date,numeric,numeric)'::regprocedure),
+                        E'\r\n', E'\n');
   v_new text := v_def;
   v_step text;
 begin
