@@ -64,6 +64,12 @@ export interface NdisClaimRow {
   // Price region the cap is read for. Claims carry the region the database worked out from where
   // the support was delivered (ndis_claims.pricing_region); a row without one is capped at national.
   region?: NdisRegion;
+  // The cap the database stamped on the claim and why (ndis_claims.price_cap_at_claim /
+  // price_cap_basis). From 1 Jan 2027 it can be lower than the price guide's: a provider not
+  // registered for the support's registration group ('unregistered'), or an item only a registered
+  // provider may claim ('registered_only'). Rows built by hand leave these out.
+  capAtClaim?: number | null;
+  capBasis?: string | null;
 }
 
 // Price-guide entry for a support item (loaded from ndis_price_guide, current-effective).
@@ -185,6 +191,16 @@ export function validateClaimRow(
     }
   }
 
+  // The registration-based cap binds whatever the organisation's price-cap mode is: the file is never
+  // built above it (20261223100000_ndis_unregistered_price_limits.sql).
+  const group = support.split("_")[2] ?? "";
+  if (row.capBasis === "registered_only") {
+    errors.push({ field: "SupportNumber", message: `Only a provider registered with the NDIS Commission for registration group ${group} can claim ${support}, and this organisation is not recorded as registered for it` });
+  } else if (row.capBasis === "unregistered" && row.capAtClaim != null && !Number.isNaN(unitPrice)
+             && Math.round(unitPrice * 100) > Math.round(Number(row.capAtClaim) * 100)) {
+    errors.push({ field: "UnitPrice", message: `UnitPrice ${unitPrice.toFixed(2)} exceeds the limit of ${Number(row.capAtClaim).toFixed(2)} for ${support} for a provider not registered for registration group ${group}` });
+  }
+
   return { index, claimReference: String(row.claimReference || ""), valid: errors.length === 0, errors };
 }
 
@@ -212,6 +228,8 @@ export interface ClaimRecordForBulk {
   cancellation_reason?: string | null;
   abn?: string | null;
   pricing_region?: string | null;
+  price_cap_at_claim?: number | string | null;
+  price_cap_basis?: string | null;
 }
 
 /**
@@ -240,6 +258,8 @@ export function bulkRowFromClaim(
     cancellationReason: c.cancellation_reason || undefined,
     abn: c.abn || ctx.abn,
     region: parseRegion(c.pricing_region) ?? "national",
+    capAtClaim: c.price_cap_at_claim == null ? null : Number(c.price_cap_at_claim),
+    capBasis: c.price_cap_basis ?? null,
   };
 }
 
