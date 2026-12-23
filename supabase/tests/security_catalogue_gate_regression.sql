@@ -73,6 +73,9 @@ select 'anon_definer', x from unnest(array[
   'worker_mobile_get_alerts',
   'worker_mobile_get_brand',
   'worker_mobile_get_expenses',
+  -- Forms on one of the worker's own shifts (20261223120500, board task P01): published forms of the session's
+  -- organisation, and filing an answered form about that shift's client; the session token is validated first.
+  'worker_mobile_get_forms',
   'worker_mobile_get_leave',
   'worker_mobile_get_leave_basis',
   'worker_mobile_get_messages',
@@ -108,6 +111,7 @@ select 'anon_definer', x from unnest(array[
   'worker_mobile_save_onboarding',
   'worker_mobile_send_message',
   'worker_mobile_set_voluntary_super',
+  'worker_mobile_submit_form',   -- see worker_mobile_get_forms
   'worker_mobile_submit_onboarding',
   'worker_mobile_submit_tax_declaration',
   'worker_mobile_swap_colleagues',

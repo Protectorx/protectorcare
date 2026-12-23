@@ -118,6 +118,17 @@ grant select on public.form_requests to authenticated;
 grant all on public.form_responses to service_role;
 grant all on public.form_requests to service_role;
 
+-- An auditor login writes nothing, as on every table (the CI gate _tables_missing_auditor_block). The functions
+-- below refuse auditors themselves too.
+drop trigger if exists trg_auditor_read_only on public.form_responses;
+create trigger trg_auditor_read_only
+  before insert or update or delete or truncate on public.form_responses
+  for each statement execute function public.tg_block_auditor_writes();
+drop trigger if exists trg_auditor_read_only on public.form_requests;
+create trigger trg_auditor_read_only
+  before insert or update or delete or truncate on public.form_requests
+  for each statement execute function public.tg_block_auditor_writes();
+
 drop policy if exists form_responses_read on public.form_responses;
 create policy form_responses_read on public.form_responses for select to authenticated
   using (tenant_id = public.get_user_tenant_id(auth.uid())
