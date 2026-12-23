@@ -113,6 +113,7 @@ export function claimLinesFromInvoice(lines: InvoiceLine[], today: string): Clai
       delivered_from: date, delivered_to: date,
       hours: hourly ? qty : null, quantity: hourly ? null : qty,
       unit_price: Number(l.unit_price ?? 0), geography: "national", gst_code: Number(l.tax_rate ?? 0) > 0 ? "P1" : "P2",
+      provider_registered: false,
     };
   });
 }
