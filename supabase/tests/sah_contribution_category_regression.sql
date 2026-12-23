@@ -444,22 +444,29 @@ begin
     fails := fails || coalesce('[A2b authenticated can call _sah_type_personal_care_prices] ', '[sah_contribution_category_regression.sql:444 failure (message had a NULL part)]');
   exception when insufficient_privilege then null;
   end;
+  -- A2c: a signed-in user cannot write a look-alike reprice audit row (a server-only action).
+  begin
+    insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, new_data)
+    values (v_a, v_admin, 'sah_claim_repriced', 'aged_care_claims', c_ok, '{"participant_contribution": 0}');
+    fails := fails || coalesce('[A2c a user inserted a sah_claim_repriced audit row] ', '[sah_contribution_category_regression.sql:451 failure (message had a NULL part)]');
+  exception when others then null;
+  end;
   -- A3: the reference data is read-only to clients.
   begin
     insert into public.sah_service_type_categories (service_type, contribution_category, effective_from, source, verified_on)
     values ('meals', 'clinical', date '2030-01-01', 'x', current_date);
-    fails := fails || coalesce('[A3 authenticated wrote sah_service_type_categories] ', '[sah_contribution_category_regression.sql:451 failure (message had a NULL part)]');
+    fails := fails || coalesce('[A3 authenticated wrote sah_service_type_categories] ', '[sah_contribution_category_regression.sql:458 failure (message had a NULL part)]');
   exception when insufficient_privilege then null;
   end;
   select count(*) into v_n from public.sah_service_type_categories where service_type = 'personal_care';
   if v_n is distinct from 2 then
-    fails := fails || coalesce(format('[A4 authenticated cannot read the category periods (personal care rows: %s)] ', v_n), '[sah_contribution_category_regression.sql:456 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[A4 authenticated cannot read the category periods (personal care rows: %s)] ', v_n), '[sah_contribution_category_regression.sql:463 failure (message had a NULL part)]');
   end if;
   -- A5: tenant B's administrator sees only tenant B.
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin_b, 'role', 'authenticated')::text, true);
   select count(*) into v_n from public.sah_recheck_claims(array[c_sent, c_ok, c_b]);
   if v_n is distinct from 1 then
-    fails := fails || coalesce(format('[A5 tenant B''s administrator rechecked %s claims, expected only its own] ', v_n), '[sah_contribution_category_regression.sql:462 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[A5 tenant B''s administrator rechecked %s claims, expected only its own] ', v_n), '[sah_contribution_category_regression.sql:469 failure (message had a NULL part)]');
   end if;
   perform set_config('role', 'postgres', true);
   reset role;
@@ -469,7 +476,7 @@ begin
      or has_function_privilege('anon', 'public.sah_recheck_claims(uuid[])', 'execute')
      or has_function_privilege('anon', 'public.sah_reprice_draft_claims(uuid[])', 'execute')
      or has_function_privilege('anon', 'public._sah_line_quote(uuid, uuid, text, date, numeric, numeric)', 'execute') then
-    fails := fails || coalesce('[A6 anon can execute a Support at Home pricing function] ', '[sah_contribution_category_regression.sql:472 failure (message had a NULL part)]');
+    fails := fails || coalesce('[A6 anon can execute a Support at Home pricing function] ', '[sah_contribution_category_regression.sql:479 failure (message had a NULL part)]');
   end if;
 
   if fails is distinct from '' then

@@ -625,6 +625,26 @@ grant execute on function public.sah_quote_service_records(uuid[]) to authentica
 grant execute on function public.sah_recheck_claims(uuid[]) to authenticated;
 grant execute on function public.sah_reprice_draft_claims(uuid[]) to authenticated;
 
+-- The reprice audit row is written only by sah_reprice_draft_claims: add it to the server-only actions so a
+-- signed-in user cannot insert a look-alike. Appended in place, so no existing entry is lost (the list is
+-- replaced whole elsewhere; a later replacement must keep this entry).
+do $$
+declare
+  v_def text := pg_get_functiondef('public.audit_server_only_actions()'::regprocedure);
+  v_new text;
+begin
+  if position('''sah_claim_repriced''' in v_def) = 0 then
+    v_new := replace(v_def, '''sah_carryover'',', '''sah_carryover'', ''sah_claim_repriced'',');
+    if v_new = v_def then
+      raise exception 'audit_server_only_actions(): anchor sah_carryover not found';
+    end if;
+    execute v_new;
+  end if;
+  if not ('sah_claim_repriced' = any (public.audit_server_only_actions())) then
+    raise exception 'sah_claim_repriced is not a server-only audit action';
+  end if;
+end $$;
+
 -- The new tables carry the auditor read-only write block like every other RLS table.
 select public._attach_auditor_write_block();
 
