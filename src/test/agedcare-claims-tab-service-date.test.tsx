@@ -165,6 +165,29 @@ describe("AgedCareClaimsTab prices at the service date (C02)", () => {
     expect(v.eqs.status).toBe("draft");
   });
 
+  it("refuses a draft the server no longer holds as a draft (another user moved it)", async () => {
+    tables.aged_care_claims = [{
+      id: "claim-6", status: "draft", claim_reference: "SAH-6", service_record_id: null, service_code: "SAH-PC",
+      service_category: "clinical", service_date_from: "2026-10-01", service_date_to: "2026-10-01", quantity: 2,
+      unit: "Hour", unit_price: 80, participant_contribution: 0, subsidy_amount: 160, total: 160,
+      clients: { name: "Pat", aged_care_number_mask: "AC1" },
+    }];
+    // Same figures, but on the server it is already validated: this page's draft copy must not be acted on.
+    rpc.mockImplementation(async (fn: string) => {
+      if (fn === "sah_recheck_claims") return { data: [{
+        claim_id: "claim-6", status: "validated", service_date: "2026-10-01", contribution_category: "clinical",
+        stored_category: "clinical", price_cap: "80", total: "160", stored_contribution: "0", stored_subsidy: "160",
+        expected_contribution: "0", contribution_mismatch: false, category_mismatch: false, problem: null,
+      }], error: null };
+      return { data: [], error: null };
+    });
+    renderTab();
+    fireEvent.click(await screen.findByRole("button", { name: /Validate drafts \(1\)/ }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText(/Could not be checked against the rules on its service date/);
+    expect(within(dialog).getByRole("button", { name: /Mark 0 validated/ })).toBeDisabled();
+  });
+
   it("warns when claims already sent charged participants more than the service-date rules allow", async () => {
     tables.aged_care_claims = [{
       id: "claim-2", status: "submitted", claim_reference: "SAH-2", service_record_id: null, service_code: "SAH-PC",
