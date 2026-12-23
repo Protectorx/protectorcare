@@ -59,12 +59,14 @@ type RangeKey = keyof typeof RANGES;
 const fmtWhen = (ts: string) =>
   new Date(ts).toLocaleString("en-AU", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 const fmtTick = (ms: number) => new Date(ms).toLocaleDateString("en-AU", { day: "numeric", month: "short" });
-/** now, as a datetime-local value in the viewer's own time */
-const localNow = () => {
-  const d = new Date();
-  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-  return d.toISOString().slice(0, 16);
+/** a moment as a datetime-local value in the viewer's own time */
+const toLocalInput = (d: Date) => {
+  const x = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
+  return x.toISOString().slice(0, 16);
 };
+const localNow = () => toLocalInput(new Date());
+/** the database takes readings up to a year back */
+const localYearAgo = () => { const d = new Date(); d.setFullYear(d.getFullYear() - 1); d.setDate(d.getDate() + 1); return toLocalInput(d); };
 
 interface Props {
   /** Fixed client (the coordination workspace): no client picker. */
@@ -92,7 +94,8 @@ export default function ObservationsTab({ clientId: fixedClientId }: Props = {})
 
   const { data: clients = [] } = useQuery({
     queryKey: ["obs-clients", tenantId],
-    enabled: !!tenantId,
+    // the coordination workspace passes its client: no list needed
+    enabled: !!tenantId && !fixedClientId,
     queryFn: async () => {
       const { data, error } = await supabase.from("clients")
         .select("id, name").eq("tenant_id", tenantId!).is("deleted_at", null).order("name");
@@ -170,7 +173,10 @@ export default function ObservationsTab({ clientId: fixedClientId }: Props = {})
 
   const record = useMutation({
     mutationFn: async (r: { kind: ObservationKind; d: KindDraft; at: string }) => {
-      const payload = { ...kindPayload(r.kind, r.d), observed_at: new Date(r.at).toISOString() };
+      // an empty "When" is now; the browser's own time otherwise
+      const at = r.at ? new Date(r.at) : new Date();
+      if (Number.isNaN(at.getTime())) throw new Error("Choose when the reading was taken.");
+      const payload = { ...kindPayload(r.kind, r.d), observed_at: at.toISOString() };
       const { error } = await dbRpc("observation_record", { _client_id: clientId, _values: payload });
       if (error) throw error;
     },
@@ -260,13 +266,11 @@ export default function ObservationsTab({ clientId: fixedClientId }: Props = {})
             <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
           ) : (
             <>
-              {kind !== "bowel" && (
-                <div className="grid gap-4 md:grid-cols-2">
-                  {CHARTS[kind].map((c) => (
-                    <TrendChart key={c.title} title={c.title} fields={c.fields} rows={recorded} settings={settings ?? null} />
-                  ))}
-                </div>
-              )}
+              <div className="grid gap-4 md:grid-cols-2">
+                {CHARTS[kind].map((c) => (
+                  <TrendChart key={c.title} title={c.title} fields={c.fields} rows={recorded} settings={settings ?? null} dotsOnly={kind === "bowel"} />
+                ))}
+              </div>
 
               <Card>
                 <CardHeader className="pb-2">
@@ -349,7 +353,7 @@ export default function ObservationsTab({ clientId: fixedClientId }: Props = {})
                 </div>
                 <div className="space-y-1">
                   <Label htmlFor="obs-at">When</Label>
-                  <Input id="obs-at" type="datetime-local" value={recording.at} max={localNow()} onChange={(e) => setRecording({ ...recording, at: e.target.value })} />
+                  <Input id="obs-at" type="datetime-local" value={recording.at} min={localYearAgo()} max={localNow()} onChange={(e) => setRecording({ ...recording, at: e.target.value })} />
                 </div>
               </div>
               {recording.kind === "bowel" && (
@@ -482,8 +486,10 @@ export default function ObservationsTab({ clientId: fixedClientId }: Props = {})
 }
 
 /** One measure (or two of the same unit) over time, with the client's thresholds as dashed lines. */
-function TrendChart({ title, fields, rows, settings }: {
+function TrendChart({ title, fields, rows, settings, dotsOnly }: {
   title: string; fields: NumericField[]; rows: Observation[]; settings: ObservationSettings | null;
+  /** categories, not a level (Bristol types): points only, no joining line */
+  dotsOnly?: boolean;
 }) {
   const points = rows
     .filter((r) => fields.some((f) => r[f] != null))
@@ -514,8 +520,8 @@ function TrendChart({ title, fields, rows, settings }: {
                 content={<ChartTooltipContent labelFormatter={(_, p) => (p?.[0]?.payload?.t ? fmtWhen(new Date(p[0].payload.t).toISOString()) : "")} />} />
               {fields.length > 1 && <ChartLegend content={<ChartLegendContent />} />}
               {fields.map((f) => (
-                <Line key={f} dataKey={f} type="monotone" stroke={`var(--color-${f})`} strokeWidth={2} connectNulls
-                  dot={{ r: 4, strokeWidth: 2, fill: "hsl(var(--card))" }} activeDot={{ r: 6 }} isAnimationActive={false} />
+                <Line key={f} dataKey={f} type="monotone" stroke={dotsOnly ? "none" : `var(--color-${f})`} strokeWidth={2} connectNulls={!dotsOnly}
+                  dot={{ r: 4, strokeWidth: 2, stroke: `var(--color-${f})`, fill: "hsl(var(--card))" }} activeDot={{ r: 6 }} isAnimationActive={false} />
               ))}
             </LineChart>
           </ChartContainer>

@@ -4,22 +4,24 @@
 -- them from the web, see the trends and set, per client, which charts are kept and the ranges that raise an alert.
 --
 --   * client_observations: one row per reading of one kind. Typed value columns, each with its range; a row holds
---     only its kind's values. A wrong reading is marked "entered in error" (with a reason), never deleted. The
+--     only its kind's values. A wrong reading is marked "entered in error" (with a reason), never deleted or edited:
+--     a worker's corrected reading on the same shift marks the earlier one entered in error and adds a new row. The
 --     thresholds the reading breached when it was recorded are kept on the row (breaches), and the breaches already
---     alerted (alerted_breaches), so a retried submit does not alert twice.
+--     alerted (alerted_breaches), so a retried submit does not alert twice. Both tables carry the row audit
+--     (tg_audit_row), so a change of thresholds is on record too.
 --   * client_observation_settings: per client, the active charts (what the phone asks for) and min / max thresholds.
 --     There are no built-in default ranges: staff set them from the client's health plan, and a chart with no
 --     threshold raises no alert.
 --
--- Who sees what: staff, office readers and the client's assigned coordinator read everything for the organisation's
--- clients; a worker reads the observations of a client they are rostered or assigned to (is_my_client). No client
+-- Who sees what: staff and office readers read the organisation's observations, the client's assigned coordinator
+-- that client's, and a worker those of a client they are rostered or assigned to (is_my_client). No client
 -- role writes either table directly: the phone uses worker_mobile_observation_chart / worker_mobile_record_observations
 -- (session token, like the other worker_mobile_* calls; worker_mobile_complete_shift is unchanged and the phone calls
 -- the recording function just before it), and the web uses observation_record, observation_void and
 -- observation_settings_save.
 --
 -- Alerts: when a reading breaches a threshold, the organisation's managers and the client's assigned coordinators
--- are notified once for that breach.
+-- are notified once for that breach (not the person who recorded it from the web).
 
 -- ---- 1. tables ------------------------------------------------------------------------------------------------------
 create table if not exists public.client_observations (
@@ -425,13 +427,20 @@ begin
       case when o.weight_kg is not null then o.weight_kg || ' kg' end), ''),
     to_char(o.observed_at at time zone coalesce(public.tenant_tz(o.tenant_id), 'Australia/Sydney'), 'DD Mon HH24:MI'),
     array_to_string(array(select replace(replace(replace(b, '_high', ' high'), '_low', ' low'), '_', ' ') from unnest(v_new) b), ', '));
-  v_n := coalesce(public._notify_tenant_managers(o.tenant_id, v_title, v_msg, 'warning',
-                                                 '/client-management?tab=observations&client=' || o.client_id), 0);
+  -- the managers (as _notify_tenant_managers picks them) but not the login that recorded it
+  insert into public.notifications (tenant_id, user_id, title, message, type, link)
+  select distinct o.tenant_id, ur.user_id, v_title, v_msg, 'warning', '/client-management?tab=observations&client=' || o.client_id
+    from public.user_roles ur join public.profiles pr on pr.id = ur.user_id
+   where pr.tenant_id = o.tenant_id
+     and ur.role in ('manager'::public.app_role, 'company_admin'::public.app_role, 'platform_admin'::public.app_role)
+     and ur.user_id is distinct from o.recorded_by;
+  get diagnostics v_n = row_count;
   insert into public.notifications (tenant_id, user_id, title, message, type, link)
   select distinct o.tenant_id, ca.user_id, v_title, v_msg, 'warning', '/coordination?client=' || o.client_id || '&tab=observations'
     from public.coordinator_assignments ca
     join public.profiles p on p.id = ca.user_id and p.tenant_id = o.tenant_id
    where ca.client_id = o.client_id and ca.tenant_id = o.tenant_id and ca.is_active
+     and ca.user_id is distinct from o.recorded_by
      and not exists (select 1 from public.user_roles ur
                       where ur.user_id = ca.user_id
                         and ur.role in ('manager'::public.app_role, 'company_admin'::public.app_role,
@@ -445,16 +454,17 @@ end $$;
 revoke all on function public._observation_alert(uuid) from public, anon, authenticated;
 
 -- ---- 6. the phone ---------------------------------------------------------------------------------------------------
--- The shift the session's worker may record on: theirs, in their organisation, checked in, not cancelled, approved or
--- locked, and dated today or yesterday (an overnight shift completed the next morning).
+-- The shift the session's worker may record on: theirs, in their organisation, of a client that is not deleted,
+-- checked in, not cancelled, off sick, approved or locked, and dated today or yesterday (an overnight shift completed
+-- the next morning). Returns its status and when the worker checked in.
 create or replace function public._observation_worker_shift(_session_token text, _shift_id uuid)
-returns table (tenant_id uuid, employee_id uuid, client_id uuid, shift_date date, shift_status text)
+returns table (tenant_id uuid, employee_id uuid, client_id uuid, shift_date date, shift_status text, checked_in_at timestamptz)
 language plpgsql
 volatile
 security definer
 set search_path to 'public', 'pg_catalog'
 as $$
-declare v_session record; v_shift record; v_today date;
+declare v_session record; v_shift record; v_today date; v_in timestamptz;
 begin
   select * into v_session from public.worker_mobile_validate_session(_session_token) limit 1;
   if v_session.session_id is null then raise exception 'Invalid or expired session'; end if;
@@ -467,11 +477,12 @@ begin
      or v_shift.shift_date not between v_today - 1 and v_today then
     raise exception 'observations are recorded on a shift you are working today' using errcode = '55000';
   end if;
-  if not exists (select 1 from public.client_attendance a
-                  where a.shift_id = _shift_id and a.employee_id = v_session.employee_id and a.check_in is not null) then
+  select min(a.check_in) into v_in from public.client_attendance a
+   where a.shift_id = _shift_id and a.employee_id = v_session.employee_id and a.check_in is not null;
+  if v_in is null then
     raise exception 'check in to the shift before recording observations' using errcode = '55000';
   end if;
-  return query select v_shift.tenant_id, v_session.employee_id, v_shift.client_id, v_shift.shift_date, v_shift.status::text;
+  return query select v_shift.tenant_id, v_session.employee_id, v_shift.client_id, v_shift.shift_date, v_shift.status::text, v_in;
 end $$;
 revoke all on function public._observation_worker_shift(text, uuid) from public, anon, authenticated;
 
@@ -503,10 +514,11 @@ comment on function public.worker_mobile_observation_chart(text, uuid) is
   'Phone: the client''s active observation charts and the last reading of each, for a shift the session''s worker is working.';
 
 -- Record the shift's observations: _observations is a JSON array of {kind, <fields>, observed_at?, note?}, one per
--- kind, each an active chart of the client. A kind already recorded on this shift is updated (a retried submit), not
--- added again, and keeps its time unless a new one is sent; once the shift is completed only the same values may be
--- sent again (a retry whose answer was lost), and a correction is staff marking the reading entered in error.
--- Returns {recorded, breaches: {kind: [...]}, notified}.
+-- kind, each an active chart of the client, timed after the worker checked in and not in the future. The same values
+-- sent again (a retried submit) change nothing. Different values for a kind already recorded on the shift mark the
+-- earlier reading entered in error ("replaced") and add the new one, so nothing is edited away. Once the shift is
+-- completed only the same values may be sent again; a correction then is a manager marking the reading entered in
+-- error. Returns {recorded, breaches: {kind: [...]}}.
 create or replace function public.worker_mobile_record_observations(_session_token text, _shift_id uuid, _observations jsonb)
 returns jsonb
 language plpgsql
@@ -516,8 +528,7 @@ set search_path to 'public', 'pg_catalog'
 as $$
 declare
   w record; v_charts text[]; x jsonb; o public.client_observations; v_id uuid; v_kinds text[] := '{}';
-  v_breaches jsonb := '{}'::jsonb; v_sent int := 0; v_n int := 0; v_shift_start timestamptz; v_at timestamptz;
-  v_prev public.client_observations;
+  v_breaches jsonb := '{}'::jsonb; v_n int := 0; v_at timestamptz; v_prev public.client_observations;
 begin
   select * into w from public._observation_worker_shift(_session_token, _shift_id);
   -- one submit per shift at a time (a double tap): the second sees the first's rows
@@ -529,7 +540,6 @@ begin
     raise exception 'at most one observation of each kind per shift' using errcode = '22023';
   end if;
   select s.charts into v_charts from public.client_observation_settings s where s.client_id = w.client_id;
-  v_shift_start := (w.shift_date - 1)::timestamp at time zone coalesce(public.tenant_tz(w.tenant_id), 'Australia/Sydney');
   for x in select * from jsonb_array_elements(_observations) loop
     o := public._observation_from_json(x);
     if o.kind = any (v_kinds) then
@@ -540,50 +550,57 @@ begin
       raise exception 'the % chart is not kept for this client', o.kind using errcode = '22023';
     end if;
     v_at := o.observed_at;
-    if v_at > now() + interval '10 minutes' or v_at < v_shift_start then
-      raise exception 'an observation''s time is during the shift' using errcode = '22023';
+    if v_at > now() + interval '10 minutes' or v_at < w.checked_in_at - interval '10 minutes' then
+      raise exception 'an observation''s time is after you checked in and not in the future' using errcode = '22023';
     end if;
+    -- (the shift row is locked above, so this reading cannot change between this look and the writes below)
     select * into v_prev from public.client_observations p
      where p.shift_id = _shift_id and p.kind = o.kind and p.status = 'recorded';
-    -- (the shift row is locked above, so this reading cannot change between this look and the write below)
     if v_prev.id is not null and v_prev.employee_id is distinct from w.employee_id then
       -- the shift's reading of this kind was recorded by someone else (the shift moved to this worker since)
       raise exception 'this shift''s % observation was recorded by another worker', o.kind using errcode = '55000';
     end if;
-    if v_prev.id is not null and w.shift_status = 'completed'
-       and ((o.systolic, o.diastolic, o.pulse, o.resp_rate, o.temperature, o.spo2, o.bgl, o.bgl_timing, o.bowel_opened,
-             o.bristol_type, o.fluid_in_ml, o.fluid_out_ml, o.weight_kg, o.note, coalesce(v_at, v_prev.observed_at))
-            is distinct from
-            (v_prev.systolic, v_prev.diastolic, v_prev.pulse, v_prev.resp_rate, v_prev.temperature, v_prev.spo2, v_prev.bgl,
-             v_prev.bgl_timing, v_prev.bowel_opened, v_prev.bristol_type, v_prev.fluid_in_ml, v_prev.fluid_out_ml,
-             v_prev.weight_kg, v_prev.note, v_prev.observed_at)) then
-      raise exception 'the shift is completed: ask a manager to mark the % reading entered in error before recording it again', o.kind
-        using errcode = '55000';
+    if v_prev.id is not null
+       and (o.systolic, o.diastolic, o.pulse, o.resp_rate, o.temperature, o.spo2, o.bgl, o.bgl_timing, o.bowel_opened,
+            o.bristol_type, o.fluid_in_ml, o.fluid_out_ml, o.weight_kg, o.note, coalesce(v_at, v_prev.observed_at))
+           is not distinct from
+           (v_prev.systolic, v_prev.diastolic, v_prev.pulse, v_prev.resp_rate, v_prev.temperature, v_prev.spo2, v_prev.bgl,
+            v_prev.bgl_timing, v_prev.bowel_opened, v_prev.bristol_type, v_prev.fluid_in_ml, v_prev.fluid_out_ml,
+            v_prev.weight_kg, v_prev.note, v_prev.observed_at) then
+      -- sent again unchanged: nothing to do
+      v_id := v_prev.id;
+    else
+      if w.shift_status = 'completed' then
+        if v_prev.id is not null then
+          raise exception 'the shift is completed: ask a manager to mark the % reading entered in error', o.kind
+            using errcode = '55000';
+        end if;
+        raise exception 'the shift is completed: observations are recorded before it is completed' using errcode = '55000';
+      end if;
+      if v_prev.id is not null then
+        update public.client_observations
+           set status = 'entered_in_error', voided_at = now(),
+               void_reason = 'Replaced by a corrected reading from the same shift'
+         where id = v_prev.id;
+      end if;
+      insert into public.client_observations
+        (tenant_id, client_id, kind, observed_at, source, shift_id, employee_id, systolic, diastolic, pulse, resp_rate,
+         temperature, spo2, bgl, bgl_timing, bowel_opened, bristol_type, fluid_in_ml, fluid_out_ml, weight_kg, note)
+      values (w.tenant_id, w.client_id, o.kind, coalesce(v_at, now()), 'worker_mobile', _shift_id, w.employee_id,
+              o.systolic, o.diastolic, o.pulse, o.resp_rate, o.temperature, o.spo2, o.bgl, o.bgl_timing, o.bowel_opened,
+              o.bristol_type, o.fluid_in_ml, o.fluid_out_ml, o.weight_kg, o.note)
+      returning id into v_id;
     end if;
-    insert into public.client_observations as t
-      (tenant_id, client_id, kind, observed_at, source, shift_id, employee_id, systolic, diastolic, pulse, resp_rate,
-       temperature, spo2, bgl, bgl_timing, bowel_opened, bristol_type, fluid_in_ml, fluid_out_ml, weight_kg, note)
-    values (w.tenant_id, w.client_id, o.kind, coalesce(v_at, now()), 'worker_mobile', _shift_id, w.employee_id, o.systolic,
-            o.diastolic, o.pulse, o.resp_rate, o.temperature, o.spo2, o.bgl, o.bgl_timing, o.bowel_opened,
-            o.bristol_type, o.fluid_in_ml, o.fluid_out_ml, o.weight_kg, o.note)
-    on conflict (shift_id, kind) where shift_id is not null and status = 'recorded' do update
-       set observed_at = coalesce(v_at, t.observed_at), systolic = excluded.systolic, diastolic = excluded.diastolic,
-           pulse = excluded.pulse, resp_rate = excluded.resp_rate, temperature = excluded.temperature,
-           spo2 = excluded.spo2, bgl = excluded.bgl, bgl_timing = excluded.bgl_timing,
-           bowel_opened = excluded.bowel_opened, bristol_type = excluded.bristol_type,
-           fluid_in_ml = excluded.fluid_in_ml, fluid_out_ml = excluded.fluid_out_ml, weight_kg = excluded.weight_kg,
-           note = excluded.note
-    returning t.id into v_id;
-    v_sent := v_sent + public._observation_alert(v_id);
+    perform public._observation_alert(v_id);
     v_breaches := v_breaches || jsonb_build_object(o.kind, (select to_jsonb(t.breaches) from public.client_observations t where t.id = v_id));
     v_n := v_n + 1;
   end loop;
-  return jsonb_build_object('recorded', v_n, 'breaches', v_breaches, 'notified', v_sent);
+  return jsonb_build_object('recorded', v_n, 'breaches', v_breaches);
 end $$;
 revoke all on function public.worker_mobile_record_observations(text, uuid, jsonb) from public;
 grant execute on function public.worker_mobile_record_observations(text, uuid, jsonb) to anon, authenticated;
 comment on function public.worker_mobile_record_observations(text, uuid, jsonb) is
-  'Phone: record the shift''s observations (one per kind, an active chart of the client); a kind already recorded on the shift is updated. Alerts once on a breached threshold.';
+  'Phone: record the shift''s observations (one per kind, an active chart of the client). A changed reading replaces the earlier one, which stays marked entered in error. Alerts once on a breached threshold.';
 
 -- ---- 7. the web -----------------------------------------------------------------------------------------------------
 -- The client a web writer works on: in the caller's organisation and not deleted (else 'client not found'), the caller
@@ -690,7 +707,7 @@ volatile
 security definer
 set search_path to 'public', 'pg_catalog'
 as $$
-declare v_tenant uuid; k text; t jsonb := coalesce(_thresholds, '{}'::jsonb); v_field record;
+declare v_tenant uuid; k text; t jsonb := coalesce(_thresholds, '{}'::jsonb); v_field record; v_lo numeric; v_hi numeric;
   v_keys text[] := array['systolic_min', 'systolic_max', 'diastolic_min', 'diastolic_max', 'pulse_min', 'pulse_max',
                          'resp_rate_min', 'resp_rate_max', 'temperature_min', 'temperature_max', 'spo2_min',
                          'bgl_min', 'bgl_max', 'weight_min', 'weight_max'];
@@ -714,15 +731,22 @@ begin
   end loop;
   for v_field in
     select * from (values
-      ('systolic', 40::numeric, 300::numeric), ('diastolic', 20, 200), ('pulse', 20, 250), ('resp_rate', 4, 80),
-      ('temperature', 30.0, 45.0), ('spo2', 50, 100), ('bgl', 0.5, 40.0), ('weight', 1.0, 400.0)) f(name, lo, hi)
+      ('systolic', 40::numeric, 300::numeric, 0), ('diastolic', 20, 200, 0), ('pulse', 20, 250, 0), ('resp_rate', 4, 80, 0),
+      ('temperature', 30.0, 45.0, 1), ('spo2', 50, 100, 0), ('bgl', 0.5, 40.0, 1), ('weight', 1.0, 400.0, 1)) f(name, lo, hi, dp)
   loop
-    if (t->>(v_field.name || '_min'))::numeric not between v_field.lo and v_field.hi
-       or (t->>(v_field.name || '_max'))::numeric not between v_field.lo and v_field.hi then
+    v_lo := (t->>(v_field.name || '_min'))::numeric;
+    v_hi := (t->>(v_field.name || '_max'))::numeric;
+    if v_field.dp = 0 and (v_lo <> trunc(v_lo) or v_hi <> trunc(v_hi)) then
+      raise exception 'the % thresholds are whole numbers', replace(v_field.name, '_', ' ') using errcode = '22023';
+    end if;
+    -- checked as they will be stored (one decimal place)
+    v_lo := round(v_lo, v_field.dp);
+    v_hi := round(v_hi, v_field.dp);
+    if v_lo not between v_field.lo and v_field.hi or v_hi not between v_field.lo and v_field.hi then
       raise exception 'the % thresholds must be between % and %', replace(v_field.name, '_', ' '), v_field.lo, v_field.hi
         using errcode = '22023';
     end if;
-    if (t->>(v_field.name || '_min'))::numeric >= (t->>(v_field.name || '_max'))::numeric then
+    if v_lo >= v_hi then
       raise exception 'the % minimum must be below its maximum', replace(v_field.name, '_', ' ') using errcode = '22023';
     end if;
   end loop;
@@ -751,7 +775,16 @@ grant execute on function public.observation_settings_save(uuid, text[], jsonb) 
 comment on function public.observation_settings_save(uuid, text[], jsonb) is
   'Web: staff or the client''s assigned coordinator set the client''s active observation charts and alert thresholds.';
 
--- ---- 8. the auditor write block on the new tables (the catalogue gate requires it) ---------------------------------
+-- ---- 8. the row audit and the auditor write block on the new tables --------------------------------------------------
+drop trigger if exists trg_client_observations_audit on public.client_observations;
+create trigger trg_client_observations_audit
+  after insert or update or delete on public.client_observations
+  for each row execute function public.tg_audit_row();
+drop trigger if exists trg_client_observation_settings_audit on public.client_observation_settings;
+create trigger trg_client_observation_settings_audit
+  after insert or update or delete on public.client_observation_settings
+  for each row execute function public.tg_audit_row();
+
 select public._attach_auditor_write_block();
 
 -- ---- 9. the migration checks its own claims -------------------------------------------------------------------------
@@ -774,6 +807,9 @@ begin
       raise exception 'observations: % has no auditor write block', t;
     end if;
   end loop;
+  if (select count(*) from pg_trigger g where g.tgname in ('trg_client_observations_audit', 'trg_client_observation_settings_audit')) <> 2 then
+    raise exception 'observations: the row audit is not attached';
+  end if;
   if not exists (select 1 from pg_trigger g where g.tgrelid = 'public.client_observations'::regclass
                   and g.tgname = 'trg_client_observations_no_truncate') then
     raise exception 'observations: client_observations can be truncated';

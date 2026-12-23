@@ -144,7 +144,7 @@ export function useObservationChart(shiftId: string | undefined) {
   });
 }
 
-export interface RecordObservationsResult { recorded: number; breaches: Record<string, string[]>; notified: number }
+export interface RecordObservationsResult { recorded: number; breaches: Record<string, string[]> }
 
 /** Records the shift's observations; the wizard calls it just before completing the shift. */
 export function useRecordObservations() {
@@ -156,7 +156,6 @@ export function useRecordObservations() {
         _session_token: token, _shift_id: v.shiftId, _observations: v.observations,
       }),
     onSuccess: (_r, v) => qc.invalidateQueries({ queryKey: ["wm-observation-chart", v.shiftId] }),
-    onError: (e) => toast.error(workerMobileError(e)),
   });
 }
 

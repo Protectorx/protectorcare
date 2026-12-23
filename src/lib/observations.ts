@@ -109,6 +109,8 @@ export const emptyKindDraft = (): KindDraft => ({ values: {}, bowel_opened: null
 export function kindTouched(kind: ObservationKind, d: KindDraft | undefined): boolean {
   if (!d) return false;
   if (kind === "bowel") return d.bowel_opened === true || d.bowel_opened === false;
+  // a glucose timing chosen without a reading still counts, so it is not dropped silently
+  if (kind === "glucose" && d.bgl_timing) return true;
   return KIND_FIELDS[kind].some((f) => (d.values[f] ?? "").trim() !== "");
 }
 
@@ -205,8 +207,12 @@ export function thresholdsPayload(text: Record<string, string>): { payload: Reco
       if (!k) return undefined;
       const raw = (text[k] ?? "").trim();
       if (!raw) { payload[k] = null; return null; }
-      const n = Number(raw);
-      if (!Number.isFinite(n) || n < def.min || n > def.max) {
+      const typed = Number(raw);
+      if (!Number.isFinite(typed)) { problems.push(`${def.label} thresholds are numbers.`); return undefined; }
+      if (def.dp === 0 && !Number.isInteger(typed)) { problems.push(`${def.label} thresholds are whole numbers.`); return undefined; }
+      // checked as the database stores it (one decimal place)
+      const n = Math.round(typed * 10 ** def.dp) / 10 ** def.dp;
+      if (n < def.min || n > def.max) {
         problems.push(`${def.label} thresholds must be between ${def.min} and ${def.max}.`);
         return undefined;
       }

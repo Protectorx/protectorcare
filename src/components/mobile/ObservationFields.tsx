@@ -40,8 +40,14 @@ export function ObservationFields({ chart, obs, onChange }: {
         const problems = kindTouched(kind, d) ? kindProblems(kind, d) : [];
         return (
           <div key={kind} style={{ marginBottom: 18 }}>
-            <div style={{ ...label11, display: "flex", justifyContent: "space-between" }}>
+            <div style={{ ...label11, display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
               <span>{KIND_LABEL[kind]}</span>
+              {kindTouched(kind, d) && (
+                <button type="button" onClick={() => onChange(kind, emptyKindDraft())}
+                  style={{ background: "none", border: 0, padding: "4px 0", minHeight: 32, cursor: "pointer", fontSize: 11, letterSpacing: ".12em", textTransform: "uppercase", color: "var(--color-accent-700)" }}>
+                  Clear
+                </button>
+              )}
               {last && !last.this_shift && (
                 <span style={{ textTransform: "none", letterSpacing: 0 }}>
                   Last: {summarise({ ...(last as unknown as Observation), kind })} · {ago(last.observed_at)}
