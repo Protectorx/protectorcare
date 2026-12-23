@@ -193,6 +193,7 @@ jobs:
             automations_regression.sql \
             weekly_invoices_regression.sql \
             schads_pay_parity_regression.sql \
+            worker_payroll_id_regression.sql \
             payroll_lock_regression.sql \
             clinical_holiday_writes_regression.sql \
             resend_sms_trial_regression.sql \
