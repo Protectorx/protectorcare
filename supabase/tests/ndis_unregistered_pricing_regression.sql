@@ -682,6 +682,25 @@ begin
     end if;
   end;
 
+  -- G20: a group that ends part-way through a claim's dates after it was priced is caught when it
+  -- leaves draft (registered on the first day, not on the last).
+  insert into public.tenant_registration_groups (tenant_id, registration_group, registered_from)
+  values (v_tenant, '0133', date '2026-07-01') returning id into v_id;
+  insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total,
+                                  claim_date, status, supports_delivered_from, supports_delivered_to)
+  values (v_tenant, v_client, '04_802_0133_5_1', 1, public.ndis_price_cap('04_802_0133_5_1', 'national', v_after),
+          public.ndis_price_cap('04_802_0133_5_1', 'national', v_after), current_date, 'draft', v_after, v_after + 2)
+  returning id, price_cap_basis into v_d7, v_basis;
+  update public.tenant_registration_groups set registered_to = v_after + 1 where id = v_id;
+  begin
+    update public.ndis_claims set status = 'submitted' where id = v_d7;
+    fails := fails || coalesce(format('[G20 a claim (stamped %s) whose group ended before its last day went out at the registered price] ', v_basis), '[ndis_unregistered_pricing_regression.sql:697 failure (message had a NULL part)]');
+  exception when others then
+    if sqlerrm not like 'This claim was priced for a provider registered for registration group 0133%' then
+      fails := fails || coalesce(format('[G20 unexpected refusal: %s] ', sqlerrm), '[ndis_unregistered_pricing_regression.sql:700 failure (message had a NULL part)]');
+    end if;
+  end;
+
   -- ---- P: plan-manager claim lines --------------------------------------------------------------
   insert into public.business_entities (tenant_id, entity_type, legal_name, status, ndis_registration_id)
   values (v_tenant, 'plan_management', 'UP Plan Managers', 'active', '4050044444') returning id into v_pm;
@@ -735,10 +754,10 @@ begin
   loop
     begin
       perform public.pm_draft_ndia_claims(v_inv1, jsonb_build_array(r.line::jsonb));
-      fails := fails || coalesce(format('[%s: an unregistered provider''s line was drafted at the registered price] ', r.label), '[ndis_unregistered_pricing_regression.sql:738 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[%s: an unregistered provider''s line was drafted at the registered price] ', r.label), '[ndis_unregistered_pricing_regression.sql:757 failure (message had a NULL part)]');
     exception when others then
       if sqlerrm is distinct from 'over_unregistered_price_cap:04_104_0125_6_1:58.86' then
-        fails := fails || coalesce(format('[%s: unexpected %s] ', r.label, sqlerrm), '[ndis_unregistered_pricing_regression.sql:741 failure (message had a NULL part)]');
+        fails := fails || coalesce(format('[%s: unexpected %s] ', r.label, sqlerrm), '[ndis_unregistered_pricing_regression.sql:760 failure (message had a NULL part)]');
       end if;
     end;
   end loop;
@@ -750,7 +769,7 @@ begin
   exception when others then v_n := -1; v_txt := 'refused: ' || sqlerrm;
   end;
   if v_n is distinct from 1 or v_txt is distinct from 'true|registered|73.58' then
-    fails := fails || coalesce(format('[P2 registered provider''s line: %s lines, %s] ', v_n, v_txt), '[ndis_unregistered_pricing_regression.sql:753 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P2 registered provider''s line: %s lines, %s] ', v_n, v_txt), '[ndis_unregistered_pricing_regression.sql:772 failure (message had a NULL part)]');
   end if;
   -- P3: unregistered at the unregistered price: drafted, stamped unregistered.
   begin
@@ -760,7 +779,7 @@ begin
   exception when others then v_n := -1; v_txt := 'refused: ' || sqlerrm;
   end;
   if v_n is distinct from 1 or v_txt is distinct from 'false|unregistered|58.86' then
-    fails := fails || coalesce(format('[P3 unregistered provider''s line: %s lines, %s] ', v_n, v_txt), '[ndis_unregistered_pricing_regression.sql:763 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P3 unregistered provider''s line: %s lines, %s] ', v_n, v_txt), '[ndis_unregistered_pricing_regression.sql:782 failure (message had a NULL part)]');
   end if;
   -- P4: delivered on 31 Dec 2026: the catalogue cap for everyone.
   begin
@@ -769,15 +788,15 @@ begin
   exception when others then v_n := -1; v_txt := 'refused: ' || sqlerrm;
   end;
   if v_n is distinct from 1 or v_txt is distinct from 'not_differentiated' then
-    fails := fails || coalesce(format('[P4 a line delivered before 1 Jan 2027: %s lines, basis %s] ', v_n, v_txt), '[ndis_unregistered_pricing_regression.sql:772 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P4 a line delivered before 1 Jan 2027: %s lines, basis %s] ', v_n, v_txt), '[ndis_unregistered_pricing_regression.sql:791 failure (message had a NULL part)]');
   end if;
   -- P5: a registered-only item from an unregistered provider is refused outright.
   begin
     perform public.pm_draft_ndia_claims(v_inv4, '[{"support_item_number":"01_801_0138_1_1","delivered_from":"2027-01-04","hours":1,"unit_price":10}]');
-    fails := fails || coalesce('[P5 an unregistered provider''s registered-only SIL line was drafted] ', '[ndis_unregistered_pricing_regression.sql:777 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P5 an unregistered provider''s registered-only SIL line was drafted] ', '[ndis_unregistered_pricing_regression.sql:796 failure (message had a NULL part)]');
   exception when others then
     if sqlerrm is distinct from 'registered_provider_only:01_801_0138_1_1' then
-      fails := fails || coalesce(format('[P5 unexpected %s] ', sqlerrm), '[ndis_unregistered_pricing_regression.sql:780 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P5 unexpected %s] ', sqlerrm), '[ndis_unregistered_pricing_regression.sql:799 failure (message had a NULL part)]');
     end if;
   end;
   -- P6: an exempt item keeps the catalogue cap for an unregistered provider.
@@ -787,7 +806,7 @@ begin
   exception when others then v_n := -1; v_txt := 'refused: ' || sqlerrm;
   end;
   if v_n is distinct from 1 or v_txt is distinct from 'not_differentiated' then
-    fails := fails || coalesce(format('[P6 exempt item on a PM line: %s lines, basis %s] ', v_n, v_txt), '[ndis_unregistered_pricing_regression.sql:790 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P6 exempt item on a PM line: %s lines, basis %s] ', v_n, v_txt), '[ndis_unregistered_pricing_regression.sql:809 failure (message had a NULL part)]');
   end if;
   -- P7: a remote line for an unregistered provider is capped at the unregistered remote amount.
   begin
@@ -796,7 +815,7 @@ begin
   exception when others then v_n := -1; v_txt := 'refused: ' || sqlerrm;
   end;
   if v_n is distinct from 1 or v_txt is distinct from 'unregistered|82.40' then
-    fails := fails || coalesce(format('[P7 remote unregistered PM line: %s lines, %s] ', v_n, v_txt), '[ndis_unregistered_pricing_regression.sql:799 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P7 remote unregistered PM line: %s lines, %s] ', v_n, v_txt), '[ndis_unregistered_pricing_regression.sql:818 failure (message had a NULL part)]');
   end if;
   -- P8: a line cannot say "registered" for a provider recorded as unregistered.
   reset role;
@@ -804,10 +823,10 @@ begin
   perform set_config('role', 'authenticated', true);
   begin
     perform public.pm_draft_ndia_claims(v_inv6, '[{"support_item_number":"04_104_0125_6_1","delivered_from":"2027-01-04","hours":1,"unit_price":73.58,"provider_registered":true}]');
-    fails := fails || coalesce('[P8 a provider recorded as unregistered was claimed at the registered price] ', '[ndis_unregistered_pricing_regression.sql:807 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P8 a provider recorded as unregistered was claimed at the registered price] ', '[ndis_unregistered_pricing_regression.sql:826 failure (message had a NULL part)]');
   exception when others then
     if sqlerrm is distinct from 'provider_recorded_unregistered:04_104_0125_6_1' then
-      fails := fails || coalesce(format('[P8 unexpected %s] ', sqlerrm), '[ndis_unregistered_pricing_regression.sql:810 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P8 unexpected %s] ', sqlerrm), '[ndis_unregistered_pricing_regression.sql:829 failure (message had a NULL part)]');
     end if;
   end;
   -- P9: only a recorded "registered" (or no status) lets a line say registered.
@@ -817,10 +836,10 @@ begin
   perform set_config('role', 'authenticated', true);
   begin
     perform public.pm_draft_ndia_claims(v_inv7, '[{"support_item_number":"04_104_0125_6_1","delivered_from":"2027-01-04","hours":1,"unit_price":73.58,"provider_registered":true}]');
-    fails := fails || coalesce('[P9 a suspended provider was claimed at the registered price] ', '[ndis_unregistered_pricing_regression.sql:820 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P9 a suspended provider was claimed at the registered price] ', '[ndis_unregistered_pricing_regression.sql:839 failure (message had a NULL part)]');
   exception when others then
     if sqlerrm is distinct from 'provider_recorded_unregistered:04_104_0125_6_1' then
-      fails := fails || coalesce(format('[P9 unexpected %s] ', sqlerrm), '[ndis_unregistered_pricing_regression.sql:823 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P9 unexpected %s] ', sqlerrm), '[ndis_unregistered_pricing_regression.sql:842 failure (message had a NULL part)]');
     end if;
   end;
   begin
@@ -828,15 +847,15 @@ begin
   exception when others then v_n := -1; v_txt := sqlerrm;
   end;
   if v_n is distinct from 1 then
-    fails := fails || coalesce(format('[P9b a provider recorded as registered was refused the registered price: %s] ', v_txt), '[ndis_unregistered_pricing_regression.sql:831 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P9b a provider recorded as registered was refused the registered price: %s] ', v_txt), '[ndis_unregistered_pricing_regression.sql:850 failure (message had a NULL part)]');
   end if;
   -- P10: a line spanning 1 Jan 2027 is capped by its stricter day.
   begin
     perform public.pm_draft_ndia_claims(v_inv9, '[{"support_item_number":"04_104_0125_6_1","delivered_from":"2026-12-30","delivered_to":"2027-01-02","hours":1,"unit_price":73.58}]');
-    fails := fails || coalesce('[P10 a PM line spanning 1 Jan 2027 got the registered price for an unregistered provider] ', '[ndis_unregistered_pricing_regression.sql:836 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P10 a PM line spanning 1 Jan 2027 got the registered price for an unregistered provider] ', '[ndis_unregistered_pricing_regression.sql:855 failure (message had a NULL part)]');
   exception when others then
     if sqlerrm is distinct from 'over_unregistered_price_cap:04_104_0125_6_1:58.86' then
-      fails := fails || coalesce(format('[P10 unexpected %s] ', sqlerrm), '[ndis_unregistered_pricing_regression.sql:839 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P10 unexpected %s] ', sqlerrm), '[ndis_unregistered_pricing_regression.sql:858 failure (message had a NULL part)]');
     end if;
   end;
   reset role; perform set_config('request.jwt.claims', '', true);
@@ -845,7 +864,7 @@ begin
   foreach v_txt in array array['claim_registration_group_missing', 'tenant_registration_group_removed',
                                'tenant_registration_group_set', 'claim_pricing_region_set'] loop
     if not (v_txt = any (public.audit_server_only_actions())) then
-      fails := fails || coalesce(format('[S1 %s is not a server-only audit action] ', v_txt), '[ndis_unregistered_pricing_regression.sql:848 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[S1 %s is not a server-only audit action] ', v_txt), '[ndis_unregistered_pricing_regression.sql:867 failure (message had a NULL part)]');
     end if;
   end loop;
   if has_function_privilege('anon', 'public.ndis_price_limit(text, text, date, boolean)', 'execute')
@@ -858,7 +877,7 @@ begin
      or has_table_privilege('authenticated', 'public.tenant_registration_groups', 'insert')
      or has_table_privilege('authenticated', 'public.tenant_registration_groups', 'update')
      or has_table_privilege('authenticated', 'public.tenant_registration_groups', 'delete') then
-    fails := fails || coalesce('[S2 a client role can reach a function or table it must not] ', '[ndis_unregistered_pricing_regression.sql:861 failure (message had a NULL part)]');
+    fails := fails || coalesce('[S2 a client role can reach a function or table it must not] ', '[ndis_unregistered_pricing_regression.sql:880 failure (message had a NULL part)]');
   end if;
 
   if fails is distinct from '' then
