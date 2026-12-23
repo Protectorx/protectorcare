@@ -676,28 +676,37 @@ begin
     fails := fails || coalesce('[P6c anon may execute ndis_pricing_location] ', '[shift_service_location_regression.sql:676 failure (message had a NULL part)]');
   end if;
 
-  -- P7: the check reads only the caller's own organisation's participants, even for a user who can
-  -- see others (a platform administrator filed under the other organisation).
+  -- P7: the check reads only the caller's own organisation's participants, even for a caller that
+  -- sees every row (the service role, as the backend calls it, on behalf of a user filed under the
+  -- other organisation).
   v_padmin := gen_random_uuid();
   insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
   values (v_padmin,'slp-'||substr(md5(random()::text),1,8)||'@example.test',
           crypt('x',gen_salt('bf')),now(),'{}'::jsonb,'{}'::jsonb,'authenticated','authenticated');
-  insert into public.profiles (id,tenant_id,full_name) values (v_padmin,v_other,'SL Platform')
+  insert into public.profiles (id,tenant_id,full_name) values (v_padmin,v_other,'SL Other Staff')
     on conflict (id) do update set tenant_id = excluded.tenant_id;
-  insert into public.user_roles (user_id,role) values (v_padmin,'platform_admin') on conflict do nothing;
-  perform set_config('request.jwt.claims', json_build_object('sub', v_padmin, 'role', 'authenticated')::text, true);
-  perform set_config('role', 'authenticated', true);
+  insert into public.user_roles (user_id,role) values (v_padmin,'company_admin') on conflict do nothing;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_padmin, 'role', 'service_role')::text, true);
+  perform set_config('role', 'service_role', true);
   begin
     v_detail := public.ndis_shift_location_check(v_alice, '0870', 'Alice Springs', v_on);
     if v_detail ->> 'home_region' is not null then
-      fails := fails || coalesce(format('[P7 the check read another organisation''s participant: %s] ', v_detail), '[shift_service_location_regression.sql:693 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P7 the check read another organisation''s participant: %s] ', v_detail), '[shift_service_location_regression.sql:694 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[P7 the check failed for a platform administrator: %s] ', sqlerrm), '[shift_service_location_regression.sql:696 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P7 the check failed for the service role: %s] ', sqlerrm), '[shift_service_location_regression.sql:697 failure (message had a NULL part)]');
   end;
   perform set_config('role', 'postgres', true);
   reset role;
   perform set_config('request.jwt.claims', '', true);
+  -- P8: the check and the lookup run as the caller (not SECURITY DEFINER), so RLS applies to them.
+  if exists (select 1 from pg_proc
+              where oid in ('public.ndis_shift_location_check(uuid, text, text, date)'::regprocedure,
+                            'public.ndis_pricing_location(uuid, uuid, uuid, text, text, text, text, date, date)'::regprocedure,
+                            'public.tg_client_shifts_service_location()'::regprocedure)
+                and prosecdef) then
+    fails := fails || coalesce('[P8 a new function became SECURITY DEFINER] ', '[shift_service_location_regression.sql:708 failure (message had a NULL part)]');
+  end if;
 
   if fails is distinct from '' then
     raise exception 'SHIFT SERVICE LOCATION REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
