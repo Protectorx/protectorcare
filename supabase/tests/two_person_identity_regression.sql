@@ -53,6 +53,20 @@
 \set ON_ERROR_STOP on
 begin;
 
+-- From 1 January 2027 a platform worker needs a current clearance for NDIS supports (20261223235300). This suite's
+-- own platform workers (names starting TPI) hold one, so what it tests holds whatever the date.
+create or replace function pg_temp.clear_platform_workers() returns void language plpgsql as $f$
+declare v_claims text := current_setting('request.jwt.claims', true);
+begin
+  perform set_config('request.jwt.claims', null, true);   -- a fixture write, not a client session
+  insert into public.screening_records (tenant_id, employee_id, state, check_number, expiry_date)
+  select e.tenant_id, e.id, 'cleared', 'FX-' || left(e.id::text, 8), current_date + 1800
+    from public.employees e
+   where e.full_name like 'TPI %' and public._works_through_platform(e.id)
+     and not exists (select 1 from public.screening_records s where s.employee_id = e.id);
+  perform set_config('request.jwt.claims', v_claims, true);
+end $f$;
+
 create temp table tpi (k text primary key, v uuid);
 grant select on tpi to authenticated, service_role;
 
@@ -270,6 +284,7 @@ begin
   w2 := public.billing_week_start(current_date) - 21;
   insert into ndis.providers (entity_name) values ('TPI Subcontractor') returning id into v_prov;
   insert into public.employees (tenant_id, full_name, is_active, provider_id) values (v_p, 'TPI Sub worker', true, v_prov) returning id into v_e;
+  perform pg_temp.clear_platform_workers();
   insert into public.clients (tenant_id, name, segment, status, plan_management_type) values (v_p, 'TPI Alice', 'ndis', 'active', 'ndia_managed') returning id into v_a;
   insert into public.care_plans (tenant_id, client_id, plan_type, segment, status, plan_start_date, plan_end_date, total_budget)
   values (v_p, v_a, 'ndis', 'ndis', 'active', w2 - 30, current_date + 300, 100000) returning id into v_pa;
@@ -294,6 +309,7 @@ begin
   insert into ndis.provider_allocations (provider_id, participant_id, status) values (v_sprov, v_a, 'active');
   insert into public.employees (tenant_id, full_name, is_active, provider_id, subcontractor_entity_id)
   values (v_p, 'TPI Space worker', true, v_sprov, v_sent) returning id into v_se;
+  perform pg_temp.clear_platform_workers();
   insert into public.client_shifts (tenant_id, client_id, care_plan_id, employee_id, subcontractor_entity_id, shift_date, start_time, end_time,
                                     status, unit_price, segment, ndis_support_item_number)
   values (v_p, v_a, v_pa, v_se, v_sent, w2 + 1, '13:00', '15:00', 'completed', 100, 'ndis', v_item) returning id into s;
