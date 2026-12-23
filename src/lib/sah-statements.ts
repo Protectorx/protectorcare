@@ -7,14 +7,18 @@ export interface StatementOverviewRow {
   client_id: string;
   client_name: string;
   services: number;
+  care_lines?: number;
   subsidy: number | string | null;
   contribution: number | string | null;
   to_invoice: number | string | null;
   unclaimed_services: number;
   unpriced_lines: number;
+  lines_need_reprice?: number;
   statement_id: string | null;
   issued_at: string | null;
   invoice_number: string | null;
+  invoice_total?: number | string | null;
+  final_statement_id?: string | null;
   emailed_to: string | null;
   email_skipped_reason: string | null;
   issue_by: string | null;
@@ -24,6 +28,11 @@ export type StatementState = "issued" | "blocked" | "ready" | "nothing";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+/** The current month as YYYY-MM-01: only a final statement (services have stopped) can be issued for it. */
+export function currentMonth(today: Date): string {
+  return ymd(new Date(today.getFullYear(), today.getMonth(), 1));
+}
 
 /** The months a statement can be issued for (they have ended), newest first, as YYYY-MM-01. */
 export function endedMonths(today: Date, count = 12): string[] {
@@ -40,8 +49,8 @@ export function issueBy(month: string): string {
 
 export function statementState(r: StatementOverviewRow): StatementState {
   if (r.statement_id) return "issued";
-  if ((r.unclaimed_services ?? 0) > 0 || (r.unpriced_lines ?? 0) > 0) return "blocked";
-  if ((r.services ?? 0) === 0 && Number(r.to_invoice ?? 0) === 0) return "nothing";
+  if ((r.unclaimed_services ?? 0) > 0 || (r.unpriced_lines ?? 0) > 0 || (r.lines_need_reprice ?? 0) > 0) return "blocked";
+  if ((r.services ?? 0) === 0 && (r.care_lines ?? 0) === 0 && Number(r.to_invoice ?? 0) === 0) return "nothing";
   return "ready";
 }
 
@@ -54,7 +63,21 @@ export function blockerText(r: StatementOverviewRow): string | null {
   const bits: string[] = [];
   if (r.unclaimed_services > 0) bits.push(`${r.unclaimed_services} delivered service(s) not yet built into claims`);
   if (r.unpriced_lines > 0) bits.push(`${r.unpriced_lines} claim line(s) with no contribution worked out`);
+  if ((r.lines_need_reprice ?? 0) > 0) bits.push(`${r.lines_need_reprice} draft claim line(s) to update to the rules on their service date`);
   return bits.length ? bits.join("; ") : null;
+}
+
+/** After a statement was issued: what has changed since (late lines, repricing, cancellations) and will be charged
+ *  or refunded on the next statement. Null when nothing is waiting. */
+export function carriedToNext(r: StatementOverviewRow): number | null {
+  if (!r.statement_id) return null;
+  const n = Math.round(Number(r.to_invoice ?? 0) * 100) / 100;
+  return n === 0 ? null : n;
+}
+
+/** A dollar amount as typed: positive, at most two decimals. */
+export function validAmount(s: string): boolean {
+  return /^\d+(\.\d{1,2})?$/.test(s.trim()) && Number(s) > 0;
 }
 
 export function overviewSummary(rows: StatementOverviewRow[]): { ready: number; blocked: number; issued: number; toInvoice: number } {
@@ -91,7 +114,8 @@ export const basisLabel = (v: string) => RATE_BASIS.find((b) => b.value === v)?.
 export function sahStatementError(message: string | undefined | null): string {
   const m = String(message ?? "");
   if (m.startsWith("services_not_claimed")) return "Some delivered services in this month have no claim line yet: build them in SaH Claims first.";
-  if (m.startsWith("contributions_not_worked_out")) return "Some claim lines in this month have no contribution worked out: fix them in SaH Claims (Validate drafts) first.";
+  if (m.startsWith("contributions_not_worked_out")) return "Some claim lines have no contribution worked out: fix them in SaH Claims (Validate drafts) first.";
+  if (m.startsWith("lines_need_reprice")) return "Some draft claim lines no longer match the rules on their service date (for example a new contribution rate): use \u201cUpdate drafts\u201d in SaH Claims first.";
   if (m.includes("already_issued")) return "A statement for this month has already been issued.";
   if (m.includes("month_not_ended")) return "A monthly statement can only be issued once the month has ended.";
   if (m.includes("a rate already starts on that date")) return "A rate already starts on that date.";

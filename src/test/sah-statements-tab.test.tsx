@@ -30,14 +30,15 @@ vi.mock("@/components/ui/select", () => ({
 }));
 
 import SahStatementsTab from "@/components/client-management/SahStatementsTab";
+import { endedMonths } from "@/lib/sah-statements";
 
 const base = {
   subsidy: "142.50", contribution: "17.50", to_invoice: "12.50", unclaimed_services: 0, unpriced_lines: 0,
   statement_id: null, issued_at: null, invoice_number: null, emailed_to: null, email_skipped_reason: null, issue_by: "2099-12-31",
 };
-const preview = (blockers = { unclaimed_services: 0, unpriced_lines: 0 }) => ({
+const preview = (blockers = { unclaimed_services: 0, unpriced_lines: 0, lines_need_reprice: 0 }) => ({
   html: "<p>statement</p>", totals: { contribution: 17.5, subsidy: 142.5, adjustments: -5, to_invoice: 12.5 },
-  blockers, warnings: { rejected_lines: 0 }, issued: null,
+  blockers, warnings: { rejected_lines: 0, sent_lines_mismatch: 0, services_awaiting_approval: 0 }, issued: null,
 });
 
 function renderTab() {
@@ -64,9 +65,9 @@ describe("SahStatementsTab", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Issue statement" }));
     await waitFor(() => expect(rpc).toHaveBeenCalledWith("sah_issue_monthly_statement", expect.objectContaining({
       _client_id: "c1", _final: false, _send_email: false })));
+    // The month issued is the one shown: by default the last month that has ended.
     const call = rpc.mock.calls.find((c) => c[0] === "sah_issue_monthly_statement")!;
-    const overviewCall = rpc.mock.calls.find((c) => c[0] === "sah_statement_overview")!;
-    expect((call[1] as { _month: string })._month).toBe((overviewCall[1] as { _month: string })._month);
+    expect((call[1] as { _month: string })._month).toBe(endedMonths(new Date(), 1)[0]);
     await waitFor(() => expect(toastSuccess).toHaveBeenCalled());
     expect(String(toastSuccess.mock.calls[0][0])).toMatch(/SAHC-0001/);
   });
@@ -74,7 +75,7 @@ describe("SahStatementsTab", () => {
   it("does not let a blocked statement be issued and says why", async () => {
     rpc.mockImplementation(async (fn: string) => {
       if (fn === "sah_statement_overview") return { data: [{ ...base, client_id: "c2", client_name: "Quin", services: 1, unclaimed_services: 1 }], error: null };
-      if (fn === "sah_statement_preview") return { data: preview({ unclaimed_services: 1, unpriced_lines: 0 }), error: null };
+      if (fn === "sah_statement_preview") return { data: preview({ unclaimed_services: 1, unpriced_lines: 0, lines_need_reprice: 0 }), error: null };
       return { data: null, error: null };
     });
     renderTab();

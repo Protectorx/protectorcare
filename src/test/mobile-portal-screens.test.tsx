@@ -80,12 +80,15 @@ describe("participant screens", () => {
         invoice_number: "SAHC-0001", invoice_total: 12.5, invoice_status: "sent", invoice_due: "2027-01-06" },
       { id: "s1", period_month: "2026-10-01", is_final: false, contribution_total: 0, adjustments_total: 0,
         invoice_number: null, invoice_total: null, invoice_status: null, invoice_due: null },
+      { id: "s3", period_month: "2026-11-01", is_final: true, contribution_total: 7, adjustments_total: 0,
+        invoice_number: "SAHCR-0001", invoice_total: -21, invoice_type: "credit_note", invoice_status: "sent", invoice_due: null },
     ];
     ctx = participant; at(<ClientBudget />);
     expect(screen.getByText("Support at Home statements")).toBeTruthy();
     expect(screen.getByText("November 2026 statement")).toBeTruthy();
     expect(screen.getByText(/Contribution invoice SAHC-0001: \$12\.50/)).toBeTruthy();
     expect(screen.getByText("No contribution to pay")).toBeTruthy();
+    expect(screen.getByText("Credit SAHCR-0001: $21.00 due to you")).toBeTruthy();
     expect(screen.getByRole("button", { name: "View the November 2026 Support at Home statement" })).toBeTruthy();
     // The old promise that no invoice is ever sent is gone.
     expect(screen.queryByText(/never receive an invoice/)).toBeNull();

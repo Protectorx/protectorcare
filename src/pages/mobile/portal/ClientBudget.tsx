@@ -166,13 +166,15 @@ export default function ClientBudget() {
               <div>
                 <div style={{ fontSize: 13, fontWeight: 600 }}>{monthName(st.period_month)} {st.is_final ? "final statement" : "statement"}</div>
                 <div style={{ fontSize: 11, color: "var(--color-neutral-600)", marginTop: 2 }}>
-                  {st.invoice_number
-                    ? `Contribution invoice ${st.invoice_number}: ${money(Number(st.invoice_total ?? 0))}${st.invoice_due ? `, due ${shortDate(st.invoice_due)}` : ""}${st.invoice_status === "paid" ? " (paid)" : ""}`
-                    : "No contribution to pay"}
+                  {!st.invoice_number
+                    ? "No contribution to pay"
+                    : st.invoice_type === "credit_note" || Number(st.invoice_total ?? 0) < 0
+                    ? `Credit ${st.invoice_number}: ${money(Math.abs(Number(st.invoice_total ?? 0)))} due to ${family ? "them" : "you"}`
+                    : `Contribution invoice ${st.invoice_number}: ${money(Number(st.invoice_total ?? 0))}${st.invoice_due ? `, due ${shortDate(st.invoice_due)}` : ""}${st.invoice_status === "paid" ? " (paid)" : ""}`}
                 </div>
               </div>
               <button type="button" disabled={busyMonth === st.id} style={{ ...smallBtn, marginTop: 0 }}
-                aria-label={`View the ${monthName(st.period_month)} Support at Home statement`}
+                aria-label={`View the ${monthName(st.period_month)} Support at Home ${st.is_final ? "final statement" : "statement"}`}
                 onClick={async () => {
                   setBusyMonth(st.id);
                   try { await printHtml(await mcall<string>("mportal_sah_statement_html", { _statement_id: st.id })); }

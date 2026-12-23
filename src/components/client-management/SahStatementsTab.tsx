@@ -16,8 +16,8 @@ import { toast } from "sonner";
 import { FileText, Loader2, Printer, Percent, Undo2, AlertTriangle } from "lucide-react";
 import { printHtml } from "@/lib/print-html";
 import {
-  endedMonths, statementState, isOverdue, blockerText, overviewSummary, emailOutcome, RATE_BASIS, basisLabel,
-  sahStatementError, type StatementOverviewRow,
+  endedMonths, currentMonth, statementState, isOverdue, blockerText, overviewSummary, emailOutcome, RATE_BASIS, basisLabel,
+  sahStatementError, carriedToNext, validAmount, type StatementOverviewRow,
 } from "@/lib/sah-statements";
 
 // Support at Home monthly statements (program manual ch. 17) and participant contribution invoices. Everything is
@@ -37,8 +37,8 @@ const todayIso = () => {
 interface Preview {
   html: string;
   totals: { contribution: number; subsidy: number; adjustments: number; to_invoice: number };
-  blockers: { unclaimed_services: number; unpriced_lines: number };
-  warnings: { rejected_lines: number };
+  blockers: { unclaimed_services: number; unpriced_lines: number; lines_need_reprice: number };
+  warnings: { rejected_lines: number; sent_lines_mismatch: number; services_awaiting_approval: number };
   issued: { id: string; issued_at: string; invoice_id: string | null } | null;
 }
 
@@ -57,8 +57,11 @@ export default function SahStatementsTab() {
   const tenantId = tenant?.id;
   const isStaff = hasRole("company_admin") || hasRole("platform_admin") || hasRole("manager");
   const qc = useQueryClient();
-  const months = useMemo(() => endedMonths(new Date(), 12), []);
-  const [month, setMonth] = useState(months[0]);
+  // Ended months; the current month is offered for a final statement only (services have stopped).
+  const thisMonth = useMemo(() => currentMonth(new Date()), []);
+  const months = useMemo(() => [thisMonth, ...endedMonths(new Date(), 12)], [thisMonth]);
+  const [month, setMonth] = useState(months[1]);
+  const finalOnly = month === thisMonth;
 
   const [previewFor, setPreviewFor] = useState<StatementOverviewRow | null>(null);
   const [finalStatement, setFinalStatement] = useState(false);
@@ -137,7 +140,7 @@ export default function SahStatementsTab() {
           <Label>Month</Label>
           <Select value={month} onValueChange={setMonth}>
             <SelectTrigger><SelectValue /></SelectTrigger>
-            <SelectContent>{months.map((m) => <SelectItem key={m} value={m}>{monthLabel(m)}</SelectItem>)}</SelectContent>
+            <SelectContent>{months.map((m) => <SelectItem key={m} value={m}>{monthLabel(m)}{m === thisMonth ? " (final statements only)" : ""}</SelectItem>)}</SelectContent>
           </Select>
         </div>
       </div>
@@ -177,6 +180,7 @@ export default function SahStatementsTab() {
               {rows.map((r) => {
                 const state = statementState(r);
                 const blocked = blockerText(r);
+                const carried = carriedToNext(r);
                 return (
                   <TableRow key={r.client_id}>
                     <TableCell className="font-medium">{r.client_name}</TableCell>
@@ -190,6 +194,8 @@ export default function SahStatementsTab() {
                           <Badge variant="default">Issued</Badge>{" "}
                           {r.invoice_number && <span className="font-mono">{r.invoice_number}</span>}
                           <div className="text-muted-foreground">{emailOutcome(r)}</div>
+                          {r.final_statement_id && <div className="text-muted-foreground">Final statement issued</div>}
+                          {carried != null && <div className="text-warning-emphasis">{money(carried)} changed since: on the next statement</div>}
                         </div>
                       )}
                       {state === "blocked" && <span className="flex items-center gap-1 text-destructive"><AlertTriangle className="h-3 w-3" /> {blocked}</span>}
@@ -197,13 +203,20 @@ export default function SahStatementsTab() {
                       {state === "nothing" && <span className="text-muted-foreground">No services this month</span>}
                     </TableCell>
                     <TableCell className="text-right whitespace-nowrap">
-                      {r.statement_id ? (
+                      {r.statement_id && (
                         <Button size="sm" variant="ghost" onClick={() => printIssued(r.statement_id!)} title="Print or save as PDF">
                           <Printer className="h-4 w-4 mr-1" /> View
                         </Button>
-                      ) : (
+                      )}
+                      {!r.statement_id && !finalOnly && (
                         <Button size="sm" variant="outline" onClick={() => { setFinalStatement(false); setSendEmail(true); setPreviewFor(r); }}>
                           Preview
+                        </Button>
+                      )}
+                      {(r.statement_id || finalOnly) && !r.final_statement_id && (
+                        <Button size="sm" variant="outline" onClick={() => { setFinalStatement(true); setSendEmail(true); setPreviewFor(r); }}
+                          title="A final statement, when services have stopped">
+                          Final
                         </Button>
                       )}
                       <Button size="sm" variant="ghost" onClick={() => setRatesFor(r)} title="Contribution rates"><Percent className="h-4 w-4" /></Button>
@@ -227,28 +240,31 @@ export default function SahStatementsTab() {
             <div className="text-sm text-destructive">{(preview.error as Error).message}</div>
           ) : preview.data ? (
             <div className="space-y-3">
-              {(preview.data.blockers.unclaimed_services > 0 || preview.data.blockers.unpriced_lines > 0) && (
+              {(preview.data.blockers.unclaimed_services > 0 || preview.data.blockers.unpriced_lines > 0 || preview.data.blockers.lines_need_reprice > 0) && (
                 <div role="alert" className="rounded border border-destructive/30 bg-destructive/10 p-3 text-sm">
                   This statement cannot be issued yet: {blockerText({ ...previewFor!, ...preview.data.blockers })}.
                 </div>
               )}
-              {preview.data.warnings.rejected_lines > 0 && (
-                <div className="rounded border border-warning/30 bg-warning/10 p-3 text-sm">
-                  {preview.data.warnings.rejected_lines} rejected claim line(s) in this month are left off the statement.
+              {(preview.data.warnings.rejected_lines > 0 || preview.data.warnings.sent_lines_mismatch > 0 || preview.data.warnings.services_awaiting_approval > 0) && (
+                <div className="rounded border border-warning/30 bg-warning/10 p-3 text-sm space-y-1">
+                  {preview.data.warnings.rejected_lines > 0 && <div>{preview.data.warnings.rejected_lines} rejected claim line(s) in this month are left off the statement.</div>}
+                  {preview.data.warnings.services_awaiting_approval > 0 && <div>{preview.data.warnings.services_awaiting_approval} delivered service(s) in this month are not approved yet; they will be charged on a later statement once claimed.</div>}
+                  {preview.data.warnings.sent_lines_mismatch > 0 && <div>{preview.data.warnings.sent_lines_mismatch} claim line(s) already sent carry a contribution that differs from the rules on their service date: they are charged as sent; correct them with Services Australia and record an adjustment.</div>}
                 </div>
               )}
               <iframe title="Statement preview" sandbox="" srcDoc={preview.data.html} className="w-full h-[50vh] rounded border bg-white" />
               <div className="flex flex-wrap items-center gap-4 text-sm">
                 <label className="flex items-center gap-2"><Checkbox checked={sendEmail} onCheckedChange={(v) => setSendEmail(v === true)} /> Email it to the participant</label>
-                <label className="flex items-center gap-2"><Checkbox checked={finalStatement} onCheckedChange={(v) => setFinalStatement(v === true)} /> Final statement (services have ended)</label>
-                <span className="ml-auto">Invoice on issue: <strong>{money(preview.data.totals.to_invoice)}</strong></span>
+                <label className="flex items-center gap-2"><Checkbox checked={finalStatement} disabled={finalOnly || !!previewFor?.statement_id} onCheckedChange={(v) => setFinalStatement(v === true)} /> Final statement (services have ended)</label>
+                <span className="ml-auto">{Number(preview.data.totals.to_invoice) < 0 ? "Credit note on issue" : "Invoice on issue"}: <strong>{money(Math.abs(Number(preview.data.totals.to_invoice)))}</strong></span>
               </div>
               <div className="flex justify-end gap-2">
                 <Button variant="outline" onClick={() => setPreviewFor(null)}>Cancel</Button>
                 <Button
                   onClick={() => issueMut.mutate()}
                   disabled={issueMut.isPending || !!preview.data.issued
-                    || preview.data.blockers.unclaimed_services > 0 || preview.data.blockers.unpriced_lines > 0}
+                    || preview.data.blockers.unclaimed_services > 0 || preview.data.blockers.unpriced_lines > 0
+                    || preview.data.blockers.lines_need_reprice > 0}
                 >
                   {issueMut.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
                   {preview.data.issued ? "Already issued" : "Issue statement"}
@@ -346,8 +362,8 @@ function AdjustmentDialog({ row, onClose }: { row: StatementOverviewRow; onClose
   const [kind, setKind] = useState<"refund" | "charge">("refund");
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
-  const value = Math.round(Number(amount) * 100) / 100;
-  const ok = Number.isFinite(value) && value > 0 && reason.trim().length >= 5;
+  const value = Number(amount);
+  const ok = validAmount(amount) && reason.trim().length >= 5;
   const save = useMutation({
     mutationFn: async () => {
       const { error } = await dbRpc("sah_record_contribution_adjustment", {

@@ -35,7 +35,7 @@ export const usePortalHome = () => useQuery({ queryKey: ["mp-home", useUid()], q
 // through mportal_sah_statement_html, the HTML exactly as issued.
 export interface SahPortalStatement {
   id: string; period_month: string; is_final: boolean; contribution_total: number | string; adjustments_total: number | string;
-  invoice_number: string | null; invoice_total: number | string | null; invoice_status: string | null; invoice_due: string | null;
+  invoice_number: string | null; invoice_total: number | string | null; invoice_type?: string | null; invoice_status: string | null; invoice_due: string | null;
 }
 export const usePortalSahStatements = (enabled: boolean) => useQuery({
   queryKey: ["mp-sah-statements", useUid()], queryFn: () => mcall<SahPortalStatement[]>("mportal_sah_statements"), enabled,

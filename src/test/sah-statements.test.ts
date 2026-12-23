@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   endedMonths, issueBy, statementState, isOverdue, blockerText, overviewSummary, emailOutcome, basisLabel,
-  sahStatementError, type StatementOverviewRow,
+  sahStatementError, currentMonth, carriedToNext, validAmount, type StatementOverviewRow,
 } from "@/lib/sah-statements";
 
 const row = (o: Partial<StatementOverviewRow> = {}): StatementOverviewRow => ({
@@ -47,6 +47,33 @@ describe("statement state", () => {
   it("summarises the month", () => {
     expect(overviewSummary([row(), row({ to_invoice: "7.25" }), row({ statement_id: "s" }), row({ unpriced_lines: 1 }),
       row({ services: 0, to_invoice: 0 })])).toEqual({ ready: 2, blocked: 1, issued: 1, toInvoice: 19.75 });
+  });
+});
+
+describe("round 1 helpers", () => {
+  it("the current month is offered only for a final statement", () => {
+    expect(currentMonth(new Date(2026, 11, 23))).toBe("2026-12-01");
+  });
+  it("a draft line to reprice blocks; a care-management-only month is not empty", () => {
+    expect(statementState(row({ lines_need_reprice: 1 }))).toBe("blocked");
+    expect(blockerText(row({ lines_need_reprice: 2 }))).toMatch(/2 draft claim line\(s\) to update/);
+    expect(statementState(row({ services: 0, care_lines: 1, to_invoice: 0 }))).toBe("ready");
+  });
+  it("what changed after a statement was issued is carried to the next", () => {
+    expect(carriedToNext(row({ statement_id: "s", to_invoice: "-10.50" }))).toBe(-10.5);
+    expect(carriedToNext(row({ statement_id: "s", to_invoice: 0 }))).toBeNull();
+    expect(carriedToNext(row({ statement_id: null, to_invoice: "5" }))).toBeNull();
+  });
+  it("amounts are positive with at most two decimals", () => {
+    expect(validAmount("5")).toBe(true);
+    expect(validAmount("5.25")).toBe(true);
+    expect(validAmount("5.255")).toBe(false);
+    expect(validAmount("0")).toBe(false);
+    expect(validAmount("-5")).toBe(false);
+    expect(validAmount("abc")).toBe(false);
+  });
+  it("the reprice refusal in plain language", () => {
+    expect(sahStatementError("lines_need_reprice: 1 draft or validated claim line(s)")).toMatch(/Update drafts/);
   });
 });
 

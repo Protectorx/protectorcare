@@ -502,21 +502,27 @@ begin
   -- What is still to charge or refund, per claim line: the contribution the line carries now (nil once cancelled,
   -- rejected, moved to another participant, or outside the charged period) less what this participant has been
   -- charged for it so far. A line of this month never charged before is a charge; anything else is a correction.
+  -- Lines dated after the period are left to a later statement (issuing an earlier month never refunds them).
   with scope as (
     select a.id from public.aged_care_claims a
      where a.client_id = _client_id and a.tenant_id = v_client.tenant_id
        and a.service_date_from between v_floor and v_to
     union
     select ch.claim_id from public.sah_contribution_charges ch where ch.client_id = _client_id
-  ), lines as (
-    select a.id, a.tenant_id, a.service_code, a.sah_service_type, a.service_date_from, a.quantity, a.unit, a.status,
-           case when a.client_id = _client_id and a.status not in ('cancelled', 'rejected')
-                     and a.service_date_from between v_floor and v_to
-                then coalesce(a.participant_contribution, 0) else 0 end as expected,
+  ), base as (
+    select a.id, a.tenant_id, a.client_id, a.service_code, a.sah_service_type, a.service_date_from, a.quantity, a.unit,
+           a.status, a.participant_contribution,
            coalesce((select sum(ch.amount) from public.sah_contribution_charges ch
                       where ch.claim_id = a.id and ch.client_id = _client_id), 0) as charged
       from public.aged_care_claims a
       join scope s on s.id = a.id
+     where a.service_date_from <= v_to
+  ), lines as (
+    select b.*,
+           case when b.client_id = _client_id and b.status not in ('cancelled', 'rejected')
+                     and (b.service_date_from >= v_floor or b.charged <> 0)
+                then coalesce(b.participant_contribution, 0) else 0 end as expected
+      from base b
   )
   select coalesce(jsonb_agg(jsonb_build_object(
            'claim_id', l.id, 'date', l.service_date_from,
