@@ -126,8 +126,10 @@ begin
   perform pg_temp.mc_shift('m7', tA, pg_temp.mc('e5'), nA - interval '40 minutes', 10, old, 'cancelled');
   perform pg_temp.mc_shift('m8', tA, pg_temp.mc('e5'), nA - interval '25 minutes', 120, old);
   perform pg_temp.mc_shift('m9', tA, pg_temp.mc('e6'), nA - interval '20 minutes', 120, old);
-  -- the time 20 minutes ago in UTC: for a Sydney organisation that wall-clock time is still hours away
-  perform pg_temp.mc_shift('mTZ', tA, pg_temp.mc('e3'), (now() at time zone 'UTC') - interval '20 minutes', 60, old);
+  -- The organisation's timezone, both ways. m1 starts 20 minutes ago in Sydney: read as UTC it would still be ~11 hours
+  -- away, so it is alerted only if read in Sydney time. mTZ starts at the wall-clock time of 18 hours ago in UTC: read
+  -- in Sydney time that was more than a day ago (too old to alert); read as UTC it would be alerted.
+  perform pg_temp.mc_shift('mTZ', tA, pg_temp.mc('e3'), (now() at time zone 'UTC') - interval '18 hours', 60, old);
   perform pg_temp.mc_shift('mB', tB, pg_temp.mc('eB'), nB - interval '60 minutes', 120, old);
   -- sick-call shifts (tomorrow, and one that ended yesterday)
   perform pg_temp.mc_shift('s1', tA, pg_temp.mc('e1'), (nA::date + 1) + time '10:00', 120, old);
@@ -314,6 +316,14 @@ begin
   fails := fails || coalesce(pg_temp.mc_eq('S14 a reason of at most 1000 characters', v, 'err:reason_too_long'), '[missed_checkin_sick_call_regression.sql S14 failure (message had a NULL part)]');
   v := pg_temp.mc_as(mgrA, format('select public.report_shift_absence(%L, %L, %L)', pg_temp.mc('m4'), 'sick', null));
   fails := fails || coalesce(pg_temp.mc_eq('S15 not a shift with no worker', v, 'err:no worker is assigned to this shift'), '[missed_checkin_sick_call_regression.sql S15 failure (message had a NULL part)]');
+
+  -- S16: under its row lock the shift's worker must still be the one reporting (the entry points read it first, unlocked)
+  begin
+    perform public._record_shift_absence(pg_temp.mc('m8'), e2, 'sick', null, 'office', mgrA);
+    v := 'ok';
+  exception when others then v := 'err:' || sqlerrm;
+  end;
+  fails := fails || coalesce(pg_temp.mc_eq('S16 the worker on the shift, checked under the lock', v, 'err:Shift not found for this worker'), '[missed_checkin_sick_call_regression.sql S16 failure (message had a NULL part)]');
 
   -- R: who reads sick calls, and that nobody writes them directly
   fails := fails || coalesce(pg_temp.mc_eq('R1 the worker reads their own', pg_temp.mc_as(w1, 'select count(*) from public.shift_sick_calls'), 'ok:1'), '[missed_checkin_sick_call_regression.sql R1 failure (message had a NULL part)]');
