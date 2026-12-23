@@ -151,6 +151,8 @@ begin
   perform pg_temp.sc_shift('bbA', tA, pg_temp.sc('e1'), interval '-7 hours', 180);
   perform pg_temp.sc_shift('bbB', tA, pg_temp.sc('e1'), interval '-4 hours', 180, 'scheduled', pg_temp.sc('c_bbA'));
   perform pg_temp.sc_shift('strand', tA, pg_temp.sc('e1'), interval '-4 hours', 180, 'completed');
+  perform pg_temp.sc_shift('steal2', tA, pg_temp.sc('e1'), interval '-4 hours', 180);
+  perform pg_temp.sc_shift('otheratt', tA, pg_temp.sc('e1'), interval '-4 hours', 180);
   -- a shift that bills for real: a registered NDIS provider, a priced support item on an active plan
   insert into public.tenant_registrations (tenant_id, program, status, verified_at) values (tA, 'ndis', 'registered', now());
   insert into sc_ids values ('c_billed', gen_random_uuid()), ('plan_billed', gen_random_uuid()), ('billed', gen_random_uuid());
@@ -198,6 +200,17 @@ begin
   insert into public.invoices (id, tenant_id, invoice_number, status) values (pg_temp.sc('inv'), tA, 'SC-1', 'draft');
   insert into public.invoice_shift_links (tenant_id, shift_id, invoice_id, created_at, released_at, released_reason)
   values (tA, pg_temp.sc('removed'), pg_temp.sc('inv'), now() - interval '1 hour', now() - interval '1 hour', 'removed_by_staff');
+  -- w1's 'steal2' has a signed form, and w2 also visited its client inside its window, unlinked: w1's completion must
+  -- not take w2's record. 'otheratt' carries a record of w2's linked to w1's shift (by the office): not w1's evidence.
+  insert into sc_ids values ('att_w2b', gen_random_uuid());
+  insert into public.client_attendance (id, tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+  select pg_temp.sc('att_w2b'), tA, pg_temp.sc('c_steal2'), pg_temp.sc('e2'), null, b.starts_at + interval '5 minutes',
+         b.starts_at + interval '95 minutes', 1.5
+    from public._shift_bounds(pg_temp.sc('steal2')) b;
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+  select tA, pg_temp.sc('c_otheratt'), pg_temp.sc('e2'), pg_temp.sc('otheratt'), b.starts_at + interval '5 minutes',
+         b.starts_at + interval '95 minutes', 1.5
+    from public._shift_bounds(pg_temp.sc('otheratt')) b;
   -- w2 visited the client of w1's 'steal' shift inside its window, unlinked: that is not w1's evidence
   insert into sc_ids values ('att_w2', gen_random_uuid());
   insert into public.client_attendance (id, tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
@@ -211,7 +224,8 @@ begin
   values (pg_temp.sc('rec_form'), tA, pg_temp.sc('form'), pg_temp.sc('e1'), pg_temp.sc('c_form'), 'completed', now(), now(), 'W. One'),
          (pg_temp.sc('rec_future'), tA, pg_temp.sc('future'), pg_temp.sc('e1'), pg_temp.sc('c_future'), 'completed', now(), now(), 'W. One'),
          (pg_temp.sc('rec_other'), tA, pg_temp.sc('otherform'), pg_temp.sc('e2'), pg_temp.sc('c_otherform'), 'completed', now(), now(), 'W. Two'),
-         (gen_random_uuid(), tA, pg_temp.sc('unsigned'), pg_temp.sc('e1'), pg_temp.sc('c_unsigned'), 'completed', now(), now(), '  ');
+         (gen_random_uuid(), tA, pg_temp.sc('unsigned'), pg_temp.sc('e1'), pg_temp.sc('c_unsigned'), 'completed', now(), now(), '  '),
+         (gen_random_uuid(), tA, pg_temp.sc('steal2'), pg_temp.sc('e1'), pg_temp.sc('c_steal2'), 'completed', now(), now(), 'W. One');
   set local session_replication_role = origin;
 end $$;
 
@@ -315,6 +329,12 @@ begin
   v := pg_temp.sc_as(mgrA, format('select public.complete_shift(%L)::text', pg_temp.sc('direct')));
   fails := fails || coalesce(pg_temp.sc_re('C17 staff need the same evidence through the function', v, '^err:completion_needs_evidence'), '[shift_completion_rpc_regression.sql C17 failure (message had a NULL part)]');
 
+  v := pg_temp.sc_as(w1, format('select (public.complete_shift(%L)->>%L)', pg_temp.sc('steal2'), 'evidence'));
+  select v || '/' || coalesce(shift_id::text, '-') into v from public.client_attendance where id = pg_temp.sc('att_w2b');
+  fails := fails || coalesce(pg_temp.sc_eq('C10d a completion that succeeds does not take another worker''s record', v, 'ok:compliance_record/-'), '[shift_completion_rpc_regression.sql C10d failure (message had a NULL part)]');
+  v := pg_temp.sc_as(w1, format('select public.complete_shift(%L)::text', pg_temp.sc('otheratt')));
+  fails := fails || coalesce(pg_temp.sc_re('C10e another worker''s record linked to my shift is not my evidence', v, '^err:completion_needs_evidence'), '[shift_completion_rpc_regression.sql C10e failure (message had a NULL part)]');
+
   -- ===================================================================== E: what counts as attendance
   select b.starts_at into v_t from public._shift_bounds(pg_temp.sc('fakeclient')) b;
   v := pg_temp.sc_as(w1, format('insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours) values (%L, %L, %L, %L, %L, %L, 3) returning id',
@@ -356,7 +376,7 @@ begin
   fails := fails || coalesce(pg_temp.sc_re('L4 nor delete it', v, '^(err:|ok:$)'), '[shift_completion_rpc_regression.sql L4 failure (message had a NULL part)]');
   select count(*)::text || '/' || sum(worked_hours)::text into v from public.client_attendance where shift_id = pg_temp.sc('att');
   fails := fails || coalesce(pg_temp.sc_eq('L5 the attendance is unchanged', v, '1/1.50'), '[shift_completion_rpc_regression.sql L5 failure (message had a NULL part)]');
-  v := pg_temp.sc_as(mgrA, format('update public.client_attendance set worked_hours = worked_hours where shift_id = %L returning id', pg_temp.sc('att')));
+  v := pg_temp.sc_as(mgrA, format('update public.client_attendance set check_out = check_out - interval %L where shift_id = %L returning id', '1 minute', pg_temp.sc('att')));
   fails := fails || coalesce(pg_temp.sc_re('L6 staff still can', v, '^ok:[0-9a-f-]{36}$'), '[shift_completion_rpc_regression.sql L6 failure (message had a NULL part)]');
   v := pg_temp.sc_as(w1, format('update public.client_attendance set check_out = check_in + interval %L, worked_hours = 2 where shift_id = %L and check_out is null returning id', '2 hours', pg_temp.sc('strand')));
   fails := fails || coalesce(pg_temp.sc_re('L7 a worker can still clock out of a record left open on a completed shift', v, '^ok:[0-9a-f-]{36}$'), '[shift_completion_rpc_regression.sql L7 failure (message had a NULL part)]');
@@ -386,7 +406,7 @@ begin
 
   -- ===================================================================== A: audit
   select count(*) into v_n from public.audit_logs where tenant_id = tA and user_id = w1 and action = 'shift_completion_recorded';
-  fails := fails || coalesce(pg_temp.sc_eq('A1 each completion is audited (att, unlinked, form, bbA, bbB, long, two, removed, billed)', v_n::text, '9'), '[shift_completion_rpc_regression.sql A1 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.sc_eq('A1 each completion is audited (att, unlinked, form, steal2, bbA, bbB, long, two, removed, billed)', v_n::text, '10'), '[shift_completion_rpc_regression.sql A1 failure (message had a NULL part)]');
   fails := fails || coalesce(pg_temp.sc_eq('A2 as a server-only action',
     ('shift_completion_recorded' = any (public.audit_server_only_actions()))::text, 'true'), '[shift_completion_rpc_regression.sql A2 failure (message had a NULL part)]');
   v := pg_temp.sc_as(w1, format('insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id) values (%L, %L, %L, %L, %L) returning id',
