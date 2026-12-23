@@ -28,6 +28,11 @@
 --       whoever writes it, an aged care one is not; the hourly sweep expires a pending offer the rule now holds back
 --       and keeps a good one; a swap onto them gives the reason; the client portal's re-offer passes over them; roster
 --       fill suggestions apply the rule
+--   B   (C17B) a support recorded after the fact is judged by the clearance in force on its day (screening history
+--       or today's record): completed while cleared despite a later "in process" record, refused after it, refused
+--       once the recorded clearance expired; a check-in record for the same worker exempts a completion, another
+--       worker's does not; an approved timesheet follows the day, a live check-in today's record; an umbrella
+--       organisation counts unless its registration is verified; the client's segment decides (T15b)
 --   R   platform_worker_clearance: each organisation's staff see their platform workers and who is not ready; O sees
 --       none; workers and anon are refused
 --   P   the migration's in-place patches apply to functions stored with CRLF line endings (as in production)
@@ -317,12 +322,21 @@ begin
   begin
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
     values (pg_temp.id('tp'), pg_temp.id('c_hcp'), pg_temp.id('e_marked_ip'), date '2027-01-07', '09:00', '10:00', 'scheduled');
-    insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, segment)
-    values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_marked_ip'), date '2027-01-07', '13:00', '14:00', 'scheduled', 'aged_care');
   exception when others then
-    insert into pw_fail values (coalesce('[T15 an aged care support under another spelling was refused: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:T15 failure (message had a NULL part)]'));
+    insert into pw_fail values (coalesce('[T15 an aged care client under another spelling was refused: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:T15 failure (message had a NULL part)]'));
   end;
   insert into pw_res values ('T15');
+  -- C17B: the client's segment decides; a shift marked aged care for an NDIS participant is still an NDIS support.
+  begin
+    insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, segment)
+    values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_marked_ip'), date '2027-01-07', '13:00', '14:00', 'scheduled', 'aged_care');
+    insert into pw_fail values ('[T15b a shift marked aged care got an NDIS participant''s support past the rule]');
+  exception when others then
+    if sqlstate <> '23514' or sqlerrm not like '%needs a current NDIS worker screening clearance%' then
+      insert into pw_fail values (coalesce('[T15b refused for another reason: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:T15b failure (message had a NULL part)]'));
+    end if;
+  end;
+  insert into pw_res values ('T15b');
   -- The roster flags say why.
   -- SIL house coverage is an NDIS support.
   begin
@@ -525,6 +539,155 @@ begin
   end if;
 end $$;
 
+-- ---- B (C17B): supports recorded after the fact, umbrella registration -------------------------------------------
+-- Rae was cleared on 2 January (history) and her record now reads "in process" for a renewal recorded on 25 January;
+-- Hal was cleared on 2 January until 10 January. U2 declared itself registered under the platform's umbrella without
+-- verification; U3's registration is verified.
+do $$
+declare v_s uuid; v_tz text;
+begin
+  set local session_replication_role = replica;
+  insert into pw_ids values ('e_renew', gen_random_uuid()), ('e_hist', gen_random_uuid()), ('tu2', gen_random_uuid()),
+                            ('tu3', gen_random_uuid()), ('e_u2', gen_random_uuid()), ('e_u3', gen_random_uuid());
+  insert into public.tenants (id, name, slug) values
+    (pg_temp.id('tu2'), 'PW Umbrella Unverified', 'pw-u2-' || substr(md5(random()::text), 1, 10)),
+    (pg_temp.id('tu3'), 'PW Umbrella Verified', 'pw-u3-' || substr(md5(random()::text), 1, 10));
+  insert into public.employees (id, tenant_id, full_name, is_active, platform_worker) values
+    (pg_temp.id('e_renew'), pg_temp.id('tp'), 'Rae Renewing', true, true),
+    (pg_temp.id('e_hist'), pg_temp.id('tp'), 'Hal History', true, true),
+    (pg_temp.id('e_u2'), pg_temp.id('tu2'), 'Ursa Unverified', true, false),
+    (pg_temp.id('e_u3'), pg_temp.id('tu3'), 'Vera Verified', true, false);
+  insert into public.screening_records (tenant_id, employee_id, state) values
+    (pg_temp.id('tp'), pg_temp.id('e_renew'), 'in_process_s14'), (pg_temp.id('tp'), pg_temp.id('e_hist'), 'in_process_s14'),
+    (pg_temp.id('tu2'), pg_temp.id('e_u2'), 'in_process_s14'), (pg_temp.id('tu3'), pg_temp.id('e_u3'), 'in_process_s14');
+  insert into public.screening_record_events (tenant_id, employee_id, screening_record_id, from_state, to_state, check_number, expiry_date, recorded_at)
+  select r.tenant_id, r.employee_id, r.id, x.from_state, x.to_state, x.check_number, x.expiry_date, x.recorded_at
+    from public.screening_records r
+    join (values ('e_renew', null, 'cleared', 'C-R', date '2099-12-31', timestamptz '2027-01-02 10:00+11'),
+                 ('e_renew', 'cleared', 'in_process_s14', null, null::date, timestamptz '2027-01-25 10:00+11'),
+                 ('e_hist', null, 'cleared', 'C-H', date '2027-01-10', timestamptz '2027-01-02 10:00+11'))
+         as x(k, from_state, to_state, check_number, expiry_date, recorded_at) on r.employee_id = pg_temp.id(x.k);
+  insert into public.tenant_registrations (tenant_id, program, status, umbrella_tenant_id, registration_number, verified_at) values
+    (pg_temp.id('tu2'), 'ndis', 'registered', pg_temp.id('tp'), '4-PW-UNVERIFIED', null),
+    (pg_temp.id('tu3'), 'ndis', 'registered', pg_temp.id('tp'), '4-PW-VERIFIED', now());
+  set local session_replication_role = origin;
+
+  -- B1-B3, B6-B7 complete January shifts, which are in the future today: trg_client_shifts_completion_date is off
+  -- (see T12) so they reach the rule they will meet once the day has passed.
+  execute 'set constraints public.client_shift_worker_no_overlap immediate';
+  alter table public.client_shifts disable trigger trg_client_shifts_completion_date;
+  execute 'set constraints public.client_shift_worker_no_overlap deferred';
+
+  -- B1 a support delivered while cleared is completed though today's record reads "in process"
+  begin
+    insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+    values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_renew'), date '2027-01-21', '09:00', '11:00', 'completed');
+  exception when others then
+    insert into pw_fail values (coalesce('[B1 a support delivered while cleared could not be completed: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:B1 failure (message had a NULL part)]'));
+  end;
+  insert into pw_res values ('B1');
+  -- B2 one after the renewal was recorded as in process is refused
+  begin
+    insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+    values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_renew'), date '2027-01-27', '09:00', '11:00', 'completed');
+    insert into pw_fail values ('[B2 a support after the clearance ended was recorded as delivered]');
+  exception when others then
+    if sqlstate <> '23514' or sqlerrm not like 'Cannot record this shift as delivered: from 1 January 2027%' then
+      insert into pw_fail values (coalesce('[B2 refused for another reason: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:B2 failure (message had a NULL part)]'));
+    end if;
+  end;
+  insert into pw_res values ('B2');
+  -- B3 the history's clearance must still be in force on the day (Hal's ran to 10 January)
+  begin
+    insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+    values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_hist'), date '2027-01-21', '17:00', '19:00', 'completed');
+    insert into pw_fail values ('[B3 a support after the recorded clearance expired was recorded as delivered]');
+  exception when others then
+    if sqlstate <> '23514' or sqlerrm not like 'Cannot record this shift as delivered: from 1 January 2027%' then
+      insert into pw_fail values (coalesce('[B3 refused for another reason: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:B3 failure (message had a NULL part)]'));
+    end if;
+  end;
+  insert into pw_res values ('B3');
+  -- B6 a shift with a check-in record for the same worker is completed without a second check (written as history:
+  -- the visit was checked in when it happened); B7 another worker's check-in does not count
+  set local session_replication_role = replica;
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_renew'), date '2027-01-28', '09:00', '11:00', 'scheduled')
+  returning id into v_s;
+  insert into pw_ids values ('s_b6', v_s);
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in)
+  values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_renew'), v_s, timestamptz '2027-01-28 09:00+11');
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_renew'), date '2027-01-29', '09:00', '11:00', 'scheduled')
+  returning id into v_s;
+  insert into pw_ids values ('s_b7', v_s);
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in)
+  values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_marked_ok'), v_s, timestamptz '2027-01-29 09:00+11');
+  set local session_replication_role = origin;
+  begin
+    update public.client_shifts set status = 'completed' where id = pg_temp.id('s_b6');
+  exception when others then
+    insert into pw_fail values (coalesce('[B6 a checked-in visit could not be completed: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:B6 failure (message had a NULL part)]'));
+  end;
+  insert into pw_res values ('B6');
+  begin
+    update public.client_shifts set status = 'completed' where id = pg_temp.id('s_b7');
+    insert into pw_fail values ('[B7 another worker''s check-in let the shift be recorded as delivered]');
+  exception when others then
+    if sqlstate <> '23514' or sqlerrm not like 'Cannot record this shift as delivered: from 1 January 2027%' then
+      insert into pw_fail values (coalesce('[B7 refused for another reason: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:B7 failure (message had a NULL part)]'));
+    end if;
+  end;
+  insert into pw_res values ('B7');
+  execute 'set constraints public.client_shift_worker_no_overlap immediate';
+  alter table public.client_shifts enable trigger trg_client_shifts_completion_date;
+  execute 'set constraints public.client_shift_worker_no_overlap deferred';
+
+  -- B4 a check-in row written already checked out (manual timesheet approval) is judged by the day's clearance;
+  -- B5 a live check-in on the same day by today's record. Only this rule's trigger runs (see T8).
+  v_tz := public.tenant_tz(pg_temp.id('tp'));
+  alter table public.client_attendance disable trigger user;
+  alter table public.client_attendance enable trigger attendance_platform_clearance;
+  begin
+    insert into public.client_attendance (tenant_id, client_id, employee_id, check_in, check_out)
+    values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_renew'),
+            (date '2027-01-21' + time '13:00') at time zone v_tz, (date '2027-01-21' + time '15:00') at time zone v_tz);
+  exception when others then
+    insert into pw_fail values (coalesce('[B4 an approved timesheet for a day the worker was cleared was refused: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:B4 failure (message had a NULL part)]'));
+  end;
+  insert into pw_res values ('B4');
+  begin
+    insert into public.client_attendance (tenant_id, client_id, employee_id, check_in, check_out)
+    values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_renew'),
+            (date '2027-01-27' + time '13:00') at time zone v_tz, (date '2027-01-27' + time '15:00') at time zone v_tz);
+    insert into pw_fail values ('[B4b an approved timesheet after the clearance ended was accepted]');
+  exception when others then
+    if sqlstate <> '23514' or sqlerrm not like 'Cannot check in: from 1 January 2027%' then
+      insert into pw_fail values (coalesce('[B4b refused for another reason: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:B4b failure (message had a NULL part)]'));
+    end if;
+  end;
+  insert into pw_res values ('B4b');
+  begin
+    insert into public.client_attendance (tenant_id, client_id, employee_id, check_in)
+    values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_renew'), (date '2027-01-21' + time '16:00') at time zone v_tz);
+    insert into pw_fail values ('[B5 a live check-in was judged by the history, not today''s record]');
+  exception when others then
+    if sqlstate <> '23514' or sqlerrm not like 'Cannot check in: from 1 January 2027%' then
+      insert into pw_fail values (coalesce('[B5 refused for another reason: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:B5 failure (message had a NULL part)]'));
+    end if;
+  end;
+  insert into pw_res values ('B5');
+  alter table public.client_attendance enable trigger user;
+end $$;
+
+do $$
+begin
+  -- B8 an umbrella organisation that declared itself registered, unverified, still counts; a verified one does not
+  perform pg_temp.check_gap('B8 an unverified registered umbrella organisation''s worker in process', 'e_u2', date '2027-01-01',
+                            'from 1 January 2027 a worker providing NDIS supports through the Protector & Care platform');
+  perform pg_temp.check_gap('B8b a verified registered organisation''s worker is not affected', 'e_u3', date '2027-01-01', '');
+end $$;
+
 -- ---- M: who sets the mark -----------------------------------------------------------------------------------------
 do $$
 declare upd text := 'update public.employees set platform_worker = %s where id = %L';
@@ -683,7 +846,7 @@ begin
     fails := fails || coalesce(r.msg || ' ', '[platform_worker_clearance_regression.sql:284 failure (message had a NULL part)]');
   end loop;
   select count(*) into n from pw_res;
-  if n < 71 then
+  if n < 82 then
     fails := fails || coalesce('[only ' || n || ' probes ran]', '[platform_worker_clearance_regression.sql:288 failure (message had a NULL part)]');
   end if;
   if fails is distinct from '' then
