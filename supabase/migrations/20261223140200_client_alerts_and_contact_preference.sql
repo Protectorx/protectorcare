@@ -4,7 +4,8 @@
 -- authorised restrictive practices, a behaviour support plan) but the worker app never showed any of it: the shift
 -- screens carried only the client's age, disability and language. This adds:
 --
--- * public.client_alerts: "need to know" flags staff write by hand (a falls risk, a dog at the property, a trigger to
+-- * public.client_alerts: "need to know" flags staff write by hand (through client_alert_add / client_alert_end; the
+--   API role may only read the table) (a falls risk, a dog at the property, a trigger to
 --   avoid, a key-safe code to ask the office for). Each has a level (critical / warning / info), an optional date
 --   window, and show_to_workers: an alert staff keep to themselves is never shown to a worker, here or in the app.
 --   Staff (manager, company_admin, platform_admin) write; a viewer, an auditor and a worker do not.
@@ -22,7 +23,8 @@
 --   may read it (staff, office reader, coordinator: every alert; a rostered worker: the shown ones). Anyone else is
 --   refused. Used by the roster's shift panel, the client record and the worker portal.
 --
--- * worker_mobile_get_shift now returns 'alerts' (the worker's list for that shift's date) and the client's
+-- * worker_mobile_get_shift now returns 'alerts' (the worker's list for that shift's date, while they are a current
+--   worker of the client by the same rule as the table) and the client's
 --   contact preference, so the check-in and on-shift screens show them. Otherwise unchanged (the body below is the
 --   20260927170000 one with the two additions; it stays VOLATILE, as worker_mobile_volatility_guard requires).
 --
@@ -76,63 +78,60 @@ grant execute on function public.contact_channel_allowed(text, text) to authenti
 comment on function public.contact_channel_allowed(text, text) is
   'True when contact by _channel (phone, sms, email) honours a client''s _preference: no preference, the preferred channel itself, or email for a written-only preference.';
 
--- One key per Australian number: normalize_au_phone, and "+61 0412..." (a trunk 0 kept after the country code) read as
--- "+61 412...".
+-- One key per Australian number, from its digits: an international 00 prefix dropped, a trunk 0 kept after the
+-- country code dropped ("+61 0412...", "61 0412..."), a local 0 turned into 61. "0412 345 678", "+61 412 345 678",
+-- "0061 412 345 678" and "+61 (0)412 345 678" are all "+61412345678". Null when there are no digits.
 create or replace function public._contact_phone_key(_phone text)
 returns text
 language sql immutable
-set search_path to 'public', 'pg_catalog'
+set search_path to 'pg_catalog'
 as $$
-  select regexp_replace(public.normalize_au_phone(_phone), '^\+610', '+61');
+  select case when d = '' then null else '+' || d end
+    from (select case
+                   when x ~ '^610' then '61' || substr(x, 4)
+                   when x ~ '^0[1-9][0-9]{8}$' then '61' || substr(x, 2)
+                   else x
+                 end as d
+            from (select regexp_replace(regexp_replace(coalesce(_phone, ''), '[^0-9]', '', 'g'), '^00', '') as x) a) b;
 $$;
 revoke all on function public._contact_phone_key(text) from public, anon;
 grant execute on function public._contact_phone_key(text) to authenticated, service_role;
 
--- The preference that withholds a message by _channel (sms, email) to _address, or null when the message may go.
--- It is withheld when the address is a live client's of the organisation whose preference rules the channel out,
--- and no other client of the organisation at that address allows it (a shared household phone reaches the one who
--- does), and it is not a current worker's of the organisation (a carer employed by the provider who shares the
--- client's phone still gets their shift texts). SECURITY INVOKER: a signed-in caller sees only the rows its own
+-- The preference that withholds a message by _channel (sms, email) to _address, or null when the message may go:
+-- withheld when the address is a live client's of the organisation whose preference rules the channel out. The
+-- senders know only an address, not whom a message is for, so a phone or email shared with such a client (a
+-- household phone, a carer's mobile) is withheld too: the client's stated wish wins, and staff record a separate
+-- number for the other person. (Exempting the other person's number would let anyone who can edit their own phone
+-- or a client record switch the preference off.) SECURITY INVOKER: a signed-in caller sees only the rows its own
 -- policies let it read; the services that send call it as service_role.
 create or replace function public.client_contact_withheld(_tenant_id uuid, _channel text, _address text)
 returns text
 language sql stable
 set search_path to 'public', 'pg_catalog'
 as $$
-  with m as (
-    select c.id, c.created_at, c.contact_channel_preference as pref
-      from public.clients c
-     where c.tenant_id = _tenant_id
-       and c.deleted_at is null
-       and case _channel
-             when 'email' then nullif(lower(btrim(_address)), '') is not null
-                           and lower(btrim(c.email)) = lower(btrim(_address))
-             when 'sms' then public._contact_phone_key(_address) is not null
-                         and public._contact_phone_key(c.phone) = public._contact_phone_key(_address)
-             else false
-           end
-  )
-  select m.pref
-    from m
-   where not public.contact_channel_allowed(m.pref, _channel)
-     and not exists (select 1 from m m2 where public.contact_channel_allowed(m2.pref, _channel))
-     and not exists (select 1 from public.employees e
-                      where e.tenant_id = _tenant_id and e.deleted_at is null and coalesce(e.is_active, true)
-                        and case _channel
-                              when 'email' then lower(btrim(e.email)) = lower(btrim(_address))
-                              when 'sms' then public._contact_phone_key(e.phone) = public._contact_phone_key(_address)
-                              else false
-                            end)
-   order by m.created_at, m.id
+  select c.contact_channel_preference
+    from public.clients c
+   where c.tenant_id = _tenant_id
+     and c.deleted_at is null
+     and c.contact_channel_preference is not null
+     and not public.contact_channel_allowed(c.contact_channel_preference, _channel)
+     and case _channel
+           when 'email' then nullif(lower(btrim(_address)), '') is not null
+                         and lower(btrim(c.email)) = lower(btrim(_address))
+           when 'sms' then public._contact_phone_key(_address) is not null
+                       and public._contact_phone_key(c.phone) = public._contact_phone_key(_address)
+           else false
+         end
+   order by c.created_at, c.id
    limit 1;
 $$;
 revoke all on function public.client_contact_withheld(uuid, text, text) from public, anon;
 grant execute on function public.client_contact_withheld(uuid, text, text) to authenticated, service_role;
 comment on function public.client_contact_withheld(uuid, text, text) is
-  'The contact preference that withholds a message by _channel (sms, email) to _address: the address is a live client''s of _tenant_id whose preference rules the channel out, no other client there at that address allows it, and it is not a current worker''s. Null when the message may go. Security invoker.';
+  'The contact preference that withholds a message by _channel (sms, email) to _address: the address is a live client''s of _tenant_id whose preference rules the channel out (shared addresses included). Null when the message may go. Security invoker.';
 
 -- Email campaigns: a client who asked not to be emailed (phone or SMS only) is left out, as a suppressed address is.
--- (The 20261002060100 body, with the one addition.)
+-- (The 20261002060100 body, with the one addition: a lookup of that client's own row, so it stays one pass.)
 create or replace function public._email_campaign_audience_rows(p_tenant uuid, p_audiences text[])
  returns table(email text, source text, source_id uuid, suppressed boolean)
  language sql
@@ -161,7 +160,9 @@ as $function$
   select o.email, o.source, o.source_id,
          exists (select 1 from public.suppressed_emails s where s.email = o.email)
          or exists (select 1 from public.email_unsubscribe_tokens t where t.email = o.email and t.used_at is not null)
-         or (o.source = 'client' and public.client_contact_withheld(p_tenant, 'email', o.email) is not null)
+         or (o.source = 'client' and exists (select 1 from public.clients pc
+                                              where pc.id = o.source_id
+                                                and not public.contact_channel_allowed(pc.contact_channel_preference, 'email')))
     from one o;
 $function$;
 
@@ -180,7 +181,8 @@ create table if not exists public.client_alerts (
   starts_on date,
   ends_on date,
   ended_at timestamptz,
-  created_by uuid default auth.uid(),
+  ended_by uuid,
+  created_by uuid,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   constraint client_alerts_category_ck check (category in ('risk', 'behaviour', 'medical', 'safety', 'home', 'communication', 'other')),
@@ -201,20 +203,31 @@ alter table public.client_alerts enable row level security;
 -- A worker who may see a client's alerts: a current worker of the organisation (active, not deleted) with an active
 -- assignment to the client or a shift with them that is not cancelled, from 30 days ago on. (is_my_client, the
 -- clinical tables' rule, also counts any past shift and an archived worker; staff-written alerts are narrower.)
-create or replace function public._client_alert_worker(_client_id uuid)
+-- _client_alert_worker_for is internal (the worker app's session gives the employee, not a login);
+-- _client_alert_worker is the caller's own check.
+create or replace function public._client_alert_worker_for(_employee_id uuid, _client_id uuid)
 returns boolean
-language sql stable security definer
+language sql stable
 set search_path to 'public', 'pg_catalog'
 as $$
   select _client_id is not null and exists (
     select 1 from public.employees e
-     where e.id = public.my_employee_id() and e.deleted_at is null and coalesce(e.is_active, true)
+     where e.id = _employee_id and e.deleted_at is null and coalesce(e.is_active, true)
        and (exists (select 1 from public.client_assignments ca
                      where ca.client_id = _client_id and ca.employee_id = e.id and ca.is_active)
             or exists (select 1 from public.client_shifts cs
                         where cs.client_id = _client_id and cs.employee_id = e.id and cs.tenant_id = e.tenant_id
                           and coalesce(cs.status, '') <> 'cancelled'
                           and cs.shift_date >= (now() at time zone public.tenant_tz(e.tenant_id))::date - 30)));
+$$;
+revoke all on function public._client_alert_worker_for(uuid, uuid) from public, anon, authenticated;
+
+create or replace function public._client_alert_worker(_client_id uuid)
+returns boolean
+language sql stable security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+  select public._client_alert_worker_for(public.my_employee_id(), _client_id);
 $$;
 revoke all on function public._client_alert_worker(uuid) from public, anon;
 grant execute on function public._client_alert_worker(uuid) to authenticated, service_role;
@@ -229,19 +242,8 @@ create policy client_alerts_read on public.client_alerts for select to authentic
               or public._is_client_coordinator(client_id)
               or (show_to_workers and public._client_alert_worker(client_id))));
 
-drop policy if exists client_alerts_write on public.client_alerts;
-create policy client_alerts_write on public.client_alerts for all to authenticated
-  using (tenant_id = public.get_user_tenant_id(auth.uid()) and public.is_tenant_staff(auth.uid()))
-  with check (tenant_id = public.get_user_tenant_id(auth.uid()) and public.is_tenant_staff(auth.uid()));
-
--- the client named is the organisation's own, and the author is the caller
-drop policy if exists same_tenant_refs_insert on public.client_alerts;
-create policy same_tenant_refs_insert on public.client_alerts as restrictive for insert to authenticated
-  with check (public.ref_in_tenant('clients'::regclass, client_id, tenant_id)
-              and created_by is not distinct from auth.uid());
-drop policy if exists same_tenant_refs_update on public.client_alerts;
-create policy same_tenant_refs_update on public.client_alerts as restrictive for update to authenticated
-  with check (public.ref_in_tenant('clients'::regclass, client_id, tenant_id));
+-- No write policy and no write privilege: the API writes alerts only through client_alert_add and client_alert_end
+-- below, which check the caller is staff of the client's organisation and stamp who did it.
 
 drop policy if exists auditor_no_insert on public.client_alerts;
 create policy auditor_no_insert on public.client_alerts as restrictive for insert to authenticated
@@ -269,14 +271,69 @@ create trigger trg_client_alerts_updated_at before update on public.client_alert
 drop trigger if exists trg_auditor_read_only on public.client_alerts;
 create trigger trg_auditor_read_only before insert or update or delete or truncate on public.client_alerts
   for each statement execute function public.tg_block_auditor_writes();
--- the author is pinned once written
-drop trigger if exists trg_person_refs_guard on public.client_alerts;
-create trigger trg_person_refs_guard before update of created_by on public.client_alerts
-  for each row execute function public.tg_person_refs_guard('tenant_id', 'created_by:pinned');
 
-revoke all on public.client_alerts from anon;
-grant select, insert, update, delete on public.client_alerts to authenticated;
+revoke all on public.client_alerts from public, anon, authenticated;
+grant select on public.client_alerts to authenticated;
 grant all on public.client_alerts to service_role;
+
+-- Staff add an alert to a live client of their own organisation; the author is the caller.
+create or replace function public.client_alert_add(
+  _client_id uuid,
+  _title text,
+  _category text default 'risk',
+  _level text default 'warning',
+  _detail text default null,
+  _show_to_workers boolean default true,
+  _starts_on date default null,
+  _ends_on date default null
+)
+returns uuid
+language plpgsql security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+declare v_tenant uuid; v_id uuid;
+begin
+  select tenant_id into v_tenant from public.clients where id = _client_id and deleted_at is null;
+  if v_tenant is null or v_tenant is distinct from public.get_user_tenant_id(auth.uid()) then
+    raise exception 'client not found' using errcode = '42501';
+  end if;
+  if not public.is_tenant_staff(auth.uid()) or public.current_user_is_auditor() then
+    raise exception 'only staff record client alerts' using errcode = '42501';
+  end if;
+  insert into public.client_alerts (tenant_id, client_id, category, level, title, detail, show_to_workers,
+                                    starts_on, ends_on, created_by)
+  values (v_tenant, _client_id, coalesce(_category, 'risk'), coalesce(_level, 'warning'), btrim(coalesce(_title, '')),
+          nullif(btrim(_detail), ''), coalesce(_show_to_workers, true), _starts_on, _ends_on, auth.uid())
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+revoke all on function public.client_alert_add(uuid, text, text, text, text, boolean, date, date) from public, anon;
+grant execute on function public.client_alert_add(uuid, text, text, text, text, boolean, date, date) to authenticated;
+comment on function public.client_alert_add(uuid, text, text, text, text, boolean, date, date) is
+  'Staff (manager, company_admin, platform_admin) add an alert to a live client of their own organisation. Returns its id.';
+
+-- Staff end a current alert of their own organisation (alerts are ended, not deleted: the record stays).
+create or replace function public.client_alert_end(_alert_id uuid)
+returns void
+language plpgsql security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+begin
+  if not public.is_tenant_staff(auth.uid()) or public.current_user_is_auditor() then
+    raise exception 'only staff end client alerts' using errcode = '42501';
+  end if;
+  update public.client_alerts set ended_at = now(), ended_by = auth.uid()
+   where id = _alert_id and tenant_id = public.get_user_tenant_id(auth.uid()) and ended_at is null;
+  if not found then
+    raise exception 'alert not found' using errcode = '42501';
+  end if;
+end;
+$$;
+revoke all on function public.client_alert_end(uuid) from public, anon;
+grant execute on function public.client_alert_end(uuid) to authenticated;
+comment on function public.client_alert_end(uuid) is
+  'Staff end a current alert of their own organisation. The row is kept, with who ended it and when.';
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- 3. The list a worker (or staff) sees
@@ -464,7 +521,8 @@ begin
                  nullif(btrim(c.notes), '')), ''),
       'contact_preference', c.contact_channel_preference,
       'contact_preference_note', nullif(btrim(c.contact_preference_note), '')),
-    'alerts', case when c.id is null or c.tenant_id is distinct from s.tenant_id then '[]'::jsonb
+    'alerts', case when c.id is null or c.tenant_id is distinct from s.tenant_id
+                     or not public._client_alert_worker_for(_session.employee_id, c.id) then '[]'::jsonb
                    else public._client_alert_items(c.id, s.shift_date, true) end,
     'tasks', v_tasks,
     'medications', v_meds,

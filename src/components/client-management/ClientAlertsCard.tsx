@@ -1,12 +1,12 @@
 // Staff-written "need to know" alerts for a client (public.client_alerts, 20261223140200): a falls risk, a dog at the
 // property, a trigger to avoid. Workers rostered to the client see the ones marked "show to workers" on their shift and
 // at check-in, together with the client's allergies, conditions and needs. Only staff (manager, company_admin,
-// platform_admin) add or end them; the database refuses anyone else.
+// platform_admin) add or end them, through client_alert_add / client_alert_end; the table itself is read-only.
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, EyeOff, Plus } from "lucide-react";
 import { toast } from "sonner";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -53,10 +53,10 @@ export function ClientAlertsCard({ clientId, tenantId, canEdit }: { clientId: st
   const add = useMutation({
     mutationFn: async () => {
       if (!tenantId) throw new Error("No organisation");
-      const { error } = await dbUntyped.from("client_alerts").insert({
-        tenant_id: tenantId, client_id: clientId, category: form.category, level: form.level,
-        title: form.title.trim(), detail: form.detail.trim() || null, show_to_workers: form.show_to_workers,
-        starts_on: form.starts_on || null, ends_on: form.ends_on || null,
+      const { error } = await dbRpc<string>("client_alert_add", {
+        _client_id: clientId, _title: form.title.trim(), _category: form.category, _level: form.level,
+        _detail: form.detail.trim() || null, _show_to_workers: form.show_to_workers,
+        _starts_on: form.starts_on || null, _ends_on: form.ends_on || null,
       });
       if (error) throw new Error(error.message);
     },
@@ -66,7 +66,7 @@ export function ClientAlertsCard({ clientId, tenantId, canEdit }: { clientId: st
 
   const end = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await dbUntyped.from("client_alerts").update({ ended_at: new Date().toISOString() }).eq("id", id);
+      const { error } = await dbRpc("client_alert_end", { _alert_id: id });
       if (error) throw new Error(error.message);
     },
     onSuccess: () => { toast.success("Alert ended"); refresh(); },
