@@ -23,10 +23,11 @@
 // to avoid paying twice, and each also listed in the export's warnings or the UI:
 //   - a sleepover shift with more than one attendance row pays one allowance and its logged active
 //     time once (the pay run prices each row, so a second row would pay the night twice);
-//   - hours over 38 in a timesheet week that were not already daily overtime are exported per week
-//     as "weekly overtime top-up" units (the pay run nets the excess across the whole pay period);
-//   - sleepover active time is banded in the organisation's timezone (the pay run uses the browser's
-//     clock, which is wrong when payroll is run from another state);
+//   - hours over 38 in a Monday-to-Sunday week that were not already daily overtime are exported per
+//     week as "weekly overtime top-up" units (the pay run nets the excess across the whole pay period);
+//   - sleepover active time is banded in the organisation's timezone and counted in real elapsed time
+//     (the pay run uses the browser's clock and clock times, which is wrong from another state and on
+//     the nights the clocks change);
 //   - paid leave, cancelled-shift pay and travel reimbursements are NOT in the file: payroll systems
 //     hold leave themselves, and the other two are tracked as paid/unpaid in ProtectorCare. The UI
 //     lists what is pending so it is not missed.
@@ -190,10 +191,12 @@ export function makeLocalParts(timeZone: string): (iso: string) => { date: strin
 }
 
 /**
- * Sleepover active time per tenant-local DATE, banded in the tenant's timezone. The same rule as the
- * engine's computeSleepoverActiveBandsByDate (each closed period split at local midnight, each piece
- * banded by its whole-minute clock times, 2-decimal hours per date), but in `timeZone` rather than
- * the browser's clock, so an export run from another state bands the night correctly.
+ * Sleepover active time per tenant-local DATE and loading band, in the tenant's timezone. Each closed
+ * period is read to the whole minute (as the engine reads clock times) and cut at the local band
+ * edges (00:00, 06:00, 18:00), found as real instants, so each piece counts the time that actually
+ * passed. On ordinary nights this equals the engine's computeSleepoverActiveBandsByDate; on a night
+ * the clocks change it counts real time (the engine counts clock times, so it reads a 30-minute
+ * period across the April change as 23.5 hours), and it never depends on the browser's timezone.
  */
 export function sleepoverBandsByDateInZone(
   periods: Array<{ start_ts: string; end_ts: string | null }>,
@@ -213,35 +216,31 @@ export function sleepoverBandsByDateInZone(
     const q = parts(ms);
     return Date.UTC(q.y, q.m - 1, q.d, q.hh, q.mi, q.ss) - Math.floor(ms / 1000) * 1000;
   };
-  const nextMidnight = (ms: number) => {
-    const q = parts(ms);
-    const wall = Date.UTC(q.y, q.m - 1, q.d + 1);
-    const guess = wall - offset(ms);
+  // The instant a local wall-clock hour occurs on a date (Date.UTC rolls d + 1 over a month end).
+  const instantOf = (y: number, m: number, d: number, hh: number, near: number) => {
+    const wall = Date.UTC(y, m - 1, d, hh);
+    const guess = wall - offset(near);
     return wall - offset(guess);
   };
   const two = (n: number) => String(n).padStart(2, "0");
   const acc = new Map<string, { night: number; evening: number; normal: number }>();
   for (const p of periods) {
     if (!p.end_ts) continue;
-    let s = Date.parse(p.start_ts);
-    const e = Date.parse(p.end_ts);
+    let s = Math.floor(Date.parse(p.start_ts) / 60000) * 60000;
+    const e = Math.floor(Date.parse(p.end_ts) / 60000) * 60000;
     if (!Number.isFinite(s) || !Number.isFinite(e) || !(e > s)) continue;
     while (s < e) {
-      const midnight = nextMidnight(s);
-      const pieceEnd = midnight < e ? midnight : e;
       const a = parts(s);
-      const sT = `${two(a.hh)}:${two(a.mi)}`;
-      let eT: string;
-      if (pieceEnd === midnight) eT = "24:00";
-      else { const b = parts(pieceEnd); eT = `${two(b.hh)}:${two(b.mi)}`; }
-      if (sT !== eT) {
-        const b = computeLoadingMinutes(sT, eT === "24:00" ? "00:00" : eT);
-        const key = `${a.y}-${two(a.m)}-${two(a.d)}`;
-        const cur = acc.get(key) ?? { night: 0, evening: 0, normal: 0 };
-        cur.night += b.nightMinutes; cur.evening += b.eveningMinutes; cur.normal += b.normalMinutes;
-        acc.set(key, cur);
-      }
-      if (!(pieceEnd > s)) break; // defensive: never loop on a clock that does not advance
+      const band: "night" | "normal" | "evening" = a.hh < 6 ? "night" : a.hh < 18 ? "normal" : "evening";
+      const edge = a.hh < 6 ? instantOf(a.y, a.m, a.d, 6, s)
+        : a.hh < 18 ? instantOf(a.y, a.m, a.d, 18, s)
+        : instantOf(a.y, a.m, a.d + 1, 0, s);
+      let pieceEnd = edge < e ? edge : e;
+      if (!(pieceEnd > s)) pieceEnd = Math.min(e, s + 60000); // defensive: always move forward
+      const key = `${a.y}-${two(a.m)}-${two(a.d)}`;
+      const cur = acc.get(key) ?? { night: 0, evening: 0, normal: 0 };
+      cur[band] += (pieceEnd - s) / 60000;
+      acc.set(key, cur);
       s = pieceEnd;
     }
   }
@@ -252,6 +251,17 @@ export function sleepoverBandsByDateInZone(
       totalHours: r(b.night + b.evening + b.normal) });
   }
   return out;
+}
+
+/** ISO week key (YYYY-Www) of a YYYY-MM-DD date: the pay run's weekly-overtime grouping. */
+export function isoWeekKey(ymd: string): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  const date = new Date(Date.UTC(y, (m ?? 1) - 1, d ?? 1));
+  const dayNum = date.getUTCDay() || 7;
+  date.setUTCDate(date.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+  const week = Math.ceil(((date.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return `${date.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
 }
 
 // ─── Layer 1: split into SCHADS categories ─────────────────────────────────────────────────────────
@@ -286,12 +296,16 @@ export function categoriseWorker(worker: ExportWorker, ctx: CategoriseContext): 
     else acc.set(key, { employeeId: worker.employeeId, date, category, units });
   };
 
-  const weekStarts = worker.weeks.map((w) => w.weekStart);
-  const weekHours = new Array<number>(weekStarts.length).fill(0);
-  const weekDailyOt = new Array<number>(weekStarts.length).fill(0);
-  const weekLastDate = new Array<string>(weekStarts.length).fill("");
-  const touchWeek = (wi: number, date: string) => {
-    if (date > weekLastDate[wi]) weekLastDate[wi] = date;
+  // Weekly overtime is tested per Monday-to-Sunday week of the tenant-local date, as the pay run
+  // groups it (not per timesheet: the database's timesheet weeks start at midnight UTC).
+  const weeks = new Map<string, { hours: number; dailyOt: number; lastDate: string }>();
+  const touchWeek = (date: string, hours: number, ot: number) => {
+    const k = isoWeekKey(date);
+    const w = weeks.get(k) ?? { hours: 0, dailyOt: 0, lastDate: "" };
+    w.hours += hours;
+    w.dailyOt += ot;
+    if (date > w.lastDate) w.lastDate = date;
+    weeks.set(k, w);
   };
 
   const brokenDays = new Map<string, { engagements: Array<{ startMs: number; endMs: number }>; flagged: boolean }>();
@@ -299,7 +313,7 @@ export function categoriseWorker(worker: ExportWorker, ctx: CategoriseContext): 
   let workedTotal = 0;
   let topUpTotal = 0;
 
-  worker.weeks.forEach((week, wi) => {
+  for (const week of worker.weeks) {
     for (const att of week.attendance) {
       const hours = Number(att.workedHours);
       // The pay run skips a row with no worked hours before anything else, sleepovers included.
@@ -320,16 +334,14 @@ export function categoriseWorker(worker: ExportWorker, ctx: CategoriseContext): 
         }
         if (sid) sleepoverShiftsSeen.add(sid);
         add(inLocal.date, "sleepover_allowance", 1);
-        touchWeek(wi, inLocal.date);
         const bandsByDate = sleepoverBandsByDateInZone(sid ? (ctx.sleepoverPeriodsByShift.get(sid) ?? []) : [], ctx.timeZone);
         for (const [date, b] of [...bandsByDate.entries()].sort(([a], [c]) => a.localeCompare(c))) {
           if (!(b.totalHours > 0)) continue;
           add(date, DAY_TYPE_CATEGORY[getDayType(date, ctx.holidays)], b.totalHours);
           add(date, "evening_loading", b.eveningHours);
           add(date, "night_loading", b.nightHours);
-          weekHours[wi] += b.totalHours;
           workedTotal += b.totalHours;
-          touchWeek(wi, date);
+          touchWeek(date, b.totalHours, 0);
         }
         continue;
       }
@@ -352,11 +364,9 @@ export function categoriseWorker(worker: ExportWorker, ctx: CategoriseContext): 
       add(date, "overtime_first_2h", Math.min(ot, 2));
       add(date, "overtime_after_2h", Math.max(0, ot - 2));
 
-      weekHours[wi] += hours;
-      weekDailyOt[wi] += ot;
       workedTotal += hours;
       topUpTotal += topUp;
-      touchWeek(wi, date);
+      touchWeek(date, hours, ot);
 
       const sMs = Date.parse(att.checkIn);
       const eMs = Date.parse(att.checkOut);
@@ -365,7 +375,7 @@ export function categoriseWorker(worker: ExportWorker, ctx: CategoriseContext): 
       if (att.isBrokenShift) day.flagged = true;
       brokenDays.set(date, day);
     }
-  });
+  }
 
   for (const [date, info] of brokenDays) {
     let tier = computeBrokenShiftTier(info.engagements);
@@ -374,11 +384,11 @@ export function categoriseWorker(worker: ExportWorker, ctx: CategoriseContext): 
     if (tier === 2) add(date, "broken_shift_2_breaks", 1);
   }
 
-  weekHours.forEach((h, wi) => {
-    const excess = Math.max(0, h - weekly);
-    const topup = excess - weekDailyOt[wi];
-    if (topup > 0 && weekLastDate[wi]) add(weekLastDate[wi], "weekly_overtime_topup", topup);
-  });
+  for (const w of weeks.values()) {
+    const excess = Math.max(0, w.hours - weekly);
+    const topup = excess - w.dailyOt;
+    if (topup > 0 && w.lastDate) add(w.lastDate, "weekly_overtime_topup", topup);
+  }
 
   const lines = [...acc.values()].sort((a, b) =>
     a.date.localeCompare(b.date) || PAY_CATEGORY_ORDER.indexOf(a.category) - PAY_CATEGORY_ORDER.indexOf(b.category));
@@ -565,6 +575,7 @@ export function buildPayrollFile(
 
   type Row = { worker: ExportWorker; date: string; categories: PayCategory[]; item: string; units: number };
   const merged = new Map<string, Row>();
+  const itemUnit = new Map<string, { unit: PayCategoryInfo["unit"]; category: PayCategory }>();
   const workersWithLines = new Set<string>();
   for (const { worker, lines } of data) {
     for (const l of lines) {
@@ -576,6 +587,15 @@ export function buildPayrollFile(
           (worker.isCasual ? " (casual workers)" : "") + ".");
         continue;
       }
+      // One pay item cannot count hours for one category and allowances for another.
+      const unit = PAY_CATEGORIES[l.category].unit;
+      const seen = itemUnit.get(item);
+      if (seen && seen.unit !== unit) {
+        err(`"${PAY_CATEGORIES[seen.category].label}" and "${PAY_CATEGORIES[l.category].label}" are both mapped to "${item}", ` +
+          "but one counts hours and the other counts allowances. Map them to different pay items.");
+        continue;
+      }
+      if (!seen) itemUnit.set(item, { unit, category: l.category });
       if (info.manualGroups.includes(PAY_CATEGORIES[l.category].group)) {
         manualItems.push({ workerName: worker.fullName, date: l.date, category: l.category, item, units: u });
         totals[l.category] = Math.round(((totals[l.category] ?? 0) + u) * 100) / 100;

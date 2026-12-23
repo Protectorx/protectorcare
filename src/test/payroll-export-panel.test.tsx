@@ -31,6 +31,7 @@ const data = (): PayrollExportData => ({
   }],
   ctx: { timeZone: "Australia/Sydney", holidays: [], sleepoverPeriodsByShift: new Map() },
   mismatches: [],
+  splitWeeks: [{ employeeName: "Alex Citizen", weekOf: "2026-07-13", hoursElsewhere: 4 }],
   notApproved: [{ employeeName: "Jo Casual", weekStart: "2026-07-13", status: "submitted" }],
   noTimesheet: [{ employeeName: "Pat Unsubmitted", records: 1, hours: 3 }],
   excluded: [],
@@ -117,14 +118,15 @@ describe("PayrollExportPanel", () => {
     expect((downloadButton() as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("will not write a file while an approved week no longer matches what was approved", async () => {
-    loadResult = { ...data(), mismatches: [{ employeeName: "Alex Citizen", weekStart: "2026-07-06",
+  it("says plainly which approved week is not in the file, and still offers the rest", async () => {
+    loadResult = { ...data(), mismatches: [{ employeeName: "Jo Casual", weekStart: "2026-07-06",
       approvedHours: 12, approvedRecords: 2, foundHours: 14, foundRecords: 3 }] };
     render(<PayrollExportPanel />);
     fireEvent.click(loadButton());
-    await screen.findByText(/was approved with 12h in 2 record\(s\), but its attendance now holds 14h in 3/);
+    await screen.findByText(/Jo Casual: the week of 06\/07\/2026 is NOT in the file\. It was approved with 12h in 2 record\(s\), but its attendance now holds 14h in 3/);
+    expect(screen.getByText(/the week of Monday 13\/07\/2026 also has 4h on another timesheet/)).toBeTruthy();
     mapAll();
-    expect((downloadButton() as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((downloadButton() as HTMLButtonElement).disabled).toBe(false));
   });
 
   it("shows a failed load as an error, with nothing to download", async () => {

@@ -247,18 +247,33 @@ describe("categoriseWorker: sleepovers", () => {
 });
 
 describe("sleepover banding is in the organisation's timezone, not the browser's", () => {
-  it("matches the engine's banding when the two timezones are the same, across a daylight-saving change", () => {
-    // Fixed-seed periods over Sydney's DST start (Sun 4 Oct 2026, 02:00 -> 03:00) and ordinary nights.
+  it("matches the engine's banding on ordinary nights when the two timezones are the same", () => {
+    // Fixed-seed periods on nights with no clock change (the engine counts clock times, see below).
     let seed = 7;
     const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
     for (let i = 0; i < 400; i++) {
-      const base = Date.parse(i % 2 ? "2026-10-03T08:00:00Z" : "2026-07-10T08:00:00Z") + Math.floor(rnd() * 20 * 3600) * 1000;
+      const base = Date.parse(i % 2 ? "2026-09-12T08:00:00Z" : "2026-07-10T08:00:00Z") + Math.floor(rnd() * 20 * 3600) * 1000;
       const periods = [0, 1, 2].map((k) => {
         const s = base + k * 3 * 3600000 + Math.floor(rnd() * 3600) * 1000;
         return { start_ts: new Date(s).toISOString(), end_ts: new Date(s + Math.floor(rnd() * 150 * 60) * 1000).toISOString() };
       });
       expect(Object.fromEntries(sleepoverBandsByDateInZone(periods, TZ))).toEqual(Object.fromEntries(computeSleepoverActiveBandsByDate(periods)));
     }
+  });
+
+  it("counts real elapsed time on the nights the clocks change", () => {
+    const one = (start: string, end: string) => [...sleepoverBandsByDateInZone([{ start_ts: start, end_ts: end }], TZ).entries()];
+    // Clocks go back, Sun 5 Apr 2026 03:00 AEDT -> 02:00 AEST. 02:40 AEDT to 02:10 AEST is 30 minutes.
+    expect(one("2026-04-04T15:40:00Z", "2026-04-04T16:10:00Z")).toEqual([["2026-04-05", { nightHours: 0.5, eveningHours: 0, normalHours: 0, totalHours: 0.5 }]]);
+    // 01:30 AEDT to 02:30 AEST is 2 hours, not 1.
+    expect(one("2026-04-04T14:30:00Z", "2026-04-04T16:30:00Z")).toEqual([["2026-04-05", { nightHours: 2, eveningHours: 0, normalHours: 0, totalHours: 2 }]]);
+    // Clocks go forward, Sun 4 Oct 2026 02:00 AEST -> 03:00 AEDT. 01:50 AEST to 03:10 AEDT is 20 minutes.
+    expect(one("2026-10-03T15:50:00Z", "2026-10-03T16:10:00Z")).toEqual([["2026-10-04", { nightHours: 0.33, eveningHours: 0, normalHours: 0, totalHours: 0.33 }]]);
+    // A night on the April change, 23:00 Sat AEDT to 07:00 Sun AEST: 9 real hours, split at midnight and 06:00.
+    expect(one("2026-04-04T12:00:00Z", "2026-04-04T21:00:00Z")).toEqual([
+      ["2026-04-04", { nightHours: 0, eveningHours: 1, normalHours: 0, totalHours: 1 }],
+      ["2026-04-05", { nightHours: 7, eveningHours: 0, normalHours: 1, totalHours: 8 }],
+    ]);
   });
 
   it("bands a Sydney night in Perth time for a Perth organisation, whatever the browser's timezone", () => {
@@ -324,7 +339,15 @@ describe("categoriseWorker: weekly overtime top-up", () => {
     const topUp = r.lines.filter((l) => l.category === "weekly_overtime_topup");
     expect(priceLines(topUp, FTPT, false)).toBeCloseTo(payRunMissingOt * FTPT.base_hourly_rate * FTPT.overtime_first_2h_multiplier, 6);
   });
-  it("is worked out per approved week, not netted across the period", () => {
+  it("tests 38 hours per local Monday-to-Sunday week, not per timesheet (whose weeks start at midnight UTC)", () => {
+    // One timesheet (UTC week) holding Mon-Sat 7h shifts and the NEXT Monday 09:00-17:00 local:
+    // local week one has 42h (4h top-up); the Monday belongs to local week two (8h, no top-up).
+    const att = [0, 1, 2, 3, 4, 5].map((d) => row(addDays(MON, d), "08:00", "15:00", 7)).concat([row(addDays(MON, 7), "09:00", "17:00", 8)]);
+    const r = categoriseWorker(worker([{ weekStart: MON, attendance: att }]), ctx());
+    expect(units(r.lines, "weekly_overtime_topup")).toBeCloseTo(4, 10);
+    expect(units(r.lines, "weekly_overtime_topup", addDays(MON, 5))).toBeCloseTo(4, 10);
+  });
+  it("is worked out per week, not netted across the period", () => {
     const heavy = [0, 1, 2, 3, 4, 5].map((d) => row(addDays(MON, d), "08:00", "15:00", 7)); // 42h, no OT
     const otWeek = [7, 8].map((d) => row(addDays(MON, d), "06:00", "18:00", 12));          // 24h, 8.8h daily OT
     const r = categoriseWorker(worker([{ weekStart: MON, attendance: heavy }, { weekStart: addDays(MON, 7), attendance: otWeek }]), ctx());
@@ -432,20 +455,15 @@ describe("buildPayrollFile: Employment Hero timesheet upload", () => {
     expect(r.errors.join(" ")).toMatch(/formula/);
   });
 
-  it("merges two categories mapped to the same pay category into one line per worker and date", () => {
+  it("refuses one pay item for an hours category and an allowance category", () => {
     const m = ehMapping();
-    m.weekly_overtime_topup = { item: "PC-overtime_first_2h", casualItem: "PC-overtime_first_2h-CAS" };
-    const w = worker([{ weekStart: MON, attendance: [0, 1, 2, 3, 4].map((d) => row(addDays(MON, d), "08:00", "16:00", 8))
-      .concat([row(addDays(MON, 5), "06:00", "16:00", 10)]) }], { payrollId: "EMP-9" });
+    m.sleepover_allowance = { item: "PC-ordinary", casualItem: "PC-ordinary-CAS" };
+    const w = worker([{ weekStart: MON, attendance: [row(MON, "09:00", "17:00", 8),
+      { shiftId: "s1", checkIn: at(MON, "22:00"), checkOut: at(addDays(MON, 1), "07:00"), workedHours: 9, isSleepover: true, isBrokenShift: false }] }],
+      { payrollId: "EMP-7" });
     const r = buildPayrollFile("employment_hero", [{ worker: w, lines: categoriseWorker(w, ctx()).lines }], m, PERIOD);
-    expect(r.errors).toEqual([]);
-    const sat = r.content!.split("\r\n").filter((l) => l.startsWith("EMP-9,11/07/2026,") && l.includes("PC-overtime_first_2h"));
-    // 50h, 4.4h of it daily OT: 7.6h weekly top-up on Saturday, merged with that day's 2h of daily OT.
-    expect(sat).toEqual(['EMP-9,11/07/2026,9.6,PC-overtime_first_2h,"ProtectorCare: Overtime, first 2 hours; Weekly overtime top-up (over 38h)"']);
-    const fri = r.content!.split("\r\n").filter((l) => l.startsWith("EMP-9,10/07/2026,") && l.includes("PC-overtime_first_2h"));
-    expect(fri).toEqual(['EMP-9,10/07/2026,0.4,PC-overtime_first_2h,"ProtectorCare: Overtime, first 2 hours"']);
-    expect(r.totals.weekly_overtime_topup).toBe(7.6);
-    expect(r.totals.overtime_first_2h).toBe(4);
+    expect(r.content).toBeNull();
+    expect(r.errors.join(" ")).toMatch(/one counts hours and the other counts allowances/);
   });
 
   it("merges same-item lines into one, adding the units and naming both categories", () => {

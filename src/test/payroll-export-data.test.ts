@@ -97,6 +97,7 @@ const base = (): Tables => ({
     { id: "sh-day", is_sleepover: false, is_broken_shift: true },
   ],
   client_attendance: [
+    att("a0", "e1", "2026-07-05T22:00:00Z", 2),                               // Mon 6 Jul 08:00 local: the database's week of 29 Jun
     att("a1", "e1", "2026-07-06T02:00:00Z", 4, { shift_id: "sh-day" }),       // Mon 6 Jul 12:00
     att("a2", "e1", "2026-07-12T12:00:00Z", 9, { shift_id: "sh-sleep" }),     // Sun 12 Jul 22:00 sleepover
     att("a3", "e1", "2026-07-12T23:00:00Z", 4),                               // Mon 13 Jul 09:00 local: still the database's week of 6 Jul
@@ -107,6 +108,7 @@ const base = (): Tables => ({
     att("a8", "e3", "2026-07-08T23:00:00Z", 6),
     att("a9", "e4", "2026-07-08T23:00:00Z", 2),
     att("a10", "e5", "2026-07-09T01:00:00Z", 3),                              // no timesheet at all
+    att("a12", "e5", "2026-07-21T01:00:00Z", 5),                              // after the period: not this period's business
   ],
   sleepover_periods: [
     { id: "p1", shift_id: "sh-sleep", start_ts: "2026-07-12T14:00:00Z", end_ts: "2026-07-12T15:00:00Z" },
@@ -147,12 +149,30 @@ describe("loadPayrollExportData", () => {
     expect(jo.weeks[0].attendance.map((a) => a.workedHours)).toEqual([6]); // the open row is not payable
   });
 
-  it("reports an approved week whose rows changed after approval", async () => {
+  it("leaves out, and reports, an approved week whose rows changed after approval; other workers still export", async () => {
     const t = base();
     t.client_attendance.push(att("a11", "e2", "2026-07-10T01:00:00Z", 2)); // added after approval
     const d = await load(t);
     expect(d.mismatches).toEqual([{ employeeName: "Jo Casual", weekStart: "2026-07-06",
       approvedHours: 6, approvedRecords: 2, foundHours: 8, foundRecords: 3 }]);
+    expect(d.workers.map((w) => w.fullName)).toEqual(["Alex Citizen"]);
+  });
+
+  it("leaves out a week approved at its rostered hours (an Ops Inbox trim) instead of paying the attendance", async () => {
+    const t = base();
+    (t.worker_timesheets.find((r) => r.id === "ts1") as Row).total_hours = 19; // approved at the roster, attendance says 21
+    const d = await load(t);
+    expect(d.mismatches.map((m) => [m.employeeName, m.approvedHours, m.foundHours])).toEqual([["Alex Citizen", 19, 21]]);
+    expect(d.workers.map((w) => w.fullName)).toEqual(["Jo Casual"]);
+  });
+
+  it("reports local Monday-to-Sunday weeks that a timesheet boundary splits", async () => {
+    const d = await load();
+    // a0 (Mon 6 Jul 08:00 local) is on no timesheet in the period; a5 (Mon 13 Jul) is on the submitted week.
+    expect(d.splitWeeks).toEqual([
+      { employeeName: "Alex Citizen", weekOf: "2026-07-06", hoursElsewhere: 2 },
+      { employeeName: "Alex Citizen", weekOf: "2026-07-13", hoursElsewhere: 4 },
+    ]);
   });
 
   it("reports a week whose hours changed even when the record count did not", async () => {

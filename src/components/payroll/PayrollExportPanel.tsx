@@ -102,10 +102,6 @@ export default function PayrollExportPanel() {
   const blockers: string[] = [];
   if (settingsLoading) blockers.push("Your saved pay items are still loading.");
   if (settingsError) blockers.push(`Your saved pay items could not be loaded (${(settingsError as Error).message}). Nothing can be exported until they load.`);
-  for (const m of data?.mismatches ?? []) {
-    blockers.push(`${m.employeeName}: the week of ${auDate(m.weekStart)} was approved with ${unitsText(m.approvedHours)}h in ${m.approvedRecords} record(s), ` +
-      `but its attendance now holds ${unitsText(m.foundHours)}h in ${m.foundRecords}. Have it submitted and approved again, then export.`);
-  }
   const stale = !loadedFor || loading || loadedFor.start !== periodStart || loadedFor.end !== periodEnd;
   const file = built && {
     ...built,
@@ -348,6 +344,15 @@ function Notices({ data, warnings, linesAfterPeriod, periodEnd }: {
   data: PayrollExportData; warnings: string[]; linesAfterPeriod: number; periodEnd: string;
 }) {
   const items: string[] = [];
+  for (const m of data.mismatches) {
+    items.push(`${m.employeeName}: the week of ${auDate(m.weekStart)} is NOT in the file. It was approved with ${unitsText(m.approvedHours)}h ` +
+      `in ${m.approvedRecords} record(s), but its attendance now holds ${unitsText(m.foundHours)}h in ${m.foundRecords} ` +
+      "(changed after approval, or approved at the rostered hours). Pay that week by hand, or have staff correct its attendance to match what was approved and export again.");
+  }
+  for (const w of data.splitWeeks) {
+    items.push(`${w.employeeName}: the week of Monday ${auDate(w.weekOf)} also has ${unitsText(w.hoursElsewhere)}h on another timesheet, ` +
+      "so the check for overtime over 38 hours in that week only sees this file's hours. Check that week's overtime by hand.");
+  }
   for (const n of data.notApproved) items.push(`${n.employeeName}: the week of ${auDate(n.weekStart)} is ${n.status}, not approved, so it is not in the file.`);
   for (const x of data.excluded) items.push(`${x.employeeName}: left out (${x.reason}).`);
   items.push(...warnings);
