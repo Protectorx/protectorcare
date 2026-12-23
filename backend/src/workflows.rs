@@ -5,7 +5,7 @@
 //! trusted whatever record the caller sent).
 //!
 //! A run: the schema's own bookkeeping first (`dispatch_workflow_events()`, which since migration
-//! `20261223184800` no longer posts anything: it settles events the old dispatcher left behind, queues
+//! `20261224000700` no longer posts anything: it settles events the old dispatcher left behind, queues
 //! `invoice_overdue` for unpaid invoices past due, and removes finished events after 30 days); then batches of due
 //! events are claimed (`for update skip locked`; at most 20 a batch, 5 of any one organisation, taken in turn
 //! across organisations rather than oldest first) while the run's 90 seconds last, up to 500 events. Four
@@ -21,7 +21,7 @@
 //! up and tells the workflows' authors).
 //!
 //! **Only what `save_workflow` would have saved runs.** The tables can be written around `save_workflow` (by a
-//! manager through the data API; migration `20261223185700` closes them to everyone else), so the engine checks
+//! manager through the data API; migration `20261224000800` closes them to everyone else), so the engine checks
 //! again, at each event: a workflow runs only while its author is a member of the organisation holding the
 //! manager, company_admin or platform_admin role (otherwise it is logged as not run, with why); at most 25
 //! active workflows a trigger are run, the oldest first (`save_workflow` sets no such limit, so each one past

@@ -75,7 +75,7 @@ impl PortedFunctions for Scheduled {
                 "deliver-webhooks" => crate::webhooks::deliver_due(&state).await.map(|_| ()),
                 "load-public-holidays" => crate::holidays::load(&state).await.map(|_| ()),
                 "check-rate-updates" => crate::rate_watch::check(&state).await.map(|_| ()),
-                // the `dispatch-workflow-events` job (migration 20261223184800 points it here)
+                // the `dispatch-workflow-events` job (migration 20261224000700 points it here)
                 "execute-workflow" => crate::workflows::run(&state).await.map(|_| ()),
                 "refresh-provider-register" => match crate::provider_register::refresh(&state).await {
                     Ok(Refresh::Ran(refreshed)) if refreshed.failures.is_empty() => Ok(()),

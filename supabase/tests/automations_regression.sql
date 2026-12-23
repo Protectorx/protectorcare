@@ -130,7 +130,7 @@ begin
   select count(*) into v_n from public.workflow_event_outbox where tenant_id = v_t and trigger_type = 'invoice_overdue';
   if v_n <> 1 then fails := fails || coalesce('[E10 overdue duplicated ' || v_n || '] ', '[automations_regression.sql:131 failure (message had a NULL part)]'); end if;
 
-  -- dispatch (20261223184800): bookkeeping only. The service's job runner claims and runs the events
+  -- dispatch (20261224000700): bookkeeping only. The service's job runner claims and runs the events
   -- (backend/src/workflows.rs); nothing is posted, whatever the vault holds, so no request carrying the
   -- service key is ever queued, and the events stay pending for the service.
   select count(*) into v_n from net.http_request_queue;

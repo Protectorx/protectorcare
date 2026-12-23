@@ -146,7 +146,7 @@
 --   N  returned null
 --   ?  another error (see the message)
 -- Personas, in order: anon, signup, family, client, partner, entity, worker_a, viewer_a, manager_a, company_admin_a, auditor, prtcas_operator, platform_admin, manager_b, worker_b, company_admin_b
--- HAND EDIT (20261223185700_workflows_built_only_by_managers; the generator is not in the repo): the expected letters
+-- HAND EDIT (20261224000800_workflows_built_only_by_managers; the generator is not in the repo): the expected letters
 -- of 14 probes on workflows and workflow_actions (3610 to 3615, 3623 to 3630) were re-pinned to what the database built
 -- from the migrations now answers. Only a manager, a company_admin or a platform_admin writes these tables now, so the
 -- partner, worker_a and viewer_a personas (and worker_b, on B's rows) get 'k' (the builders_only_* policy) on inserts

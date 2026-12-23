@@ -1,4 +1,4 @@
--- 20261223185700_workflows_built_only_by_managers: workflows and workflow_actions are written only by a manager, a
+-- 20261224000800_workflows_built_only_by_managers: workflows and workflow_actions are written only by a manager, a
 -- company_admin or a platform_admin of the organisation, directly or through save_workflow; every member still reads
 -- them. Runs in CI against a database built from migrations; everything is rolled back.
 --

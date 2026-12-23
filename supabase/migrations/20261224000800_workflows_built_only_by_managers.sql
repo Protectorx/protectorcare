@@ -4,7 +4,7 @@
 -- save_workflow() has refused anyone else since 20260929020000, but it is SECURITY INVOKER and the tables' own
 -- policies ("Tenant isolation", "Tenant isolation via workflow", the auditor blocks) let any other member of the
 -- organisation (an employee, a viewer, a family or participant portal login) insert, change or delete workflows and
--- actions directly through the data API. Since the Rust service runs workflow events (20261223184800), such rows
+-- actions directly through the data API. Since the Rust service runs workflow events (20261224000700), such rows
 -- would run: a webhook to an address of the writer's choosing with each new record, emails from the organisation's
 -- sending name, notifications and tasks with the writer's text. workflow_actions has no author column, so an action
 -- of a manager's workflow could be pointed elsewhere without trace.

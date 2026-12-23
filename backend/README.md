@@ -441,7 +441,7 @@ Before switching it on:
       official provider registers, also run by the Admin page's button; see "Server-side functions". A source
       that fails makes the run a failure, with the reasons recorded.
     - `dispatch-workflow-events` (`execute-workflow`, `src/workflows.rs`): tenant workflows. Migration
-      `20261223184800_workflow_events_run_by_the_service` (applied to the development database; production
+      `20261224000700_workflow_events_run_by_the_service` (applied to the development database; production
       apply is the owner's step, with the switch to this service) makes the job's command a single post to
       `/functions/v1/execute-workflow` that carries no key, which this runner never sends but replaces with
       the call here, and makes `dispatch_workflow_events()` bookkeeping only: it settles events the old
@@ -469,7 +469,7 @@ Before switching it on:
         remaining places and time. (Under the edge function each event was its own request; run one after
         another here, a single organisation with slow or dead receivers would otherwise take every run.)
       - **Only what `save_workflow` would have saved runs.** Migration
-        `20261223185700_workflows_built_only_by_managers` lets only a manager, a company_admin or a
+        `20261224000800_workflows_built_only_by_managers` lets only a manager, a company_admin or a
         platform_admin write `workflows` and `workflow_actions` (before it, any member, an employee, a viewer
         or a family login included, could write them through the data API, around `save_workflow`'s rule).
         A manager can still write them directly, so the engine also checks, at every event: a workflow runs
@@ -540,7 +540,7 @@ Before switching it on:
     document is marked as reminded).
 - Three jobs that do run post from inside their functions: `sweep-unscanned-uploads` (uploads stay pending
   their scan), `shift-swap-sms` and `billing-grace-notices`. (`dispatch-workflow-events` did too, until
-  migration `20261223184800`.) Several triggers post too. Each such post is a row in
+  migration `20261224000700`.) Several triggers post too. Each such post is a row in
   `net.http_request_queue` that nothing sends, and each row carries the service key in its headers. Keep the
   vault's `supabase_url` and `service_role_key` unset on this stack (most of these then do nothing), and empty
   that table before anything is ever pointed at it.
