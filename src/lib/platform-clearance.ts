@@ -39,3 +39,21 @@ export function platformScreeningLabel(r: Pick<PlatformWorkerRow, "screening_sta
   }
   return label;
 }
+
+/** The result of broadcast_shift_offer; held_back counts workers the platform clearance rule kept out. */
+export interface BroadcastResult {
+  offered: number;
+  held_back?: number;
+}
+
+/** The staff message after a broadcast: how many were offered, and how many the clearance rule held back and why. */
+export function broadcastResultMessage(d: BroadcastResult | null | undefined): { text: string; heldBack: number } {
+  const offered = d?.offered ?? 0;
+  const heldBack = d?.held_back ?? 0;
+  let text = `Offer sent to ${offered} worker${offered === 1 ? "" : "s"}.`;
+  if (heldBack > 0) {
+    text += ` ${heldBack} not offered: from ${PLATFORM_CLEARANCE_FROM.label} a worker providing NDIS supports through the`
+      + " Protector & Care platform needs a current NDIS worker screening clearance (an application in process is not enough).";
+  }
+  return { text, heldBack };
+}

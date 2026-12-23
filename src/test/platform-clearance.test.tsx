@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { PLATFORM_CLEARANCE_FROM, platformScreeningLabel, type PlatformWorkerRow } from "@/lib/platform-clearance";
+import { PLATFORM_CLEARANCE_FROM, broadcastResultMessage, platformScreeningLabel, type PlatformWorkerRow } from "@/lib/platform-clearance";
 
 const MIGRATION = readFileSync(join(process.cwd(), "supabase/migrations/20261223235300_platform_worker_clearance.sql"), "utf8");
 
@@ -18,6 +18,21 @@ describe("platform clearance rule", () => {
     expect(platformScreeningLabel({ screening_state: null, expiry_date: null })).toBe("No screening record");
     expect(platformScreeningLabel({ screening_state: "in_process_s14", expiry_date: null })).toBe("Application in process");
     expect(platformScreeningLabel({ screening_state: "cleared", expiry_date: "2028-06-30" })).toBe("Cleared until 30 Jun 2028");
+  });
+  it("says how many a broadcast held back, and why", () => {
+    expect(broadcastResultMessage({ offered: 2 })).toEqual({ text: "Offer sent to 2 workers.", heldBack: 0 });
+    expect(broadcastResultMessage({ offered: 1, held_back: 0 }).text).toBe("Offer sent to 1 worker.");
+    const m = broadcastResultMessage({ offered: 0, held_back: 3 });
+    expect(m.heldBack).toBe(3);
+    expect(m.text).toBe("Offer sent to 0 workers. 3 not offered: from 1 January 2027 a worker providing NDIS supports through the"
+      + " Protector & Care platform needs a current NDIS worker screening clearance (an application in process is not enough).");
+    expect(broadcastResultMessage(null).text).toBe("Offer sent to 0 workers.");
+  });
+  it("the broadcast dialog shows that message, and the migration returns held_back", () => {
+    const dialog = readFileSync(join(process.cwd(), "src/components/schedule/BroadcastDialog.tsx"), "utf8");
+    expect(dialog).toContain("const m = broadcastResultMessage(d);");
+    expect(dialog).toContain("if (m.heldBack > 0) toast.warning(m.text); else toast.success(m.text);");
+    expect(MIGRATION).toContain("''held_back'', v_held");
   });
 });
 
