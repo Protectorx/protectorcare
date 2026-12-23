@@ -90,9 +90,14 @@
 //!   token refused (409 `in_progress`) until that try's time is up (about 30 seconds for a 2 MB logo), and the form
 //!   says only that the upload failed: a newer try could take the stalled one's place, or the form could try the
 //!   same address again after a pause on 409 `in_progress` and 503 `busy`.
-//! - [`remove_in`]: take a file's row and its scan entry out, as the service, in a transaction the function has
-//!   open (with its own rows); once that is committed, [`RemovedFile::remove_bytes`] takes the bytes out of the
-//!   store.
+//!   (The worker phone's uploads take one of these only once the worker's PIN session has been checked, and at
+//!   most two per worker.)
+//! - [`remove_in`], inside a transaction the function has open as the service, and [`remove_as_service`], in one
+//!   of its own: take a file's row out, then (once that is committed) its bytes. Its upload scan entry stays, as
+//!   for any file removed through the storage routes: it is the record of what the scanner found in those bytes
+//!   (an "infected" verdict above all), and nothing that removes the file may take that away. The function must
+//!   already have established that the file may go (for a path read from a row, by the rules in `storage_path`);
+//!   the same checks of the bucket and name as for storing apply ([`Removable`], the only way to name one).
 //!
 //! None of them ever returns the database's or the store's own error text: [`FileError`] says what kind of
 //! failure it was, and the cause is logged.
@@ -1425,35 +1430,43 @@ pub(crate) struct RemovedFile {
     version: Option<String>,
 }
 
-/// Take a file's row out of `storage.objects`, and its upload scan entry, inside a transaction the function has
-/// open as the service, so that they go together with the function's own changes or not at all. `None` when there
-/// is no such file. Once the transaction is committed, [`RemovedFile::remove_bytes`] takes the bytes out of the
-/// store; until then nothing can reach them but nothing is lost either.
+/// A file a server-side function may remove: a bucket and a name of the shapes this service stores (the same
+/// checks as for storing). The only way to name a file to [`remove_in`].
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Removable {
+    bucket: String,
+    name: String,
+}
+
+impl Removable {
+    /// `None` for a bucket or name this service never stores (one that could be read as another path).
+    pub(crate) fn new(bucket: &str, name: &str) -> Option<Self> {
+        (plain_bucket(bucket) && plain_name(name)).then(|| Self {
+            bucket: bucket.to_string(),
+            name: name.to_string(),
+        })
+    }
+}
+
+/// Take a file's row out of `storage.objects` inside a transaction the function has open as the service, so that
+/// it goes together with the function's own changes or not at all. `None` when there is no such file. Its upload
+/// scan entry is left as it is: the record of what the scanner found in those bytes stays whatever becomes of
+/// them (the schema's trigger puts it back to waiting if a file is ever stored under the name again). Once the
+/// transaction is committed, [`RemovedFile::remove_bytes`] takes the bytes out of the store; until then nothing
+/// can reach them but nothing is lost either.
 pub(crate) async fn remove_in(
     tx: &mut Transaction<'_, Postgres>,
-    bucket: &str,
-    name: &str,
+    file: &Removable,
 ) -> Result<Option<RemovedFile>, sqlx::Error> {
-    if !(plain_bucket(bucket) && plain_name(name)) {
-        return Ok(None);
-    }
     let removed: Option<(Option<String>,)> = sqlx::query_as(
         "delete from storage.objects where bucket_id = $1 and name = $2 collate \"C\" returning version",
     )
-    .bind(bucket)
-    .bind(name)
+    .bind(&file.bucket)
+    .bind(&file.name)
     .fetch_optional(&mut **tx)
     .await?;
-    if removed.is_some() {
-        // the scan is of bytes that are going: a file stored under the name later is entered afresh
-        sqlx::query("delete from public.upload_scans where bucket = $1 and path = $2 collate \"C\"")
-            .bind(bucket)
-            .bind(name)
-            .execute(&mut **tx)
-            .await?;
-    }
     Ok(removed.map(|(version,)| RemovedFile {
-        bucket: bucket.to_string(),
+        bucket: file.bucket.clone(),
         version,
     }))
 }
@@ -1950,6 +1963,30 @@ async fn upload_signed(
     task.await.map_err(|_| ApiError::Internal)?
 }
 
+/// Remove a file as the service, for a server-side function that has itself established that the file may go: its
+/// row in a transaction of its own ([`remove_in`], with the same checks of the bucket and name as
+/// [`store_as_service`]; its scan entry stays), then, once that is committed, its bytes. `Ok(false)` when there is
+/// no such file (or the name is not one this service ever stores). Finished even if the caller goes away
+/// meanwhile.
+pub(crate) async fn remove_as_service(state: &AppState, bucket: &str, name: &str) -> Result<bool, FileError> {
+    Store::of(state).ok_or(FileError::NotSetUp)?;
+    let Some(file) = Removable::new(bucket, name) else {
+        return Ok(false);
+    };
+    let owned = state.clone();
+    let task = tokio::spawn(async move {
+        let mut tx = service_tx(&owned).await?;
+        let removed = remove_in(&mut tx, &file).await?;
+        tx.commit().await?;
+        let Some(removed) = removed else {
+            return Ok(false);
+        };
+        removed.remove_bytes(&owned).await;
+        Ok::<_, FileError>(true)
+    });
+    task.await.map_err(|_| FileError::Unavailable)?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1997,6 +2034,36 @@ mod tests {
             &"a".repeat(64),
         ] {
             assert!(!plain_bucket(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_function_may_name_for_removal_only_what_could_have_been_stored() {
+        let bucket = "qualification-documents";
+        let removable = Removable::new(bucket, "t/e/q/1712345678901-cert.pdf").unwrap();
+        assert_eq!(
+            removable,
+            Removable {
+                bucket: bucket.into(),
+                name: "t/e/q/1712345678901-cert.pdf".into()
+            }
+        );
+        for name in [
+            "",
+            "/t/e/x.pdf",
+            "t/e/",
+            "t//x.pdf",
+            "t/e/../other/x.pdf",
+            "../x.pdf",
+            "t/./x.pdf",
+            "t\\e\\x.pdf",
+            "t/e/x\n.pdf",
+            "t/e/x-\u{202E}fdp.exe",
+        ] {
+            assert_eq!(Removable::new(bucket, name), None, "{name:?}");
+        }
+        for bucket in ["", "sign", "a/b", "qualification_documents", "../files"] {
+            assert_eq!(Removable::new(bucket, "t/e/x.pdf"), None, "{bucket:?}");
         }
     }
 

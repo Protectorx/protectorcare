@@ -10,7 +10,7 @@ import { useWorkerSession } from "@/contexts/WorkerSessionContext";
 import { usePaySettings, useSetVoluntarySuper } from "@/hooks/use-worker-mobile";
 import { usePaymentSummaries, useWorkerProfile, type ProfileQual } from "@/hooks/use-worker-profile";
 import { biometricEnrolled, disableBiometric, enrolBiometric, platformAuthenticatorAvailable } from "@/lib/biometric-unlock";
-import { complianceSummary, docRow, employmentLabel, fyLabel, qualLabel, qualRow, suburbOf } from "@/lib/worker-profile";
+import { complianceSummary, docRow, employmentLabel, fyLabel, qualCheckRow, qualLabel, qualRow, suburbOf } from "@/lib/worker-profile";
 import { money } from "@/lib/worker-work";
 import { SUPER_OPTIONS } from "@/lib/worker-mobile";
 import { BankForm, SuperForm } from "@/components/mobile/BankSuperForms";
@@ -133,7 +133,9 @@ export default function Profile() {
     : sec === "quals" ? p.qualifications.flatMap((q) => {
       const r = qualRow(q);
       const out: Row[] = [{ k: qualLabel(q.type), v: r.v, tag: r.tag, cls: r.cls }];
-      if (q.ai_read) out.push({ k: "↳ AI read from upload", v: q.ai_read.expiry_date ? `expires ${dmy(q.ai_read.expiry_date)}` : "no expiry found", tag: q.verified ? "Verified" : "Awaiting manager check", cls: q.verified ? "tag-neutral" : "tag-outline" });
+      // the manager's check, for any certificate on file: a new upload clears it
+      const check = qualCheckRow(q);
+      if (check) out.push(check);
       return out;
     })
     : sec === "tax" ? (tax.data ? [

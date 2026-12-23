@@ -21,7 +21,10 @@
 --      calls; participant-reports (service role) still writes
 --   Q  employee_qualifications: set_qualification_document_url (SECURITY DEFINER) refuses B's certificate, and another
 --      employee's folder, for A's staff and the worker; QualificationDialog's own path and its removal still work;
---      direct writes, an employee move under an unchanged path; legacy rows stay editable; the service role writes
+--      direct writes, an employee move under an unchanged path; legacy rows stay editable; the service role writes.
+--      Since 20261223194000 a client's own write never sets document_url at all (trg_tick_and_file_guard, which runs
+--      after this guard): a path outside the row's folder is still refused here, as 'path'; the row's own folder is
+--      refused by that guard ('server') instead of written
 --   C  document_compliance: another tenant's folder is refused; the tenant's own still inserts and updates
 --   I  pm_invoice_intake: create_pm_invoice_intake (SECURITY DEFINER) refuses another plan manager's invoice;
 --      PmInvoiceIntakePanel's create + attach and an own-folder create still work; a definer move of the intake to
@@ -445,7 +448,9 @@ begin
   end loop;
   perform pg_temp.sp_check('Q3 manager_a adds a qualification with its own folder',
     pg_temp.sp_try('authenticated', v_mgr, format('insert into public.employee_qualifications (id, tenant_id, employee_id, qualification_type, expiry_date, document_url, created_by) values (%2$L, %1$L, %3$L, %4$L, current_date + 100, %5$L, %6$L)',
-      v_ta, '0d0d0d0d-0000-4000-8000-000000000001', v_e, 'police_check', v_ta || '/' || v_e || '/0d0d0d0d-0000-4000-8000-000000000001/1-p.pdf', v_mgr)), 'rows:1');
+      v_ta, '0d0d0d0d-0000-4000-8000-000000000001', v_e, 'police_check', v_ta || '/' || v_e || '/0d0d0d0d-0000-4000-8000-000000000001/1-p.pdf', v_mgr)),
+    -- the path passes this guard; since 20261223194000 the file is set only through set_qualification_document_url
+    'err:42501:server');
   perform pg_temp.sp_check('Q3 manager_a points A''s qualification at B''s certificate (the guard''s refusal)',
     pg_temp.sp_try('authenticated', v_mgr, format('update public.employee_qualifications set document_url = %L where id = %L', v_b_path, v_q)), 'err:42501:path');
   -- an employee move under an unchanged path; a legacy row
@@ -604,7 +609,10 @@ begin
     'err:42501:path');
   perform pg_temp.sp_check('Z2 role authenticated with a JWT that carries no role stores its own path',
     pg_temp.sp_try('authenticated', v_mgr, format('update public.employee_qualifications set document_url = %L where id = %L',
-      pg_temp.sp_id('ta') || '/' || pg_temp.sp_id('employee_a') || '/' || v_q || '/3-x.pdf', v_q), false, false), 'rows:1');
+      pg_temp.sp_id('ta') || '/' || pg_temp.sp_id('employee_a') || '/' || v_q || '/3-x.pdf', v_q), false, false),
+    -- judged by this guard and passed (no 'path'); since 20261223194000 trg_tick_and_file_guard, which judges the role,
+    -- refuses a client's own write of the file
+    'err:42501:server');
   -- a session with no JWT (a migration, a cron job) is not judged
   perform set_config('request.jwt.claims', null, true);
   update public.employee_qualifications set document_url = v_b_path where id = v_q;

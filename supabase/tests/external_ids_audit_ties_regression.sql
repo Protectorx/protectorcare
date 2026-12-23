@@ -564,6 +564,7 @@ begin
       'timesheet_approved', 'timesheet_rejected', 'user_mfa_disabled', 'user_mfa_enabled', 'user_role_granted',
       'user_role_revoked', 'worker_onboarding_approved', 'worker_onboarding_changes_requested', 'funder_payment_recorded', 'subcontractor_claim_reopened', 'ai_connection_unreadable',
       'print_document_opened',               -- the Rust service's print-document (as the service), 20261217100000
+      'worker_qualification_document_uploaded', -- the Rust service's worker-mobile-qualification-upload (as the service), and set_qualification_document_url (A8 sees it), 20261223194000
       -- task #23: the literals of definer writers A8 cannot parse, each with its SECURITY DEFINER writer
       'ai_auto_act_mistake',                 -- prtcas_ai_record_mistake
       'auditor_consent_bypass',              -- auditor_open_participant

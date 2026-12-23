@@ -338,7 +338,8 @@ fn decode_file(encoded: &str) -> Decoded {
 }
 
 /// One of a user's requests in progress that may be large; given back when dropped. Counted across every function
-/// that takes one (participant reports, the NDIS price guide import).
+/// that takes one (participant reports, the NDIS price guide import; the worker phone's uploads, by the worker's
+/// employee id).
 pub(super) struct UserShare {
     held: Arc<Mutex<HashMap<Uuid, usize>>>,
     user: Uuid,
