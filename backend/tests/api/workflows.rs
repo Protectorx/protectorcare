@@ -5,8 +5,7 @@
 //! The job's bookkeeping (`dispatch_workflow_events()`) is global, and the runner's own run takes every due event,
 //! so these tests take turns.
 
-mod common;
-mod jobs_world;
+use crate::jobs_world;
 
 use hmac::{Hmac, KeyInit, Mac};
 use jobs_world::{Site, World, serve};
@@ -32,8 +31,10 @@ struct Flows {
     inside: String,
     tenant: Uuid,
     other: Uuid,
-    /// A manager who builds the workflows, a member they are about, and someone of another organisation.
+    /// A manager who builds the workflows, an administrator who may also manage the webhook endpoints, a member
+    /// they are about, and someone of another organisation.
     author: Uuid,
+    admin_author: Uuid,
     member: Uuid,
     outsider: Uuid,
 }
@@ -48,6 +49,7 @@ impl std::ops::Deref for Flows {
 const QUICK: Limits = Limits {
     event: Duration::from_secs(20),
     webhook: Duration::from_secs(3),
+    ..Limits::DEFAULT
 };
 
 async fn flows() -> Flows {
@@ -64,6 +66,7 @@ async fn flows() -> Flows {
     let tenant = w.tenant("Jobs Care <Co>").await;
     let other = w.tenant("Jobs Elsewhere").await;
     let author = w.person(Some(tenant), &["manager"]).await.id;
+    let admin_author = w.person(Some(tenant), &["company_admin"]).await.id;
     let member = w.person(Some(tenant), &["employee"]).await.id;
     let outsider = w.person(Some(other), &["manager"]).await.id;
     Flows {
@@ -74,6 +77,7 @@ async fn flows() -> Flows {
         tenant,
         other,
         author,
+        admin_author,
         member,
         outsider,
     }
@@ -92,11 +96,22 @@ impl Flows {
         author: Option<Uuid>,
         actions: &[(&str, Value)],
     ) -> (Uuid, Vec<Uuid>) {
+        self.workflow_in(self.tenant, name, trigger, author, actions).await
+    }
+
+    async fn workflow_in(
+        &self,
+        tenant: Uuid,
+        name: &str,
+        trigger: &str,
+        author: Option<Uuid>,
+        actions: &[(&str, Value)],
+    ) -> (Uuid, Vec<Uuid>) {
         let id: Uuid = sqlx::query_scalar(
             "insert into public.workflows (tenant_id, name, trigger_type, is_active, created_by) \
              values ($1, $2, $3::workflow_trigger, true, $4) returning id",
         )
-        .bind(self.tenant)
+        .bind(tenant)
         .bind(name)
         .bind(trigger)
         .bind(author)
@@ -123,11 +138,15 @@ impl Flows {
 
     /// An event as the schema's triggers queue one.
     async fn event(&self, trigger: &str, record: Value, actor: Option<Uuid>) -> Uuid {
+        self.event_in(self.tenant, trigger, record, actor).await
+    }
+
+    async fn event_in(&self, tenant: Uuid, trigger: &str, record: Value, actor: Option<Uuid>) -> Uuid {
         sqlx::query_scalar(
             "insert into public.workflow_event_outbox (tenant_id, trigger_type, record, actor_user_id) \
              values ($1, $2::workflow_trigger, $3, $4) returning id",
         )
-        .bind(self.tenant)
+        .bind(tenant)
         .bind(trigger)
         .bind(record)
         .bind(actor)
@@ -205,8 +224,10 @@ async fn every_action_of_an_event_runs_once() {
     let (wf, actions) = f
         .workflow(
             "Welcome <b>task</b>",
-            "task_created",
-            Some(f.author),
+            // (a task_created workflow would run again for the task it makes: see the chain's own test)
+            "deal_created",
+            // an administrator, who may manage the webhook endpoints: the post is signed with the endpoint's secret
+            Some(f.admin_author),
             &[
                 ("send_notification", json!({})),
                 ("create_task", json!({})),
@@ -225,8 +246,8 @@ async fn every_action_of_an_event_runs_once() {
         .unwrap();
     f.site.answer("/in", 204, "");
     let task = Uuid::new_v4();
-    let record = json!({ "id": task, "title": "Call Sam", "assigned_to": f.member, "created_by": f.author });
-    let event = f.event("task_created", record.clone(), None).await;
+    let record = json!({ "id": task, "title": "Call Sam", "assigned_to": f.member, "created_by": f.admin_author });
+    let event = f.event("deal_created", record.clone(), None).await;
 
     let ran = f.run(QUICK).await;
     assert_eq!((ran.done, ran.retrying, ran.failed), (1, 0, 0), "{ran:?}");
@@ -242,11 +263,11 @@ async fn every_action_of_an_event_runs_once() {
         f.notifications(f.member).await,
         [(
             "Workflow: Welcome <b>task</b>".to_string(),
-            Some("Triggered by task created: Call Sam".to_string()),
-            Some("/projects".to_string())
+            Some("Triggered by deal created: Call Sam".to_string()),
+            Some("/crm".to_string())
         )]
     );
-    // the task, for the same person, one level deeper in the chain
+    // the task, for the same person
     let (title, assignee, description): (String, Option<Uuid>, Option<String>) =
         sqlx::query_as("select title, assigned_to, description from public.tasks where tenant_id = $1")
             .bind(f.tenant)
@@ -259,15 +280,6 @@ async fn every_action_of_an_event_runs_once() {
         description.as_deref(),
         Some("Auto-created by workflow \"Welcome <b>task</b>\"")
     );
-    let (depth,): (i32,) = sqlx::query_as(
-        "select depth from public.workflow_event_outbox where tenant_id = $1 and id <> $2 and trigger_type = 'task_created'",
-    )
-    .bind(f.tenant)
-    .bind(event)
-    .fetch_one(&f.admin)
-    .await
-    .unwrap();
-    assert_eq!(depth, 1);
     // the email, with an id that is the same for every try of this event
     let emails = f.emails(&format!("workflow-{event}-{wf}-2")).await;
     assert_eq!(emails.len(), 1);
@@ -277,7 +289,7 @@ async fn every_action_of_an_event_runs_once() {
     assert_eq!(email["subject"], "Workflow: Welcome <b>task</b>");
     assert_eq!(
         email["html"],
-        "<p>The workflow <strong>Welcome &lt;b&gt;task&lt;/b&gt;</strong> ran because of task created: Call Sam.</p>"
+        "<p>The workflow <strong>Welcome &lt;b&gt;task&lt;/b&gt;</strong> ran because of deal created: Call Sam.</p>"
     );
     assert_eq!(email["email_category"], "crm");
     assert_eq!(email["tenant_id"], json!(f.tenant));
@@ -287,10 +299,10 @@ async fn every_action_of_an_event_runs_once() {
     let (method, path, headers, body) = &hooks[0];
     assert_eq!((method.as_str(), path.as_str()), ("POST", "/in"));
     assert!(verify("whsec_jobs", headers["x-signature"].to_str().unwrap(), body));
-    assert_eq!(headers["x-webhook-event"], "task_created");
+    assert_eq!(headers["x-webhook-event"], "deal_created");
     assert_eq!(headers["x-delivery-id"].to_str().unwrap(), format!("{event}-{wf}-3"));
     let sent: Value = serde_json::from_slice(body).unwrap();
-    assert_eq!(sent["event"], "task_created");
+    assert_eq!(sent["event"], "deal_created");
     assert_eq!(sent["workflow"], "Welcome <b>task</b>");
     assert_eq!(sent["tenant_id"], json!(f.tenant));
     assert_eq!(sent["record"], record);
@@ -409,6 +421,7 @@ async fn an_event_tried_again_runs_only_the_actions_not_yet_done() {
     let cut_short = Limits {
         event: Duration::from_secs(1),
         webhook: Duration::from_secs(10),
+        ..Limits::DEFAULT
     };
     let ran = f.run(cut_short).await;
     assert_eq!(ran.retrying, 1, "{ran:?}");
@@ -511,7 +524,7 @@ async fn nobody_outside_the_organisation_is_notified_or_given_a_task() {
         .unwrap();
     assert_eq!(other_tasks, 0);
 
-    // with no author and only outsiders named: nobody is notified, and the workflow says why
+    // with no author: not run at all (nobody is notified), and the workflow says why
     let (orphan, _) = f
         .workflow(
             "No author",
@@ -527,23 +540,14 @@ async fn nobody_outside_the_organisation_is_notified_or_given_a_task() {
             Some(f.outsider),
         )
         .await;
-    assert_eq!(
-        f.run(QUICK).await.done,
-        1,
-        "a recipient that cannot be found is not tried again"
-    );
+    let ran = f.run(QUICK).await;
+    assert_eq!((ran.done, ran.refused), (1, 1), "{ran:?}");
     assert_eq!(f.outbox(event).await.0, "done");
     assert!(f.notifications(f.outsider).await.is_empty());
     let logged = f.logs(orphan, event).await;
     assert_eq!(logged.len(), 1);
-    assert_eq!(logged[0].0, "partial");
-    assert!(
-        logged[0]
-            .1
-            .as_deref()
-            .unwrap()
-            .starts_with("action 1 (send_notification): no recipient")
-    );
+    assert_eq!(logged[0].0, "error");
+    assert!(logged[0].1.as_deref().unwrap().starts_with("not run: its author"));
     f.done().await;
 }
 
@@ -793,5 +797,390 @@ async fn the_job_posts_nothing_and_is_run_here() {
     assert_eq!(outcomes, [(name, Outcome::Succeeded)]);
     assert_eq!(f.outbox(event).await.0, "done");
     assert_eq!(f.notifications(f.author).await.len(), 1);
+    f.done().await;
+}
+
+#[tokio::test]
+async fn only_what_save_workflow_would_have_saved_runs() {
+    let _turn = TURN.lock().await;
+    let f = flows().await;
+    // Written straight into the tables, as the data API allowed any member to: by an employee, by a manager of
+    // another organisation, and by a manager who is then no longer one.
+    let employee = f.member;
+    let (by_employee, _) = f
+        .workflow(
+            "By an employee",
+            "employee_added",
+            Some(employee),
+            &[("call_webhook", json!({ "url": f.url("/stolen") }))],
+        )
+        .await;
+    let (by_outsider, _) = f
+        .workflow(
+            "By an outsider",
+            "employee_added",
+            Some(f.outsider),
+            &[("send_notification", json!({}))],
+        )
+        .await;
+    let demoted = f.person(Some(f.tenant), &["manager"]).await.id;
+    let (by_demoted, _) = f
+        .workflow(
+            "By a former manager",
+            "employee_added",
+            Some(demoted),
+            &[("send_notification", json!({}))],
+        )
+        .await;
+    // a manager's, written directly: eleven actions, settings save_workflow would have cut down, a long name
+    let long_name = format!("Jobs {}", "n".repeat(400));
+    let to = format!("jobs-{}@example.test", f.tag);
+    let mut actions: Vec<(&str, Value)> = vec![(
+        "send_email",
+        json!({ "to": to, "cc": "someone@elsewhere.example.com", "html": "<p>chosen</p>" }),
+    )];
+    for _ in 0..10 {
+        actions.push(("send_notification", json!({})));
+    }
+    let (by_manager, manager_actions) = f.workflow(&long_name, "employee_added", Some(f.author), &actions).await;
+    f.site.answer("/stolen", 200, "");
+    // the former manager is now only an employee
+    f.quietly(
+        "update public.user_roles set role = 'employee' where user_id = $1 and role = 'manager'",
+        &[demoted],
+        &[],
+    )
+    .await;
+
+    let event = f
+        .event(
+            "employee_added",
+            json!({ "id": Uuid::new_v4(), "full_name": "New Hire", "created_by": f.author }),
+            None,
+        )
+        .await;
+    let ran = f.run(QUICK).await;
+    assert_eq!((ran.done, ran.refused), (1, 3), "{ran:?}");
+    // nothing of the three was done, and each says why
+    assert_eq!(f.site.asked("/stolen"), 0);
+    for workflow in [by_employee, by_outsider, by_demoted] {
+        let logged = f.logs(workflow, event).await;
+        assert_eq!(logged.len(), 1, "{logged:?}");
+        assert_eq!(logged[0].0, "error");
+        assert!(logged[0].1.as_deref().unwrap().starts_with("not run: its author"));
+    }
+    // the manager's ran: its first ten actions only, its name as save_workflow keeps it, and of the email's
+    // settings only the recipient
+    let (_, _, _, results) = f.outbox(event).await;
+    assert_eq!(results.as_object().unwrap().len(), 10);
+    assert!(results.get(manager_actions[10].to_string()).is_none());
+    let told = f.notifications(f.author).await;
+    assert_eq!(told.len(), 9);
+    assert_eq!(told[0].0, format!("Workflow: {}", &long_name[..200]));
+    let emails = f.emails(&format!("workflow-{event}-{by_manager}-0")).await;
+    assert_eq!(emails.len(), 1);
+    assert_eq!(emails[0]["to"], json!(to));
+    assert!(emails[0].get("cc").is_none());
+    assert!(!emails[0]["html"].as_str().unwrap().contains("chosen"));
+    assert_eq!(f.logs(by_manager, event).await, [("success".to_string(), None)]);
+    f.done().await;
+}
+
+#[tokio::test]
+async fn one_event_queues_at_most_twenty_emails() {
+    let _turn = TURN.lock().await;
+    let f = flows().await;
+    let to = format!("jobs-{}@example.test", f.tag);
+    let mut workflows = Vec::new();
+    for n in 0..3 {
+        let actions: Vec<(&str, Value)> = (0..10).map(|_| ("send_email", json!({ "to": to }))).collect();
+        workflows.push(
+            f.workflow(&format!("Mail {n}"), "deal_created", Some(f.author), &actions)
+                .await
+                .0,
+        );
+    }
+    let event = f.event("deal_created", json!({ "id": Uuid::new_v4() }), None).await;
+    assert_eq!(f.run(QUICK).await.done, 1);
+    let queued: i64 =
+        sqlx::query_scalar("select count(*) from pgmq.q_transactional_emails where message->>'message_id' like $1")
+            .bind(format!("workflow-{event}-%"))
+            .fetch_one(&f.admin)
+            .await
+            .unwrap();
+    assert_eq!(queued, 20);
+    assert_eq!(f.logs(workflows[1], event).await, [("success".to_string(), None)]);
+    let last = f.logs(workflows[2], event).await;
+    assert_eq!(last[0].0, "partial");
+    assert!(
+        last[0]
+            .1
+            .as_deref()
+            .unwrap()
+            .starts_with("action 1 (send_email): not sent: one event may send at most 20 emails")
+    );
+    f.done().await;
+}
+
+#[tokio::test]
+async fn a_workflow_is_signed_only_with_an_active_endpoint_and_an_author_who_manages_endpoints() {
+    let _turn = TURN.lock().await;
+    let f = flows().await;
+    f.site.answer("/active", 200, "");
+    f.site.answer("/off", 200, "");
+    for (path, active) in [("/active", true), ("/off", false)] {
+        sqlx::query(
+            "insert into public.webhook_endpoints (tenant_id, url, secret, is_active) values ($1, $2, 'whsec_jobs', $3)",
+        )
+        .bind(f.tenant)
+        .bind(f.url(path))
+        .bind(active)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    }
+    // an administrator's workflow to both addresses, and a manager's to the active one
+    f.workflow(
+        "Admin's",
+        "order_created",
+        Some(f.admin_author),
+        &[
+            ("call_webhook", json!({ "url": f.url("/active") })),
+            ("call_webhook", json!({ "url": f.url("/off") })),
+        ],
+    )
+    .await;
+    f.workflow(
+        "Manager's",
+        "order_created",
+        Some(f.author),
+        &[("call_webhook", json!({ "url": f.url("/active") }))],
+    )
+    .await;
+    f.event("order_created", json!({ "id": Uuid::new_v4() }), None).await;
+    assert_eq!(f.run(QUICK).await.done, 1);
+    let signed: Vec<(String, bool, String)> = f
+        .site
+        .requests()
+        .into_iter()
+        .map(|(_, path, headers, body)| {
+            let workflow = serde_json::from_slice::<Value>(&body).unwrap()["workflow"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let ok = headers
+                .get("x-signature")
+                .is_some_and(|h| verify("whsec_jobs", h.to_str().unwrap(), &body));
+            (path, ok, workflow)
+        })
+        .collect();
+    assert_eq!(
+        signed,
+        [
+            ("/active".to_string(), true, "Admin's".to_string()),
+            ("/off".to_string(), false, "Admin's".to_string()),
+            ("/active".to_string(), false, "Manager's".to_string()),
+        ]
+    );
+    f.done().await;
+}
+
+#[tokio::test]
+async fn a_database_failure_in_one_action_does_not_stop_the_others() {
+    let _turn = TURN.lock().await;
+    let f = flows().await;
+    // a task with this title cannot be written
+    let refused = format!("jobs-refuse-{}", f.tag);
+    let function = format!("jobs_refuse_{}", f.tag);
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "create function public.{function}() returns trigger language plpgsql as $f$ begin \
+           if new.title = 'Follow up: {refused}' then raise exception 'refused for the test'; end if; return new; end $f$"
+    )))
+    .execute(&f.admin)
+    .await
+    .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "create trigger {function} before insert on public.tasks for each row execute function public.{function}()"
+    )))
+    .execute(&f.admin)
+    .await
+    .unwrap();
+    let (first, first_actions) = f
+        .workflow(
+            "Task then notice",
+            "deal_stage_changed",
+            Some(f.author),
+            &[("create_task", json!({})), ("send_notification", json!({}))],
+        )
+        .await;
+    let (second, _) = f
+        .workflow(
+            "Notice",
+            "deal_stage_changed",
+            Some(f.author),
+            &[("send_notification", json!({}))],
+        )
+        .await;
+    let event = f
+        .event(
+            "deal_stage_changed",
+            json!({ "id": Uuid::new_v4(), "title": refused }),
+            None,
+        )
+        .await;
+    let ran = f.run(QUICK).await;
+    for sql in [
+        format!("drop trigger {function} on public.tasks"),
+        format!("drop function public.{function}()"),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&f.admin).await.unwrap();
+    }
+    assert_eq!(ran.retrying, 1, "{ran:?}");
+    let (status, _, error, results) = f.outbox(event).await;
+    assert_eq!(status, "pending");
+    assert_eq!(
+        error.as_deref(),
+        Some("\"Task then notice\" action 1 (create_task): the database failed while it ran")
+    );
+    // the failed task is not recorded; the notice after it, and the second workflow, ran
+    assert!(results.get(first_actions[0].to_string()).is_none());
+    assert_eq!(results[first_actions[1].to_string()], json!({ "ok": true }));
+    assert_eq!(f.notifications(f.author).await.len(), 2);
+    assert!(f.logs(first, event).await.is_empty());
+    assert_eq!(f.logs(second, event).await, [("success".to_string(), None)]);
+    // tried again, only the task is done
+    f.due(event).await;
+    assert_eq!(f.run(QUICK).await.done, 1);
+    assert_eq!(f.notifications(f.author).await.len(), 2);
+    assert_eq!(f.logs(first, event).await, [("success".to_string(), None)]);
+    f.done().await;
+}
+
+#[tokio::test]
+async fn a_run_takes_batch_after_batch_while_its_time_lasts() {
+    let _turn = TURN.lock().await;
+    let f = flows().await;
+    f.workflow(
+        "Count",
+        "task_completed",
+        Some(f.author),
+        &[("send_notification", json!({}))],
+    )
+    .await;
+    // far more than one batch, and more than one batch's share of one organisation
+    for _ in 0..30 {
+        f.event("task_completed", json!({ "id": Uuid::new_v4() }), None).await;
+    }
+    let ran = f.run(QUICK).await;
+    assert_eq!((ran.done, ran.released), (30, 0), "{ran:?}");
+    assert_eq!(f.notifications(f.author).await.len(), 30);
+    f.done().await;
+}
+
+#[tokio::test]
+async fn one_organisations_slow_events_do_not_hold_up_another() {
+    let _turn = TURN.lock().await;
+    let f = flows().await;
+    // the first organisation's receiver takes longer than an event may
+    f.site.answer("/tarpit", 200, "");
+    f.site
+        .slow
+        .lock()
+        .unwrap()
+        .insert("/tarpit".into(), Duration::from_secs(4));
+    f.workflow(
+        "Tarpit",
+        "order_created",
+        Some(f.author),
+        &[("call_webhook", json!({ "url": f.url("/tarpit") }))],
+    )
+    .await;
+    let mut slow = Vec::new();
+    for _ in 0..5 {
+        slow.push(f.event("order_created", json!({ "id": Uuid::new_v4() }), None).await);
+    }
+    // the second organisation's event is queued after all of them
+    let other_author = f.person(Some(f.other), &["manager"]).await.id;
+    f.workflow_in(
+        f.other,
+        "Quick",
+        "order_created",
+        Some(other_author),
+        &[("send_notification", json!({}))],
+    )
+    .await;
+    let quick = f
+        .event_in(f.other, "order_created", json!({ "id": Uuid::new_v4() }), None)
+        .await;
+    let limits = Limits {
+        event: Duration::from_secs(2),
+        webhook: Duration::from_secs(10),
+        run: Duration::from_secs(60),
+        tenant: Duration::from_secs(1),
+    };
+    let started = std::time::Instant::now();
+    let ran = f.run(limits).await;
+    // the first organisation had its second's worth: one event ran out of time, the other four were put back
+    // without being tried; the second organisation's ran meanwhile
+    assert_eq!((ran.done, ran.retrying, ran.released), (1, 1, 4), "{ran:?}");
+    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    assert_eq!(f.outbox(quick).await.0, "done");
+    let mut attempts = Vec::new();
+    for event in &slow {
+        let (status, tries, _, _) = f.outbox(*event).await;
+        attempts.push((status, tries));
+    }
+    attempts.sort();
+    assert_eq!(
+        attempts,
+        [
+            ("pending".to_string(), 0),
+            ("pending".to_string(), 0),
+            ("pending".to_string(), 0),
+            ("pending".to_string(), 0),
+            ("pending".to_string(), 1),
+        ]
+    );
+    f.site.slow.lock().unwrap().clear();
+    f.done().await;
+}
+
+#[tokio::test]
+async fn a_chain_of_workflow_made_tasks_runs_in_one_run_and_stops_at_its_depth() {
+    let _turn = TURN.lock().await;
+    let f = flows().await;
+    f.workflow(
+        "Task begets task",
+        "task_created",
+        Some(f.author),
+        &[("create_task", json!({}))],
+    )
+    .await;
+    let first = f
+        .event("task_created", json!({ "id": Uuid::new_v4(), "title": "Start" }), None)
+        .await;
+    let ran = f.run(QUICK).await;
+    // each task the workflow makes queues an event one level deeper, claimed by the same run's next batch, until
+    // the schema stops queueing them
+    let events: Vec<(i32, String)> = sqlx::query_as(
+        "select depth, status from public.workflow_event_outbox where tenant_id = $1 order by depth",
+    )
+    .bind(f.tenant)
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        events,
+        [(0, "done".to_string()), (1, "done".to_string()), (2, "done".to_string())],
+        "{ran:?}"
+    );
+    assert_eq!(ran.done, 3);
+    assert_eq!(f.outbox(first).await.0, "done");
+    let tasks: i64 = sqlx::query_scalar("select count(*) from public.tasks where tenant_id = $1")
+        .bind(f.tenant)
+        .fetch_one(&f.admin)
+        .await
+        .unwrap();
+    assert_eq!(tasks, 3);
     f.done().await;
 }

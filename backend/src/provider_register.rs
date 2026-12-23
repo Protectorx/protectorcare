@@ -29,7 +29,7 @@ use crate::webhooks::{self, Outbound};
 use chrono::{Duration as Days, NaiveDate, Utc};
 use serde_json::{Value as Json, json};
 use sqlx::{Postgres, Transaction};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::io::{Cursor, Read as _};
 use std::time::Duration;
 use uuid::Uuid;
@@ -103,7 +103,8 @@ pub struct Parsed {
     pub unknown_status: usize,
     /// Rows left out because a date was there but could not be read.
     pub unreadable_date: usize,
-    /// Rows whose registration number came earlier in the file (the first is kept).
+    /// Rows whose registration number came earlier in the file: merged into the first, which takes the most
+    /// restrictive status and the earliest end of them all.
     pub duplicates: usize,
 }
 
@@ -139,6 +140,17 @@ pub fn status_of(raw: &str) -> Option<&'static str> {
         | "unregistered" => "expired",
         _ => return None,
     })
+}
+
+/// How restrictive a status is, for a number listed more than once: revoked, then suspended, then expired, then
+/// registered.
+fn restriction(status: &str) -> u8 {
+    match status {
+        "revoked" => 3,
+        "suspended" => 2,
+        "expired" => 1,
+        _ => 0,
+    }
 }
 
 /// A plausible registration date: nothing a register means falls outside these years.
@@ -357,7 +369,7 @@ pub fn entries_of(rows: &[Vec<Cell>], is_1904: bool) -> Result<Parsed, String> {
         return Err(format!("the file has more than {MAX_ROWS} rows"));
     }
     let mut read = Parsed::default();
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen: HashMap<String, usize> = HashMap::new();
     let blank = Cell::Empty;
     for row in data {
         let cell = |col: Option<usize>| col.and_then(|c| row.get(c));
@@ -379,10 +391,21 @@ pub fn entries_of(rows: &[Vec<Cell>], is_1904: bool) -> Result<Parsed, String> {
         if key.is_empty() {
             continue;
         }
-        if !seen.insert(key) {
+        // A number listed again (an outlet, a registration group) takes the most restrictive status of its rows
+        // and the earliest end any of them gives, so a revoked row after a registered one is never lost.
+        if let Some(&at) = seen.get(&key) {
             read.duplicates += 1;
+            let kept: &mut Entry = &mut read.entries[at];
+            if restriction(status) > restriction(kept.status) {
+                kept.status = status;
+            }
+            kept.effective_to = match (kept.effective_to, effective_to) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
             continue;
         }
+        seen.insert(key, read.entries.len());
         read.entries.push(Entry {
             registration_number: number,
             legal_name: text_in(cell(name_col), 300),
@@ -516,9 +539,32 @@ fn check_unpacked(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// The most of one cell's text that is kept: more than any field of a register needs (the longest kept is 300).
+const MAX_CELL_CHARS: usize = 1_000;
+/// The most text all the cells read may hold together. A shared string is held once by the reader but would be
+/// copied into every cell that refers to it, so a small file can otherwise ask for far more memory than it unpacks
+/// to.
+const MAX_TEXT_BYTES: usize = 64 * 1024 * 1024;
+
 /// The first sheet of a workbook, cell by cell (never as one block the size of the area the sheet claims).
 fn xlsx_rows(bytes: &[u8]) -> Result<(Vec<Vec<Cell>>, bool), String> {
+    xlsx_rows_within(bytes, MAX_TEXT_BYTES)
+}
+
+fn xlsx_rows_within(bytes: &[u8], text_budget: usize) -> Result<(Vec<Vec<Cell>>, bool), String> {
     use calamine::{DataRef, Reader, Xlsx};
+    let mut held: usize = 0;
+    let mut capped = |s: &str| -> Result<Cell, String> {
+        let text: String = s.chars().take(MAX_CELL_CHARS).collect();
+        held += text.len();
+        if held > text_budget {
+            return Err(format!(
+                "the XLSX file holds more than {} MB of text",
+                text_budget.div_ceil(1024 * 1024)
+            ));
+        }
+        Ok(Cell::Text(text))
+    };
     check_unpacked(bytes)?;
     let mut book: Xlsx<_> = Xlsx::new(Cursor::new(bytes)).map_err(|_| UNREADABLE_XLSX.to_string())?;
     let is_1904 = book.has_1904_epoch();
@@ -545,11 +591,11 @@ fn xlsx_rows(bytes: &[u8]) -> Result<(Vec<Vec<Cell>>, bool), String> {
             DataRef::Int(i) => Cell::Number(*i as f64),
             DataRef::Float(f) => Cell::Number(*f),
             DataRef::DateTime(d) => Cell::Number(d.as_f64()),
-            DataRef::String(s) => Cell::Text(s.clone()),
-            DataRef::SharedString(s) => Cell::Text((*s).to_string()),
-            DataRef::DateTimeIso(s) | DataRef::DurationIso(s) => Cell::Text(s.clone()),
+            DataRef::String(s) => capped(s)?,
+            DataRef::SharedString(s) => capped(s)?,
+            DataRef::DateTimeIso(s) | DataRef::DurationIso(s) => capped(s)?,
             DataRef::Bool(b) => Cell::Text(if *b { "TRUE" } else { "FALSE" }.into()),
-            DataRef::Error(e) => Cell::Text(e.to_string()),
+            DataRef::Error(e) => capped(&e.to_string())?,
         };
         if rows.len() <= r {
             rows.resize_with(r + 1, Vec::new);
@@ -715,8 +761,52 @@ pub struct Refreshed {
     pub failures: Vec<String>,
 }
 
+/// Taken for the whole of a refresh, by the quarterly job and the Admin page's button alike, so that two refreshes
+/// never swap the same register at once.
+const REFRESH_LOCK: &str = "provider-register:refresh";
+
+/// A refresh, or why none ran.
+pub enum Refresh {
+    Ran(Refreshed),
+    /// Another refresh (the job's, or another press of the button) is still going.
+    Busy,
+}
+
+/// Refresh every active source, one refresh at a time across every instance, in a task of its own: whoever asked
+/// may stop waiting (a browser closed, a proxy's time-out, the job runner's limit) and the refresh still finishes,
+/// records its outcome and re-validates.
+pub async fn refresh(state: &AppState) -> Result<Refresh, sqlx::Error> {
+    let state = state.clone();
+    match tokio::spawn(async move { refresh_alone(&state).await }).await {
+        Ok(outcome) => outcome,
+        Err(e) => Err(sqlx::Error::Protocol(format!("the refresh stopped: {e}"))),
+    }
+}
+
+async fn refresh_alone(state: &AppState) -> Result<Refresh, sqlx::Error> {
+    use sqlx::Connection as _;
+    let mut conn = state.pool.acquire().await?;
+    let (locked,): (bool,) = sqlx::query_as("select pg_try_advisory_lock(hashtextextended($1, 0))")
+        .bind(REFRESH_LOCK)
+        .fetch_one(&mut *conn)
+        .await?;
+    if !locked {
+        return Ok(Refresh::Busy);
+    }
+    let outcome = refresh_all(state).await;
+    let unlocked: Result<(bool,), _> = sqlx::query_as("select pg_advisory_unlock(hashtextextended($1, 0))")
+        .bind(REFRESH_LOCK)
+        .fetch_one(&mut *conn)
+        .await;
+    if !matches!(unlocked, Ok((true,))) {
+        // never back to the pool holding the lock: closing the connection lets it go
+        let _ = conn.detach().close_hard().await;
+    }
+    outcome.map(Refresh::Ran)
+}
+
 /// Refresh every active source, then re-validate every declaration if any source loaded.
-pub async fn refresh_all(state: &AppState) -> Result<Refreshed, sqlx::Error> {
+async fn refresh_all(state: &AppState) -> Result<Refreshed, sqlx::Error> {
     let sources: Vec<Source> = {
         let mut tx = as_service(state, 30).await?;
         let sources = sqlx::query_as(
@@ -1085,5 +1175,73 @@ mod tests {
         // Latin-1, as some exports are
         let latin = b"Registration Number,Name,Status\n4052,Caf\xe9,Registered\n";
         assert_eq!(csv_rows(latin).unwrap()[1][1], Cell::Text("Caf\u{e9}".into()));
+    }
+
+    #[test]
+    fn a_number_listed_again_keeps_its_most_restrictive_status_and_earliest_end() {
+        let rows = vec![
+            text(&["Registration Number", "Registration Status", "Registration End Date"]),
+            text(&["4050000001", "Registered", "30/06/2027"]),
+            text(&["40500-00001", "Revoked", "31/12/2026"]),
+            text(&["4050000001", "Registered", ""]),
+            text(&["4050000002", "Suspended", ""]),
+            text(&["4050000002", "Expired", "01/01/2026"]),
+        ];
+        let read = entries_of(&rows, false).unwrap();
+        assert_eq!(
+            read.entries
+                .iter()
+                .map(|e| (e.registration_number.as_str(), e.status, e.effective_to))
+                .collect::<Vec<_>>(),
+            [
+                ("4050000001", "revoked", Some(day(2026, 12, 31))),
+                ("4050000002", "suspended", Some(day(2026, 1, 1))),
+            ]
+        );
+        assert_eq!(read.duplicates, 3);
+    }
+
+    /// A workbook whose first sheet refers, in every cell, to one shared string.
+    fn shared_string_workbook(shared: &str, cells: usize) -> Vec<u8> {
+        use std::io::Write;
+        let mut sheet = String::from(
+            r#"<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+        );
+        for r in 1..=cells {
+            sheet.push_str(&format!(r#"<row r="{r}"><c r="A{r}" t="s"><v>0</v></c></row>"#));
+        }
+        sheet.push_str("</sheetData></worksheet>");
+        let parts = [
+            ("[Content_Types].xml", r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>"#.to_string()),
+            ("_rels/.rels", r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#.to_string()),
+            ("xl/workbook.xml", r#"<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Register" sheetId="1" r:id="rId1"/></sheets></workbook>"#.to_string()),
+            ("xl/_rels/workbook.xml.rels", r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>"#.to_string()),
+            ("xl/sharedStrings.xml", format!(r#"<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1" uniqueCount="1"><si><t>{shared}</t></si></sst>"#)),
+            ("xl/worksheets/sheet1.xml", sheet),
+        ];
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        for (name, content) in parts {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(content.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn a_shared_string_is_not_copied_whole_into_every_cell_that_refers_to_it() {
+        let long = "x".repeat(5 * MAX_CELL_CHARS);
+        let book = shared_string_workbook(&long, 3);
+        let (rows, _) = xlsx_rows(&book).unwrap();
+        assert_eq!(rows.len(), 3);
+        for row in &rows {
+            match &row[0] {
+                Cell::Text(t) => assert_eq!(t.len(), MAX_CELL_CHARS),
+                other => panic!("{other:?}"),
+            }
+        }
+        // and all the cells together may hold only so much text: the file is refused, not read on
+        let why = xlsx_rows_within(&book, 2 * MAX_CELL_CHARS + 1).unwrap_err();
+        assert!(why.contains("holds more than"), "{why}");
     }
 }

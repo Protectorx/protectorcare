@@ -3,8 +3,7 @@
 //! from now (2093 to 2097), so the rows the watch writes for "everyone" (no organisation) are known for these
 //! tests' and taken away.
 
-mod common;
-mod jobs_world;
+use crate::jobs_world;
 
 use chrono::NaiveDate;
 use jobs_world::{Site, World, serve};

@@ -22,6 +22,7 @@ macro_rules! files {
 files!(
     // shared by the tests below
     forms_world,
+    jobs_world,
     memory,
     // the tests
     account,
@@ -38,8 +39,10 @@ files!(
     portal_document,
     price_guide,
     print_document,
+    provider_register,
     public_api,
     qualification_link,
+    rate_watch,
     reports,
     request_context,
     rest_bridge,
@@ -56,6 +59,7 @@ files!(
     transactional,
     trial_plan,
     webhooks,
+    workflows,
     worker_auth,
 );
 

@@ -15,6 +15,8 @@
 //!   `{ source_id }` ran a source even when it was not active. Sources are configured, and switched on, through
 //!   `set_provider_register_source`, as the screen does.
 //! - Nothing of the fetched file, and no database or library error, is in the answer.
+//! - One refresh at a time: while another (the quarterly job's, or another press) is running, the answer is 409
+//!   `refresh_running`. The refresh runs in a task of its own, so a dropped connection does not stop it half done.
 
 use super::{FnError, SMALL_RECEIVE_LIMIT, SMALL_REQUEST_BYTES, Unread, has_any_role, receive, service_transaction};
 use crate::{AppState, auth::Caller, error::ApiError};
@@ -75,7 +77,17 @@ pub(crate) async fn handle(
         ));
     }
 
-    let refreshed = crate::provider_register::refresh_all(&state).await?;
+    // in a task of its own (a disconnect does not stop it half done), and one at a time with the quarterly job
+    let refreshed = match crate::provider_register::refresh(&state).await? {
+        crate::provider_register::Refresh::Ran(refreshed) => refreshed,
+        crate::provider_register::Refresh::Busy => {
+            return Err(FnError::new(
+                StatusCode::CONFLICT,
+                "refresh_running",
+                Some("A refresh of the registers is already running. Try again when it has finished."),
+            ));
+        }
+    };
     let status = if refreshed.partial {
         StatusCode::MULTI_STATUS
     } else {

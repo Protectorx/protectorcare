@@ -14,6 +14,7 @@
 //! get to, the next run picks up.
 
 use crate::jobs::PortedFunctions;
+use crate::provider_register::Refresh;
 use crate::{AppState, email_dispatch, mail};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde_json::Value;
@@ -74,11 +75,18 @@ impl PortedFunctions for Scheduled {
                 "deliver-webhooks" => crate::webhooks::deliver_due(&state).await.map(|_| ()),
                 "load-public-holidays" => crate::holidays::load(&state).await.map(|_| ()),
                 "check-rate-updates" => crate::rate_watch::check(&state).await.map(|_| ()),
-                // the `dispatch-workflow-events` job (migration 20261217160000 points it here)
+                // the `dispatch-workflow-events` job (migration 20261223184800 points it here)
                 "execute-workflow" => crate::workflows::run(&state).await.map(|_| ()),
-                "refresh-provider-register" => match crate::provider_register::refresh_all(&state).await {
-                    Ok(refreshed) if refreshed.failures.is_empty() => Ok(()),
-                    Ok(refreshed) => Err(refreshed.failures.join("; ")),
+                "refresh-provider-register" => match crate::provider_register::refresh(&state).await {
+                    Ok(Refresh::Ran(refreshed)) if refreshed.failures.is_empty() => Ok(()),
+                    Ok(Refresh::Ran(refreshed)) => Err(refreshed.failures.join("; ")),
+                    // a refresh pressed on the Admin page is running: the register is being brought up to date
+                    Ok(Refresh::Busy) => {
+                        tracing::info!(
+                            "provider register: a refresh was already running, so the job's was not started"
+                        );
+                        Ok(())
+                    }
                     Err(e) => {
                         tracing::error!(error = %e, "provider register: the sources could not be read");
                         Err("the register sources could not be read".into())

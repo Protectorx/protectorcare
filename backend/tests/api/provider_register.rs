@@ -5,8 +5,7 @@
 //! organisation, and the leftover declarations in the development database are all NDIS ones, which an aged-care
 //! load leaves as they are. A refresh runs every active source, so the tests that switch one on take turns.
 
-mod common;
-mod jobs_world;
+use crate::{common, jobs_world};
 
 use common::*;
 use jobs_world::{Site, World, serve};
@@ -602,5 +601,68 @@ async fn the_quarterly_job_runs_it_here() {
         Err("aged_care: fetch failed: HTTP 500".to_string())
     );
     r.switch(source, false).await;
+    r.done().await;
+}
+
+#[tokio::test]
+async fn one_refresh_runs_at_a_time_and_a_dropped_request_does_not_stop_it() {
+    let _turn = TURN.lock().await;
+    let r = registers().await;
+    let tenant = r.tenant("Jobs Platform Lock").await;
+    let admin = r.person(Some(tenant), &["platform_admin"]).await;
+    r.site.answer("/locked.csv", 200, csv(&r.tag));
+    let (source, label) = r.source(&r.url("/locked.csv"), true).await;
+    let lock = "hashtextextended('provider-register:refresh', 0)";
+
+    // another refresh (the quarterly job's, say) holds the lock: the button is told so, and nothing is fetched
+    let mut holder = r.admin.acquire().await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("select pg_advisory_lock({lock})")))
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let (status, answer) = r.refresh(Some(&admin.token), json!({})).await;
+    sqlx::query(sqlx::AssertSqlSafe(format!("select pg_advisory_unlock({lock})")))
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    drop(holder);
+    assert_eq!(
+        (status.as_u16(), answer["error"].as_str()),
+        (409, Some("refresh_running")),
+        "{answer}"
+    );
+    assert_eq!(r.site.asked("/locked.csv"), 0);
+    assert!(r.rows(&label).await.is_empty());
+
+    // The request is dropped while the file is still arriving (a closed tab, a proxy's time-out): the refresh
+    // still loads, records its outcome and lets the lock go.
+    r.site
+        .slow
+        .lock()
+        .unwrap()
+        .insert("/locked.csv".into(), std::time::Duration::from_secs(2));
+    let dropped = tokio::time::timeout(
+        std::time::Duration::from_millis(300),
+        r.refresh(Some(&admin.token), json!({})),
+    )
+    .await;
+    assert!(dropped.is_err(), "the request was still waiting when it was dropped");
+    for _ in 0..100 {
+        if r.last(source).await.0.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    assert_eq!(r.last(source).await.0.as_deref(), Some("ok"));
+    assert_eq!(r.rows(&label).await.len(), 3);
+    r.site.slow.lock().unwrap().clear();
+    for _ in 0..50 {
+        let (status, _) = r.refresh(Some(&admin.token), json!({})).await;
+        if status != 409 {
+            assert_eq!(status, 200);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
     r.done().await;
 }
