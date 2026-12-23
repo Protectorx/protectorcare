@@ -50,6 +50,7 @@ const MobileCheckIn = lazy(() => import("./pages/mobile/CheckIn"));
 const MobileOnShift = lazy(() => import("./pages/mobile/OnShift"));
 const MobileCompleteShift = lazy(() => import("./pages/mobile/CompleteShift"));
 const MobileShiftDone = lazy(() => import("./pages/mobile/ShiftDone"));
+const MobileShiftForms = lazy(() => import("./pages/mobile/ShiftForms"));
 // Participant / family / coordinator phone portals (Worker design: consent, ptabs, ftabs, ctabs).
 import { PortalLayout } from "@/components/mobile/PortalLayout";
 import { HelpAssistant } from "@/components/help/HelpAssistant";
@@ -63,6 +64,7 @@ const PortalSettings = lazy(() => import("./pages/mobile/portal/Settings"));
 const PortalPlan = lazy(() => import("./pages/mobile/portal/Plan"));
 const PortalInbox = lazy(() => import("./pages/mobile/portal/Inbox"));
 const PortalSpeakUp = lazy(() => import("./pages/mobile/portal/SpeakUp"));
+const PortalForms = lazy(() => import("./pages/mobile/portal/Forms"));
 const PortalDocuments = lazy(() => import("./pages/mobile/portal/Documents"));
 const PortalAgreement = lazy(() => import("./pages/mobile/portal/Agreement"));
 const PortalStatement = lazy(() => import("./pages/mobile/portal/Statement"));
@@ -469,6 +471,7 @@ const App = () => (
                     <Route path="shift/:id/on" element={<LP><MobileOnShift /></LP>} />
                     <Route path="shift/:id/complete" element={<LP><MobileCompleteShift /></LP>} />
                     <Route path="shift/:id/done" element={<LP><MobileShiftDone /></LP>} />
+                    <Route path="shift/:id/forms" element={<LP><MobileShiftForms /></LP>} />
                   </Route>
                   {/* ── Participant / family / coordinator phone portals (Supabase login, not the PIN session) ── */}
                   <Route element={<PortalMfaGate><PortalLayout /></PortalMfaGate>}>
@@ -479,6 +482,8 @@ const App = () => (
                     <Route path="/m/f/plan" element={<LP><PortalPlan /></LP>} />
                     <Route path="/m/p/speak" element={<LP><PortalSpeakUp /></LP>} />
                     <Route path="/m/f/speak" element={<LP><PortalSpeakUp /></LP>} />
+                    <Route path="/m/p/forms" element={<LP><PortalForms /></LP>} />
+                    <Route path="/m/f/forms" element={<LP><PortalForms /></LP>} />
                     <Route path="/m/p/docs" element={<LP><PortalDocuments /></LP>} />
                     <Route path="/m/f/docs" element={<LP><PortalDocuments /></LP>} />
                     <Route path="/m/p/agreement" element={<LP><PortalAgreement /></LP>} />

@@ -1,6 +1,7 @@
 // Participant / family / coordinator phone portals (Worker design: consent, ptabs, ftabs, ctabs) —
 // the wording and rules, pure so they're tested. Data comes from the mportal_* RPCs.
 import { rangeBare, t12, t12bare } from "@/lib/worker-shift";
+import { formSaveError } from "@/lib/form-schema";
 
 export type PortalRole = "participant" | "family" | "coordinator";
 export type Funding = "self_managed" | "plan_managed" | "ndia_managed" | "aged_care" | "unknown";
@@ -335,6 +336,8 @@ export function portalError(e: unknown): string {
     relationship_too_long: "Keep the relationship short.",
     print_unavailable: "Printing isn’t available on this device — download the statement instead.",
   };
+  // Forms sent through the portal (mportal_form_answer): the answer check's own reasons.
+  if (!map[msg] && /^(answer|answers|form)_/.test(msg)) return formSaveError(msg);
   return map[msg] ?? (msg || "Something went wrong — try again.");
 }
 

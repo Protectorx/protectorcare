@@ -1,12 +1,13 @@
 // Worker design → "Participant home" (ptabs/home) and "Family home" (ftabs/home): today's visit with
 // the worker, Request extra support (plan-funded services → coordinator approval → worker matching),
 // upcoming visits with the notice-window cancellation, the request board, plan at a glance, and for
-// family the wellbeing summary. Family with care-updates-only consent see no money and change nothing.
+// family the wellbeing summary, and a card for forms the provider sent. Family with care-updates-only consent see
+// no money and change nothing.
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { usePortal } from "@/components/mobile/PortalLayout";
-import { usePortalAction, usePortalHome } from "@/hooks/use-mobile-portal";
+import { usePortalAction, usePortalForms, usePortalHome } from "@/hooks/use-mobile-portal";
 import {
   cancelCopy, canCancelVisit, firstName, groupNote, longDate, money, planGroups, requestColumns, requestCopy,
   visitTag, visitWhen, visitWho, wellbeingRows, type PortalRequest, type Visit,
@@ -19,6 +20,8 @@ export default function ClientHome() {
   const family = ctx.role === "family";
   const full = !family || ctx.scope === "full";
   const q = usePortalHome();
+  const forms = usePortalForms();
+  const openForms = forms.data?.open.length ?? 0;
   const [confirming, setConfirming] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const cancel = usePortalAction<{ _shift_id: string }, { late: boolean; fee: number | null; window_hours: number }>("mportal_cancel_visit", {
@@ -42,6 +45,14 @@ export default function ClientHome() {
     <div data-screen-label={family ? "Family home" : "Participant home"}>
       <div style={dateKicker}>{family ? `${clientFirst}’s care · ` : ""}{longDate(h.today)}</div>
       <div style={{ ...h1, marginTop: 4 }}>Hi, {firstName(ctx.name) || "there"}</div>
+
+      {openForms > 0 && (
+        <Link to={family ? "/m/f/forms" : "/m/p/forms"} className="card" style={{ display: "block", marginTop: 14, padding: 14, textDecoration: "none", color: "inherit" }}>
+          <div className="card-kicker">From {ctx.brand?.provider_name ?? "your provider"}</div>
+          <div className="card-title" style={{ marginTop: 2 }}>{openForms === 1 ? "A form to fill in" : `${openForms} forms to fill in`}</div>
+          <div className="card-meta" style={{ marginTop: 2 }}>{forms.data!.open[0].title}{openForms > 1 ? " and more" : ""} ›</div>
+        </Link>
+      )}
 
       <LeadVisit v={lead} today={h.today} family={family} clientFirst={clientFirst} notesShared={!!ctx.notes_shared} />
 

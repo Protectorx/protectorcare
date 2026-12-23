@@ -3,7 +3,7 @@
 // Settings", so it carries:
 //   · family sharing for participants: full / care updates only, stopping sharing altogether, and
 //     nominating someone new (a pending contact staff approve; then the usual sharing choice)
-//   · plan & goals, documents (participant and full-access family), and updates (the inbox)
+//   · plan & goals, documents (participant and full-access family), forms the provider sent, and updates (the inbox)
 //   · asking for a change (details or extra hours) and where those requests are up to
 //   · feedback, complaints and incident reporting, filed with the participant's own provider
 //     (mportal_speak_up; anonymous if wanted)
@@ -47,6 +47,7 @@ export default function Settings() {
         <div style={ruled}>
           <Link to={`${base}/plan`} style={{ ...rowBtn, textDecoration: "none" }}><span style={{ fontSize: 14, fontWeight: 600 }}>Plan &amp; goals</span><span aria-hidden>›</span></Link>
           {canChange && <Link to={`${base}/docs`} style={{ ...rowBtn, textDecoration: "none" }}><span style={{ fontSize: 14, fontWeight: 600 }}>Documents</span><span aria-hidden>›</span></Link>}
+          <Link to={`${base}/forms`} style={{ ...rowBtn, textDecoration: "none" }}><span style={{ fontSize: 14, fontWeight: 600 }}>Forms</span><span aria-hidden>›</span></Link>
           <Link to="/m/inbox" style={{ ...rowBtn, textDecoration: "none" }}><span style={{ fontSize: 14, fontWeight: 600 }}>Updates</span><span aria-hidden>›</span></Link>
         </div>
       )}
