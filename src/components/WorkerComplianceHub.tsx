@@ -19,6 +19,7 @@ import { safePercent, formatPercent } from "@/lib/metric-format";
 import BulkInviteWorkers from "@/components/BulkInviteWorkers";
 import RoleComplianceTemplates from "@/components/RoleComplianceTemplates";
 import ScreeningRecordsPanel from "@/components/ScreeningRecordsPanel";
+import RegisterChecksPanel from "@/components/RegisterChecksPanel";
 import { segmentOf } from "@/lib/segment-config";
 import { QueryError } from "@/components/QueryError";
 
@@ -243,6 +244,10 @@ export default function WorkerComplianceHub({ segment }: { segment?: string } = 
       {/* The screening STATE MACHINE — registry-derived states that block
           rostering immediately (no manual override to cleared). */}
       <ScreeningRecordsPanel segment={seg} />
+
+      {/* Banned-worker checks against the NDIS Commission's compliance and enforcement actions (NDIS only: the
+          register covers NDIS providers and workers). */}
+      {seg === "ndis" && <RegisterChecksPanel />}
     </div>
   );
 }
