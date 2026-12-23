@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { usePortal } from "@/components/mobile/PortalLayout";
 import { usePortalAction, usePortalRights } from "@/hooks/use-mobile-portal";
 import { shortDate } from "@/lib/mobile-portal";
-import { PROVIDER_DUTY_NOTE, RIGHTS, STATEMENT_SOURCE, describeRecord } from "@/lib/aged-care-rights";
+import { PROVIDER_DUTY_NOTE, RIGHTS, STATEMENT_SOURCE, STATEMENT_VERSION, describeRecord } from "@/lib/aged-care-rights";
 import { LoadFail, Spinner, caps, h1, muted, ruled, sub } from "./ui";
 
 export default function Rights() {
@@ -16,15 +16,21 @@ export default function Rights() {
   const family = ctx.role === "family";
   const q = usePortalRights();
   const [confirmed, setConfirmed] = useState(false);
-  const ack = usePortalAction<{ _statement_version: string; _confirm: boolean }>("mportal_acknowledge_rights", {
+  const ack = usePortalAction<{ _statement_version: string; _confirm: boolean }, { status?: string }>("mportal_acknowledge_rights", {
     keys: ["mp-rights"],
-    onDone: () => { toast("Thank you. Your provider has been told."); setConfirmed(false); },
+    onDone: (r) => {
+      toast(r?.status === "already_acknowledged" ? "You had already confirmed this." : "Thank you. Your provider has been told.");
+      setConfirmed(false);
+    },
   });
   const plan = family ? "/m/f/plan" : "/m/p/plan";
   const d = q.data;
   const provider = d?.provider ?? ctx.brand?.provider_name ?? "your provider";
   const nominee = d?.signer?.role === "nominee";
   const forWhom = d?.client_name ?? ctx.client?.first_name ?? "the participant";
+  // The text below is the version this app carries; confirming must name that version, and only while it is the one
+  // in force (a newer app is needed once the Statement changes).
+  const outdated = !!d && d.version !== STATEMENT_VERSION;
 
   return (
     <div data-screen-label={family ? "Family rights" : "Participant rights"}>
@@ -73,7 +79,10 @@ export default function Rights() {
                   {family ? `${forWhom}, or their recorded legal decision-maker, can confirm they have read this.` : "You can’t confirm this from here right now."}
                 </div>
               )}
-              {d.can_acknowledge && (
+              {d.can_acknowledge && outdated && (
+                <div style={{ ...muted, marginTop: 10 }}>The Statement of Rights has been updated. Refresh the app to read the new version before you confirm.</div>
+              )}
+              {d.can_acknowledge && !outdated && (
                 <div className="card" style={{ padding: 14, marginTop: 12 }}>
                   <span className="card-kicker">{nominee ? `Confirm for ${forWhom}` : "Confirm you have read it"}</span>
                   {nominee && (
@@ -90,7 +99,7 @@ export default function Rights() {
                   </div>
                   <button type="button" className="btn btn-primary btn-block" style={{ marginTop: 12, minHeight: 48 }}
                     disabled={ack.isPending || !confirmed}
-                    onClick={() => ack.mutate({ _statement_version: d.version, _confirm: true })}>
+                    onClick={() => ack.mutate({ _statement_version: STATEMENT_VERSION, _confirm: true })}>
                     {ack.isPending ? "Saving…" : "Confirm"}
                   </button>
                 </div>

@@ -35,7 +35,11 @@
 --          organisation; never an auditor or viewer), who record what happened in person, by phone or on paper;
 --        - mportal_acknowledge_rights(), for the older person in the participant portal, or a family contact staff
 --          have recorded as their legal decision-maker (guardian, attorney or other legal representative).
---      A mistake is corrected by a new row that supersedes the old one; a superseded row cannot be superseded again.
+--      A mistake is corrected by a new row that supersedes the old one; a superseded row cannot be superseded again,
+--      and staff cannot supersede the person's own acknowledgement in the app. A client with records cannot be hard
+--      deleted (the records are evidence to keep for 7 years); the app archives clients instead.
+--      The version in force on a day is the newest one whose in_force_from has arrived, so a version added ahead of
+--      its start is not shown or acknowledged early; the app sends the version of the text it shows.
 --   3. tenant_aged_care_registration: the organisation's provider registration categories and registration period.
 --      Written only by set_aged_care_registration_categories(): a company_admin for their own organisation, a
 --      platform_admin for any; only for an organisation that has declared itself registered for aged care in
@@ -74,7 +78,8 @@ comment on table public.aged_care_rights_statement_versions is
 create table if not exists public.aged_care_rights_records (
   id                 uuid primary key default gen_random_uuid(),
   tenant_id          uuid not null references public.tenants(id) on delete cascade,
-  client_id          uuid not null references public.clients(id) on delete cascade,
+  -- NO ACTION, not CASCADE: hard-deleting a client must not take the evidence with it (Rules s 154-2, 7 years).
+  client_id          uuid not null references public.clients(id),
   statement_version  text not null references public.aged_care_rights_statement_versions(version),
   -- The day it happened (a paper form may be entered later; recorded_at is when it was entered).
   given_on           date not null check (given_on >= date '2025-11-01'),
@@ -128,8 +133,8 @@ grant select on public.aged_care_rights_records to authenticated;
 create or replace function public.tg_acrr_append_only() returns trigger
 language plpgsql set search_path to 'public', 'pg_catalog' as $$
 begin
-  -- A client's or organisation's hard delete cascades here and is allowed (by the time the cascade reaches this row
-  -- its parent is gone); nothing else is.
+  -- Only an organisation's own removal reaches a row (by the time its cascade does, the organisation is gone); a
+  -- client with records cannot be hard deleted at all (the foreign key refuses). Nothing else deletes.
   if tg_op = 'DELETE' then
     if not exists (select 1 from public.clients c where c.id = old.client_id)
        or not exists (select 1 from public.tenants t where t.id = old.tenant_id) then
@@ -137,7 +142,8 @@ begin
     end if;
     raise exception 'aged_care_rights_records is append-only: record a correction that supersedes this one';
   end if;
-  -- The foreign keys' ON DELETE SET NULL may clear a link to a removed contact, nominee or record; nothing else moves.
+  -- The foreign keys' ON DELETE SET NULL may clear a link to a removed contact, nominee or record (and only once that
+  -- row is gone); nothing else moves.
   if new.id is not distinct from old.id and new.tenant_id is not distinct from old.tenant_id
      and new.client_id is not distinct from old.client_id and new.statement_version is not distinct from old.statement_version
      and new.given_on is not distinct from old.given_on and new.copy_given is not distinct from old.copy_given
@@ -147,9 +153,12 @@ begin
      and new.received_by_name is not distinct from old.received_by_name and new.relationship is not distinct from old.relationship
      and new.source is not distinct from old.source and new.notes is not distinct from old.notes
      and new.recorded_by is not distinct from old.recorded_by and new.recorded_at is not distinct from old.recorded_at
-     and (new.family_contact_id is not distinct from old.family_contact_id or new.family_contact_id is null)
-     and (new.nominee_id is not distinct from old.nominee_id or new.nominee_id is null)
-     and (new.supersedes is not distinct from old.supersedes or new.supersedes is null) then
+     and (new.family_contact_id is not distinct from old.family_contact_id
+          or (new.family_contact_id is null and not exists (select 1 from public.family_portal_users f where f.id = old.family_contact_id)))
+     and (new.nominee_id is not distinct from old.nominee_id
+          or (new.nominee_id is null and not exists (select 1 from public.participant_legal_nominees n where n.id = old.nominee_id)))
+     and (new.supersedes is not distinct from old.supersedes
+          or (new.supersedes is null and not exists (select 1 from public.aged_care_rights_records r where r.id = old.supersedes))) then
     return new;
   end if;
   raise exception 'aged_care_rights_records is append-only: record a correction that supersedes this one';
@@ -158,6 +167,17 @@ revoke all on function public.tg_acrr_append_only() from public, anon, authentic
 drop trigger if exists acrr_append_only on public.aged_care_rights_records;
 create trigger acrr_append_only before update or delete on public.aged_care_rights_records
   for each row execute function public.tg_acrr_append_only();
+
+-- Row triggers do not see TRUNCATE.
+create or replace function public.tg_acrr_no_truncate() returns trigger
+language plpgsql set search_path to 'public', 'pg_catalog' as $$
+begin
+  raise exception 'aged_care_rights_records is append-only: it cannot be truncated';
+end; $$;
+revoke all on function public.tg_acrr_no_truncate() from public, anon, authenticated;
+drop trigger if exists acrr_no_truncate on public.aged_care_rights_records;
+create trigger acrr_no_truncate before truncate on public.aged_care_rights_records
+  for each statement execute function public.tg_acrr_no_truncate();
 
 drop trigger if exists trg_aged_care_rights_records_audit on public.aged_care_rights_records;
 create trigger trg_aged_care_rights_records_audit
@@ -169,6 +189,15 @@ comment on table public.aged_care_rights_records is
   'and a copy, before or when services start), that it was explained, and whether it was acknowledged. Keep 7 years '
   '(s 154-2). Append-only: written by record_aged_care_rights() and mportal_acknowledge_rights() only; a correction '
   'is a new row that supersedes the old one.';
+
+-- The version of the Statement in force on a day: the newest whose start has arrived.
+create or replace function public._aged_care_rights_version_on(_on date)
+returns text language sql stable security definer set search_path to 'public', 'pg_catalog' as $$
+  select v.version from public.aged_care_rights_statement_versions v
+   where v.in_force_from <= _on
+   order by v.in_force_from desc, v.created_at desc limit 1;
+$$;
+revoke all on function public._aged_care_rights_version_on(date) from public, anon, authenticated;
 
 -- The current (not superseded) records of one client, newest first. For the definer functions below.
 create or replace function public._aged_care_rights_current(_client_id uuid)
@@ -214,19 +243,14 @@ begin
     raise exception 'the Statement of Rights applies to aged care clients' using errcode = '22023';
   end if;
 
-  if _statement_version is null then
-    select version, in_force_from into v_version, v_from from public.aged_care_rights_statement_versions
-     order by in_force_from desc, created_at desc limit 1;
-  else
-    select version, in_force_from into v_version, v_from from public.aged_care_rights_statement_versions
-     where version = _statement_version;
-  end if;
-  if v_version is null then raise exception 'unknown Statement of Rights version' using errcode = '22023'; end if;
-
   v_today := (now() at time zone public.tenant_tz(c.tenant_id))::date;
   if _given_on is null or _given_on > v_today then
     raise exception 'the date it was given must be today or earlier' using errcode = '22023';
   end if;
+  -- No version named: the one in force on the day it was given.
+  select version, in_force_from into v_version, v_from from public.aged_care_rights_statement_versions
+   where version = coalesce(_statement_version, public._aged_care_rights_version_on(_given_on));
+  if v_version is null then raise exception 'unknown Statement of Rights version' using errcode = '22023'; end if;
   if _given_on < v_from then
     raise exception 'that version of the Statement of Rights was not in force on %', _given_on using errcode = '22023';
   end if;
@@ -235,9 +259,14 @@ begin
   end if;
 
   if _supersedes is not null then
-    select r.id, r.client_id into s from public.aged_care_rights_records r where r.id = _supersedes;
+    select r.id, r.client_id, r.source into s from public.aged_care_rights_records r where r.id = _supersedes;
     if s.id is null or s.client_id <> c.id then
       raise exception 'the record being corrected is not this client''s' using errcode = '22023';
+    end if;
+    -- The person's own acknowledgement in the app is theirs: staff record alongside it, never over it.
+    if s.source = 'portal' then
+      raise exception 'an acknowledgement made in the app cannot be corrected by staff; record what happened as a new record'
+        using errcode = '22023';
     end if;
     if exists (select 1 from public.aged_care_rights_records r where r.supersedes = _supersedes) then
       raise exception 'that record has already been corrected' using errcode = '22023';
@@ -265,8 +294,9 @@ comment on function public.record_aged_care_rights(uuid, date, boolean, text, bo
   'Append-only; _supersedes corrects one earlier record of the same client, once.';
 
 -- ── the person in the portal ───────────────────────────────────────────────────────────────────────────────────────
--- Who may acknowledge in the app: the participant, or a full-access family contact staff recorded as their legal
--- nominee (participant_legal_nominees, as for signing the service agreement). Anyone else linked may not.
+-- Who may acknowledge in the app: the participant, or a full-access family contact staff recorded as their guardian,
+-- attorney or other legal representative (participant_legal_nominees, as for signing the service agreement). An NDIS
+-- plan nominee is not an aged care decision-maker; anyone else linked may not either.
 create or replace function public._mportal_rights_signer(_role text, _family uuid)
 returns jsonb language plpgsql stable security definer set search_path to 'public', 'pg_catalog' as $$
 declare n public.participant_legal_nominees;
@@ -274,7 +304,7 @@ begin
   if _role = 'participant' then return jsonb_build_object('role', 'participant'); end if;
   if _role <> 'family' or _family is null then return null; end if;
   n := public._active_legal_nominee(_family);
-  if n.id is null then return null; end if;
+  if n.id is null or n.nominee_type not in ('guardian', 'power_of_attorney', 'other_legal_representative') then return null; end if;
   return jsonb_build_object('role', 'nominee', 'nominee_id', n.id, 'legal_name', n.legal_name,
                             'nominee_type', n.nominee_type, 'nominee_label', public._legal_nominee_label(n.nominee_type));
 end; $$;
@@ -285,8 +315,9 @@ returns jsonb language plpgsql stable security definer set search_path to 'publi
 declare v record; c record; v_signer jsonb; v_version text; v_records jsonb; v_mine boolean;
 begin
   select * into v from public._mportal_subject(false) as (vrole text, vtenant uuid, vclient uuid, vfamily uuid, vscope text, vname text);
-  select version into v_version from public.aged_care_rights_statement_versions order by in_force_from desc, created_at desc limit 1;
-  select cl.name, cl.segment into c from public.clients cl where cl.id = v.vclient;
+  select cl.name, cl.segment, cl.deleted_at into c from public.clients cl where cl.id = v.vclient;
+  if c.deleted_at is not null then raise exception 'not_a_portal_user'; end if;
+  v_version := public._aged_care_rights_version_on((now() at time zone public.tenant_tz(v.vtenant))::date);
   -- The Statement itself is shown to everyone in the portal; what was recorded about the person only to the person
   -- and to full-access family.
   if v.vrole = 'family' and v.vscope <> 'full' then
@@ -306,7 +337,7 @@ begin
   return jsonb_build_object(
     'allowed', true, 'applies', c.segment = 'aged_care', 'version', v_version, 'client_name', c.name,
     'provider', coalesce(public._mportal_brand(v.vtenant)->>'provider_name', 'Your provider'),
-    'signer', v_signer, 'can_acknowledge', c.segment = 'aged_care' and v_signer is not null and not v_mine,
+    'signer', v_signer, 'can_acknowledge', c.segment = 'aged_care' and v_version is not null and v_signer is not null and not v_mine,
     'acknowledged_by_me', v_mine, 'records', v_records);
 end; $$;
 revoke all on function public.mportal_rights() from public, anon;
@@ -323,12 +354,13 @@ begin
   if not coalesce(_confirm, false) then raise exception 'confirm_required'; end if;
 
   -- One at a time per client, so a double tap records once.
-  select cl.id, cl.tenant_id, cl.name, cl.segment into c from public.clients cl where cl.id = v.vclient for update;
-  if c.id is null or c.tenant_id is distinct from v.vtenant then raise exception 'not_a_portal_user'; end if;
+  select cl.id, cl.tenant_id, cl.name, cl.segment, cl.deleted_at into c from public.clients cl where cl.id = v.vclient for update;
+  if c.id is null or c.deleted_at is not null or c.tenant_id is distinct from v.vtenant then raise exception 'not_a_portal_user'; end if;
   if c.segment is distinct from 'aged_care' then raise exception 'not_aged_care'; end if;
-  select version into v_version from public.aged_care_rights_statement_versions order by in_force_from desc, created_at desc limit 1;
-  -- The person acknowledges the version the app showed them, and only the current one.
-  if _statement_version is distinct from v_version then raise exception 'statement_changed'; end if;
+  v_today := (now() at time zone public.tenant_tz(c.tenant_id))::date;
+  v_version := public._aged_care_rights_version_on(v_today);
+  -- The person acknowledges the version of the text the app showed them, and only the one in force today.
+  if v_version is null or _statement_version is distinct from v_version then raise exception 'statement_changed'; end if;
 
   select r.id into v_id from public._aged_care_rights_current(c.id) r
    where r.source = 'portal' and r.recorded_by = auth.uid() and r.statement_version = v_version limit 1;
@@ -336,16 +368,13 @@ begin
     return jsonb_build_object('status', 'already_acknowledged', 'id', v_id);
   end if;
 
-  v_today := (now() at time zone public.tenant_tz(c.tenant_id))::date;
   v_nominee := nullif(v_signer->>'nominee_id', '')::uuid;
   insert into public.aged_care_rights_records (
     tenant_id, client_id, statement_version, given_on, copy_given, copy_format, explained, explained_how,
     acknowledgement, received_by, received_by_name, relationship, source, family_contact_id, nominee_id, recorded_by)
   values (
     c.tenant_id, c.id, v_version, v_today, true, 'in_app', false, null, 'in_app',
-    case when v_signer->>'role' = 'participant' then 'self'
-         when v_signer->>'nominee_type' in ('guardian', 'power_of_attorney', 'other_legal_representative') then 'legal_decision_maker'
-         else 'other_person' end,
+    case when v_signer->>'role' = 'participant' then 'self' else 'legal_decision_maker' end,
     case when v_signer->>'role' = 'participant' then null else v_signer->>'legal_name' end,
     case when v_signer->>'role' = 'participant' then null else v_signer->>'nominee_label' end,
     'portal', case when v_nominee is not null then v.vfamily end, v_nominee, auth.uid())
@@ -407,6 +436,7 @@ declare v_uid uuid := auth.uid(); v_tenant uuid; v_cats text[]; v_bad text;
 begin
   if v_uid is null then raise exception 'unauthenticated' using errcode = '42501'; end if;
   if public.current_user_is_auditor() then raise exception 'not authorised' using errcode = '42501'; end if;
+  if _categories is null then raise exception 'name the categories (an empty list clears them)' using errcode = '22023'; end if;
   if public.has_role(v_uid, 'platform_admin'::app_role) then
     v_tenant := coalesce(_tenant_id, public.get_user_tenant_id(v_uid));
   elsif public.has_role(v_uid, 'company_admin'::app_role) then

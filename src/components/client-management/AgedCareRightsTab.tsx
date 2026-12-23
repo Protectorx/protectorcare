@@ -30,6 +30,20 @@ import {
 import { StatementOfRightsText, printStatementOfRights } from "@/components/aged-care/StatementOfRights";
 
 type Filter = "attention" | "all";
+
+// The data API caps a response at its max-rows setting (1,000 on Supabase), so read every page rather than trust a
+// single .limit(): a register that silently stops at the cap would show "Nothing recorded" for whoever is past it.
+const PAGE = 1000;
+async function fetchAllPages<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
+  const all: T[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await page(from, from + PAGE - 1);
+    if (error) throw new Error(error.message);
+    const rows = (data ?? []) as T[];
+    all.push(...rows);
+    if (rows.length < PAGE) return all;
+  }
+}
 interface ClientRow { id: string; name: string; status: string | null }
 
 const emptyForm = (today: string): RightsForm => ({
@@ -52,23 +66,15 @@ export default function AgedCareRightsTab() {
   const clientsQ = useQuery({
     queryKey: ["aged_care_rights_clients", tenantId],
     enabled: !!tenantId,
-    queryFn: async () => {
-      const { data, error } = await supabase.from("clients").select("id, name, status")
-        .eq("segment", "aged_care").is("deleted_at", null).order("name").limit(2000);
-      if (error) throw new Error(error.message);
-      return (data ?? []) as ClientRow[];
-    },
+    queryFn: () => fetchAllPages<ClientRow>((from, to) => supabase.from("clients").select("id, name, status")
+      .eq("segment", "aged_care").is("deleted_at", null).order("name").order("id").range(from, to)),
   });
   const recordsQ = useQuery({
     queryKey: ["aged_care_rights_records", tenantId],
     enabled: !!tenantId,
-    queryFn: async () => {
-      const { data, error } = await dbUntyped.from("aged_care_rights_records")
-        .select("id, client_id, statement_version, given_on, copy_given, copy_format, explained, explained_how, language, acknowledgement, received_by, received_by_name, relationship, source, notes, supersedes, recorded_by, recorded_at")
-        .order("given_on", { ascending: false }).limit(10000);
-      if (error) throw new Error(error.message);
-      return (data ?? []) as RightsRecord[];
-    },
+    queryFn: () => fetchAllPages<RightsRecord>((from, to) => dbUntyped.from("aged_care_rights_records")
+      .select("id, client_id, statement_version, given_on, copy_given, copy_format, explained, explained_how, language, acknowledgement, received_by, received_by_name, relationship, source, notes, supersedes, recorded_by, recorded_at")
+      .order("given_on", { ascending: false }).order("id").range(from, to)),
   });
 
   const byClient = useMemo(() => {
@@ -92,7 +98,9 @@ export default function AgedCareRightsTab() {
         _copy_format: f.copy_given ? f.copy_format : null, _explained: f.explained,
         _explained_how: f.explained ? f.explained_how : null, _acknowledgement: f.acknowledgement,
         _received_by: f.received_by, _received_by_name: f.received_by === "self" ? null : f.received_by_name.trim(),
-        _relationship: f.relationship.trim() || null, _language: f.language.trim() || null,
+        // Only what the form shows: a hidden field keeps what was typed before it was hidden.
+        _relationship: f.received_by === "self" ? null : f.relationship.trim() || null,
+        _language: f.explained ? f.language.trim() || null : null,
         _notes: f.notes.trim() || null, _supersedes: sup || null, _statement_version: STATEMENT_VERSION,
       });
       if (error) throw new Error(error.message);
@@ -114,7 +122,8 @@ export default function AgedCareRightsTab() {
   };
   const print = () => { if (!printStatementOfRights(tenant?.name)) toast.error("Your browser blocked the print window. Allow pop-ups for this site and try again."); };
   const set = <K extends keyof RightsForm>(k: K, v: RightsForm[K]) => setForm((p) => ({ ...p, [k]: v }));
-  const recordCurrent = recordFor ? currentRecords(byClient.get(recordFor.id) ?? []) : [];
+  // Staff correct staff records only; a person's own acknowledgement in the app is never superseded by staff.
+  const recordCurrent = recordFor ? currentRecords(byClient.get(recordFor.id) ?? []).filter((r) => r.source === "staff") : [];
   const history = historyFor ? [...(byClient.get(historyFor.id) ?? [])].sort((a, b) => b.recorded_at.localeCompare(a.recorded_at)) : [];
   const replacedIds = new Set((recordsQ.data ?? []).map((r) => r.supersedes).filter(Boolean));
 

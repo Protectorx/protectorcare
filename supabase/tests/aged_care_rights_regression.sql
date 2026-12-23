@@ -12,13 +12,15 @@
 --       a viewer, an auditor, another organisation's admin and anon cannot; NDIS clients, future dates, dates before
 --       the Statement was in force, in-app values, unknown versions, an empty record and an unnamed receiver are
 --       refused; a correction supersedes one record of the same client, once
---   A   append-only: no client role inserts, updates or deletes a row directly; the owner cannot update or delete one
---       either (trigger); a client's hard delete still cascades, and removing a nominee clears the link only
+--   A   append-only: no client role inserts, updates or deletes a row directly; the owner cannot update, delete or
+--       truncate either (triggers), nor clear a link whose row still exists; a client with records cannot be hard
+--       deleted (by a manager through the data API or by the owner); removing a nominee contact clears the link only
 --   S   reads: staff, the viewer and the auditor see their organisation's records; a worker, another organisation, a
 --       portal login and anon do not
---   P   portal: the participant and their recorded guardian acknowledge in the app (once per version, the version
---       they were shown); a full-access family contact who is not a nominee, a care-only contact, an NDIS participant
---       and staff cannot; what each is shown
+--   P   portal: the participant and their recorded guardian acknowledge in the app (once per version, the version in
+--       force, never one added ahead of its start); a full-access family contact whose nominee record has ended, an
+--       NDIS plan nominee, a care-only contact, an NDIS participant, the contact of an archived client and staff
+--       cannot; staff cannot supersede an in-app acknowledgement; what each is shown
 --   C   registration categories: a company_admin sets their own organisation's, only once it is declared registered
 --       for aged care; unknown categories, a reversed period and other organisations are refused; a manager, worker
 --       and viewer cannot; a platform_admin sets any; reads are organisation-wide and no further; no direct writes
@@ -92,7 +94,7 @@ begin
     (ta, 'ACR Home Care', 'acr-a-' || substr(md5(random()::text), 1, 10)),
     (tb, 'ACR Other', 'acr-b-' || substr(md5(random()::text), 1, 10));
   foreach k in array array['admin_a', 'mgr_a', 'worker_a', 'viewer_a', 'auditor_a', 'admin_b', 'plat',
-                            'pu', 'fam_nom', 'fam_full', 'fam_care', 'pn']
+                            'pu', 'fam_nom', 'fam_full', 'fam_care', 'fam_ndis', 'pn']
   loop
     insert into acr_ids values (k, gen_random_uuid());
     insert into auth.users (id, aud, role, email, created_at, updated_at)
@@ -116,13 +118,23 @@ begin
     (pg_temp.id('cn'), ta, 'Nora Ndis', 'ndis', 'active', pg_temp.id('pn')),
     (pg_temp.id('cb'), tb, 'Other Aged', 'aged_care', 'active', null);
 
-  insert into acr_ids values ('f_nom', gen_random_uuid()), ('f_full', gen_random_uuid()), ('f_care', gen_random_uuid()), ('nom', gen_random_uuid());
+  insert into acr_ids values ('f_nom', gen_random_uuid()), ('f_full', gen_random_uuid()), ('f_care', gen_random_uuid()), ('nom', gen_random_uuid()),
+                            ('f_ndis', gen_random_uuid());
   insert into public.family_portal_users (id, tenant_id, client_id, name, email, relationship, user_id, is_active, access_scope, access_scope_set_at)
   values (pg_temp.id('f_nom'), ta, pg_temp.id('ca'), 'Gail Guardian', 'gail@acr.test', 'Daughter', pg_temp.id('fam_nom'), true, 'full', now()),
          (pg_temp.id('f_full'), ta, pg_temp.id('ca'), 'Fred Full', 'fred@acr.test', 'Son', pg_temp.id('fam_full'), true, 'full', now()),
-         (pg_temp.id('f_care'), ta, pg_temp.id('ca'), 'Cara Care', 'cara@acr.test', 'Niece', pg_temp.id('fam_care'), true, 'care', now());
+         (pg_temp.id('f_care'), ta, pg_temp.id('ca'), 'Cara Care', 'cara@acr.test', 'Niece', pg_temp.id('fam_care'), true, 'care', now()),
+         (pg_temp.id('f_ndis'), ta, pg_temp.id('ca'), 'Nell Nominee', 'nell@acr.test', 'Sister', pg_temp.id('fam_ndis'), true, 'full', now());
   insert into public.participant_legal_nominees (id, tenant_id, client_id, family_id, nominee_type, legal_name, evidence_note, marked_by)
   values (pg_temp.id('nom'), ta, pg_temp.id('ca'), pg_temp.id('f_nom'), 'guardian', 'Gail Margaret Guardian', 'Guardianship order seen', pg_temp.id('admin_a'));
+  -- Fred was recorded as guardian once; it has ended. Nell is an NDIS plan nominee, which is not an aged care role.
+  insert into public.participant_legal_nominees (tenant_id, client_id, family_id, nominee_type, legal_name, evidence_note, marked_by, ended_at, ended_by, end_reason)
+  values (ta, pg_temp.id('ca'), pg_temp.id('f_full'), 'guardian', 'Fred Full', 'Order seen', pg_temp.id('admin_a'), now() - interval '1 day', pg_temp.id('admin_a'), 'Order revoked');
+  insert into public.participant_legal_nominees (tenant_id, client_id, family_id, nominee_type, legal_name, evidence_note, marked_by)
+  values (ta, pg_temp.id('ca'), pg_temp.id('f_ndis'), 'ndis_plan_nominee', 'Nell Nominee', 'NDIA letter', pg_temp.id('admin_a'));
+  -- A version added ahead of its start must not be shown, acknowledged or picked by default.
+  insert into public.aged_care_rights_statement_versions (version, title, in_force_from, source_url, source_note)
+  values ('aca2099-test', 'Future test version', date '2099-01-01', 'https://example.test', 'test only');
   -- SET LOCAL lasts to the end of the transaction: triggers back on for everything below.
   set local session_replication_role = origin;
 end $$;
@@ -141,7 +153,7 @@ begin
   perform pg_temp.expect('R6 another organisation refused', pg_temp.acr('admin_b', pg_temp.rec('ca')), 'err:42704');
   perform pg_temp.expect('R7 NDIS client refused', pg_temp.acr('admin_a', pg_temp.rec('cn')), 'err:22023');
   perform pg_temp.expect('R8 future date refused', pg_temp.acr('admin_a', pg_temp.rec('ca', (current_date + 2)::text)), 'err:22023');
-  perform pg_temp.expect('R9 date before the Statement refused', pg_temp.acr('admin_a', pg_temp.rec('ca', '2025-10-31')), 'err:');
+  perform pg_temp.expect('R9 date before the Statement refused', pg_temp.acr('admin_a', pg_temp.rec('ca', '2025-10-31')), 'err:22023');
   perform pg_temp.expect('R10 in-app acknowledgement refused',
     pg_temp.acr('admin_a', format('select public.record_aged_care_rights(%L::uuid, current_date, true, ''printed'', true, ''in_person'', ''in_app'', ''self'')::text', pg_temp.id('ca'))), 'err:22023');
   perform pg_temp.expect('R10b in-app copy refused',
@@ -155,12 +167,19 @@ begin
   if v like 'ok:%' then insert into acr_ids values ('r12b', substr(v, 4)::uuid); end if;
   select count(*) into n from public.aged_care_rights_records where client_id = pg_temp.id('ca') and received_by_name = 'Sam Supporter';
   if n <> 1 then insert into acr_fail values (coalesce('[R12c the receiver''s name was not tidied: ' || n || ' rows]', '[aged_care_rights_regression.sql:150 failure (message had a NULL part)]')); end if;
-  perform pg_temp.expect('R13 a correction supersedes', pg_temp.acr('admin_a', pg_temp.rec('ca', '2026-12-01', format(', null, null, null, ''corrected the format'', %L::uuid', pg_temp.id('r1')))), 'ok:');
+  v := pg_temp.acr('admin_a', pg_temp.rec('ca', '2026-12-01', format(', null, null, null, ''corrected the format'', %L::uuid', pg_temp.id('r1'))));
+  perform pg_temp.expect('R13 a correction supersedes', v, 'ok:');
+  if v like 'ok:%' then insert into acr_ids values ('r13', substr(v, 4)::uuid); end if;
   perform pg_temp.expect('R13b a record is corrected only once', pg_temp.acr('admin_a', pg_temp.rec('ca', '2026-12-01', format(', null, null, null, null, %L::uuid', pg_temp.id('r1')))), 'err:22023');
   -- (a record nobody has corrected yet, so only the same-client rule can refuse it)
   perform pg_temp.expect('R14 a correction of another client''s record refused', pg_temp.acr('admin_a', pg_temp.rec('ca2', '2026-12-01', format(', null, null, null, null, %L::uuid', pg_temp.id('r12b')))), 'err:22023');
   perform pg_temp.expect('R15 an unknown version refused', pg_temp.acr('admin_a', pg_temp.rec('ca', null, ', null, null, null, null, null, ''no-such-version''')), 'err:22023');
   perform pg_temp.expect('R16 anon cannot run it', pg_temp.acr('anon', pg_temp.rec('ca')), 'err:42501');
+  perform pg_temp.expect('R19 another organisation records its own client', pg_temp.acr('admin_b', pg_temp.rec('cb')), 'ok:');
+  -- No version named: the one in force on the day, never the future one.
+  select count(*) into n from public.aged_care_rights_records where id = pg_temp.id('r1') and statement_version = 'aca2024-s23';
+  if n <> 1 then insert into acr_fail values ('[R20 a record without a named version did not take the one in force]'); end if;
+  perform pg_temp.expect('R21 a version not yet in force refused', pg_temp.acr('admin_a', pg_temp.rec('ca', null, ', null, null, null, null, null, ''aca2099-test''')), 'err:22023');
   -- The row says who entered it, from the staff path.
   select count(*) into n from public.aged_care_rights_records
    where id = pg_temp.id('r1') and recorded_by = pg_temp.id('admin_a') and source = 'staff' and tenant_id = pg_temp.id('ta');
@@ -169,7 +188,7 @@ end $$;
 
 -- ---- A: append-only -----------------------------------------------------------------------------------------------
 do $$
-declare n int; v_ok boolean;
+declare n int;
 begin
   perform pg_temp.expect('A1 direct insert refused', pg_temp.acr('admin_a', format(
     'insert into public.aged_care_rights_records (tenant_id, client_id, statement_version, given_on, copy_given, copy_format, explained, explained_how, acknowledgement, received_by, source, recorded_by) values (%L, %L, ''aca2024-s23'', current_date, true, ''printed'', true, ''in_person'', ''signed'', ''self'', ''staff'', %L)',
@@ -195,18 +214,28 @@ begin
   end;
   insert into acr_res values ('A4'), ('A5');
 
-  -- A client's hard delete cascades (rolled back here).
-  v_ok := false;
+  -- A client with records cannot be hard deleted: not by a manager through the data API, not by the owner.
+  perform pg_temp.expect('A6 a manager cannot hard delete a client with records', pg_temp.acr('mgr_a', format('delete from public.clients where id = %L', pg_temp.id('ca2'))), 'err:23503');
   begin
     delete from public.clients where id = pg_temp.id('ca2');
-    select count(*) into n from public.aged_care_rights_records where client_id = pg_temp.id('ca2');
-    if n <> 0 then insert into acr_fail values (coalesce('[A6 ' || n || ' records outlived their client]', '[aged_care_rights_regression.sql:202 failure (message had a NULL part)]')); end if;
-    v_ok := true;
-    raise exception 'acr_undo';
-  exception when others then
-    if not v_ok then insert into acr_fail values (coalesce('[A6 a client''s hard delete was refused: ' || sqlerrm || ']', '[aged_care_rights_regression.sql:206 failure (message had a NULL part)]')); end if;
+    insert into acr_fail values ('[A6b the owner hard deleted a client and its records]');
+  exception when foreign_key_violation then null;
   end;
-  insert into acr_res values ('A6');
+  insert into acr_res values ('A6b');
+  -- A link may be cleared only once the row it points at is gone.
+  begin
+    update public.aged_care_rights_records set supersedes = null where id = pg_temp.id('r13');
+    insert into acr_fail values ('[A8 the owner un-did a correction by clearing supersedes]');
+  exception when others then
+    if sqlerrm not like '%append-only%' then insert into acr_fail values (coalesce('[A8 wrong refusal: ' || sqlerrm || ']', '[aged_care_rights_regression.sql:220 failure (message had a NULL part)]')); end if;
+  end;
+  begin
+    truncate public.aged_care_rights_records;
+    insert into acr_fail values ('[A9 the owner truncated the records]');
+  exception when others then
+    if sqlerrm not like '%append-only%' then insert into acr_fail values (coalesce('[A9 wrong refusal: ' || sqlerrm || ']', '[aged_care_rights_regression.sql:226 failure (message had a NULL part)]')); end if;
+  end;
+  insert into acr_res values ('A8'), ('A9');
 end $$;
 
 -- ---- S: who reads the records --------------------------------------------------------------------------------------
@@ -219,7 +248,8 @@ begin
   perform pg_temp.expect('S3 viewer reads them all', pg_temp.acr('viewer_a', 'select count(*) from public.aged_care_rights_records'), 'ok:' || n_all);
   perform pg_temp.expect('S4 auditor reads them all', pg_temp.acr('auditor_a', 'select count(*) from public.aged_care_rights_records'), 'ok:' || n_all);
   perform pg_temp.expect('S5 a worker reads none', pg_temp.acr('worker_a', 'select count(*) from public.aged_care_rights_records'), 'ok:0');
-  perform pg_temp.expect('S6 another organisation reads none', pg_temp.acr('admin_b', 'select count(*) from public.aged_care_rights_records'), 'ok:0');
+  perform pg_temp.expect('S6 another organisation reads only its own', pg_temp.acr('admin_b', 'select count(*) from public.aged_care_rights_records'), 'ok:1');
+  perform pg_temp.expect('S6b and none of A''s', pg_temp.acr('admin_b', format('select count(*) from public.aged_care_rights_records where tenant_id = %L', pg_temp.id('ta'))), 'ok:0');
   perform pg_temp.expect('S7 the participant reads none directly', pg_temp.acr('pu', 'select count(*) from public.aged_care_rights_records'), 'ok:0');
   perform pg_temp.expect('S8 anon reads nothing', pg_temp.acr('anon', 'select count(*) from public.aged_care_rights_records'), 'err:42501');
   if n_all < 4 then insert into acr_fail values (coalesce('[S0 expected at least 4 records of tenant A, found ' || n_all || ']', '[aged_care_rights_regression.sql:225 failure (message had a NULL part)]')); end if;
@@ -244,6 +274,10 @@ begin
      and copy_format = 'in_app' and acknowledgement = 'in_app' and not explained and received_by_name is null
      and given_on = (now() at time zone public.tenant_tz(pg_temp.id('ta')))::date;
   if n <> 1 then insert into acr_fail values (coalesce('[P5b expected 1 in-app record of the participant, found ' || n || ']', '[aged_care_rights_regression.sql:247 failure (message had a NULL part)]')); end if;
+  perform pg_temp.expect('P2b a version not yet in force refused', pg_temp.acr('pu', 'select public.mportal_acknowledge_rights(''aca2099-test'', true)::text'), 'err:P0001:statement_changed');
+  -- Staff record alongside the person's own acknowledgement, never over it.
+  perform pg_temp.expect('P16 staff cannot supersede an in-app acknowledgement', pg_temp.acr('admin_a', pg_temp.rec('ca', null, format(', null, null, null, null, %L::uuid',
+    (select r.id from public.aged_care_rights_records r where r.recorded_by = pg_temp.id('pu') and r.source = 'portal')))), 'err:22023');
   v := pg_temp.acr('pu', 'select public.mportal_rights()::text');
   if v not like '%"acknowledged_by_me": true%' or v not like '%"can_acknowledge": false%' then
     insert into acr_fail values (coalesce('[P5c after acknowledging, the view is wrong: ' || v || ']', '[aged_care_rights_regression.sql:250 failure (message had a NULL part)]'));
@@ -264,7 +298,12 @@ begin
   if v not like '%"allowed": true%' or v not like '%"can_acknowledge": false%' then
     insert into acr_fail values (coalesce('[P7 full-access family view wrong: ' || v || ']', '[aged_care_rights_regression.sql:266 failure (message had a NULL part)]'));
   end if;
-  perform pg_temp.expect('P7b full-access family who is not a nominee refused', pg_temp.acr('fam_full', 'select public.mportal_acknowledge_rights(''aca2024-s23'', true)::text'), 'err:P0001:participant_only');
+  perform pg_temp.expect('P7b full-access family whose guardianship ended refused', pg_temp.acr('fam_full', 'select public.mportal_acknowledge_rights(''aca2024-s23'', true)::text'), 'err:P0001:participant_only');
+  v := pg_temp.acr('fam_ndis', 'select public.mportal_rights()::text');
+  if v not like '%"can_acknowledge": false%' or v not like '%"signer": null%' then
+    insert into acr_fail values (coalesce('[P12 an NDIS plan nominee may acknowledge aged care rights: ' || v || ']', '[aged_care_rights_regression.sql:300 failure (message had a NULL part)]'));
+  end if;
+  perform pg_temp.expect('P12b NDIS plan nominee refused', pg_temp.acr('fam_ndis', 'select public.mportal_acknowledge_rights(''aca2024-s23'', true)::text'), 'err:P0001:participant_only');
   v := pg_temp.acr('fam_care', 'select public.mportal_rights()::text');
   if v not like '%"allowed": false%' or v like '%records%' or v like '%Gail%' then
     insert into acr_fail values (coalesce('[P8 care-only family sees what was recorded: ' || v || ']', '[aged_care_rights_regression.sql:271 failure (message had a NULL part)]'));
@@ -277,6 +316,16 @@ begin
   perform pg_temp.expect('P9b NDIS participant refused', pg_temp.acr('pn', 'select public.mportal_acknowledge_rights(''aca2024-s23'', true)::text'), 'err:P0001:not_aged_care');
   perform pg_temp.expect('P10 staff are not portal users', pg_temp.acr('admin_a', 'select public.mportal_acknowledge_rights(''aca2024-s23'', true)::text'), 'err:P0001:not_a_portal_user');
   perform pg_temp.expect('P11 anon cannot read it', pg_temp.acr('anon', 'select public.mportal_rights()::text'), 'err:42501');
+
+  -- An archived client's family can no longer read or acknowledge (rolled back).
+  begin
+    update public.clients set deleted_at = now() where id = pg_temp.id('ca');
+    perform pg_temp.expect('P14 archived client: no acknowledgement', pg_temp.acr('fam_nom', 'select public.mportal_acknowledge_rights(''aca2024-s23'', true)::text'), 'err:P0001:not_a_portal_user');
+    perform pg_temp.expect('P14b archived client: nothing to read', pg_temp.acr('fam_nom', 'select public.mportal_rights()::text'), 'err:P0001:not_a_portal_user');
+    raise exception 'acr_undo';
+  exception when others then
+    if sqlerrm <> 'acr_undo' then insert into acr_fail values (coalesce('[P14 archiving the client failed: ' || sqlerrm || ']', '[aged_care_rights_regression.sql:312 failure (message had a NULL part)]')); end if;
+  end;
 
   -- Removing the nominee contact clears the link on the record and nothing else (rolled back).
   begin
@@ -308,6 +357,7 @@ begin
   end if;
   perform pg_temp.expect('C3 an unknown category refused', pg_temp.acr('admin_a', 'select public.set_aged_care_registration_categories(array[''approved_provider''])::text'), 'err:22023');
   perform pg_temp.expect('C3b a NULL category refused', pg_temp.acr('admin_a', 'select public.set_aged_care_registration_categories(array[null::text])::text'), 'err:22023');
+  perform pg_temp.expect('C3c a NULL list refused', pg_temp.acr('admin_a', 'select public.set_aged_care_registration_categories(null)::text'), 'err:22023');
   perform pg_temp.expect('C4 a period ending before it starts refused', pg_temp.acr('admin_a', 'select public.set_aged_care_registration_categories(array[''residential_care''], ''2026-01-01'', ''2025-12-31'')::text'), 'err:22023');
   perform pg_temp.expect('C5 manager refused', pg_temp.acr('mgr_a', 'select public.set_aged_care_registration_categories(array[''residential_care''])::text'), 'err:42501');
   perform pg_temp.expect('C6 viewer refused', pg_temp.acr('viewer_a', 'select public.set_aged_care_registration_categories(array[''residential_care''])::text'), 'err:42501');
@@ -351,7 +401,8 @@ begin
   foreach f in array array['public.record_aged_care_rights(uuid,date,boolean,text,boolean,text,text,text,text,text,text,text,uuid,text)',
                            'public.mportal_rights()', 'public.mportal_acknowledge_rights(text,boolean)',
                            'public.set_aged_care_registration_categories(text[],date,date,uuid)',
-                           'public._aged_care_rights_current(uuid)', 'public._mportal_rights_signer(text,uuid)']
+                           'public._aged_care_rights_current(uuid)', 'public._mportal_rights_signer(text,uuid)',
+                           'public._aged_care_rights_version_on(date)']
   loop
     if has_function_privilege('anon', f, 'EXECUTE') then insert into acr_fail values (coalesce('[K3 anon can run ' || f || ']', '[aged_care_rights_regression.sql:358 failure (message had a NULL part)]')); end if;
     if exists (select 1 from aclexplode(coalesce((select proacl from pg_proc where oid = f::regprocedure), acldefault('f', 0::oid)))
@@ -359,7 +410,8 @@ begin
       insert into acr_fail values (coalesce('[K3 PUBLIC can run ' || f || ']', '[aged_care_rights_regression.sql:361 failure (message had a NULL part)]'));
     end if;
   end loop;
-  foreach f in array array['public._aged_care_rights_current(uuid)', 'public._mportal_rights_signer(text,uuid)']
+  foreach f in array array['public._aged_care_rights_current(uuid)', 'public._mportal_rights_signer(text,uuid)',
+                           'public._aged_care_rights_version_on(date)']
   loop
     if has_function_privilege('authenticated', f, 'EXECUTE') then insert into acr_fail values (coalesce('[K4 authenticated can run ' || f || ']', '[aged_care_rights_regression.sql:366 failure (message had a NULL part)]')); end if;
   end loop;
@@ -373,7 +425,7 @@ begin
     fails := fails || coalesce(r.msg || ' ', '[aged_care_rights_regression.sql:374 failure (message had a NULL part)]');
   end loop;
   select count(*) into n from acr_res;
-  if n < 60 then
+  if n < 75 then
     fails := fails || coalesce('[only ' || n || ' probes ran]', '[aged_care_rights_regression.sql:378 failure (message had a NULL part)]');
   end if;
   if fails is distinct from '' then

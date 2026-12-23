@@ -127,11 +127,18 @@ vi.mock("@/contexts/AuthContext", () => ({
   useAuth: () => ({ user: { id: "u1" }, tenantId: "t1", tenant: { id: "t1", name: "Harbour Care" }, hasRole: (r: string) => roles.has(r) }),
 }));
 const tables: Record<string, unknown> = {};
+const pages: Array<[string, number, number]> = [];
 const rpc = vi.fn();
 const builder = (table: string) => {
   const result = () => Promise.resolve({ data: tables[table] ?? null, error: null });
   const b: Record<string, unknown> = {};
   for (const m of ["select", "eq", "is", "order", "limit"]) b[m] = () => b;
+  // Paged reads: hand back the slice asked for, so a read past the data API's 1,000-row cap is exercised.
+  b.range = (from: number, to: number) => {
+    const rows = tables[table];
+    pages.push([table, from, to]);
+    return Promise.resolve({ data: Array.isArray(rows) ? rows.slice(from, to + 1) : rows ?? null, error: null });
+  };
   b.maybeSingle = result;
   b.then = (ok: (v: unknown) => unknown, bad?: (e: unknown) => unknown) => result().then(ok, bad);
   return b;
@@ -158,6 +165,7 @@ const withClient = (el: React.ReactNode) =>
 beforeEach(() => {
   Object.keys(actions).forEach((k) => delete actions[k]);
   Object.keys(tables).forEach((k) => delete tables[k]);
+  pages.length = 0;
   roles.clear();
   rpc.mockReset();
   rpc.mockResolvedValue({ data: null, error: null });
@@ -177,6 +185,13 @@ describe("portal: your rights", () => {
     fireEvent.click(screen.getByLabelText("I have read the Statement of Rights."));
     fireEvent.click(confirm);
     expect(actions.mportal_acknowledge_rights.mutate).toHaveBeenCalledWith({ _statement_version: STATEMENT_VERSION, _confirm: true });
+  });
+  it("never confirms a version other than the text it shows", () => {
+    ctx = participant;
+    rights = { ...base, version: "aca2030-s23", signer: { role: "participant" }, can_acknowledge: true, acknowledged_by_me: false };
+    withClient(<Rights />);
+    expect(screen.getByText(/has been updated. Refresh the app/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
   });
   it("a recorded guardian confirms on the person's behalf", () => {
     ctx = { ...participant, role: "family" };
@@ -231,6 +246,33 @@ describe("staff: Statement of Rights tab", () => {
     expect(fn).toBe("record_aged_care_rights");
     expect(args).toMatchObject({ _client_id: "c1", _copy_given: true, _copy_format: "printed", _explained: true, _explained_how: "in_person",
       _acknowledgement: "signed", _received_by: "self", _received_by_name: null, _supersedes: null, _statement_version: STATEMENT_VERSION });
+  });
+  it("reads every page of records, past the data API's 1,000-row cap", async () => {
+    roles.add("manager");
+    tables.clients = [{ id: "c1", name: "Alma Aged", status: "active" }];
+    const filler = Array.from({ length: 1000 }, (_, i) => ({
+      id: `f${i}`, client_id: `other${i}`, statement_version: STATEMENT_VERSION, given_on: "2026-12-01", copy_given: true, copy_format: "printed",
+      explained: true, explained_how: "in_person", language: null, acknowledgement: "signed", received_by: "self", received_by_name: null,
+      relationship: null, source: "staff", notes: null, supersedes: null, recorded_by: "u1", recorded_at: "2026-12-01T00:00:00Z",
+    }));
+    tables.aged_care_rights_records = [...filler, { ...filler[0], id: "alma", client_id: "c1" }];
+    withClient(<AgedCareRightsTab />);
+    // Alma's record is the 1,001st row: she must not show as "needs action".
+    await waitFor(() => expect(screen.getByText(/Every aged care client has been given the Statement/)).toBeTruthy());
+    expect(pages.filter(([t]) => t === "aged_care_rights_records").map(([, f]) => f)).toEqual([0, 1000]);
+  });
+  it("offers only staff records to correct, never the person's in-app acknowledgement", async () => {
+    roles.add("manager");
+    tables.clients = [{ id: "c1", name: "Alma Aged", status: "active" }];
+    tables.aged_care_rights_records = [{
+      id: "p1", client_id: "c1", statement_version: STATEMENT_VERSION, given_on: "2026-12-01", copy_given: true, copy_format: "in_app",
+      explained: false, explained_how: null, language: null, acknowledgement: "in_app", received_by: "self", received_by_name: null,
+      relationship: null, source: "portal", notes: null, supersedes: null, recorded_by: "pu", recorded_at: "2026-12-01T00:00:00Z",
+    }];
+    withClient(<AgedCareRightsTab />);
+    await waitFor(() => expect(screen.getByText("Alma Aged")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Record the Statement of Rights for Alma Aged" }));
+    expect(screen.queryByText("Does this correct an earlier record?")).toBeNull();
   });
   it("a worker or viewer sees the list but no Record button", async () => {
     roles.add("viewer");
