@@ -5,8 +5,8 @@
 // pin that: (1) a built claim carries exactly the server quote's numbers, never a browser-computed
 // contribution, and an unpriceable line is written with no contribution (null), never 0; (2) validation
 // refuses a draft whose contribution the server says is wrong for its service date and offers the reprice;
-// (3) claims already sent with too high a contribution raise the overcharge warning; (4) export refuses a copy
-// that differs from the server's, returns it to draft, and writes to the file only the claims it marked exported.
+// (3) claims already sent with too high a contribution raise the overcharge warning; (4) export goes through
+// the server, which rechecks under lock, and the file holds only the claims it exported, with its figures.
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -208,20 +208,17 @@ describe("AgedCareClaimsTab prices at the service date (C02)", () => {
     expect(rpc).toHaveBeenCalledWith("sah_recheck_claims", { _claim_ids: ["claim-2"] });
   });
 
-  it("export refuses a validated claim whose copy differs from the server's, returns it to draft, and writes no file", async () => {
+  it("export goes through the server: a claim it returns to draft writes no file and is not marked by the page", async () => {
     tables.aged_care_claims = [{
       id: "claim-3", status: "validated", claim_reference: "SAH-3", service_record_id: SR_OCT, service_code: "SAH-PC",
       service_category: "independence", service_date_from: "2026-10-01", service_date_to: "2026-10-01", quantity: 2,
       unit: "Hour", unit_price: 80, participant_contribution: 11.2, subsidy_amount: 148.8, total: 160,
       clients: { name: "Pat", aged_care_number_mask: "AC1" },
     }];
-    // Another user already repriced it on the server (0 / 160); this page still holds 11.20.
     rpc.mockImplementation(async (fn: string) => {
-      if (fn === "sah_recheck_claims") return { data: [{
-        claim_id: "claim-3", status: "validated", service_date: "2026-10-01", contribution_category: "clinical",
-        stored_category: "clinical", price_cap: "80", total: "160", stored_contribution: "0.00", stored_subsidy: "160.00",
-        expected_contribution: "0.00", contribution_mismatch: false, category_mismatch: false, problem: null,
-      }], error: null };
+      if (fn === "sah_export_validated_claims") return { data: [
+        { claim_id: "claim-3", outcome: "returned_to_draft", reason: "contribution_mismatch", batch_id: null },
+      ], error: null };
       return { data: [], error: null };
     });
     const createUrl = vi.fn(() => "blob:x");
@@ -230,36 +227,31 @@ describe("AgedCareClaimsTab prices at the service date (C02)", () => {
     renderTab();
     fireEvent.click(await screen.findByRole("button", { name: /Export CSV \(1\)/ }));
     await waitFor(() => expect(toastError).toHaveBeenCalled());
-    expect(String(toastError.mock.calls[0][0])).toMatch(/returned to draft/);
+    expect(String(toastError.mock.calls[0][0])).toMatch(/1 returned to draft/);
+    expect(rpc).toHaveBeenCalledWith("sah_export_validated_claims", { _claim_ids: ["claim-3"] });
     expect(createUrl).not.toHaveBeenCalled();
-    expect(updates.some((u) => u.patch.status === "exported")).toBe(false);
-    const back = updates.find((u) => u.patch.status === "draft")!;
-    expect(back.ids).toEqual(["claim-3"]);
-    expect(back.eqs.status).toBe("validated");
+    // The page writes no claim status itself: the server decides what is exported or returned.
+    expect(updates.filter((u) => u.table === "aged_care_claims")).toHaveLength(0);
   });
 
-  it("export writes only the claims it moved to exported, at the server-checked figures", async () => {
+  it("export writes only the claims the server exported, with the server's figures (not the page's copy)", async () => {
     const base = {
-      service_record_id: null, service_code: "SAH-PC", service_category: "clinical", service_date_from: "2026-10-01",
-      service_date_to: "2026-10-01", quantity: 2, unit: "Hour", unit_price: 80, participant_contribution: 0,
-      subsidy_amount: 160, total: 160, clients: { name: "Pat", aged_care_number_mask: "AC1" },
+      service_record_id: null, service_code: "SAH-PC", service_category: "independence", service_date_from: "2026-10-01",
+      service_date_to: "2026-10-01", quantity: 2, unit: "Hour", unit_price: 80, participant_contribution: 11.2,
+      subsidy_amount: 148.8, total: 160, clients: { name: "Pat", aged_care_number_mask: "AC1" },
     };
+    // The page still holds an old 11.20 copy of both.
     tables.aged_care_claims = [
       { ...base, id: "claim-4", status: "validated", claim_reference: "SAH-4" },
       { ...base, id: "claim-5", status: "validated", claim_reference: "SAH-5" },
     ];
-    rpc.mockImplementation(async (fn: string, args: { _claim_ids: string[] }) => {
-      if (fn === "sah_recheck_claims") {
-        const out = args._claim_ids.map((id) => ({
-          claim_id: id, status: "validated", service_date: "2026-10-01", contribution_category: "clinical",
-          stored_category: "clinical", price_cap: "80", total: "160", stored_contribution: "0", stored_subsidy: "160",
-          expected_contribution: "0", contribution_mismatch: false, category_mismatch: false, problem: null,
-        }));
-        // Between the recheck and the export update another user moves claim-5 back to draft.
-        tables.aged_care_claims = (tables.aged_care_claims as Array<Record<string, unknown>>).map((c) =>
-          c.id === "claim-5" ? { ...c, status: "draft" } : c);
-        return { data: out, error: null };
-      }
+    rpc.mockImplementation(async (fn: string) => {
+      if (fn === "sah_export_validated_claims") return { data: [
+        { claim_id: "claim-4", outcome: "exported", reason: null, batch_id: "b1", claim_reference: "SAH-4", aged_care_id: "AC1",
+          service_code: "SAH-PC", service_category: "clinical", service_date_from: "2026-10-01", service_date_to: "2026-10-01",
+          quantity: "2", unit: "Hour", unit_price: "80", participant_contribution: "0.00", subsidy_amount: "160.00", total: "160.00" },
+        { claim_id: "claim-5", outcome: "not_validated", reason: "draft", batch_id: null },
+      ], error: null };
       return { data: [], error: null };
     });
     const blobs: Blob[] = [];
@@ -275,10 +267,32 @@ describe("AgedCareClaimsTab prices at the service date (C02)", () => {
     const csvText = await new Promise<string>((resolve) => {
       const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.readAsText(blobs[0]);
     });
-    const exported = updates.find((u) => u.patch.status === "exported")!;
-    expect(exported.eqs.status).toBe("validated");
     const lines = csvText.split("\n");
     expect(lines).toHaveLength(2); // header + claim-4 only
-    expect(lines[1].startsWith("SAH-4,")).toBe(true);
+    expect(lines[1]).toBe("SAH-4,AC1,SAH-PC,clinical,01/10/2026,01/10/2026,2,Hour,80,0,160,160");
+    expect(updates.filter((u) => u.table === "aged_care_claims")).toHaveLength(0);
+  });
+
+  it("downloads the exported claims again from their stored figures", async () => {
+    tables.aged_care_claims = [{
+      id: "claim-7", status: "exported", claim_reference: "SAH-7", service_record_id: null, service_code: "SAH-PC",
+      service_category: "clinical", service_date_from: "2026-10-01", service_date_to: "2026-10-01", quantity: 2,
+      unit: "Hour", unit_price: 80, participant_contribution: 0, subsidy_amount: 160, total: 160,
+      clients: { name: "Pat", aged_care_number_mask: "AC1" },
+    }];
+    rpc.mockImplementation(async () => ({ data: [], error: null }));
+    const blobs: Blob[] = [];
+    URL.createObjectURL = vi.fn((b: Blob) => { blobs.push(b); return "blob:x"; }) as unknown as typeof URL.createObjectURL;
+    URL.revokeObjectURL = vi.fn();
+    const realClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = vi.fn();
+    renderTab();
+    fireEvent.click(await screen.findByRole("button", { name: /Download exported again \(1\)/ }));
+    await waitFor(() => expect(blobs).toHaveLength(1));
+    HTMLAnchorElement.prototype.click = realClick;
+    const csvText = await new Promise<string>((resolve) => {
+      const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.readAsText(blobs[0]);
+    });
+    expect(csvText.split("\n")[1]).toBe("SAH-7,AC1,SAH-PC,clinical,01/10/2026,01/10/2026,2,Hour,80,0,160,160");
   });
 });

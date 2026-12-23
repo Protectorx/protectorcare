@@ -58,8 +58,16 @@ the date the claim is built (`_sah_line_quote`, used by `sah_quote_service_recor
   own category is used;
 - the participant's own means-test class and the tenant's rate for it that day (percent); **Clinical supports are
   always nil**, whatever rates are loaded;
-- a line that cannot be priced (no cap, unknown category, no means-test class, no rate, dates across a category
-  change) has **no** contribution (NULL) and fails validation; it is never claimed with a contribution of 0.
+- a price with no service type, stored in a category a service type moves into or out of on the service date, is
+  not priced (`service_type_needed`): from 1 Oct 2026 an untyped Independence price may be personal care, and before
+  then an untyped Clinical price may be. Set the service type on every price (the price guide screen lists the
+  untyped ones, and the ones the update typed as personal care from their name, for an administrator to confirm);
+- a line that cannot be priced (no cap, no unit price, unknown category, service type needed, no means-test class, no
+  rate, dates across a change, above the cap, total not quantity x unit price) has **no** contribution (NULL) or fails
+  validation; it is never claimed with a contribution of 0;
+- export happens on the server (`sah_export_validated_claims`): each validated claim is locked and checked again at its
+  service date, passing ones are marked exported and the claim file is built from the figures the server returns;
+  a failing one goes back to draft with its reason.
 
 **Personal care is a Clinical support from 1 October 2026.** Personal care delivered from 1 Oct 2026 carries no
 participant contribution; personal care delivered before then keeps the Independence contribution even when it is

@@ -37,6 +37,8 @@
 --        sah_recheck_claims(ids)         what these claims should say at their service date (validate,
 --                                        export, and the overcharge warning for claims already sent)
 --        sah_reprice_draft_claims(ids)   rewrite draft / validated claims to the quote (audited)
+--        sah_export_validated_claims(ids) lock, recheck and mark exported; the claim file is built from what it
+--                                        returns (a validated claim that fails goes back to draft)
 --   A line that cannot be priced is never given a contribution of 0: its contribution is NULL and it
 --   carries a problem (no_service_date, no_unit_price, no_price_cap, service_type_needed, unknown_category,
 --   no_means_test_class, no_contribution_rate, category_changes_within_dates), so validation refuses it.
@@ -165,6 +167,11 @@ on conflict (service_type, effective_from) do update
 -- ---------------------------------------------------------------------------------------------
 alter table public.sah_price_guide
   add column if not exists service_type text references public.sah_service_types (code);
+alter table public.sah_price_guide
+  add column if not exists service_type_set_by text;
+comment on column public.sah_price_guide.service_type_set_by is
+  'Who set service_type: ''backfill'' (20261223140100 guessed it from the name, for an administrator to confirm) or '
+  '''admin'' (set or confirmed on the price guide screen).';
 comment on column public.sah_price_guide.service_type is
   'The official Support at Home service type this price is for (sah_service_types.code). When set, it decides '
   'the contribution category on the service date (sah_contribution_category); service_category is the fallback.';
@@ -249,7 +256,7 @@ as $$
 declare n int;
 begin
   update public.sah_price_guide g
-     set service_type = 'personal_care', updated_at = now()
+     set service_type = 'personal_care', service_type_set_by = 'backfill', updated_at = now()
    where g.service_type is null
      and (_tenant_id is null or g.tenant_id = _tenant_id)
      and public.sah_normalise_category(g.service_category) = 'independence'
@@ -301,7 +308,11 @@ begin
   -- The tenant's price row in force on the service date: matched on the service code first, then on the
   -- category (the same matching the claims screen has always used), latest effective_from first.
   if _service_date is not null and v_key <> '' then
-    select p.service_code, p.service_type, p.service_category, p.unit, p.price_cap
+    -- A row matched only by its category lends no service type: several typed and untyped rows can share a
+    -- category, and which one is picked must not decide the line's category.
+    select p.service_code,
+           case when lower(btrim(p.service_code)) = v_key then p.service_type end,
+           p.service_category, p.unit, p.price_cap
       into v_code, v_type, v_cat, v_unit, v_cap
       from public.sah_price_guide p
      where p.tenant_id = _tenant_id
@@ -435,6 +446,67 @@ comment on function public.sah_quote_service_records(uuid[]) is
   'What a Support at Home claim built from each of these service records (caller''s organisation only) should '
   'say, priced at the service date by _sah_line_quote. Managers and administrators only.';
 
+-- One claim checked at its service date (internal: used by sah_recheck_claims and sah_export_validated_claims, so
+-- validation, the sent-claims warning and export apply the same test). The claim's own service, dates, quantity
+-- and unit price are priced by _sah_line_quote on its first and last service day; it then says what the stored
+-- total should carry, whether the stored contribution or category differs, and the first problem:
+--   _sah_line_quote's own problems, then
+--   category_changes_within_dates  the line prices differently on its last day (category, rate or cap)
+--   over_cap                       unit price above the cap in force on the service date
+--   total_mismatch                 total is not quantity x unit price (to the cent)
+create or replace function public._sah_claim_check(_claim_id uuid)
+returns table (
+  q_type text, q_cat text, q_cap numeric, q_pct numeric, expected_contribution numeric, expected_subsidy numeric,
+  contribution_mismatch boolean, category_mismatch boolean, problem text)
+language plpgsql
+stable
+set search_path to 'public', 'pg_catalog'
+as $$
+declare
+  c  public.aged_care_claims%rowtype;
+  q  record;
+  qt record;
+  v_service text;
+begin
+  select * into c from public.aged_care_claims a where a.id = _claim_id;
+  if c.id is null then
+    return;
+  end if;
+  v_service := coalesce(nullif(btrim(c.service_code), ''), c.sah_service_type);
+  select * into q from public._sah_line_quote(c.tenant_id, c.client_id, v_service, c.service_date_from, c.quantity, c.unit_price);
+  select * into qt from public._sah_line_quote(c.tenant_id, c.client_id, v_service,
+                                               coalesce(c.service_date_to, c.service_date_from), c.quantity, c.unit_price);
+  q_type := q.service_type;
+  q_cat := q.contribution_category;
+  q_cap := q.price_cap;
+  q_pct := q.contribution_percent;
+  if q.contribution_percent is not null then
+    expected_contribution := round(coalesce(c.total, 0) * q.contribution_percent / 100, 2);
+    expected_subsidy := coalesce(c.total, 0) - expected_contribution;
+  end if;
+  contribution_mismatch := expected_contribution is not null
+                           and round(coalesce(c.participant_contribution, -1), 2) is distinct from expected_contribution;
+  category_mismatch := q.contribution_category is not null
+                       and public.sah_normalise_category(c.service_category) is distinct from q.contribution_category;
+  problem := coalesce(
+    q.problem,
+    case when c.service_date_to is not null and c.service_date_from is not null
+              and c.service_date_to <> c.service_date_from
+              and (qt.contribution_category, qt.contribution_percent, qt.price_cap)
+                  is distinct from (q.contribution_category, q.contribution_percent, q.price_cap)
+         then 'category_changes_within_dates' end,
+    case when q.price_cap is not null and coalesce(c.unit_price, 0) > q.price_cap + 0.005 then 'over_cap' end,
+    case when round(coalesce(c.quantity, 0) * coalesce(c.unit_price, 0), 2) is distinct from round(coalesce(c.total, 0), 2)
+         then 'total_mismatch' end);
+  return next;
+end;
+$$;
+comment on function public._sah_claim_check(uuid) is
+  'Internal. One Support at Home claim checked at its service date: the quote on its first and last service day, '
+  'the contribution and subsidy its stored total should carry, contribution and category mismatches, and the first '
+  'problem (the quote''s, a change within its dates, over the cap, or total not quantity x unit price).';
+revoke all on function public._sah_claim_check(uuid) from public, anon, authenticated;
+
 create or replace function public.sah_recheck_claims(_claim_ids uuid[])
 returns table (
   claim_id uuid, status text, service_date date, service_type text, contribution_category text,
@@ -458,49 +530,113 @@ begin
     raise exception 'not authorised' using errcode = '42501';
   end if;
   return query
-    select x.id, x.status, x.service_date_from, x.q_type, x.q_cat, x.service_category,
-           x.q_cap, x.q_pct, x.participant_contribution, x.expected_contribution,
-           x.subsidy_amount, x.expected_subsidy_amount, x.total,
-           (x.expected_contribution is not null
-              and round(coalesce(x.participant_contribution, -1), 2) is distinct from x.expected_contribution),
-           (x.q_cat is not null and public.sah_normalise_category(x.service_category) is distinct from x.q_cat),
-           coalesce(x.q_problem, x.span_problem)
-      from (
-        select c.id, c.status, c.service_date_from, c.service_category, c.participant_contribution,
-               c.subsidy_amount, c.total, q.service_type as q_type, q.contribution_category as q_cat,
-               q.price_cap as q_cap, q.contribution_percent as q_pct, q.problem as q_problem,
-               case when q.contribution_percent is null then null
-                    else round(coalesce(c.total, 0) * q.contribution_percent / 100, 2) end as expected_contribution,
-               case when q.contribution_percent is null then null
-                    else coalesce(c.total, 0) - round(coalesce(c.total, 0) * q.contribution_percent / 100, 2)
-               end as expected_subsidy_amount,
-               -- A line over several days must price the same on its last day as on its first (category,
-               -- rate and cap); one that straddles a change (personal care across 1 Oct 2026) must be split.
-               case when c.service_date_to is not null and c.service_date_from is not null
-                         and c.service_date_to <> c.service_date_from
-                         and (qt.contribution_category, qt.contribution_percent, qt.price_cap)
-                             is distinct from (q.contribution_category, q.contribution_percent, q.price_cap)
-                    then 'category_changes_within_dates' end as span_problem
-          from public.aged_care_claims c
-         cross join lateral public._sah_line_quote(c.tenant_id, c.client_id,
-                  coalesce(nullif(btrim(c.service_code), ''), c.sah_service_type),
-                  c.service_date_from, c.quantity, c.unit_price) q
-         cross join lateral public._sah_line_quote(c.tenant_id, c.client_id,
-                  coalesce(nullif(btrim(c.service_code), ''), c.sah_service_type),
-                  coalesce(c.service_date_to, c.service_date_from), c.quantity, c.unit_price) qt
-         where c.id = any (coalesce(_claim_ids, '{}'))
-           and c.tenant_id = v_tenant
-      ) x
-     order by x.service_date_from, x.id;
+    select c.id, c.status, c.service_date_from, k.q_type, k.q_cat, c.service_category, k.q_cap, k.q_pct,
+           c.participant_contribution, k.expected_contribution, c.subsidy_amount, k.expected_subsidy, c.total,
+           k.contribution_mismatch, k.category_mismatch, k.problem
+      from public.aged_care_claims c
+     cross join lateral public._sah_claim_check(c.id) k
+     where c.id = any (coalesce(_claim_ids, '{}'))
+       and c.tenant_id = v_tenant
+     order by c.service_date_from, c.id;
 end;
 $$;
 comment on function public.sah_recheck_claims(uuid[]) is
-  'For each of these Support at Home claims (caller''s organisation only): the contribution category, cap and '
-  'rate in force on its service date, the contribution and subsidy its stored total should carry, whether the '
-  'stored contribution or category differs (contribution_mismatch, category_mismatch), the stored figures '
-  '(status, total, stored_contribution, stored_subsidy) so a caller can tell its copy is current, and the first '
-  'problem that stops it being claimable. Used by validation and export (fail-closed) and to flag claims already '
-  'sent with the wrong contribution. Managers and administrators only.';
+  'For each of these Support at Home claims (caller''s organisation only), _sah_claim_check at its service date: the '
+  'category, cap and rate in force, the contribution and subsidy its stored total should carry, contribution and '
+  'category mismatches, the stored figures (status, total, stored_contribution, stored_subsidy) so a caller can tell '
+  'its copy is current, and the first problem. Used by validation and to flag claims already sent with the wrong '
+  'contribution. Managers and administrators only.';
+
+-- Export happens here, not in the browser: each claim is locked, checked at its service date, and marked exported
+-- only while it is still validated and passes; the file is then built from the rows returned, i.e. the figures
+-- the server checked under the lock. A validated claim that fails goes back to draft (logged). Claims in any
+-- other status are reported and left alone.
+create or replace function public.sah_export_validated_claims(_claim_ids uuid[])
+returns table (
+  claim_id uuid, outcome text, reason text, batch_id uuid, claim_reference text, aged_care_id text,
+  service_code text, service_category text, service_date_from date, service_date_to date, quantity numeric,
+  unit text, unit_price numeric, participant_contribution numeric, subsidy_amount numeric, total numeric)
+language plpgsql
+security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_tenant uuid;
+  v_batch uuid := gen_random_uuid();
+  c record;
+  k record;
+  v_reason text;
+begin
+  if v_uid is null or not public.is_tenant_staff(v_uid) then
+    raise exception 'not authorised' using errcode = '42501';
+  end if;
+  v_tenant := public.get_user_tenant_id(v_uid);
+  if v_tenant is null then
+    raise exception 'not authorised' using errcode = '42501';
+  end if;
+
+  for c in
+    select ac.id from public.aged_care_claims ac
+     where ac.id = any (coalesce(_claim_ids, '{}')) and ac.tenant_id = v_tenant
+     order by ac.id
+       for update
+  loop
+    select a.status, a.claim_reference into k from public.aged_care_claims a where a.id = c.id;
+    claim_id := c.id;
+    batch_id := null;
+    claim_reference := k.claim_reference;
+    aged_care_id := null; service_code := null; service_category := null; service_date_from := null;
+    service_date_to := null; quantity := null; unit := null; unit_price := null;
+    participant_contribution := null; subsidy_amount := null; total := null;
+    if k.status is distinct from 'validated' then
+      outcome := 'not_validated';
+      reason := k.status;
+      return next;
+      continue;
+    end if;
+
+    select * into k from public._sah_claim_check(c.id);
+    v_reason := coalesce(k.problem,
+                         case when k.contribution_mismatch then 'contribution_mismatch' end,
+                         case when k.category_mismatch then 'category_mismatch' end,
+                         case when (select a.participant_contribution is null from public.aged_care_claims a where a.id = c.id)
+                              then 'no_contribution' end);
+    if v_reason is not null then
+      update public.aged_care_claims a set status = 'draft', updated_at = now() where a.id = c.id;
+      insert into public.aged_care_claim_events (tenant_id, claim_id, claim_reference, from_status, to_status, event_type, detail, created_by)
+      values (v_tenant, c.id, claim_reference, 'validated', 'draft', 'returned_to_draft',
+              jsonb_build_object('reason', v_reason, 'at', 'export'), v_uid);
+      outcome := 'returned_to_draft';
+      reason := v_reason;
+      return next;
+      continue;
+    end if;
+
+    update public.aged_care_claims a
+       set status = 'exported', claim_batch_id = v_batch, payment_status = 'pending', updated_at = now()
+     where a.id = c.id;
+    insert into public.aged_care_claim_events (tenant_id, claim_id, claim_reference, from_status, to_status, event_type, detail, created_by)
+    values (v_tenant, c.id, claim_reference, 'validated', 'exported', 'exported', jsonb_build_object('batch_id', v_batch), v_uid);
+    select a.service_code, a.service_category, a.service_date_from, a.service_date_to, a.quantity, a.unit, a.unit_price,
+           a.participant_contribution, a.subsidy_amount, a.total, cl.aged_care_number_mask
+      into service_code, service_category, service_date_from, service_date_to, quantity, unit, unit_price,
+           participant_contribution, subsidy_amount, total, aged_care_id
+      from public.aged_care_claims a
+      left join public.clients cl on cl.id = a.client_id
+     where a.id = c.id;
+    outcome := 'exported';
+    reason := null;
+    batch_id := v_batch;
+    return next;
+  end loop;
+end;
+$$;
+comment on function public.sah_export_validated_claims(uuid[]) is
+  'Export these validated Support at Home claims (caller''s organisation only): each is locked and checked at its '
+  'service date (_sah_claim_check); one that passes is marked exported in a new batch and returned with the stored '
+  'figures to write to the claim file; one that fails goes back to draft (returned_to_draft, with the reason); a claim '
+  'in another status is reported (not_validated) and left alone. Events are logged here. Managers and administrators only.';
 
 create or replace function public.sah_reprice_draft_claims(_claim_ids uuid[])
 returns jsonb
@@ -520,6 +656,7 @@ declare
   v_new jsonb;
   v_from date;
   v_to date;
+  v_client uuid;
 begin
   if v_uid is null or not public.is_tenant_staff(v_uid) then
     raise exception 'not authorised' using errcode = '42501';
@@ -547,16 +684,18 @@ begin
     -- from the claim's own service, dates, quantity and unit price.
     v_from := c.service_date_from;
     v_to := c.service_date_to;
+    v_client := c.client_id;
     if c.service_record_id is not null and exists (
          select 1 from public.service_records sr where sr.id = c.service_record_id and sr.tenant_id = v_tenant) then
-      select q2.*, sr.service_date as sr_date into q
+      select q2.*, sr.service_date as sr_date, sr.client_id as sr_client into q
         from public.service_records sr
        cross join lateral public._sah_line_quote(sr.tenant_id, sr.client_id, sr.service_type, sr.service_date, sr.hours, sr.rate) q2
        where sr.id = c.service_record_id;
       v_from := q.sr_date;
       v_to := q.sr_date;
+      v_client := q.sr_client;
     else
-      select q2.*, null::date as sr_date into q
+      select q2.*, null::date as sr_date, null::uuid as sr_client into q
         from public._sah_line_quote(c.tenant_id, c.client_id, coalesce(nullif(btrim(c.service_code), ''), c.sah_service_type),
                                     c.service_date_from, c.quantity, c.unit_price) q2;
     end if;
@@ -565,12 +704,13 @@ begin
       'sah_service_type', c.sah_service_type, 'unit', c.unit, 'quantity', c.quantity, 'unit_price', c.unit_price,
       'total', c.total, 'contribution_percent', c.contribution_percent,
       'participant_contribution', c.participant_contribution, 'subsidy_amount', c.subsidy_amount,
-      'service_date_from', c.service_date_from, 'service_date_to', c.service_date_to, 'status', c.status);
+      'service_date_from', c.service_date_from, 'service_date_to', c.service_date_to, 'client_id', c.client_id,
+      'status', c.status);
     v_new := jsonb_build_object('service_code', q.service_code, 'service_category', q.contribution_category,
       'sah_service_type', q.service_type, 'unit', q.unit, 'quantity', q.quantity, 'unit_price', q.unit_price,
       'total', q.total, 'contribution_percent', q.contribution_percent,
       'participant_contribution', q.participant_contribution, 'subsidy_amount', q.subsidy_amount,
-      'service_date_from', v_from, 'service_date_to', v_to, 'status', 'draft');
+      'service_date_from', v_from, 'service_date_to', v_to, 'client_id', v_client, 'status', 'draft');
 
     -- Only the money and the category make a claim "repriced". A claim that already says the right amounts
     -- keeps its status; the service type and rate it was priced at are filled in where they are missing.
@@ -597,6 +737,7 @@ begin
            subsidy_amount = q.subsidy_amount,
            service_date_from = v_from,
            service_date_to = v_to,
+           client_id = v_client,
            status = 'draft',
            updated_at = now()
      where id = c.id;
@@ -621,9 +762,11 @@ comment on function public.sah_reprice_draft_claims(uuid[]) is
 revoke all on function public.sah_quote_service_records(uuid[]) from public, anon;
 revoke all on function public.sah_recheck_claims(uuid[]) from public, anon;
 revoke all on function public.sah_reprice_draft_claims(uuid[]) from public, anon;
+revoke all on function public.sah_export_validated_claims(uuid[]) from public, anon;
 grant execute on function public.sah_quote_service_records(uuid[]) to authenticated;
 grant execute on function public.sah_recheck_claims(uuid[]) to authenticated;
 grant execute on function public.sah_reprice_draft_claims(uuid[]) to authenticated;
+grant execute on function public.sah_export_validated_claims(uuid[]) to authenticated;
 
 -- The reprice audit row is written only by sah_reprice_draft_claims: add it to the server-only actions so a
 -- signed-in user cannot insert a look-alike. Appended in place, so no existing entry is lost (the list is

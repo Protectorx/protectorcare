@@ -60,7 +60,9 @@ export const SAH_PROBLEM_MESSAGES: Record<string, string> = {
   unknown_category: "The service's contribution category is unknown (set its service type in the price guide)",
   no_means_test_class: "The participant has no means-test class recorded, so their contribution cannot be worked out",
   no_contribution_rate: "No contribution rate is loaded for the participant's means-test class and this category on the service date",
-  category_changes_within_dates: "The service dates cross a change of contribution category (e.g. personal care on 1 Oct 2026): split the line",
+  category_changes_within_dates: "The service dates cross a change in this service's category, cap or contribution rate (e.g. personal care on 1 Oct 2026): split the line",
+  over_cap: "The unit price is above the Support at Home price cap in force on the service date",
+  total_mismatch: "The total is not the quantity times the unit price",
 };
 export function sahProblemMessage(code: string): string {
   return SAH_PROBLEM_MESSAGES[code] ?? `Cannot be claimed (${code})`;
@@ -105,11 +107,14 @@ export function sahCheckFromRecheck(r: SahRecheckRow): SahServerCheck {
  *  charged too little. A sent claim cannot be repriced here: it needs an adjustment with Services
  *  Australia and, when overcharged, a refund to the participant. */
 export function summariseSentContributionErrors(rows: SahRecheckRow[]): {
-  overchargedCount: number; overchargedTotal: number; underchargedCount: number;
+  overchargedCount: number; overchargedTotal: number; underchargedCount: number; uncheckedCount: number;
 } {
-  let overchargedCount = 0, overchargedTotal = 0, underchargedCount = 0;
+  let overchargedCount = 0, overchargedTotal = 0, underchargedCount = 0, uncheckedCount = 0;
   for (const r of rows) {
     if (!["exported", "submitted", "paid"].includes(String(r.status))) continue;
+    // A sent claim the server cannot check (e.g. its price has no service type, so personal care after
+    // 1 Oct 2026 cannot be told apart) is counted, never silently passed.
+    if (r.problem && r.expected_contribution == null) { uncheckedCount++; continue; }
     if (r.contribution_mismatch !== true) continue;
     const stored = numOrNull(r.stored_contribution) ?? 0;
     const expected = numOrNull(r.expected_contribution);
@@ -118,7 +123,7 @@ export function summariseSentContributionErrors(rows: SahRecheckRow[]): {
     if (diff > 0) { overchargedCount++; overchargedTotal = money(overchargedTotal + diff); }
     else if (diff < 0) underchargedCount++;
   }
-  return { overchargedCount, overchargedTotal, underchargedCount };
+  return { overchargedCount, overchargedTotal, underchargedCount, uncheckedCount };
 }
 
 // The cap problem is reported by the cap check; every other problem the server returns (including any code

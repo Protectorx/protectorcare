@@ -49,6 +49,7 @@ interface PriceCap {
   service_name: string;
   service_category: string;
   service_type: string | null;
+  service_type_set_by: string | null;
   unit: string;
   price_cap: number;
   effective_from: string;
@@ -128,7 +129,7 @@ function PriceCapsSection({ canWrite }: { canWrite: boolean }) {
     queryFn: async () => {
       const { data, error } = await dbUntyped
         .from("sah_price_guide")
-        .select("id, service_code, service_name, service_category, service_type, unit, price_cap, effective_from, effective_to, source, is_active")
+        .select("id, service_code, service_name, service_category, service_type, service_type_set_by, unit, price_cap, effective_from, effective_to, source, is_active")
         .eq("tenant_id", tenant!.id)
         .order("service_code");
       if (error) throw error;
@@ -159,6 +160,8 @@ function PriceCapsSection({ canWrite }: { canWrite: boolean }) {
   });
   const typeName = (code: string | null) => serviceTypes.find((t) => t.code === code)?.name ?? code ?? "";
   const untyped = rows.filter((r) => r.is_active && !r.service_type);
+  // Rows the 1 Oct 2026 update typed as personal care from their name, until an administrator saves them.
+  const guessed = rows.filter((r) => r.is_active && r.service_type && r.service_type_set_by === "backfill");
 
   // Picking an official type pre-fills the category it is in today (the stored category is only the
   // fallback: with a type set, each claim's category follows the type on the service date).
@@ -197,6 +200,7 @@ function PriceCapsSection({ canWrite }: { canWrite: boolean }) {
         service_code: form.service_code.trim(),
         service_name: form.service_name.trim(),
         service_type: form.service_type === NO_TYPE ? null : form.service_type,
+        service_type_set_by: form.service_type === NO_TYPE ? null : "admin",
         service_category: form.service_category,
         unit: form.unit,
         price_cap: num(form.price_cap),
@@ -265,11 +269,20 @@ function PriceCapsSection({ canWrite }: { canWrite: boolean }) {
 
       {untyped.length > 0 && (
         <div role="alert" className="rounded-lg border border-warning/15 bg-warning/15 p-3 text-sm">
-          <strong>{untyped.length} active price(s) have no service type.</strong> Set the official service type on each one,
-          so a participant's contribution follows the category in force on the date the service was delivered. Personal care
-          moved from Independence to Clinical supports (no contribution) for services delivered from 1 October 2026; a
-          personal care price without its service type keeps charging the Independence rate.
+          <strong>{untyped.length} active price(s) have no service type.</strong> Set the official service type on each one.
+          Personal care moved from Independence to Clinical supports (no contribution) for services delivered from 1 October
+          2026, so until its type is set, a price stored as Independence cannot be claimed for services from that date, and a
+          price stored as Clinical cannot be claimed for services before it: the claim cannot tell whether it is personal care.
           <span className="block mt-1 text-xs text-muted-foreground">{untyped.map((r) => r.service_code).join(", ")}</span>
+        </div>
+      )}
+
+      {guessed.length > 0 && (
+        <div role="status" className="rounded-lg border border-warning/15 bg-warning/15 p-3 text-sm">
+          <strong>{guessed.length} price(s) were set to Personal care from their name.</strong> Check each one and save it
+          (edit, then save) to confirm, or change its service type: a price set to Personal care carries no contribution for
+          services from 1 October 2026.
+          <span className="block mt-1 text-xs text-muted-foreground">{guessed.map((r) => `${r.service_code} (${r.service_name})`).join(", ")}</span>
         </div>
       )}
 

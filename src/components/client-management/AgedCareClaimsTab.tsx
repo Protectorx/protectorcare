@@ -36,6 +36,8 @@ import {
 // One row of sah_quote_service_records.
 interface SahQuote {
   service_record_id: string;
+  client_id: string | null;
+  service_date: string | null;
   service_code: string | null;
   service_type: string | null;
   contribution_category: string | null;
@@ -50,6 +52,49 @@ interface SahQuote {
   problem: string | null;
 }
 const numOrNull = (v: unknown): number | null => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+
+// The claim file row for an exported claim, from the figures the server returned.
+function exportRowToClaimRow(r: SahExportRow): SahClaimRow {
+  const ddmm = (iso: string | null) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? "");
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : "";
+  };
+  return {
+    claimReference: r.claim_reference || `SAH-${String(r.claim_id).replace(/-/g, "").slice(0, 8).toUpperCase()}`,
+    agedCareId: r.aged_care_id || "",
+    participantName: "",
+    serviceCode: r.service_code || "",
+    serviceCategory: r.service_category || "",
+    serviceDateFrom: ddmm(r.service_date_from),
+    serviceDateTo: ddmm(r.service_date_to),
+    quantity: numOrNull(r.quantity),
+    unit: r.unit || "",
+    unitPrice: numOrNull(r.unit_price) ?? 0,
+    participantContribution: numOrNull(r.participant_contribution),
+    subsidyAmount: numOrNull(r.subsidy_amount) ?? 0,
+    total: numOrNull(r.total) ?? 0,
+  };
+}
+
+// One row of sah_export_validated_claims.
+interface SahExportRow {
+  claim_id: string;
+  outcome: "exported" | "returned_to_draft" | "not_validated";
+  reason: string | null;
+  batch_id: string | null;
+  claim_reference: string | null;
+  aged_care_id: string | null;
+  service_code: string | null;
+  service_category: string | null;
+  service_date_from: string | null;
+  service_date_to: string | null;
+  quantity: number | string | null;
+  unit: string | null;
+  unit_price: number | string | null;
+  participant_contribution: number | string | null;
+  subsidy_amount: number | string | null;
+  total: number | string | null;
+}
 
 async function recheckClaims(ids: string[]): Promise<Map<string, SahRecheckRow>> {
   const out = new Map<string, SahRecheckRow>();
@@ -270,14 +315,14 @@ export function AgedCareClaimsTab() {
 
         const { data: inserted, error } = await dbUntyped.from("aged_care_claims").insert({
           tenant_id: tenantId,
-          client_id: sr.client_id,
+          client_id: q.client_id ?? sr.client_id,
           claim_reference: claimReference,
           service_record_id: sr.id,
           service_code: q.service_code || sr.service_type,
           service_category: q.contribution_category,
           sah_service_type: q.service_type,
-          service_date_from: sr.service_date,
-          service_date_to: sr.service_date,
+          service_date_from: q.service_date ?? sr.service_date,
+          service_date_to: q.service_date ?? sr.service_date,
           quantity: numOrNull(q.quantity) ?? 0,
           unit: q.unit || "Hour",
           unit_price: numOrNull(q.unit_price) ?? 0,
@@ -399,67 +444,56 @@ export function AgedCareClaimsTab() {
     onError: (e: any) => toast.error(e?.message ?? "Validation failed"),
   });
 
-  // 3. Export → generate the DRAFT SaH CSV for validated claims, assign a batch id, flip to 'exported'.
+  // 3. Export. The server locks each validated claim, checks it at its service date, marks the passing ones
+  //    exported in one batch (a failing one goes back to draft, with the reason) and returns the stored figures:
+  //    the claim file is built only from those, never from this page's copy.
+  const downloadCsv = (rows: SahClaimRow[], name: string) => {
+    const csv = generateSahClaimCsv(rows);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const exportMut = useMutation({
     mutationFn: async () => {
       if (!tenantId || !user) throw new Error("No tenant");
       const validated = claims.filter((c: any) => c.status === "validated");
       if (validated.length === 0) throw new Error("No validated claims to export");
-      // Fail-closed re-check at each claim's service date: never export a row that no longer
-      // validates (price guide, rates or the participant's class changed since validation).
-      const { rows, results } = await checkRows(validated, "validated");
-      const validRows = results.filter((r) => r.valid).map((r) => rows[r.index]).filter(Boolean);
-      // A validated claim that no longer passes goes back to draft (only if it is still validated), so it
-      // shows in "Validate drafts" with its reason and can be updated there.
-      const failedIds = results.filter((r) => !r.valid && r.index >= 0).map((r) => rows[r.index]?._claimId).filter(Boolean) as string[];
-      if (failedIds.length > 0) {
-        await dbUntyped.from("aged_care_claims")
-          .update({ status: "draft", updated_at: new Date().toISOString() })
-          .in("id", failedIds).eq("tenant_id", tenantId).eq("status", "validated");
-        for (const id of failedIds) {
-          await logEvent({ claimId: id, fromStatus: "validated", toStatus: "draft", eventType: "returned_to_draft",
-            detail: { reason: "failed the service-date recheck at export" } });
-        }
-      }
-      if (validRows.length === 0) {
+      const { data, error } = await dbRpc<SahExportRow[]>("sah_export_validated_claims", {
+        _claim_ids: validated.map((c: any) => c.id),
+      });
+      if (error) throw new Error(error.message);
+      const out = data ?? [];
+      const exported = out.filter((r) => r.outcome === "exported");
+      const returned = out.filter((r) => r.outcome === "returned_to_draft").length;
+      if (exported.length === 0) {
         invalidateAll();
-        throw new Error(`No validated claims pass the service-date recheck; ${failedIds.length} returned to draft (see Validate drafts)`);
+        throw new Error(returned
+          ? `No claims passed the service-date check; ${returned} returned to draft (see Validate drafts)`
+          : "No claims were exported: they changed meanwhile (reload)");
       }
-
-      // Mark them exported first, only while they are still validated, and put in the file exactly the
-      // claims this call moved: a claim another user changed meanwhile is neither marked nor written.
-      const batchId = crypto.randomUUID();
-      const validIds = validRows.map((r) => r._claimId);
-      const { data: moved, error } = await dbUntyped.from("aged_care_claims")
-        .update({ status: "exported", claim_batch_id: batchId, payment_status: "pending", updated_at: new Date().toISOString() })
-        .in("id", validIds).eq("tenant_id", tenantId).eq("status", "validated")
-        .select("id");
-      if (error) throw error;
-      const movedIds = new Set(((moved ?? []) as Array<{ id: string }>).map((m) => m.id));
-      const exportRows = validRows.filter((r) => movedIds.has(r._claimId));
-      if (exportRows.length === 0) throw new Error("No claims were exported: they changed meanwhile (reload)");
-
-      const csv = generateSahClaimCsv(exportRows);
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `sah-bulk-claim-${today}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
-
-      for (const r of exportRows) {
-        await logEvent({ claimId: r._claimId, claimReference: r.claimReference, fromStatus: "validated", toStatus: "exported", eventType: "exported", detail: { batch_id: batchId } });
-      }
-      return { count: exportRows.length, returned: failedIds.length };
+      downloadCsv(exported.map(exportRowToClaimRow), `sah-bulk-claim-${today}.csv`);
+      return { count: exported.length, returned };
     },
     onSuccess: ({ count, returned }) => {
       invalidateAll();
       toast.success(`Exported ${count} claim line(s) to SaH bulk CSV (DRAFT format)`
         + (returned ? ` · ${returned} returned to draft: they no longer match the rules on their service date` : ""));
     },
-    onError: (e: any) => toast.error(e?.message ?? "Export failed"),
+    onError: (e: any) => { invalidateAll(); toast.error(e?.message ?? "Export failed"); },
   });
+
+  // Download the claims already exported (not yet marked submitted) again, from their stored figures, e.g. when
+  // the first download was blocked. Exported claims cannot be repriced, so these are the figures exported.
+  const redownloadExported = () => {
+    const rows = claims.filter((c: any) => c.status === "exported").map(claimToRow);
+    if (rows.length === 0) { toast.info("No exported claims to download"); return; }
+    downloadCsv(rows, `sah-bulk-claim-${today}-again.csv`);
+  };
 
   // 4. Mark submitted (STAGED) — no live lodgement to Services Australia.
   const submitStagedMut = useMutation({
@@ -592,7 +626,7 @@ export function AgedCareClaimsTab() {
           personal care delivered from 1 Oct 2026 charged at the Independence rate). They cannot be
           changed here: they need an adjustment with Services Australia and, when the participant was
           overcharged, a refund. */}
-      {isAdmin && (sentErrors.overchargedCount > 0 || sentErrors.underchargedCount > 0) && (
+      {isAdmin && (sentErrors.overchargedCount > 0 || sentErrors.underchargedCount > 0 || sentErrors.uncheckedCount > 0) && (
         <div role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/15 bg-destructive/15 p-3 text-sm">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
           <span>
@@ -602,6 +636,10 @@ export function AgedCareClaimsTab() {
             )}
             {sentErrors.underchargedCount > 0 && (
               <>{sentErrors.underchargedCount} claim(s) already sent charged less than the rules on the service date give.{" "}</>
+            )}
+            {sentErrors.uncheckedCount > 0 && (
+              <><strong>{sentErrors.uncheckedCount} claim(s) already sent could not be checked</strong> (for example their price
+              has no service type, so personal care cannot be told apart): set the service type in the price guide to check them.{" "}</>
             )}
             Personal care delivered from 1 October 2026 is a Clinical support with no participant contribution.
             Correct these claims with Services Australia (invoice adjustment) and refund any participant who paid too much.
@@ -634,6 +672,11 @@ export function AgedCareClaimsTab() {
           <Button size="sm" variant="outline" onClick={() => exportMut.mutate()} disabled={busy || exportMut.isPending || validatedCount === 0}>
             <FileDown className="h-4 w-4 mr-1" /> Export CSV ({validatedCount})
           </Button>
+          {exportedCount > 0 && (
+            <Button size="sm" variant="outline" onClick={redownloadExported} disabled={busy}>
+              <FileDown className="h-4 w-4 mr-1" /> Download exported again ({exportedCount})
+            </Button>
+          )}
           <Button size="sm" variant="outline" onClick={() => submitStagedMut.mutate()} disabled={busy || submitStagedMut.isPending || exportedCount === 0}>
             <Send className="h-4 w-4 mr-1" /> Mark submitted (staged) ({exportedCount})
           </Button>

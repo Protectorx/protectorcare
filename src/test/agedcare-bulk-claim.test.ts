@@ -303,9 +303,11 @@ describe("summariseSentContributionErrors", () => {
       rc({ status: "exported", stored_contribution: 0, expected_contribution: 25.2, contribution_mismatch: true }), // undercharged
       rc({ status: "draft", stored_contribution: 11.2, expected_contribution: 0, contribution_mismatch: true }),  // not sent: ignored
       rc({ stored_contribution: 3, expected_contribution: 3, contribution_mismatch: false }),                     // correct
-      rc({ stored_contribution: 3, expected_contribution: null, contribution_mismatch: true, problem: "no_contribution_rate" }), // unknown
+      rc({ stored_contribution: 3, expected_contribution: null, contribution_mismatch: false, problem: "no_contribution_rate" }), // unchecked
+      rc({ stored_contribution: 11.2, expected_contribution: null, contribution_mismatch: false, problem: "service_type_needed" }), // unchecked
+      rc({ status: "draft", stored_contribution: 3, expected_contribution: null, problem: "service_type_needed" }),   // not sent: ignored
     ]);
-    expect(s).toEqual({ overchargedCount: 2, overchargedTotal: 16.8, underchargedCount: 1 });
+    expect(s).toEqual({ overchargedCount: 2, overchargedTotal: 16.8, underchargedCount: 1, uncheckedCount: 2 });
   });
 });
 
