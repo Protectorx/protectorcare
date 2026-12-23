@@ -5,6 +5,9 @@
 // availability / leave warning.
 // The database re-checks everything on write (overlap, screening, qualifications, subcontractor
 // partition, pay lock) and its refusal is shown as the error.
+// NDIS shifts also say where the support happens (pre-filled with the participant's address): claims
+// made from the shift are priced national / remote / very remote there, and a place that prices above
+// the participant's address needs a reason (20261223232400_shift_service_location.sql).
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -23,6 +26,11 @@ import { estimateAndStoreShiftCost } from "@/lib/shift-cost-estimate";
 import { shiftHours } from "@/lib/roster";
 import { timeLock, type ScheduleShift } from "@/lib/schedule";
 import { authorisationResetNote, withdrawOffers, workerClash } from "@/lib/schedule-actions";
+import { REGION_LABEL } from "@/lib/ndis-remoteness";
+import {
+  defaultServiceLocation, isParticipantAddress, serviceLocationPatch, serviceLocationProblem,
+  type ServiceLocationInput, type ShiftLocationCheck,
+} from "@/lib/shift-service-location";
 import {
   normalizeSegment, segmentOf, segmentConfig, resolveShiftBilling, toBillingItem, shiftBillingCode,
   type Segment, type BillingItem,
@@ -59,12 +67,20 @@ const emptyForm = (i?: ShiftFormInitial, s?: ScheduleShift | null) => ({
   is_broken_shift: !!s?.is_broken_shift,
 });
 
+const NO_LOCATION: ServiceLocationInput = { postcode: "", locality: "", reason: "" };
+
 export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, onSaved }: Props) {
   const { tenantId, user } = useAuth();
   const qc = useQueryClient();
   const editing = !!shift;
   const [form, setForm] = useState(() => emptyForm(initial, shift));
-  useEffect(() => { if (open) setForm(emptyForm(initial, shift)); }, [open, shift, initial]);
+  // Where the support happens. "touched" = the scheduler changed it; until then it follows the
+  // participant (create) or what the shift has stored (edit), and an edit doesn't rewrite it.
+  const [location, setLocation] = useState<ServiceLocationInput>(NO_LOCATION);
+  const [locationTouched, setLocationTouched] = useState(false);
+  useEffect(() => {
+    if (open) { setForm(emptyForm(initial, shift)); setLocation(NO_LOCATION); setLocationTouched(false); }
+  }, [open, shift, initial]);
 
   const viewSegment: Segment | null = normalizeSegment(segment);
   const workerId = form.employee_id && form.employee_id !== VACANT ? form.employee_id : "";
@@ -107,7 +123,7 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
   const { data: clients = [] } = useQuery({
     queryKey: ["clients", tenantId],
     queryFn: async () => {
-      const { data, error } = await supabase.from("clients").select("id, name, segment").order("name");
+      const { data, error } = await supabase.from("clients").select("id, name, segment, zip_code, city").order("name");
       if (error) throw error;
       return data;
     },
@@ -124,6 +140,48 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
   const clientSegment: Segment = selectedClient ? segmentOf(selectedClient) : editing ? segmentOf(shift!) : (viewSegment ?? "ndis");
   const cfg = segmentConfig(clientSegment);
   const billingSource = cfg.billing;
+  const isNdis = clientSegment === "ndis";
+
+  // The shift's stored service location (edit). Read here rather than in the Schedule's list query.
+  const storedLocation = useQuery({
+    queryKey: ["shift_service_location", shift?.id ?? null],
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("client_shifts")
+        .select("service_postcode, service_locality, service_location_reason").eq("id", shift!.id).maybeSingle();
+      if (error) throw error;
+      return (data ?? null) as { service_postcode: string | null; service_locality: string | null; service_location_reason: string | null } | null;
+    },
+    enabled: open && editing && isNdis,
+  });
+  // Until the scheduler changes it: the stored location, else the participant's address.
+  useEffect(() => {
+    if (!open || !isNdis || locationTouched) return;
+    const stored = storedLocation.data;
+    if (stored?.service_postcode) {
+      setLocation({ postcode: stored.service_postcode, locality: stored.service_locality ?? "", reason: stored.service_location_reason ?? "" });
+    } else if (selectedClient) {
+      setLocation(defaultServiceLocation(selectedClient));
+    }
+  }, [open, isNdis, locationTouched, storedLocation.data, selectedClient]);
+  const setLoc = (key: keyof ServiceLocationInput, val: string) => {
+    setLocationTouched(true);
+    setLocation((l) => ({ ...l, [key]: key === "postcode" ? val.replace(/\D/g, "").slice(0, 4) : val }));
+  };
+  const atHome = isParticipantAddress(location, selectedClient);
+  const locationCheck = useQuery({
+    queryKey: ["shift_location_check", form.client_id, location.postcode, location.locality.trim().toLowerCase(), form.shift_date],
+    queryFn: async () => {
+      const { data, error } = await dbRpc<ShiftLocationCheck>("ndis_shift_location_check", {
+        _client_id: form.client_id, _postcode: location.postcode, _locality: location.locality.trim() || null, _on: form.shift_date,
+      });
+      if (error) throw error;
+      return (data ?? null) as ShiftLocationCheck | null;
+    },
+    enabled: open && isNdis && !!form.client_id && !!form.shift_date && /^\d{4}$/.test(location.postcode) && !atHome,
+  });
+  const locationProblem = isNdis && (!editing || locationTouched)
+    ? serviceLocationProblem(location, selectedClient, locationCheck.data)
+    : null;
 
   const { data: employees = [] } = useQuery({
     queryKey: ["employees_active", tenantId],
@@ -197,7 +255,7 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
   };
 
   const invalidate = () => {
-    for (const k of ["client_shifts", "roster_week_flags", "worker_capacity_week", "roster_week_shifts", "open-shifts", "shift_cost_estimate", "shift-offers-monitor"]) {
+    for (const k of ["client_shifts", "shift_service_location", "roster_week_flags", "worker_capacity_week", "roster_week_shifts", "open-shifts", "shift_cost_estimate", "shift-offers-monitor"]) {
       qc.invalidateQueries({ queryKey: [k] });
     }
   };
@@ -214,6 +272,8 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
           id: shiftId, tenant_id: tenantId!, client_id: form.client_id, employee_id: employeeId,
           shift_date: form.shift_date, start_time: form.start_time, end_time: form.end_time, notes: form.notes,
           is_sleepover: form.is_sleepover, is_broken_shift: form.is_broken_shift,
+          // Where the support happens (NDIS): nothing stored when it is the participant's address.
+          ...(isNdis ? serviceLocationPatch(location, selectedClient) : {}),
           // segment + ndis_support_item_number + service_type + unit_price from the resolved patch: the
           // CLIENT's segment, with the other segment's column explicitly null.
           ...patch, created_by: user?.id,
@@ -235,6 +295,8 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
         employee_id: employeeId, notes: form.notes, is_sleepover: form.is_sleepover, is_broken_shift: form.is_broken_shift,
         updated_at: new Date().toISOString(),
         ...(timeLocked ? {} : { shift_date: form.shift_date, start_time: form.start_time, end_time: form.end_time }),
+        // Only when the scheduler changed it, so an unrelated edit never rewrites the location.
+        ...(isNdis && locationTouched ? serviceLocationPatch(location, selectedClient) : {}),
       };
       let unitPrice = Number(s.unit_price) || null;
       let itemNumber = s.ndis_support_item_number;
@@ -279,7 +341,8 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
   const set = (key: string, val: string) => setForm((f) => ({ ...f, [key]: val }));
   const missing = !form.client_id ? `Choose the ${cfg.t.person}.` : !form.employee_id ? "Choose a worker, or Vacant to offer it later."
     : !form.shift_date ? "Pick the date."
-    : form.start_time && form.start_time === form.end_time ? "Start and end time can't be the same." : null;
+    : form.start_time && form.start_time === form.end_time ? "Start and end time can't be the same."
+    : locationProblem;
   // The database checks a double-booking only when something is booked: a new shift, or a change of
   // worker, day, hours or billing item. An edit that books nothing (notes, flags) on a shift that already
   // overlaps another is allowed, so it isn't blocked here either.
@@ -298,8 +361,9 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3">
-          {/* Changing the client can change the segment → the billing list; clear the pick. */}
-          <Select value={form.client_id} disabled={editing} onValueChange={(v) => setForm((f) => ({ ...f, client_id: v, billing_item_id: "" }))}>
+          {/* Changing the client can change the segment → the billing list; clear the pick. The service
+              location goes back to the new participant's address. */}
+          <Select value={form.client_id} disabled={editing} onValueChange={(v) => { setForm((f) => ({ ...f, client_id: v, billing_item_id: "" })); setLocationTouched(false); }}>
             <SelectTrigger aria-label={`${cfg.t.person}`}><SelectValue placeholder={`Select ${cfg.t.person}`} /></SelectTrigger>
             <SelectContent>
               {(editing ? clients.filter((c) => c.id === form.client_id) : rosterableClients).map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
@@ -363,6 +427,39 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
           </div>
           {timeLocked && <p className="text-xs text-muted-foreground">{timeLocked}</p>}
           <Input placeholder="Notes (optional)" value={form.notes} onChange={(e) => set("notes", e.target.value)} />
+          {isNdis && !!form.client_id && (
+            <fieldset className="grid gap-2 border border-border px-3 py-2">
+              <legend className="px-1 text-xs text-muted-foreground">Where the support happens</legend>
+              <div className="grid grid-cols-3 gap-2">
+                <Input aria-label="Service postcode" placeholder="Postcode" inputMode="numeric" value={location.postcode}
+                  onChange={(e) => setLoc("postcode", e.target.value)} />
+                <Input aria-label="Service suburb" placeholder="Suburb or town" className="col-span-2" value={location.locality}
+                  disabled={!location.postcode} onChange={(e) => setLoc("locality", e.target.value)} />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {atHome
+                  ? "The participant's address. Change it if the support happens somewhere else: claims from this shift are priced (national, remote or very remote) where it happens."
+                  : locationCheck.data?.region
+                    ? `Claims from this shift are priced ${REGION_LABEL[locationCheck.data.region] ?? locationCheck.data.region} here` +
+                      (locationCheck.data.home_region ? ` (the participant's address is ${REGION_LABEL[locationCheck.data.home_region] ?? locationCheck.data.home_region}).` : ".")
+                    : "Claims from this shift are priced where it happens."}
+              </p>
+              {locationCheck.data?.ambiguous && !atHome && (
+                <p className="text-xs text-warning-emphasis">This place spans more than one price region, so the lowest applies. Add the suburb to price it exactly.</p>
+              )}
+              {locationCheck.error && (
+                <p role="alert" className="text-xs text-destructive">Couldn't check the price region: {(locationCheck.error as Error).message}</p>
+              )}
+              {!atHome && (locationCheck.data?.reason_required || location.reason) && (
+                <Input aria-label="Reason for the service location" placeholder="Why the support happens there (at least 10 characters)"
+                  value={location.reason} onChange={(e) => setLoc("reason", e.target.value)} />
+              )}
+              {editing && locationTouched && (
+                <p className="text-xs text-muted-foreground">Claims already made from this shift keep the location they were priced at.</p>
+              )}
+              {locationProblem && <p role="alert" className="text-xs text-destructive">{locationProblem}</p>}
+            </fieldset>
+          )}
           <div className="flex flex-wrap gap-4 text-sm">
             <label className="flex cursor-pointer items-center gap-2">
               <input type="checkbox" className="h-4 w-4" checked={form.is_sleepover} onChange={(e) => setForm((f) => ({ ...f, is_sleepover: e.target.checked }))} />
