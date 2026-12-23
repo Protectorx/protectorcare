@@ -244,11 +244,15 @@ begin
   update public.claim_gate_config set claim_window_days = 0 where tenant_id = v_t;
 
   -- ---- V4 today is the organisation's local date ---------------------------------------------------------
-  update public.tenants set timezone = 'Pacific/Kiritimati' where id = v_t;
-  select today into r from public.ndis_claim_ageing where source_id = c_rejected;
-  if r.today is distinct from (now() at time zone 'Pacific/Kiritimati')::date then
-    fails := fails || coalesce(format('[V4 today %s is not the organisation''s local date] ', r.today), '[V4 failure (message had a NULL part)]');
-  end if;
+  -- Two zones 25 hours apart: their dates always differ, so at least one differs from the UTC date, whatever
+  -- the time of day the suite runs.
+  foreach v_txt in array array['Pacific/Kiritimati', 'Pacific/Pago_Pago'] loop
+    update public.tenants set timezone = v_txt where id = v_t;
+    select today into r from public.ndis_claim_ageing where source_id = c_rejected;
+    if r.today is distinct from (now() at time zone v_txt)::date then
+      fails := fails || coalesce(format('[V4 today %s is not the organisation''s local date in %s] ', r.today, v_txt), '[V4 failure (message had a NULL part)]');
+    end if;
+  end loop;
   update public.tenants set timezone = 'UTC' where id = v_t;
 
   -- ---- V5 row level security -----------------------------------------------------------------------------
