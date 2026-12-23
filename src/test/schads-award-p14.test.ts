@@ -13,7 +13,7 @@
  */
 process.env.TZ = "Australia/Sydney";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { calculateSchadsPay, calculateSleepoverPayByDate, getDayType, type SchadsRate } from "@/lib/schads-engine";
+import { calculateSchadsPay, calculateSleepoverPay, calculateSleepoverPayByDate, getDayType, type SchadsRate } from "@/lib/schads-engine";
 import { RATES } from "@/lib/rates-engine";
 
 const L21: SchadsRate = {
@@ -65,6 +65,13 @@ describe("1. weekend and public holiday rates replace the shift loadings (cl. 26
     expect(r.loadingAmount).toBe(0);
     expect(r.totalPay).toBe(157.95);
   });
+  it("the single-day sleepover price: a Saturday night takes 150% only ($171.53), a weekday keeps its loadings ($145.27)", () => {
+    const bands = { nightHours: 1, eveningHours: 1, normalHours: 0, totalHours: 2 };
+    // 2 x 36.22 x 1.5 + 62.87
+    expect(calculateSleepoverPay(L21, bands, "saturday", false).totalPay).toBe(171.53);
+    // 2 x 36.22 + 1 x 36.22 x 15% + 1 x 36.22 x 12.5% + 62.87 = 145.2705
+    expect(calculateSleepoverPay(L21, bands, "weekday", false).totalPay).toBe(145.27);
+  });
   it("a weekday sleepover keeps its night loading", () => {
     const bands = new Map([["2026-07-08", { nightHours: 1, eveningHours: 0, normalHours: 0, totalHours: 1 }]]);
     // 1 x 36.22 + 1 x 36.22 x 15% + 62.87 = 104.523
@@ -103,6 +110,22 @@ describe("2. weeklyOvertimeTopUp: the overtime premium only, per week (cl. 28.1)
     const casual: SchadsRate = { ...L21, employment_type: "casual", base_hourly_rate: 45.28, overtime_first_2h_multiplier: 1.4, overtime_after_2h_multiplier: 1.8 };
     // 2 x 45.28 x 0.40 = 36.224
     expect(weeklyOvertimeTopUp({ "2026-W28": 40 }, {}, casual, true)[0].amount).toBe(36.22);
+  });
+});
+
+describe("4. localMidnightMs: the instant a local day begins", () => {
+  it("is local midnight on ordinary days, in each Australian zone", async () => {
+    const { localMidnightMs } = await import("@/lib/payroll-export");
+    expect(new Date(localMidnightMs("2026-07-06", "Australia/Sydney")).toISOString()).toBe("2026-07-05T14:00:00.000Z");
+    expect(new Date(localMidnightMs("2026-07-06", "Australia/Perth")).toISOString()).toBe("2026-07-05T16:00:00.000Z");
+    expect(new Date(localMidnightMs("2026-12-24", "Australia/Adelaide")).toISOString()).toBe("2026-12-23T13:30:00.000Z");
+  });
+  it("is right on the days the clocks change (they change at 02:00/03:00, after midnight)", async () => {
+    const { localMidnightMs } = await import("@/lib/payroll-export");
+    // Sun 4 Oct 2026 begins on AEST (+10); the clocks go forward at 02:00.
+    expect(new Date(localMidnightMs("2026-10-04", "Australia/Sydney")).toISOString()).toBe("2026-10-03T14:00:00.000Z");
+    // Sun 5 Apr 2026 begins on AEDT (+11); the clocks go back at 03:00.
+    expect(new Date(localMidnightMs("2026-04-05", "Australia/Sydney")).toISOString()).toBe("2026-04-04T13:00:00.000Z");
   });
 });
 
@@ -189,6 +212,22 @@ describe("the pay run (dry run) with the fixes", () => {
     expect(shifts.filter((s) => s.adjustment === "weekly_38h_ot_topup")).toEqual([
       { adjustment: "weekly_38h_ot_topup", week: "2026-W28", missing_ot_hours: 2, topup_amount: 36.22 },
     ]);
+  });
+
+  it("2. daily overtime earlier in the week counts against the weekly excess: $1,600.93", async () => {
+    const { generateSchadsPayrollRun } = await import("@/lib/payroll-engine");
+    // Monday 10 h (2.4 h daily overtime), then two 4-hour shifts Tuesday to Friday: 42 h in the week.
+    st.attendance.push(row("2026-07-06", "07:00", "17:00", 10));
+    for (const d of ["2026-07-07", "2026-07-08", "2026-07-09", "2026-07-10"]) {
+      st.attendance.push(row(d, "07:00", "11:00", 4), row(d, "11:30", "15:30", 4));
+    }
+    const r = await generateSchadsPayrollRun("t", "u", "2026-07-06", "2026-07-12", { allowLegacyRates: true, dryRun: true });
+    const e = r.entries[0];
+    // Monday 7.6 x 36.22 + 2 x 36.22 x 1.5 + 0.4 x 36.22 x 2 = 412.908; the rest 32 x 36.22 = 1159.04;
+    // weekly: 4 h over 38 less 2.4 h already overtime = 1.6 h at 50% = 28.976
+    expect((e.breakdownJson.shifts as Array<Record<string, unknown>>).filter((s) => s.adjustment === "weekly_38h_ot_topup"))
+      .toEqual([{ adjustment: "weekly_38h_ot_topup", week: "2026-W28", missing_ot_hours: 1.6, topup_amount: 28.98 }]);
+    expect(e.grossPay).toBe(1600.93);
   });
 
   it("3. a sleepover shift with two attendance records pays one allowance: $62.87 (was $125.74)", async () => {
