@@ -9,7 +9,7 @@ import { dbRpc } from "@/integrations/supabase/db";
 import { Phone, PhoneOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { ChevronDown, Users, FileText, Clock, CalendarDays, CalendarClock, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Award, Users2, Settings, DollarSign, MessageSquare, FileWarning, Sparkles, Upload, ShieldCheck, ShieldAlert, Stethoscope, GitPullRequestArrow, FileSignature } from "lucide-react";
+import { ChevronDown, Users, FileText, Clock, CalendarDays, CalendarClock, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Award, Users2, Settings, DollarSign, MessageSquare, FileWarning, Sparkles, Upload, ShieldCheck, ShieldAlert, Stethoscope, GitPullRequestArrow, FileSignature, ClipboardList } from "lucide-react";
 import { cn } from "@/lib/utils";
 import ClientsTab from "@/components/client-management/ClientsTab";
 import NotesTab from "@/components/client-management/NotesTab";
@@ -24,6 +24,7 @@ import ConsentTab from "@/components/client-management/ConsentTab";
 import ClinicalTab from "@/components/client-management/ClinicalTab";
 import ClinicalBookingsTab from "@/components/client-management/ClinicalBookingsTab";
 import ChangeRequestsTab from "@/components/client-management/ChangeRequestsTab";
+import ClientFormsTab from "@/components/client-management/ClientFormsTab";
 import NDISPriceGuide from "@/components/client-management/NDISPriceGuide";
 import NDISServiceBookings from "@/components/client-management/NDISServiceBookings";
 import NDISClaimsManager from "@/components/client-management/NDISClaimsManager";
@@ -109,6 +110,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "review_queue", label: "AI Review Queue", icon: Sparkles },
       { id: "plan_reviews", label: "Plan Reviews", icon: CalendarClock },
       { id: "incidents", label: "Incidents", icon: AlertTriangle },
+      { id: "forms", label: "Forms", icon: ClipboardList },
       { id: "restrictive_practices", label: "Restrictive Practices", icon: Shield },
       { id: "emar", label: "eMAR", icon: Pill },
       { id: "care_minutes", label: "Care Minutes", icon: Clock, agedCareOnly: true, residentialOnly: true },
@@ -268,6 +270,7 @@ export default function ClientManagement() {
       case "clinical_bookings": return <ClinicalBookingsTab segment={legacySegment} />;
       case "change_requests": return <ChangeRequestsTab />;
       case "incidents": return <IncidentsTab />;
+      case "forms": return <ClientFormsTab />;
       case "restrictive_practices": return <RestrictivePracticeTab segment={legacySegment} />;
       case "emar": return <EMARTab />;
       case "care_minutes": return <CareMinutesTab />;

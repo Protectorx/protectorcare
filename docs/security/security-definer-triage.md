@@ -924,3 +924,25 @@ it is the expected shape of an RPC API, and each body's guard is what protects i
 
 Pinned by `supabase/tests/close_unused_definer_grants_regression.sql` (P: closed set; X: client calls refused;
 K: public set still anon, feeds still run as anon; E: the user-JWT edge RPCs still authenticated).
+
+## Forms that capture answers (23 Dec 2026, board task P01)
+
+Migration `20261223120500_forms_capture_answers.sql`. Two new tables, `form_responses` and `form_requests`: client
+roles hold SELECT only and there is no insert, update or delete policy, so every write goes through a definer function.
+
+**Anon kept (2), added to `anon_definer`:** `worker_mobile_get_forms` and `worker_mobile_submit_form`, called by the
+`/m` worker app with the anon key and a PIN session token. Each validates the token with
+`worker_mobile_validate_session` first, then accepts only a shift of that session's organisation rostered to that
+session's employee; the response is about the shift's client. Published, live forms of the same organisation only.
+
+**Authenticated only (5):** `form_submit` (staff of the organisation, or a worker for a client they have a care
+relationship with and only their own shift; office readers and auditors refused), `form_send_request` and
+`form_cancel_request` (staff only, auditors refused), `mportal_forms` and `mportal_form_answer` (the participant or
+family login through `_mportal_subject`; only requests addressed to that login).
+
+**Not executable by client roles (10):** `_form_definition_check`, `_form_definition_ok`, `_form_answers_check`,
+`_form_trim`, `_form_worker_shift_current`, `_form_portal_record` (invoker), `_form_snapshot`, `_form_fillable`, `_form_response_record`
+(definer), and the trigger function `tg_surveys_published_definition` (definer only so it can call the definition
+check when a form is published; it reads nothing else).
+
+Pinned by `supabase/tests/forms_capture_answers_regression.sql` (X1 to X4, plus the S, P and M probes).

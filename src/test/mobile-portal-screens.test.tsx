@@ -34,6 +34,7 @@ vi.mock("@/hooks/use-mobile-portal", () => ({
   usePortalBudget: () => ok(budget),
   usePortalMessages: () => ok({ thread_id: null, coordinator: "Grace Kim", messages: [] }),
   usePortalAction: () => action,
+  usePortalForms: () => ok({ open: [], answered: [] }),
   mcall: vi.fn(),
   useCoordHome: () => ok({ today, window_hours: 48, stats: { participants: 12, shifts_today: 9, open_items: 3 }, requests: [], attention: [{ kind: "reviews", title: "Visits waiting for sign-off", sub: "2 completed visits to review", tag: "Review", accent: true }], today_rows: [{ id: "s1", client: "Sarah Mitchell", worker: "Alice Johnson", service: "Community access", start: "10:00:00", end: "13:00:00", status: "scheduled", checked_in: false, notice_hours: 3 }] }),
   useCaseload: () => ok([{ id: "c1", name: "Sarah Mitchell", segment: "ndis", funding: "self_managed", next_date: today, next_start: "10:00:00", next_worker: "Alice Johnson", plan_end: "2027-02-28", onboarding: false, has_update: true }]),

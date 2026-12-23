@@ -62,6 +62,14 @@ export const usePortalStatement = (month: string | null, enabled = true) => useQ
   queryFn: () => mcall<PortalStatement>("mportal_statement", { _month: month }),
 });
 
+/** A form the provider sent to this participant or family contact (mportal_forms). */
+export interface PortalFormOpen { id: string; title: string; description: string | null; fields: unknown; message: string | null; due_on: string | null; sent_at: string }
+export interface PortalFormAnswered { id: string; title: string; answered_at: string; fields: unknown; answers: Record<string, unknown> }
+export const usePortalForms = (enabled = true) => useQuery({
+  queryKey: ["mp-forms", useUid()], enabled,
+  queryFn: () => mcall<{ open: PortalFormOpen[]; answered: PortalFormAnswered[] }>("mportal_forms"),
+});
+
 export const usePortalDocuments = () => useQuery({ queryKey: ["mp-docs", useUid()], queryFn: () => mcall<PortalDocuments>("mportal_documents") });
 export const usePortalAgreement = () => useQuery({ queryKey: ["mp-agreement", useUid()], queryFn: () => mcall<PortalAgreement>("mportal_agreement") });
 export const useFamilyNominations = (enabled = true) => useQuery({ queryKey: ["mp-nominations", useUid()], enabled, queryFn: () => mcall<FamilyNomination[]>("mportal_family_nominations") });

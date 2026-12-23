@@ -277,3 +277,29 @@ export function useTranslateNote() {
     onError: (e) => toast.error(e instanceof Error ? e.message : "Translation isn’t available right now."),
   });
 }
+
+// ── forms on a shift (worker_mobile_get_forms / worker_mobile_submit_form) ──
+export interface ShiftFormDef { id: string; title: string; description: string | null; kind: string; fields: unknown }
+export interface ShiftFormDone { id: string; survey_id: string; title: string; submitted_at: string }
+export interface ShiftForms { forms: ShiftFormDef[]; done: ShiftFormDone[] }
+
+/** The organisation's published forms the worker can fill in on this shift, and what they filled on it. */
+export function useShiftForms(shiftId: string | undefined) {
+  const token = useToken();
+  return useQuery({
+    queryKey: ["wm-shift-forms", token, shiftId],
+    enabled: !!token && !!shiftId,
+    queryFn: () => call<ShiftForms>("worker_mobile_get_forms", { _session_token: token, _shift_id: shiftId }),
+  });
+}
+
+/** File a filled-in form against the shift (and so its client). Errors are left to the caller to word. */
+export function useSubmitShiftForm(shiftId: string | undefined) {
+  const token = useToken();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { surveyId: string; answers: Record<string, unknown> }) =>
+      call<{ id: string }>("worker_mobile_submit_form", { _session_token: token, _shift_id: shiftId, _survey_id: v.surveyId, _answers: v.answers }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["wm-shift-forms"] }),
+  });
+}
