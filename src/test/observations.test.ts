@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   BGL_TIMINGS, FIELDS, KIND_FIELDS, OBSERVATION_KINDS, THRESHOLD_KEYS, breachLabel, emptyKindDraft, kindPayload,
-  kindProblems, kindTouched, observationsToSend, summarise, thresholdsPayload,
+  kindProblems, kindTouched, observationsToSend, summarise, thresholdsPayload, unrecordedSummary,
 } from "@/lib/observations";
 
 const sql = readFileSync(join(__dirname, "../../supabase/migrations/20261224000400_client_observations.sql"), "utf8");
@@ -99,5 +99,25 @@ describe("the phone's submit", () => {
       .toEqual({ payload: [{ kind: "vitals", pulse: 70 }], problem: null });
     expect(observationsToSend(["vitals"], {})).toEqual({ payload: [], problem: null });
     expect(observationsToSend(["vitals"], { vitals: { values: { pulse: "400" } } }).problem).toBe("Vital signs: Pulse must be between 20 and 250.");
+  });
+});
+
+describe("round 2 rules", () => {
+  it("a glucose timing alone counts as entered", () => {
+    expect(kindTouched("glucose", { values: {}, bgl_timing: "fasting" })).toBe(true);
+    expect(kindProblems("glucose", { values: {}, bgl_timing: "fasting" })).toEqual(["Enter the blood glucose reading."]);
+  });
+  it("one decimal place where the database keeps one", () => {
+    expect(kindProblems("vitals", { values: { temperature: "36.05" } })).toEqual(["Temperature has at most one decimal place."]);
+    expect(kindProblems("vitals", { values: { temperature: "36.5" } })).toEqual([]);
+  });
+  it("whole-number thresholds", () => {
+    expect(thresholdsPayload({ pulse_min: "99.6", pulse_max: "120" }).problems).toEqual(["Pulse thresholds are whole numbers."]);
+    expect(thresholdsPayload({ temperature_min: "44.96", temperature_max: "45" }).problems).toEqual(["Temperature: the minimum must be below the maximum."]);
+  });
+  it("what goes into the note when completing without them", () => {
+    expect(unrecordedSummary(["vitals", "weight"], { vitals: { values: { systolic: "200", diastolic: "110" } } }))
+      .toBe("Observations taken but not recorded in the charts: Vital signs: BP 200/110.");
+    expect(unrecordedSummary(["vitals"], {})).toBeNull();
   });
 });

@@ -134,6 +134,8 @@ create table if not exists public.client_observation_settings (
 );
 create index if not exists client_observation_settings_tenant_idx on public.client_observation_settings (tenant_id);
 
+comment on column public.client_observation_settings.client_id is
+  'The client (the key). The row audit records it in old_data / new_data; its entity_id is empty, as the table has no id column.';
 comment on table public.client_observation_settings is
   'Per client: the observation charts kept (what the phone asks for) and the min / max thresholds that raise an alert. Set by staff or the client''s coordinator; no built-in defaults.';
 comment on column public.client_observation_settings.updated_by is 'The login that last saved the settings (a plain id).';
@@ -214,12 +216,25 @@ begin
       new.updated_at := now();
       return new;
     end if;
+    -- a recorded reading's values and breaches never change (a correction is a new reading); only the alert record grows
+    if (new.observed_at, new.systolic, new.diastolic, new.pulse, new.resp_rate, new.temperature, new.spo2, new.bgl,
+        new.bgl_timing, new.bowel_opened, new.bristol_type, new.fluid_in_ml, new.fluid_out_ml, new.weight_kg, new.note,
+        new.breaches)
+       is distinct from
+       (old.observed_at, old.systolic, old.diastolic, old.pulse, old.resp_rate, old.temperature, old.spo2, old.bgl,
+        old.bgl_timing, old.bowel_opened, old.bristol_type, old.fluid_in_ml, old.fluid_out_ml, old.weight_kg, old.note,
+        old.breaches) then
+      raise exception 'a recorded observation does not change: record a new one and mark this one entered in error'
+        using errcode = '55000';
+    end if;
     if not (old.alerted_breaches <@ new.alerted_breaches) then
       raise exception 'an alert that was sent stays recorded' using errcode = '55000';
     end if;
+    new.updated_at := now();
+    return new;
   end if;
 
-  -- the breaches are the client's thresholds as they are now, for the reading as it is now
+  -- INSERT: the breaches are the client's thresholds as they are now
   select * into v_settings from public.client_observation_settings s where s.client_id = new.client_id;
   new.breaches := case when v_settings.client_id is null then '{}'::text[]
                        else public._observation_breaches(new, v_settings) end;
@@ -293,7 +308,7 @@ create policy client_observations_read on public.client_observations for select 
               or public._is_client_coordinator(client_id)
               or public.is_my_client(client_id)));
 comment on policy client_observations_read on public.client_observations is
-  'Staff, office readers and the client''s assigned coordinator read the organisation''s observations; a worker reads those of a client they are rostered or assigned to.';
+  'Staff and office readers read the organisation''s observations, the client''s assigned coordinator that client''s, and a worker those of a client they are rostered or assigned to.';
 
 drop policy if exists client_observation_settings_read on public.client_observation_settings;
 create policy client_observation_settings_read on public.client_observation_settings for select to authenticated
@@ -457,6 +472,8 @@ revoke all on function public._observation_alert(uuid) from public, anon, authen
 -- The shift the session's worker may record on: theirs, in their organisation, of a client that is not deleted,
 -- checked in, not cancelled, off sick, approved or locked, and dated today or yesterday (an overnight shift completed
 -- the next morning). Returns its status and when the worker checked in.
+-- (dropped first: an earlier draft of this migration returned fewer columns, and a changed result cannot be replaced)
+drop function if exists public._observation_worker_shift(text, uuid);
 create or replace function public._observation_worker_shift(_session_token text, _shift_id uuid)
 returns table (tenant_id uuid, employee_id uuid, client_id uuid, shift_date date, shift_status text, checked_in_at timestamptz)
 language plpgsql
@@ -518,7 +535,8 @@ comment on function public.worker_mobile_observation_chart(text, uuid) is
 -- sent again (a retried submit) change nothing. Different values for a kind already recorded on the shift mark the
 -- earlier reading entered in error ("replaced") and add the new one, so nothing is edited away. Once the shift is
 -- completed only the same values may be sent again; a correction then is a manager marking the reading entered in
--- error. Returns {recorded, breaches: {kind: [...]}}.
+-- error. A corrected reading that is still out of range alerts again (it is a new reading).
+-- Returns {recorded, breaches: {kind: [...]}}.
 create or replace function public.worker_mobile_record_observations(_session_token text, _shift_id uuid, _observations jsonb)
 returns jsonb
 language plpgsql
@@ -531,8 +549,9 @@ declare
   v_breaches jsonb := '{}'::jsonb; v_n int := 0; v_at timestamptz; v_prev public.client_observations;
 begin
   select * into w from public._observation_worker_shift(_session_token, _shift_id);
-  -- one submit per shift at a time (a double tap): the second sees the first's rows
-  perform 1 from public.client_shifts s where s.id = _shift_id for update;
+  -- one submit per shift at a time (a double tap): the second sees the first's rows; the status is read again under
+  -- the lock, so a completion that committed meanwhile is seen
+  select s.status::text into w.shift_status from public.client_shifts s where s.id = _shift_id for update;
   if _observations is null or jsonb_typeof(_observations) <> 'array' or jsonb_array_length(_observations) = 0 then
     raise exception 'send the observations as a list' using errcode = '22023';
   end if;
@@ -807,7 +826,9 @@ begin
       raise exception 'observations: % has no auditor write block', t;
     end if;
   end loop;
-  if (select count(*) from pg_trigger g where g.tgname in ('trg_client_observations_audit', 'trg_client_observation_settings_audit')) <> 2 then
+  if (select count(distinct g.tgrelid) from pg_trigger g
+       where g.tgrelid in ('public.client_observations'::regclass, 'public.client_observation_settings'::regclass)
+         and g.tgfoid = 'public.tg_audit_row()'::regprocedure) <> 2 then
     raise exception 'observations: the row audit is not attached';
   end if;
   if not exists (select 1 from pg_trigger g where g.tgrelid = 'public.client_observations'::regclass

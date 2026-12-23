@@ -125,6 +125,7 @@ export function kindProblems(kind: ObservationKind, d: KindDraft): string[] {
     const def = FIELDS[f];
     if (!Number.isFinite(n)) { out.push(`${def.label} is not a number.`); continue; }
     if (def.dp === 0 && !Number.isInteger(n)) { out.push(`${def.label} is a whole number.`); continue; }
+    if (def.dp === 1 && Math.abs(n * 10 - Math.round(n * 10)) > 1e-9) { out.push(`${def.label} has at most one decimal place.`); continue; }
     if (n < def.min || n > def.max) { out.push(`${def.label} must be between ${def.min} and ${def.max}.`); continue; }
     num[f] = n;
   }
@@ -224,6 +225,21 @@ export function thresholdsPayload(text: Record<string, string>): { payload: Reco
     if (lo != null && hi != null && lo >= hi) problems.push(`${def.label}: the minimum must be below the maximum.`);
   }
   return { payload, problems: [...new Set(problems)] };
+}
+
+/** What was entered for the active charts, in words, for the progress note when the worker completes without them. */
+export function unrecordedSummary(charts: ObservationKind[] | undefined, obs: Partial<Record<ObservationKind, KindDraft>>): string | null {
+  const blank = { systolic: null, diastolic: null, pulse: null, resp_rate: null, temperature: null, spo2: null, bgl: null,
+    bristol_type: null, fluid_in_ml: null, fluid_out_ml: null, weight_kg: null, bgl_timing: null, bowel_opened: null };
+  const parts: string[] = [];
+  for (const kind of charts ?? []) {
+    const d = obs[kind];
+    if (!d || !kindTouched(kind, d)) continue;
+    const p = kindPayload(kind, d) as Record<string, unknown>;
+    const line = summarise({ ...blank, ...p, kind } as Parameters<typeof summarise>[0]);
+    parts.push(`${KIND_LABEL[kind]}: ${line || "entered, not complete"}`);
+  }
+  return parts.length ? `Observations taken but not recorded in the charts: ${parts.join("; ")}.` : null;
 }
 
 /** The kinds entered for the active charts, ready to send, or the first problem to fix (the phone's submit). */

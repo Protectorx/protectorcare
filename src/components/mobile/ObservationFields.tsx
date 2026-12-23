@@ -54,6 +54,12 @@ export function ObservationFields({ chart, obs, onChange }: {
                 </span>
               )}
             </div>
+            {last?.this_shift && (
+              <div style={{ fontSize: 12, color: "var(--color-neutral-700)", marginBottom: 8 }}>
+                Already recorded on this shift: {summarise({ ...(last as unknown as Observation), kind })}. Sending a different
+                reading replaces it (the first stays on record); clearing the form here does not remove it.
+              </div>
+            )}
             {kind === "bowel" && (
               <>
                 <Seg<(typeof OPENED)[number]> options={OPENED}

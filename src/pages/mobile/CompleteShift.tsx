@@ -10,7 +10,7 @@ import { Loader2 } from "lucide-react";
 import { useCompleteShift, useObservationChart, useRecordObservations, useShift, useTranslateNote } from "@/hooks/use-worker-mobile";
 import { toast } from "sonner";
 import { ObservationFields } from "@/components/mobile/ObservationFields";
-import { breachLabel, observationsToSend } from "@/lib/observations";
+import { breachLabel, observationsToSend, unrecordedSummary } from "@/lib/observations";
 import { workerMobileError } from "@/lib/worker-mobile";
 import { useDictation } from "@/hooks/use-dictation";
 import {
@@ -136,6 +136,9 @@ export default function CompleteShift() {
     }
     setObsError(null);
     const payload = toCompletePayload(d);
+    // completing without the observations: what was entered goes into the progress note, so it is not lost
+    const unrecorded = withoutObservations ? unrecordedSummary(chart?.charts, d.obs ?? {}) : null;
+    if (unrecorded) payload._note = `${payload._note}\n\n${unrecorded}`;
     const withOriginal = d.translated && d.heard ? `${payload._note}\n\nOriginal (${d.heardLang}): ${d.heard}` : payload._note;
     const incident = payload._incident && d.incTranslated && d.incHeard
       ? { ...payload._incident, description: `${payload._incident.description}\n\nOriginal (${d.heardLang}): ${d.incHeard}` } : payload._incident;
@@ -271,7 +274,7 @@ export default function CompleteShift() {
                 <div style={{ fontSize: 12, color: "var(--color-neutral-700)", marginTop: 2 }}>{obsError}</div>
                 <div style={{ display: "flex", gap: 10, marginTop: 10, flexWrap: "wrap" }}>
                   <button className="btn btn-secondary" onClick={() => { setObsError(null); setWiz(3); }} style={{ minHeight: 44 }}>Fix observations</button>
-                  <button className="btn btn-ghost" onClick={() => submit(true)} disabled={cantSubmit(d) || complete.isPending} style={{ minHeight: 44 }}>Complete without them</button>
+                  <button className="btn btn-ghost" onClick={() => submit(true)} disabled={cantSubmit(d) || complete.isPending || recordObs.isPending} style={{ minHeight: 44 }}>Complete without them</button>
                 </div>
               </div>
             )}

@@ -295,7 +295,7 @@ begin
   perform pg_temp.ob_expect('A tenant B''s people are never notified',
     (select count(*)::text from public.notifications n where n.user_id in (pg_temp.ob('mgrb'), pg_temp.ob('wb'))), '0');
   -- client two keeps weight, with no thresholds
-  v := pg_temp.ob_do(null, pg_temp.ob_rec(tok2, s2, '[{"kind": "weight", "weight_kg": 182.4}]'));
+  v := pg_temp.ob_do(null, pg_temp.ob_rec(tok2, s2, jsonb_build_array(jsonb_build_object('kind', 'weight', 'weight_kg', 182.4, 'observed_at', now() - interval '30 minutes'))));
   perform pg_temp.ob_expect('A a client with no thresholds: no breach, nobody notified', v, '{"breaches": {"weight": []}, "recorded": 1}');
   v := pg_temp.ob_do(null, format('select public.worker_mobile_observation_chart(%L, %L)::text', tok1, s1));
   perform pg_temp.ob_expect('M the chart now shows the last reading of each kind, from this shift',
@@ -365,8 +365,9 @@ begin
   perform pg_temp.ob_expect('M a time since the check-in',
     pg_temp.ob_try(null, pg_temp.ob_rec(tok1, s1, jsonb_build_array(glu || jsonb_build_object('observed_at', now() - interval '30 minutes')))), 'rows:1');
   -- once the shift is completed: the same values again pass (a lost answer), a change does not; a retry keeps the time
-  perform pg_temp.ob_expect('M a retry without a time keeps the reading''s time',
-    pg_temp.ob_owner(format('do $x$ declare t0 timestamptz; begin update public.client_observations set observed_at = observed_at - interval ''30 minutes'' where shift_id = %4$L and kind = ''weight''; t0 := (select observed_at from public.client_observations where shift_id = %1$L and kind = ''weight''); perform public.worker_mobile_record_observations(%L, %L, ''[{"kind": "weight", "weight_kg": 182.4}]''); if (select observed_at from public.client_observations where shift_id = %L and kind = ''weight'') <> t0 then raise exception ''moved''; end if; end $x$', s2, tok2, s2, s2)), 'rows:0');
+  v := pg_temp.ob_do(null, pg_temp.ob_rec(tok2, s2, '[{"kind": "weight", "weight_kg": 182.4}]'));
+  perform pg_temp.ob_expect('M a retry without a time keeps the reading and its time (half an hour ago)',
+    (select format('%s/%s', count(*), bool_and(observed_at = now() - interval '30 minutes')) from public.client_observations where shift_id = s2 and kind = 'weight'), '1/t');
   -- (the shift's status set directly, past its triggers: only the status matters here)
   perform set_config('session_replication_role', 'replica', true);
   update public.client_shifts set status = 'completed' where id = s2;
@@ -441,6 +442,10 @@ begin
   perform pg_temp.ob_expect('W the recorder is not alerted about their own reading; the others are',
     (select string_agg(p.full_name, ',' order by p.full_name) from public.notifications n join public.profiles p on p.id = n.user_id
       where n.tenant_id = t and n.message like 'Blood glucose 3.1 mmol/L%'), 'adm,coord,mgraud');
+  v := pg_temp.ob_do(pg_temp.ob('coord'), format('select public.observation_record(%L, %L)::text', c1, '{"kind": "glucose", "bgl": 20}'));
+  perform pg_temp.ob_expect('W a coordinator recording a breach is not alerted about it; the managers are',
+    (select string_agg(p.full_name, ',' order by p.full_name) from public.notifications n join public.profiles p on p.id = n.user_id
+      where n.tenant_id = t and n.message like 'Blood glucose 20.0 mmol/L%'), 'adm,mgr,mgraud');
   perform pg_temp.ob_expect('W the coordinator records for their client',
     pg_temp.ob_try(pg_temp.ob('coord'), format('select public.observation_record(%L, %L)', c1, '{"kind": "weight", "weight_kg": 70}')), 'rows:1');
   foreach who in array array['w1', 'w3', 'viewer', 'aud', 'mgraud', 'coord2'] loop
@@ -562,8 +567,14 @@ begin
     pg_temp.ob_owner(format('update public.client_observations set status = ''entered_in_error'', voided_at = now(), void_reason = ''wrong person'', systolic = 120 where id = %L', v_rec)), 'err:55000');
   perform pg_temp.ob_expect('T an alert sent stays recorded',
     pg_temp.ob_owner(format('update public.client_observations set alerted_breaches = ''{}'' where id = %L', v_rec)), 'err:55000');
-  perform pg_temp.ob_expect('T an update recomputes the breaches from the thresholds (a normal reading has none)',
-    (select pg_temp.ob_owner(format('do $x$ begin update public.client_observations set systolic = 120, spo2 = 97 where id = %L; if (select breaches from public.client_observations where id = %L) <> ''{}'' then raise exception ''still breached''; end if; end $x$', v_rec, v_rec))), 'rows:0');
+  perform pg_temp.ob_expect('T a recorded reading''s values do not change',
+    pg_temp.ob_owner(format('update public.client_observations set systolic = 120 where id = %L', v_rec)), 'err:55000');
+  perform pg_temp.ob_expect('T ... nor its time',
+    pg_temp.ob_owner(format('update public.client_observations set observed_at = observed_at - interval ''1 hour'' where id = %L', v_rec)), 'err:55000');
+  perform pg_temp.ob_expect('T ... nor its breaches',
+    pg_temp.ob_owner(format('update public.client_observations set breaches = ''{}'' where id = %L', v_rec)), 'err:55000');
+  perform pg_temp.ob_expect('T the alert record may only grow (the alert function''s own write)',
+    pg_temp.ob_owner(format('update public.client_observations set alerted_breaches = alerted_breaches || ''{pulse_high}'' where id = %L', v_rec)), 'rows:1');
   perform pg_temp.ob_expect('T a reading is not deleted',
     pg_temp.ob_owner(format('delete from public.client_observations where id = %L', v_rec)), 'err:55000');
   perform pg_temp.ob_expect('T the table is not truncated', pg_temp.ob_owner('truncate public.client_observations'), 'err:55000');

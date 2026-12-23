@@ -304,7 +304,8 @@ export default function ObservationsTab({ clientId: fixedClientId }: Props = {})
                                 <span className={voided ? "line-through" : undefined}>{summarise(o)}</span>
                                 {o.note && <div className="text-xs text-muted-foreground">{o.note}</div>}
                                 {voided && (
-                                  <div className="text-xs">Entered in error: {o.void_reason} ({o.voided_by ? names[o.voided_by] ?? "Staff" : "Staff"}, {o.voided_at ? fmtWhen(o.voided_at) : ""})</div>
+                                  <div className="text-xs">Entered in error: {o.void_reason} ({o.voided_by ? names[o.voided_by] ?? "Staff"
+                                    : o.employee_id ? `${names[o.employee_id] ?? "the worker"}, on the phone` : "Staff"}, {o.voided_at ? fmtWhen(o.voided_at) : ""})</div>
                                 )}
                               </TableCell>
                               <TableCell>{who}<div className="text-xs text-muted-foreground">{o.source === "worker_mobile" ? "Phone, at shift completion" : "Web"}</div></TableCell>
