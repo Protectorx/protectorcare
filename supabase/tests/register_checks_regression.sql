@@ -2,21 +2,27 @@
 -- compliance and enforcement actions, and the recheck reminder. Runs in CI against a database built from migrations;
 -- everything is rolled back.
 --
--- Personas: tenant A's company_admin, manager, worker (employee role and row), viewer and auditor; tenant B's
--- company_admin; anon.
+-- Personas: tenant A's company_admin, manager (who is also on the payroll), worker (employee role and row), viewer and
+-- auditor; tenant B's company_admin; a platform_admin whose organisation is B; a manager with no organisation; anon.
+-- Tenant A is the platform organisation (Protector & Care), because provider subcontractors only ever sit there
+-- (tg_business_entities_prtcas_only); if the database already has one, the suite uses it as tenant A.
 --
 -- Pins:
 --   R   record_register_check: office staff of the organisation the worker or provider belongs to record (company_admin,
 --       manager); a worker, viewer, auditor, another organisation's admin and anon cannot; future dates, dates before the
 --       register, next dates out of range, unknown action types, an unknown kind, a worker id given as a provider, an
 --       archived worker, a found record without its kind or detail, and nothing found with action types are refused;
---       a late entry may already be due; a correction supersedes one check of the same worker or provider, once; a
---       record found tells the managers and admins
---   A   append-only: no client role writes a row directly; the owner cannot update, delete or truncate one, nor clear a
---       live link; a worker with checks cannot be hard deleted
+--       a late entry may already be due; nobody checks themselves; a correction supersedes one check of the same
+--       worker or provider, once; a record found tells the managers and admins (and only them), but a correction of a
+--       check that had already found one does not tell them again
+--   A   append-only: no client role writes a row directly; the owner cannot update, delete or truncate one (with or
+--       without CASCADE), nor clear a live link; a worker with checks cannot be hard deleted
+--   D   demo data: a check of a demo worker is demo data, a real worker's is not; "Clear demo data" removes the demo
+--       worker with its checks and leaves the real ones
 --   S   reads: staff, viewers and auditors of the organisation; not a worker, another organisation or anon
 --   M   reminders: each current check due within 7 days or overdue is reminded once, to its own organisation's managers
---       and admins only; not a corrected check, a worker who has left, or a provider no longer engaged
+--       and admins only; not a corrected check, a worker who has left, or a provider who has exited; a correction that
+--       keeps the next date of a check already reminded is not reminded again
 --   K   catalogue: RLS on, no permissive write policy, the auditor write block; the definer functions are closed to anon
 --       and PUBLIC, the internal ones and the sweep to authenticated; the sweep is scheduled
 
@@ -78,14 +84,17 @@ $f$;
 
 -- ---- fixtures, written as the owner with triggers off ------------------------------------------------------------
 do $$
-declare k text; ta uuid := gen_random_uuid(); tb uuid := gen_random_uuid();
+declare k text; ta uuid; tb uuid := gen_random_uuid();
 begin
   set local session_replication_role = replica;
+  select t.id into ta from public.tenants t where t.is_platform is true limit 1;
+  if ta is null then
+    ta := gen_random_uuid();
+    insert into public.tenants (id, name, slug, is_platform) values (ta, 'RC Platform', 'rc-a-' || substr(md5(random()::text), 1, 10), true);
+  end if;
   insert into rc_ids values ('ta', ta), ('tb', tb);
-  insert into public.tenants (id, name, slug) values
-    (ta, 'RC Care', 'rc-a-' || substr(md5(random()::text), 1, 10)),
-    (tb, 'RC Other', 'rc-b-' || substr(md5(random()::text), 1, 10));
-  foreach k in array array['admin_a', 'mgr_a', 'worker_a', 'viewer_a', 'auditor_a', 'admin_b']
+  insert into public.tenants (id, name, slug) values (tb, 'RC Other', 'rc-b-' || substr(md5(random()::text), 1, 10));
+  foreach k in array array['admin_a', 'mgr_a', 'worker_a', 'viewer_a', 'auditor_a', 'admin_b', 'plat', 'loner']
   loop
     insert into rc_ids values (k, gen_random_uuid());
     insert into auth.users (id, aud, role, email, created_at, updated_at)
@@ -95,23 +104,29 @@ begin
   end loop;
   update public.profiles set tenant_id = ta
    where id in (pg_temp.id('admin_a'), pg_temp.id('mgr_a'), pg_temp.id('worker_a'), pg_temp.id('viewer_a'), pg_temp.id('auditor_a'));
-  update public.profiles set tenant_id = tb where id = pg_temp.id('admin_b');
+  update public.profiles set tenant_id = tb where id in (pg_temp.id('admin_b'), pg_temp.id('plat'));
   insert into public.user_roles (user_id, role) values
     (pg_temp.id('admin_a'), 'company_admin'), (pg_temp.id('mgr_a'), 'manager'), (pg_temp.id('worker_a'), 'employee'),
-    (pg_temp.id('viewer_a'), 'viewer'), (pg_temp.id('auditor_a'), 'auditor'), (pg_temp.id('admin_b'), 'company_admin');
+    (pg_temp.id('viewer_a'), 'viewer'), (pg_temp.id('auditor_a'), 'auditor'), (pg_temp.id('admin_b'), 'company_admin'),
+    (pg_temp.id('plat'), 'platform_admin'), (pg_temp.id('loner'), 'manager');
 
-  insert into rc_ids values ('e1', gen_random_uuid()), ('e2', gen_random_uuid()), ('e_gone', gen_random_uuid()),
+  insert into rc_ids values ('e1', gen_random_uuid()), ('e2', gen_random_uuid()), ('e3', gen_random_uuid()), ('e_gone', gen_random_uuid()),
+                            ('e_mgr', gen_random_uuid()), ('e_demo', gen_random_uuid()),
                             ('e_left', gen_random_uuid()), ('e_b', gen_random_uuid()),
                             ('be_a', gen_random_uuid()), ('be_removed', gen_random_uuid()), ('be_b', gen_random_uuid());
+  insert into public.employees (id, tenant_id, full_name, user_id, is_active, is_demo_data) values
+    (pg_temp.id('e_mgr'), ta, 'Mona Manager', pg_temp.id('mgr_a'), true, false),
+    (pg_temp.id('e_demo'), ta, 'Demi Demo', null, true, true);
   insert into public.employees (id, tenant_id, full_name, user_id, is_active, deleted_at) values
     (pg_temp.id('e1'), ta, 'Wendy Worker', pg_temp.id('worker_a'), true, null),
     (pg_temp.id('e2'), ta, 'Olly Other', null, true, null),
+    (pg_temp.id('e3'), ta, 'Una Updated', null, true, null),
     (pg_temp.id('e_gone'), ta, 'Gina Gone', null, true, now() - interval '1 day'),
     (pg_temp.id('e_left'), ta, 'Larry Left', null, false, null),  -- has left: inactive, not archived
     (pg_temp.id('e_b'), tb, 'Bob B', null, true, null);
   insert into public.business_entities (id, tenant_id, entity_type, legal_name, trading_name, status) values
     (pg_temp.id('be_a'), ta, 'provider', 'Acme Supports Pty Ltd', 'Acme Supports', 'active'),
-    (pg_temp.id('be_removed'), ta, 'provider', 'Former Partner Pty Ltd', null, 'removed'),  -- no longer engaged
+    (pg_temp.id('be_removed'), ta, 'provider', 'Former Partner Pty Ltd', null, 'exited'),  -- has exited
     (pg_temp.id('be_b'), tb, 'provider', 'Other Org Pty Ltd', null, 'active');
   set local session_replication_role = origin;
 end $$;
@@ -132,6 +147,14 @@ begin
   perform pg_temp.expect('R6 another organisation''s worker refused', pg_temp.rc('admin_b', pg_temp.chk('worker', 'e2')), 'err:42704');
   perform pg_temp.expect('R6b another organisation''s provider refused', pg_temp.rc('admin_b', pg_temp.chk('provider', 'be_a')), 'err:42704');
   perform pg_temp.expect('R7 anon refused', pg_temp.rc('anon', pg_temp.chk('worker', 'e2')), 'err:42501');
+  perform pg_temp.expect('R7b a manager with no organisation refused', pg_temp.rc('loner', pg_temp.chk('worker', 'e2')), 'err:42704');
+  perform pg_temp.expect('R7c a platform_admin of another organisation refused', pg_temp.rc('plat', pg_temp.chk('worker', 'e2')), 'err:42704');
+  perform pg_temp.expect('R7d nobody checks themselves', pg_temp.rc('mgr_a', pg_temp.chk('worker', 'e_mgr')), 'err:42501');
+  perform pg_temp.expect('R7e another manager checks them', pg_temp.rc('admin_a', pg_temp.chk('worker', 'e_mgr')), 'ok:');
+  v := pg_temp.rc('admin_a', pg_temp.chk('worker', 'e_demo'));
+  perform pg_temp.expect('D1 a demo worker''s check', v, 'ok:');
+  select count(*) into n from public.register_checks where employee_id = pg_temp.id('e_demo') and is_demo_data;
+  if n <> 1 then insert into rc_fail values (coalesce('[D1b a demo worker''s check is not demo data: ' || n || ']', '[register_checks_regression.sql:140 failure (message had a NULL part)]')); end if;
   perform pg_temp.expect('R8 a future check refused', pg_temp.rc('admin_a', pg_temp.chk('worker', 'e2', (current_date + 2)::text, 'no_record', (current_date + 90)::text)), 'err:22023');
   perform pg_temp.expect('R9 a check before the register began refused', pg_temp.rc('admin_a', pg_temp.chk('worker', 'e2', '2018-06-30', 'no_record', '2018-09-30')), 'err:22023');
   perform pg_temp.expect('R10b next check the same day refused', pg_temp.rc('admin_a', format('select public.record_register_check(''worker'', %L::uuid, ''Olly Other'', current_date, ''no_record'', current_date)::text', pg_temp.id('e2'))), 'err:22023');
@@ -156,6 +179,15 @@ begin
    where tenant_id = pg_temp.id('ta') and title like 'NDIS Commission register: a record was found for Acme Supports%'
      and user_id in (pg_temp.id('admin_a'), pg_temp.id('mgr_a'));
   if n <> 2 then insert into rc_fail values (coalesce('[R12c expected the admin and the manager to be told, got ' || n || ']', '[register_checks_regression.sql:147 failure (message had a NULL part)]')); end if;
+  select count(*) into n from public.notifications
+   where title like 'NDIS Commission register: a record was found for Acme Supports%'
+     and user_id in (pg_temp.id('worker_a'), pg_temp.id('viewer_a'), pg_temp.id('auditor_a'), pg_temp.id('admin_b'), pg_temp.id('plat'), pg_temp.id('loner'));
+  if n <> 0 then insert into rc_fail values (coalesce('[R12e someone other than the managers and admins was told: ' || n || ']', '[register_checks_regression.sql:152 failure (message had a NULL part)]')); end if;
+  -- Correcting the found record (its details) does not warn again.
+  perform pg_temp.expect('R12f a found record corrected', pg_temp.rc('admin_a', format('select public.record_register_check(''provider'', %L::uuid, ''Acme Supports'', current_date, ''record_found'', current_date + 30, array[''banning_order''], true, ''Banning order 2026, permanent, all supports'', %L::uuid)::text',
+    pg_temp.id('be_a'), (select r.id from public.register_checks r where r.business_entity_id = pg_temp.id('be_a') and r.result = 'record_found'))), 'ok:');
+  select count(*) into n from public.notifications where tenant_id = pg_temp.id('ta') and title like 'NDIS Commission register: a record was found for Acme Supports%';
+  if n <> 2 then insert into rc_fail values (coalesce('[R12g a correction warned again: ' || n || ' warnings]', '[register_checks_regression.sql:158 failure (message had a NULL part)]')); end if;
   select count(*) into n from public.notifications where title like 'NDIS Commission register: a record was found%' and user_id = pg_temp.id('admin_b');
   if n <> 0 then insert into rc_fail values ('[R12d another organisation was told]'); end if;
 
@@ -169,13 +201,22 @@ begin
   -- R20: a check entered late may already be due again.
   v := pg_temp.rc('admin_a', pg_temp.chk('worker', 'e1', (current_date - 200)::text, 'no_record', (current_date - 110)::text));
   perform pg_temp.expect('R20 a late entry, already due, is recorded', v, 'ok:');
+  if v like 'ok:%' then insert into rc_ids values ('c_wendy', substr(v, 4)::uuid); end if;
   perform pg_temp.expect('R20b a departed worker''s overdue check', pg_temp.rc('admin_a', pg_temp.chk('worker', 'e_left', (current_date - 200)::text, 'no_record', (current_date - 110)::text)), 'ok:');
   perform pg_temp.expect('R20c a provider''s overdue check', pg_temp.rc('admin_a', pg_temp.chk('provider', 'be_removed', (current_date - 200)::text, 'no_record', (current_date - 110)::text)), 'ok:');
+  -- Una's check was entered with the wrong date (10 days ago, so overdue); the correction gives the real one (20 days
+  -- ago) and a next check in 70 days. The correction, not the later-dated original, is what counts.
+  v := pg_temp.rc('admin_a', pg_temp.chk('worker', 'e3', (current_date - 10)::text, 'no_record', (current_date - 1)::text));
+  perform pg_temp.expect('R21 a wrongly dated check', v, 'ok:');
+  if v like 'ok:%' then insert into rc_ids values ('c_una', substr(v, 4)::uuid); end if;
+  perform pg_temp.expect('R21b its correction', pg_temp.rc('admin_a', pg_temp.chk('worker', 'e3', (current_date - 20)::text, 'no_record', (current_date + 70)::text,
+    format(', ''{}''::text[], true, ''real date'', %L::uuid', pg_temp.id('c_una')))), 'ok:');
   perform pg_temp.expect('R20d another organisation records its own', pg_temp.rc('admin_b', pg_temp.chk('worker', 'e_b', (current_date - 200)::text, 'no_record', (current_date - 110)::text)), 'ok:');
 end $$;
 
 -- ---- A: append-only -----------------------------------------------------------------------------------------------
 do $$
+declare v_clear jsonb; v_demo_left int; v_real_left int; v_real_before int;
 begin
   perform pg_temp.expect('A1 direct insert refused', pg_temp.rc('admin_a', format(
     'insert into public.register_checks (tenant_id, subject_kind, employee_id, searched_name, checked_on, result, next_check_due, recorded_by) values (%L, ''worker'', %L, ''x y'', current_date, ''no_record'', current_date + 90, %L)',
@@ -200,18 +241,35 @@ begin
   exception when others then
     if sqlerrm not like '%append-only%' then insert into rc_fail values (coalesce('[A6 wrong refusal: ' || sqlerrm || ']', '[register_checks_regression.sql:198 failure (message had a NULL part)]')); end if;
   end;
+  -- CASCADE, because a plain TRUNCATE is already stopped by the reminders table's foreign key.
   begin
-    truncate public.register_checks;
+    truncate public.register_checks cascade;
     insert into rc_fail values ('[A7 the owner truncated the checks]');
   exception when others then
-    if sqlerrm not like '%append-only%' and sqlerrm not like '%truncate%' then insert into rc_fail values (coalesce('[A7 wrong refusal: ' || sqlerrm || ']', '[register_checks_regression.sql:204 failure (message had a NULL part)]')); end if;
+    if sqlerrm not like '%append-only%' then insert into rc_fail values (coalesce('[A7 wrong refusal: ' || sqlerrm || ']', '[register_checks_regression.sql:204 failure (message had a NULL part)]')); end if;
   end;
+  perform pg_temp.expect('A8 a manager cannot hard delete a worker with checks', pg_temp.rc('mgr_a', format('delete from public.employees where id = %L', pg_temp.id('e2'))), 'err:');
   begin
     delete from public.employees where id = pg_temp.id('e2');
-    insert into rc_fail values ('[A8 a worker with checks was hard deleted]');
-  exception when foreign_key_violation then null;
+    insert into rc_fail values ('[A8b a worker with checks was hard deleted]');
+  exception when others then
+    if sqlerrm not like '%cannot be deleted%' then insert into rc_fail values (coalesce('[A8b wrong refusal: ' || sqlerrm || ']', '[register_checks_regression.sql:213 failure (message had a NULL part)]')); end if;
   end;
-  insert into rc_res values ('A4'), ('A5'), ('A6'), ('A7'), ('A8');
+  -- "Clear demo data" removes the demo worker and its check, and nothing real (rolled back; results kept in variables).
+  select count(*) into v_real_before from public.register_checks where tenant_id = pg_temp.id('ta') and not is_demo_data;
+  begin
+    v_clear := public.clear_demo_data(pg_temp.id('ta'), pg_temp.id('admin_a'));
+    select count(*) into v_demo_left from public.register_checks where employee_id = pg_temp.id('e_demo');
+    select count(*) into v_real_left from public.register_checks where tenant_id = pg_temp.id('ta') and not is_demo_data;
+    raise exception 'rc_undo';
+  exception when others then
+    if sqlerrm <> 'rc_undo' then v_clear := jsonb_build_object('error', sqlerrm); end if;
+  end;
+  if v_clear->>'success' is distinct from 'true' or v_demo_left is distinct from 0 or v_real_left is distinct from v_real_before then
+    insert into rc_fail values (coalesce('[D2 clearing demo data: ' || v_clear::text || ', demo checks left ' || v_demo_left || ', real ' || v_real_left || ' of ' || v_real_before || ']',
+                                         '[register_checks_regression.sql:227 failure (message had a NULL part)]'));
+  end if;
+  insert into rc_res values ('A4'), ('A5'), ('A6'), ('A7'), ('A8b'), ('D2');
 end $$;
 
 -- ---- S: reads -----------------------------------------------------------------------------------------------------
@@ -226,7 +284,7 @@ begin
   perform pg_temp.expect('S5 a worker reads none, not even their own', pg_temp.rc('worker_a', 'select count(*) from public.register_checks'), 'ok:0');
   perform pg_temp.expect('S6 another organisation reads only its own', pg_temp.rc('admin_b', 'select count(*) from public.register_checks'), 'ok:1');
   perform pg_temp.expect('S7 anon reads nothing', pg_temp.rc('anon', 'select count(*) from public.register_checks'), 'err:42501');
-  if n_a < 6 then insert into rc_fail values (coalesce('[S0 expected at least 6 checks of tenant A, found ' || n_a || ']', '[register_checks_regression.sql:225 failure (message had a NULL part)]')); end if;
+  if n_a < 10 then insert into rc_fail values (coalesce('[S0 expected at least 10 checks of tenant A, found ' || n_a || ']', '[register_checks_regression.sql:225 failure (message had a NULL part)]')); end if;
 end $$;
 
 -- ---- M: reminders -------------------------------------------------------------------------------------------------
@@ -237,7 +295,7 @@ begin
 
   v_sent := public.remind_register_rechecks();
   -- Due now: Wendy (tenant A, overdue) and Bob (tenant B, overdue). Not Olly (corrected check, next in 90 days), not
-  -- Acme (next in 30 days), not Larry (left), not the former partner (removed).
+  -- Una (her overdue check was corrected), not Acme (next in 30 days), not Larry (left), not the former partner (removed).
   select count(*) into n from public.register_check_reminders r join public.register_checks c on c.id = r.check_id
    where c.tenant_id in (pg_temp.id('ta'), pg_temp.id('tb'));
   if n <> 2 then insert into rc_fail values (coalesce('[M1 expected 2 reminders, got ' || n || ']', '[register_checks_regression.sql:241 failure (message had a NULL part)]')); end if;
@@ -251,12 +309,18 @@ begin
   select count(*) into n from public.notifications where title = 'NDIS Commission register recheck due: Bob B' and user_id = pg_temp.id('admin_b');
   if n <> 1 then insert into rc_fail values (coalesce('[M3b tenant B''s admin was not told about Bob: ' || n || ']', '[register_checks_regression.sql:251 failure (message had a NULL part)]')); end if;
   select count(*) into n from public.notifications where title like 'NDIS Commission register recheck due: %'
-     and (title like '%Larry%' or title like '%Former Partner%' or title like '%Olly%' or title like '%Acme%');
+     and (title like '%Larry%' or title like '%Former Partner%' or title like '%Olly%' or title like '%Acme%' or title like '%Una%');
   if n <> 0 then insert into rc_fail values (coalesce('[M4 reminders went out for checks not due or no longer wanted: ' || n || ']', '[register_checks_regression.sql:254 failure (message had a NULL part)]')); end if;
+  select count(*) into n from public.notifications where title = 'NDIS Commission register recheck due: Wendy Worker'
+     and user_id in (pg_temp.id('worker_a'), pg_temp.id('viewer_a'), pg_temp.id('auditor_a'), pg_temp.id('plat'), pg_temp.id('loner'));
+  if n <> 0 then insert into rc_fail values (coalesce('[M2b someone other than the managers and admins was reminded: ' || n || ']', '[register_checks_regression.sql:258 failure (message had a NULL part)]')); end if;
+  -- A correction of Wendy's reminded check that keeps its next date is not reminded again.
+  perform pg_temp.expect('M6 a reminded check corrected', pg_temp.rc('admin_a', pg_temp.chk('worker', 'e1', (current_date - 200)::text, 'no_record', (current_date - 110)::text,
+    format(', ''{}''::text[], true, ''name spelling'', %L::uuid', pg_temp.id('c_wendy')))), 'ok:');
   -- Once only.
   v_sent := public.remind_register_rechecks();
-  if v_sent <> 0 then insert into rc_fail values (coalesce('[M5 the sweep reminded again: ' || v_sent || ']', '[register_checks_regression.sql:257 failure (message had a NULL part)]')); end if;
-  insert into rc_res values ('M1'), ('M2'), ('M3'), ('M4'), ('M5');
+  if v_sent <> 0 then insert into rc_fail values (coalesce('[M5 the sweep reminded again: ' || v_sent || ']', '[register_checks_regression.sql:265 failure (message had a NULL part)]')); end if;
+  insert into rc_res values ('M1'), ('M2'), ('M2b'), ('M3'), ('M4'), ('M5');
 end $$;
 
 -- ---- K: catalogue -------------------------------------------------------------------------------------------------
@@ -297,7 +361,7 @@ begin
     fails := fails || coalesce(r.msg || ' ', '[register_checks_regression.sql:296 failure (message had a NULL part)]');
   end loop;
   select count(*) into n from rc_res;
-  if n < 50 then
+  if n < 60 then
     fails := fails || coalesce('[only ' || n || ' probes ran]', '[register_checks_regression.sql:300 failure (message had a NULL part)]');
   end if;
   if fails is distinct from '' then

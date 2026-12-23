@@ -12,8 +12,13 @@
 -- WHAT.
 --   register_checks           one row per check, append-only like aged_care_rights_records: no client role writes it
 --                             directly, triggers refuse updates, deletes and TRUNCATE (a link may be cleared only once
---                             its row is gone), and a correction is a new row that supersedes one staff record once.
---                             A worker or provider with checks cannot be hard deleted (foreign keys without cascade).
+--                             its row is gone), and a correction is a new row that supersedes one check once.
+--                             A worker or provider with checks cannot be hard deleted. The one exception is demo data:
+--                             a check of a demo worker is itself demo data (is_demo_data, fixed by trg_demo_flag_fixed)
+--                             and "Clear demo data" removes it with the worker.
+--   Providers are subcontractor businesses (business_entities of type 'provider'). They all sit with Protector & Care,
+--   the platform organisation (tg_business_entities_prtcas_only), so only its staff check providers; every
+--   organisation checks its own workers.
 --   record_register_check()   the only write path: office staff (company_admin, manager, platform_admin; never an
 --                             auditor or viewer) of the organisation the worker or provider belongs to. A check that
 --                             finds a record tells the organisation's managers and admins at once.
@@ -27,8 +32,10 @@ create table if not exists public.register_checks (
   id                   uuid primary key default gen_random_uuid(),
   tenant_id            uuid not null references public.tenants(id) on delete cascade,
   subject_kind         text not null check (subject_kind in ('worker', 'provider')),
-  -- NO ACTION, not CASCADE: the check is evidence and outlives a hard delete attempt (the delete is refused).
-  employee_id          uuid references public.employees(id),
+  -- CASCADE, but the append-only trigger refuses every cascaded delete except of demo data, so hard-deleting a real
+  -- worker with checks fails while "Clear demo data" still removes demo workers. Providers are never hard deleted by the
+  -- app (they exit), so their key stays NO ACTION.
+  employee_id          uuid references public.employees(id) on delete cascade,
   business_entity_id   uuid references public.business_entities(id),
   searched_name        text not null check (length(btrim(searched_name)) between 2 and 200),
   checked_on           date not null check (checked_on >= date '2018-07-01'),
@@ -40,6 +47,8 @@ create table if not exists public.register_checks (
   supersedes           uuid references public.register_checks(id) on delete set null,
   recorded_by          uuid not null,
   recorded_at          timestamptz not null default now(),
+  -- The worker's own flag, copied when the check is written (false for a provider); set once (trg_demo_flag_fixed).
+  is_demo_data         boolean not null default false,
   constraint rc_one_subject check (
     (subject_kind = 'worker' and employee_id is not null and business_entity_id is null)
     or (subject_kind = 'provider' and business_entity_id is not null and employee_id is null)),
@@ -69,9 +78,10 @@ create or replace function public.tg_rc_append_only() returns trigger
 language plpgsql set search_path to 'public', 'pg_catalog' as $$
 begin
   if tg_op = 'DELETE' then
-    -- Only an organisation's own removal reaches a row; a worker or provider with checks cannot be hard deleted.
-    if not exists (select 1 from public.tenants t where t.id = old.tenant_id) then return old; end if;
-    raise exception 'register_checks is append-only: record a correction that supersedes this check';
+    -- A demo check goes with its demo worker ("Clear demo data"), and an organisation's own removal reaches a row only
+    -- once the organisation is gone. Anything else, a real worker's hard delete included, is refused.
+    if old.is_demo_data or not exists (select 1 from public.tenants t where t.id = old.tenant_id) then return old; end if;
+    raise exception 'register_checks is append-only: a worker with register checks cannot be deleted (archive them instead), and a check is corrected by a new one that supersedes it';
   end if;
   -- The supersedes foreign key's ON DELETE SET NULL may clear the link once that row is gone; nothing else moves.
   if new.id is not distinct from old.id and new.tenant_id is not distinct from old.tenant_id
@@ -82,6 +92,7 @@ begin
      and new.infringements_checked is not distinct from old.infringements_checked
      and new.details is not distinct from old.details and new.next_check_due is not distinct from old.next_check_due
      and new.recorded_by is not distinct from old.recorded_by and new.recorded_at is not distinct from old.recorded_at
+     and new.is_demo_data is not distinct from old.is_demo_data
      and (new.supersedes is not distinct from old.supersedes
           or (new.supersedes is null and not exists (select 1 from public.register_checks r where r.id = old.supersedes))) then
     return new;
@@ -102,6 +113,10 @@ revoke all on function public.tg_rc_no_truncate() from public, anon, authenticat
 drop trigger if exists rc_no_truncate on public.register_checks;
 create trigger rc_no_truncate before truncate on public.register_checks
   for each statement execute function public.tg_rc_no_truncate();
+
+drop trigger if exists trg_demo_flag_fixed on public.register_checks;
+create trigger trg_demo_flag_fixed before insert or update of is_demo_data on public.register_checks
+  for each row execute function public.tg_demo_flag_fixed();
 
 drop trigger if exists trg_register_checks_audit on public.register_checks;
 create trigger trg_register_checks_audit
@@ -129,6 +144,7 @@ create or replace function public.record_register_check(
 language plpgsql volatile security definer set search_path to 'public', 'pg_catalog' as $$
 declare
   v_uid uuid := auth.uid(); v_tenant uuid; v_name text; v_today date; v_id uuid; s record; v_types text[];
+  v_demo boolean := false; v_self uuid; v_prev_result text; v_prev_next date;
   v_searched text := regexp_replace(btrim(coalesce(_searched_name, '')), '\s+', ' ', 'g');
 begin
   if v_uid is null then raise exception 'unauthenticated' using errcode = '42501'; end if;
@@ -136,7 +152,8 @@ begin
     raise exception 'not authorised: office staff record register checks' using errcode = '42501';
   end if;
   if _subject_kind = 'worker' then
-    select e.tenant_id, e.full_name into v_tenant, v_name from public.employees e where e.id = _subject_id and e.deleted_at is null;
+    select e.tenant_id, e.full_name, coalesce(e.is_demo_data, false), e.user_id into v_tenant, v_name, v_demo, v_self
+      from public.employees e where e.id = _subject_id and e.deleted_at is null;
   elsif _subject_kind = 'provider' then
     select b.tenant_id, coalesce(nullif(btrim(b.trading_name), ''), b.legal_name) into v_tenant, v_name
       from public.business_entities b where b.id = _subject_id;
@@ -145,6 +162,10 @@ begin
   end if;
   if v_tenant is null or v_tenant is distinct from public.get_user_tenant_id(v_uid) then
     raise exception 'not found in your organisation' using errcode = '42704';
+  end if;
+  -- Nobody checks themselves.
+  if v_self is not distinct from v_uid then
+    raise exception 'another staff member must check you against the register' using errcode = '42501';
   end if;
 
   v_today := (now() at time zone public.tenant_tz(v_tenant))::date;
@@ -166,7 +187,8 @@ begin
   select coalesce(array_agg(distinct t order by t), '{}'::text[]) into v_types from unnest(coalesce(_action_types, '{}'::text[])) t;
 
   if _supersedes is not null then
-    select r.id, r.tenant_id, r.employee_id, r.business_entity_id into s from public.register_checks r where r.id = _supersedes;
+    select r.id, r.tenant_id, r.employee_id, r.business_entity_id, r.result, r.next_check_due into s
+      from public.register_checks r where r.id = _supersedes;
     if s.id is null or s.tenant_id is distinct from v_tenant
        or (case when _subject_kind = 'worker' then s.employee_id else s.business_entity_id end) is distinct from _subject_id then
       raise exception 'the check being corrected is not of this worker or provider' using errcode = '22023';
@@ -174,16 +196,25 @@ begin
     if exists (select 1 from public.register_checks r where r.supersedes = _supersedes) then
       raise exception 'that check has already been corrected' using errcode = '22023';
     end if;
+    v_prev_result := s.result; v_prev_next := s.next_check_due;
   end if;
 
   insert into public.register_checks (tenant_id, subject_kind, employee_id, business_entity_id, searched_name, checked_on,
-                                      result, action_types, infringements_checked, details, next_check_due, supersedes, recorded_by)
+                                      result, action_types, infringements_checked, details, next_check_due, supersedes, recorded_by,
+                                      is_demo_data)
   values (v_tenant, _subject_kind, case when _subject_kind = 'worker' then _subject_id end,
           case when _subject_kind = 'provider' then _subject_id end, v_searched, _checked_on, _result, v_types,
-          coalesce(_infringements_checked, false), nullif(btrim(_details), ''), _next_check_due, _supersedes, v_uid)
+          coalesce(_infringements_checked, false), nullif(btrim(_details), ''), _next_check_due, _supersedes, v_uid, v_demo)
   returning id into v_id;
 
-  if _result = 'record_found' then
+  -- A correction that keeps the next date was already reminded if the check it replaces was.
+  if _supersedes is not null and v_prev_next = _next_check_due
+     and exists (select 1 from public.register_check_reminders m where m.check_id = _supersedes) then
+    insert into public.register_check_reminders (check_id, tenant_id) values (v_id, v_tenant) on conflict do nothing;
+  end if;
+
+  -- Tell the managers when a record is found, but not again for a correction of a check that had already found one.
+  if _result = 'record_found' and v_prev_result is distinct from 'record_found' then
     perform public._mportal_notify_managers(v_tenant,
       'NDIS Commission register: a record was found for ' || coalesce(v_name, v_searched),
       'A check on ' || to_char(_checked_on, 'DD Mon YYYY') || ' found an entry in the NDIS Commission compliance and '
@@ -237,8 +268,8 @@ begin
       left join public.business_entities b on b.id = c.business_entity_id
      where c.next_check_due <= (now() at time zone public.tenant_tz(c.tenant_id))::date + 7
        -- a worker who has left, or a provider no longer engaged, is not rechecked
-       and (c.employee_id is null or (e.deleted_at is null and coalesce(e.is_active, true)))
-       and (c.business_entity_id is null or b.status not in ('removed', 'declined'))
+       and (c.employee_id is null or (e.deleted_at is null and e.is_active is true))
+       and (c.business_entity_id is null or b.status not in ('exited', 'declined', 'removed'))
        and not exists (select 1 from public.register_check_reminders m where m.check_id = c.id)
   loop
     insert into public.register_check_reminders (check_id, tenant_id) values (r.id, r.tenant_id) on conflict do nothing;

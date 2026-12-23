@@ -68,12 +68,12 @@ describe("the form mirrors the database", () => {
 
 // ── the panel ───────────────────────────────────────────────────────────────────────────────────────────────────────
 const roles = new Set<string>();
-vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ tenant: { id: "t1", name: "RC Care" }, hasRole: (r: string) => roles.has(r) }) }));
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ tenant: { id: "t1", name: "RC Care" }, user: { id: "me" }, hasRole: (r: string) => roles.has(r) }) }));
 const tables: Record<string, unknown[]> = {};
 const rpc = vi.fn();
 const builder = (table: string) => {
   const b: Record<string, unknown> = {};
-  for (const m of ["select", "eq", "is", "in", "order"]) b[m] = () => b;
+  for (const m of ["select", "eq", "is", "in", "not", "order"]) b[m] = () => b;
   b.range = (from: number, to: number) => Promise.resolve({ data: (tables[table] ?? []).slice(from, to + 1), error: null });
   return b;
 };
@@ -133,8 +133,30 @@ describe("register checks panel", () => {
     await waitFor(() => expect(rpc).toHaveBeenCalled());
     expect(rpc).toHaveBeenCalledWith("record_register_check", {
       _subject_kind: "worker", _subject_id: "e1", _searched_name: "Wendy Worker", _checked_on: "2026-12-23", _result: "no_record",
-      _next_check_due: "2027-03-23", _action_types: [], _infringements_checked: true, _details: null, _supersedes: null,
+      _next_check_due: "2027-03-23", _action_types: [], _infringements_checked: false, _details: null, _supersedes: null,
     });
+  });
+  it("never pre-ticks the infringement list, and never sends details hidden by choosing No record", async () => {
+    roles.add("company_admin");
+    tables.employees = [{ id: "e1", full_name: "Wendy Worker" }];
+    at();
+    await waitFor(() => expect(screen.getByText("Wendy Worker")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Record a register check for Wendy Worker" }));
+    expect(screen.getByRole("checkbox", { name: "The infringement notice list was checked too" }).getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(screen.getByLabelText("A record was found"));
+    fireEvent.change(screen.getByLabelText("What was found"), { target: { value: "Banning order" } });
+    fireEvent.click(screen.getByLabelText("No record"));
+    fireEvent.click(screen.getByRole("button", { name: /Save check/ }));
+    await waitFor(() => expect(rpc).toHaveBeenCalled());
+    expect(rpc.mock.calls[0][1]).toMatchObject({ _result: "no_record", _details: null, _action_types: [] });
+  });
+  it("staff cannot check themselves", async () => {
+    roles.add("manager");
+    tables.employees = [{ id: "e9", full_name: "Mona Manager", user_id: "me" }];
+    at();
+    await waitFor(() => expect(screen.getByText("Mona Manager")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "Record a register check for Mona Manager" })).toBeNull();
+    expect(screen.getByText("Another staff member checks you")).toBeTruthy();
   });
   it("a record found needs its kind and what was found", async () => {
     roles.add("company_admin");

@@ -23,7 +23,7 @@ import {
   validateCheckForm, type CheckForm, type CheckState, type RegisterCheck,
 } from "@/lib/register-checks";
 
-interface Subject { kind: "worker" | "provider"; id: string; name: string }
+interface Subject { kind: "worker" | "provider"; id: string; name: string; self?: boolean }
 
 const PAGE = 1000;
 async function fetchAllPages<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
@@ -46,13 +46,14 @@ const tone: Record<CheckState, string> = {
 };
 const order: Record<CheckState, number> = { record_found: 0, overdue: 1, never: 2, due_soon: 3, ok: 4 };
 
+// Nothing pre-ticked: ticking the infringement list is the staff member saying they searched it too.
 const blankForm = (name: string, today: string): CheckForm => ({
-  searched_name: name, checked_on: today, result: "", action_types: [], infringements_checked: true, details: "",
+  searched_name: name, checked_on: today, result: "", action_types: [], infringements_checked: false, details: "",
   next_check_due: addDays(today, DEFAULT_RECHECK_DAYS),
 });
 
 export default function RegisterChecksPanel() {
-  const { tenant, hasRole } = useAuth();
+  const { tenant, user, hasRole } = useAuth();
   const canRecord = hasRole("company_admin") || hasRole("manager") || hasRole("platform_admin");
   const qc = useQueryClient();
   const today = todayIso();
@@ -64,15 +65,17 @@ export default function RegisterChecksPanel() {
   const workersQ = useQuery({
     queryKey: ["register_check_workers", tenant?.id],
     enabled: !!tenant,
-    queryFn: () => fetchAllPages<{ id: string; full_name: string }>((f, t) => dbUntyped.from("employees").select("id, full_name")
+    queryFn: () => fetchAllPages<{ id: string; full_name: string; user_id: string | null }>((f, t) => dbUntyped.from("employees").select("id, full_name, user_id")
       .eq("tenant_id", tenant!.id).eq("is_active", true).is("deleted_at", null).order("full_name").order("id").range(f, t)),
   });
   const providersQ = useQuery({
     queryKey: ["register_check_providers", tenant?.id],
     enabled: !!tenant,
+    // Subcontractor providers all sit with Protector & Care (the platform organisation), so for any other organisation
+    // this list is empty. Every provider still engaged is listed, suspended ones included; exited ones are not.
     queryFn: () => fetchAllPages<{ id: string; legal_name: string; trading_name: string | null; status: string }>((f, t) => dbUntyped.from("business_entities")
-      .select("id, legal_name, trading_name, status").eq("tenant_id", tenant!.id).in("status", ["invited", "active"])
-      .order("legal_name").order("id").range(f, t)),
+      .select("id, legal_name, trading_name, status").eq("tenant_id", tenant!.id).eq("entity_type", "provider")
+      .not("status", "in", "(exited,declined,removed)").order("legal_name").order("id").range(f, t)),
   });
   const checksQ = useQuery({
     queryKey: ["register_checks", tenant?.id],
@@ -93,7 +96,7 @@ export default function RegisterChecksPanel() {
 
   const rows = useMemo(() => {
     const subjects: Subject[] = [
-      ...(workersQ.data ?? []).map((w) => ({ kind: "worker" as const, id: w.id, name: w.full_name })),
+      ...(workersQ.data ?? []).map((w) => ({ kind: "worker" as const, id: w.id, name: w.full_name, self: !!user?.id && w.user_id === user.id })),
       ...(providersQ.data ?? []).map((p) => ({ kind: "provider" as const, id: p.id, name: p.trading_name?.trim() || p.legal_name })),
     ];
     return subjects.map((s) => {
@@ -108,7 +111,9 @@ export default function RegisterChecksPanel() {
         _subject_kind: s.kind, _subject_id: s.id, _searched_name: f.searched_name.trim(), _checked_on: f.checked_on,
         _result: f.result, _next_check_due: f.next_check_due,
         _action_types: f.result === "record_found" ? f.action_types : [],
-        _infringements_checked: f.infringements_checked, _details: f.details.trim() || null, _supersedes: sup || null,
+        // The details box shows only for a record found; what was typed before switching to "No record" is not sent.
+        _infringements_checked: f.infringements_checked, _details: f.result === "record_found" ? f.details.trim() || null : null,
+        _supersedes: sup || null,
       });
       if (error) throw new Error(error.message);
     },
@@ -144,10 +149,10 @@ export default function RegisterChecksPanel() {
       <CardHeader className="pb-3">
         <CardTitle className="text-base font-semibold flex items-center gap-2"><SearchCheck className="h-4 w-4" /> NDIS Commission register checks</CardTitle>
         <p className="text-sm text-muted-foreground">
-          Check each worker and provider against the NDIS Commission's compliance and enforcement actions (banning
-          orders, compliance notices, enforceable undertakings, suspensions and revocations) and its infringement notice
-          list, then record what you found. The register has no live link, so this is a manual check. Managers are told
-          when a recheck falls due.
+          Check each worker (and, for Protector &amp; Care, each subcontractor provider) against the NDIS Commission's
+          compliance and enforcement actions (banning orders, compliance notices, enforceable undertakings, suspensions
+          and revocations) and its infringement notice list, then record what you found. The register has no live link,
+          so this is a manual check. Managers and admins are told when a recheck falls due.
         </p>
         <div className="flex flex-wrap gap-3 text-xs">
           <a href={REGISTER.search} target="_blank" rel="noreferrer" className="underline inline-flex items-center gap-1">Open the compliance actions search <ExternalLink className="h-3 w-3" /></a>
@@ -172,7 +177,8 @@ export default function RegisterChecksPanel() {
                   <Badge variant="outline" className={tone[state]}>{CHECK_STATE_LABEL[state]}</Badge>
                   {latest && <span className="text-xs text-muted-foreground">Checked {formatDate(latest.checked_on)} · next {formatDate(latest.next_check_due)}</span>}
                   <span className="ml-auto flex gap-1">
-                    {canRecord && <Button size="sm" variant="outline" onClick={() => open(s)} aria-label={`Record a register check for ${s.name}`}>Record check</Button>}
+                    {canRecord && !s.self && <Button size="sm" variant="outline" onClick={() => open(s)} aria-label={`Record a register check for ${s.name}`}>Record check</Button>}
+                    {canRecord && s.self && <span className="text-xs text-muted-foreground self-center">Another staff member checks you</span>}
                     <Button size="sm" variant="ghost" disabled={!bySubject.get(`${s.kind}:${s.id}`)?.length} onClick={() => setHistory(s)} aria-label={`Register check history for ${s.name}`}>History</Button>
                   </span>
                 </li>
