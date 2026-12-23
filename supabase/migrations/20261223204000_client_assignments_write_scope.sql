@@ -52,7 +52,16 @@ create policy "client_assignments_delete" on public.client_assignments for delet
 
 drop policy if exists worker_no_insert on public.client_shifts;
 create policy worker_no_insert on public.client_shifts as restrictive for insert to authenticated
-  with check (public.is_tenant_staff(auth.uid()) or (select public._worker_scope_exempt()));
+  with check ((select public.is_tenant_staff(auth.uid())) or (select public._worker_scope_exempt()));
+
+comment on policy "client_assignments_insert" on public.client_assignments is
+  'SEC1: only the organisation''s staff (is_tenant_staff) add an assignment; an active one makes is_my_client() true.';
+comment on policy "client_assignments_update" on public.client_assignments is
+  'SEC1: only the organisation''s staff (is_tenant_staff) change an assignment, checked on the old row and the new one.';
+comment on policy "client_assignments_delete" on public.client_assignments is
+  'SEC1: only the organisation''s staff (is_tenant_staff) delete an assignment.';
+comment on policy worker_no_insert on public.client_shifts is
+  'SEC1: a worker does not insert shifts (a shift naming them makes is_my_client() true); staff, or a login exempt from worker scoping, may.';
 
 -- Self-check: RLS on both tables; every client_assignments policy that admits a write names
 -- is_tenant_staff; the client_shifts insert guard is in place.

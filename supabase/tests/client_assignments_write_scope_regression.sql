@@ -10,7 +10,9 @@
 --      answers false for the clients they tried
 --   O  the same refusals for the viewer, a coordinator (employee login with a coordinator assignment), a partner
 --      login, the auditor, a manager who is also an auditor, a family login, a client login, anon, and tenant B's
---      worker and manager on tenant A's rows
+--      worker and manager on tenant A's rows (the auditor and the manager-auditor are also stopped by the auditor
+--      guard, and the family login and tenant B by the organisation check, so those probes are extra coverage rather
+--      than pins of this change; tenant B's worker ending their own assignment is)
 --   S  the legitimate flow (the Assign Workers dialog): a manager, a company admin and a platform admin of the
 --      organisation assign a worker, end the assignment (is_active = false), re-activate it and delete a row; the
 --      worker's is_my_client() follows each step
@@ -19,9 +21,10 @@
 --      reaches only the organisation's rows for staff and none for a worker
 --   R  reading is unchanged: a worker still reads their own assignment, staff read the organisation's, tenant B reads
 --      none of tenant A's
---   H  shifts: a worker cannot insert a shift (cancelled, scheduled, or by upsert) for themselves, on any client, and
+--   H  shifts: a worker cannot insert a shift (cancelled, scheduled, open or sick) for themselves, on any client, and
 --      the refusal is the worker_no_insert policy; nor can the coordinator with an employee row or tenant B's worker;
---      a worker cannot move their own shift to another client, take an open shift or another worker's by update;
+--      a worker cannot move their own shift to another client, take an open shift or another worker's, by update or
+--      by upsert;
 --      afterwards is_my_client() still answers false; a worker still updates their own shift's notes and reads it;
 --      the manager, the company admin and the platform admin still book a worker or an open shift
 --   G  catalogue: RLS on; the three write policies name is_tenant_staff and no other permissive write policy exists;
@@ -245,7 +248,7 @@ begin
     (pg_temp.sa_msg(pg_temp.sa('mgraud'), format(q_ins, t, c2, e1, pg_temp.sa('mgraud'))) like 'auditor_read_only:%')::text, 'true');
   perform pg_temp.sa_expect('O tenant B''s worker assigns themselves to tenant A''s client (their own organisation id)',
     pg_temp.sa_try(pg_temp.sa('wb'), format(q_ins, tb, c2, eb, pg_temp.sa('wb'))), 'err:42501');
-  perform pg_temp.sa_expect('O tenant B''s worker adds a second assignment in their own organisation',
+  perform pg_temp.sa_expect('O tenant B''s worker ends their own assignment in their own organisation',
     pg_temp.sa_try(pg_temp.sa('wb'), format('update public.client_assignments set is_active = false where id = %L', a_ebcb)), 'rows:0');
   perform pg_temp.sa_expect('O anon inserts',
     pg_temp.sa_try(null, format(q_ins, t, c2, e1, null)), 'err:42501');
@@ -348,6 +351,18 @@ begin
     pg_temp.sa_try(pg_temp.sa('w1'), format(q_shift, t, c5, e1, 'scheduled')), 'err:42501');
   perform pg_temp.sa_expect('H worker one upserts a shift for themselves',
     pg_temp.sa_try(pg_temp.sa('w1'), format(q_shift || ' on conflict (id) do nothing', t, c2, e1, 'cancelled')), 'err:42501');
+  perform pg_temp.sa_expect('H worker one takes the open shift by upsert',
+    pg_temp.sa_try(pg_temp.sa('w1'), format('insert into public.client_shifts (id, tenant_id, client_id, employee_id, shift_date, start_time, end_time, status) '
+      || 'values (%L, %L, %L, %L, current_date + 3, ''09:00'', ''11:00'', ''scheduled'') on conflict (id) do update set employee_id = excluded.employee_id',
+      s_open_c2, t, c2, e1)), 'err:42501');
+  perform pg_temp.sa_expect('H worker one takes worker two''s shift by upsert',
+    pg_temp.sa_try(pg_temp.sa('w1'), format('insert into public.client_shifts (id, tenant_id, client_id, employee_id, shift_date, start_time, end_time, status) '
+      || 'values (%L, %L, %L, %L, current_date + 4, ''09:00'', ''11:00'', ''scheduled'') on conflict (id) do update set employee_id = excluded.employee_id',
+      s_w2c3, t, pg_temp.sa('c3'), e1)), 'err:42501');
+  perform pg_temp.sa_expect('H worker one moves their own shift to client two by upsert',
+    pg_temp.sa_try(pg_temp.sa('w1'), format('insert into public.client_shifts (id, tenant_id, client_id, employee_id, shift_date, start_time, end_time, status) '
+      || 'values (%L, %L, %L, %L, current_date + 2, ''09:00'', ''11:00'', ''scheduled'') on conflict (id) do update set client_id = excluded.client_id',
+      s_w1c5, t, c2, e1)), 'err:42501');
   perform pg_temp.sa_expect('H the coordinator (with an employee row) inserts a shift for themselves on their client',
     pg_temp.sa_try(pg_temp.sa('coord'), format(q_shift, t, c1, ecoord, 'cancelled')), 'err:42501');
   perform pg_temp.sa_expect('H worker two inserts a shift for themselves on client two',
