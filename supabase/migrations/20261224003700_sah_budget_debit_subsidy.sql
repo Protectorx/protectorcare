@@ -61,14 +61,18 @@
 begin;
 
 -- Patch helper (this session only): replaces _old with _new in _src, and raises unless _old occurs exactly once.
+-- The function text is CRLF-normalised first: the anchors span lines, and stored function text can carry CRLF line
+-- endings (the patched function is then re-created with LF line endings).
 create or replace function pg_temp._s03_swap(_src text, _old text, _new text, _what text)
 returns text language plpgsql immutable as $$
-declare n int := (length(_src) - length(replace(_src, _old, ''))) / greatest(length(_old), 1);
+declare
+  v_src text := replace(_src, E'\r\n', E'\n');
+  n int := (length(v_src) - length(replace(v_src, _old, ''))) / greatest(length(_old), 1);
 begin
   if n <> 1 then
     raise exception '% anchor: expected exactly 1 match, found %', _what, n;
   end if;
-  return replace(_src, _old, _new);
+  return replace(v_src, _old, _new);
 end $$;
 
 -- ---- the frozen pricing of a debit ----------------------------------------------------------------------------
