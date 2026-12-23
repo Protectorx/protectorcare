@@ -161,8 +161,8 @@ begin
     (t, pg_temp.ra('c1'), pg_temp.ra('e1'), current_date + 1, '09:00', '11:00', 'scheduled'),
     (t, pg_temp.ra('c2'), pg_temp.ra('e2'), current_date + 1, '13:00', '15:00', 'scheduled'),
     (tb, pg_temp.ra('cb'), pg_temp.ra('eb'), current_date + 1, '09:00', '11:00', 'scheduled');
-  insert into public.coordinator_assignments (tenant_id, user_id, client_id, is_active) values
-    (t, pg_temp.ra('coord'), pg_temp.ra('c1'), true), (t, pg_temp.ra('coord2'), pg_temp.ra('c2'), true);
+  insert into public.coordinator_assignments (tenant_id, user_id, client_id, is_active, start_date) values
+    (t, pg_temp.ra('coord'), pg_temp.ra('c1'), true, current_date - 30), (t, pg_temp.ra('coord2'), pg_temp.ra('c2'), true, current_date - 30);
   set local session_replication_role = origin;
 end $$;
 
@@ -181,7 +181,7 @@ begin
   if pg_temp.ra_uuid(v) then a1 := v::uuid; insert into ra_ids values ('a1', a1); end if;
   perform pg_temp.ra_expect('S the draft is version 1 of its own series, with two hazards',
     (select format('%s/%s/%s/%s', a.status, a.version, a.series_id = a.id, (select count(*) from public.client_risk_hazards h where h.assessment_id = a.id))
-       from public.client_risk_assessments a where a.id = a1), 'draft/1/true/2');
+       from public.client_risk_assessments a where a.id = a1), 'draft/1/t/2');
   perform pg_temp.ra_expect('S hazards carry the assessment''s client and organisation',
     (select count(*)::text from public.client_risk_hazards h where h.assessment_id = a1 and h.client_id = c1 and h.tenant_id = t), '2');
 
@@ -227,7 +227,7 @@ begin
   perform pg_temp.ra_expect('A approved: rated by the worst residual hazard, reviewed 12 months on, by the manager',
     (select format('%s/%s/%s/%s', a.status, a.overall_rating, a.next_review_due = (a.assessed_on + interval '12 months')::date,
                    a.approved_by = pg_temp.ra('mgr'))
-       from public.client_risk_assessments a where a.id = a1), 'approved/high/true/true');
+       from public.client_risk_assessments a where a.id = a1), 'approved/high/t/t');
   perform pg_temp.ra_expect('A an approved version is not approved again',
     pg_temp.ra_try(pg_temp.ra('mgr'), format('select public.risk_assessment_approve(%L)', a1)), 'err:55000');
 
@@ -302,7 +302,7 @@ begin
   perform pg_temp.ra_expect('V the review is version 2 of the series, a draft following version 1, with its hazards copied',
     (select format('%s/%s/%s/%s/%s/%s', a.status, a.version, a.series_id = a1, a.supersedes_id = a1, a.review_reason,
                    (select count(*) from public.client_risk_hazards h where h.assessment_id = a.id))
-       from public.client_risk_assessments a where a.id = a2), 'draft/2/true/true/incident/2');
+       from public.client_risk_assessments a where a.id = a2), 'draft/2/t/t/incident/2');
   perform pg_temp.ra_expect('V asked again, the same draft',
     pg_temp.ra_do(pg_temp.ra('mgr'), format('select public.risk_assessment_start_review(%L)::text', a1)), coalesce(a2::text, '-'));
   perform pg_temp.ra_expect('V the worker still reads only version 1',
