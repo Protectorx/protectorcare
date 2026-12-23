@@ -36,6 +36,15 @@ import { deriveGstCode, groupRejections, mapRejection } from "@/lib/claim-reject
 import ClaimGateSettings from "@/components/client-management/ClaimGateSettings";
 import { SUPPORT_ITEM_RE, firstLimit, prefillForLimit, registrationLimitNote, type PriceLimit } from "@/lib/ndis-price-limit";
 import { markThenKeep } from "@/lib/ndis-claim-export";
+import { ClaimDeadlineBadge } from "@/components/finance/ClaimDeadlineBadge";
+import { useClaimAgeing, useOrgClaimWindowDays } from "@/hooks/use-claim-ageing";
+import { Link } from "react-router-dom";
+import {
+  claimDeadline, levelRank, localIsoDate, type AgeingRow,
+} from "@/lib/claim-deadline";
+
+/** A claim row as loaded: its id and creation time are read here; the rest stay as they came. */
+type ClaimListRow = { id: string; created_at?: string | null; [column: string]: unknown };
 
 const statusColors: Record<string, string> = {
   draft: "secondary",
@@ -57,6 +66,9 @@ export default function NDISClaimsManager() {
   const [bulkResults, setBulkResults] = useState<RowValidationResult[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
   const today = new Date().toISOString().slice(0, 10);
+  // Claim deadlines count from the local date (the UTC date is still yesterday on an Australian morning).
+  const deadlineToday = localIsoDate();
+  const orgWindowDays = useOrgClaimWindowDays();
   const [form, setForm] = useState({
     client_id: "",
     service_booking_id: "",
@@ -181,12 +193,29 @@ export default function NDISClaimsManager() {
     queryKey: ["ndis-claims"],
     meta: { errorInline: true },
     queryFn: async () => {
-      const { data, error } = await dbUntyped.from("ndis_claims")
-        .select("*, clients(name)")
-        .order("created_at", { ascending: false })
-        .limit(200);
-      if (error) throw error;
-      return data || [];
+      // The newest 200, plus every draft never exported however old it is: those are the ones the bulk claim
+      // file needs, and they are the first to fall out of a newest-first page. (Deadlines come from the ageing
+      // view, which applies the replacement and Ops Inbox rules to rejected claims.)
+      const [recent, unlodged] = await Promise.all([
+        dbUntyped.from("ndis_claims")
+          .select("*, clients(name)")
+          .order("created_at", { ascending: false })
+          .limit(200),
+        dbUntyped.from("ndis_claims")
+          .select("*, clients(name)")
+          .eq("status", "draft")
+          .is("payment_status", null)
+          .order("created_at", { ascending: false })
+          .limit(2000),
+      ]);
+      if (recent.error) throw recent.error;
+      if (unlodged.error) throw unlodged.error;
+      const seen = new Set<string>();
+      const merged: ClaimListRow[] = [];
+      for (const c of [...(recent.data ?? []), ...(unlodged.data ?? [])] as typeof merged) {
+        if (!seen.has(c.id)) { seen.add(c.id); merged.push(c); }
+      }
+      return merged.sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
     },
     enabled: !!tenant,
   });
@@ -509,6 +538,17 @@ export default function NDISClaimsManager() {
     }));
   };
 
+  // How long is left to lodge each claim, from the ageing view (public.ndis_claim_ageing): one source for this
+  // list, Billing Ops and the dashboard. A claim the view does not list has been lodged, replaced or given up.
+  const ageing = useClaimAgeing();
+  const claimAgeing = new Map<string, AgeingRow>(
+    (ageing.data ?? []).filter((r) => r.source_kind === "claim").map((r) => [r.source_id, r]),
+  );
+  const deadlineOf = (c: ClaimListRow): AgeingRow | null => claimAgeing.get(c.id) ?? null;
+  const dueSoon = [...claimAgeing.values()].filter((r) => levelRank(r.level) >= levelRank("due_soon"));
+  const formDeadline = /^\d{4}-\d{2}-\d{2}$/.test(form.service_from)
+    ? claimDeadline(form.service_from, deadlineToday, orgWindowDays) : null;
+
   const toggleSelect = (id: string) => setSelected(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id]);
   const draftClaims = claims.filter((c: any) => c.status === "draft");
   const totalDraft = draftClaims.reduce((s: number, c: any) => s + Number(c.total), 0);
@@ -518,12 +558,23 @@ export default function NDISClaimsManager() {
   return (
     <div className="space-y-4">
       <ClaimingGateBanner program="ndis" />
+      {dueSoon.length > 0 && (
+        <div role="status" className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 p-3 text-sm">
+          <AlertTriangle className="h-4 w-4 text-warning-emphasis mt-0.5 shrink-0" />
+          <p>
+            {dueSoon.length} claim{dueSoon.length === 1 ? " has" : "s have"} 30 days or fewer left to be lodged with the NDIA, or
+            {dueSoon.length === 1 ? " is" : " are"} already past a deadline. For supports delivered from 1 Dec 2026, a claim made
+            more than 90 days after delivery is not paid unless exceptional circumstances apply.{" "}
+            <Link to="/admin/billing-ops#claim-deadlines" className="font-medium text-primary hover:underline">See every unclaimed support</Link>
+          </p>
+        </div>
+      )}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {[
           { label: "Draft", value: `$${totalDraft.toFixed(2)}`, count: draftClaims.length },
           { label: "Submitted", value: `$${totalSubmitted.toFixed(2)}`, count: claims.filter((c: any) => c.status === "submitted").length },
           { label: "Paid", value: `$${totalPaid.toFixed(2)}`, count: claims.filter((c: any) => c.status === "paid").length },
-          { label: "Total Claims", value: claims.length, count: null },
+          { label: "Claims listed", value: claims.length, count: null },
         ].map(k => (
           <Card key={k.label}>
             <CardContent className="pt-4">
@@ -607,6 +658,20 @@ export default function NDISClaimsManager() {
                 <div><Label>Service from *</Label><Input type="date" value={form.service_from} onChange={e => setForm(f => ({ ...f, service_from: e.target.value, service_to: f.service_to < e.target.value ? e.target.value : f.service_to }))} /></div>
                 <div><Label>Service to *</Label><Input type="date" value={form.service_to} onChange={e => setForm(f => ({ ...f, service_to: e.target.value }))} /></div>
               </div>
+              {formDeadline && formDeadline.level !== "ok" && (
+                <div data-testid="claim-form-deadline" className={`flex gap-2 rounded-md border p-2.5 ${formDeadline.level === "expired" ? "border-destructive bg-destructive/10" : "border-warning bg-warning/15"}`}>
+                  <AlertTriangle className="h-4 w-4 text-warning-emphasis mt-0.5 shrink-0" />
+                  <p className="text-xs">
+                    {formDeadline.level === "expired"
+                      ? formDeadline.ageDays > formDeadline.statutoryWindowDays
+                        ? `This support was delivered ${formDeadline.ageDays} days ago, past the ${formDeadline.statutoryWindowDays}-day claiming timeframe, so the claim will be refused here. The NDIA pays a late claim only in exceptional circumstances, through a Claim and Payment Enquiry with evidence. Do not change the service date to fit the window.`
+                        : `This support was delivered ${formDeadline.ageDays} days ago, past your organisation's own ${formDeadline.windowDays}-day claim window, so the claim will be refused here. A company admin can change that window under Claim gates. Do not change the service date to fit the window.`
+                      : formDeadline.level === "past_90_days"
+                        ? `This support was delivered ${formDeadline.ageDays} days ago, before 1 Dec 2026. It can still be saved until ${formDeadline.deadline}, but it is not settled that the old two-year window still applies, and the NDIA says it is increasing its scrutiny of older claims. Lodge it now.`
+                        : `Lodge this claim by ${formDeadline.warnDeadline}: ${formDeadline.daysLeft === 0 ? "today is the last day" : `${formDeadline.daysLeft} day${formDeadline.daysLeft === 1 ? "" : "s"} left`}.`}
+                  </p>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <div><Label>Quantity (hours/units) *</Label><Input type="number" value={form.quantity} onChange={e => setForm(f => ({ ...f, quantity: e.target.value }))} /></div>
                 <div><Label>Unit Price ($) *</Label><Input type="number" value={form.unit_price} onChange={e => setForm(f => ({ ...f, unit_price: e.target.value }))} /></div>
@@ -793,6 +858,7 @@ export default function NDISClaimsManager() {
                 <TableHead className="text-right">Unit Price</TableHead>
                 <TableHead className="text-right">Total</TableHead>
                 <TableHead>Status</TableHead>
+                <TableHead>Lodge by</TableHead>
                 <TableHead>Date</TableHead>
               </TableRow>
             </TableHeader>
@@ -814,6 +880,14 @@ export default function NDISClaimsManager() {
                   <TableCell className="text-right font-semibold">${Number(c.total).toFixed(2)}</TableCell>
                   <TableCell>
                     <Badge variant={statusColors[c.status] as any || "secondary"}>{c.status}</Badge>
+                  </TableCell>
+                  <TableCell>
+                    {(() => {
+                      const r = deadlineOf(c);
+                      return r
+                        ? <ClaimDeadlineBadge d={{ level: r.level, daysLeft: r.days_left, deadline: r.deadline, warnDeadline: r.warn_deadline }} />
+                        : <span className="text-xs text-muted-foreground">—</span>;
+                    })()}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">{c.claim_date}</TableCell>
                 </TableRow>

@@ -9,6 +9,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { TimeSavedCard } from "@/components/TimeSavedCard";
 import { RiskPreventedCard } from "@/components/RiskPreventedCard";
 import { ExpiringQualificationsCard } from "@/components/dashboard/ExpiringQualificationsCard";
+import { ClaimDeadlinesCard } from "@/components/dashboard/ClaimDeadlinesCard";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
@@ -609,10 +610,11 @@ export default function Dashboard() {
       {/* Budget Utilization & Compliance Risk */}
       <BudgetComplianceWidgets tenantId={tenantId} isDemo={isDemo} />
 
-      {/* Qualifications expiring this month */}
+      {/* Qualifications expiring this month, and NDIS supports close to the 90-day claiming deadline */}
       {tenantId && !isDemo && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <ExpiringQualificationsCard />
+          <ClaimDeadlinesCard />
         </div>
       )}
 
