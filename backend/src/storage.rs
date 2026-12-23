@@ -47,22 +47,69 @@
 //!   asked for them goes away meanwhile. A function that holds a large file in memory should take an upload
 //!   place first ([`upload_place`]), as the upload route does; one that anyone may call without signing in
 //!   (submit-form) takes one of its own instead (`AppState::form_documents`), so that it can never hold these.
+//! - [`sign_upload`]: a signed upload, in the shape Supabase's `createSignedUploadUrl` answered (`signedUrl`,
+//!   `token`): the browser `PUT`s the file to `<SITE_URL>/storage/v1/object/upload/sign/<bucket>/<name>?token=...`
+//!   (the bare bytes with their `Content-Type`, or the storage client's form) with no sign-in. The token names the
+//!   bucket and the file's name, the types the file may be declared as, the most bytes it may have, when it
+//!   expires (at most a day) and whom it is for (its holder: a key the signing function chooses, of which the
+//!   token, whose claims whoever has it can read, carries only a keyed hash made with a key of its own derived from
+//!   the token secret; compliance-business-profile gives the buyer's email key, the plain hash its rate limits count
+//!   the buyer under), signed with a key derived from the token secret (neither the token secret nor the key links
+//!   are signed with). It is good for one file, once: the file is stored through [`store_as_service`] (so the
+//!   bucket's limits apply and the file is entered for the upload scan), under a name that must not be taken, and
+//!   the token's single use is recorded in the same transaction as the file's row (in `rate_limit_log`, under the
+//!   token's own random id, looked for under a lock however long ago it was made), so it cannot be used again even
+//!   once the file has been removed. A token may be tried at most 5 times (a failed try does not use it up; 429
+//!   `too_many_attempts` after that), and a try is counted only once it holds a place, so a request refused before
+//!   that (503 `busy`, 409 `in_progress`) costs the token nothing; a token used or tried out is refused at once
+//!   (409 `duplicate`, 429), without waiting for a place. A token is tried once at a time (a second try while one
+//!   is in progress is 409 `in_progress`), and so is a holder (a try with another of its tokens while one is in
+//!   progress is 409 `in_progress` too, from any network), so one holder never has more than one place; no more is
+//!   read of a request than the bytes it may carry and 64 KB for the form around them, whatever the request
+//!   announces; files arriving this way hold at most [`MAX_SIGNED_UPLOADS_IN_PROGRESS`] of the places uploads
+//!   share (503 `busy` unless one of those and one of the shared places have both come free within 5 seconds, one
+//!   wait for the two), and those from one network (an IPv4 address, an IPv6 /48) at most
+//!   [`MAX_SIGNED_UPLOADS_PER_NETWORK`] of them (503 `busy` at once beyond it); and once it has a place a request
+//!   must arrive within 5 seconds and a second for every 85 KB it may carry (the 2 MB logo: 30 seconds), not the
+//!   120 seconds of a signed-in upload (408 `too_slow`). A file whose first bytes say it is not the PNG, JPEG, GIF,
+//!   WebP or PDF it was declared as is refused. The function that signs the upload decides who may have it.
+//!   The places, and the tokens, holders and networks in progress, are counted in this process's memory: each
+//!   replica of the service has its own, so with more than one replica every one of these limits is multiplied by
+//!   the number of replicas.
+//!   Open, an owner question: the two places can still be held by one person. A holder holds at most one, and a
+//!   network at most one, but a dual-stack line is two networks (its IPv4 address and its IPv6 /48), and holders
+//!   cost nothing to whoever can sign in (compliance-business-profile serves any confirmed login but an
+//!   auditor's): with two logins on such a line one person can stall a try in each place for its full time (about
+//!   30 seconds for a 2 MB logo; 5 tries a token, 10 tokens an hour a buyer), over and over, and every other
+//!   signed upload is then 503 `busy`. And everyone behind one IPv4 address (an office or carrier NAT) or inside one
+//!   IPv6 /48 shares one share, so a second of them uploading at the same moment is 503 `busy` at once. The options
+//!   are more places, or a wait for the network's own share (as submit-form's turns wait) instead of 503 at once.
+//!   And the time a request has assumes an uplink of about 0.7 Mbit/s: a 1.9 MB logo on a slower one is cut off
+//!   (408, and the try is counted); giving it longer would hold a place longer. And a holder whose try stalls (a
+//!   phone that moves from Wi-Fi to its mobile network mid-upload, leaving the old connection open) has every other
+//!   token refused (409 `in_progress`) until that try's time is up (about 30 seconds for a 2 MB logo), and the form
+//!   says only that the upload failed: a newer try could take the stalled one's place, or the form could try the
+//!   same address again after a pause on 409 `in_progress` and 503 `busy`.
+//! - [`remove_in`]: take a file's row and its scan entry out, as the service, in a transaction the function has
+//!   open (with its own rows); once that is committed, [`RemovedFile::remove_bytes`] takes the bytes out of the
+//!   store.
 //!
-//! Neither ever returns the database's or the store's own error text: [`FileError`] says what kind of failure it
-//! was, and the cause is logged.
+//! None of them ever returns the database's or the store's own error text: [`FileError`] says what kind of
+//! failure it was, and the cause is logged.
 
+use crate::net::ClientIp;
 use crate::s3::{Store, StoreError};
 use crate::{AppState, auth::Caller, db, error::ApiError};
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hmac::{Hmac, KeyInit, Mac};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Sha256;
 use sqlx::{Postgres, Transaction};
@@ -70,6 +117,13 @@ use uuid::Uuid;
 
 /// Files held in memory at once on their way to the store.
 pub const MAX_UPLOADS_IN_PROGRESS: usize = 8;
+/// Of those places, the most that files arriving through signed uploads may hold at once (a signed upload needs
+/// no sign-in, so it must never be able to keep everyone else's uploads waiting). Per process, as all of these.
+pub const MAX_SIGNED_UPLOADS_IN_PROGRESS: usize = 2;
+/// Of those, the most that files from one network (an IPv4 address, an IPv6 /48: `net::ClientIp::widest`) may hold
+/// at once, so that no one network can hold them all. (And one holder of signed uploads holds at most one: a try
+/// of each of its tokens, one at a time.)
+pub const MAX_SIGNED_UPLOADS_PER_NETWORK: usize = 1;
 /// No file is larger than this, whatever its bucket allows.
 pub const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
 /// The longest a link to a file may last: ten years (the app asks for that for organisation logos).
@@ -82,6 +136,11 @@ const MAX_NAME_BYTES: usize = 512;
 const UPLOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long a file may take to arrive once it has a place.
 pub(crate) const RECEIVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+/// How long a file arriving through a signed upload may take once it has a place: 5 seconds, and a second more for
+/// every 85 KB the token lets the request carry (about 0.7 Mbit/s), so the 2 MB logo has 30 seconds; never more
+/// than `RECEIVE_LIMIT`. See [`signed_receive_limit`].
+const SIGNED_RECEIVE_FLOOR_MS: u64 = 5_000;
+const SIGNED_RECEIVE_BYTES_PER_SECOND: u64 = 85 * 1024;
 /// The largest request that is not a file (a list of names to remove, a folder to list).
 const MAX_JSON_BYTES: usize = 64 * 1024;
 /// Path words of this API that can therefore never be bucket names.
@@ -118,6 +177,10 @@ pub fn router() -> Router<AppState> {
             get(download)
                 .post(upload)
                 .layer(DefaultBodyLimit::max(MAX_FILE_BYTES + 64 * 1024)),
+        )
+        .route(
+            "/object/upload/sign/{bucket}/{*name}",
+            put(upload_signed).layer(DefaultBodyLimit::max(MAX_FILE_BYTES + 64 * 1024)),
         )
 }
 
@@ -1078,7 +1141,8 @@ pub(crate) enum FileError {
     TypeNotAllowed,
     /// The name is already taken.
     NameTaken,
-    /// A link was asked for for less than a second or more than ten years.
+    /// A link was asked for for less than a second or more than ten years (a signed upload: more than a day), or a
+    /// signed upload for no type, no bytes or no holder.
     BadLifetime,
     /// The object store failed, or the work could not be finished.
     Unavailable,
@@ -1100,7 +1164,7 @@ impl std::fmt::Display for FileError {
             Self::TooLarge => f.write_str("the file is larger than its bucket takes"),
             Self::TypeNotAllowed => f.write_str("the file's type is not one its bucket takes"),
             Self::NameTaken => f.write_str("the name is taken"),
-            Self::BadLifetime => f.write_str("a link's lifetime must be between one second and ten years"),
+            Self::BadLifetime => f.write_str("a link was asked for with a lifetime or limits out of range"),
             Self::Unavailable => f.write_str("the object store failed"),
             Self::Database(e) => write!(f, "database: {e}"),
         }
@@ -1354,6 +1418,538 @@ async fn store_and_open(
     Ok(stored)
 }
 
+/// A file a server-side function has taken out of the records ([`remove_in`]); its bytes are still in the store.
+#[derive(Debug)]
+pub(crate) struct RemovedFile {
+    bucket: String,
+    version: Option<String>,
+}
+
+/// Take a file's row out of `storage.objects`, and its upload scan entry, inside a transaction the function has
+/// open as the service, so that they go together with the function's own changes or not at all. `None` when there
+/// is no such file. Once the transaction is committed, [`RemovedFile::remove_bytes`] takes the bytes out of the
+/// store; until then nothing can reach them but nothing is lost either.
+pub(crate) async fn remove_in(
+    tx: &mut Transaction<'_, Postgres>,
+    bucket: &str,
+    name: &str,
+) -> Result<Option<RemovedFile>, sqlx::Error> {
+    if !(plain_bucket(bucket) && plain_name(name)) {
+        return Ok(None);
+    }
+    let removed: Option<(Option<String>,)> = sqlx::query_as(
+        "delete from storage.objects where bucket_id = $1 and name = $2 collate \"C\" returning version",
+    )
+    .bind(bucket)
+    .bind(name)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if removed.is_some() {
+        // the scan is of bytes that are going: a file stored under the name later is entered afresh
+        sqlx::query("delete from public.upload_scans where bucket = $1 and path = $2 collate \"C\"")
+            .bind(bucket)
+            .bind(name)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(removed.map(|(version,)| RemovedFile {
+        bucket: bucket.to_string(),
+        version,
+    }))
+}
+
+impl RemovedFile {
+    /// Take the bytes out of the store, once the removal of the row has been committed. Finished even if the
+    /// caller goes away meanwhile; a failure is logged and leaves bytes nothing points to.
+    pub(crate) async fn remove_bytes(self, state: &AppState) {
+        let state = state.clone();
+        let task = tokio::spawn(async move {
+            let (Some(store), Some(key)) = (Store::of(&state), key_for(&self.bucket, self.version.as_deref())) else {
+                return;
+            };
+            if let Err(e) = store.delete(&key).await {
+                tracing::warn!(key, error = ?e, "file storage: bytes of a removed file were left behind");
+            }
+        });
+        let _ = task.await;
+    }
+}
+
+// ---- Signed uploads (`createSignedUploadUrl`) ------------------------------------------------------------------
+
+/// The longest a signed upload may be used for: a day (its one use is remembered for as long).
+pub(crate) const MAX_UPLOAD_LINK_SECONDS: i64 = 24 * 3600;
+/// The name a signed upload's one use is recorded under (`rate_limit_log`, with the token's random id).
+const UPLOAD_ONCE: &str = "storage-signed-upload";
+/// The name its attempts are counted under, and how many it may have: a token is used up by its file, not by a
+/// failed attempt, so without a count one token could be tried again and again until it expires. A try is counted
+/// once it holds a place, not before.
+const UPLOAD_ATTEMPT: &str = "storage-signed-upload-attempt";
+pub(crate) const MAX_UPLOAD_ATTEMPTS: i32 = 5;
+/// Room for the storage client's form around the file (its boundaries, headers and `cacheControl` field).
+const FORM_FRAMING_BYTES: usize = 64 * 1024;
+/// The longest token read.
+const MAX_UPLOAD_TOKEN_CHARS: usize = 4096;
+
+/// What a server-side function lets one signed upload put in the store.
+pub(crate) struct UploadGrant<'a> {
+    pub bucket: &'a str,
+    pub name: &'a str,
+    /// The types the file may be declared as (`type/subtype`).
+    pub types: &'a [&'a str],
+    /// The most bytes the file may have (the bucket's own limit applies as well).
+    pub max_bytes: usize,
+    /// For how many seconds the upload may be made: at most [`MAX_UPLOAD_LINK_SECONDS`].
+    pub expires_in: i64,
+    /// Whom the upload is for: a key the signing function chooses, the same for all of one holder's uploads. The
+    /// token carries only a keyed hash of it ([`holder_claim`]), since whoever has the token can read its claims. A
+    /// holder's tokens are tried one at a time, so one holder never has more than one of the places signed uploads
+    /// share.
+    pub holder: &'a str,
+}
+
+/// A signed upload, as Supabase's `createSignedUploadUrl` answered it: where to `PUT` the file, and the token in
+/// that address.
+#[derive(Debug)]
+pub(crate) struct SignedUpload {
+    pub signed_url: String,
+    pub token: String,
+}
+
+/// What a signed upload's token says, and signs.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct UploadClaims {
+    #[serde(rename = "b")]
+    bucket: String,
+    #[serde(rename = "n")]
+    name: String,
+    #[serde(rename = "t")]
+    types: Vec<String>,
+    #[serde(rename = "m")]
+    max_bytes: usize,
+    #[serde(rename = "e")]
+    expires: i64,
+    /// The token's own random id: what its one use is recorded under.
+    #[serde(rename = "j")]
+    once: String,
+    /// Whom it is for: a keyed hash of `UploadGrant::holder` ([`holder_claim`]), never the holder itself.
+    #[serde(rename = "h")]
+    holder: String,
+}
+
+/// The key signed uploads are signed with: made from the token secret, but neither that secret nor the key links
+/// are signed with, so an upload token is never a link, a sign-in token, nor the reverse.
+fn upload_mac(secret: &str, payload: &str) -> Hmac<Sha256> {
+    let mut derive = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC takes a key of any length");
+    derive.update(b"protectorcare signed upload v1");
+    let key = derive.finalize().into_bytes();
+    let mut mac = Hmac::<Sha256>::new_from_slice(&key).expect("HMAC takes a key of any length");
+    mac.update(payload.as_bytes());
+    mac
+}
+
+/// What a token says of its holder (`UploadGrant::holder`): a keyed hash of it, with a key of its own made from the
+/// token secret, as 64 hex digits. Whoever has the token can read its claims, so the holder itself is never in it:
+/// not even a hash anyone could make (compliance-business-profile's holder, the buyer's email key, is a plain
+/// SHA-256 of a fixed prefix and the email, which a reader could test guessed addresses against). The same holder
+/// always gives the same claim, which is what a holder's tries in progress are known by.
+fn holder_claim(secret: &str, holder: &str) -> String {
+    let mut derive = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC takes a key of any length");
+    derive.update(b"protectorcare signed upload holder v1");
+    let key = derive.finalize().into_bytes();
+    let mut mac = Hmac::<Sha256>::new_from_slice(&key).expect("HMAC takes a key of any length");
+    mac.update(holder.as_bytes());
+    hex::encode(mac.finalize().into_bytes())
+}
+
+fn upload_token(secret: &str, claims: &UploadClaims) -> String {
+    let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).expect("plain fields always serialise"));
+    let signature = upload_mac(secret, &payload).finalize().into_bytes();
+    format!("{payload}.{}", URL_SAFE_NO_PAD.encode(signature))
+}
+
+/// What `token` lets be uploaded, if it is a signed upload this service made for exactly this bucket and name and
+/// it has not expired at `now`.
+fn upload_grant(secret: &str, token: &str, bucket: &str, name: &str, now: i64) -> Option<UploadClaims> {
+    if token.len() > MAX_UPLOAD_TOKEN_CHARS {
+        return None;
+    }
+    let (payload, signature) = token.split_once('.')?;
+    let signature = URL_SAFE_NO_PAD.decode(signature).ok()?;
+    // compared in constant time
+    upload_mac(secret, payload).verify_slice(&signature).ok()?;
+    let claims: UploadClaims = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
+    (claims.bucket == bucket && claims.name == name && now < claims.expires).then_some(claims)
+}
+
+/// What a signed upload's token says for `grant`, made at `now`: refused for a bucket or name this API cannot serve
+/// (`NotFound`), for a lifetime out of range or a grant of no type, no bytes or no holder (`BadLifetime`), and for
+/// more bytes than any file may have (`TooLarge`).
+fn upload_claims(secret: &str, grant: &UploadGrant, now: i64) -> Result<UploadClaims, FileError> {
+    if !(plain_bucket(grant.bucket) && plain_name(grant.name)) {
+        return Err(FileError::NotFound);
+    }
+    if !(1..=MAX_UPLOAD_LINK_SECONDS).contains(&grant.expires_in)
+        || grant.types.is_empty()
+        || grant.max_bytes == 0
+        || grant.holder.is_empty()
+    {
+        return Err(FileError::BadLifetime);
+    }
+    if grant.max_bytes > MAX_FILE_BYTES {
+        return Err(FileError::TooLarge);
+    }
+    let mut once = [0u8; 16];
+    rand::fill(&mut once);
+    Ok(UploadClaims {
+        bucket: grant.bucket.to_string(),
+        name: grant.name.to_string(),
+        types: grant.types.iter().map(|t| declared_type(Some(t))).collect(),
+        max_bytes: grant.max_bytes,
+        expires: now + grant.expires_in,
+        once: hex::encode(once),
+        holder: holder_claim(secret, grant.holder),
+    })
+}
+
+/// A signed upload for one file, for a server-side function that has itself decided its caller may put that file
+/// there: see the module's notes. The address is on this service (`SITE_URL`), as [`sign_link_in`]'s are.
+pub(crate) fn sign_upload(state: &AppState, grant: &UploadGrant) -> Result<SignedUpload, FileError> {
+    Store::of(state).ok_or(FileError::NotSetUp)?;
+    let claims = upload_claims(&state.config.jwt_secret, grant, chrono::Utc::now().timestamp())?;
+    let token = upload_token(&state.config.jwt_secret, &claims);
+    let signed_url = format!(
+        "{}/storage/v1/object/upload/sign/{}/{}?token={token}",
+        state.config.site_url.as_deref().unwrap_or(""),
+        grant.bucket,
+        url_encoded(grant.name, true)
+    );
+    Ok(SignedUpload { signed_url, token })
+}
+
+/// Whether bytes declared as `mimetype` are that kind of file, for the kinds their first bytes tell apart (PNG,
+/// JPEG, GIF, WebP and PDF, as the upload scanner reads them); any other type cannot be told, and passes.
+fn bytes_are(mimetype: &str, bytes: &[u8]) -> bool {
+    let expected = match mimetype {
+        "image/png" => "png",
+        "image/jpeg" => "jpeg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "application/pdf" => "pdf",
+        _ => return true,
+    };
+    crate::scan::detected_type(bytes) == expected
+}
+
+fn upload_used_up() -> ApiError {
+    refusal(
+        StatusCode::CONFLICT,
+        "duplicate",
+        "The upload link has already been used",
+    )
+}
+
+/// What an in-process store's failure is, said to the holder of a signed upload.
+fn file_refused(e: FileError) -> ApiError {
+    match e {
+        FileError::NotSetUp => not_set_up(),
+        FileError::NotFound => refusal(StatusCode::NOT_FOUND, "not_found", "Bucket not found"),
+        FileError::TooLarge => too_large(),
+        FileError::TypeNotAllowed => refusal(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "invalid_mime_type",
+            "mime type is not supported",
+        ),
+        FileError::NameTaken => upload_used_up(),
+        FileError::Database(e) => ApiError::Database(e),
+        other => {
+            tracing::error!(error = %other, "file storage: a signed upload was not stored");
+            refusal(
+                StatusCode::BAD_GATEWAY,
+                "storage_unavailable",
+                "File storage is unavailable",
+            )
+        }
+    }
+}
+
+/// Whether a signed upload's one use has been made, at any time (rows of `rate_limit_log` are kept at least a day,
+/// as long as a token lasts).
+async fn upload_used_in(tx: &mut Transaction<'_, Postgres>, once: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("select exists (select 1 from public.rate_limit_log where endpoint = $1 and identifier = $2)")
+        .bind(UPLOAD_ONCE)
+        .bind(once)
+        .fetch_one(&mut **tx)
+        .await
+}
+
+/// Before the file is read: whether the token's one use has been made already, and if not, whether it may be tried
+/// again (fewer than `MAX_UPLOAD_ATTEMPTS` tries counted). With `count` this try is counted as well
+/// (`check_rate_limit_window`, under its lock), which is done only once the try holds a place; without, it is a look
+/// that counts nothing, made before waiting for a place, so a token that may not be tried is refused at once. The
+/// use itself is recorded with the file.
+async fn upload_may_be_tried(state: &AppState, once: &str, count: bool) -> Result<Result<(), ApiError>, sqlx::Error> {
+    let mut tx = service_tx(state).await?;
+    if upload_used_in(&mut tx, once).await? {
+        return Ok(Err(upload_used_up()));
+    }
+    let window = i32::try_from(MAX_UPLOAD_LINK_SECONDS).unwrap_or(i32::MAX);
+    let within: Option<bool> = if count {
+        sqlx::query_scalar("select public.check_rate_limit_window($1, $2, $3, $4)")
+            .bind(once)
+            .bind(UPLOAD_ATTEMPT)
+            .bind(MAX_UPLOAD_ATTEMPTS)
+            .bind(window)
+            .fetch_one(&mut *tx)
+            .await?
+    } else {
+        sqlx::query_scalar(
+            "select count(*) < $3 from public.rate_limit_log \
+              where identifier = $1 and endpoint = $2 and hit_at > now() - make_interval(secs => $4)",
+        )
+        .bind(once)
+        .bind(UPLOAD_ATTEMPT)
+        .bind(i64::from(MAX_UPLOAD_ATTEMPTS))
+        .bind(window)
+        .fetch_one(&mut *tx)
+        .await?
+    };
+    tx.commit().await?;
+    if within != Some(true) {
+        return Ok(Err(refusal(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_attempts",
+            "The upload link has been tried too many times",
+        )));
+    }
+    Ok(Ok(()))
+}
+
+/// Record a signed upload's one use, in the transaction its file is recorded in: `false` if it was made already.
+/// Under the same lock `check_rate_limit_window` takes (`worker_auth::RATE_LIMIT_LOCK`), so two uploads with one
+/// token cannot both be first.
+async fn record_upload_use(tx: &mut Transaction<'_, Postgres>, once: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query(crate::worker_auth::RATE_LIMIT_LOCK)
+        .bind(UPLOAD_ONCE)
+        .bind(once)
+        .execute(&mut **tx)
+        .await?;
+    if upload_used_in(tx, once).await? {
+        return Ok(false);
+    }
+    sqlx::query("insert into public.rate_limit_log (identifier, endpoint) values ($1, $2)")
+        .bind(once)
+        .bind(UPLOAD_ONCE)
+        .execute(&mut **tx)
+        .await?;
+    Ok(true)
+}
+
+/// A request body that fails as soon as more than `most` bytes have arrived, whatever was announced (a chunked
+/// body announces nothing).
+fn at_most(body: Body, most: usize) -> Body {
+    use futures_util::StreamExt;
+    let mut arrived = 0usize;
+    Body::from_stream(body.into_data_stream().map(move |chunk| {
+        let chunk = chunk.map_err(|e| std::io::Error::other(e.to_string()))?;
+        arrived = arrived.saturating_add(chunk.len());
+        if arrived > most {
+            return Err(std::io::Error::other("the request is larger than it may be"));
+        }
+        Ok::<_, std::io::Error>(chunk)
+    }))
+}
+
+/// How long a signed upload's request may take to arrive, for one that may carry `most` bytes (the file and the form
+/// around it): see `SIGNED_RECEIVE_FLOOR_MS`.
+fn signed_receive_limit(most: usize) -> std::time::Duration {
+    let bytes = u64::try_from(most).unwrap_or(u64::MAX);
+    let millis = SIGNED_RECEIVE_FLOOR_MS.saturating_add(bytes.saturating_mul(1000) / SIGNED_RECEIVE_BYTES_PER_SECOND);
+    std::time::Duration::from_millis(millis).min(RECEIVE_LIMIT)
+}
+
+/// What the signed uploads in progress hold: each one's token (by its random id) and holder, and how many each
+/// network has. In this process's memory: each replica of the service has its own.
+#[derive(Default)]
+pub(crate) struct SignedInProgress {
+    tokens: std::collections::HashSet<String>,
+    holders: std::collections::HashSet<String>,
+    networks: std::collections::HashMap<String, usize>,
+}
+
+/// One signed upload in progress: its token, its holder, and one of its network's shares. Given back when dropped,
+/// however the try ends (the file stored, refused, or the sender gone).
+struct SignedTry {
+    held: std::sync::Arc<std::sync::Mutex<SignedInProgress>>,
+    once: String,
+    holder: String,
+    network: String,
+}
+
+impl SignedTry {
+    /// Refused when this token is being tried already (409 `in_progress`: one try at a time, so one token cannot
+    /// hold more than one place), when another token of its holder is (409 `in_progress`, from whatever network: so
+    /// one holder cannot hold more than one place with several tokens), or when its network already has
+    /// `MAX_SIGNED_UPLOADS_PER_NETWORK` in progress (503 `busy`, at once). None counts as one of the token's tries.
+    fn take(state: &AppState, once: &str, holder: &str, network: &str) -> Result<Self, ApiError> {
+        let mut held = state
+            .signed_in_progress
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if held.tokens.contains(once) {
+            return Err(refusal(
+                StatusCode::CONFLICT,
+                "in_progress",
+                "The upload link is already being used",
+            ));
+        }
+        if held.holders.contains(holder) {
+            return Err(refusal(
+                StatusCode::CONFLICT,
+                "in_progress",
+                "Another upload of yours is in progress",
+            ));
+        }
+        if held.networks.get(network).copied().unwrap_or(0) >= MAX_SIGNED_UPLOADS_PER_NETWORK {
+            return Err(busy());
+        }
+        held.tokens.insert(once.to_string());
+        held.holders.insert(holder.to_string());
+        *held.networks.entry(network.to_string()).or_default() += 1;
+        Ok(Self {
+            held: state.signed_in_progress.clone(),
+            once: once.to_string(),
+            holder: holder.to_string(),
+            network: network.to_string(),
+        })
+    }
+}
+
+impl Drop for SignedTry {
+    fn drop(&mut self) {
+        let mut held = self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        held.tokens.remove(&self.once);
+        held.holders.remove(&self.holder);
+        if let Some(count) = held.networks.get_mut(&self.network) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                held.networks.remove(&self.network);
+            }
+        }
+    }
+}
+
+fn busy() -> ApiError {
+    refusal(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "busy",
+        "Too many uploads in progress, try again shortly",
+    )
+}
+
+/// A place for a file arriving through a signed upload: one of the few such uploads may have at once, then one of
+/// the places every upload shares. `None` if both did not come free within `UPLOAD_WAIT` (one wait for the two, not
+/// one each).
+async fn signed_upload_place(
+    state: &AppState,
+) -> Option<(tokio::sync::OwnedSemaphorePermit, tokio::sync::OwnedSemaphorePermit)> {
+    tokio::time::timeout(UPLOAD_WAIT, async {
+        let signed = state.signed_uploads.clone().acquire_owned().await.ok()?;
+        let shared = state.uploads.clone().acquire_owned().await.ok()?;
+        Some((signed, shared))
+    })
+    .await
+    .ok()?
+}
+
+#[derive(Deserialize)]
+struct UploadQuery {
+    token: Option<String>,
+}
+
+/// A file put through a signed upload ([`sign_upload`]). There is no caller: the token is the permission, for the
+/// one file it names, of the types and size it names, once, until it expires. Answers `{ "Key": "<bucket>/<name>" }`
+/// as Supabase's storage did.
+async fn upload_signed(
+    State(state): State<AppState>,
+    ip: ClientIp,
+    Path((bucket, name)): Path<(String, String)>,
+    Query(query): Query<UploadQuery>,
+    request: Request,
+) -> Result<Json<Value>, ApiError> {
+    Store::of(&state).ok_or(not_set_up())?;
+    checked(&bucket, &name)?;
+    let token = query.token.as_deref().unwrap_or("");
+    let now = chrono::Utc::now().timestamp();
+    let Some(grant) = upload_grant(&state.config.jwt_secret, token, &bucket, &name, now) else {
+        return Err(bad_request("The upload link is not valid or has expired"));
+    };
+    // No more is read than the file it may carry and the form around it, announced or not.
+    let most = grant.max_bytes + FORM_FRAMING_BYTES;
+    let announced = request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok());
+    if announced.is_some_and(|n| n > most) {
+        return Err(too_large());
+    }
+    // One try of a token at a time, one of a holder's, and few of a network's: held until this try is over.
+    let in_progress = SignedTry::take(&state, &grant.once, &grant.holder, &ip.widest())?;
+    // A token that may not be tried is refused before it waits for a place (a look: nothing is counted).
+    upload_may_be_tried(&state, &grant.once, false).await??;
+    let Some(place) = signed_upload_place(&state).await else {
+        // no place: not a try
+        return Err(busy());
+    };
+    // Counted only now, with a place held, so that a request refused for want of one costs the token nothing.
+    upload_may_be_tried(&state, &grant.once, true).await??;
+    let (parts, body) = request.into_parts();
+    let request = Request::from_parts(parts, at_most(body, most));
+    // A file that arrives too slowly for its size gives its place up.
+    let deadline = signed_receive_limit(most);
+    let Ok(received) = tokio::time::timeout(deadline, receive(&state, request, grant.max_bytes)).await else {
+        return Err(refusal(
+            StatusCode::REQUEST_TIMEOUT,
+            "too_slow",
+            "The upload took too long to arrive",
+        ));
+    };
+    let received = received?;
+    if received.bytes.len() > grant.max_bytes {
+        return Err(too_large());
+    }
+    if !grant.types.contains(&received.mimetype) {
+        return Err(refusal(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "invalid_mime_type",
+            "mime type is not supported",
+        ));
+    }
+    if !bytes_are(&received.mimetype, &received.bytes) {
+        return Err(refusal(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "invalid_mime_type",
+            "The file is not of the type it was declared as",
+        ));
+    }
+    // From here the work is finished whatever the caller does, as for an upload.
+    let task = tokio::spawn(async move {
+        let _held = (place, in_progress);
+        let mut stored = store_as_service(&state, &bucket, &name, received.bytes, &received.mimetype, None)
+            .await
+            .map_err(file_refused)?;
+        // The token's one use, recorded with the file's row, and looked for however long ago it was made.
+        if !record_upload_use(stored.transaction(), &grant.once).await? {
+            // dropping the stored file uncommitted takes its bytes out again
+            return Err(upload_used_up());
+        }
+        stored.commit().await.map_err(file_refused)?;
+        Ok(Json(json!({ "Key": format!("{bucket}/{name}") })))
+    });
+    task.await.map_err(|_| ApiError::Internal)?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1596,6 +2192,252 @@ mod tests {
             link_path(None, "files", "t/a.pdf", "x", Some("")),
             "/storage/v1/object/sign/files/t/a.pdf?token=x&download="
         );
+    }
+
+    #[test]
+    fn a_signed_upload_is_good_only_for_its_own_file_until_it_expires() {
+        let claims = UploadClaims {
+            bucket: "compliance-logos".into(),
+            name: "a_x.com/logo-1.png".into(),
+            types: vec!["image/png".into()],
+            max_bytes: 1000,
+            expires: 2_000,
+            once: "00112233445566778899aabbccddeeff".into(),
+            holder: "4f1c0a33c2a1e8a5ed5a6bfb5b0b2e6b5d2b8c9c2b3f8a4e6d7c1b2a3f4e5d6c".into(),
+        };
+        let token = upload_token(SECRET, &claims);
+        let grant = |token: &str, bucket: &str, name: &str, now: i64| upload_grant(SECRET, token, bucket, name, now);
+        assert_eq!(
+            grant(&token, "compliance-logos", "a_x.com/logo-1.png", 1_999).as_ref(),
+            Some(&claims)
+        );
+        assert_eq!(
+            grant(&token, "compliance-logos", "a_x.com/logo-1.png", 2_000),
+            None,
+            "expired"
+        );
+        assert_eq!(
+            grant(&token, "compliance-logos", "a_x.com/logo-2.png", 1_999),
+            None,
+            "another file"
+        );
+        assert_eq!(
+            grant(&token, "avatars", "a_x.com/logo-1.png", 1_999),
+            None,
+            "another bucket"
+        );
+        assert_eq!(
+            upload_grant(
+                "another-secret-another-secret-00",
+                &token,
+                "compliance-logos",
+                "a_x.com/logo-1.png",
+                1
+            ),
+            None
+        );
+        // what it says cannot be changed under its signature: a larger size, another type, a later expiry, another
+        // use, another holder (whose tries in progress would then not be its own)
+        let (_, signature) = token.split_once('.').unwrap();
+        for changed in [
+            UploadClaims {
+                max_bytes: 10_000_000,
+                ..claims.clone()
+            },
+            UploadClaims {
+                types: vec!["image/svg+xml".into()],
+                ..claims.clone()
+            },
+            UploadClaims {
+                expires: 9_000,
+                ..claims.clone()
+            },
+            UploadClaims {
+                once: "ffffffffffffffffffffffffffffffff".into(),
+                ..claims.clone()
+            },
+            UploadClaims {
+                holder: "someone-else".into(),
+                ..claims.clone()
+            },
+        ] {
+            let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&changed).unwrap());
+            assert_eq!(
+                grant(
+                    &format!("{payload}.{signature}"),
+                    "compliance-logos",
+                    "a_x.com/logo-1.png",
+                    1
+                ),
+                None
+            );
+        }
+        // a link to a file is not an upload, nor the reverse
+        let id = Uuid::parse_str("0b9f4c1e-6f0e-4c53-9d3a-0f6f3a2f6c11").unwrap();
+        let link = link_token(SECRET, 2_000, "compliance-logos", id, "a_x.com/logo-1.png");
+        assert_eq!(grant(&link, "compliance-logos", "a_x.com/logo-1.png", 1), None);
+        assert_eq!(
+            link_target(SECRET, &token, "compliance-logos", "a_x.com/logo-1.png", 1),
+            None
+        );
+        for junk in [
+            "",
+            ".",
+            "x.y",
+            &format!("{token}.x"),
+            &format!("{token}x"),
+            &"a".repeat(5000),
+        ] {
+            assert_eq!(
+                grant(junk, "compliance-logos", "a_x.com/logo-1.png", 1),
+                None,
+                "{junk:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_signed_upload_is_made_only_for_a_grant_in_range_and_names_its_holder_by_a_keyed_hash() {
+        use sha2::Digest;
+        let holder = "4f1c0a33c2a1e8a5ed5a6bfb5b0b2e6b5d2b8c9c2b3f8a4e6d7c1b2a3f4e5d6c";
+        let grant = UploadGrant {
+            bucket: "compliance-logos",
+            name: "a_x.com/logo-1.png",
+            types: &["image/png"],
+            max_bytes: 1000,
+            expires_in: 600,
+            holder,
+        };
+        let claims = upload_claims(SECRET, &grant, 1_000).expect("a grant in range");
+        assert_eq!(
+            (
+                claims.bucket.as_str(),
+                claims.name.as_str(),
+                claims.max_bytes,
+                claims.expires
+            ),
+            ("compliance-logos", "a_x.com/logo-1.png", 1000, 1_600)
+        );
+        assert_eq!(claims.types, ["image/png"]);
+        assert_eq!(claims.once.len(), 32);
+        assert_ne!(
+            claims.once,
+            upload_claims(SECRET, &grant, 1_000).unwrap().once,
+            "each its own id"
+        );
+        // The holder is in it only as a keyed hash: not the holder, nor anything made without the secret.
+        assert_eq!(claims.holder, holder_claim(SECRET, holder));
+        assert_eq!(claims.holder.len(), 64);
+        assert!(claims.holder.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_ne!(claims.holder, holder);
+        assert!(!claims.holder.contains(holder) && !holder.contains(&claims.holder));
+        assert_ne!(claims.holder, hex::encode(Sha256::digest(holder.as_bytes())));
+        assert_ne!(claims.holder, holder_claim("another-secret-another-secret-00", holder));
+        // the same holder always gives the same claim (what its tries in progress are known by), another another
+        assert_eq!(holder_claim(SECRET, holder), holder_claim(SECRET, holder));
+        assert_ne!(holder_claim(SECRET, holder), holder_claim(SECRET, "another holder"));
+        // nor is it what a signed upload's or a link's own key makes of it
+        let payload_mac = hex::encode(upload_mac(SECRET, holder).finalize().into_bytes());
+        assert_ne!(claims.holder, payload_mac);
+
+        // Refused: no holder, no type, no bytes, a lifetime out of range; too many bytes; a name this API never serves.
+        let refused = |grant: UploadGrant| upload_claims(SECRET, &grant, 1_000).unwrap_err();
+        for out_of_range in [
+            UploadGrant { holder: "", ..grant },
+            UploadGrant { types: &[], ..grant },
+            UploadGrant { max_bytes: 0, ..grant },
+            UploadGrant { expires_in: 0, ..grant },
+            UploadGrant {
+                expires_in: MAX_UPLOAD_LINK_SECONDS + 1,
+                ..grant
+            },
+        ] {
+            assert!(matches!(refused(out_of_range), FileError::BadLifetime));
+        }
+        assert!(
+            upload_claims(
+                SECRET,
+                &UploadGrant {
+                    expires_in: MAX_UPLOAD_LINK_SECONDS,
+                    ..grant
+                },
+                1_000
+            )
+            .is_ok()
+        );
+        assert!(matches!(
+            refused(UploadGrant {
+                max_bytes: MAX_FILE_BYTES + 1,
+                ..grant
+            }),
+            FileError::TooLarge
+        ));
+        assert!(matches!(
+            refused(UploadGrant {
+                name: "../a_x.com/logo-1.png",
+                ..grant
+            }),
+            FileError::NotFound
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_signed_upload_reads_no_more_than_it_may() {
+        async fn read(body: Body, most: usize) -> Option<Bytes> {
+            axum::body::to_bytes(at_most(body, most), usize::MAX).await.ok()
+        }
+        assert_eq!(
+            read(Body::from(vec![1u8; 10]), 10).await.as_deref(),
+            Some(&[1u8; 10][..])
+        );
+        assert_eq!(read(Body::from(vec![1u8; 11]), 10).await, None);
+        // in pieces, announcing nothing
+        let pieces = || {
+            futures_util::stream::iter([
+                Ok::<_, std::io::Error>(Bytes::from_static(b"12345")),
+                Ok(Bytes::from_static(b"678")),
+            ])
+        };
+        assert_eq!(read(Body::from_stream(pieces()), 7).await, None);
+        assert_eq!(
+            read(Body::from_stream(pieces()), 8).await.as_deref(),
+            Some(&b"12345678"[..])
+        );
+    }
+
+    #[test]
+    fn a_signed_upload_has_time_to_arrive_in_proportion_to_its_size() {
+        use std::time::Duration;
+        // the 2 MB logo and its form: within 30 seconds, and not much less
+        let logo = signed_receive_limit(2 * 1024 * 1024 + FORM_FRAMING_BYTES);
+        assert!(
+            logo > Duration::from_secs(25) && logo <= Duration::from_secs(30),
+            "{logo:?}"
+        );
+        // a tiny file: the floor and the form's allowance
+        let tiny = signed_receive_limit(16 + FORM_FRAMING_BYTES);
+        assert!(
+            tiny >= Duration::from_secs(5) && tiny < Duration::from_secs(6),
+            "{tiny:?}"
+        );
+        assert_eq!(signed_receive_limit(0), Duration::from_secs(5));
+        // never longer than a signed-in upload has
+        assert_eq!(signed_receive_limit(MAX_FILE_BYTES + FORM_FRAMING_BYTES), RECEIVE_LIMIT);
+        assert_eq!(signed_receive_limit(usize::MAX), RECEIVE_LIMIT);
+    }
+
+    #[test]
+    fn a_signed_upload_must_be_the_kind_of_file_it_was_declared_as() {
+        let png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0];
+        let jpeg = [0xff, 0xd8, 0xff, 0xe0, 0, 0];
+        assert!(bytes_are("image/png", &png));
+        assert!(bytes_are("image/jpeg", &jpeg));
+        assert!(!bytes_are("image/png", &jpeg));
+        assert!(!bytes_are("image/jpeg", &png));
+        assert!(!bytes_are("image/png", b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"));
+        assert!(!bytes_are("application/pdf", b"<html>"));
+        // a type whose first bytes say nothing cannot be told
+        assert!(bytes_are("text/csv", b"a,b"));
     }
 
     #[test]

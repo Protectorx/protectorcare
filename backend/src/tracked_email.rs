@@ -136,8 +136,11 @@ pub(crate) struct TrackedEmail {
     pub idempotency_key: String,
     pub ref_type: &'static str,
     pub ref_id: Uuid,
+    /// The organisation the email is about; `Uuid::nil()` for platform mail about no organisation (a compliance
+    /// buyer's access code), which is then not recorded.
     pub tenant_id: Uuid,
     pub resend: bool,
+    /// Who asked for it; `Uuid::nil()` for an anonymous request, which is then not recorded.
     pub requested_by: Uuid,
     pub extra: Map<String, Value>,
 }
@@ -147,9 +150,13 @@ impl TrackedEmail {
         let mut m = Map::new();
         m.insert("ref_type".into(), json!(self.ref_type));
         m.insert("ref_id".into(), json!(self.ref_id));
-        m.insert("tenant_id".into(), json!(self.tenant_id));
+        if !self.tenant_id.is_nil() {
+            m.insert("tenant_id".into(), json!(self.tenant_id));
+        }
         m.insert("resend".into(), json!(self.resend));
-        m.insert("requested_by".into(), json!(self.requested_by));
+        if !self.requested_by.is_nil() {
+            m.insert("requested_by".into(), json!(self.requested_by));
+        }
         for (k, v) in &self.extra {
             m.insert(k.clone(), v.clone());
         }

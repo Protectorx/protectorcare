@@ -3,6 +3,9 @@
 //! been ported yet answers 404.
 
 mod auto_reorder;
+mod compliance_business_profile;
+mod compliance_identity;
+mod compliance_verify_email;
 mod demo_data;
 mod demo_request;
 mod demo_seed;
@@ -34,6 +37,7 @@ mod worker_invite;
 mod worker_pin_verify;
 mod worker_setup;
 
+pub(crate) use compliance_business_profile::{LogoSweep, sweep_old_logos_between};
 pub(crate) use price_catalogue::Cache as PriceCatalogueCache;
 pub(crate) use rate_limit::RateLimiter;
 pub(crate) use ses_feedback::MAX_CERTIFICATE_FETCHES;
@@ -138,6 +142,13 @@ pub fn router() -> Router<AppState> {
         .route(
             "/worker-mobile-setup/set-pin",
             post(worker_setup::set_pin).fallback(worker_setup::not_found),
+        )
+        // The compliance-template buyers' identity and business details. Each reads its own request (at most
+        // `SMALL_REQUEST_BYTES`; `compliance_business_profile::MAX_BODY_BYTES`): the credential is in the body.
+        .route("/compliance-verify-email", post(compliance_verify_email::handle))
+        .route(
+            "/compliance-business-profile",
+            post(compliance_business_profile::handle),
         )
         .route("/worker-mobile-setup", any(worker_setup::not_found))
         .route("/worker-mobile-setup/{*rest}", any(worker_setup::not_found))

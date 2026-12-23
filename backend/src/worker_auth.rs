@@ -7,6 +7,9 @@
 //! 200,000 iterations, 32 bytes, salt `pc-worker-pin-v1:{employee id}` (the id lowercase and hyphenated, as
 //! Postgres writes a uuid), stored as `pbkdf2$200000$<64 lowercase hex digits>`. A test pins it to values
 //! computed with the edge function's own code.
+//!
+//! The same PBKDF2 (`pbkdf2_sha256`) and hashing pool (`in_hash_pool`) serve the compliance buyers' emailed access
+//! codes (`functions::compliance_identity`).
 
 use crate::AppState;
 use crate::signin::PASSWORD_CHECK_WAIT;
@@ -104,22 +107,38 @@ pub(crate) fn pin_hash_for(pin: &str, salt_id: &str) -> String {
     format!("pbkdf2${PIN_ITERATIONS}${}", hex::encode(bytes))
 }
 
-/// Hash a PIN off the request threads. It is slow on purpose, so only a bounded number run at once, in a pool of
-/// their own (staff password checks have theirs); `None` when no turn came within `PASSWORD_CHECK_WAIT` (the
-/// caller answers 503 "busy").
+/// Hash a PIN off the request threads (`in_hash_pool`); `None` when no turn came in time (the caller answers 503
+/// "busy").
 pub(crate) async fn pin_hash(state: &AppState, pin: &str, salt_id: &str) -> Option<String> {
+    let (pin, salt_id) = (pin.to_string(), salt_id.to_string());
+    in_hash_pool(state, move || pin_hash_for(&pin, &salt_id)).await
+}
+
+/// Run a slow hash off the request threads. It is slow on purpose, so only a bounded number run at once, in the
+/// pool kept for the hashes anonymous callers can ask for (worker PINs, compliance access codes; staff password
+/// checks have their own); `None` when no turn came within `PASSWORD_CHECK_WAIT`.
+pub(crate) async fn in_hash_pool<T: Send + 'static>(
+    state: &AppState,
+    hash: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
     let permit = tokio::time::timeout(PASSWORD_CHECK_WAIT, state.pin_checks.clone().acquire_owned())
         .await
         .ok()?
         .ok()?;
-    let (pin, salt_id) = (pin.to_string(), salt_id.to_string());
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        pin_hash_for(&pin, &salt_id)
+        hash()
     })
     .await
     .ok()
 }
+
+/// The lock `check_rate_limit_window` takes on one `(endpoint, identifier)` pair: `$1` the endpoint, `$2` the
+/// identifier. For the few places that count in `rate_limit_log` (or look for a row there) themselves, under that
+/// same lock, so that they and the function take turns: `compliance-verify-email`'s all-or-nothing counting and a
+/// signed upload's one use. Written as the function writes it, and pinned to its latest definition in the migrations
+/// (`the_rate_limit_lock_is_the_one_check_rate_limit_window_takes`), so the two cannot drift apart.
+pub(crate) const RATE_LIMIT_LOCK: &str = "select pg_advisory_xact_lock(hashtextextended($1 || '|' || $2, 0))";
 
 /// One more use of `endpoint` by `identifier`, counted (`check_rate_limit_window`, under a lock on the pair) if
 /// fewer than `most` were counted in the last `window_seconds`; `false` when the limit is reached (nothing is
@@ -244,6 +263,91 @@ mod tests {
             }
         }
         out
+    }
+
+    /// SQL as compared here: lower case, with no white space and no identifier quotes, so that however a definition
+    /// is spaced or quoted (`"public"."check_rate_limit_window" (`, as `pg_dump` writes one) it reads the same.
+    fn squeezed(text: &str) -> String {
+        text.chars()
+            .filter(|c| !c.is_whitespace() && *c != '"')
+            .collect::<String>()
+            .to_lowercase()
+    }
+
+    /// The last definition of `check_rate_limit_window` in a migration's text (squeezed), from `create` to the end of
+    /// its dollar-quoted body, whatever the dollar quote's tag; `None` if the text defines none.
+    fn last_definition(text: &str) -> Option<String> {
+        let at = [
+            "createorreplacefunctionpublic.check_rate_limit_window(",
+            "createfunctionpublic.check_rate_limit_window(",
+            "createorreplacefunctioncheck_rate_limit_window(",
+            "createfunctioncheck_rate_limit_window(",
+        ]
+        .iter()
+        .filter_map(|defines| text.rfind(defines))
+        .max()?;
+        let definition = &text[at..];
+        let open = definition.find("as$").expect("a dollar-quoted body") + 2;
+        let tag_end = open + 1 + definition[open + 1..].find('$').expect("a dollar quote's tag");
+        let tag = &definition[open..=tag_end];
+        let close = tag_end + 1 + definition[tag_end + 1..].find(tag).expect("the body's end");
+        Some(definition[..close].to_string())
+    }
+
+    #[test]
+    fn a_definition_is_found_however_it_is_spaced_or_quoted() {
+        let dumped = "CREATE OR REPLACE FUNCTION \"public\".\"check_rate_limit_window\" (\n    \"p_identifier\" \"text\", \
+                      \"p_endpoint\" \"text\", \"p_max\" integer, \"p_window_seconds\" integer\n) RETURNS boolean \
+                      LANGUAGE plpgsql AS $_$\nBEGIN\n  PERFORM pg_advisory_xact_lock(hashtextextended(p_endpoint||'|'||p_identifier, 0));\n\
+                      RETURN true;\nEND;\n$_$;\nselect 1;";
+        let found = last_definition(&squeezed(dumped)).expect("found");
+        assert!(found.starts_with("createorreplacefunctionpublic.check_rate_limit_window(p_identifiertext,"));
+        assert!(found.ends_with("end;"), "{found}");
+        assert!(found.contains("performpg_advisory_xact_lock(hashtextextended(p_endpoint||'|'||p_identifier,0));"));
+        // the later of two in one text
+        let two = squeezed(&format!(
+            "create function check_rate_limit_window(a text) returns int as $$ select 1 $$;\n{dumped}"
+        ));
+        assert!(last_definition(&two).unwrap().contains("p_identifier"));
+        assert_eq!(
+            last_definition(&squeezed("create function other_function() as $$ $$;")),
+            None
+        );
+    }
+
+    #[test]
+    fn the_rate_limit_lock_is_the_one_check_rate_limit_window_takes() {
+        // The function as the migrations leave it: its last definition, in the last migration that defines it.
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../supabase/migrations");
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&folder)
+            .expect("the migrations folder")
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|e| e == "sql"))
+            .collect();
+        files.sort();
+        let mut latest = None;
+        for file in files {
+            if let Some(definition) = last_definition(&squeezed(&std::fs::read_to_string(&file).unwrap())) {
+                latest = Some((file.clone(), definition));
+            }
+        }
+        let (file, definition) = latest.expect("a migration defines check_rate_limit_window");
+        // its parameters are (identifier, endpoint, ...), as `within_limit` binds them
+        assert!(
+            definition.contains("check_rate_limit_window(p_identifiertext,p_endpointtext,p_max"),
+            "{}: {definition}",
+            file.display()
+        );
+        // and the lock it takes is this one, with $1 the endpoint and $2 the identifier
+        let expected = RATE_LIMIT_LOCK
+            .replacen("select ", "perform ", 1)
+            .replace("$1", "p_endpoint")
+            .replace("$2", "p_identifier");
+        assert!(
+            definition.contains(&squeezed(&expected)),
+            "{} no longer takes `{expected}`: {definition}",
+            file.display()
+        );
     }
 
     #[test]
