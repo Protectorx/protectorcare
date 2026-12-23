@@ -1,7 +1,7 @@
 // NDIA reports for providers and allied health (R02): compile a progress or plan reassessment report
 // from the participant's records, edit it into the provider's own words, finalise it, print it, and
 // claim the time spent writing it (non-face-to-face, or an NDIA requested report).
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { dbUntyped } from "@/integrations/supabase/db";
@@ -18,7 +18,7 @@ import { Loader2, Plus, Printer, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   REPORT_SECTIONS, REPORT_TYPES, RECOMMENDATION_FIELDS, auDate, cleanRecommendation, compileProviderReport,
-  defaultPeriod, finaliseProblems, serverErrorText, writingClaimPreview,
+  defaultPeriod, finaliseProblems, serverErrorText, todayIn, writingClaimPreview,
   type BillKind, type Recommendation, type ReportType, type SectionKey,
 } from "@/lib/provider-report";
 import {
@@ -26,7 +26,6 @@ import {
   saveProviderReport, type ProviderReportRow,
 } from "@/lib/provider-report-data";
 
-const today = () => new Date().toLocaleDateString("en-CA");
 
 interface Draft {
   /** Identifies this draft on screen: an answer that arrives after the user moved on is not applied to another. */
@@ -59,6 +58,18 @@ export default function ProviderReportsTab() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [viewing, setViewing] = useState<ProviderReportRow | null>(null);
   const [compiling, setCompiling] = useState(false);
+  // The draft as currently shown, for checks made after an await (a state updater may run later).
+  const draftRef = useRef<Draft | null>(null);
+  draftRef.current = draft;
+
+  // The server checks dates in the organisation's timezone, so the defaults are its today too.
+  const tz = useQuery({
+    queryKey: ["provider_report_tz", tenantId],
+    enabled: !!tenantId,
+    queryFn: async () => (orThrow(await dbUntyped.from("tenants").select("timezone").eq("id", tenantId!).maybeSingle(),
+      "the organisation's timezone") as { timezone?: string } | null)?.timezone ?? null,
+  });
+  const today = () => todayIn(tz.data);
 
   const clients = useQuery({
     queryKey: ["provider_report_clients", tenantId],
@@ -107,17 +118,20 @@ export default function ProviderReportsTab() {
     try {
       const ev = await loadReportEvidence({ tenantId, clientId: d0.clientId, carePlanId: d0.carePlanId, from: d0.from, to: d0.to });
       const compiled = compileProviderReport(ev);
-      let applied = false;
-      onDraft(d0.nonce, (cur) => {
-        // Compiled for one plan and period: if either changed meanwhile, the text no longer fits.
-        if (cur.carePlanId !== d0.carePlanId || cur.from !== d0.from || cur.to !== d0.to) return cur;
-        applied = true;
+      // Compiled for one draft, plan and period: if any changed meanwhile, the text no longer fits.
+      const same = (cur: Draft | null) => !!cur && cur.nonce === d0.nonce && cur.carePlanId === d0.carePlanId
+        && cur.from === d0.from && cur.to === d0.to;
+      if (!same(draftRef.current)) {
+        toast.error("The report changed while its records were loading. Compile again.");
+        return;
+      }
+      setDraft((cur) => {
+        if (!cur || !same(cur)) return cur;
         const next = { ...cur.sections };
         for (const s of REPORT_SECTIONS) if (s.drafted) next[s.key] = compiled[s.key];
         return { ...cur, sections: next };
       });
-      if (applied) toast.success("Compiled from the records. Review each section and add your own assessment.");
-      else toast.error("The report changed while its records were loading. Compile again.");
+      toast.success("Compiled from the records. Review each section and add your own assessment.");
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -154,6 +168,7 @@ export default function ProviderReportsTab() {
     onError: (e) => toast.error(serverErrorText((e as Error).message)),
   });
 
+  const busy = save.isPending || finalise.isPending || remove.isPending;
   const problems = draft ? finaliseProblems({ sections: draft.sections, recommendations: draft.recommendations,
     ndiaRequested: draft.ndiaRequested, ndiaRequestRef: draft.ndiaRequestRef }) : [];
 
@@ -313,30 +328,30 @@ export default function ProviderReportsTab() {
               </ul>
             )}
             <div className="flex flex-wrap gap-2">
-              <Button variant="outline" onClick={() => save.mutate(draft)} disabled={save.isPending}>Save draft</Button>
+              <Button variant="outline" onClick={() => save.mutate(draft)} disabled={busy}>Save draft</Button>
               <Button onClick={() => {
                 if (window.confirm("Finalise this report? A final report can't be edited or deleted.")) finalise.mutate(draft);
-              }} disabled={finalise.isPending || problems.length > 0}>Finalise</Button>
-              {draft.id && <Button variant="ghost" onClick={() => { if (window.confirm("Delete this draft?")) remove.mutate(draft); }}>Delete draft</Button>}
+              }} disabled={busy || problems.length > 0}>Finalise</Button>
+              {draft.id && <Button variant="ghost" disabled={busy} onClick={() => { if (window.confirm("Delete this draft?")) remove.mutate(draft); }}>Delete draft</Button>}
               <Button variant="ghost" onClick={() => setDraft(null)}>Close</Button>
             </div>
           </CardContent>
         </Card>
       )}
 
-      {viewing && <FinalReport report={viewing} clientName={clientName} onClose={() => setViewing(null)} onBilled={invalidate} />}
+      {viewing && <FinalReport report={viewing} clientName={clientName} timeZone={tz.data ?? null} onClose={() => setViewing(null)} onBilled={() => invalidate(viewing.client_id)} />}
     </div>
   );
 }
 
-export function FinalReport({ report, clientName, onClose, onBilled }: {
-  report: ProviderReportRow; clientName: string; onClose: () => void; onBilled: () => void;
+export function FinalReport({ report, clientName, timeZone, onClose, onBilled }: {
+  report: ProviderReportRow; clientName: string; timeZone?: string | null; onClose: () => void; onBilled: () => void;
 }) {
   const [minutes, setMinutes] = useState("");
   const [kind, setKind] = useState<BillKind>(report.ndia_requested ? "ndia_requested" : "non_face_to_face");
   const [item, setItem] = useState("");
   // Writing happened while the report was drafted: default to the day it was finalised.
-  const [date, setDate] = useState(report.finalised_at ? new Date(report.finalised_at).toLocaleDateString("en-CA") : today());
+  const [date, setDate] = useState(todayIn(timeZone, report.finalised_at ? new Date(report.finalised_at) : new Date()));
   const [price, setPrice] = useState("");
   const [claimId, setClaimId] = useState<string | null>(report.claim_id);
   const mins = Number(minutes);

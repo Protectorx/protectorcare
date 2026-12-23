@@ -19,8 +19,10 @@
 --      an NDIA-requested report on an _RR line; hourly items only; minutes 1..1440; dated between the day the report
 --      was first saved and the day it was finalised, in the organisation's own dates; the claim is a draft at the price
 --      limit where the PROVIDER is (a remote participant does not raise it; the organisation's only site does), or a
---      lower price given (never above the limit), quantity in hours to 2 decimals; once per report, and again only
---      after its draft claim is deleted; a server-only audit row
+--      lower price given (never above the limit, never rounding to nothing), quantity in hours to 2 decimals; once per
+--      report, and again only after its draft claim is deleted; a report's claim cannot be deleted once exported (the
+--      retention trigger refuses a claim with claim_reference / payment_status stamped), so the writing time cannot be
+--      claimed twice; a server-only audit row
 --   A  a signed-in user cannot write a look-alike provider_report_* audit row; the helper functions are not callable
 --      by clients and no new function is callable by anon
 
@@ -235,6 +237,8 @@ begin
   fails := fails || coalesce(pg_temp.pr_check('B10 a date before the report was first saved', v_got, 'err:22023:claim_date_invalid'), '[B10 failure (message had a NULL part)]');
   v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.bill_provider_report(%L, ''01_011_0107_1_1'', 60, ''non_face_to_face'', null, 73.59)::text', v_r1));
   fails := fails || coalesce(pg_temp.pr_check('B10b a price above the limit', v_got, 'err:22023:unit_price_above_limit'), '[B10b failure (message had a NULL part)]');
+  v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.bill_provider_report(%L, ''01_011_0107_1_1'', 60, ''non_face_to_face'', null, 0.004)::text', v_r1));
+  fails := fails || coalesce(pg_temp.pr_check('B10c a price that rounds to nothing', v_got, 'err:22023:unit_price_invalid'), '[B10c failure (message had a NULL part)]');
   v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.bill_provider_report(%L, ''15_055_0128_1_3_RR'', 60, ''ndia_requested'')::text', v_r1));
   fails := fails || coalesce(pg_temp.pr_check('B11 REPW on a report the NDIA did not request', v_got, 'err:22023:report_not_ndia_requested'), '[B11 failure (message had a NULL part)]');
   v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.bill_provider_report(%L, ''01_011_0107_1_1'', 60, ''phone'')::text', v_r1));
@@ -279,6 +283,21 @@ begin
   select claim_id, writing_minutes into v_row from public.provider_reports where id = v_r1;
   if v_row.claim_id is distinct from nullif(substr(v_got, 4), '')::uuid or v_row.writing_minutes is distinct from 60 then
     fails := fails || coalesce('[B17c re-billed link ' || coalesce(row_to_json(v_row)::text, 'missing') || '] ', '[B17c failure (message had a NULL part)]');
+  end if;
+  -- B17d: once the claim is exported (the bulk-claim export stamps these and leaves status 'draft'), it cannot be
+  -- deleted, so the report can never be billed a second time
+  v_claim := v_row.claim_id;
+  update public.ndis_claims set claim_reference = 'CLM-PRR-TEST', payment_status = 'pending' where id = v_claim;
+  begin
+    delete from public.ndis_claims where id = v_claim;
+    fails := fails || coalesce('[B17d an exported report claim was deleted] ', '[B17d failure (message had a NULL part)]');
+  exception when others then
+    if sqlstate is distinct from '42501' or sqlerrm not like 'submitted claims carry a 7-year statutory retention period%' then
+      fails := fails || coalesce('[B17d unexpected: ' || sqlstate || ' ' || sqlerrm || '] ', '[B17d failure (message had a NULL part)]');
+    end if;
+  end;
+  if not exists (select 1 from public.provider_reports where id = v_r1 and claim_id = v_claim) then
+    fails := fails || coalesce('[B17e the report lost its exported claim] ', '[B17e failure (message had a NULL part)]');
   end if;
 
   -- B18: REPW on an NDIA-requested report, on the discipline's NDIA Requested Reports line, at a price given below the limit

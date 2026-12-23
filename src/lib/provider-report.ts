@@ -125,6 +125,19 @@ export function goalStatusLabel(status: string | null): string {
   }
 }
 
+/** A valid IANA timezone for Intl, or the platform default (Australia/Sydney, as tenant_tz() falls back). */
+export function safeTimeZone(tz: string | null | undefined): string {
+  try {
+    if (tz) { new Intl.DateTimeFormat("en-CA", { timeZone: tz }); return tz; }
+  } catch { /* an unknown name */ }
+  return "Australia/Sydney";
+}
+
+/** Today's date (YYYY-MM-DD) in a timezone: the server checks dates in the organisation's own. */
+export function todayIn(tz: string | null | undefined, now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: safeTimeZone(tz), year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
 /** Default period: the last 8 weeks for a progress report; the plan to date for a reassessment. */
 export function defaultPeriod(type: ReportType, today: string, planStart: string | null): { from: string; to: string } {
   if (type === "plan_reassessment" && planStart && planStart <= today) return { from: planStart, to: today };
@@ -307,6 +320,7 @@ export const SERVER_ERRORS: Record<string, string> = {
   minutes_invalid: "Enter the minutes spent writing, from 1 to 1,440.",
   claim_date_invalid: "The date written must be between the day the report was first saved and the day it was finalised.",
   unit_price_above_limit: "That price is above the NDIS price limit for the item where your organisation is.",
+  unit_price_invalid: "Enter a unit price of at least one cent, or leave it blank to use the price limit.",
   item_not_in_catalogue: "That support item isn't in the NDIS support catalogue for that date.",
   item_not_hourly: "Report writing is claimed by the hour: choose an hourly support item.",
   item_not_non_face_to_face: "That support item can't be claimed as non-face-to-face. Use an item the catalogue allows, or the discipline's Non-Face-to-Face line.",

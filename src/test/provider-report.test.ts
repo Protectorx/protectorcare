@@ -6,7 +6,7 @@
 import { describe, it, expect } from "vitest";
 import {
   compileProviderReport, finaliseProblems, defaultPeriod, planElapsedPct, writingClaimPreview, cleanRecommendation,
-  serverErrorText, goalStatusLabel, REPORT_SECTIONS, SERVER_ERRORS, type ReportEvidence,
+  serverErrorText, goalStatusLabel, safeTimeZone, todayIn, REPORT_SECTIONS, SERVER_ERRORS, type ReportEvidence,
 } from "@/lib/provider-report";
 import { loadReportEvidence, shiftHours } from "@/lib/provider-report-data";
 import fs from "node:fs";
@@ -141,6 +141,17 @@ describe("helpers", () => {
     for (const code of codes) expect(SERVER_ERRORS[code], code).toBeTruthy();
     expect(serverErrorText("item_not_hourly")).toMatch(/by the hour/);
     expect(serverErrorText("something else")).toBe("something else");
+  });
+  it("todayIn gives the organisation's date, which runs ahead of UTC every Australian morning", () => {
+    const at = new Date("2026-12-23T21:30:00Z"); // 08:30 on 24 Dec in Sydney (AEDT)
+    expect(todayIn("Australia/Sydney", at)).toBe("2026-12-24");
+    expect(todayIn("Australia/Perth", at)).toBe("2026-12-24");
+    expect(todayIn("UTC", at)).toBe("2026-12-23");
+  });
+  it("safeTimeZone falls back to Australia/Sydney for a missing or unknown name, as tenant_tz() does", () => {
+    expect(safeTimeZone("Australia/Brisbane")).toBe("Australia/Brisbane");
+    expect(safeTimeZone("Mars/Olympus")).toBe("Australia/Sydney");
+    expect(safeTimeZone(null)).toBe("Australia/Sydney");
   });
   it("goalStatusLabel", () => {
     expect(goalStatusLabel("achieved")).toBe("achieved");

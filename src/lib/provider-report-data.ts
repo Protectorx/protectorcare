@@ -5,7 +5,7 @@
 
 import { dbUntyped } from "@/integrations/supabase/db";
 import { orThrow } from "@/lib/db-result";
-import type { BillKind, Recommendation, ReportEvidence, ReportType, SectionKey } from "@/lib/provider-report";
+import { safeTimeZone, type BillKind, type Recommendation, type ReportEvidence, type ReportType, type SectionKey } from "@/lib/provider-report";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Client = any;
@@ -54,7 +54,7 @@ export interface ReportScope {
 export async function loadReportEvidence(scope: ReportScope, client: Client = dbUntyped): Promise<ReportEvidence> {
   const { tenantId, clientId, carePlanId, from, to } = scope;
   const t = orThrow(await client.from("tenants").select("timezone").eq("id", tenantId).maybeSingle(), "the organisation's timezone");
-  const timeZone: string = (t as { timezone?: string } | null)?.timezone || "Australia/Sydney";
+  const timeZone: string = safeTimeZone((t as { timezone?: string } | null)?.timezone);
   const fmt = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
   /** The organisation-local date of a timestamp; a bare date stays as it is. */
   const localDate = (v: unknown): string => {

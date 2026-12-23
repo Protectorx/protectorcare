@@ -62,8 +62,13 @@ grant all on table public.provider_reports to service_role;
 drop policy if exists provider_reports_staff_read on public.provider_reports;
 create policy provider_reports_staff_read on public.provider_reports for select to authenticated
   using (tenant_id = public.get_user_tenant_id(auth.uid()) and public.is_tenant_staff(auth.uid()));
--- The auditor write-block every RLS table carries (security catalogue gate W). Clients cannot write
--- this table at all; these keep the rule uniform if a write grant is ever added.
+-- An auditor login writes nothing, as on every table: the statement trigger also covers the SECURITY
+-- DEFINER functions below (the CI gate _tables_missing_auditor_write_trigger), and the policies keep the
+-- rule uniform if a client write grant is ever added (security catalogue gate W).
+drop trigger if exists trg_auditor_read_only on public.provider_reports;
+create trigger trg_auditor_read_only
+  before insert or update or delete or truncate on public.provider_reports
+  for each statement execute function public.tg_block_auditor_writes();
 drop policy if exists auditor_no_insert on public.provider_reports;
 drop policy if exists auditor_no_update on public.provider_reports;
 drop policy if exists auditor_no_delete on public.provider_reports;
@@ -301,8 +306,10 @@ begin
     raise exception 'report_not_found' using errcode = '22023';
   end if;
   if v_row.status <> 'final' then raise exception 'report_not_final' using errcode = '22023'; end if;
-  -- Once per report. A draft claim deleted from the claims screen clears claim_id (on delete set null),
-  -- and the time can then be claimed again on the right item.
+  -- Once per report. A draft claim deleted before it was exported clears claim_id (on delete set null), and
+  -- the time can then be claimed again on the right item. An exported claim cannot be deleted: the retention
+  -- trigger (tg_claims_retention_delete, 20260910150000) refuses any claim with a claim_reference, submitted_at
+  -- or payment_status, whatever its status.
   if v_row.claim_id is not null then
     raise exception 'report_already_billed' using errcode = '22023';
   end if;
@@ -348,6 +355,7 @@ begin
                                                          null, null, null) ->> 'region', 'national');
   v_cap := public.ndis_price_cap(v_item.item_number, v_region, v_date);
   v_price := round(coalesce(_unit_price, v_cap), 2);
+  if _unit_price is not null and v_price <= 0 then raise exception 'unit_price_invalid' using errcode = '22023'; end if;
   if v_price is null or v_price <= 0 then raise exception 'unit_price_required' using errcode = '22023'; end if;
   -- A known price limit is a hard limit here, whatever the organisation's claim gate mode.
   if v_cap is not null and v_price > v_cap then raise exception 'unit_price_above_limit' using errcode = '22023'; end if;
