@@ -37,7 +37,9 @@
 --          have recorded as their legal decision-maker (guardian, attorney or other legal representative).
 --      A mistake is corrected by a new row that supersedes the old one; a superseded row cannot be superseded again,
 --      and staff cannot supersede the person's own acknowledgement in the app. A client with records cannot be hard
---      deleted (the records are evidence to keep for 7 years); the app archives clients instead.
+--      deleted (the records are evidence to keep for 7 years); the app archives clients instead. The one exception is
+--      demo data: a record of a demo client is itself demo data (is_demo_data, copied from the client and fixed by
+--      trg_demo_flag_fixed), and "Clear demo data" removes it with the client.
 --      The version in force on a day is the newest one whose in_force_from has arrived, so a version added ahead of
 --      its start is not shown or acknowledged early; the app sends the version of the text it shows.
 --   3. tenant_aged_care_registration: the organisation's provider registration categories and registration period.
@@ -78,8 +80,9 @@ comment on table public.aged_care_rights_statement_versions is
 create table if not exists public.aged_care_rights_records (
   id                 uuid primary key default gen_random_uuid(),
   tenant_id          uuid not null references public.tenants(id) on delete cascade,
-  -- NO ACTION, not CASCADE: hard-deleting a client must not take the evidence with it (Rules s 154-2, 7 years).
-  client_id          uuid not null references public.clients(id),
+  -- CASCADE, but the append-only trigger refuses every cascaded delete except of demo data, so hard-deleting a real
+  -- client with records fails and the evidence stays (Rules s 154-2, 7 years), while "Clear demo data" still works.
+  client_id          uuid not null references public.clients(id) on delete cascade,
   statement_version  text not null references public.aged_care_rights_statement_versions(version),
   -- The day it happened (a paper form may be entered later; recorded_at is when it was entered).
   given_on           date not null check (given_on >= date '2025-11-01'),
@@ -104,6 +107,8 @@ create table if not exists public.aged_care_rights_records (
   supersedes         uuid references public.aged_care_rights_records(id) on delete set null,
   recorded_by        uuid not null,
   recorded_at        timestamptz not null default now(),
+  -- The client's own flag, copied when the record is written; set once (trg_demo_flag_fixed).
+  is_demo_data       boolean not null default false,
   constraint acrr_says_something check (copy_given or explained),
   constraint acrr_copy_format check (copy_given = (copy_format is not null)),
   constraint acrr_explained_how check (explained = (explained_how is not null)),
@@ -133,14 +138,13 @@ grant select on public.aged_care_rights_records to authenticated;
 create or replace function public.tg_acrr_append_only() returns trigger
 language plpgsql set search_path to 'public', 'pg_catalog' as $$
 begin
-  -- Only an organisation's own removal reaches a row (by the time its cascade does, the organisation is gone); a
-  -- client with records cannot be hard deleted at all (the foreign key refuses). Nothing else deletes.
+  -- Deletes: a demo record goes with its demo client ("Clear demo data"), and an organisation's own removal reaches a
+  -- row only once the organisation is gone. Anything else, a real client's hard delete included, is refused.
   if tg_op = 'DELETE' then
-    if not exists (select 1 from public.clients c where c.id = old.client_id)
-       or not exists (select 1 from public.tenants t where t.id = old.tenant_id) then
+    if old.is_demo_data or not exists (select 1 from public.tenants t where t.id = old.tenant_id) then
       return old;
     end if;
-    raise exception 'aged_care_rights_records is append-only: record a correction that supersedes this one';
+    raise exception 'aged_care_rights_records is append-only: a client with Statement of Rights records cannot be deleted (archive the client instead), and a record is corrected by a new one that supersedes it';
   end if;
   -- The foreign keys' ON DELETE SET NULL may clear a link to a removed contact, nominee or record (and only once that
   -- row is gone); nothing else moves.
@@ -153,6 +157,7 @@ begin
      and new.received_by_name is not distinct from old.received_by_name and new.relationship is not distinct from old.relationship
      and new.source is not distinct from old.source and new.notes is not distinct from old.notes
      and new.recorded_by is not distinct from old.recorded_by and new.recorded_at is not distinct from old.recorded_at
+     and new.is_demo_data is not distinct from old.is_demo_data
      and (new.family_contact_id is not distinct from old.family_contact_id
           or (new.family_contact_id is null and not exists (select 1 from public.family_portal_users f where f.id = old.family_contact_id)))
      and (new.nominee_id is not distinct from old.nominee_id
@@ -178,6 +183,11 @@ revoke all on function public.tg_acrr_no_truncate() from public, anon, authentic
 drop trigger if exists acrr_no_truncate on public.aged_care_rights_records;
 create trigger acrr_no_truncate before truncate on public.aged_care_rights_records
   for each statement execute function public.tg_acrr_no_truncate();
+
+-- is_demo_data is fixed at creation, as on every table that has it (demo_flag_guard_regression G1).
+drop trigger if exists trg_demo_flag_fixed on public.aged_care_rights_records;
+create trigger trg_demo_flag_fixed before insert or update of is_demo_data on public.aged_care_rights_records
+  for each row execute function public.tg_demo_flag_fixed();
 
 drop trigger if exists trg_aged_care_rights_records_audit on public.aged_care_rights_records;
 create trigger trg_aged_care_rights_records_audit
@@ -235,7 +245,7 @@ begin
   if public.current_user_is_auditor() or not public.is_tenant_staff(v_uid) then
     raise exception 'not authorised: office staff record the Statement of Rights' using errcode = '42501';
   end if;
-  select cl.id, cl.tenant_id, cl.segment, cl.deleted_at into c from public.clients cl where cl.id = _client_id for update;
+  select cl.id, cl.tenant_id, cl.segment, cl.deleted_at, cl.is_demo_data into c from public.clients cl where cl.id = _client_id for update;
   if c.id is null or c.deleted_at is not null or c.tenant_id is distinct from public.get_user_tenant_id(v_uid) then
     raise exception 'client not found' using errcode = '42704';
   end if;
@@ -275,14 +285,14 @@ begin
 
   insert into public.aged_care_rights_records (
     tenant_id, client_id, statement_version, given_on, copy_given, copy_format, explained, explained_how, language,
-    acknowledgement, received_by, received_by_name, relationship, source, notes, supersedes, recorded_by)
+    acknowledgement, received_by, received_by_name, relationship, source, notes, supersedes, recorded_by, is_demo_data)
   values (
     c.tenant_id, c.id, v_version, _given_on, coalesce(_copy_given, false),
     case when coalesce(_copy_given, false) then _copy_format end,
     coalesce(_explained, false), case when coalesce(_explained, false) then _explained_how end,
     nullif(btrim(_language), ''), _acknowledgement, _received_by,
     case when _received_by = 'self' then null else nullif(regexp_replace(btrim(coalesce(_received_by_name, '')), '\s+', ' ', 'g'), '') end,
-    nullif(btrim(_relationship), ''), 'staff', nullif(btrim(_notes), ''), _supersedes, v_uid)
+    nullif(btrim(_relationship), ''), 'staff', nullif(btrim(_notes), ''), _supersedes, v_uid, coalesce(c.is_demo_data, false))
   returning id into v_id;
   return v_id;
 end; $$;
@@ -354,7 +364,7 @@ begin
   if not coalesce(_confirm, false) then raise exception 'confirm_required'; end if;
 
   -- One at a time per client, so a double tap records once.
-  select cl.id, cl.tenant_id, cl.name, cl.segment, cl.deleted_at into c from public.clients cl where cl.id = v.vclient for update;
+  select cl.id, cl.tenant_id, cl.name, cl.segment, cl.deleted_at, cl.is_demo_data into c from public.clients cl where cl.id = v.vclient for update;
   if c.id is null or c.deleted_at is not null or c.tenant_id is distinct from v.vtenant then raise exception 'not_a_portal_user'; end if;
   if c.segment is distinct from 'aged_care' then raise exception 'not_aged_care'; end if;
   v_today := (now() at time zone public.tenant_tz(c.tenant_id))::date;
@@ -371,13 +381,13 @@ begin
   v_nominee := nullif(v_signer->>'nominee_id', '')::uuid;
   insert into public.aged_care_rights_records (
     tenant_id, client_id, statement_version, given_on, copy_given, copy_format, explained, explained_how,
-    acknowledgement, received_by, received_by_name, relationship, source, family_contact_id, nominee_id, recorded_by)
+    acknowledgement, received_by, received_by_name, relationship, source, family_contact_id, nominee_id, recorded_by, is_demo_data)
   values (
     c.tenant_id, c.id, v_version, v_today, true, 'in_app', false, null, 'in_app',
     case when v_signer->>'role' = 'participant' then 'self' else 'legal_decision_maker' end,
     case when v_signer->>'role' = 'participant' then null else v_signer->>'legal_name' end,
     case when v_signer->>'role' = 'participant' then null else v_signer->>'nominee_label' end,
-    'portal', case when v_nominee is not null then v.vfamily end, v_nominee, auth.uid())
+    'portal', case when v_nominee is not null then v.vfamily end, v_nominee, auth.uid(), coalesce(c.is_demo_data, false))
   returning id into v_id;
 
   v_who := case when v_nominee is not null

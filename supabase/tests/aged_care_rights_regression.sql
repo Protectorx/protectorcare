@@ -15,6 +15,8 @@
 --   A   append-only: no client role inserts, updates or deletes a row directly; the owner cannot update, delete or
 --       truncate either (triggers), nor clear a link whose row still exists; a client with records cannot be hard
 --       deleted (by a manager through the data API or by the owner); removing a nominee contact clears the link only
+--   D   demo data: a record of a demo client is demo data, a real client's is not; "Clear demo data" removes the demo
+--       client with its records and leaves the real ones
 --   S   reads: staff, the viewer and the auditor see their organisation's records; a worker, another organisation, a
 --       portal login and anon do not
 --   P   portal: the participant and their recorded guardian acknowledge in the app (once per version, the version in
@@ -111,7 +113,10 @@ begin
     (pg_temp.id('plat'), 'platform_admin');
   insert into public.employees (tenant_id, full_name, user_id) values (ta, 'ACR Worker', pg_temp.id('worker_a'));
 
-  insert into acr_ids values ('ca', gen_random_uuid()), ('cn', gen_random_uuid()), ('cb', gen_random_uuid()), ('ca2', gen_random_uuid());
+  insert into acr_ids values ('ca', gen_random_uuid()), ('cn', gen_random_uuid()), ('cb', gen_random_uuid()), ('ca2', gen_random_uuid()),
+                            ('cd', gen_random_uuid());
+  insert into public.clients (id, tenant_id, name, segment, status, is_demo_data) values
+    (pg_temp.id('cd'), ta, 'Dora Demo', 'aged_care', 'active', true);
   insert into public.clients (id, tenant_id, name, segment, status, user_id) values
     (pg_temp.id('ca'), ta, 'Alma Aged', 'aged_care', 'active', pg_temp.id('pu')),
     (pg_temp.id('ca2'), ta, 'Bert Aged', 'aged_care', 'active', null),
@@ -176,6 +181,11 @@ begin
   perform pg_temp.expect('R15 an unknown version refused', pg_temp.acr('admin_a', pg_temp.rec('ca', null, ', null, null, null, null, null, ''no-such-version''')), 'err:22023');
   perform pg_temp.expect('R16 anon cannot run it', pg_temp.acr('anon', pg_temp.rec('ca')), 'err:42501');
   perform pg_temp.expect('R19 another organisation records its own client', pg_temp.acr('admin_b', pg_temp.rec('cb')), 'ok:');
+  perform pg_temp.expect('D1 a demo client''s record', pg_temp.acr('admin_a', pg_temp.rec('cd')), 'ok:');
+  select count(*) into n from public.aged_care_rights_records where client_id = pg_temp.id('cd') and is_demo_data;
+  if n <> 1 then insert into acr_fail values (coalesce('[D1b a demo client''s record is not demo data: ' || n || ']', '[aged_care_rights_regression.sql:175 failure (message had a NULL part)]')); end if;
+  select count(*) into n from public.aged_care_rights_records where id = pg_temp.id('r1') and not is_demo_data;
+  if n <> 1 then insert into acr_fail values ('[D1c a real client''s record is marked as demo data]'); end if;
   -- No version named: the one in force on the day, never the future one.
   select count(*) into n from public.aged_care_rights_records where id = pg_temp.id('r1') and statement_version = 'aca2024-s23';
   if n <> 1 then insert into acr_fail values ('[R20 a record without a named version did not take the one in force]'); end if;
@@ -188,8 +198,9 @@ end $$;
 
 -- ---- A: append-only -----------------------------------------------------------------------------------------------
 do $$
-declare n int;
+declare n int; v_clear jsonb; v_demo_left int; v_real_left int; v_real_before int;
 begin
+  select count(*) into v_real_before from public.aged_care_rights_records where tenant_id = pg_temp.id('ta') and not is_demo_data;
   perform pg_temp.expect('A1 direct insert refused', pg_temp.acr('admin_a', format(
     'insert into public.aged_care_rights_records (tenant_id, client_id, statement_version, given_on, copy_given, copy_format, explained, explained_how, acknowledgement, received_by, source, recorded_by) values (%L, %L, ''aca2024-s23'', current_date, true, ''printed'', true, ''in_person'', ''signed'', ''self'', ''staff'', %L)',
     pg_temp.id('ta'), pg_temp.id('ca'), pg_temp.id('admin_a'))), 'err:42501');
@@ -215,13 +226,28 @@ begin
   insert into acr_res values ('A4'), ('A5');
 
   -- A client with records cannot be hard deleted: not by a manager through the data API, not by the owner.
-  perform pg_temp.expect('A6 a manager cannot hard delete a client with records', pg_temp.acr('mgr_a', format('delete from public.clients where id = %L', pg_temp.id('ca2'))), 'err:23503');
+  perform pg_temp.expect('A6 a manager cannot hard delete a client with records', pg_temp.acr('mgr_a', format('delete from public.clients where id = %L', pg_temp.id('ca2'))), 'err:P0001:aged_care_rights_records is append-only');
   begin
     delete from public.clients where id = pg_temp.id('ca2');
     insert into acr_fail values ('[A6b the owner hard deleted a client and its records]');
-  exception when foreign_key_violation then null;
+  exception when others then
+    if sqlerrm not like '%cannot be deleted%' then insert into acr_fail values (coalesce('[A6b wrong refusal: ' || sqlerrm || ']', '[aged_care_rights_regression.sql:214 failure (message had a NULL part)]')); end if;
   end;
   insert into acr_res values ('A6b');
+  -- "Clear demo data" removes the demo client and its record, and nothing real (rolled back; results kept in variables).
+  begin
+    v_clear := public.clear_demo_data(pg_temp.id('ta'), pg_temp.id('admin_a'));
+    select count(*) into v_demo_left from public.aged_care_rights_records where client_id = pg_temp.id('cd');
+    select count(*) into v_real_left from public.aged_care_rights_records where tenant_id = pg_temp.id('ta') and not is_demo_data;
+    raise exception 'acr_undo';
+  exception when others then
+    if sqlerrm <> 'acr_undo' then v_clear := jsonb_build_object('error', sqlerrm); end if;
+  end;
+  insert into acr_res values ('D2');
+  if v_clear->>'success' is distinct from 'true' or v_demo_left is distinct from 0 or v_real_left is distinct from v_real_before then
+    insert into acr_fail values (coalesce('[D2 clearing demo data: ' || v_clear::text || ', demo records left ' || v_demo_left || ', real ' || v_real_left || ' of ' || v_real_before || ']',
+                                          '[aged_care_rights_regression.sql:229 failure (message had a NULL part)]'));
+  end if;
   -- A link may be cleared only once the row it points at is gone.
   begin
     update public.aged_care_rights_records set supersedes = null where id = pg_temp.id('r13');
@@ -252,7 +278,7 @@ begin
   perform pg_temp.expect('S6b and none of A''s', pg_temp.acr('admin_b', format('select count(*) from public.aged_care_rights_records where tenant_id = %L', pg_temp.id('ta'))), 'ok:0');
   perform pg_temp.expect('S7 the participant reads none directly', pg_temp.acr('pu', 'select count(*) from public.aged_care_rights_records'), 'ok:0');
   perform pg_temp.expect('S8 anon reads nothing', pg_temp.acr('anon', 'select count(*) from public.aged_care_rights_records'), 'err:42501');
-  if n_all < 4 then insert into acr_fail values (coalesce('[S0 expected at least 4 records of tenant A, found ' || n_all || ']', '[aged_care_rights_regression.sql:225 failure (message had a NULL part)]')); end if;
+  if n_all < 5 then insert into acr_fail values (coalesce('[S0 expected at least 5 records of tenant A, found ' || n_all || ']', '[aged_care_rights_regression.sql:225 failure (message had a NULL part)]')); end if;
 end $$;
 
 -- ---- P: the portal ------------------------------------------------------------------------------------------------
@@ -431,7 +457,7 @@ begin
     fails := fails || coalesce(r.msg || ' ', '[aged_care_rights_regression.sql:374 failure (message had a NULL part)]');
   end loop;
   select count(*) into n from acr_res;
-  if n < 75 then
+  if n < 80 then
     fails := fails || coalesce('[only ' || n || ' probes ran]', '[aged_care_rights_regression.sql:378 failure (message had a NULL part)]');
   end if;
   if fails is distinct from '' then
