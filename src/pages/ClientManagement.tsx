@@ -44,6 +44,7 @@ import { AnaccFundingTab } from "@/components/client-management/AnaccFundingTab"
 import SahPriceGuideTab from "@/components/client-management/SahPriceGuideTab";
 import { RnCoverageTab } from "@/components/client-management/RnCoverageTab";
 import { AgedCareClaimsTab } from "@/components/client-management/AgedCareClaimsTab";
+import SahStatementsTab from "@/components/client-management/SahStatementsTab";
 import { StarRatingsTab } from "@/components/client-management/StarRatingsTab";
 import { QfrReportTab } from "@/components/client-management/QfrReportTab";
 import { DexReportTab } from "@/components/client-management/DexReportTab";
@@ -127,6 +128,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "pricing", label: "Price Guide", icon: BookOpen },
       { id: "residential_funding", label: "Residential Funding", icon: DollarSign, agedCareOnly: true, residentialOnly: true },
       { id: "aged_care_claims", label: "SaH Claims", icon: Receipt, agedCareOnly: true },
+      { id: "sah_statements", label: "SaH Statements", icon: FileText, agedCareOnly: true },
       { id: "qfr", label: "QFR (GPMS)", icon: FileText, agedCareOnly: true },
       { id: "dex", label: "DEX Reporting", icon: BarChart3, agedCareOnly: true },
       { id: "hcp_upload", label: "HCP Price Upload", icon: Upload },
@@ -281,6 +283,7 @@ export default function ClientManagement() {
       case "pricing": return legacySegment === "ndis" ? <NDISPriceGuide /> : <SahPriceGuideTab />;
       case "residential_funding": return <AnaccFundingTab />;
       case "aged_care_claims": return <AgedCareClaimsTab />;
+      case "sah_statements": return <SahStatementsTab />;
       case "qfr": return <QfrReportTab />;
       case "dex": return <DexReportTab />;
       case "ndis_bookings": return <NDISServiceBookings />;

@@ -37,9 +37,9 @@ begin
     on conflict do nothing;
   insert into public.employees (tenant_id, user_id, full_name, is_active) values (v_a, v_worker, 'SaHS Worker', true) returning id into v_emp;
 
-  -- P: full pensioner class, an email, a portal login, and a name that must be escaped in the HTML.
+  -- P: full pensioner class, an email, a portal login, and a name that must be escaped in the HTML (& and ").
   insert into public.clients (tenant_id, name, segment, status, means_test_class, email, user_id)
-  values (v_a, 'Pat <b>Bold</b>', 'aged_care', 'active', 'full_pensioner', 'pat@example.test', v_puser) returning id into v_p;
+  values (v_a, 'Pat "P" Brown & Sons', 'aged_care', 'active', 'full_pensioner', 'pat@example.test', v_puser) returning id into v_p;
   -- N: no means-test class and no email (participant rates only).
   insert into public.clients (tenant_id, name, segment, status) values (v_a, 'Nell NoEmail', 'aged_care', 'active') returning id into v_n;
   insert into public.clients (tenant_id, name, segment, status, means_test_class) values (v_a, 'Quin Unclaimed', 'aged_care', 'active', 'full_pensioner') returning id into v_q;
@@ -227,7 +227,7 @@ begin
      or (v_nov->'period'->>'issue_by')::date is distinct from date '2026-12-31' then
     fails := fails || coalesce(format('[S4 November blockers, warnings and due date: %s] ', jsonb_build_object('b', v_nov->'blockers', 'w', v_nov->'warnings', 'p', v_nov->'period')), '[sah_contribution_statements_regression.sql:228 failure (message had a NULL part)]');
   end if;
-  if position('Pat &lt;b&gt;Bold&lt;/b&gt;' in v_nov->>'html') = 0 or position('<b>Bold' in v_nov->>'html') > 0
+  if position('Pat &quot;P&quot; Brown &amp; Sons' in v_nov->>'html') = 0 or position('Brown & Sons' in v_nov->>'html') > 0
      or position('Assistance with self-care' in v_nov->>'html') = 0 or position('Refund: personal care charged in error' in v_nov->>'html') = 0 then
     fails := fails || coalesce('[S5 the statement HTML escapes the name and lists the services and the adjustment] ', '[sah_contribution_statements_regression.sql:232 failure (message had a NULL part)]');
   end if;

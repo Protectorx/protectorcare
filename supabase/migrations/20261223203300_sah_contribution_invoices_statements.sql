@@ -474,7 +474,7 @@ declare
   v_rows text := '';
   v_adj text := '';
   s jsonb;
-  f jsonb := _p->'funding';
+  f jsonb := nullif(_p->'funding', 'null'::jsonb);  -- JSON null (no budget recorded) is not SQL NULL
   d date;
   v_title text;
 begin
