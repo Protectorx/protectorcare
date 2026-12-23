@@ -15,7 +15,8 @@
 --      organisation assign a worker, end the assignment (is_active = false), re-activate it and delete a row; the
 --      worker's is_my_client() follows each step
 --   T  ties still hold for staff: no row for another organisation, or naming another organisation's client or
---      employee, by insert or update
+--      employee, by insert or update; an update or delete with no filter (where the read policy does not apply)
+--      reaches only the organisation's rows for staff and none for a worker
 --   R  reading is unchanged: a worker still reads their own assignment, staff read the organisation's, tenant B reads
 --      none of tenant A's
 --   H  shifts: a worker cannot insert a shift (cancelled, scheduled, or by upsert) for themselves, on any client, and
@@ -299,6 +300,15 @@ begin
     pg_temp.sa_try(pg_temp.sa('mgr'), format('update public.client_assignments set is_active = false where id = %L', a_ebcb)), 'rows:0');
   perform pg_temp.sa_expect('T the manager deletes tenant B''s assignment',
     pg_temp.sa_try(pg_temp.sa('mgr'), format('delete from public.client_assignments where id = %L', a_ebcb)), 'rows:0');
+  -- with no filter the read policy is not applied, so these show the write policies' own organisation check
+  perform pg_temp.sa_expect('T an update with no filter reaches only the organisation''s rows',
+    pg_temp.sa_try(pg_temp.sa('mgr'), 'update public.client_assignments set is_active = false'), 'rows:2');
+  perform pg_temp.sa_expect('T a delete with no filter reaches only the organisation''s rows',
+    pg_temp.sa_try(pg_temp.sa('mgr'), 'delete from public.client_assignments'), 'rows:2');
+  perform pg_temp.sa_expect('T a worker''s update with no filter reaches nothing',
+    pg_temp.sa_try(pg_temp.sa('w1'), 'update public.client_assignments set is_active = true'), 'rows:0');
+  perform pg_temp.sa_expect('T a worker''s delete with no filter reaches nothing',
+    pg_temp.sa_try(pg_temp.sa('w1'), 'delete from public.client_assignments'), 'rows:0');
   perform pg_temp.sa_expect('T tenant B''s manager still manages their own',
     pg_temp.sa_try(pg_temp.sa('mgrb'), format('update public.client_assignments set is_active = false where id = %L', a_ebcb)), 'rows:1');
 
@@ -427,7 +437,7 @@ begin
   for r in select msg from sa_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 145 then
+  if v_n is null or v_n < 150 then
     fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)), '[client_assignments_write_scope_regression.sql: the probe count message had a NULL part]');
   end if;
   if fails is distinct from '' then
