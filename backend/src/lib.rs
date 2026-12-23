@@ -17,6 +17,8 @@ mod mail;
 mod net;
 mod payslip;
 mod print_html;
+pub mod provider_register;
+pub mod rate_watch;
 pub mod rest;
 pub mod routes;
 mod s3;
@@ -33,6 +35,7 @@ mod templates;
 mod tracked_email;
 pub mod webhooks;
 mod worker_auth;
+pub mod workflows;
 
 use axum::http::{HeaderName, HeaderValue, Method, header};
 use sqlx::PgPool;

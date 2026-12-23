@@ -21,6 +21,7 @@ mod portal_document;
 mod price_catalogue;
 mod price_guide;
 mod print_document;
+mod provider_register;
 mod public_api;
 mod qualification_link;
 mod rate_limit;
@@ -93,6 +94,8 @@ pub fn router() -> Router<AppState> {
         .route("/submit-super-batch", post(super_batch::handle))
         .route("/fetch-ndis-price-guide", post(price_guide::handle))
         .route("/submit-demo-request", post(demo_request::handle))
+        // reads its request itself (at most `SMALL_REQUEST_BYTES`), once the caller has been checked
+        .route("/refresh-provider-register", post(provider_register::handle))
         // The public forms: reads its request itself, within its own limits (a 10 MB document at most).
         .route(
             "/submit-form",

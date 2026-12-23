@@ -21,6 +21,10 @@
 //! - the customer is told that an address was not allowed, never which internal address a name led to;
 //! - the receiver's answer is not read beyond its status.
 //!
+//! The same safeguards serve the other requests the service makes to addresses it is given rather than ones
+//! fixed in its code (`fetch_public`, `post_public`): the provider registers a platform administrator points it
+//! at, a workflow's webhook, the NDIS pricing page.
+//!
 //! **One organisation cannot hold up another's deliveries**: a run takes at most a few deliveries per endpoint
 //! and per organisation, the queue of an endpoint that is off is parked in one step and takes no place in a
 //! run, the body is sent as the database holds it (never parsed here, so no payload can fail the whole run),
@@ -305,6 +309,26 @@ pub fn signature(secret: &str, timestamp: i64, nonce: &str, body: &str) -> Strin
     )
 }
 
+/// A client of its own for one request: no proxy from the environment, no redirect followed, nothing retried, and
+/// (when `pinned`) connecting only to the addresses that were checked, whatever the name says a moment later.
+fn pinned_client(
+    pinned: Option<&(String, Vec<SocketAddr>)>,
+    plain_http: bool,
+    timeout: Duration,
+) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(timeout)
+        .https_only(!plain_http);
+    if let Some((host, addresses)) = pinned {
+        builder = builder.resolve_to_addrs(host, addresses);
+    }
+    builder.build().map_err(|_| "could not prepare the request".to_string())
+}
+
 /// Make the request. `Ok` is the receiver's status; `Err` is why there was none.
 async fn send(
     url: reqwest::Url,
@@ -315,20 +339,7 @@ async fn send(
 ) -> Result<u16, String> {
     // A client of its own for each delivery: no connection, and nothing learnt from one receiver, is carried
     // to the next.
-    let mut builder = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never())
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(SEND_TIMEOUT)
-        .https_only(!plain_http);
-    if let Some((host, addresses)) = &pinned {
-        // the request goes to the addresses that were checked, whatever the name says a moment later
-        builder = builder.resolve_to_addrs(host, addresses);
-    }
-    let client = builder
-        .build()
-        .map_err(|_| "could not prepare the request".to_string())?;
+    let client = pinned_client(pinned.as_ref(), plain_http, SEND_TIMEOUT)?;
     let mut request = client.post(url).header("content-type", "application/json").body(body);
     for (name, value) in headers {
         request = request.header(name, value);
@@ -339,6 +350,142 @@ async fn send(
         Err(e) if e.is_timeout() => Err("timed out".into()),
         Err(e) if e.is_connect() => Err("could not connect".into()),
         Err(_) => Err("request failed".into()),
+    }
+}
+
+/// Why a request to an address outside, made the way a webhook is sent (`fetch_public`, `post_public`), was not
+/// made or not answered. Every reason is in the service's own words: never a library's, and never anything the
+/// other side sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outbound {
+    /// Not an address the service may call (not `https`, not public, or a name that resolves to an address that
+    /// is not public), here or at a redirect. The reason is for the operator's log: which internal address a name
+    /// led to is not for whoever configured it.
+    Blocked(String),
+    /// The name did not resolve just now.
+    Unresolved,
+    /// Asked, and no usable answer: "HTTP 404", "timed out", "answer too large" and the like.
+    Failed(String),
+}
+
+/// Redirects `fetch_public` follows, each to an address checked as the first was.
+pub const MAX_REDIRECTS: usize = 3;
+
+/// How a request that was made failed, in the service's own words.
+fn failure(e: &reqwest::Error) -> Outbound {
+    Outbound::Failed(
+        if e.is_timeout() {
+            "timed out"
+        } else if e.is_connect() {
+            "could not connect"
+        } else {
+            "request failed"
+        }
+        .into(),
+    )
+}
+
+/// `GET` an address on the public internet, with the safeguards a webhook has (only `https`, no credentials, no
+/// internal names; the name resolved once, every address it gives public, and the request made to exactly
+/// those). A redirect is followed, at most `MAX_REDIRECTS` times, only to an address that passes the same checks
+/// and is resolved and pinned again. Only a 200 is an answer; it is read up to `max_bytes` (more is a failure,
+/// never a cut-off file), and the whole of it, redirects included, must arrive within `timeout`.
+pub async fn fetch_public(
+    raw: &str,
+    network: Option<&TestNetwork>,
+    headers: &[(&'static str, &str)],
+    max_bytes: usize,
+    timeout: Duration,
+) -> Result<Vec<u8>, Outbound> {
+    let fetch = async {
+        let mut address = raw.trim().to_string();
+        for _ in 0..=MAX_REDIRECTS {
+            let (url, pinned, plain_http) = match destination(&address, network).await {
+                Destination::Go {
+                    url,
+                    pinned,
+                    plain_http,
+                } => (url, pinned, plain_http),
+                Destination::Blocked(why) => return Err(Outbound::Blocked(why)),
+                Destination::Unresolved => return Err(Outbound::Unresolved),
+            };
+            let client = pinned_client(pinned.as_ref(), plain_http, timeout).map_err(Outbound::Failed)?;
+            let mut request = client.get(url);
+            for (name, value) in headers {
+                request = request.header(*name, *value);
+            }
+            let mut response = request.send().await.map_err(|e| failure(&e))?;
+            let status = response.status().as_u16();
+            if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                // Where it says to go, read against the address as it was written (not the one a test stood
+                // in for it), and then checked from the start like any other.
+                let next = response
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|to| reqwest::Url::parse(&address).ok()?.join(to).ok());
+                let Some(next) = next else {
+                    return Err(Outbound::Failed(format!("HTTP {status} redirect with nowhere to go")));
+                };
+                address = next.to_string();
+                continue;
+            }
+            if status != 200 {
+                return Err(Outbound::Failed(format!("HTTP {status}")));
+            }
+            if response.content_length().is_some_and(|n| n > max_bytes as u64) {
+                return Err(Outbound::Failed("answer too large".into()));
+            }
+            // read piece by piece, so that an answer with no stated length cannot be larger than is allowed either
+            let mut answer = Vec::new();
+            loop {
+                match response.chunk().await {
+                    Ok(Some(piece)) => {
+                        if answer.len() + piece.len() > max_bytes {
+                            return Err(Outbound::Failed("answer too large".into()));
+                        }
+                        answer.extend_from_slice(&piece);
+                    }
+                    Ok(None) => return Ok(answer),
+                    Err(e) => return Err(failure(&e)),
+                }
+            }
+        }
+        Err(Outbound::Failed(format!("more than {MAX_REDIRECTS} redirects")))
+    };
+    tokio::time::timeout(timeout, fetch)
+        .await
+        .unwrap_or_else(|_| Err(Outbound::Failed("timed out".into())))
+}
+
+/// `POST` a JSON body to an address on the public internet, with the safeguards a webhook has (see
+/// `fetch_public`). A redirect is never followed: it is the receiver's answer. `Ok` is the receiver's status; its
+/// answer is not read beyond that.
+pub async fn post_public(
+    raw: &str,
+    network: Option<&TestNetwork>,
+    headers: Vec<(&'static str, String)>,
+    body: String,
+    timeout: Duration,
+) -> Result<u16, Outbound> {
+    let (url, pinned, plain_http) = match destination(raw, network).await {
+        Destination::Go {
+            url,
+            pinned,
+            plain_http,
+        } => (url, pinned, plain_http),
+        Destination::Blocked(why) => return Err(Outbound::Blocked(why)),
+        Destination::Unresolved => return Err(Outbound::Unresolved),
+    };
+    let client = pinned_client(pinned.as_ref(), plain_http, timeout).map_err(Outbound::Failed)?;
+    let mut request = client.post(url).header("content-type", "application/json").body(body);
+    for (name, value) in headers {
+        request = request.header(name, value);
+    }
+    match tokio::time::timeout(timeout, request.send()).await {
+        Ok(Ok(response)) => Ok(response.status().as_u16()),
+        Ok(Err(e)) => Err(failure(&e)),
+        Err(_) => Err(Outbound::Failed("timed out".into())),
     }
 }
 

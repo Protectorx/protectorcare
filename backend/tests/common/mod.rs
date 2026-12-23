@@ -71,6 +71,7 @@ pub fn config() -> Config {
         preview_api_key: None,
         environment: "test".into(),
         allow_demo_seed: false,
+        test_network: None,
     }
 }
 
