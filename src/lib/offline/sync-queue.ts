@@ -17,7 +17,7 @@ const OWNER_STATUS = "[owner_user_id+status]";
  */
 export async function enqueueWrite(params: {
   table: string;
-  action: "insert" | "update";
+  action: "insert" | "update" | "rpc";
   payload: QueuedPayload;
   tempId: string;
   dependsOn?: string;
@@ -206,12 +206,18 @@ export async function retryFailedItem(tempId: string): Promise<boolean> {
 
 /** Device-wide on purpose (see the note at the top). */
 export async function hasShiftPendingCompletion(shiftId: string): Promise<boolean> {
-  const items = await offlineDb.syncQueue
+  // A queued complete_shift call (SEC9), or a direct completed write queued before that change on this device.
+  const rpc = await offlineDb.syncQueue
+    .where("table")
+    .equals("complete_shift")
+    .and(item => item.status !== "synced" && item.action === "rpc" && item.payload?.p_shift_id === shiftId)
+    .count();
+  const legacy = await offlineDb.syncQueue
     .where("table")
     .equals("client_shifts")
     .and(item => item.status !== "synced" && item.payload?.id === shiftId && item.payload?.status === "completed")
     .count();
-  return items > 0;
+  return rpc + legacy > 0;
 }
 
 export async function resolveServerId(tempId: string): Promise<string | undefined> {

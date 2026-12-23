@@ -139,6 +139,7 @@ jobs:
             fix_first_hardening_regression.sql \
             roster_flags_regression.sql \
             missed_checkin_sick_call_regression.sql \
+            shift_completion_rpc_regression.sql \
             care_plan_intake_regression.sql \
             service_agreement_register_regression.sql \
             plan_reviews_regression.sql \

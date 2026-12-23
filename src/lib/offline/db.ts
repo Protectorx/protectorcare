@@ -94,8 +94,9 @@ export type QueuedPayload = { id?: string; status?: string; [column: string]: un
 export interface SyncQueueItem {
   id?: number;
   temp_id: string;
+  /** The table written, or for action "rpc" the server function called (SEC9: complete_shift). */
   table: string;
-  action: "insert" | "update";
+  action: "insert" | "update" | "rpc";
   payload: QueuedPayload;
   owner_user_id?: string;
   created_at: string;

@@ -21,8 +21,9 @@ import {
 } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
 import { recordKmReimbursement, getKmRateForDate } from "@/lib/km-reimbursement";
-import { enqueueWrite, hasShiftPendingCompletion } from "@/lib/offline/sync-queue";
-import { completionBillingToast, type CompletionBill } from "@/lib/billing-week";
+import { enqueueWrite, hasShiftPendingCompletion, resolveServerId } from "@/lib/offline/sync-queue";
+import { completionBillingToast } from "@/lib/billing-week";
+import { completeShiftOnServer, queueShiftCompletion, type ShiftCompletionResult } from "@/lib/shift-completion";
 import { createAgedCareServiceRecord } from "@/lib/automations/agedcare-service-record";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { emitEvent } from "@/lib/event-bus";
@@ -30,7 +31,7 @@ import { cacheFileLocally } from "@/lib/offline/file-cache";
 import { offlineDb } from "@/lib/offline/db";
 import { processSyncQueue } from "@/lib/offline/sync-engine";
 import { SyncStatusBadge } from "@/components/OfflineIndicator";
-import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
+import { dbUntyped } from "@/integrations/supabase/db";
 import { formatDate, formatDateTime } from "@/lib/display-format";
 import { todayIso } from "@/lib/rn-coverage-week";
 import { isNoteTooVague } from "@/lib/shift-note-validation";
@@ -937,37 +938,16 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
         });
       }
 
-      // 5. Shift status update — do DIRECTLY when online so invoice generation can read it
-      if (navigator.onLine) {
-        await updateMutation("client_shifts", shiftId, {
-          status: "completed",
-          compliance_status: "completed",
-          completed_at: now,
-          updated_at: now,
-        });
-      } else {
-        const shiftUpdateTempId = crypto.randomUUID();
-        await enqueueWrite({
-          table: "client_shifts",
-          action: "update",
-          payload: {
-            id: shiftId,
-            status: "completed",
-            compliance_status: "completed",
-            completed_at: now,
-            updated_at: now,
-          },
-          tempId: shiftUpdateTempId,
-          dependsOn: recordTempId,
-          userId: user?.id,
-          tenantId: tenantId!,
-          shiftId,
-        });
-      }
-
-      // Process sync queue for compliance records before invoicing
+      // 5. Complete the shift on the server (SEC9). complete_shift checks the visit is evidenced (a closed
+      // attendance, or this completion form), records which, and bills it; a browser can no longer write a shift as
+      // completed. Online it runs once the form above has synced; offline it is queued behind the form and runs when
+      // the device reconnects.
+      let completion: ShiftCompletionResult | null = null;
       if (navigator.onLine) {
         await processSyncQueue();
+        completion = await completeShiftOnServer(shiftId, (await resolveServerId(recordTempId)) ?? null);
+      } else {
+        await queueShiftCompletion({ shiftId, recordTempId, userId: user?.id, tenantId: tenantId! });
       }
 
       // Fetch actual attendance hours
@@ -986,8 +966,8 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
         }
       }
 
-      // Auto-generate invoice INSIDE mutationFn after shift is committed
-      if (navigator.onLine && shift && tenantId && user?.id) {
+      // After the server completed and billed the shift: the aged care service record, the billing toast, the event
+      if (navigator.onLine && completion && shift && tenantId && user?.id) {
         let workedHrs: number;
         if (actualWorkedHours && actualWorkedHours > 0) { workedHrs = actualWorkedHours; }
         else {
@@ -1003,11 +983,10 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
 
         const shiftSegment = shift.segment || shift.clients?.segment || "ndis";
         try {
-          // Everyone — worker or manager — bills through the server chain (bill_my_completed_shift →
-          // bill_completed_shift): the shift becomes a line on its participant's weekly invoice.
+          // Everyone — worker or manager — is billed by complete_shift, through the server chain
+          // (bill_completed_shift): the shift becomes a line on its participant's weekly invoice.
           if (shiftSegment === "aged_care") await createAgedCareServiceRecord(tenantId, user.id, shiftPayload);
-          const { data: bill, error: billErr } = await dbRpc<CompletionBill>("bill_my_completed_shift", { _shift_id: shiftId });
-          if (billErr) throw new Error(billErr.message);
+          const bill = completion.bill ?? null;
           // A visit that wasn't billed is explained in From Shifts' words (refusalText), never as a raw reason code.
           const billToast = completionBillingToast(bill, shift.clients?.name);
           if (billToast?.tone === "warning") toast.warning(billToast.message, { description: billToast.description });
