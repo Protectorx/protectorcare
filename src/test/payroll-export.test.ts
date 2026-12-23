@@ -48,7 +48,9 @@ function priceLines(lines: PayLine[], rate: SchadsRate, isCasual: boolean): numb
       case "night_loading": total += l.units * b * rate.night_loading; break;
       case "overtime_first_2h": total += l.units * b * rate.overtime_first_2h_multiplier; break;
       case "overtime_after_2h": total += l.units * b * rate.overtime_after_2h_multiplier; break;
-      case "weekly_overtime_topup": total += l.units * b * rate.overtime_first_2h_multiplier; break;
+      // The pay run's weeklyOvertimeTopUp: only the premium over the ordinary rate already paid (P14).
+      case "weekly_overtime_topup": total += l.units * b * Math.max(0, rate.overtime_first_2h_multiplier - (1 + cc)); break;
+      case "weekly_overtime_topup_after_2h": total += l.units * b * Math.max(0, rate.overtime_after_2h_multiplier - (1 + cc)); break;
       case "sleepover_allowance": total += l.units * rate.sleepover_allowance; break;
       case "broken_shift_1_break": total += l.units * brokenShiftAllowanceFor(rate, 1); break;
       case "broken_shift_2_breaks": total += l.units * brokenShiftAllowanceFor(rate, 2); break;
@@ -286,7 +288,8 @@ describe("sleepover banding is in the organisation's timezone, not the browser's
       ctx({ timeZone: "Australia/Perth", sleepoverPeriodsByShift: new Map([["s", periods]]) }));
     expect(units(w.lines, "saturday")).toBeCloseTo(1.5, 10);
     expect(units(w.lines, "sunday")).toBe(0);
-    expect(units(w.lines, "evening_loading")).toBeCloseTo(1.5, 10);
+    // Saturday evening: the Saturday rate replaces the evening loading (SCHADS cl. 26.2)
+    expect(units(w.lines, "evening_loading")).toBe(0);
   });
 });
 
@@ -318,11 +321,11 @@ describe("categoriseWorker: broken shifts are one allowance per day", () => {
 });
 
 describe("categoriseWorker: weekly overtime top-up", () => {
-  it("six 7-hour shifts (42h, no daily overtime) top up the 4 hours over 38 on the last day", () => {
+  it("six 7-hour shifts (42h, no daily overtime) top up the 4 hours over 38 on the last day: 2 + 2 after", () => {
     const att = [0, 1, 2, 3, 4].map((d) => row(addDays(MON, d), "08:00", "15:00", 7)).concat([row(addDays(MON, 5), "08:00", "15:00", 7)]);
     const r = categoriseWorker(worker([{ weekStart: MON, attendance: att }]), ctx());
-    expect(units(r.lines, "weekly_overtime_topup")).toBeCloseTo(4, 10);
-    expect(units(r.lines, "weekly_overtime_topup", addDays(MON, 5))).toBeCloseTo(4, 10);
+    expect(units(r.lines, "weekly_overtime_topup", addDays(MON, 5))).toBeCloseTo(2, 10);
+    expect(units(r.lines, "weekly_overtime_topup_after_2h", addDays(MON, 5))).toBeCloseTo(2, 10);
   });
   it("daily overtime already booked counts against the weekly excess", () => {
     const att = [0, 1, 2, 3, 4].map((d) => row(addDays(MON, d), "08:00", "16:00", 8)); // 40h, 2h daily OT
@@ -330,28 +333,26 @@ describe("categoriseWorker: weekly overtime top-up", () => {
     expect(units(r.lines, "weekly_overtime_topup")).toBe(0);
     expect(units(r.lines, "overtime_first_2h")).toBeCloseTo(2, 10);
   });
-  it("gives the same top-up hours the pay run adds for a one-week period", () => {
-    // The pay run (payroll-engine.ts): missing OT = sum of weekly excess over 38h - daily OT booked,
-    // paid at base x overtime_first_2h_multiplier. For one week the two agree on the hours.
+  it("prices the weekly top-up as the pay run's weeklyOvertimeTopUp does: the premium only", () => {
+    // payroll-engine.ts weeklyOvertimeTopUp: 4 h over 38 with no daily overtime = 2 h x 50% + 2 h x 100% of base.
     const att = [0, 1, 2, 3, 4, 5].map((d) => row(addDays(MON, d), "08:00", "15:00", 7));
     const r = categoriseWorker(worker([{ weekStart: MON, attendance: att }]), ctx());
-    const payRunMissingOt = Math.max(0, 42 - 38) - 0;
-    const topUp = r.lines.filter((l) => l.category === "weekly_overtime_topup");
-    expect(priceLines(topUp, FTPT, false)).toBeCloseTo(payRunMissingOt * FTPT.base_hourly_rate * FTPT.overtime_first_2h_multiplier, 6);
+    const topUp = r.lines.filter((l) => l.category === "weekly_overtime_topup" || l.category === "weekly_overtime_topup_after_2h");
+    expect(priceLines(topUp, FTPT, false)).toBeCloseTo(2 * FTPT.base_hourly_rate * 0.5 + 2 * FTPT.base_hourly_rate * 1.0, 6);
   });
   it("tests 38 hours per local Monday-to-Sunday week, not per timesheet (whose weeks start at midnight UTC)", () => {
     // One timesheet (UTC week) holding Mon-Sat 7h shifts and the NEXT Monday 09:00-17:00 local:
     // local week one has 42h (4h top-up); the Monday belongs to local week two (8h, no top-up).
     const att = [0, 1, 2, 3, 4, 5].map((d) => row(addDays(MON, d), "08:00", "15:00", 7)).concat([row(addDays(MON, 7), "09:00", "17:00", 8)]);
     const r = categoriseWorker(worker([{ weekStart: MON, attendance: att }]), ctx());
-    expect(units(r.lines, "weekly_overtime_topup")).toBeCloseTo(4, 10);
-    expect(units(r.lines, "weekly_overtime_topup", addDays(MON, 5))).toBeCloseTo(4, 10);
+    expect(units(r.lines, "weekly_overtime_topup") + units(r.lines, "weekly_overtime_topup_after_2h")).toBeCloseTo(4, 10);
+    expect(units(r.lines, "weekly_overtime_topup", addDays(MON, 5))).toBeCloseTo(2, 10);
   });
   it("is worked out per week, not netted across the period", () => {
     const heavy = [0, 1, 2, 3, 4, 5].map((d) => row(addDays(MON, d), "08:00", "15:00", 7)); // 42h, no OT
     const otWeek = [7, 8].map((d) => row(addDays(MON, d), "06:00", "18:00", 12));          // 24h, 8.8h daily OT
     const r = categoriseWorker(worker([{ weekStart: MON, attendance: heavy }, { weekStart: addDays(MON, 7), attendance: otWeek }]), ctx());
-    expect(units(r.lines, "weekly_overtime_topup")).toBeCloseTo(4, 10);
+    expect(units(r.lines, "weekly_overtime_topup") + units(r.lines, "weekly_overtime_topup_after_2h")).toBeCloseTo(4, 10);
   });
 });
 

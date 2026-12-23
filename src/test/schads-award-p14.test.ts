@@ -1,0 +1,222 @@
+// @vitest-environment node
+/**
+ * P14: four suspected pay engine errors, checked against the SCHADS award (MA000100, consolidated to 1 Dec 2026,
+ * PR814259; cl. 25, 28, 29 as varied by PR798459 from 1 Jun 2026) and fixed where the award is clear. Amounts use
+ * the Level 2.1 permanent disability rate $36.22/h and the $62.87 sleepover allowance (src/lib/rates-engine.ts,
+ * recorded there as verified against the FWO pay guide of 1 Sep 2026).
+ *
+ *   1. Weekend and public holiday rates replace the evening/night shift loadings (cl. 26.2, cl. 34.2).
+ *   2. Hours over 38 in a week are paid the overtime rate IN PLACE of the ordinary rate (cl. 28.1): only the premium
+ *      is added, per week (it used to add the full 150% on top: 250% in all).
+ *   3. One sleepover is paid once, however many attendance records it has (cl. 25.7(d): "for each night").
+ *   4. The pay period, like the timesheet week, is the organisation's own days (local midnight), not UTC days.
+ */
+process.env.TZ = "Australia/Sydney";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { calculateSchadsPay, calculateSleepoverPayByDate, getDayType, type SchadsRate } from "@/lib/schads-engine";
+import { RATES } from "@/lib/rates-engine";
+
+const L21: SchadsRate = {
+  id: "l21", classification_level: 2, pay_point: 1, description: "SACS L2.1", stream: "sacs", employment_type: "full_time_part_time",
+  base_hourly_rate: RATES.schads.base["L2.1"], saturday_multiplier: 1.5, sunday_multiplier: 2, public_holiday_multiplier: 2.5,
+  evening_loading: 0.125, night_loading: 0.15, overtime_first_2h_multiplier: 1.5, overtime_after_2h_multiplier: 2,
+  sleepover_allowance: RATES.schads.sleepoverAllowance, broken_shift_allowance: 21.81, broken_shift_allowance_2br: 28.87,
+};
+
+describe("the award figures the tests rest on", () => {
+  it("Level 2.1 permanent $36.22/h and the sleepover allowance $62.87 (FWO pay guide 1 Sep 2026)", () => {
+    expect(L21.base_hourly_rate).toBe(36.22);
+    expect(L21.sleepover_allowance).toBe(62.87);
+  });
+});
+
+describe("1. weekend and public holiday rates replace the shift loadings (cl. 26.2, 34.2)", () => {
+  it("Saturday 14:00-22:00 pays 150% with no evening loading: $434.64 (was $451.84)", () => {
+    const r = calculateSchadsPay(L21, 8, "saturday", "14:00", "22:00", 7.6, false, false, false);
+    expect(r.loadingAmount).toBe(0);
+    // 7.6 h x 36.22 x 1.5 = 412.908, plus 0.4 h overtime x 36.22 x 1.5 = 21.732
+    expect(r.totalPay).toBe(434.64);
+  });
+  it("the same weekday shift still carries its evening loading: $314.21", () => {
+    const r = calculateSchadsPay(L21, 8, "weekday", "14:00", "22:00", 7.6, false, false, false);
+    // 7.6 x 36.22 = 275.272; evening 4 h x 7.6/8 x 36.22 x 12.5% = 17.2045; overtime 21.732
+    expect(r.totalPay).toBe(314.21);
+  });
+  it("Sunday 18:00-23:00 pays 200% with no evening loading: $362.20", () => {
+    expect(calculateSchadsPay(L21, 5, "sunday", "18:00", "23:00", 7.6, false, false, false).totalPay).toBe(362.2);
+  });
+  it("a public holiday night 22:00-06:00 pays 250% with no evening or night loading", () => {
+    const r = calculateSchadsPay(L21, 8, "public_holiday", "22:00", "06:00", 7.6, false, false, false);
+    expect(r.loadingAmount).toBe(0);
+    // 7.6 x 36.22 x 2.5 = 688.18, plus 0.4 h overtime at the engine's 150% (a separate owner question)
+    expect(r.totalPay).toBe(709.91);
+  });
+  it("a casual on a permanent row: Saturday 175% and still no loading", () => {
+    // 4 h x 36.22 x (1.5 + 0.25) = 253.54
+    expect(calculateSchadsPay(L21, 4, "saturday", "18:00", "22:00", 7.6, false, false, true).totalPay).toBe(253.54);
+  });
+  it("sleepover active time on Saturday evening and Sunday morning takes the day rates only: $157.95 (was $165.42)", () => {
+    const bands = new Map([
+      ["2026-07-11", { nightHours: 0, eveningHours: 0.75, normalHours: 0, totalHours: 0.75 }],
+      ["2026-07-12", { nightHours: 0.75, eveningHours: 0, normalHours: 0, totalHours: 0.75 }],
+    ]);
+    const r = calculateSleepoverPayByDate(L21, bands, (d) => getDayType(d, []), false);
+    // 0.75 x 36.22 x 1.5 + 0.75 x 36.22 x 2 + 62.87
+    expect(r.loadingAmount).toBe(0);
+    expect(r.totalPay).toBe(157.95);
+  });
+  it("a weekday sleepover keeps its night loading", () => {
+    const bands = new Map([["2026-07-08", { nightHours: 1, eveningHours: 0, normalHours: 0, totalHours: 1 }]]);
+    // 1 x 36.22 + 1 x 36.22 x 15% + 62.87 = 104.523
+    expect(calculateSleepoverPayByDate(L21, bands, (d) => getDayType(d, []), false).totalPay).toBe(104.52);
+  });
+});
+
+describe("2. weeklyOvertimeTopUp: the overtime premium only, per week (cl. 28.1)", () => {
+  it("2 hours over 38 already paid at ordinary time get 50% more: $36.22 (was $108.66)", async () => {
+    const { weeklyOvertimeTopUp } = await import("@/lib/payroll-engine");
+    expect(weeklyOvertimeTopUp({ "2026-W28": 40 }, {}, L21, false)).toEqual([{ week: "2026-W28", missing: 2, amount: 36.22 }]);
+  });
+  it("past the first 2 hours the premium is 100%: 4 hours over 38 = $108.66 (was $217.32)", async () => {
+    const { weeklyOvertimeTopUp } = await import("@/lib/payroll-engine");
+    // 2 x 36.22 x 0.5 + 2 x 36.22 x 1.0
+    expect(weeklyOvertimeTopUp({ "2026-W28": 42 }, {}, L21, false)[0].amount).toBe(108.66);
+  });
+  it("daily overtime already booked in the week is not paid again", async () => {
+    const { weeklyOvertimeTopUp } = await import("@/lib/payroll-engine");
+    expect(weeklyOvertimeTopUp({ "2026-W28": 40 }, { "2026-W28": 2 }, L21, false)).toEqual([]);
+    // 42 h with 1.5 h of daily overtime: 2.5 h more, 2 at 50% and 0.5 at 100% = 36.22 + 18.11
+    expect(weeklyOvertimeTopUp({ "2026-W28": 42 }, { "2026-W28": 1.5 }, L21, false)[0]).toEqual({ week: "2026-W28", missing: 2.5, amount: 54.33 });
+  });
+  it("is worked out week by week, never netted across the pay period", async () => {
+    const { weeklyOvertimeTopUp } = await import("@/lib/payroll-engine");
+    const r = weeklyOvertimeTopUp({ "2026-W28": 40, "2026-W29": 30 }, { "2026-W29": 3 }, L21, false);
+    expect(r).toEqual([{ week: "2026-W28", missing: 2, amount: 36.22 }]);
+  });
+  it("a casual on a permanent row already had 125%: the premium to 150% is 25%", async () => {
+    const { weeklyOvertimeTopUp } = await import("@/lib/payroll-engine");
+    // 2 x 36.22 x (1.5 - 1.25) = 18.11
+    expect(weeklyOvertimeTopUp({ "2026-W28": 40 }, {}, L21, true)[0].amount).toBe(18.11);
+  });
+  it("a casual award row (loading in the base, overtime 1.40 of it): the premium is 40% of the casual base", async () => {
+    const { weeklyOvertimeTopUp } = await import("@/lib/payroll-engine");
+    const casual: SchadsRate = { ...L21, employment_type: "casual", base_hourly_rate: 45.28, overtime_first_2h_multiplier: 1.4, overtime_after_2h_multiplier: 1.8 };
+    // 2 x 45.28 x 0.40 = 36.224
+    expect(weeklyOvertimeTopUp({ "2026-W28": 40 }, {}, casual, true)[0].amount).toBe(36.22);
+  });
+});
+
+// ─── The pay run itself (dry run) ─────────────────────────────────────────────────────────────────
+
+type Call = { prop: string; args: unknown[] };
+const st = vi.hoisted(() => ({
+  attendance: [] as Record<string, unknown>[],
+  sleepover: [] as Record<string, unknown>[],
+  calls: {} as Record<string, Call[][]>,
+}));
+
+vi.mock("@/integrations/supabase/client", () => {
+  const respond = (table: string, calls: Call[], single: boolean) => {
+    const rate = {
+      id: "l21", classification_level: 2, pay_point: 1, description: "SACS L2.1", stream: "sacs", employment_type: "full_time_part_time",
+      base_hourly_rate: 36.22, saturday_multiplier: 1.5, sunday_multiplier: 2, public_holiday_multiplier: 2.5, evening_loading: 0.125,
+      night_loading: 0.15, overtime_first_2h_multiplier: 1.5, overtime_after_2h_multiplier: 2, sleepover_allowance: 62.87,
+      broken_shift_allowance: 21.81, broken_shift_allowance_2br: 28.87, is_active: true,
+    };
+    const range = calls.find((c) => c.prop === "range")?.args as [number, number] | undefined;
+    const page = (rows: unknown[]) => (range && range[0] > 0 ? [] : rows);
+    switch (table) {
+      case "tenants": return { data: { timezone: "Australia/Sydney" }, error: null };
+      case "schads_pay_rates": return { data: single ? rate : [rate], error: null };
+      case "client_attendance": return { data: page(st.attendance), error: null };
+      case "sleepover_periods": return { data: st.sleepover, error: null };
+      case "employees":
+        if (calls.some((c) => c.prop === "not")) return { data: [], error: null }; // subcontractor check
+        return { data: [{ id: "emp-1", voluntary_super_pct: 0 }], error: null };
+      default: return { data: single ? null : page([]), error: null };
+    }
+  };
+  const builder = (table: string) => {
+    const calls: Call[] = [];
+    (st.calls[table] ??= []).push(calls);
+    let single = false;
+    const p: unknown = new Proxy({}, {
+      get(_t, prop) {
+        if (prop === "then") return (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => Promise.resolve(respond(table, calls, single)).then(res, rej);
+        return (...args: unknown[]) => {
+          calls.push({ prop: String(prop), args });
+          if (prop === "single" || prop === "maybeSingle") single = true;
+          return p;
+        };
+      },
+    });
+    return p;
+  };
+  return {
+    supabase: {
+      from: (t: string) => builder(t),
+      rpc: vi.fn(async () => ({ data: [], error: null })),
+      functions: { invoke: vi.fn() },
+      auth: { onAuthStateChange: vi.fn(), getUser: vi.fn(async () => ({ data: { user: null } })), getSession: vi.fn(async () => ({ data: { session: null } })) },
+    },
+  };
+});
+vi.mock("@/lib/event-bus", () => ({ emitEvent: vi.fn(async () => undefined) }));
+vi.mock("@/lib/audit-log", () => ({ logAuditAction: vi.fn() }));
+vi.mock("@/lib/workflow-trigger", () => ({ triggerWorkflow: vi.fn() }));
+
+const emp = { full_name: "Ann Worker", schads_level: 2, schads_pay_point: 1, schads_employment_type: "full_time_part_time" };
+/** A care attendance row at Sydney local times (AEST, +10:00, in July). */
+const row = (date: string, from: string, to: string, hours: number, over: Record<string, unknown> = {}) => ({
+  employee_id: "emp-1", shift_id: null, check_in: new Date(`${date}T${from}:00+10:00`).toISOString(),
+  check_out: new Date(`${date}T${to}:00+10:00`).toISOString(), worked_hours: hours, is_demo_data: false,
+  client_shifts: { is_sleepover: false, is_broken_shift: false }, employees: emp, ...over,
+});
+
+beforeEach(() => { st.attendance = []; st.sleepover = []; st.calls = {}; });
+
+describe("the pay run (dry run) with the fixes", () => {
+  it("2. Mon-Fri, two 4-hour shifts a day (40 h, no daily overtime): $1,485.02, the award amount (was $1,557.46)", async () => {
+    const { generateSchadsPayrollRun } = await import("@/lib/payroll-engine");
+    for (const d of ["2026-07-06", "2026-07-07", "2026-07-08", "2026-07-09", "2026-07-10"]) {
+      st.attendance.push(row(d, "07:00", "11:00", 4), row(d, "11:30", "15:30", 4));
+    }
+    const r = await generateSchadsPayrollRun("t", "u", "2026-07-06", "2026-07-12", { allowLegacyRates: true, dryRun: true });
+    const e = r.entries[0];
+    // 38 h x 36.22 + 2 h x 36.22 x 150% = 1376.36 + 108.66
+    expect(e.grossPay).toBe(1485.02);
+    const shifts = (e.breakdownJson.shifts as Array<Record<string, unknown>>);
+    expect(shifts.filter((s) => s.adjustment === "weekly_38h_ot_topup")).toEqual([
+      { adjustment: "weekly_38h_ot_topup", week: "2026-W28", missing_ot_hours: 2, topup_amount: 36.22 },
+    ]);
+  });
+
+  it("3. a sleepover shift with two attendance records pays one allowance: $62.87 (was $125.74)", async () => {
+    const { generateSchadsPayrollRun } = await import("@/lib/payroll-engine");
+    const sleep = { shift_id: "sl-1", client_shifts: { is_sleepover: true, is_broken_shift: false } };
+    st.attendance.push(row("2026-07-08", "22:00", "23:59", 2, sleep), { ...row("2026-07-09", "00:00", "07:00", 7, sleep) });
+    const r = await generateSchadsPayrollRun("t", "u", "2026-07-06", "2026-07-12", { allowLegacyRates: true, dryRun: true });
+    expect(r.entries[0].grossPay).toBe(62.87);
+    expect((r.entries[0].breakdownJson.duplicate_sleepover_records as unknown[]).length).toBe(1);
+  });
+
+  it("1. a Saturday 14:00-22:00 shift in the pay run: $434.64, no evening loading", async () => {
+    const { generateSchadsPayrollRun } = await import("@/lib/payroll-engine");
+    st.attendance.push(row("2026-07-11", "14:00", "22:00", 8));
+    const r = await generateSchadsPayrollRun("t", "u", "2026-07-06", "2026-07-12", { allowLegacyRates: true, dryRun: true });
+    expect(r.entries[0].grossPay).toBe(434.64);
+  });
+
+  it("4. the period is the organisation's own days: local midnight to local midnight, in UTC", async () => {
+    const { generateSchadsPayrollRun } = await import("@/lib/payroll-engine");
+    st.attendance.push(row("2026-07-06", "07:00", "11:00", 4));
+    await generateSchadsPayrollRun("t", "u", "2026-07-06", "2026-07-12", { allowLegacyRates: true, dryRun: true });
+    for (const table of ["client_attendance", "attendances"]) {
+      const calls = st.calls[table][0];
+      // Monday 6 Jul 00:00 and Monday 13 Jul 00:00 in Sydney (AEST)
+      expect(calls.find((c) => c.prop === "gte" && c.args[0] === "check_in")?.args[1]).toBe("2026-07-05T14:00:00.000Z");
+      expect(calls.find((c) => c.prop === "lt" && c.args[0] === "check_in")?.args[1]).toBe("2026-07-12T14:00:00.000Z");
+      expect(calls.some((c) => c.prop === "lte" && c.args[0] === "check_in")).toBe(false);
+    }
+  });
+});

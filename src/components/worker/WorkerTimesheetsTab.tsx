@@ -7,6 +7,8 @@ import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Loader2, ChevronLeft, ChevronRight, Send, Timer } from "lucide-react";
 import { reportSaveError, reportSaveSuccess } from "@/lib/form-feedback";
+import { useAuth } from "@/contexts/AuthContext";
+import { localMidnightMs } from "@/lib/payroll-export";
 
 // Monday (ISO date string) of the week containing `d`.
 function mondayOf(d: Date): string {
@@ -37,21 +39,34 @@ const STATUS: Record<string, { label: string; variant: "default" | "secondary" |
  *  Reads are worker-scoped by RLS; submission goes through the submit_timesheet RPC. */
 export default function WorkerTimesheetsTab({ employeeId }: { employeeId?: string }) {
   const qc = useQueryClient();
+  const { tenantId } = useAuth();
   const [weekStart, setWeekStart] = useState<string>(() => mondayOf(new Date()));
 
+  // The week runs from local midnight on Monday in the organisation's timezone, as submit_timesheet counts it
+  // (a bare date would be read as UTC midnight: Monday 10:00 or 11:00 in eastern Australia).
+  const { data: tz } = useQuery({
+    queryKey: ["tenant_timezone", tenantId],
+    enabled: !!tenantId,
+    queryFn: async (): Promise<string> => {
+      const { data, error } = await dbUntyped.from("tenants").select("timezone").eq("id", tenantId!).maybeSingle();
+      if (error) throw error;
+      return (data as { timezone?: string } | null)?.timezone || "Australia/Sydney";
+    },
+  });
+
   const { data: att = [], isLoading } = useQuery({
-    queryKey: ["my_week_attendance", employeeId, weekStart],
+    queryKey: ["my_week_attendance", employeeId, weekStart, tz],
     queryFn: async (): Promise<Attendance[]> => {
       const { data, error } = await dbUntyped.from("client_attendance")
         .select("id, client_id, check_in, check_out, worked_hours")
         .eq("employee_id", employeeId!)
-        .gte("check_in", weekStart)
-        .lt("check_in", addDays(weekStart, 7))
+        .gte("check_in", new Date(localMidnightMs(weekStart, tz!)).toISOString())
+        .lt("check_in", new Date(localMidnightMs(addDays(weekStart, 7), tz!)).toISOString())
         .order("check_in", { ascending: true });
       if (error) throw error;
       return (data ?? []) as Attendance[];
     },
-    enabled: !!employeeId,
+    enabled: !!employeeId && !!tz,
   });
 
   const clientIds = useMemo(() => Array.from(new Set(att.map((a) => a.client_id).filter(Boolean))) as string[], [att]);

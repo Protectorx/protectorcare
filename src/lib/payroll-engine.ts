@@ -450,14 +450,31 @@ export async function generateSchadsPayrollRun(
     // excess into OT, capped by the daily-OT already booked so we never
     // double-count.
     const hoursByWeek: Record<string, number> = {};
+    // Daily overtime already booked per ISO week: the weekly test only adds what that did not already pay.
+    const otByWeek: Record<string, number> = {};
+    // A sleepover is paid once per night (SCHADS cl. 25.7(d): the allowance is "for each night"), and its
+    // active time comes from the shift's device-logged periods, not from the attendance record. A second
+    // attendance record for the same sleepover shift (a worker who clocked out and back in overnight) must not
+    // pay the allowance and the active time again.
+    const sleepoverShiftsPaid = new Set<string>();
+    const duplicateSleepovers: Array<{ shift_id: string; check_in: string; hours: number }> = [];
 
     for (const att of emp.records) {
       const hours = Number(att.worked_hours || 0);
       if (hours <= 0) continue;
-      shiftCount++;
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const isSleepoverAtt = !!(att as any)._sleepover;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const sleepoverShiftId = isSleepoverAtt ? String((att as any).shift_id ?? "") : "";
+      if (sleepoverShiftId && sleepoverShiftsPaid.has(sleepoverShiftId)) {
+        // Kept out of `shifts` (every row there prints on the payslip); recorded for the run's reviewers.
+        duplicateSleepovers.push({ shift_id: sleepoverShiftId, check_in: String(att.check_in), hours });
+        continue;
+      }
+      if (sleepoverShiftId) sleepoverShiftsPaid.add(sleepoverShiftId);
+      shiftCount++;
+
       const sleepoverBandsByDate = isSleepoverAtt
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         ? (sleepoverBandsByShift.get(String((att as any).shift_id ?? "")) ?? new Map<string, SleepoverActiveBands>())
@@ -508,6 +525,10 @@ export async function generateSchadsPayrollRun(
           totalGross += result.totalPay;
           totalNormal += result.normalHours;
           totalOT += result.overtimeHours;
+          if (!sleepoverBandsByDate && result.overtimeHours > 0) {
+            const wk = isoWeekKey(checkInDate);
+            otByWeek[wk] = (otByWeek[wk] ?? 0) + result.overtimeHours;
+          }
           shiftBreakdowns.push({
             date: checkInDate,
             hours: sleepoverBandsByDate ? Math.round(sleepoverTotalHours * 100) / 100 : hours,
@@ -555,29 +576,24 @@ export async function generateSchadsPayrollRun(
       }
     }
 
-    // ── Weekly OT correction (SCHADS 38h span) ──────────────────────
-    // Sum weekly excess hours; compare to OT already booked daily.
-    // Top-up only — never reduce — so we err on the side of the worker.
-    // Excess hours are paid at base_first_2h_multiplier (1.5x) of the
-    // employee's default rate; a more precise model would use the
-    // average effective rate of the OT hours.
-    let weeklyExcessHours = 0;
-    for (const w of Object.values(hoursByWeek)) {
-      weeklyExcessHours += Math.max(0, w - 38);
-    }
-    if (weeklyExcessHours > totalOT && emp.schadsLevel > 0) {
-      // Pull the rate again (cheap; cached server-side).
+    // ── Weekly OT (SCHADS 38h) ───────────────────────────────────────
+    // Hours over 38 in a week that daily overtime did not already pay are overtime too. They are already in
+    // totalGross at the rate of their day, so only the overtime PREMIUM is added (SCHADS cl. 28.1: overtime is
+    // paid at time and a half, then double time, in place of the ordinary rate, not on top of it). Worked out
+    // per ISO week, never netted across the pay period. See weeklyOvertimeTopUp.
+    if (emp.schadsLevel > 0 && Object.values(hoursByWeek).some((h) => h > 38)) {
       const rate = await getSchadsRate(tenantId, emp.schadsLevel, emp.schadsPayPoint, { stream: emp.stream, employmentType: emp.employmentType });
       if (rate) {
-        const missingOT = weeklyExcessHours - totalOT;
-        const topup = missingOT * rate.base_hourly_rate * rate.overtime_first_2h_multiplier;
-        totalGross += topup;
-        totalOT += missingOT;
-        shiftBreakdowns.push({
-          adjustment: "weekly_38h_ot_topup",
-          missing_ot_hours: missingOT,
-          topup_amount: Math.round(topup * 100) / 100,
-        });
+        for (const w of weeklyOvertimeTopUp(hoursByWeek, otByWeek, rate, emp.isCasual)) {
+          totalGross += w.amount;
+          totalOT += w.missing;
+          shiftBreakdowns.push({
+            adjustment: "weekly_38h_ot_topup",
+            week: w.week,
+            missing_ot_hours: w.missing,
+            topup_amount: w.amount,
+          });
+        }
       }
     }
 
@@ -652,6 +668,7 @@ export async function generateSchadsPayrollRun(
         taxRate: pay.taxable > 0 ? Math.round((tax / pay.taxable) * 10000) / 10000 : 0,
         shifts: shiftBreakdowns,
         ...(payNeedsReview.length ? { pay_needs_review: payNeedsReview } : {}),
+        ...(duplicateSleepovers.length ? { duplicate_sleepover_records: duplicateSleepovers } : {}),
       },
       payNeedsReview,
     });
@@ -969,6 +986,41 @@ function isoWeekKey(ymd: string): string {
   return `${date.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
 }
 
+
+/**
+ * The weekly overtime premium for hours over 38 in an ISO week that daily overtime did not already pay
+ * (SCHADS cl. 28.1, award consolidated to 1 Dec 2026). Those hours were already paid at the rate of their day,
+ * so each gets only the difference up to the overtime rate: the first two such hours in the week at
+ * overtime_first_2h_multiplier, the rest at overtime_after_2h_multiplier, less the ordinary rate already paid
+ * (base, plus the additive casual loading on a permanent rate row). The old rule added the full 150% on top,
+ * paying those hours 250% in all.
+ *
+ * Assumes the extra hours were paid at the ordinary weekday rate. Hours that fell on a weekend or public
+ * holiday were already paid at least the overtime rate, so the premium added for them is more than the
+ * award requires, never less.
+ */
+export function weeklyOvertimeTopUp(
+  hoursByWeek: Record<string, number>,
+  otByWeek: Record<string, number>,
+  rate: SchadsRate,
+  isCasual: boolean,
+  weeklyOrdinaryHours = 38,
+  casualLoading = 0.25,
+): Array<{ week: string; missing: number; amount: number }> {
+  const cc = isCasual && rate.employment_type !== "casual" ? casualLoading : 0;
+  const prem1 = Math.max(0, rate.overtime_first_2h_multiplier - (1 + cc));
+  const prem2 = Math.max(0, rate.overtime_after_2h_multiplier - (1 + cc));
+  const out: Array<{ week: string; missing: number; amount: number }> = [];
+  for (const [week, hours] of Object.entries(hoursByWeek).sort(([a], [b]) => a.localeCompare(b))) {
+    const missing = Math.max(0, Math.max(0, hours - weeklyOrdinaryHours) - (otByWeek[week] ?? 0));
+    if (!(missing > 0)) continue;
+    const first = Math.min(2, missing);
+    const after = missing - first;
+    const amount = Math.round(rate.base_hourly_rate * (first * prem1 + after * prem2) * 100) / 100;
+    out.push({ week, missing: Math.round(missing * 100) / 100, amount });
+  }
+  return out;
+}
 
 /** Voluntary salary-sacrifice choices offered to workers (percent of gross pay). */
 export const SALARY_SACRIFICE_OPTIONS = [0, 5, 10, 20] as const;
