@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
 import { ClaimingGateBanner, useCanClaimDirectly } from "@/components/registration/ClaimingGate";
 import { Button } from "@/components/ui/button";
@@ -16,8 +16,10 @@ import {
   AlertTriangle, AlertCircle, FileText, Loader2,
 } from "lucide-react";
 import {
-  validateBatch, generateSahClaimCsv, parseSahPaymentOutcomes,
-  type SahClaimRow, type RowValidationResult, type SahCapMap, type SahPriceCap,
+  validateBatch, generateSahClaimCsv, parseSahPaymentOutcomes, sahCheckFromRecheck,
+  summariseSentContributionErrors, sahProblemMessage,
+  type SahClaimRow, type RowValidationResult, type SahCapMap, type SahPriceCap, type SahRecheckRow,
+  type SahServerCheck,
 } from "@/lib/agedcare-bulk-claim";
 
 // ── Support at Home (aged-care) bulk-claim manager — the analogue of NDISClaimsManager.
@@ -26,10 +28,85 @@ import {
 //    (upload the payment outcome). All write actions are admin-gated. Currency is en-AU.
 //    The claim engine (validation / CSV / outcome parsing) lives in agedcare-bulk-claim.ts and
 //    is consumed as-is — nothing is re-implemented here.
+//    PRICING IS SERVER-SIDE, AT THE SERVICE DATE: build asks sah_quote_service_records, validate and
+//    export ask sah_recheck_claims, and "Update drafts" calls sah_reprice_draft_claims. The cap, the
+//    contribution category (personal care is Clinical, no contribution, from 1 Oct 2026) and the
+//    client's own means-test rate are those in force on the day the service was delivered.
+
+// One row of sah_quote_service_records.
+interface SahQuote {
+  service_record_id: string;
+  client_id: string | null;
+  service_date: string | null;
+  service_code: string | null;
+  service_type: string | null;
+  contribution_category: string | null;
+  unit: string | null;
+  price_cap: number | string | null;
+  unit_price: number | string | null;
+  quantity: number | string | null;
+  total: number | string | null;
+  contribution_percent: number | string | null;
+  participant_contribution: number | string | null;
+  subsidy_amount: number | string | null;
+  problem: string | null;
+}
+const numOrNull = (v: unknown): number | null => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+
+// The claim file row for an exported claim, from the figures the server returned.
+function exportRowToClaimRow(r: SahExportRow): SahClaimRow {
+  const ddmm = (iso: string | null) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? "");
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : "";
+  };
+  return {
+    claimReference: r.claim_reference || `SAH-${String(r.claim_id).replace(/-/g, "").slice(0, 8).toUpperCase()}`,
+    agedCareId: r.aged_care_id || "",
+    participantName: "",
+    serviceCode: r.service_code || "",
+    serviceCategory: r.service_category || "",
+    serviceDateFrom: ddmm(r.service_date_from),
+    serviceDateTo: ddmm(r.service_date_to),
+    quantity: numOrNull(r.quantity),
+    unit: r.unit || "",
+    unitPrice: numOrNull(r.unit_price) ?? 0,
+    participantContribution: numOrNull(r.participant_contribution),
+    subsidyAmount: numOrNull(r.subsidy_amount) ?? 0,
+    total: numOrNull(r.total) ?? 0,
+  };
+}
+
+// One row of sah_export_validated_claims.
+interface SahExportRow {
+  claim_id: string;
+  outcome: "exported" | "returned_to_draft" | "not_validated";
+  reason: string | null;
+  batch_id: string | null;
+  claim_reference: string | null;
+  aged_care_id: string | null;
+  service_code: string | null;
+  service_category: string | null;
+  service_date_from: string | null;
+  service_date_to: string | null;
+  quantity: number | string | null;
+  unit: string | null;
+  unit_price: number | string | null;
+  participant_contribution: number | string | null;
+  subsidy_amount: number | string | null;
+  total: number | string | null;
+}
+
+async function recheckClaims(ids: string[]): Promise<Map<string, SahRecheckRow>> {
+  const out = new Map<string, SahRecheckRow>();
+  if (ids.length === 0) return out;
+  const { data, error } = await dbRpc<SahRecheckRow[]>("sah_recheck_claims", { _claim_ids: ids });
+  if (error) throw new Error(error.message);
+  for (const r of data ?? []) out.set(r.claim_id, r);
+  return out;
+}
 
 const fmtAud = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" });
 const money = (n: unknown) => fmtAud.format(Number(n) || 0);
-const round2 = (n: number) => Math.round(n * 100) / 100;
 
 // ISO date (YYYY-MM-DD or timestamp) → DD/MM/YYYY, as the SaH engine expects.
 function toDdMmYyyy(iso: string | null | undefined): string {
@@ -37,14 +114,6 @@ function toDdMmYyyy(iso: string | null | undefined): string {
   const d = String(iso).split("T")[0];
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d);
   return m ? `${m[3]}/${m[2]}/${m[1]}` : "";
-}
-
-// Contribution percent may be stored as a fraction (0.15) or a percentage (15). Normalise to a
-// fraction so participant_contribution = total * fraction is always correct.
-function normalisePct(v: unknown): number {
-  const n = Number(v);
-  if (!Number.isFinite(n) || n <= 0) return 0;
-  return n > 1 ? n / 100 : n;
 }
 
 const STATUS_ORDER = ["draft", "validated", "exported", "submitted", "paid", "rejected", "cancelled"] as const;
@@ -73,10 +142,13 @@ export function AgedCareClaimsTab() {
   const [validateOpen, setValidateOpen] = useState(false);
   const [validateRows, setValidateRows] = useState<Array<SahClaimRow & { _claimId: string }>>([]);
   const [validateResults, setValidateResults] = useState<RowValidationResult[]>([]);
+  const [validateLoading, setValidateLoading] = useState(false);
 
   const invalidateAll = () => {
     qc.invalidateQueries({ queryKey: ["aged-care-claims"] });
     qc.invalidateQueries({ queryKey: ["sah-claimable-service-records"] });
+    qc.invalidateQueries({ queryKey: ["sah-sent-claims-recheck"] });
+    qc.invalidateQueries({ queryKey: ["sah-build-quotes"] });
   };
 
   // ── Data ─────────────────────────────────────────────────────────────────────
@@ -101,22 +173,6 @@ export function AgedCareClaimsTab() {
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("sah_price_guide")
         .select("service_code, service_name, service_category, unit, price_cap, effective_from, effective_to, is_active")
-        .eq("tenant_id", tenantId!).eq("is_active", true)
-        .lte("effective_from", today)
-        .or(`effective_to.is.null,effective_to.gte.${today}`)
-        .order("effective_from", { ascending: false });
-      if (error) throw error;
-      return (data ?? []) as any[];
-    },
-    enabled: !!tenantId,
-  });
-
-  // Current-effective, active participant contribution rates (optional).
-  const { data: contributionRates = [] } = useQuery({
-    queryKey: ["sah-contribution-rates", tenantId, today],
-    queryFn: async () => {
-      const { data, error } = await dbUntyped.from("sah_contribution_rates")
-        .select("service_category, means_test_class, contribution_percent, effective_from, effective_to, is_active")
         .eq("tenant_id", tenantId!).eq("is_active", true)
         .lte("effective_from", today)
         .or(`effective_to.is.null,effective_to.gte.${today}`)
@@ -153,23 +209,20 @@ export function AgedCareClaimsTab() {
     return m;
   }, [priceGuide]);
 
-  const contribByCategory = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const r of contributionRates) {
-      const key = String(r.service_category ?? "").trim().toLowerCase();
-      if (key && !m.has(key)) m.set(key, normalisePct(r.contribution_percent));
-    }
-    return m;
-  }, [contributionRates]);
-
-  // Match a service_type to a loaded price-guide row by service_code first, then service_category.
-  const matchPriceItem = (serviceType: string): any | null => {
-    const st = String(serviceType ?? "").trim().toLowerCase();
-    if (!st) return null;
-    return priceGuide.find((p: any) => String(p.service_code ?? "").trim().toLowerCase() === st)
-      || priceGuide.find((p: any) => String(p.service_category ?? "").trim().toLowerCase() === st)
-      || null;
-  };
+  // What each claimable record would be claimed at, priced on the server at its service date
+  // (shown in the build dialog; the build itself asks again so it never uses a stale quote).
+  const { data: buildQuoteRows = [] } = useQuery({
+    queryKey: ["sah-build-quotes", tenantId, claimableRecords.map((r: any) => r.id).join(",")],
+    queryFn: async () => {
+      const ids = claimableRecords.map((r: any) => r.id as string);
+      if (ids.length === 0) return [] as SahQuote[];
+      const { data, error } = await dbRpc<SahQuote[]>("sah_quote_service_records", { _service_record_ids: ids });
+      if (error) throw new Error(error.message);
+      return data ?? [];
+    },
+    enabled: !!tenantId && isAdmin && buildOpen,
+  });
+  const buildQuotes = useMemo(() => new Map(buildQuoteRows.map((q) => [q.service_record_id, q])), [buildQuoteRows]);
 
   // Service records already claimed (any non-cancelled claim) must not be re-offered.
   const claimedRecordIds = useMemo(
@@ -194,10 +247,24 @@ export function AgedCareClaimsTab() {
     quantity: c.quantity == null ? null : Number(c.quantity),
     unit: c.unit || "",
     unitPrice: Number(c.unit_price) || 0,
-    participantContribution: Number(c.participant_contribution) || 0,
+    participantContribution: numOrNull(c.participant_contribution),
     subsidyAmount: Number(c.subsidy_amount) || 0,
     total: Number(c.total) || 0,
   });
+
+  // Claims already sent whose contribution differs from the rules on their service date (e.g.
+  // personal care delivered from 1 Oct 2026 charged at the Independence rate). Admins only: the
+  // recheck reveals the participant's contribution rate.
+  const sentClaimIds = useMemo(
+    () => claims.filter((c: any) => ["exported", "submitted", "paid"].includes(c.status)).map((c: any) => c.id as string),
+    [claims],
+  );
+  const { data: sentRecheck = [] } = useQuery({
+    queryKey: ["sah-sent-claims-recheck", tenantId, sentClaimIds.join(",")],
+    queryFn: async () => Array.from((await recheckClaims(sentClaimIds)).values()),
+    enabled: !!tenantId && isAdmin && sentClaimIds.length > 0,
+  });
+  const sentErrors = useMemo(() => summariseSentContributionErrors(sentRecheck), [sentRecheck]);
 
   // Best-effort claim-event log (never blocks the main flow).
   const logEvent = async (e: {
@@ -227,38 +294,42 @@ export function AgedCareClaimsTab() {
       if (!tenantId || !user) throw new Error("No tenant");
       const chosen = unclaimedRecords.filter((r: any) => selectedRecords.includes(r.id));
       if (chosen.length === 0) throw new Error("Select at least one service record");
-      let created = 0, skipped = 0, noCap = 0;
+      // Every line is priced on the server at its SERVICE DATE (cap, contribution category, the
+      // client's own means-test rate). A line it cannot price gets no contribution (null), so it
+      // fails validation instead of being claimed with a contribution of 0.
+      const { data: quoteRows, error: quoteError } = await dbRpc<SahQuote[]>("sah_quote_service_records", {
+        _service_record_ids: chosen.map((r: any) => r.id),
+      });
+      if (quoteError) throw new Error(quoteError.message);
+      const quotes = new Map((quoteRows ?? []).map((q) => [q.service_record_id, q]));
+      // Every selected record must have come back priced before anything is written (no partial build).
+      if (chosen.some((sr: any) => !quotes.has(sr.id))) {
+        throw new Error("A selected service record could not be priced (reload and try again)");
+      }
+      let created = 0, skipped = 0, noCap = 0, unpriced = 0;
       for (const sr of chosen) {
-        const item = matchPriceItem(sr.service_type);
-        const serviceCode = item?.service_code || sr.service_type;
-        const serviceCategory = item?.service_category || sr.service_type;
-        const unit = item?.unit || "hour";
-        const cap = item ? Number(item.price_cap) : null;
-        if (cap == null) noCap++;
-        const quantity = Number(sr.hours) || 0;
-        const rate = Number(sr.rate) || 0;
-        const unitPrice = cap != null ? Math.min(rate, cap) : rate;
-        const total = round2(quantity * unitPrice);
-        const pct = contribByCategory.get(String(serviceCategory).trim().toLowerCase()) ?? 0;
-        const participantContribution = round2(total * pct);
-        const subsidyAmount = round2(total - participantContribution);
+        const q = quotes.get(sr.id)!;
+        if (q.problem === "no_price_cap") noCap++;
+        else if (q.problem) unpriced++;
         const claimReference = `SAH-${String(sr.id).replace(/-/g, "").slice(0, 8).toUpperCase()}`;
 
         const { data: inserted, error } = await dbUntyped.from("aged_care_claims").insert({
           tenant_id: tenantId,
-          client_id: sr.client_id,
+          client_id: q.client_id ?? sr.client_id,
           claim_reference: claimReference,
           service_record_id: sr.id,
-          service_code: serviceCode,
-          service_category: serviceCategory,
-          service_date_from: sr.service_date,
-          service_date_to: sr.service_date,
-          quantity,
-          unit,
-          unit_price: unitPrice,
-          participant_contribution: participantContribution,
-          subsidy_amount: subsidyAmount,
-          total,
+          service_code: q.service_code || sr.service_type,
+          service_category: q.contribution_category,
+          sah_service_type: q.service_type,
+          service_date_from: q.service_date ?? sr.service_date,
+          service_date_to: q.service_date ?? sr.service_date,
+          quantity: numOrNull(q.quantity) ?? 0,
+          unit: q.unit || "Hour",
+          unit_price: numOrNull(q.unit_price) ?? 0,
+          contribution_percent: numOrNull(q.contribution_percent),
+          participant_contribution: numOrNull(q.participant_contribution),
+          subsidy_amount: numOrNull(q.subsidy_amount),
+          total: numOrNull(q.total) ?? 0,
           status: "draft",
           created_by: user.id,
         }).select("id").single();
@@ -272,33 +343,87 @@ export function AgedCareClaimsTab() {
         created++;
         await logEvent({
           claimId: (inserted as any)?.id, claimReference, toStatus: "draft", eventType: "built",
-          detail: { service_record_id: sr.id, service_type: sr.service_type, matched_price_cap: cap != null },
+          detail: {
+            service_record_id: sr.id, service_type: sr.service_type, matched_price_cap: q.price_cap != null,
+            contribution_category: q.contribution_category, contribution_percent: numOrNull(q.contribution_percent),
+            problem: q.problem,
+          },
         });
       }
-      return { created, skipped, noCap };
+      return { created, skipped, noCap, unpriced };
     },
-    onSuccess: ({ created, skipped, noCap }) => {
+    onSuccess: ({ created, skipped, noCap, unpriced }) => {
       invalidateAll();
       setBuildOpen(false);
       setSelectedRecords([]);
       const bits = [`${created} draft claim(s) built`];
       if (skipped) bits.push(`${skipped} already claimed (skipped)`);
-      if (noCap) bits.push(`${noCap} with no loaded SaH cap (will fail validation)`);
+      if (noCap) bits.push(`${noCap} with no SaH cap on the service date (will fail validation)`);
+      if (unpriced) bits.push(`${unpriced} whose contribution could not be worked out (will fail validation)`);
       toast.success(bits.join(" · "));
     },
     onError: (e: any) => toast.error(e?.message ?? "Could not build claims"),
   });
 
   // 2. Validate → flip the VALID drafts to 'validated'. Invalid drafts stay draft (surfaced).
-  const openValidate = () => {
+  //    Each draft is checked against the rules on ITS SERVICE DATE (sah_recheck_claims): the cap that
+  //    day and the contribution that day's category and the participant's rate give.
+  //    A row the server holds in another status than expected (another user moved it) gets no check,
+  //    so it is refused (fail-closed), as is a row whose figures differ from the server's copy.
+  const checkRows = async (list: any[], expectedStatus: string) => {
+    const rows = list.map(claimToRow);
+    const rechecks = await recheckClaims(rows.map((r) => r._claimId));
+    const checks: Array<SahServerCheck | undefined> = rows.map((r) => {
+      const rc = rechecks.get(r._claimId);
+      return rc && rc.status === expectedStatus ? sahCheckFromRecheck(rc) : undefined;
+    });
+    return { rows, ...validateBatch(rows, capMap, checks) };
+  };
+
+  const openValidate = async () => {
     const drafts = claims.filter((c: any) => c.status === "draft");
     if (drafts.length === 0) { toast.info("No draft claims to validate"); return; }
-    const rows = drafts.map(claimToRow);
-    const { results } = validateBatch(rows, capMap);
-    setValidateRows(rows);
-    setValidateResults(results);
-    setValidateOpen(true);
+    setValidateLoading(true);
+    try {
+      const { rows, results } = await checkRows(drafts, "draft");
+      setValidateRows(rows);
+      setValidateResults(results);
+      setValidateOpen(true);
+    } catch (e: any) {
+      toast.error(e?.message ?? "Could not check the draft claims");
+    } finally {
+      setValidateLoading(false);
+    }
   };
+
+  // Rewrite the drafts to what the rules on their service date give (server-side, audited), then
+  // check them again. Exported / submitted / paid claims are never changed.
+  const repriceMut = useMutation({
+    mutationFn: async () => {
+      const ids = validateRows.map((r) => r._claimId);
+      if (ids.length === 0) throw new Error("No draft claims to update");
+      const { data, error } = await dbRpc<{ repriced: number; unchanged: number; not_draft: number }>(
+        "sah_reprice_draft_claims", { _claim_ids: ids });
+      if (error) throw new Error(error.message);
+      return data;
+    },
+    onSuccess: async (res) => {
+      invalidateAll();
+      toast.success(`${res?.repriced ?? 0} draft claim(s) updated to the rules on their service date`);
+      const { data: fresh } = await dbUntyped.from("aged_care_claims")
+        .select("*, clients:client_id(name, aged_care_number_mask)")
+        .eq("tenant_id", tenantId!).eq("status", "draft")
+        .in("id", validateRows.map((r) => r._claimId));
+      try {
+        const { rows, results } = await checkRows((fresh ?? []) as any[], "draft");
+        setValidateRows(rows);
+        setValidateResults(results);
+      } catch (e: any) {
+        toast.error(e?.message ?? "Could not check the draft claims");
+      }
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Could not update the draft claims"),
+  });
 
   const confirmValidateMut = useMutation({
     mutationFn: async () => {
@@ -308,7 +433,7 @@ export function AgedCareClaimsTab() {
       if (validIds.length === 0) throw new Error("No valid draft claims to validate");
       const { error } = await dbUntyped.from("aged_care_claims")
         .update({ status: "validated", updated_at: new Date().toISOString() })
-        .in("id", validIds).eq("tenant_id", tenantId);
+        .in("id", validIds).eq("tenant_id", tenantId).eq("status", "draft");
       if (error) throw error;
       for (const r of validRows) {
         await logEvent({ claimId: r._claimId, claimReference: r.claimReference, fromStatus: "draft", toStatus: "validated", eventType: "validated" });
@@ -319,41 +444,56 @@ export function AgedCareClaimsTab() {
     onError: (e: any) => toast.error(e?.message ?? "Validation failed"),
   });
 
-  // 3. Export → generate the DRAFT SaH CSV for validated claims, assign a batch id, flip to 'exported'.
+  // 3. Export. The server locks each validated claim, checks it at its service date, marks the passing ones
+  //    exported in one batch (a failing one goes back to draft, with the reason) and returns the stored figures:
+  //    the claim file is built only from those, never from this page's copy.
+  const downloadCsv = (rows: SahClaimRow[], name: string) => {
+    const csv = generateSahClaimCsv(rows);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const exportMut = useMutation({
     mutationFn: async () => {
       if (!tenantId || !user) throw new Error("No tenant");
       const validated = claims.filter((c: any) => c.status === "validated");
       if (validated.length === 0) throw new Error("No validated claims to export");
-      const rows = validated.map(claimToRow);
-      // Fail-closed re-check: never export a row that no longer validates (e.g. price guide changed).
-      const { results } = validateBatch(rows, capMap);
-      const validRows = results.filter((r) => r.valid).map((r) => rows[r.index]).filter(Boolean);
-      if (validRows.length === 0) throw new Error("No validated claims pass re-validation — reload the SaH price guide");
-
-      const batchId = crypto.randomUUID();
-      const csv = generateSahClaimCsv(validRows);
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `sah-bulk-claim-${today}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
-
-      const validIds = validRows.map((r) => r._claimId);
-      const { error } = await dbUntyped.from("aged_care_claims")
-        .update({ status: "exported", claim_batch_id: batchId, payment_status: "pending", updated_at: new Date().toISOString() })
-        .in("id", validIds).eq("tenant_id", tenantId);
-      if (error) throw error;
-      for (const r of validRows) {
-        await logEvent({ claimId: r._claimId, claimReference: r.claimReference, fromStatus: "validated", toStatus: "exported", eventType: "exported", detail: { batch_id: batchId } });
+      const { data, error } = await dbRpc<SahExportRow[]>("sah_export_validated_claims", {
+        _claim_ids: validated.map((c: any) => c.id),
+      });
+      if (error) throw new Error(error.message);
+      const out = data ?? [];
+      const exported = out.filter((r) => r.outcome === "exported");
+      const returned = out.filter((r) => r.outcome === "returned_to_draft").length;
+      if (exported.length === 0) {
+        invalidateAll();
+        throw new Error(returned
+          ? `No claims passed the service-date check; ${returned} returned to draft (see Validate drafts)`
+          : "No claims were exported: they changed meanwhile (reload)");
       }
-      return { count: validRows.length };
+      downloadCsv(exported.map(exportRowToClaimRow), `sah-bulk-claim-${today}.csv`);
+      return { count: exported.length, returned };
     },
-    onSuccess: ({ count }) => { invalidateAll(); toast.success(`Exported ${count} claim line(s) to SaH bulk CSV (DRAFT format)`); },
-    onError: (e: any) => toast.error(e?.message ?? "Export failed"),
+    onSuccess: ({ count, returned }) => {
+      invalidateAll();
+      toast.success(`Exported ${count} claim line(s) to SaH bulk CSV (DRAFT format)`
+        + (returned ? ` · ${returned} returned to draft: they no longer match the rules on their service date` : ""));
+    },
+    onError: (e: any) => { invalidateAll(); toast.error(e?.message ?? "Export failed"); },
   });
+
+  // Download the claims already exported (not yet marked submitted) again, from their stored figures, e.g. when
+  // the first download was blocked. Exported claims cannot be repriced, so these are the figures exported.
+  const redownloadExported = () => {
+    const rows = claims.filter((c: any) => c.status === "exported").map(claimToRow);
+    if (rows.length === 0) { toast.info("No exported claims to download"); return; }
+    downloadCsv(rows, `sah-bulk-claim-${today}-again.csv`);
+  };
 
   // 4. Mark submitted (STAGED) — no live lodgement to Services Australia.
   const submitStagedMut = useMutation({
@@ -482,6 +622,31 @@ export function AgedCareClaimsTab() {
         </div>
       )}
 
+      {/* Claims already sent with a contribution the rules on their service date do not give (e.g.
+          personal care delivered from 1 Oct 2026 charged at the Independence rate). They cannot be
+          changed here: they need an adjustment with Services Australia and, when the participant was
+          overcharged, a refund. */}
+      {isAdmin && (sentErrors.overchargedCount > 0 || sentErrors.underchargedCount > 0 || sentErrors.uncheckedCount > 0) && (
+        <div role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/15 bg-destructive/15 p-3 text-sm">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+          <span>
+            {sentErrors.overchargedCount > 0 && (
+              <><strong>{sentErrors.overchargedCount} claim(s) already sent charged participants {money(sentErrors.overchargedTotal)} more
+              in contributions than the rules on the service date allow.</strong>{" "}</>
+            )}
+            {sentErrors.underchargedCount > 0 && (
+              <>{sentErrors.underchargedCount} claim(s) already sent charged less than the rules on the service date give.{" "}</>
+            )}
+            {sentErrors.uncheckedCount > 0 && (
+              <><strong>{sentErrors.uncheckedCount} claim(s) already sent could not be checked</strong> (for example their price
+              has no service type, so personal care cannot be told apart): set the service type in the price guide to check them.{" "}</>
+            )}
+            Personal care delivered from 1 October 2026 is a Clinical support with no participant contribution.
+            Correct these claims with Services Australia (invoice adjustment) and refund any participant who paid too much.
+          </span>
+        </div>
+      )}
+
       {/* KPI cards */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         {kpis.map((k) => (
@@ -501,12 +666,17 @@ export function AgedCareClaimsTab() {
           <Button size="sm" onClick={() => { setSelectedRecords([]); setBuildOpen(true); }} disabled={busy || unclaimedRecords.length === 0 || !canClaimAged}>
             <Plus className="h-4 w-4 mr-1" /> Build claims ({unclaimedRecords.length})
           </Button>
-          <Button size="sm" variant="outline" onClick={openValidate} disabled={busy || draftCount === 0}>
-            <ClipboardCheck className="h-4 w-4 mr-1" /> Validate drafts ({draftCount})
+          <Button size="sm" variant="outline" onClick={openValidate} disabled={busy || validateLoading || draftCount === 0}>
+            {validateLoading ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <ClipboardCheck className="h-4 w-4 mr-1" />} Validate drafts ({draftCount})
           </Button>
           <Button size="sm" variant="outline" onClick={() => exportMut.mutate()} disabled={busy || exportMut.isPending || validatedCount === 0}>
             <FileDown className="h-4 w-4 mr-1" /> Export CSV ({validatedCount})
           </Button>
+          {exportedCount > 0 && (
+            <Button size="sm" variant="outline" onClick={redownloadExported} disabled={busy}>
+              <FileDown className="h-4 w-4 mr-1" /> Download exported again ({exportedCount})
+            </Button>
+          )}
           <Button size="sm" variant="outline" onClick={() => submitStagedMut.mutate()} disabled={busy || submitStagedMut.isPending || exportedCount === 0}>
             <Send className="h-4 w-4 mr-1" /> Mark submitted (staged) ({exportedCount})
           </Button>
@@ -575,7 +745,7 @@ export function AgedCareClaimsTab() {
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{c.quantity ?? "—"}{c.unit ? ` ${c.unit}` : ""}</TableCell>
                   <TableCell className="text-right tabular-nums">{money(c.unit_price)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{money(c.participant_contribution)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{c.participant_contribution == null ? "—" : money(c.participant_contribution)}</TableCell>
                   <TableCell className="text-right tabular-nums">{money(c.subsidy_amount)}</TableCell>
                   <TableCell className="text-right tabular-nums font-semibold">{money(c.total)}</TableCell>
                   <TableCell><Badge variant={(statusVariant[c.status] as any) || "secondary"}>{c.status}</Badge></TableCell>
@@ -598,9 +768,10 @@ export function AgedCareClaimsTab() {
         <DialogContent className="max-w-3xl">
           <DialogHeader><DialogTitle>Build Support at Home claims</DialogTitle></DialogHeader>
           <p className="text-sm text-muted-foreground">
-            Approved / invoiced aged-care service records not yet claimed. Pricing is derived from the loaded SaH
-            price guide (unit price is capped at the SaH price cap); records with no matching cap are still built but
-            will fail validation until a cap is loaded.
+            Approved / invoiced aged-care service records not yet claimed. Each is priced at its service date: the
+            SaH price cap in force that day, the contribution category that day (personal care is a Clinical support,
+            with no contribution, from 1 October 2026) and the participant's own means-test rate. Records with no cap or
+            no contribution rate are still built but will fail validation until the data is loaded.
           </p>
           {unclaimedRecords.length === 0 ? (
             <div className="p-6 text-center text-sm text-muted-foreground">No unclaimed service records to build from.</div>
@@ -618,12 +789,14 @@ export function AgedCareClaimsTab() {
                       <TableHead>Service type</TableHead>
                       <TableHead className="text-right">Hours</TableHead>
                       <TableHead className="text-right">Rate</TableHead>
-                      <TableHead>SaH cap</TableHead>
+                      <TableHead>SaH cap (service date)</TableHead>
+                      <TableHead>Contribution</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {unclaimedRecords.map((r: any) => {
-                      const item = matchPriceItem(r.service_type);
+                      const q = buildQuotes.get(r.id);
+                      const cap = q ? numOrNull(q.price_cap) : null;
                       return (
                         <TableRow key={r.id} className={selectedRecords.includes(r.id) ? "bg-secondary/40" : ""}>
                           <TableCell><Checkbox checked={selectedRecords.includes(r.id)} onCheckedChange={() => toggleRecord(r.id)} /></TableCell>
@@ -633,9 +806,17 @@ export function AgedCareClaimsTab() {
                           <TableCell className="text-right tabular-nums">{r.hours}</TableCell>
                           <TableCell className="text-right tabular-nums">{money(r.rate)}</TableCell>
                           <TableCell className="text-xs">
-                            {item
-                              ? <span className="text-success">{money(item.price_cap)} <span className="text-muted-foreground">/{item.unit}</span></span>
+                            {!q ? <span className="text-muted-foreground">…</span>
+                              : cap != null
+                              ? <span className="text-success">{money(cap)} <span className="text-muted-foreground">/{q.unit}</span></span>
                               : <span className="flex items-center gap-1 text-warning-emphasis"><AlertTriangle className="h-3 w-3" /> no cap</span>}
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            {!q ? null : q.participant_contribution != null
+                              ? <span>{money(q.participant_contribution)} <span className="text-muted-foreground">({String(q.contribution_category ?? "").replace(/_/g, " ")})</span></span>
+                              : q.problem && q.problem !== "no_price_cap"
+                              ? <span className="text-warning-emphasis" title={sahProblemMessage(q.problem)}>cannot be worked out</span>
+                              : <span className="text-muted-foreground">—</span>}
                           </TableCell>
                         </TableRow>
                       );
@@ -710,6 +891,13 @@ export function AgedCareClaimsTab() {
               </div>
               <div className="flex justify-end gap-2">
                 <Button variant="outline" onClick={() => setValidateOpen(false)}>Cancel</Button>
+                {validateResults.some((r) => !r.valid) && (
+                  <Button variant="outline" onClick={() => repriceMut.mutate()} disabled={repriceMut.isPending}
+                    title="Recalculate each draft at the cap, contribution category and participant rate in force on its service date">
+                    {repriceMut.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+                    Update drafts to the service-date rules
+                  </Button>
+                )}
                 <Button onClick={() => confirmValidateMut.mutate()} disabled={confirmValidateMut.isPending || validCount === 0}>
                   {confirmValidateMut.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <ClipboardCheck className="h-4 w-4 mr-1" />}
                   Mark {validCount} validated

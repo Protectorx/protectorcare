@@ -15,6 +15,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { toast } from "sonner";
 import { Plus, Pencil, Trash2, DollarSign, Percent, Loader2 } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
+import { categoryForTypeOn, categoryChanges, type SahServiceType, type SahServiceTypePeriod } from "@/lib/sah-service-types";
 
 // Support at Home (SaH) — the program that replaced Home Care Packages + STRC on 1 Nov 2025.
 // Operator data-entry surface for the OFFICIAL caps/contributions published on health.gov.au.
@@ -47,6 +48,8 @@ interface PriceCap {
   service_code: string;
   service_name: string;
   service_category: string;
+  service_type: string | null;
+  service_type_set_by: string | null;
   unit: string;
   price_cap: number;
   effective_from: string;
@@ -98,9 +101,13 @@ export default function SahPriceGuideTab() {
 // Section 1 — SaH service price caps
 // ─────────────────────────────────────────────────────────────────────────────
 
+// "none" = no official service type chosen (a Radix Select item cannot have an empty value).
+const NO_TYPE = "none";
+
 const emptyCapForm = {
   service_code: "",
   service_name: "",
+  service_type: NO_TYPE,
   service_category: "clinical",
   unit: "Hour",
   price_cap: "",
@@ -122,13 +129,45 @@ function PriceCapsSection({ canWrite }: { canWrite: boolean }) {
     queryFn: async () => {
       const { data, error } = await dbUntyped
         .from("sah_price_guide")
-        .select("id, service_code, service_name, service_category, unit, price_cap, effective_from, effective_to, source, is_active")
+        .select("id, service_code, service_name, service_category, service_type, service_type_set_by, unit, price_cap, effective_from, effective_to, source, is_active")
         .eq("tenant_id", tenant!.id)
         .order("service_code");
       if (error) throw error;
       return (data ?? []) as unknown as PriceCap[];
     },
     enabled: !!tenant,
+  });
+
+  // The 14 official service types and their contribution category by date (national reference data).
+  const { data: serviceTypes = [] } = useQuery({
+    queryKey: ["sah_service_types"],
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("sah_service_types").select("code, name, sort_order").order("sort_order");
+      if (error) throw error;
+      return (data ?? []) as SahServiceType[];
+    },
+    staleTime: 60 * 60 * 1000,
+  });
+  const { data: typePeriods = [] } = useQuery({
+    queryKey: ["sah_service_type_categories"],
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("sah_service_type_categories")
+        .select("service_type, contribution_category, effective_from, effective_to");
+      if (error) throw error;
+      return (data ?? []) as SahServiceTypePeriod[];
+    },
+    staleTime: 60 * 60 * 1000,
+  });
+  const typeName = (code: string | null) => serviceTypes.find((t) => t.code === code)?.name ?? code ?? "";
+  const untyped = rows.filter((r) => r.is_active && !r.service_type);
+  // Rows the 1 Oct 2026 update typed as personal care from their name, until an administrator saves them.
+  const guessed = rows.filter((r) => r.is_active && r.service_type && r.service_type_set_by === "backfill");
+
+  // Picking an official type pre-fills the category it is in today (the stored category is only the
+  // fallback: with a type set, each claim's category follows the type on the service date).
+  const pickType = (code: string) => setForm((f) => {
+    const cat = code === NO_TYPE ? null : categoryForTypeOn(typePeriods, code, today);
+    return { ...f, service_type: code, service_category: cat ?? f.service_category };
   });
 
   const openAdd = () => {
@@ -142,6 +181,7 @@ function PriceCapsSection({ canWrite }: { canWrite: boolean }) {
     setForm({
       service_code: row.service_code ?? "",
       service_name: row.service_name ?? "",
+      service_type: row.service_type ?? NO_TYPE,
       service_category: row.service_category ?? "clinical",
       unit: row.unit ?? "Hour",
       price_cap: row.price_cap != null ? String(row.price_cap) : "",
@@ -159,6 +199,8 @@ function PriceCapsSection({ canWrite }: { canWrite: boolean }) {
       const payload = {
         service_code: form.service_code.trim(),
         service_name: form.service_name.trim(),
+        service_type: form.service_type === NO_TYPE ? null : form.service_type,
+        service_type_set_by: form.service_type === NO_TYPE ? null : "admin",
         service_category: form.service_category,
         unit: form.unit,
         price_cap: num(form.price_cap),
@@ -225,6 +267,25 @@ function PriceCapsSection({ canWrite }: { canWrite: boolean }) {
         )}
       </div>
 
+      {untyped.length > 0 && (
+        <div role="alert" className="rounded-lg border border-warning/15 bg-warning/15 p-3 text-sm">
+          <strong>{untyped.length} active price(s) have no service type.</strong> Set the official service type on each one.
+          Personal care moved from Independence to Clinical supports (no contribution) for services delivered from 1 October
+          2026, so until its type is set, a price stored as Independence cannot be claimed for services from that date, and a
+          price stored as Clinical cannot be claimed for services before it: the claim cannot tell whether it is personal care.
+          <span className="block mt-1 text-xs text-muted-foreground">{untyped.map((r) => r.service_code).join(", ")}</span>
+        </div>
+      )}
+
+      {guessed.length > 0 && (
+        <div role="status" className="rounded-lg border border-warning/15 bg-warning/15 p-3 text-sm">
+          <strong>{guessed.length} price(s) were set to Personal care from their name.</strong> Check each one and save it
+          (edit, then save) to confirm, or change its service type: a price set to Personal care carries no contribution for
+          services from 1 October 2026.
+          <span className="block mt-1 text-xs text-muted-foreground">{guessed.map((r) => `${r.service_code} (${r.service_name})`).join(", ")}</span>
+        </div>
+      )}
+
       {isLoading ? (
         <div className="flex justify-center py-12"><Loader2 className="h-5 w-5 animate-spin text-primary" /></div>
       ) : isError ? (
@@ -244,6 +305,7 @@ function PriceCapsSection({ canWrite }: { canWrite: boolean }) {
               <TableRow>
                 <TableHead>Code</TableHead>
                 <TableHead>Service</TableHead>
+                <TableHead>Service type</TableHead>
                 <TableHead>Category</TableHead>
                 <TableHead>Unit</TableHead>
                 <TableHead className="text-right">Price cap</TableHead>
@@ -258,7 +320,17 @@ function PriceCapsSection({ canWrite }: { canWrite: boolean }) {
                 <TableRow key={row.id} className={row.is_active ? "" : "opacity-60"}>
                   <TableCell className="font-mono text-xs">{row.service_code}</TableCell>
                   <TableCell className="font-medium max-w-[220px] truncate">{row.service_name}</TableCell>
-                  <TableCell><Badge variant="outline" className="text-xs">{catLabel(row.service_category)}</Badge></TableCell>
+                  <TableCell className="text-xs">
+                    {row.service_type ? typeName(row.service_type) : <Badge variant="outline" className="text-xs text-warning-emphasis">Not set</Badge>}
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="outline" className="text-xs">
+                      {row.service_type ? catLabel(categoryForTypeOn(typePeriods, row.service_type, today) ?? row.service_category) : catLabel(row.service_category)}
+                    </Badge>
+                    {row.service_type && categoryChanges(typePeriods, row.service_type).map((c) => (
+                      <div key={c.from} className="text-[11px] text-muted-foreground">{catLabel(c.category)} from {c.from}</div>
+                    ))}
+                  </TableCell>
                   <TableCell>{row.unit}</TableCell>
                   <TableCell className="text-right tabular-nums">{AUD.format(Number(row.price_cap))}</TableCell>
                   <TableCell className="whitespace-nowrap">{row.effective_from}</TableCell>
@@ -288,6 +360,20 @@ function PriceCapsSection({ canWrite }: { canWrite: boolean }) {
           <DialogHeader><DialogTitle>{editingId ? "Edit price cap" : "Add Support at Home price cap"}</DialogTitle></DialogHeader>
           <div className="grid grid-cols-2 gap-3">
             <div><Label>Service code *</Label><Input value={form.service_code} onChange={(e) => setForm((f) => ({ ...f, service_code: e.target.value }))} placeholder="SAH-CL-001" /></div>
+            <div className="col-span-2">
+              <Label>Service type (official service list)</Label>
+              <Select value={form.service_type} onValueChange={pickType}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_TYPE}>Not set</SelectItem>
+                  {serviceTypes.map((t) => <SelectItem key={t.code} value={t.code}>{t.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground mt-1">
+                With a service type, the contribution category follows the official list on each service date
+                (personal care: Independence to 30 Sep 2026, Clinical supports from 1 Oct 2026).
+              </p>
+            </div>
             <div>
               <Label>Category</Label>
               <Select value={form.service_category} onValueChange={(v) => setForm((f) => ({ ...f, service_category: v }))}>
@@ -429,7 +515,9 @@ function ContributionsSection({ canWrite }: { canWrite: boolean }) {
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm text-muted-foreground">
-          Participant contribution percentages from the official means-test schedule (health.gov.au).
+          Participant contribution percentages (enter 5 for 5%) from the official means-test schedule (health.gov.au).
+          Each line uses the rate for the participant's means-test class in force on the service date. Clinical supports,
+          including personal care delivered from 1 October 2026, never carry a contribution: a Clinical rate here is ignored.
         </p>
         {canWrite && (
           <Button size="sm" onClick={openAdd}>
