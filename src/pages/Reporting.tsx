@@ -478,7 +478,7 @@ function SavedReportsTab({ tenantId, onRun }: { tenantId?: string; onRun: (cfg: 
               <p className="text-xs text-muted-foreground">Comma-separated emails. The report result is emailed on the cadence (top 100 rows inline).</p>
               {scheduleForIsCare && (
                 <p className="text-xs text-muted-foreground" data-testid="care-schedule-note">
-                  This is a care report: it can only be sent to staff of your organisation (managers and administrators, by their login email). It runs with your access, and stops if you are no longer staff.
+                  This is a care report: it can only be sent to staff of your organisation (managers and administrators, by their login email). It runs the report as it is now, with your access, and stops if you are no longer staff. The email carries the totals of a grouped report, or only the number of rows; nobody's details are emailed.
                 </p>
               )}
             </div>
