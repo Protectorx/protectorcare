@@ -35,6 +35,30 @@ pub(crate) fn bucket(ip: IpAddr) -> String {
     }
 }
 
+/// For an IPv6 network (`ClientIp::bucket`, `a:b:c:d::/64`), the /56 it is in (what an ISP commonly gives one
+/// household) and the /48 (what one subscriber may be given whole, and an ISP may number 256 households' /56s
+/// from). `None` for an IPv4 address or `unknown`, which are limited as they are.
+pub(crate) fn wider_networks(bucket: &str) -> Option<[String; 2]> {
+    let prefix = bucket.strip_suffix("::/64")?;
+    let mut groups = prefix.split(':');
+    let (a, b, c, d) = (groups.next()?, groups.next()?, groups.next()?, groups.next()?);
+    let d = u16::from_str_radix(d, 16).ok()? & 0xff00;
+    Some([format!("{a}:{b}:{c}:{d:x}::/56"), format!("{a}:{b}:{c}::/48")])
+}
+
+impl ClientIp {
+    /// The /56 and /48 an IPv6 network is in ([`wider_networks`]); `None` for an IPv4 address or `unknown`.
+    pub(crate) fn wider(&self) -> Option<[String; 2]> {
+        wider_networks(&self.bucket)
+    }
+
+    /// The widest network this visitor is counted under: an IPv6 address's /48, else the address itself (or
+    /// `unknown`). For what one subscriber may hold at once, since one may be given a whole /48.
+    pub(crate) fn widest(&self) -> String {
+        self.wider().map_or_else(|| self.bucket.clone(), |[_, at_48]| at_48)
+    }
+}
+
 pub(crate) const UNKNOWN_IP: &str = "unknown";
 
 /// The address the hosting layer reported in `value`: the last entry of a comma-separated list, which is the one
@@ -190,5 +214,57 @@ mod tests {
         assert_eq!(of("2001:db8:1:2:aaaa:bbbb:cccc:dddd"), "2001:db8:1:2::/64");
         assert_eq!(of("2001:db8:1:2::1"), of("2001:db8:1:2:ffff:ffff:ffff:ffff"));
         assert_ne!(of("2001:db8:1:2::1"), of("2001:db8:1:3::1"));
+    }
+
+    #[test]
+    fn an_ipv6_network_is_also_limited_by_its_56_and_48() {
+        assert_eq!(
+            wider_networks("2001:db8:a:b::/64").unwrap(),
+            ["2001:db8:a:0::/56", "2001:db8:a::/48"]
+        );
+        assert_eq!(
+            wider_networks("2001:db8:a:1ff::/64").unwrap(),
+            ["2001:db8:a:100::/56", "2001:db8:a::/48"]
+        );
+        assert_eq!(
+            wider_networks("2001:db8:a:ffff::/64").unwrap()[0],
+            "2001:db8:a:ff00::/56"
+        );
+        assert_eq!(wider_networks("0:0:0:0::/64").unwrap(), ["0:0:0:0::/56", "0:0:0::/48"]);
+        assert_eq!(wider_networks("2001:db8:a:zz::/64"), None);
+        // as `bucket` writes them, zero groups and all
+        let of = |address: &str| wider_networks(&bucket(address.parse::<IpAddr>().unwrap().to_canonical()));
+        assert_eq!(of("2001:db8::1").unwrap(), ["2001:db8:0:0::/56", "2001:db8:0::/48"]);
+        assert_eq!(
+            of("2001:DB8:A:1FF:0:0:0:1").unwrap(),
+            ["2001:db8:a:100::/56", "2001:db8:a::/48"]
+        );
+        assert_eq!(of("::ffff:203.0.113.7"), None);
+        assert_eq!(of("203.0.113.7"), None);
+        assert_eq!(wider_networks("203.0.113.7"), None);
+        assert_eq!(wider_networks(UNKNOWN_IP), None);
+    }
+
+    #[test]
+    fn the_widest_network_is_an_ipv6_48_or_the_address() {
+        let ip = |v: &str| {
+            let ip = reported_address(v).unwrap();
+            ClientIp {
+                address: ip.to_string(),
+                bucket: bucket(ip),
+            }
+        };
+        assert_eq!(ip("2001:db8:a:1ff::9").widest(), "2001:db8:a::/48");
+        assert_eq!(
+            ip("2001:db8:a:1ff::9").wider().unwrap(),
+            ["2001:db8:a:100::/56", "2001:db8:a::/48"]
+        );
+        assert_eq!(ip("203.0.113.7").widest(), "203.0.113.7");
+        assert_eq!(ip("203.0.113.7").wider(), None);
+        let unknown = ClientIp {
+            address: UNKNOWN_IP.into(),
+            bucket: UNKNOWN_IP.into(),
+        };
+        assert_eq!(unknown.widest(), UNKNOWN_IP);
     }
 }

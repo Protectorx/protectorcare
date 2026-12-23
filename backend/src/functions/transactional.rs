@@ -25,7 +25,8 @@
 //! - The network a demo request is counted under is the one the hosting layer reports (`CLIENT_IP_HEADER`), as
 //!   for every other limit here. The edge function believed whatever `X-Forwarded-For` the request carried.
 //! - There is no service caller. The edge functions that sent invitations, access codes, purchase receipts and
-//!   trial notices with the service's key are not ported; their templates come with them.
+//!   trial notices with the service's key queue their own email in-process once ported (`compliance-verify-email`
+//!   does, for its access codes), with templates this function does not send by name.
 //! - Unsubscribe tokens are left to the email dispatcher, which makes one for any message that has none.
 //! - A message with the same idempotency key that is still on its way is reported (`replayed`, `queued`) instead
 //!   of being queued again; the edge function only recognised one already sent. The check, the suppression check

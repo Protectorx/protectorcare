@@ -155,10 +155,68 @@ pub(crate) fn participant_report_path_ok(path: &str, tenant: Uuid, participant: 
     })
 }
 
+/// `compliance-logos`: the folder a buyer's logo is stored in, from their verified (lower-case) email
+/// (`complianceLogoFolder`): each run of characters other than `a-z`, `0-9`, `.`, `_` and `-` made one `_`.
+///
+/// Not one-to-one (`a+b@x.com` and `a_b@x.com` share `a_b_x.com`), so it lays files out but never says whose a
+/// file is: `compliance-business-profile` ties a logo to its buyer by a signature in the file's name.
+pub(crate) fn compliance_logo_folder(email: &str) -> String {
+    let mut folder = String::with_capacity(email.len());
+    let mut in_run = false;
+    for c in email.chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-') {
+            folder.push(c);
+            in_run = false;
+        } else if !in_run {
+            folder.push('_');
+            in_run = true;
+        }
+    }
+    folder
+}
+
+/// `compliance-logos`: a logo in the buyer's own folder, `{folder}/logo-...` (`complianceLogoPathOk`).
+pub(crate) fn compliance_logo_path_ok(path: &str, email: &str) -> bool {
+    let folder = compliance_logo_folder(email);
+    !email.is_empty()
+        && !folder.is_empty()
+        && holds(path, |s| s.len() == 2 && s[0] == folder && s[1].starts_with("logo-"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn a_buyer_s_logo_folder_is_the_edge_function_s() {
+        // computed with complianceLogoFolder (supabase/functions/_shared/storage-path.ts) under node
+        for (email, folder) in [
+            ("a+b@x.com", "a_b_x.com"),
+            ("a_b@x.com", "a_b_x.com"),
+            ("dana.o'neil@care.example.com.au", "dana.o_neil_care.example.com.au"),
+            ("ünï@x.com", "_n_x.com"),
+            ("a++@@b.c", "a_b.c"),
+            ("x-y_z.1@ex.co", "x-y_z.1_ex.co"),
+            ("é😀@x.com", "_x.com"),
+        ] {
+            assert_eq!(compliance_logo_folder(email), folder, "{email}");
+        }
+        let email = "buyer@example.com";
+        assert!(compliance_logo_path_ok("buyer_example.com/logo-1.png", email));
+        for bad in [
+            "buyer_example.com/x.png",
+            "buyer_example.com/a/logo-1.png",
+            "other_example.com/logo-1.png",
+            "buyer_example.com/logo-1%2f..%2fx.png",
+            "buyer_example.com/logo-1.png?/x",
+            "logo-1.png",
+            "",
+        ] {
+            assert!(!compliance_logo_path_ok(bad, email), "{bad:?}");
+        }
+        assert!(!compliance_logo_path_ok("_/logo-1.png", ""));
+    }
 
     /// Every case of the list the edge helper and `public.storage_path_ok` are pinned to, judged by this port with
     /// the same row (tenant `{A}`, id `{ENV}`, employee `{EMP}`, entity `{ENT}`).

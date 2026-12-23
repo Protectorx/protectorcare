@@ -40,6 +40,10 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
+/// How long, in all, the service waits for its background work to finish once it has stopped answering requests
+/// ([`AppState::background_finished`]).
+pub const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
@@ -48,8 +52,8 @@ pub struct AppState {
     pub(crate) auth_pool: PgPool,
     /// Password checks are deliberately slow; this caps how many run at once so they cannot take every core.
     pub(crate) password_checks: Arc<Semaphore>,
-    /// The same for the worker app's PIN hashes (`worker_auth`), kept apart so that PIN traffic, which is
-    /// anonymous, cannot take the turns staff sign-ins need.
+    /// The same for the slow hashes anonymous callers can ask for: the worker app's PINs (`worker_auth`) and the
+    /// compliance buyers' access codes. Kept apart so that this traffic cannot take the turns staff sign-ins need.
     pub(crate) pin_checks: Arc<Semaphore>,
     /// For the bridge to the data API.
     pub(crate) http: reqwest::Client,
@@ -83,6 +87,13 @@ pub struct AppState {
     /// Documents of public forms (submit-form, which anyone may call) held in memory on their way to the store:
     /// places of their own, so that anonymous visitors can never hold the ones above.
     pub(crate) form_documents: Arc<Semaphore>,
+    /// Of those, the ones arriving through a signed upload (no sign-in): they may hold only a few of the places.
+    pub(crate) signed_uploads: Arc<Semaphore>,
+    /// The signed uploads in progress: each one's token and holder, and how many each network has (`storage`).
+    pub(crate) signed_in_progress: Arc<std::sync::Mutex<storage::SignedInProgress>>,
+    /// The background removal of old logos nobody uses (`compliance-business-profile`): one at a time in this
+    /// process.
+    pub(crate) logo_sweep: Arc<functions::LogoSweep>,
     /// For a function that caps them per user (participant-reports): how many requests that may be large each
     /// signed-in user has in progress.
     pub(crate) uploads_by_user: Arc<std::sync::Mutex<std::collections::HashMap<uuid::Uuid, usize>>>,
@@ -143,6 +154,9 @@ impl AppState {
             reset_emails: Arc::new(Semaphore::new(account::MAX_RESET_EMAILS_IN_PROGRESS)),
             uploads: Arc::new(Semaphore::new(storage::MAX_UPLOADS_IN_PROGRESS)),
             form_documents: Arc::new(Semaphore::new(functions::MAX_FORM_DOCUMENTS_IN_PROGRESS)),
+            signed_uploads: Arc::new(Semaphore::new(storage::MAX_SIGNED_UPLOADS_IN_PROGRESS)),
+            signed_in_progress: Arc::default(),
+            logo_sweep: Arc::default(),
             uploads_by_user: Arc::default(),
             uploads_by_network: Arc::default(),
             forms_being_checked: Arc::new(Semaphore::new(functions::MAX_FORMS_BEING_CHECKED)),
@@ -184,6 +198,101 @@ impl AppState {
     #[doc(hidden)]
     pub fn widen_pin_checks(&self, more: usize) {
         self.pin_checks.add_permits(more);
+    }
+
+    /// For tests: how many of the places files arriving through signed uploads may hold are free now.
+    #[doc(hidden)]
+    pub fn signed_upload_places_free(&self) -> usize {
+        self.signed_uploads.available_permits()
+    }
+
+    /// For tests: every free place files arriving through signed uploads may hold, held until the permit is
+    /// dropped, as when that many uploads are in progress.
+    #[doc(hidden)]
+    pub async fn hold_signed_upload_places(&self) -> tokio::sync::OwnedSemaphorePermit {
+        let free = u32::try_from(self.signed_uploads.available_permits()).unwrap_or(u32::MAX);
+        self.signed_uploads
+            .clone()
+            .acquire_many_owned(free)
+            .await
+            .expect("the signed-upload semaphore is never closed")
+    }
+
+    /// For tests: every free place of the ones all uploads share (signed or not), held until the permit is dropped,
+    /// as when that many uploads are in progress.
+    #[doc(hidden)]
+    pub async fn hold_upload_places(&self) -> tokio::sync::OwnedSemaphorePermit {
+        let free = u32::try_from(self.uploads.available_permits()).unwrap_or(u32::MAX);
+        self.uploads
+            .clone()
+            .acquire_many_owned(free)
+            .await
+            .expect("the upload semaphore is never closed")
+    }
+
+    /// For tests: one batch of the logo sweep (`compliance-business-profile`), run by the background sweep's own
+    /// code, with `between` given the old logos no profile named that it has chosen and locked, and awaited before
+    /// the batch looks at them again and removes, row and bytes, those no profile names then. The names removed.
+    #[doc(hidden)]
+    pub async fn sweep_old_logos_between<F, Fut>(&self, between: F) -> Result<Vec<String>, String>
+    where
+        F: FnOnce(Vec<String>) -> Fut,
+        Fut: std::future::Future<Output = ()>,
+    {
+        functions::sweep_old_logos_between(self, between)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// For tests: the batches of old logos this service has begun and finished sweeping (`compliance-business-profile`:
+    /// other services sweep the same bucket, so the bucket alone cannot tell whether this one did).
+    #[doc(hidden)]
+    pub fn logo_sweeps(&self) -> (u64, u64) {
+        self.logo_sweep.counts()
+    }
+
+    /// For tests: keep this service's next batch of the logo sweep waiting at its start (once it has begun) until
+    /// the guard is dropped.
+    #[doc(hidden)]
+    pub async fn hold_logo_sweeps(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.logo_sweep.hold().await
+    }
+
+    /// Resolves once no sweep of old logos is in progress: for a stop, so a sweep that has removed rows also removes
+    /// their bytes from the store (the caller bounds the wait: [`AppState::background_finished`]).
+    pub async fn logo_sweep_finished(&self) {
+        while self.logo_sweep.is_running() {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Once the service has stopped answering requests (and told its background work to stop): wait for what is
+    /// still finishing, all of it at once and under one `deadline` in all (not one each), so a stop never takes
+    /// longer than that whatever hangs. Waited for: the email `dispatcher`, finishing the message in hand; the job
+    /// runner (`jobs`), which starts nothing new once told to stop, gives running jobs a few seconds, then asks the
+    /// database to stop them, so each ends rolled back and recorded; and a sweep of old logos
+    /// (compliance-business-profile), which starts nothing new once told to stop: one in progress has already
+    /// removed its rows, and is given the time to remove their bytes too, so none are left in the store with nothing
+    /// pointing at them. Whether all of it finished in time.
+    pub async fn background_finished(
+        &self,
+        deadline: std::time::Duration,
+        dispatcher: tokio::task::JoinHandle<()>,
+        jobs: Option<tokio::task::JoinHandle<()>>,
+    ) -> bool {
+        let dispatcher = async {
+            let _ = dispatcher.await;
+        };
+        let jobs = async {
+            if let Some(jobs) = jobs {
+                let _ = jobs.await;
+            }
+        };
+        tokio::time::timeout(deadline, async {
+            tokio::join!(dispatcher, jobs, self.logo_sweep_finished());
+        })
+        .await
+        .is_ok()
     }
 
     /// Whether the service has been asked to stop.

@@ -90,7 +90,7 @@ enum Verdict {
 }
 
 /// The kinds of file the scanner can tell apart by their first bytes.
-fn detected_type(bytes: &[u8]) -> &'static str {
+pub(crate) fn detected_type(bytes: &[u8]) -> &'static str {
     let starts = |signature: &[u8], at: usize| {
         bytes.len() >= at + signature.len() && &bytes[at..at + signature.len()] == signature
     };

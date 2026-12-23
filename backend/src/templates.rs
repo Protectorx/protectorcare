@@ -6,13 +6,14 @@
 //!
 //! `TEMPLATES` are the ones `send-transactional-email` sends by name: the demo invitation (the public demo form), a
 //! staff member's plain message (Send Email), and the invoice notification (the invoice automation). The others in
-//! the registry (subcontractor-worker invitations, the compliance access code and purchase receipt, the
-//! trial-ending notice) are sent only by edge functions that are not ported; each comes with its sender.
+//! the registry (subcontractor-worker invitations, the compliance purchase receipt, the trial-ending notice) are
+//! sent only by edge functions that are not ported; each comes with its sender.
 //!
 //! Also here, but not in `TEMPLATES` (so `send-transactional-email` cannot send them by name): the worker app
 //! invitation (`worker_mobile_invite`), sent only by `worker-mobile-issue-invite`, in-process, since it carries a
-//! sign-in link; and the family portal access email (`family_access`), which carries an access token and a link
-//! only the service builds.
+//! sign-in link; the family portal access email (`family_access`), which carries an access token and a link only
+//! the service builds; and the compliance buyer's access code (`compliance_access_code`), sent only by
+//! `compliance-verify-email`, in-process, since the code it carries signs the buyer in.
 
 use crate::payslip::{escape_html as esc, to_fixed};
 use serde_json::{Value, json};
@@ -333,6 +334,52 @@ This link will expire in 7 days. If you don't recognise this email, you can igno
     Rendered { subject, html, text }
 }
 
+// ---- compliance-access-code ---------------------------------------------------------------------------------------
+
+/// A compliance-template buyer's one-time access code (`compliance-verify-email`). The words are the edge
+/// template's (`compliance-access-code.tsx`); the code and the minutes are the service's own, and escaped all the
+/// same.
+pub(crate) fn compliance_access_code(code: &str, ttl_minutes: i64) -> Rendered {
+    const SITE: &str = "ProtectorCare";
+    let intro = format!(
+        "Enter this code to access your {SITE} compliance documents. It expires in {ttl_minutes} minutes and can be used once."
+    );
+    let ignore = "If you didn't request this, you can safely ignore this email — no one can access your documents without the code.";
+    let html = format!(
+        "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">\
+<html lang=\"en\" dir=\"ltr\"><head><meta content=\"text/html; charset=UTF-8\" http-equiv=\"Content-Type\"/></head>\
+<div style=\"display:none;overflow:hidden;line-height:1px;opacity:0;max-height:0;max-width:0\">Your {SITE} access code</div>\
+<body style=\"background-color:#ffffff;font-family:Arial, sans-serif\">\
+<table align=\"center\" width=\"100%\" role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" \
+style=\"max-width:560px;padding:24px 28px;margin:0 auto\"><tbody><tr style=\"width:100%\"><td>\
+<h1 style=\"font-size:22px;font-weight:bold;color:#201e1d;margin:0 0 16px\">Your access code</h1>{}\
+<table align=\"center\" width=\"100%\" role=\"presentation\" style=\"text-align:center;margin:28px 0\"><tbody><tr><td>{}</td></tr></tbody></table>\
+{}{}</td></tr></tbody></table></body></html>",
+        p(
+            "font-size:14px;color:#333;line-height:1.5;margin:0 0 16px",
+            &esc(&intro)
+        ),
+        p(
+            "font-size:34px;font-weight:bold;letter-spacing:8px;color:#201e1d;font-family:monospace;margin:0",
+            &esc(code)
+        ),
+        p(
+            "font-size:13px;color:#777;line-height:1.5;margin:20px 0 0",
+            &esc(ignore)
+        ),
+        p(
+            "font-size:12px;color:#999;margin:32px 0 0",
+            &format!("— The {SITE} team")
+        ),
+    );
+    let text = format!("Your access code\n\n{intro}\n\n{code}\n\n{ignore}\n\n— The {SITE} team");
+    Rendered {
+        subject: "Your access code".into(),
+        html,
+        text,
+    }
+}
+
 // ---- invoice-notification -----------------------------------------------------------------------------------------
 
 const DEFAULT_COMPANY: &str = "Unified Business Hub";
@@ -471,6 +518,31 @@ mod tests {
         assert!(r.text.contains(
             "Your manager at Sunrise & <Co> has set up mobile access for you on ProtectorCare — the platform"
         ));
+    }
+
+    #[test]
+    fn the_compliance_access_code_has_the_edge_template_s_words_and_is_not_sent_by_name() {
+        let r = compliance_access_code("042137", 10);
+        assert_eq!(r.subject, "Your access code");
+        assert!(r.html.contains(">Your ProtectorCare access code</div>"));
+        assert!(r.html.contains(">Your access code</h1>"));
+        assert!(r.html.contains(
+            "Enter this code to access your ProtectorCare compliance documents. It expires in 10 minutes and can be used once."
+        ));
+        assert!(r.html.contains("font-family:monospace;margin:0\">042137</p>"));
+        assert!(
+            r.html
+                .contains("If you didn&#39;t request this, you can safely ignore this email")
+        );
+        assert!(r.text.contains("\n\n042137\n\n"));
+        // whatever it is given is escaped
+        assert!(
+            compliance_access_code("<b>1</b>", 10)
+                .html
+                .contains("&lt;b&gt;1&lt;/b&gt;")
+        );
+        // only compliance-verify-email sends it
+        assert!(find("compliance-access-code").is_none());
     }
 
     #[test]
