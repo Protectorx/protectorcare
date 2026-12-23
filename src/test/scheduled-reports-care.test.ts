@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: vi.fn(), rpc: vi.fn(), auth: { onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }) } } }));
 import { DATA_SOURCES } from "@/components/ReportBuilder";
-import { BUSINESS_COLUMNS, CARE_TABLES, businessSelect, emailRows } from "../../supabase/functions/_shared/report-sources";
+import { BUSINESS_COLUMNS, CARE_TABLES, businessSelect, emailRows, normaliseCfg } from "../../supabase/functions/_shared/report-sources";
 
 const SRC = readFileSync(join(process.cwd(), "supabase/functions/run-scheduled-reports/index.ts"), "utf8");
 
@@ -29,6 +29,12 @@ describe("what the scheduled job may read", () => {
     expect(businessSelect({ table: "invoices", groupBy: "client_id", aggType: "count" })).toEqual({ problem: "column_not_allowed" });
   });
 
+  it("treats Group by None as no grouping (older saves keep running)", () => {
+    expect(normaliseCfg({ table: "invoices", groupBy: "none" }).groupBy).toBe("");
+    expect(businessSelect({ table: "invoices", groupBy: "none", aggType: "none" })).toEqual({ cols: BUSINESS_COLUMNS.invoices });
+    expect(businessSelect({ table: "invoices", groupBy: "status", aggType: "count" })).toEqual({ cols: BUSINESS_COLUMNS.invoices });
+  });
+
   it("reads the builder's columns, never *", () => {
     expect(businessSelect({ table: "invoices", selectedCols: ["status", "total"] })).toEqual({ cols: ["status", "total"] });
     expect(businessSelect({ table: "crm_deals" })).toEqual({ cols: ["title", "stage", "value", "probability", "created_at"] });
@@ -37,22 +43,31 @@ describe("what the scheduled job may read", () => {
 
 describe("what goes in the email", () => {
   const rows = [{ client: "Alex Rivers", hours: 2.5 }];
-  it("for a care report: totals when grouped, otherwise nobody's row", () => {
-    expect(emailRows(true, { table: "report_shifts" }, rows)).toBeNull();
-    expect(emailRows(true, { table: "report_shifts", groupBy: "programme", aggType: "sum" }, rows)).toBeNull();
-    expect(emailRows(true, { table: "report_shifts", groupBy: "programme", aggType: "count" }, rows)).toBe(rows);
-    expect(emailRows(true, { table: "report_shifts", groupBy: "programme", aggType: "sum", aggColumn: "hours" }, rows)).toBe(rows);
+  const totals = [{ group: "Alex Rivers", count: 3 }];
+  it("for a care report: nothing but the count, grouped or not (totals can name people)", () => {
+    expect(emailRows(true, rows)).toBeNull();
+    expect(emailRows(true, totals)).toBeNull();
   });
   it("for a business report: the rows, as before", () => {
-    expect(emailRows(false, { table: "invoices" }, rows)).toBe(rows);
+    expect(emailRows(false, rows)).toBe(rows);
   });
 });
 
 describe("run-scheduled-reports", () => {
-  it("runs the snapshot saved with the schedule, not the live definition", () => {
+  it("asks report_schedule_blocked first, then runs the snapshot saved with the schedule, not the live definition", () => {
     expect(SRC).toMatch(/\.select\("id, tenant_id, report_definition_id, frequency, recipients, run_snapshot"\)/);
-    expect(SRC).toMatch(/const cfg = \(\(\(s\.run_snapshot as \{ config\?: Cfg \} \| null\)\?\.config\) \?\? null\)/);
-    expect(SRC).not.toMatch(/query_config/);
+    const blocked = SRC.indexOf('admin.rpc("report_schedule_blocked"');
+    expect(blocked).toBeGreaterThan(0);
+    expect(blocked).toBeLessThan(SRC.indexOf("const snapshot ="));
+    expect(SRC).toMatch(/if \(blocked\) \{ results\.push\(\{ schedule: s\.id, skipped: blocked \}\); continue; \}/);
+    expect(SRC).toMatch(/const cfg = snapshot\?\.config \? normaliseCfg\(snapshot\.config\) : null;/);
+    expect(SRC).toMatch(/const name = snapshot\?\.name \|\| "Report";/);
+    expect(SRC).not.toMatch(/query_config|from\("report_definitions"\)/);
+  });
+
+  it("reports a schedule whose next run could not be saved, instead of sending it again tomorrow unnoticed", () => {
+    expect(SRC).toMatch(/const \{ error: advanceErr \} = await admin\.from\("report_schedules"\)\.update\(/);
+    expect(SRC).toMatch(/if \(advanceErr\) \{ results\.push\(/);
   });
 
   it("runs a care source through report_schedule_rows and sends only to the recipients it returns", () => {
@@ -71,7 +86,9 @@ describe("run-scheduled-reports", () => {
   });
 
   it("builds the email from emailRows", () => {
-    expect(SRC).toMatch(/const shown = emailRows\(isCare, cfg, out\);/);
+    expect(SRC).toMatch(/const shown = emailRows\(isCare, out\);/);
+    expect(SRC).toMatch(/This care report has <strong>\$\{count\}<\/strong>/);
+    expect(SRC).toMatch(/total = Number\(\(run as \{ total\?: number \} \| null\)\?\.total \?\? rows\.length\);/);
     expect(SRC).toMatch(/shown\.slice\(0, MAX_ROWS_EMAILED\)/);
     expect(SRC).not.toMatch(/out\.slice\(0, MAX_ROWS_EMAILED\)/);
   });

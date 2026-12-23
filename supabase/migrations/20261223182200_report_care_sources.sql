@@ -22,7 +22,10 @@
 --   returns the rows and the recipients still entitled to them (staff of the organisation).
 --
 -- * A care report may be scheduled to staff of the organisation only (tg_report_schedule_care_recipients on
---   report_schedules), checked again at each run.
+--   report_schedules), checked again at each run. Its email says how many rows it has, never what is in them.
+--
+-- * report_schedules.run_snapshot: what a schedule runs and as whom, set only when staff save it; deleting the saved
+--   report stops its schedules (report_schedule_blocked, for the job).
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- 1. Who may read care reports
@@ -275,7 +278,7 @@ $$;
 revoke all on function public._report_staff_email(text, uuid) from public, anon, authenticated;
 
 -- What a schedule runs, fixed when a member of staff saves it: report_schedules.run_snapshot =
--- {run_as: who saved it, config: the saved report's query_config then, saved_at}. The schedule runs that, not the
+-- {run_as: who saved it, config: the saved report's query_config then, name: its name then, saved_at}. The schedule runs that, not the
 -- live definition (any member of the organisation may edit report_definitions), and with run_as's access. Set only
 -- by tg_report_schedule_snapshot; a value written by a client is replaced.
 alter table public.report_schedules add column if not exists run_snapshot jsonb;
@@ -284,7 +287,7 @@ comment on column public.report_schedules.run_snapshot is
 
 -- schedules saved before this: the definition as it is now, run as whoever created the schedule
 update public.report_schedules s
-   set run_snapshot = jsonb_build_object('run_as', s.created_by, 'config', d.query_config, 'saved_at', now())
+   set run_snapshot = jsonb_build_object('run_as', s.created_by, 'config', d.query_config, 'name', d.name, 'saved_at', now())
   from public.report_definitions d
  where d.id = s.report_definition_id and d.tenant_id = s.tenant_id and s.run_snapshot is null;
 
@@ -294,7 +297,7 @@ language plpgsql
 security definer
 set search_path to 'public', 'pg_catalog'
 as $$
-declare v_cfg jsonb;
+declare v_cfg jsonb; v_name text;
 begin
   if auth.uid() is null then
     -- the scheduled job (service role) and the owner: what was saved stays
@@ -302,9 +305,9 @@ begin
     return new;
   end if;
   if tg_op = 'INSERT' or new.report_definition_id is distinct from old.report_definition_id or old.run_snapshot is null then
-    select d.query_config into v_cfg
+    select d.query_config, d.name into v_cfg, v_name
       from public.report_definitions d where d.id = new.report_definition_id and d.tenant_id = new.tenant_id;
-    new.run_snapshot := jsonb_build_object('run_as', auth.uid(), 'config', v_cfg, 'saved_at', now());
+    new.run_snapshot := jsonb_build_object('run_as', auth.uid(), 'config', v_cfg, 'name', v_name, 'saved_at', now());
   else
     -- a frequency or recipient change keeps the saved report, and runs as whoever saved the schedule last
     new.run_snapshot := old.run_snapshot || jsonb_build_object('run_as', auth.uid(), 'saved_at', now());
@@ -339,13 +342,16 @@ declare
   v_vals text[] := '{}';
   f jsonb;
   v_rows jsonb;
+  v_total bigint;
   v_recipients jsonb;
   v_claims text;
   v_sub text;
 begin
+  -- the saved report must still exist: deleting it stops its schedules
   select s.id, s.tenant_id, s.recipients, s.run_snapshot into v_s
     from public.report_schedules s
-   where s.id = _schedule_id and s.active;
+   where s.id = _schedule_id and s.active
+     and exists (select 1 from public.report_definitions d where d.id = s.report_definition_id and d.tenant_id = s.tenant_id);
   if v_s.id is null then
     raise exception 'scheduled report not found' using errcode = '42704';
   end if;
@@ -407,6 +413,8 @@ begin
                    (select string_agg(format('%I', c), ', ') from unnest(v_cols) c), v_source, v_where,
                    least(greatest(coalesce(_limit, 500), 1), 1000))
       into v_rows using v_vals, v_s.tenant_id;
+    execute format('select count(*) from public.%I where tenant_id = $2%s', v_source, v_where)
+      into v_total using v_vals, v_s.tenant_id;
   exception when others then
     perform set_config('request.jwt.claims', coalesce(v_claims, ''), true);
     perform set_config('request.jwt.claim.sub', coalesce(v_sub, ''), true);
@@ -420,13 +428,38 @@ begin
     from unnest(coalesce(v_s.recipients, '{}')) r
    where public._report_staff_email(r, v_s.tenant_id);
 
-  return jsonb_build_object('rows', v_rows, 'recipients', v_recipients, 'config', v_cfg);
+  return jsonb_build_object('rows', v_rows, 'total', v_total, 'recipients', v_recipients, 'config', v_cfg);
 end;
 $$;
 revoke all on function public.report_schedule_rows(uuid, integer) from public, anon, authenticated;
 grant execute on function public.report_schedule_rows(uuid, integer) to service_role;
 comment on function public.report_schedule_rows(uuid, integer) is
   'Scheduled-report job only (service_role): the rows of a scheduled care report as saved with the schedule, run with the access of the member of staff who saved it (refused once they are no longer staff of the organisation or their login is deleted or banned), allowlisted columns and filters only, and the recipients still entitled to it.';
+
+-- For the scheduled job (service_role), before it runs any schedule: null when it may run, else why not. The saved
+-- report must still exist; a schedule saved by a member of staff (run_as) runs only while that login is live staff of
+-- the organisation. (A business schedule saved before 20261223182200 by the page has no saver on record and keeps
+-- running as it did.)
+create or replace function public.report_schedule_blocked(_schedule_id uuid)
+returns text
+language sql stable security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+  select case
+           when s.id is null then 'schedule_not_found'
+           when not exists (select 1 from public.report_definitions d where d.id = s.report_definition_id and d.tenant_id = s.tenant_id)
+             then 'report_deleted'
+           when s.run_snapshot is null or s.run_snapshot -> 'config' is null then 'not_saved_by_staff'
+           when (s.run_snapshot ->> 'run_as') is not null
+                and not public._report_staff_login((s.run_snapshot ->> 'run_as')::uuid, s.tenant_id) then 'saver_not_staff'
+         end
+    from (select 1) one
+    left join public.report_schedules s on s.id = _schedule_id;
+$$;
+revoke all on function public.report_schedule_blocked(uuid) from public, anon, authenticated;
+grant execute on function public.report_schedule_blocked(uuid) to service_role;
+comment on function public.report_schedule_blocked(uuid) is
+  'Scheduled-report job only (service_role): why a schedule may not run (schedule_not_found, report_deleted, not_saved_by_staff, saver_not_staff), or null.';
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- 4. A care report goes to staff of the organisation only
@@ -457,8 +490,10 @@ $$;
 revoke all on function public.tg_report_schedule_care_recipients() from public, anon, authenticated;
 
 -- after trg_report_schedule_a_snapshot (row triggers fire in name order), so a care report is recognised from the
--- snapshot that will run, never from a value the client sent
+-- snapshot that will run, never from a value the client sent; and only when the recipients or the report change, so
+-- the job's own bookkeeping and pausing a schedule never fail because a recipient has since left (the job drops such
+-- recipients at each run)
 drop trigger if exists trg_report_schedule_care_recipients on public.report_schedules;
 create trigger trg_report_schedule_care_recipients
-  before insert or update on public.report_schedules
+  before insert or update of recipients, report_definition_id, run_snapshot on public.report_schedules
   for each row execute function public.tg_report_schedule_care_recipients();

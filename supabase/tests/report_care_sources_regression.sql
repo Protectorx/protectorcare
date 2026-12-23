@@ -23,6 +23,9 @@
 --      whoever changed it; the job's own update keeps it
 --   T  a care report can be scheduled to staff of the organisation only, and a snapshot the client sends cannot
 --      disguise it; a business report's recipients are not checked
+--   B  report_schedule_blocked, which the job asks first: a deleted report, a schedule no member of staff saved and a
+--      saver who is no longer live staff are blocked; a business schedule with no saver on record (saved before this
+--      change) keeps running; the job only may ask
 
 begin;
 
@@ -296,6 +299,10 @@ begin
   perform set_config('request.jwt.claims', '{"role":"service_role","marker":"kept"}', true);
   perform public.report_schedule_rows(pg_temp.rc('sch'));
   perform pg_temp.rc_expect('S13 the request''s claims are put back', current_setting('request.jwt.claims', true), '{"role":"service_role","marker":"kept"}');
+  perform set_config('request.jwt.claim.sub', 'sub-marker', true);
+  perform public.report_schedule_rows(pg_temp.rc('sch'));
+  perform pg_temp.rc_expect('S13b and request.jwt.claim.sub', current_setting('request.jwt.claim.sub', true), 'sub-marker');
+  perform set_config('request.jwt.claim.sub', '', true);
   perform set_config('request.jwt.claims', coalesce(v_before, ''), true);
 
   delete from public.user_roles where user_id = pg_temp.rc('mgr') and role = 'manager';
@@ -313,9 +320,15 @@ begin
   perform pg_temp.rc_expect('S17 a scheduled run does not show a deleted client''s name either',
     pg_temp.rc_service(format('select (select string_agg(coalesce(x->>''client'', ''(none)''), '','' order by x->>''client'') from jsonb_array_elements(public.report_schedule_rows(%L)->''rows'') x)', pg_temp.rc('sch'))),
     'Alex Rivers,(none)');
+  perform pg_temp.rc_set(pg_temp.rc('sch'), jsonb_build_object('run_as', null, 'config', jsonb_build_object('table', 'report_shifts')));
+  perform pg_temp.rc_expect('S18 a care schedule with no saver on record does not run',
+    pg_temp.rc_service(format('select public.report_schedule_rows(%L)::text', pg_temp.rc('sch'))), 'err:42501');
   perform pg_temp.rc_set(pg_temp.rc('sch'), null);
-  perform pg_temp.rc_expect('S18 a schedule nobody on staff saved does not run',
+  perform pg_temp.rc_expect('S18b nor one with no snapshot',
     pg_temp.rc_service(format('select public.report_schedule_rows(%L)::text', pg_temp.rc('sch'))), 'err:22023');
+  perform pg_temp.rc_set(pg_temp.rc('sch'), jsonb_build_object('run_as', pg_temp.rc('mgr'), 'config', jsonb_build_object('table', 'report_shifts')));
+  perform pg_temp.rc_expect('S19 the count covers every row, not just the rows returned',
+    pg_temp.rc_service(format('select (select jsonb_array_length(j->''rows'') || '' of '' || (j->>''total'') from public.report_schedule_rows(%L, 1) j)', pg_temp.rc('sch'))), '1 of 3');
 end $$;
 
 -- N: the snapshot
@@ -328,6 +341,7 @@ begin
   select run_snapshot into v_snap from public.report_schedules where id::text = v_id;
   perform pg_temp.rc_expect('N1 a schedule saved through the API records who saved it and what it runs',
     (v_snap->>'run_as') || ' ' || (v_snap->'config'->>'table'), pg_temp.rc('mgr') || ' report_shifts');
+  perform pg_temp.rc_expect('N1b the snapshot keeps the report''s name', v_snap->>'name', 'Completed shifts');
   perform pg_temp.rc_expect('N2 and it runs',
     pg_temp.rc_service(format('select jsonb_array_length(public.report_schedule_rows(%L)->''rows'')::text', v_id)), '2');
   -- a snapshot sent by the client is replaced
@@ -358,6 +372,18 @@ begin
   perform pg_temp.rc_service(format('update public.report_schedules set last_run_at = now(), run_snapshot = null where id = %L returning 1', v_id));
   select run_snapshot into v_snap from public.report_schedules where id::text = v_id;
   perform pg_temp.rc_expect('N8 the job''s own update keeps the snapshot', (v_snap->>'run_as'), pg_temp.rc('mgr')::text);
+  -- a recipient leaves staff: the job still records its run, the schedule can still be paused, the run drops them
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('request.jwt.claim.sub', '', true);
+  perform pg_temp.rc_val(pg_temp.rc('mgr'), format('update public.report_schedules set report_definition_id = %L where id = %L returning 1', pg_temp.rc('d_care'), v_id));
+  delete from public.user_roles where user_id = pg_temp.rc('admin2') and role = 'company_admin';
+  perform pg_temp.rc_expect('N9 the job records its run after a recipient left staff',
+    pg_temp.rc_service(format('update public.report_schedules set last_run_at = now(), next_run_at = current_date + 7 where id = %L returning 1', v_id)), '1');
+  perform pg_temp.rc_expect('N10 and the run drops them',
+    pg_temp.rc_service(format('select (public.report_schedule_rows(%L)->''recipients'')::text', v_id)), '[]');
+  perform pg_temp.rc_expect('N11 and the manager can still pause it',
+    pg_temp.rc_val(pg_temp.rc('mgr'), format('update public.report_schedules set active = false where id = %L returning 1', v_id)), '1');
+  insert into public.user_roles (user_id, role) values (pg_temp.rc('admin2'), 'company_admin');
 end $$;
 
 -- T: who a care report may be scheduled to
@@ -385,6 +411,33 @@ begin
   perform pg_temp.rc_expect('T8 a banned login is not a recipient', v, 'err:42501');
 end $$;
 
+-- B: what the job may run at all
+do $$
+declare ta uuid := pg_temp.rc('ta');
+        q text := 'select coalesce(public.report_schedule_blocked(%L), ''runs'')';
+begin
+  perform pg_temp.rc_expect('B1 a business schedule saved by a manager runs', pg_temp.rc_service(format(q, pg_temp.rc('sch_inv'))), 'runs');
+  perform pg_temp.rc_set(pg_temp.rc('sch_inv'), jsonb_build_object('run_as', null, 'config', jsonb_build_object('table', 'invoices')));
+  perform pg_temp.rc_expect('B2 a business schedule with no saver on record (saved before this change) keeps running',
+    pg_temp.rc_service(format(q, pg_temp.rc('sch_inv'))), 'runs');
+  perform pg_temp.rc_set(pg_temp.rc('sch_inv'), jsonb_build_object('run_as', pg_temp.rc('banned'), 'config', jsonb_build_object('table', 'invoices')));
+  perform pg_temp.rc_expect('B3 a schedule whose saver is banned is blocked', pg_temp.rc_service(format(q, pg_temp.rc('sch_inv'))), 'saver_not_staff');
+  perform pg_temp.rc_set(pg_temp.rc('sch_inv'), null);
+  perform pg_temp.rc_expect('B4 a schedule no member of staff saved is blocked', pg_temp.rc_service(format(q, pg_temp.rc('sch_inv'))), 'not_saved_by_staff');
+  perform pg_temp.rc_expect('B5 an unknown schedule', pg_temp.rc_service(format(q, gen_random_uuid())), 'schedule_not_found');
+  perform pg_temp.rc_expect('B6 only the job may ask',
+    (has_function_privilege('authenticated', 'public.report_schedule_blocked(uuid)', 'execute')
+     or has_function_privilege('anon', 'public.report_schedule_blocked(uuid)', 'execute'))::text, 'false');
+  -- the report is deleted (any member may delete a saved report): its schedules stop
+  perform pg_temp.rc_set(pg_temp.rc('sch'), jsonb_build_object('run_as', pg_temp.rc('mgr'), 'config', jsonb_build_object('table', 'report_shifts')));
+  delete from public.report_schedules where report_definition_id = pg_temp.rc('d_care') and id <> pg_temp.rc('sch');
+  perform pg_temp.rc_expect('B7 a worker can delete the saved report (the table''s own rule)',
+    pg_temp.rc_val(pg_temp.rc('w1'), format('delete from public.report_definitions where id = %L returning 1', pg_temp.rc('d_care'))), '1');
+  perform pg_temp.rc_expect('B8 a deleted report is blocked', pg_temp.rc_service(format(q, pg_temp.rc('sch'))), 'report_deleted');
+  perform pg_temp.rc_expect('B9 and the runner refuses it',
+    pg_temp.rc_service(format('select public.report_schedule_rows(%L)::text', pg_temp.rc('sch'))), 'err:42704');
+end $$;
+
 do $$
 declare r record; fails text := ''; v_n int;
 begin
@@ -392,13 +445,13 @@ begin
   for r in select msg from rc_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 100 then
+  if v_n is null or v_n < 120 then
     fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)), '[report_care_sources_regression.sql: the probe count message had a NULL part]');
   end if;
   if fails is distinct from '' then
     raise exception 'report care sources regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
-  raise notice 'report care sources regression PASS (% probes: V, C, D, S, N, T)', v_n;
+  raise notice 'report care sources regression PASS (% probes: V, C, D, S, N, T, B)', v_n;
 end $$;
 
 rollback;

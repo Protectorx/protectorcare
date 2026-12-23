@@ -27,12 +27,18 @@ export type ReportCfg = {
 
 const OPERATORS = new Set(["eq", "neq", "gt", "lt", "ilike"]);
 
+/** The builder saves "Group by: None" as "none" (or ""): no grouping. */
+export function normaliseCfg(cfg: ReportCfg): ReportCfg {
+  return { ...cfg, groupBy: cfg.groupBy && cfg.groupBy !== "none" ? cfg.groupBy : "" };
+}
+
 /**
  * For a business report: the columns to select, or why it may not run. Only the builder's own columns of the
  * builder's own table (no `*`, no embedded resources such as `clients(*)`, no other column), and filters on those
  * columns with the builder's operators.
  */
-export function businessSelect(cfg: ReportCfg): { cols: string[] } | { problem: string } {
+export function businessSelect(raw: ReportCfg): { cols: string[] } | { problem: string } {
+  const cfg = normaliseCfg(raw);
   const allowed = cfg.table ? BUSINESS_COLUMNS[cfg.table] : undefined;
   if (!allowed) return { problem: "not_a_report_source" };
   const cols = cfg.selectedCols && cfg.selectedCols.length ? cfg.selectedCols : [...allowed];
@@ -46,11 +52,10 @@ export function businessSelect(cfg: ReportCfg): { cols: string[] } | { problem: 
 }
 
 /**
- * A care report's email carries no one's row: a grouped report sends its totals (one line per group), anything
- * else only the number of rows, with a pointer to the app. Business reports send their rows, as before.
+ * What a scheduled report's email may show: a business report its rows, as before; a care report nothing (null):
+ * its email says only how many rows it has, with a pointer to the app. Not even grouped totals, which can name
+ * people (grouped by client or worker).
  */
-export function emailRows(isCare: boolean, cfg: ReportCfg, out: Record<string, unknown>[]): Record<string, unknown>[] | null {
-  if (!isCare) return out;
-  const grouped = !!cfg.groupBy && !!cfg.aggType && cfg.aggType !== "none" && (cfg.aggType === "count" || !!cfg.aggColumn);
-  return grouped ? out : null;
+export function emailRows(isCare: boolean, out: Record<string, unknown>[]): Record<string, unknown>[] | null {
+  return isCare ? null : out;
 }
