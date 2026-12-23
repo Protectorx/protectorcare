@@ -138,6 +138,7 @@ jobs:
             care_plan_intake_regression.sql \
             service_agreement_register_regression.sql \
             plan_reviews_regression.sql \
+            provider_reports_regression.sql \
             billing_runs_regression.sql \
             worker_capacity_regression.sql \
             worker_mobile_design_a1_regression.sql \
