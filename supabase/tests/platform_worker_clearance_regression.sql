@@ -160,12 +160,12 @@ begin
   on conflict (tenant_id, program) do update set status = 'unregistered', umbrella_tenant_id = excluded.umbrella_tenant_id;
   insert into public.screening_records (tenant_id, employee_id, state, check_number, expiry_date) values
     (tp, pg_temp.id('e_space_ip'), 'in_process_s14', null, null),
-    (tp, pg_temp.id('e_space_ok'), 'cleared', 'C-1', date '2028-06-30'),
+    (tp, pg_temp.id('e_space_ok'), 'cleared', 'C-1', date '2099-06-30'),   -- far ahead: R1 judges by today
     (tp, pg_temp.id('e_space_lapse'), 'cleared', 'C-2', date '2027-01-15'),
     (tp, pg_temp.id('e_space_barred'), 'interim_bar', null, null),
     (tp, pg_temp.id('e_own_ip'), 'in_process_s14', null, null),
     (tp, pg_temp.id('e_marked_ip'), 'in_process_s14', null, null),
-    (tp, pg_temp.id('e_marked_ok'), 'cleared', 'C-3', date '2029-01-01'),
+    (tp, pg_temp.id('e_marked_ok'), 'cleared', 'C-3', date '2099-01-01'),
     (tl, pg_temp.id('e_legacy_ip'), 'in_process_s14', null, null),
     (tx, pg_temp.id('e_exited_ip'), 'in_process_s14', null, null),
     (tor, pg_temp.id('e_ord_ip'), 'in_process_s14', null, null),
@@ -209,9 +209,9 @@ begin
   if public.worker_compliance_gap(pg_temp.id('e_space_ip'), date '2027-01-05') is not null then
     insert into pw_fail values ('[G12 worker_compliance_gap itself changed for an in-process worker]');
   end if;
-  insert into pw_res values ('G13');
-  if public._platform_clearance_gap(pg_temp.id('e_space_ip'), null) is not null then
-    insert into pw_fail values ('[G13 a NULL day (today, in December) refused an in-process worker]');
+  insert into pw_res values ('G13');   -- a NULL day means today (written so it holds on any date)
+  if public._platform_clearance_gap(pg_temp.id('e_space_ip'), null) is distinct from public._platform_clearance_gap(pg_temp.id('e_space_ip'), current_date) then
+    insert into pw_fail values ('[G13 a NULL day is not judged as today]');
   end if;
 end $$;
 
