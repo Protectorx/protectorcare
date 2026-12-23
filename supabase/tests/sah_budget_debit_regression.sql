@@ -10,6 +10,9 @@
 -- O  everyone else is unchanged: legacy aged care without Support at Home buckets, NDIS, and legacy per-shift links
 -- R  the shift charge reconciliation (run by billing and by every later attendance, invoice or shift change) keeps the
 --    budget at the subsidy of what attendance supports, on the right bucket; NDIS still follows the gross
+-- F  review fixes: the roster commit follows the debit, every Support at Home commit is put on the right bucket,
+--    provisioning a quarter debits shifts billed into it, a debit on the wrong bucket is moved, an unpriceable quote
+--    is flagged, shifts before Support at Home are left alone, and a billed shift keeps the pricing it was billed with
 
 \set ON_ERROR_STOP on
 begin;
@@ -21,6 +24,7 @@ declare
   b_svc_q4 uuid; b_cm_q4 uuid; b_svc_q3 uuid; b_cm_q3 uuid; b_legacy uuid; b_ndis uuid; b_q_svc uuid; b_q_cm uuid;
   s_da uuid; s_cm uuid; s_pc uuid; s_sep uuid; s_unpriced uuid; s_noq uuid; s_roster uuid; s_legacy uuid; s_ndis uuid;
   s_r1 uuid; s_r4 uuid; s_rx uuid; s_re uuid; v_att uuid;
+  s_f1 uuid; s_f2 uuid; s_f3 uuid; s_f5 uuid; s_f6 uuid; s_f7 uuid; v_mgr uuid;
   v_item text := '01_011_0107_1_1';
   j jsonb; r record; v_txt text; v_n_int int;
   fails text := '';
@@ -126,10 +130,10 @@ begin
     select string_agg(l.funding_bucket_id::text || '=' || round(l.amount, 2), ',') into v_txt
       from public.budget_ledger l where l.shift_id = r.shift and l.entry_type = 'debit';
     if v_txt is distinct from r.bucket::text || '=' || round(r.amount, 2) then
-      fails := fails || coalesce(format('[%s: debited %s (billing: %s)] ', r.label, v_txt, j), '[sah_budget_debit_regression.sql:129 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[%s: debited %s (billing: %s)] ', r.label, v_txt, j), '[sah_budget_debit_regression.sql:133 failure (message had a NULL part)]');
     end if;
     if exists (select 1 from public.shift_alerts a where a.shift_id = r.shift and a.alert_type = 'budget_debit_estimated') then
-      fails := fails || coalesce(format('[%s: priced, yet flagged budget_debit_estimated] ', r.label), '[sah_budget_debit_regression.sql:132 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[%s: priced, yet flagged budget_debit_estimated] ', r.label), '[sah_budget_debit_regression.sql:136 failure (message had a NULL part)]');
     end if;
   end loop;
   -- D5: a shift that cannot be priced (N has no means-test class): the full price, never less, and an alert.
@@ -138,19 +142,19 @@ begin
   if v_txt is distinct from '70.00'
      or not exists (select 1 from public.shift_alerts a where a.shift_id = s_unpriced and a.alert_type = 'budget_debit_estimated') then
     fails := fails || coalesce(format('[D5 an unpriced shift: debited %s, alert %s] ', v_txt,
-      exists (select 1 from public.shift_alerts a where a.shift_id = s_unpriced and a.alert_type = 'budget_debit_estimated')), '[sah_budget_debit_regression.sql:141 failure (message had a NULL part)]');
+      exists (select 1 from public.shift_alerts a where a.shift_id = s_unpriced and a.alert_type = 'budget_debit_estimated')), '[sah_budget_debit_regression.sql:145 failure (message had a NULL part)]');
   end if;
   -- D6: a shift whose quarter has no Support at Home budget: nothing debited, and an alert.
   j := public.bill_completed_shift(s_noq, null);
   if exists (select 1 from public.budget_ledger l where l.shift_id = s_noq and l.entry_type = 'debit')
      or not exists (select 1 from public.shift_alerts a where a.shift_id = s_noq and a.alert_type = 'budget_not_provisioned') then
-    fails := fails || coalesce(format('[D6 a shift with no budget for its quarter: %s] ', j), '[sah_budget_debit_regression.sql:147 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[D6 a shift with no budget for its quarter: %s] ', j), '[sah_budget_debit_regression.sql:151 failure (message had a NULL part)]');
   end if;
   -- D7: the buckets' spent amounts follow (recompute_funding_bucket_balance).
   select string_agg(category_code || '@' || effective_from || '=' || round(spent_amount, 2), ',' order by effective_from, category_code) into v_txt
     from public.funding_buckets where client_id = v_p;
   if v_txt is distinct from 'sah_care_management@2026-07-01=0.00,sah_service@2026-07-01=115.50,sah_care_management@2026-10-01=100.00,sah_service@2026-10-01=250.50' then
-    fails := fails || coalesce(format('[D7 P''s buckets spent: %s] ', v_txt), '[sah_budget_debit_regression.sql:153 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[D7 P''s buckets spent: %s] ', v_txt), '[sah_budget_debit_regression.sql:157 failure (message had a NULL part)]');
   end if;
 
   -- ---- C: the roster commit is what billing will debit, and billing releases it -----------------------
@@ -160,12 +164,12 @@ begin
     from public.budget_ledger l where l.shift_id = s_roster and l.entry_type = 'commit';
   -- 3h x 70 = 210; less 17.5% = 173.25, on the services bucket (not the older care-management reserve).
   if v_txt is distinct from b_q_svc::text || '=173.25' then
-    fails := fails || coalesce(format('[C1 the roster commit: %s] ', v_txt), '[sah_budget_debit_regression.sql:163 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[C1 the roster commit: %s] ', v_txt), '[sah_budget_debit_regression.sql:167 failure (message had a NULL part)]');
   end if;
   select round(committed_amount, 2)::text || '/' || (select round(committed_amount, 2)::text from public.funding_buckets where id = b_q_cm) into v_txt
     from public.funding_buckets where id = b_q_svc;
   if v_txt is distinct from '173.25/0.00' then
-    fails := fails || coalesce(format('[C2 committed on services / care management: %s] ', v_txt), '[sah_budget_debit_regression.sql:168 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[C2 committed on services / care management: %s] ', v_txt), '[sah_budget_debit_regression.sql:172 failure (message had a NULL part)]');
   end if;
   update public.client_shifts set status = 'completed' where id = s_roster;
   j := public.bill_completed_shift(s_roster, null);
@@ -173,11 +177,11 @@ begin
   select string_agg(l.entry_type || ':' || l.funding_bucket_id::text || '=' || round(l.amount, 2), ',' order by l.entry_type) into v_txt
     from public.budget_ledger l where l.shift_id = s_roster;
   if v_txt is distinct from 'commit:' || b_q_svc::text || '=173.25,debit:' || b_q_svc::text || '=173.25' then
-    fails := fails || coalesce(format('[C3 the shift''s commit and debit: %s] ', v_txt), '[sah_budget_debit_regression.sql:176 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[C3 the shift''s commit and debit: %s] ', v_txt), '[sah_budget_debit_regression.sql:180 failure (message had a NULL part)]');
   end if;
   select round(committed_amount, 2)::text || '/' || round(spent_amount, 2)::text into v_txt from public.funding_buckets where id = b_q_svc;
   if v_txt is distinct from '0.00/173.25' then
-    fails := fails || coalesce(format('[C4 billing released the commit in full (committed/spent): %s] ', v_txt), '[sah_budget_debit_regression.sql:180 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[C4 billing released the commit in full (committed/spent): %s] ', v_txt), '[sah_budget_debit_regression.sql:184 failure (message had a NULL part)]');
   end if;
 
   -- ---- O: everyone else unchanged --------------------------------------------------------------------
@@ -185,26 +189,29 @@ begin
   select string_agg(l.funding_bucket_id::text || '=' || round(l.amount, 2), ',') into v_txt
     from public.budget_ledger l where l.shift_id = s_legacy and l.entry_type = 'debit';
   if v_txt is distinct from b_legacy::text || '=60.00' then
-    fails := fails || coalesce(format('[O1 legacy aged care (no Support at Home buckets): the full price from its bucket: %s] ', v_txt), '[sah_budget_debit_regression.sql:188 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[O1 legacy aged care (no Support at Home buckets): the full price from its bucket: %s] ', v_txt), '[sah_budget_debit_regression.sql:192 failure (message had a NULL part)]');
   end if;
   j := public.bill_completed_shift(s_ndis, null);
   select string_agg(l.funding_bucket_id::text || '=' || round(l.amount, 2), ',') into v_txt
     from public.budget_ledger l where l.shift_id = s_ndis and l.entry_type = 'debit';
   if v_txt is distinct from b_ndis::text || '=100.00' then
-    fails := fails || coalesce(format('[O2 NDIS: the full price from the item''s bucket: %s] ', v_txt), '[sah_budget_debit_regression.sql:194 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[O2 NDIS: the full price from the item''s bucket: %s] ', v_txt), '[sah_budget_debit_regression.sql:198 failure (message had a NULL part)]');
   end if;
   -- O4: a legacy per-shift invoice link (no line, the invoice total is the charge): the budget stays at 100.
   update public.invoice_shift_links set line_item_id = null where shift_id = s_ndis;
   j := public._reconcile_shift_charges(s_ndis, 'regression', null);
   select round(sum(l.amount), 2)::text into v_txt from public.budget_ledger l where l.shift_id = s_ndis and l.entry_type = 'debit';
   if v_txt is distinct from '100.00' then
-    fails := fails || coalesce(format('[O4 a legacy per-shift link: net debit %s (%s)] ', v_txt, j), '[sah_budget_debit_regression.sql:201 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[O4 a legacy per-shift link: net debit %s (%s)] ', v_txt, j), '[sah_budget_debit_regression.sql:205 failure (message had a NULL part)]');
   end if;
-  -- O3: the helper is internal.
-  if has_function_privilege('authenticated', 'public._shift_budget_target(uuid, uuid, text, text, text, date, numeric, numeric, numeric)', 'execute')
-     or has_function_privilege('anon', 'public._shift_budget_target(uuid, uuid, text, text, text, date, numeric, numeric, numeric)', 'execute') then
-    fails := fails || coalesce('[O3 _shift_budget_target is callable by clients] ', '[sah_budget_debit_regression.sql:206 failure (message had a NULL part)]');
-  end if;
+  -- O3: the helpers are internal.
+  for v_txt in select unnest(array['public._shift_budget_target(uuid, uuid, text, text, text, date, numeric, numeric, numeric, jsonb)',
+                                   'public._sah_post_missing_debits(uuid, date, date, uuid)',
+                                   'public.tg_budget_ledger_sah_commit()']) loop
+    if has_function_privilege('authenticated', v_txt, 'execute') or has_function_privilege('anon', v_txt, 'execute') then
+      fails := fails || coalesce(format('[O3 %s is callable by clients] ', v_txt), '[sah_budget_debit_regression.sql:212 failure (message had a NULL part)]');
+    end if;
+  end loop;
 
   -- ---- R: the reconciliation (20260929090200) keeps the budget at the subsidy -----------------------
   -- bill_completed_shift ends by reconciling the shift's charges, and every later attendance, invoice or shift change
@@ -224,25 +231,25 @@ begin
   select string_agg(l.source_type || ':' || l.funding_bucket_id::text || '=' || round(l.amount, 2), ',' order by l.source_type) into v_txt
     from public.budget_ledger l where l.shift_id = s_r1 and l.entry_type = 'debit';
   if v_txt is distinct from 'shift:' || b_svc_q4 || '=115.50,shift_rebill:' || b_svc_q4 || '=57.75,shift_reversal:' || b_svc_q4 || '=-115.50' then
-    fails := fails || coalesce(format('[R1 attendance cut to 1h: the budget rows %s] ', v_txt), '[sah_budget_debit_regression.sql:227 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[R1 attendance cut to 1h: the budget rows %s] ', v_txt), '[sah_budget_debit_regression.sql:234 failure (message had a NULL part)]');
   end if;
   -- R2: the target the reconciliation works from: the gross (for the remittance), the subsidy and the bucket.
   j := public._shift_charge_target(s_r1);
   if (j->>'target') is distinct from '70.00' or (j->>'budget_target') is distinct from '57.75'
      or (j->>'budget_bucket_id') is distinct from b_svc_q4::text then
-    fails := fails || coalesce(format('[R2 the charge target: %s] ', j), '[sah_budget_debit_regression.sql:233 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[R2 the charge target: %s] ', j), '[sah_budget_debit_regression.sql:240 failure (message had a NULL part)]');
   end if;
   -- R3: a second run posts nothing.
   select count(*) into v_n_int from public.budget_ledger l where l.shift_id = s_r1;
   j := public._reconcile_shift_charges(s_r1, 'regression', null);
   if (j->>'changed') is distinct from 'false' or (select count(*) from public.budget_ledger l where l.shift_id = s_r1) <> v_n_int then
-    fails := fails || coalesce(format('[R3 a second reconciliation changed something: %s] ', j), '[sah_budget_debit_regression.sql:239 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[R3 a second reconciliation changed something: %s] ', j), '[sah_budget_debit_regression.sql:246 failure (message had a NULL part)]');
   end if;
   -- R4: attendance removed: back to the rostered 2h, 115.50 net.
   delete from public.client_attendance where id = v_att;
   select round(sum(l.amount), 2)::text into v_txt from public.budget_ledger l where l.shift_id = s_r1 and l.entry_type = 'debit';
   if v_txt is distinct from '115.50' then
-    fails := fails || coalesce(format('[R4 attendance removed: net debit %s] ', v_txt), '[sah_budget_debit_regression.sql:245 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[R4 attendance removed: net debit %s] ', v_txt), '[sah_budget_debit_regression.sql:252 failure (message had a NULL part)]');
   end if;
 
   -- R5: a shift debited before this fix (the full 140 from the care-management reserve) is put right the next time
@@ -257,7 +264,7 @@ begin
                  round(sum(l.amount), 2) as net
             from public.budget_ledger l where l.shift_id = s_r4 and l.entry_type = 'debit' group by 1) x;
   if v_txt is distinct from 'care_management=0.00,services=115.50' then
-    fails := fails || coalesce(format('[R5 an old full-price debit on the wrong bucket, reconciled: net per bucket %s] ', v_txt), '[sah_budget_debit_regression.sql:260 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[R5 an old full-price debit on the wrong bucket, reconciled: net per bucket %s] ', v_txt), '[sah_budget_debit_regression.sql:267 failure (message had a NULL part)]');
   end if;
 
   -- R6: NDIS is unchanged: the budget follows the gross (2h x 100 billed, 1h attended: 100), on the item's bucket.
@@ -269,7 +276,7 @@ begin
   j := public._shift_charge_target(s_rx);
   if v_txt is distinct from 'shift:' || b_ndis || '=200.00,shift_rebill:' || b_ndis || '=100.00,shift_reversal:' || b_ndis || '=-200.00'
      or (j->>'budget_target') is distinct from '100.00' or (j->>'budget_bucket_id') is not null then
-    fails := fails || coalesce(format('[R6 NDIS: budget rows %s, target %s] ', v_txt, j), '[sah_budget_debit_regression.sql:272 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[R6 NDIS: budget rows %s, target %s] ', v_txt, j), '[sah_budget_debit_regression.sql:279 failure (message had a NULL part)]');
   end if;
 
   -- R7: an NDIS item billed per occurrence (unit E: one of 50, whatever the hours) keeps its gross budget debit when
@@ -282,7 +289,120 @@ begin
   select string_agg(l.funding_bucket_id::text || '=' || round(l.amount, 2), ',') into v_txt
     from public.budget_ledger l where l.shift_id = s_re and l.entry_type = 'debit';
   if v_txt is distinct from b_ndis || '=50.00' or (j->>'unit') is distinct from 'E' then
-    fails := fails || coalesce(format('[R7 NDIS per-occurrence item: budget rows %s (billing %s)] ', v_txt, j), '[sah_budget_debit_regression.sql:285 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[R7 NDIS per-occurrence item: budget rows %s (billing %s)] ', v_txt, j), '[sah_budget_debit_regression.sql:292 failure (message had a NULL part)]');
+  end if;
+
+  -- ---- F: review fixes ----------------------------------------------------------------------------
+  -- F2: the roster commit follows the debit. Q's shift is rostered as domestic assistance (commit 173.25 on services),
+  -- then changed to care management and billed (210.00, clinical, from the care-management reserve): the commit moves
+  -- with it, so neither bucket keeps a hold.
+  insert into public.client_shifts (tenant_id, client_id, care_plan_id, employee_id, shift_date, start_time, end_time, status, unit_price, segment, service_type)
+  values (v_t, v_q, v_plan_q, v_emp, date '2026-11-03', '09:00', '12:00', 'scheduled', 70, 'aged_care', 'SAH-DA') returning id into s_f2;
+  update public.client_shifts set service_type = 'SAH-CM' where id = s_f2;
+  update public.client_shifts set status = 'completed' where id = s_f2;
+  j := public.bill_completed_shift(s_f2, null);
+  select string_agg(x.k || '=' || x.v, ',' order by x.k) into v_txt
+    from (select l.entry_type || '@' || case l.funding_bucket_id when b_q_svc then 'services' when b_q_cm then 'care_management' else 'other' end as k,
+                 round(sum(l.amount), 2) as v
+            from public.budget_ledger l where l.shift_id = s_f2 group by 1) x;
+  if v_txt is distinct from 'commit@care_management=210.00,commit@services=0.00,debit@care_management=210.00' then
+    fails := fails || coalesce(format('[F2 the commit follows the debit: %s] ', v_txt), '[sah_budget_debit_regression.sql:309 failure (message had a NULL part)]');
+  end if;
+  select round(committed_amount, 2)::text || '/' || (select round(committed_amount, 2)::text from public.funding_buckets where id = b_q_cm) into v_txt
+    from public.funding_buckets where id = b_q_svc;
+  if v_txt is distinct from '0.00/0.00' then
+    fails := fails || coalesce(format('[F2 Q''s buckets committed (services/care management): %s] ', v_txt), '[sah_budget_debit_regression.sql:314 failure (message had a NULL part)]');
+  end if;
+
+  -- F3: a commit written by the scheduling screens for an unassigned shift (the full price, on the care-management
+  -- reserve) is put on the services bucket at the subsidy: 2h x 70 less 17.5% = 115.50.
+  insert into public.client_shifts (tenant_id, client_id, care_plan_id, shift_date, start_time, end_time, status, unit_price, segment, service_type)
+  values (v_t, v_q, v_plan_q, date '2026-11-04', '09:00', '11:00', 'scheduled', 70, 'aged_care', 'SAH-DA') returning id into s_f3;
+  insert into public.budget_ledger (tenant_id, client_id, funding_bucket_id, entry_type, amount, source_type, source_id, shift_id, idempotency_key, description)
+  values (v_t, v_q, b_q_cm, 'commit', 140, 'shift', s_f3, s_f3, 'commit:shift:' || s_f3, 'Roster commit (shift)');
+  select string_agg(l.funding_bucket_id::text || '=' || round(l.amount, 2), ',') into v_txt
+    from public.budget_ledger l where l.shift_id = s_f3;
+  if v_txt is distinct from b_q_svc || '=115.50' then
+    fails := fails || coalesce(format('[F3 a screen-written commit: %s] ', v_txt), '[sah_budget_debit_regression.sql:326 failure (message had a NULL part)]');
+  end if;
+
+  -- F4: N's September shift was billed with no budget for its quarter (D6). Provisioning that quarter debits it:
+  -- N cannot be priced (no class), so the full 70.00, from the new July-September services bucket.
+  insert into public.sah_classification_budgets (classification, effective_from, quarterly_budget, care_management_pct)
+  values (4, date '2025-11-01', 5000, 10) on conflict do nothing;
+  v_mgr := gen_random_uuid();
+  insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
+  values (v_mgr, 'sahd-m-' || substr(md5(random()::text),1,10) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated');
+  insert into public.profiles (id, tenant_id, full_name) values (v_mgr, v_t, 'SaHD Manager')
+    on conflict (id) do update set tenant_id = excluded.tenant_id;
+  insert into public.user_roles (user_id, role) values (v_mgr, 'manager') on conflict do nothing;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  j := public.provision_sah_quarter_budget(v_n, 4, date '2026-07-01');
+  perform set_config('request.jwt.claims', '{}', true);
+  select string_agg(b.category_code || '@' || b.effective_from || '=' || round(l.amount, 2), ',') into v_txt
+    from public.budget_ledger l join public.funding_buckets b on b.id = l.funding_bucket_id
+   where l.shift_id = s_noq and l.entry_type = 'debit';
+  if v_txt is distinct from 'sah_service@2026-07-01=70.00' then
+    fails := fails || coalesce(format('[F4 provisioning the quarter debits the shift billed into it: %s (provision %s)] ', v_txt, j), '[sah_budget_debit_regression.sql:346 failure (message had a NULL part)]');
+  end if;
+
+  -- F5: a debit from before this fix with the right amount on the wrong bucket (personal care 135.00, clinical, on
+  -- the care-management reserve) is moved to the services bucket the next time the shift is reconciled.
+  insert into public.client_shifts (tenant_id, client_id, care_plan_id, employee_id, shift_date, start_time, end_time, status, unit_price, segment, service_type)
+  values (v_t, v_p, v_plan_p, v_emp, date '2026-10-20', '09:00', '10:30', 'completed', 90, 'aged_care', 'SAH-PC') returning id into s_f5;
+  j := public.bill_completed_shift(s_f5, null);
+  update public.budget_ledger set funding_bucket_id = b_cm_q4
+   where shift_id = s_f5 and entry_type = 'debit' and source_type = 'shift';
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+  values (v_t, v_p, v_emp, s_f5, timestamptz '2026-10-20 09:00+00', timestamptz '2026-10-20 10:30+00', 1.5);
+  select string_agg(x.b || '=' || x.net, ',' order by x.b) into v_txt
+    from (select case l.funding_bucket_id when b_cm_q4 then 'care_management' when b_svc_q4 then 'services' else 'other' end as b,
+                 round(sum(l.amount), 2) as net
+            from public.budget_ledger l where l.shift_id = s_f5 and l.entry_type = 'debit' group by 1) x;
+  if v_txt is distinct from 'care_management=0.00,services=135.00' then
+    fails := fails || coalesce(format('[F5 the right amount on the wrong bucket, reconciled: %s] ', v_txt), '[sah_budget_debit_regression.sql:363 failure (message had a NULL part)]');
+  end if;
+
+  -- F6: a quote with a problem is not trusted. An official service type with no price row in force has no cap
+  -- (no_price_cap): the full 140.00 and the estimated alert, not an uncapped subsidy.
+  insert into public.client_shifts (tenant_id, client_id, care_plan_id, employee_id, shift_date, start_time, end_time, status, unit_price, segment, service_type)
+  values (v_t, v_p, v_plan_p, v_emp, date '2026-10-21', '09:00', '11:00', 'completed', 70, 'aged_care', 'domestic_assistance') returning id into s_f6;
+  j := public.bill_completed_shift(s_f6, null);
+  select round(sum(l.amount), 2)::text into v_txt from public.budget_ledger l where l.shift_id = s_f6 and l.entry_type = 'debit';
+  if v_txt is distinct from '140.00'
+     or not exists (select 1 from public.shift_alerts a where a.shift_id = s_f6 and a.alert_type = 'budget_debit_estimated') then
+    fails := fails || coalesce(format('[F6 a quote with no price cap: debited %s] ', v_txt), '[sah_budget_debit_regression.sql:374 failure (message had a NULL part)]');
+  end if;
+
+  -- F7: a shift from before Support at Home began (October 2025, a Home Care Package) never touches the Support at
+  -- Home buckets; P has no other aged-care bucket, so nothing is debited and no Support at Home alert is raised.
+  insert into public.client_shifts (tenant_id, client_id, care_plan_id, employee_id, shift_date, start_time, end_time, status, unit_price, segment, service_type)
+  values (v_t, v_p, v_plan_p, v_emp, date '2025-10-20', '09:00', '11:00', 'completed', 70, 'aged_care', 'SAH-DA') returning id into s_f7;
+  j := public.bill_completed_shift(s_f7, null);
+  if exists (select 1 from public.budget_ledger l where l.shift_id = s_f7)
+     or exists (select 1 from public.shift_alerts a where a.shift_id = s_f7 and a.alert_type in ('budget_not_provisioned', 'budget_debit_estimated')) then
+    fails := fails || coalesce(format('[F7 a shift before Support at Home: %s] ', j), '[sah_budget_debit_regression.sql:384 failure (message had a NULL part)]');
+  end if;
+
+  -- F1 (last: it retires the rate): a billed shift keeps the pricing it was billed with. Billed 2h at 17.5%
+  -- (115.50, frozen on the debit); then the 17.5% rate is retired and replaced by 20% from October, and attendance
+  -- shows 1h: re-posted at 1h's subsidy with 17.5% (57.75), not with 20% (56.00) nor at the full price (70.00).
+  insert into public.client_shifts (tenant_id, client_id, care_plan_id, employee_id, shift_date, start_time, end_time, status, unit_price, segment, service_type)
+  values (v_t, v_p, v_plan_p, v_emp, date '2026-10-19', '09:00', '11:00', 'completed', 70, 'aged_care', 'SAH-DA') returning id into s_f1;
+  j := public.bill_completed_shift(s_f1, null);
+  select l.pricing->>'contribution_percent' || '/' || (l.pricing->>'price_cap') into v_txt
+    from public.budget_ledger l where l.shift_id = s_f1 and l.entry_type = 'debit' and l.source_type = 'shift';
+  if v_txt is distinct from '17.5/80' then
+    fails := fails || coalesce(format('[F1 the pricing frozen on the debit (percent/cap): %s] ', v_txt), '[sah_budget_debit_regression.sql:396 failure (message had a NULL part)]');
+  end if;
+  update public.sah_contribution_rates set is_active = false, effective_to = current_date where tenant_id = v_t;
+  insert into public.sah_contribution_rates (tenant_id, service_category, means_test_class, contribution_percent, effective_from)
+  values (v_t, 'everyday_living', 'full_pensioner', 20, date '2026-10-01');
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+  values (v_t, v_p, v_emp, s_f1, timestamptz '2026-10-19 09:00+00', timestamptz '2026-10-19 10:00+00', 1);
+  select round(sum(l.amount), 2)::text into v_txt from public.budget_ledger l where l.shift_id = s_f1 and l.entry_type = 'debit';
+  if v_txt is distinct from '57.75' then
+    fails := fails || coalesce(format('[F1 re-priced after the rate changed: net debit %s] ', v_txt), '[sah_budget_debit_regression.sql:405 failure (message had a NULL part)]');
   end if;
 
   if fails is distinct from '' then
