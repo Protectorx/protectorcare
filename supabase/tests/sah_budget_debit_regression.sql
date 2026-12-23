@@ -54,9 +54,9 @@ begin
   for r in select * from (values (v_p, 'aged_care.sah', 'aged_care'), (v_n, 'aged_care.sah', 'aged_care'), (v_l, 'aged_care.sah', 'aged_care'),
                                  (v_x, 'ndis.ndia_managed', 'ndis'), (v_q, 'aged_care.sah', 'aged_care')) v(c, cfg, prog) loop
     insert into public.care_plans (tenant_id, client_id, plan_type, segment, status, plan_start_date, plan_end_date, total_budget)
-    values (v_t, r.c, r.prog, r.prog, 'active', date '2026-06-01', date '2027-12-31', 100000) returning id into v_plan_x;
+    values (v_t, r.c, r.prog, r.prog, 'active', date '2025-10-01', date '2027-12-31', 100000) returning id into v_plan_x;
     insert into public.engagement_classifications (tenant_id, care_plan_id, client_id, version, config_key, program, management_type, status, effective_from, reason)
-    values (v_t, v_plan_x, r.c, 1, r.cfg, r.prog, case when r.prog = 'ndis' then 'ndia_managed' end, 'active', date '2026-06-01', 'regression fixture');
+    values (v_t, v_plan_x, r.c, 1, r.cfg, r.prog, case when r.prog = 'ndis' then 'ndia_managed' end, 'active', date '2025-10-01', 'regression fixture');
     if r.c = v_p then v_plan_p := v_plan_x; elsif r.c = v_n then v_plan_n := v_plan_x; elsif r.c = v_l then v_plan_l := v_plan_x;
     elsif r.c = v_q then v_plan_q := v_plan_x; end if;
   end loop;
@@ -379,7 +379,8 @@ begin
   insert into public.client_shifts (tenant_id, client_id, care_plan_id, employee_id, shift_date, start_time, end_time, status, unit_price, segment, service_type)
   values (v_t, v_p, v_plan_p, v_emp, date '2025-10-20', '09:00', '11:00', 'completed', 70, 'aged_care', 'SAH-DA') returning id into s_f7;
   j := public.bill_completed_shift(s_f7, null);
-  if exists (select 1 from public.budget_ledger l where l.shift_id = s_f7)
+  if (j->>'billed') is distinct from 'true'
+     or exists (select 1 from public.budget_ledger l where l.shift_id = s_f7)
      or exists (select 1 from public.shift_alerts a where a.shift_id = s_f7 and a.alert_type in ('budget_not_provisioned', 'budget_debit_estimated')) then
     fails := fails || coalesce(format('[F7 a shift before Support at Home: %s] ', j), '[sah_budget_debit_regression.sql:384 failure (message had a NULL part)]');
   end if;
