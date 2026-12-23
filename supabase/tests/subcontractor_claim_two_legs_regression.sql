@@ -626,8 +626,8 @@ begin
 end $f$;
 -- a delivered visit (as postgres): rostered, checked in at the client's address, completed (stages a claim)
 -- From 1 January 2027 a platform worker needs a current clearance for NDIS supports (20261223235300). The suite's own
--- platform workers (space and legacy) hold one, so what is tested here is the claim path, whatever the date. Called as the
--- owner after each round adds workers.
+-- platform workers (space, provider-linked and legacy) hold one, so what is tested here is the claim path, whatever the
+-- date. Called as the owner after each round adds workers.
 create or replace function pg_temp.tl_clear_platform_workers() returns void language sql as $f$
   insert into public.screening_records (tenant_id, employee_id, state, check_number, expiry_date)
   select e.tenant_id, e.id, 'cleared', 'TL-' || left(e.id::text, 8), current_date + 1800
@@ -3887,9 +3887,9 @@ begin
   insert into public.user_roles (user_id, role) values (v_wk, 'employee') on conflict do nothing;
   insert into public.employees (tenant_id, full_name, is_active, provider_id, subcontractor_entity_id, user_id)
   values (v_t, 'TL Round4 Space Worker', true, v_ent_prov, v_ent, v_wk) returning id into v_e_r4s;
-  perform pg_temp.tl_clear_platform_workers();
   insert into public.employees (tenant_id, full_name, is_active, provider_id) values (v_t, 'TL Round4 P1 Worker', true, v_prov1)
     returning id into v_e_r4p;
+  perform pg_temp.tl_clear_platform_workers();
   insert into public.document_compliance (tenant_id, employee_id, document_type, document_name, status, expiry_date, blocks_shifts)
   values (v_t, v_e_r4p, 'worker_screening', 'NDIS Worker Screening', 'valid', current_date + 365, true);
   select x.session_token into v_tok from public.worker_mobile_issue_session(v_e_r4p, '{}'::jsonb) x;
@@ -4912,6 +4912,7 @@ begin
   values (v_t, v_patr6, 'ndis', 'Core', public.ndis_item_bucket_code(v_item), 100000, true);
   insert into public.employees (tenant_id, full_name, is_active, provider_id) values (v_t, 'TL Round6 P1 Worker', true, v_prov1)
     returning id into v_e_r6a;
+  perform pg_temp.tl_clear_platform_workers();
   insert into public.ndis_price_guide (tenant_id, support_item_number, support_item_name, unit, price_national, effective_from)
   values (v_t, 'TL_R6_EACH_ITEM', 'TL round 6 per-occurrence item', 'Each', 100, d6 - 60),
          (v_t, 'TL_R6_HOUR_ITEM', 'TL round 6 hourly item', 'Hour', 100, d6 - 60),

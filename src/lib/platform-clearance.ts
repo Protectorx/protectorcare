@@ -28,14 +28,21 @@ const STATE_LABEL: Record<string, string> = {
   expired: "Expired",
 };
 
-/** "Cleared until 30 Jun 2028", "Application in process", "No screening record". */
-export function platformScreeningLabel(r: Pick<PlatformWorkerRow, "screening_state" | "expiry_date">): string {
+/** Today's date on this device, as YYYY-MM-DD. */
+function localToday(): string {
+  const n = new Date();
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`;
+}
+
+/** "Cleared until 30 Jun 2028", "Clearance expired on 15 Jan 2027", "Application in process", "No screening record". */
+export function platformScreeningLabel(r: Pick<PlatformWorkerRow, "screening_state" | "expiry_date">, today: string = localToday()): string {
   if (!r.screening_state) return "No screening record";
   const label = STATE_LABEL[r.screening_state] ?? r.screening_state;
   if (r.screening_state === "cleared" && r.expiry_date) {
     // Spelled out here rather than by toLocaleDateString, whose short month names differ between ICU versions.
     const [y, m, d] = r.expiry_date.split("-").map(Number);
-    return `${label} until ${d} ${MONTHS[(m ?? 1) - 1]} ${y}`;
+    const when = `${d} ${MONTHS[(m ?? 1) - 1]} ${y}`;
+    return r.expiry_date < today ? `Clearance expired on ${when}` : `${label} until ${when}`;
   }
   return label;
 }

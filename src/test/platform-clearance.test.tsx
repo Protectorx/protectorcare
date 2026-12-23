@@ -17,7 +17,9 @@ describe("platform clearance rule", () => {
   it("labels screening states", () => {
     expect(platformScreeningLabel({ screening_state: null, expiry_date: null })).toBe("No screening record");
     expect(platformScreeningLabel({ screening_state: "in_process_s14", expiry_date: null })).toBe("Application in process");
-    expect(platformScreeningLabel({ screening_state: "cleared", expiry_date: "2028-06-30" })).toBe("Cleared until 30 Jun 2028");
+    expect(platformScreeningLabel({ screening_state: "cleared", expiry_date: "2028-06-30" }, "2027-01-01")).toBe("Cleared until 30 Jun 2028");
+    expect(platformScreeningLabel({ screening_state: "cleared", expiry_date: "2027-01-15" }, "2027-01-15")).toBe("Cleared until 15 Jan 2027");
+    expect(platformScreeningLabel({ screening_state: "cleared", expiry_date: "2027-01-15" }, "2027-01-16")).toBe("Clearance expired on 15 Jan 2027");
   });
   it("says how many a broadcast held back, and why", () => {
     expect(broadcastResultMessage({ offered: 2 })).toEqual({ text: "Offer sent to 2 workers.", heldBack: 0 });
@@ -41,6 +43,7 @@ const roles = new Set<string>();
 let rows: PlatformWorkerRow[];
 const rpc = vi.fn();
 const updates: Array<{ values: unknown; id: unknown }> = [];
+let updateRows: Array<{ id: string }> = [];
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ tenant, hasRole: (r: string) => roles.has(r) }) }));
 vi.mock("@/integrations/supabase/db", () => ({
   dbRpc: (...a: unknown[]) => rpc(...a),
@@ -49,12 +52,18 @@ vi.mock("@/integrations/supabase/db", () => ({
       const b: Record<string, unknown> = {};
       for (const m of ["select", "eq", "is", "order"]) b[m] = () => b;
       b.limit = async () => ({ data: [{ id: "e9", full_name: "Ivy Independent" }], error: null });
-      b.update = (values: unknown) => ({ eq: async (_c: string, id: unknown) => { updates.push({ values, id }); return { error: null }; } });
+      b.update = (values: unknown) => ({
+        eq: (_c: string, id: unknown) => ({
+          select: async () => { updates.push({ values, id }); return { data: updateRows, error: null }; },
+        }),
+      });
       return b;
     },
   },
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+const toastSuccess = vi.fn();
+const toastError = vi.fn();
+vi.mock("sonner", () => ({ toast: { success: (...a: unknown[]) => toastSuccess(...a), error: (...a: unknown[]) => toastError(...a) } }));
 
 import PlatformClearancePanel from "@/components/PlatformClearancePanel";
 
@@ -67,8 +76,11 @@ const row = (over: Partial<PlatformWorkerRow>): PlatformWorkerRow => ({
 beforeEach(() => {
   roles.clear();
   updates.length = 0;
+  updateRows = [{ id: "e2" }];
+  toastSuccess.mockReset();
+  toastError.mockReset();
   tenant = { id: "tp", name: "Protector & Care", is_platform: true };
-  rows = [row({}), row({ employee_id: "e2", full_name: "Mia Marked", marked: true, screening_state: "cleared", expiry_date: "2029-01-01", ready: true, reason: null })];
+  rows = [row({}), row({ employee_id: "e2", full_name: "Mia Marked", marked: true, screening_state: "cleared", expiry_date: "2099-01-01", ready: true, reason: null })];
   rpc.mockReset();
   rpc.mockImplementation(async () => ({ data: rows, error: null }));
 });
@@ -80,7 +92,7 @@ describe("platform workers card", () => {
     expect(await screen.findByText("1 of 2 can't be rostered from 1 January 2027.")).toBeTruthy();
     expect(screen.getByText(/an application in process is not enough/)).toBeTruthy();
     expect(screen.getByText("Application in process")).toBeTruthy();
-    expect(screen.getByText("Cleared until 1 Jan 2029")).toBeTruthy();
+    expect(screen.getByText("Cleared until 1 Jan 2099")).toBeTruthy();
     expect(rpc).toHaveBeenCalledWith("platform_worker_clearance", {});
   });
   it("Protector & Care staff mark and unmark workers", async () => {
@@ -89,6 +101,23 @@ describe("platform workers card", () => {
     await screen.findByText("Mia Marked");
     fireEvent.click(screen.getByRole("button", { name: "Unmark Mia Marked as a platform worker" }));
     await waitFor(() => expect(updates).toEqual([{ values: { platform_worker: false }, id: "e2" }]));
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith("No longer marked as a platform worker"));
+  });
+  it("says so when the database changed nothing", async () => {
+    roles.add("company_admin");
+    updateRows = [];
+    at();
+    await screen.findByText("Mia Marked");
+    fireEvent.click(screen.getByRole("button", { name: "Unmark Mia Marked as a platform worker" }));
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith("That worker could not be changed. Refresh and try again."));
+    expect(toastSuccess).not.toHaveBeenCalled();
+  });
+  it("is not shown to an auditor", async () => {
+    roles.add("auditor");
+    const { container } = at();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(container.textContent).toBe("");
+    expect(rpc).not.toHaveBeenCalled();
   });
   it("another organisation's staff see their workers but cannot mark anyone", async () => {
     tenant = { id: "tl", name: "Legacy Sub", is_platform: false };

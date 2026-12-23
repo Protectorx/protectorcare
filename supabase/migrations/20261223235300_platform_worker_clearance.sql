@@ -16,6 +16,8 @@
 -- WHO IS A PLATFORM WORKER (_works_through_platform):
 --   * a worker of a Protector & Care subcontractor's space (employees.subcontractor_entity_id, held in the platform
 --     organisation);
+--   * a worker of the platform organisation linked to a subcontractor or umbrella provider (employees.provider_id;
+--     NULL means in-house staff), unless that provider's subcontractor has exited;
 --   * a worker of a subcontractor that still runs its own organisation under the platform (a provider business entity
 --     of the platform organisation, with own_tenant_id, not exited);
 --   * a worker of an organisation declared unregistered for NDIS under the platform's umbrella (tenant_registrations:
@@ -27,7 +29,15 @@
 --
 -- THE RULE (_platform_clearance_gap): for an NDIS support on or after 1 January 2027 (the support's own date), a
 -- platform worker needs a screening record in state 'cleared' whose expiry has not passed. Anything else (no record,
--- in process, any other state) refuses. Aged care supports are not covered: the condition is about NDIS supports.
+-- in process, any other state) refuses. Aged care supports are not covered: the condition is about NDIS supports
+-- (_support_is_ndis: neither the shift nor its client carries an aged care segment).
+--
+-- Rules 2018 (F2018L00631, compilation of 1 July 2026, read 24 December 2026), s 13D(2)-(4): the platform provider
+-- must not let a person represent via the platform that they can provide supports unless the person has given it
+-- evidence that they, and each individual they employ or engage to provide those supports, hold a clearance: a
+-- decision under an NDIS worker screening law, on their application, that clears them, and that is in force. Under
+-- s 32(5) the amendments of item 9 of Schedule 1 of the 2026 amending Rules (F2026L00802) apply to providing a
+-- digital platform service on or after 1 January 2027.
 -- worker_compliance_gap (worker-level, no client) is NOT changed; the rule is applied where the support is known:
 --   * client_shifts (tg_shift_screening_gate): rostering, offers and their acceptance, swaps, the subcontractor space
 --     and own-organisation rosters, the shift import all write here; and a shift being started (status to
@@ -77,7 +87,12 @@ language sql stable security definer set search_path to 'public', 'pg_catalog' a
   select exists (
     select 1 from public.employees e
      where e.id = _employee
-       and ((e.tenant_id = public._prtcas_tenant_id() and (e.subcontractor_entity_id is not null or e.platform_worker))
+       and ((e.tenant_id = public._prtcas_tenant_id()
+             and (e.subcontractor_entity_id is not null or e.platform_worker
+                  or (e.provider_id is not null
+                      and not exists (select 1 from public.business_entities xb
+                                       where xb.provider_id = e.provider_id and xb.tenant_id = e.tenant_id
+                                         and xb.exited_at is not null))))
             or exists (select 1 from public.business_entities b
                         where b.own_tenant_id = e.tenant_id and b.entity_type = 'provider'
                           and b.tenant_id = public._prtcas_tenant_id() and b.exited_at is null)
@@ -89,8 +104,8 @@ revoke all on function public._works_through_platform(uuid) from public, anon, a
 grant execute on function public._works_through_platform(uuid) to service_role;
 comment on function public._works_through_platform(uuid) is
   'True for a worker who provides NDIS supports through the Protector & Care digital platform: a subcontractor''s worker '
-  '(space or own organisation, not exited), a worker of an organisation unregistered for NDIS under the platform''s '
-  'umbrella, or a worker platform staff marked (employees.platform_worker).';
+  '(space, provider-linked, or own organisation; not exited), a worker of an organisation unregistered for NDIS under '
+  'the platform''s umbrella, or a worker platform staff marked (employees.platform_worker).';
 
 -- The date the condition starts (NDIS Commission, group 0137 conditions of registration).
 create or replace function public._platform_clearance_from()
@@ -117,18 +132,24 @@ $$;
 revoke all on function public._platform_clearance_gap(uuid, date) from public, anon, authenticated;
 grant execute on function public._platform_clearance_gap(uuid, date) to service_role;
 
--- NDIS supports only: an aged care client's supports are outside the condition.
-create or replace function public._client_is_ndis(_client uuid)
+-- NDIS supports only: a support is aged care when the shift or its client carries any aged care spelling (the same
+-- list as src/lib/segment-config.ts and 20260811110000); anything else is NDIS, the app's default segment.
+create or replace function public._support_is_ndis(_client uuid, _segment text)
 returns boolean language sql stable security definer set search_path to 'public', 'pg_catalog' as $$
-  select coalesce((select coalesce(c.segment, 'ndis') <> 'aged_care' from public.clients c where c.id = _client), true);
+  select not exists (
+    select 1 from (select lower(btrim(_segment)) as v
+                   union all
+                   select lower(btrim(c.segment)) from public.clients c where c.id = _client) x
+     where x.v in ('aged_care', 'agedcare', 'aged-care', 'aged care', 'hcp', 'sah',
+                   'support_at_home', 'support-at-home', 'support at home'));
 $$;
-revoke all on function public._client_is_ndis(uuid) from public, anon, authenticated;
+revoke all on function public._support_is_ndis(uuid, text) from public, anon, authenticated;
 
 -- The platform rule for one rostered shift (the roster flags' view of it).
 create or replace function public._platform_shift_gap(_shift uuid)
 returns text
 language sql stable security definer set search_path to 'public', 'pg_catalog' as $$
-  select case when s.employee_id is not null and public._client_is_ndis(s.client_id)
+  select case when s.employee_id is not null and public._support_is_ndis(s.client_id, s.segment)
               then public._platform_clearance_gap(s.employee_id, s.shift_date) end
     from public.client_shifts s where s.id = _shift;
 $$;
@@ -145,12 +166,24 @@ as $$
 declare v_reason text;
 begin
   if new.employee_id is null then return new; end if;
+  -- The platform rule on an NDIS support recorded as delivered without being started here: inserted as completed,
+  -- marked completed straight from a booking (or from cancelled), or given another worker once completed. A visit
+  -- that went through in_progress was checked when it started.
+  if coalesce(new.status, '') = 'completed' and public._support_is_ndis(new.client_id, new.segment)
+     and (tg_op = 'INSERT' or coalesce(old.status, '') not in ('in_progress', 'completed')
+          or new.employee_id is distinct from old.employee_id) then
+    v_reason := public._platform_clearance_gap(new.employee_id, coalesce(new.shift_date, current_date));
+    if v_reason is not null then
+      raise exception 'Cannot record this shift as delivered: % (screening gate — no role may override)', v_reason
+        using errcode = '23514';
+    end if;
+  end if;
   -- Historical/administrative edits of dead shifts are not assignments.
   if coalesce(new.status, '') in ('cancelled', 'completed') then return new; end if;
   if tg_op = 'UPDATE' and new.employee_id is not distinct from old.employee_id then
     -- Starting the visit (check-in): the platform rule on the shift's own day. A January shift rostered before the
     -- condition started cannot be started by a worker it now holds back.
-    if new.status = 'in_progress' and old.status is distinct from 'in_progress' and public._client_is_ndis(new.client_id) then
+    if new.status = 'in_progress' and old.status is distinct from 'in_progress' and public._support_is_ndis(new.client_id, new.segment) then
       v_reason := public._platform_clearance_gap(new.employee_id, coalesce(new.shift_date, current_date));
       if v_reason is not null then
         raise exception 'Cannot start this shift: % (screening gate — no role may override)', v_reason using errcode = '23514';
@@ -168,7 +201,7 @@ begin
   end if;
 
   v_reason := public.worker_compliance_gap(new.employee_id, coalesce(new.shift_date, current_date));
-  if v_reason is null and public._client_is_ndis(new.client_id) then
+  if v_reason is null and public._support_is_ndis(new.client_id, new.segment) then
     v_reason := public._platform_clearance_gap(new.employee_id, coalesce(new.shift_date, current_date));
   end if;
   if v_reason is not null then
@@ -207,17 +240,17 @@ begin
 end $$;
 
 -- client_attendance: web check-in inserts here directly. The day is the shift's, or the check-in's in the
--- organisation's time zone.
+-- organisation's time zone. Also when a row is given another worker, client or shift.
 create or replace function public.tg_attendance_platform_clearance()
 returns trigger
 language plpgsql security definer set search_path to 'public', 'pg_catalog' as $$
-declare v_on date; v_client uuid; v_reason text;
+declare v_on date; v_client uuid; v_segment text; v_reason text;
 begin
   if new.employee_id is null then return new; end if;
-  select s.shift_date, s.client_id into v_on, v_client from public.client_shifts s where s.id = new.shift_id;
+  select s.shift_date, s.client_id, s.segment into v_on, v_client, v_segment from public.client_shifts s where s.id = new.shift_id;
   v_client := coalesce(v_client, new.client_id);
   v_on := coalesce(v_on, (coalesce(new.check_in, now()) at time zone public.tenant_tz(new.tenant_id))::date);
-  if not public._client_is_ndis(v_client) then return new; end if;
+  if not public._support_is_ndis(v_client, v_segment) then return new; end if;
   v_reason := public._platform_clearance_gap(new.employee_id, v_on);
   if v_reason is not null then
     raise exception 'Cannot check in: % (screening gate — no role may override)', v_reason using errcode = '23514';
@@ -227,7 +260,7 @@ end; $$;
 revoke all on function public.tg_attendance_platform_clearance() from public, anon, authenticated;
 drop trigger if exists attendance_platform_clearance on public.client_attendance;
 create trigger attendance_platform_clearance
-  before insert on public.client_attendance
+  before insert or update of employee_id, client_id, shift_id on public.client_attendance
   for each row execute function public.tg_attendance_platform_clearance();
 
 -- The roster flags (20261028120000): the compliance flag also shows the platform rule, so a January shift already
@@ -251,7 +284,7 @@ end $$;
 create or replace function public._platform_offer_gap(_employee uuid, _shift uuid)
 returns text
 language sql stable security definer set search_path to 'public', 'pg_catalog' as $$
-  select case when _employee is not null and public._client_is_ndis(s.client_id)
+  select case when _employee is not null and public._support_is_ndis(s.client_id, s.segment)
               then public._platform_clearance_gap(_employee, s.shift_date) end
     from public.client_shifts s where s.id = _shift;
 $$;
@@ -337,12 +370,13 @@ returns table (employee_id uuid, full_name text, platform_worker boolean, marked
                expiry_date date, ready boolean, reason text)
 language plpgsql stable security definer set search_path to 'public', 'pg_catalog' as $$
 declare v_uid uuid := auth.uid(); v_tenant uuid;
-        v_on date := coalesce(_on, greatest((now() at time zone 'Australia/Sydney')::date, public._platform_clearance_from()));
+        v_on date;
 begin
   if v_uid is null or public.current_user_is_auditor() or not public.is_tenant_staff(v_uid) then
     raise exception 'not authorised: office staff only' using errcode = '42501';
   end if;
   v_tenant := public.get_user_tenant_id(v_uid);
+  v_on := coalesce(_on, greatest((now() at time zone public.tenant_tz(v_tenant))::date, public._platform_clearance_from()));
   return query
     select e.id, e.full_name, true, e.platform_worker, s.state, s.expiry_date,
            coalesce(public.worker_compliance_gap(e.id, v_on), public._platform_clearance_gap(e.id, v_on)) is null,

@@ -1,8 +1,9 @@
 // Platform workers and the 1 January 2027 clearance rule (NDIS Commission, conditions for registration group 0137):
 // a worker providing NDIS supports through the Protector & Care platform needs a current NDIS worker screening
-// clearance; an application in process is not enough. The database refuses every assignment (worker_compliance_gap);
-// this card shows staff who is affected before it bites. Protector & Care staff also mark other workers of the
-// platform organisation (employees.platform_worker); subcontractor workers count without a mark.
+// clearance; an application in process is not enough. The database holds them back from NDIS offers, rosters, starts
+// and check-ins (_platform_clearance_gap); this card shows staff who is affected before it bites. Protector & Care staff
+// also mark other workers of the platform organisation (employees.platform_worker); subcontractor and umbrella
+// organisation workers count without a mark. Auditors do not get this card (the database refuses them the list).
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
@@ -18,12 +19,13 @@ import { PLATFORM_CLEARANCE_FROM, platformScreeningLabel, type PlatformWorkerRow
 export default function PlatformClearancePanel() {
   const { tenant, hasRole } = useAuth();
   const qc = useQueryClient();
-  const canMark = !!tenant?.is_platform && (hasRole("company_admin") || hasRole("manager") || hasRole("platform_admin"));
+  const isAuditor = hasRole("auditor");
+  const canMark = !isAuditor && !!tenant?.is_platform && (hasRole("company_admin") || hasRole("manager") || hasRole("platform_admin"));
   const [toMark, setToMark] = useState("");
 
   const q = useQuery({
     queryKey: ["platform_worker_clearance", tenant?.id],
-    enabled: !!tenant?.id,
+    enabled: !!tenant?.id && !isAuditor,
     queryFn: async () => {
       const { data, error } = await dbRpc<PlatformWorkerRow[]>("platform_worker_clearance", {});
       if (error) throw new Error(error.message);
@@ -35,7 +37,7 @@ export default function PlatformClearancePanel() {
     enabled: !!tenant?.id && canMark,
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("employees").select("id, full_name")
-        .eq("tenant_id", tenant!.id).eq("is_active", true).is("deleted_at", null).is("subcontractor_entity_id", null)
+        .eq("tenant_id", tenant!.id).eq("is_active", true).is("deleted_at", null).is("subcontractor_entity_id", null).is("provider_id", null)
         .eq("platform_worker", false).order("full_name").limit(1000);
       if (error) throw new Error(error.message);
       return (data ?? []) as { id: string; full_name: string }[];
@@ -44,8 +46,10 @@ export default function PlatformClearancePanel() {
 
   const mark = useMutation({
     mutationFn: async ({ id, on }: { id: string; on: boolean }) => {
-      const { error } = await dbUntyped.from("employees").update({ platform_worker: on }).eq("id", id);
+      const { data, error } = await dbUntyped.from("employees").update({ platform_worker: on }).eq("id", id).select("id");
       if (error) throw new Error(error.message);
+      // Row-level security can update nothing without an error: say so rather than claim it worked.
+      if (!data || (data as unknown[]).length === 0) throw new Error("That worker could not be changed. Refresh and try again.");
     },
     onSuccess: (_d, v) => {
       toast.success(v.on ? "Marked as a platform worker" : "No longer marked as a platform worker");
@@ -58,6 +62,7 @@ export default function PlatformClearancePanel() {
 
   const rows = useMemo(() => q.data ?? [], [q.data]);
   const notReady = useMemo(() => rows.filter((r) => !r.ready), [rows]);
+  if (isAuditor) return null;
   if (!q.isLoading && !q.isError && rows.length === 0 && !canMark) return null;
 
   return (
@@ -67,7 +72,8 @@ export default function PlatformClearancePanel() {
         <p className="text-sm text-muted-foreground">
           From {PLATFORM_CLEARANCE_FROM.label}, anyone providing NDIS supports through the Protector &amp; Care platform needs a
           current NDIS worker screening clearance before they can be offered or rostered a support. An application in
-          process is not enough. Subcontractor workers count automatically; Protector &amp; Care staff mark anyone else.
+          process is not enough. Subcontractor and umbrella organisation workers count automatically; Protector &amp; Care
+          staff mark anyone else.
         </p>
       </CardHeader>
       <CardContent className="space-y-2 text-sm">
@@ -81,7 +87,7 @@ export default function PlatformClearancePanel() {
                 {rows.map((r) => (
                   <li key={r.employee_id} className="flex flex-wrap items-center gap-2 px-3 py-2">
                     <span className="font-medium">{r.full_name}</span>
-                    <Badge variant="outline">{r.marked ? "Marked" : "Subcontractor"}</Badge>
+                    <Badge variant="outline">{r.marked ? "Marked" : "Counts automatically"}</Badge>
                     <Badge variant="outline" className={r.ready ? "bg-success/10 text-success border-success/20" : "bg-destructive/10 text-destructive border-destructive/20"}>
                       {r.ready ? "Ready" : "Not ready"}
                     </Badge>
