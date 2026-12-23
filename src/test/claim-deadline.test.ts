@@ -3,7 +3,7 @@
 // supabase/tests/ndis_claim_deadline_regression.sql pins on the SQL side, so the two cannot drift apart.
 import { describe, expect, it } from "vitest";
 import {
-  ageingRowLink, claimDeadline, claimDeliveredOn, claimNeedsLodging, daysLeftText, deadlineTitle, levelRank,
+  ageingRowLink, claimDeadline, daysLeftText, deadlineTitle, levelRank,
   localIsoDate, sortByUrgency, summariseAgeing, CLAIM_DEADLINE_LEVELS, WORK_ORDER, type AgeingRow, type ClaimDeadlineLevel,
 } from "@/lib/claim-deadline";
 
@@ -81,21 +81,6 @@ describe("helpers", () => {
     expect(levelRank("expired")).toBeGreaterThan(levelRank("past_90_days"));
   });
 
-  it("only drafts never exported, and rejected claims, still need lodging", () => {
-    expect(claimNeedsLodging({ status: "draft", payment_status: null })).toBe(true);
-    expect(claimNeedsLodging({ status: "draft" })).toBe(true);
-    expect(claimNeedsLodging({ status: "draft", payment_status: "pending" })).toBe(false);
-    expect(claimNeedsLodging({ status: "rejected", payment_status: "rejected" })).toBe(true);
-    expect(claimNeedsLodging({ status: "submitted", payment_status: null })).toBe(false);
-    expect(claimNeedsLodging({ status: "paid", payment_status: "paid" })).toBe(false);
-  });
-
-  it("the window counts from the first day delivered, else the claim date", () => {
-    expect(claimDeliveredOn({ supports_delivered_from: "2026-12-02", claim_date: "2026-12-09" })).toBe("2026-12-02");
-    expect(claimDeliveredOn({ supports_delivered_from: null, claim_date: "2026-12-09" })).toBe("2026-12-09");
-    expect(claimDeliveredOn({})).toBeNull();
-  });
-
   it("days-left text", () => {
     expect(daysLeftText({ level: "due_soon", daysLeft: 30, deadline: "2027-03-01" })).toBe("30 days left");
     expect(daysLeftText({ level: "final", daysLeft: 1, deadline: "2027-03-01" })).toBe("1 day left");
@@ -158,7 +143,7 @@ describe("summariseAgeing", () => {
 });
 
 describe("sortByUrgency", () => {
-  it("works through final days, then past 90 days, urgent, due soon, on track, and expired last", () => {
+  it("works through final days, urgent, due soon, then past 90 days, on track, and expired last", () => {
     const rows = [
       row({ level: "ok", days_left: 60, delivered_on: "2026-12-20" }),
       row({ level: "expired", days_left: -5, delivered_on: "2026-09-01" }),
@@ -170,14 +155,13 @@ describe("sortByUrgency", () => {
       row({ level: "urgent", days_left: 12, delivered_on: "2026-12-02" }),
     ];
     expect(sortByUrgency(rows).map((r) => `${r.level}:${r.days_left}:${r.delivered_on}`)).toEqual([
-      "final:1:2026-12-01", "final:4:2026-12-02", "past_90_days:-30:2026-08-01",
-      "urgent:12:2026-12-02", "urgent:12:2026-12-03", "due_soon:20:2026-12-05", "ok:60:2026-12-20",
-      "expired:-5:2026-09-01",
+      "final:1:2026-12-01", "final:4:2026-12-02", "urgent:12:2026-12-02", "urgent:12:2026-12-03",
+      "due_soon:20:2026-12-05", "past_90_days:-30:2026-08-01", "ok:60:2026-12-20", "expired:-5:2026-09-01",
     ]);
   });
 
   it("uses the same work order as the view's work_order column", () => {
-    expect(WORK_ORDER).toEqual({ final: 0, past_90_days: 1, urgent: 2, due_soon: 3, ok: 4, expired: 5 });
+    expect(WORK_ORDER).toEqual({ final: 0, urgent: 1, due_soon: 2, past_90_days: 3, ok: 4, expired: 5 });
   });
 
   it("does not reorder its input", () => {

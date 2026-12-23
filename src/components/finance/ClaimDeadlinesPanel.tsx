@@ -15,9 +15,9 @@ const money = (n: number) => new Intl.NumberFormat("en-AU", { style: "currency",
 /** The tiles, in the order to work through them. "ok" is last but one: it needs no action yet. */
 const TILES: Array<{ level: ClaimDeadlineLevel; title: string }> = [
   { level: "final", title: "5 days or fewer left" },
-  { level: "past_90_days", title: "Over 90 days old" },
   { level: "urgent", title: "15 days or fewer left" },
   { level: "due_soon", title: "30 days or fewer left" },
+  { level: "past_90_days", title: "Over 90 days old" },
   { level: "ok", title: "More than 30 days left" },
   { level: "expired", title: "Deadline passed" },
 ];
@@ -113,7 +113,7 @@ export default function ClaimDeadlinesPanel() {
             )}
           </div>
           {rows.length >= AGEING_ROW_LIMIT && (
-            <p className="text-xs text-warning-emphasis">Only the first {AGEING_ROW_LIMIT} supports are shown and counted, the most urgent first: the counts for supports with more time left, and past the deadline, may be higher.</p>
+            <p className="text-xs text-warning-emphasis">Only the first {AGEING_ROW_LIMIT} supports are shown and counted, in the order above: the counts for the levels further along may be higher.</p>
           )}
           {shown.length === 0 ? (
             <p className="rounded-lg border border-border bg-secondary/30 p-6 text-center text-sm text-muted-foreground">

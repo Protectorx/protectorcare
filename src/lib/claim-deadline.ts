@@ -184,7 +184,7 @@ export interface AgeingRow {
   deadline: string;
   days_left: number;
   level: ClaimDeadlineLevel;
-  /** The order to work through rows: final 0, past_90_days 1, urgent 2, due_soon 3, ok 4, expired 5. */
+  /** The order to work through rows: final 0, urgent 1, due_soon 2, past_90_days 3, ok 4, expired 5. */
   work_order: number;
 }
 
@@ -224,10 +224,11 @@ export function summariseAgeing(rows: readonly AgeingRow[]): AgeingSummary {
   return { counts, amounts, unpriced, needsAction, nextDeadline };
 }
 
-/** Order to work through: the last few days first, then what is already past 90 days but can still be claimed,
- *  then the rest by time left. Expired rows go last. The same order as the view's work_order column. */
+/** Order to work through: supports with a deadline days away first (final, urgent, due soon), then those already
+ *  past 90 days that the claim gate still accepts, then the rest. Expired rows go last. The same order as the
+ *  view's work_order column, so a backlog of older supports can never push the last-days rows past the row limit. */
 export const WORK_ORDER: Record<ClaimDeadlineLevel, number> = {
-  final: 0, past_90_days: 1, urgent: 2, due_soon: 3, ok: 4, expired: 5,
+  final: 0, urgent: 1, due_soon: 2, past_90_days: 3, ok: 4, expired: 5,
 };
 
 /** Rows in the order to work through them; within a level, fewest days left first, then oldest delivery. */
@@ -247,13 +248,3 @@ export function localIsoDate(now: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
-/** A claim still to be lodged with the NDIA: a draft never exported to the bulk claim file, or a rejected
- *  claim. The same test as the claim rows of public.ndis_claim_ageing. */
-export function claimNeedsLodging(c: { status?: string | null; payment_status?: string | null }): boolean {
-  return (c.status === "draft" && c.payment_status == null) || c.status === "rejected";
-}
-
-/** The delivery date the claim window counts from, as the claim gate takes it. */
-export function claimDeliveredOn(c: { supports_delivered_from?: string | null; claim_date?: string | null }): string | null {
-  return c.supports_delivered_from || c.claim_date || null;
-}

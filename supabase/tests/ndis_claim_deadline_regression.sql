@@ -15,8 +15,11 @@
 --   V5  row level security: the view is security_invoker; a manager sees only their own organisation; a
 --       manager sees exactly what the owner sees for it; anon cannot read it
 --   V6  more stages: a deleted invoice frees its shift; a legacy per-shift invoice carries its amount; a plan
---       manager's rejection or query lists the shift again; a claim exported 7+ days ago with no outcome is
---       listed, one exported 2 days ago is not; a rejected claim leaves once replaced or resolved in Ops Inbox
+--       manager's rejection or query lists the shift again, and so does a cancelled invoice; a claim exported
+--       7+ days ago with no outcome is listed, one exported 2 days ago is not unless its deadline is within 7
+--       days; a rejected claim leaves once a claim is made after the rejection for the same support, or its
+--       Ops Inbox card is written off; another claim for the same day, or a card resolved as "resubmit",
+--       does not hide it
 --   V7  the 90-day "claim by" date and the work order the panel sorts and truncates by
 --   N1  notify_ndis_claim_deadlines(): one digest per organisation to its managers only, for supports at a
 --       warning level; nothing for supports on track
@@ -41,6 +44,7 @@ declare
   s_aged uuid; s_sched uuid; s_old uuid;
   c_final uuid; c_exported uuid; c_submitted uuid; c_paid uuid; c_rejected uuid; c_old uuid; c_b uuid; c_auto uuid;
   s_del uuid; s_legacy uuid; c_exp_old uuid; c_exp_new uuid; c_rej_replaced uuid; c_replacement uuid; c_rej_resolved uuid;
+  c_exp_late uuid; c_morning uuid; c_evening uuid;
   v_tc uuid; v_pc2 uuid; v_mgr_c uuid; c_c uuid;
   inv uuid; j jsonb; n int; v_txt text; v_lvl text; v_set text; v_set2 text;
   fails text := '';
@@ -311,6 +315,12 @@ begin
   if exists (select 1 from public.ndis_claim_ageing where source_id = s_pm_issued) then
     fails := fails || coalesce('[V6e an approved plan-managed invoice is still listed] ', '[V6e failure (message had a NULL part)]');
   end if;
+  -- a cancelled invoice: nobody will claim it, so the shift is listed again (sent back, or freed and not billed)
+  update public.invoices set status = 'cancelled' where id = public.shift_invoice_id(s_pm_issued);
+  select stage into v_txt from public.ndis_claim_ageing where source_id = s_pm_issued;
+  if v_txt is null or v_txt not in ('invoice_returned', 'not_invoiced') then
+    fails := fails || coalesce('[V6e2 shift on a cancelled invoice: ' || coalesce(v_txt, 'not listed') || '] ', '[V6e2 failure (message had a NULL part)]');
+  end if;
   -- exported to the bulk claim file: listed after 7 days with no outcome, not before
   insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total, claim_date, supports_delivered_from, status, payment_status)
   values (v_t, v_pa, v_item, 1, 50, 50, v_today - 12, v_today - 12, 'draft', 'pending') returning id into c_exp_old;
@@ -326,14 +336,38 @@ begin
   if exists (select 1 from public.ndis_claim_ageing where source_id = c_exp_new) then
     fails := fails || coalesce('[V6g a claim exported 2 days ago is listed] ', '[V6g failure (message had a NULL part)]');
   end if;
+  -- exported yesterday, but only 4 days left: listed at once, so the deadline cannot pass unseen
+  insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total, claim_date, supports_delivered_from, status, payment_status)
+  values (v_t, v_pa, v_item, 1, 50, 50, v_today - 1, v_today - 1, 'draft', 'pending') returning id into c_exp_late;
+  update public.ndis_claims set claim_date = v_today - 86, supports_delivered_from = v_today - 86 where id = c_exp_late;
+  insert into public.ndis_claim_events (tenant_id, claim_id, to_status, event_type, created_at)
+  values (v_t, c_exp_late, 'exported', 'exported', now() - interval '1 day');
+  select * into r from public.ndis_claim_ageing where source_id = c_exp_late;
+  if (r.stage, r.days_left) is distinct from ('awaiting_outcome'::text, 4) then
+    fails := fails || coalesce(format('[V6g2 exported yesterday with 4 days left: %s %s] ', r.stage, r.days_left), '[V6g2 failure (message had a NULL part)]');
+  end if;
+  -- its outcome arrives (paid), which also keeps the digest counts below as they were
+  update public.ndis_claims set status = 'paid', payment_status = 'paid', reconciled_at = now() where id = c_exp_late;
+  if exists (select 1 from public.ndis_claim_ageing where source_id = c_exp_late) then
+    fails := fails || coalesce('[V6g3 a paid claim is still listed] ', '[V6g3 failure (message had a NULL part)]');
+  end if;
   -- a rejected claim leaves once a replacement exists, or once its Ops Inbox card is resolved
-  insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total, claim_date, supports_delivered_from, status, payment_status, created_at)
-  values (v_t, v_pa, v_item, 2, 50, 100, v_today - 9, v_today - 9, 'rejected', 'rejected', now() - interval '1 day') returning id into c_rej_replaced;
+  insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total, claim_date, supports_delivered_from, status, payment_status, created_at, reconciled_at)
+  values (v_t, v_pa, v_item, 2, 50, 100, v_today - 9, v_today - 9, 'rejected', 'rejected', now() - interval '2 days', now() - interval '1 day') returning id into c_rej_replaced;
   insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total, claim_date, supports_delivered_from, status)
   values (v_t, v_pa, v_item, 2, 50, 100, v_today - 9, v_today - 9, 'draft') returning id into c_replacement;
   if exists (select 1 from public.ndis_claim_ageing where source_id = c_rej_replaced)
      or not exists (select 1 from public.ndis_claim_ageing where source_id = c_replacement and stage = 'claim_draft') then
     fails := fails || coalesce('[V6h a replaced rejection is still listed, or its replacement is not] ', '[V6h failure (message had a NULL part)]');
+  end if;
+  -- two supports the same day with the same item, claimed together: one paid, one rejected. The paid one was
+  -- made before the rejection, so it is not a replacement and the rejected one stays listed.
+  insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total, claim_date, supports_delivered_from, status, payment_status, created_at, reconciled_at)
+  values (v_t, v_pa, v_item, 1, 50, 50, v_today - 11, v_today - 11, 'rejected', 'rejected', now() - interval '3 days', now() - interval '1 day') returning id into c_morning;
+  insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total, claim_date, supports_delivered_from, status, payment_status, created_at, reconciled_at)
+  values (v_t, v_pa, v_item, 1, 50, 50, v_today - 11, v_today - 11, 'paid', 'paid', now() - interval '3 days', now() - interval '1 day') returning id into c_evening;
+  if not exists (select 1 from public.ndis_claim_ageing where source_id = c_morning and stage = 'claim_rejected') then
+    fails := fails || coalesce('[V6h2 a rejected claim was hidden by another claim for the same day made before the rejection] ', '[V6h2 failure (message had a NULL part)]');
   end if;
   insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total, claim_date, supports_delivered_from, status, payment_status)
   values (v_t, v_pa, v_item, 3, 50, 150, v_today - 8, v_today - 8, 'rejected', 'rejected') returning id into c_rej_resolved;
@@ -343,11 +377,18 @@ begin
     fails := fails || coalesce('[V6i a rejection with an open Ops Inbox card is not listed] ', '[V6i failure (message had a NULL part)]');
   end if;
   -- (cards resolve through the Ops Inbox actions; its guard is stepped round here to stand for that)
+  -- "Fix the cause and resubmit" lodges nothing by itself: the claim stays listed until the new claim exists
   perform set_config('session_replication_role', 'replica', true);
-  update public.ops_exceptions set status = 'resolved', resolved_at = now() where source_id = c_rej_resolved::text;
+  update public.ops_exceptions set status = 'resolved', resolution_action = 'resubmit', resolved_at = now() where source_id = c_rej_resolved::text;
+  perform set_config('session_replication_role', 'origin', true);
+  if not exists (select 1 from public.ndis_claim_ageing where source_id = c_rej_resolved) then
+    fails := fails || coalesce('[V6j a rejection resolved as resubmit, with no new claim, was hidden] ', '[V6j failure (message had a NULL part)]');
+  end if;
+  perform set_config('session_replication_role', 'replica', true);
+  update public.ops_exceptions set resolution_action = 'write_off' where source_id = c_rej_resolved::text;
   perform set_config('session_replication_role', 'origin', true);
   if exists (select 1 from public.ndis_claim_ageing where source_id = c_rej_resolved) then
-    fails := fails || coalesce('[V6j a rejection resolved in the Ops Inbox is still listed] ', '[V6j failure (message had a NULL part)]');
+    fails := fails || coalesce('[V6k a rejection written off in the Ops Inbox is still listed] ', '[V6k failure (message had a NULL part)]');
   end if;
 
   -- ---- V7 the 90-day "claim by" date, and the work order ------------------------------------------------
@@ -356,7 +397,7 @@ begin
     fails := fails || coalesce(format('[V7a 100-day claim: claim by %s, statutory %s] ', r.warn_deadline, r.statutory_window_days), '[V7a failure (message had a NULL part)]');
   end if;
   select string_agg(distinct level || '=' || work_order, ' ' order by level || '=' || work_order) into v_txt from public.ndis_claim_ageing where tenant_id = v_t;
-  if v_txt is distinct from format('due_soon=3 final=0 ok=4 %s urgent=2', case v_lvl when 'expired' then 'expired=5' else 'past_90_days=1' end) then
+  if v_txt is distinct from format('due_soon=2 final=0 ok=4 %s urgent=1', case v_lvl when 'expired' then 'expired=5' else 'past_90_days=3' end) then
     fails := fails || coalesce('[V7b work order: ' || coalesce(v_txt, '(none)') || '] ', '[V7b failure (message had a NULL part)]');
   end if;
 
@@ -410,7 +451,7 @@ begin
   select message into v_txt from public.notifications where title = 'NDIS claim deadlines' and user_id = v_mgr;
   if v_txt not like '4 NDIS supports delivered but not yet claimed%' or v_txt not like '%1 with 5 days or fewer left%'
      or v_txt not like '%1 with 15 days or fewer left%' or v_txt not like '%1 with 30 days or fewer left%'
-     or v_txt not like '%does not pay a claim made more than 90 days after the support was delivered unless exceptional circumstances apply%' then
+     or v_txt not like '%For a support delivered from 1 Dec 2026, the NDIA does not pay a claim made more than 90 days after delivery unless exceptional circumstances apply%' then
     fails := fails || coalesce('[N1c digest text: ' || coalesce(v_txt, '(none)') || '] ', '[N1c failure (message had a NULL part)]');
   end if;
   if (select link from public.notifications where title = 'NDIS claim deadlines' and user_id = v_mgr) is distinct from '/admin/billing-ops#claim-deadlines' then

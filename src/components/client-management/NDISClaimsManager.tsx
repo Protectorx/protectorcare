@@ -35,17 +35,14 @@ import { autoSplitClaimRange } from "@/lib/funding-periods";
 import { deriveGstCode, groupRejections, mapRejection } from "@/lib/claim-rejection-map";
 import ClaimGateSettings from "@/components/client-management/ClaimGateSettings";
 import { ClaimDeadlineBadge } from "@/components/finance/ClaimDeadlineBadge";
-import { useOrgClaimWindowDays } from "@/hooks/use-claim-ageing";
+import { useClaimAgeing, useOrgClaimWindowDays } from "@/hooks/use-claim-ageing";
 import { Link } from "react-router-dom";
 import {
-  claimDeadline, claimDeliveredOn, claimNeedsLodging, levelRank, localIsoDate, type ClaimDeadline,
+  claimDeadline, levelRank, localIsoDate, type AgeingRow,
 } from "@/lib/claim-deadline";
 
-/** The fields of a claim row this list reads to work out its lodging deadline; the rest stay as loaded. */
-type ClaimListRow = {
-  id: string; created_at?: string | null; status?: string | null; payment_status?: string | null;
-  supports_delivered_from?: string | null; claim_date?: string | null; [column: string]: unknown;
-};
+/** A claim row as loaded: its id and creation time are read here; the rest stay as they came. */
+type ClaimListRow = { id: string; created_at?: string | null; [column: string]: unknown };
 
 const statusColors: Record<string, string> = {
   draft: "secondary",
@@ -163,8 +160,9 @@ export default function NDISClaimsManager() {
     queryKey: ["ndis-claims"],
     meta: { errorInline: true },
     queryFn: async () => {
-      // The newest 200, plus every claim still to be lodged however old it is: those are the ones the bulk
-      // claim file and the deadline warnings need, and they are the first to fall out of a newest-first page.
+      // The newest 200, plus every draft never exported however old it is: those are the ones the bulk claim
+      // file needs, and they are the first to fall out of a newest-first page. (Deadlines come from the ageing
+      // view, which applies the replacement and Ops Inbox rules to rejected claims.)
       const [recent, unlodged] = await Promise.all([
         dbUntyped.from("ndis_claims")
           .select("*, clients(name)")
@@ -172,7 +170,8 @@ export default function NDISClaimsManager() {
           .limit(200),
         dbUntyped.from("ndis_claims")
           .select("*, clients(name)")
-          .or("and(status.eq.draft,payment_status.is.null),status.eq.rejected")
+          .eq("status", "draft")
+          .is("payment_status", null)
           .order("created_at", { ascending: false })
           .limit(2000),
       ]);
@@ -493,15 +492,14 @@ export default function NDISClaimsManager() {
     }));
   };
 
-  // How long is left to lodge a claim that has not reached the NDIA yet (null once it has been lodged).
-  const deadlineOf = (c: ClaimListRow): ClaimDeadline | null => {
-    const delivered = claimDeliveredOn(c);
-    return claimNeedsLodging(c) && delivered ? claimDeadline(delivered, deadlineToday, orgWindowDays) : null;
-  };
-  const dueSoon = claims.filter((c: ClaimListRow) => {
-    const d = deadlineOf(c);
-    return d !== null && levelRank(d.level) >= levelRank("due_soon");
-  });
+  // How long is left to lodge each claim, from the ageing view (public.ndis_claim_ageing): one source for this
+  // list, Billing Ops and the dashboard. A claim the view does not list has been lodged, replaced or given up.
+  const ageing = useClaimAgeing();
+  const claimAgeing = new Map<string, AgeingRow>(
+    (ageing.data ?? []).filter((r) => r.source_kind === "claim").map((r) => [r.source_id, r]),
+  );
+  const deadlineOf = (c: ClaimListRow): AgeingRow | null => claimAgeing.get(c.id) ?? null;
+  const dueSoon = [...claimAgeing.values()].filter((r) => levelRank(r.level) >= levelRank("due_soon"));
   const formDeadline = /^\d{4}-\d{2}-\d{2}$/.test(form.service_from)
     ? claimDeadline(form.service_from, deadlineToday, orgWindowDays) : null;
 
@@ -519,8 +517,8 @@ export default function NDISClaimsManager() {
           <AlertTriangle className="h-4 w-4 text-warning-emphasis mt-0.5 shrink-0" />
           <p>
             {dueSoon.length} claim{dueSoon.length === 1 ? " has" : "s have"} 30 days or fewer left to be lodged with the NDIA, or
-            {dueSoon.length === 1 ? " is" : " are"} already past a deadline. Claims made more than 90 days after delivery are not paid
-            unless exceptional circumstances apply.{" "}
+            {dueSoon.length === 1 ? " is" : " are"} already past a deadline. For supports delivered from 1 Dec 2026, a claim made
+            more than 90 days after delivery is not paid unless exceptional circumstances apply.{" "}
             <Link to="/admin/billing-ops#claim-deadlines" className="font-medium text-primary hover:underline">See every unclaimed support</Link>
           </p>
         </div>
@@ -530,7 +528,7 @@ export default function NDISClaimsManager() {
           { label: "Draft", value: `$${totalDraft.toFixed(2)}`, count: draftClaims.length },
           { label: "Submitted", value: `$${totalSubmitted.toFixed(2)}`, count: claims.filter((c: any) => c.status === "submitted").length },
           { label: "Paid", value: `$${totalPaid.toFixed(2)}`, count: claims.filter((c: any) => c.status === "paid").length },
-          { label: "Total Claims", value: claims.length, count: null },
+          { label: "Claims listed", value: claims.length, count: null },
         ].map(k => (
           <Card key={k.label}>
             <CardContent className="pt-4">
@@ -835,7 +833,12 @@ export default function NDISClaimsManager() {
                     <Badge variant={statusColors[c.status] as any || "secondary"}>{c.status}</Badge>
                   </TableCell>
                   <TableCell>
-                    {(() => { const d = deadlineOf(c); return d ? <ClaimDeadlineBadge d={d} /> : <span className="text-xs text-muted-foreground">—</span>; })()}
+                    {(() => {
+                      const r = deadlineOf(c);
+                      return r
+                        ? <ClaimDeadlineBadge d={{ level: r.level, daysLeft: r.days_left, deadline: r.deadline, warnDeadline: r.warn_deadline }} />
+                        : <span className="text-xs text-muted-foreground">—</span>;
+                    })()}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">{c.claim_date}</TableCell>
                 </TableRow>

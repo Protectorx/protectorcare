@@ -11,13 +11,13 @@ let tables: Record<string, Res>;
 let calls: Array<{ table: string; method: string; args: unknown[] }>;
 function chain(table: string) {
   const c: Record<string, unknown> = {};
-  // A query with an .or() filter reads tables["<table>:or"] when the test sets one, so two queries on one table
-  // can return different rows.
+  // A query filtered on .is("payment_status", null) reads tables["<table>:unlodged"] when the test sets one, so
+  // two queries on one table can return different rows.
   let key = table;
   for (const m of ["select", "is", "order", "limit", "in", "eq", "neq", "gte", "lte", "or"]) {
     c[m] = (...args: unknown[]) => {
       calls.push({ table, method: m, args });
-      if (m === "or" && tables[`${table}:or`]) key = `${table}:or`;
+      if (m === "is" && args[0] === "payment_status" && tables[`${table}:unlodged`]) key = `${table}:unlodged`;
       return c;
     };
   }
@@ -152,7 +152,7 @@ describe("Billing Ops: claim deadlines panel", () => {
   it("a support delivered before 1 Dec 2026 shows its 90-day date and how long the gate still accepts it", async () => {
     tables.ndis_claim_ageing = {
       data: [row({ client_name: "Pre Dec", level: "urgent", days_left: 7, delivered_on: "2026-10-01", statutory_window_days: 730,
-                   window_days: 730, warn_deadline: "2026-12-30", deadline: "2028-09-30", work_order: 2 })],
+                   window_days: 730, warn_deadline: "2026-12-30", deadline: "2028-09-30", work_order: 1 })],
       error: null,
     };
     show(<ClaimDeadlinesPanel />);
@@ -163,7 +163,7 @@ describe("Billing Ops: claim deadlines panel", () => {
   it("says when only the first rows are shown", async () => {
     tables.ndis_claim_ageing = { data: Array.from({ length: 2000 }, (_, i) => row({ client_name: `P${i}`, level: "final", days_left: 1, work_order: 0 })), error: null };
     show(<ClaimDeadlinesPanel />);
-    expect(await screen.findByText(/Only the first 2000 supports are shown and counted, the most urgent first/)).toBeTruthy();
+    expect(await screen.findByText(/Only the first 2000 supports are shown and counted, in the order above/)).toBeTruthy();
   });
 });
 
@@ -229,56 +229,61 @@ describe("NDIS Claims: lodge-by deadlines", () => {
     };
   }
 
-  it("badges claims still to be lodged and warns when any is within 30 days", async () => {
+  it("badges each claim from the ageing view and warns when any is within 30 days", async () => {
     tables.ndis_claims = {
       data: [
-        claim({ clients: { name: "Draft Due" } }),                                    // 60 days: due soon
-        claim({ clients: { name: "Pat Exported" }, payment_status: "pending" }),           // lodged: no badge
-        claim({ clients: { name: "Pat Submitted" }, status: "submitted" }),                // lodged: no badge
-        claim({ clients: { name: "Rejected" }, status: "rejected", payment_status: "rejected",
-                supports_delivered_from: "2026-11-01", claim_date: "2026-11-01" }),     // pre-Dec, 90 days: final
+        claim({ id: "c-due", clients: { name: "Draft Due" } }),
+        claim({ id: "c-exp", clients: { name: "Pat Exported" }, payment_status: "pending" }),
+        claim({ id: "c-sub", clients: { name: "Pat Submitted" }, status: "submitted" }),
+        claim({ id: "c-rej", clients: { name: "Rejected" }, status: "rejected", payment_status: "rejected" }),
+        claim({ id: "c-gone", clients: { name: "Replaced Rejection" }, status: "rejected", payment_status: "rejected" }),
+      ],
+      error: null,
+    };
+    // the view lists the draft, the rejection, and the export with no outcome; not the replaced rejection
+    tables.ndis_claim_ageing = {
+      data: [
+        row({ source_id: "c-due", level: "due_soon", days_left: 30 }),
+        row({ source_id: "c-rej", stage: "claim_rejected", level: "final", days_left: 0, work_order: 0 }),
+        row({ source_id: "c-exp", stage: "awaiting_outcome", level: "urgent", days_left: 9, work_order: 1 }),
+        row({ source_kind: "shift", source_id: "s-1", stage: "not_invoiced", level: "final", days_left: 1, work_order: 0 }),
       ],
       error: null,
     };
     show(<NDISClaimsManager />);
     const draftRow = (await screen.findByText("Draft Due")).closest("tr")!;
-    expect(within(draftRow).getByText("Due soon")).toBeTruthy();
+    expect(await within(draftRow).findByText("Due soon")).toBeTruthy();
     expect(within(draftRow).getByText("30 days left")).toBeTruthy();
     const rejectedRow = screen.getByText("Rejected").closest("tr")!;
     expect(within(rejectedRow).getByText("Final days")).toBeTruthy();
     expect(within(rejectedRow).getByText("Last day")).toBeTruthy();
-    for (const lodged of ["Pat Exported", "Pat Submitted"]) {
+    expect(within(screen.getByText("Pat Exported").closest("tr")!).getByText("9 days left")).toBeTruthy();
+    for (const lodged of ["Pat Submitted", "Replaced Rejection"]) {
       const tr = screen.getByText(lodged).closest("tr")!;
       expect(within(tr).queryByText(/days? left|Last day|Due soon/)).toBeNull();
     }
-    expect(screen.getByRole("status").textContent).toContain("2 claims have 30 days or fewer left");
+    // claims only: the shift row in the view is not counted here
+    expect(screen.getByRole("status").textContent).toContain("3 claims have 30 days or fewer left");
   });
 
-  it("loads claims still to be lodged even when they are not among the newest 200", async () => {
-    tables.ndis_claims = { data: [claim({ clients: { name: "Newest" }, supports_delivered_from: "2027-01-25", claim_date: "2027-01-25", created_at: "2027-01-25T00:00:00Z" })], error: null };
-    tables["ndis_claims:or"] = { data: [claim({ clients: { name: "Old Draft" }, created_at: "2026-12-01T00:00:00Z" })], error: null };
+  it("loads drafts never exported even when they are not among the newest 200", async () => {
+    tables.ndis_claims = { data: [claim({ id: "c-new", clients: { name: "Newest" }, created_at: "2027-01-25T00:00:00Z" })], error: null };
+    tables["ndis_claims:unlodged"] = { data: [claim({ id: "c-old", clients: { name: "Old Draft" }, created_at: "2026-12-01T00:00:00Z" })], error: null };
+    tables.ndis_claim_ageing = { data: [row({ source_id: "c-old" })], error: null };
     show(<NDISClaimsManager />);
     const tr = (await screen.findByText("Old Draft")).closest("tr")!;
-    expect(within(tr).getByText("30 days left")).toBeTruthy();
+    expect(await within(tr).findByText("30 days left")).toBeTruthy();
     expect(screen.getByText("Newest")).toBeTruthy();
-    expect(calls).toContainEqual({ table: "ndis_claims", method: "or", args: ["and(status.eq.draft,payment_status.is.null),status.eq.rejected"] });
-    expect(screen.getByRole("status").textContent).toContain("1 claim has 30 days or fewer left");
-  });
-
-  it("the organisation's narrower window counts", async () => {
-    tables.claim_gate_config = { data: [{ price_cap_mode: "warn", claim_window_days: 30, require_attendance: false }], error: null };
-    tables.ndis_claims = { data: [claim({ clients: { name: "Narrow" }, supports_delivered_from: "2027-01-10", claim_date: "2027-01-10" })], error: null };
-    show(<NDISClaimsManager />);
-    const tr = (await screen.findByText("Narrow")).closest("tr")!;
-    // 20 days old against a 30-day window: 10 left
-    expect(await within(tr).findByText("10 days left")).toBeTruthy();
+    expect(calls).toContainEqual({ table: "ndis_claims", method: "is", args: ["payment_status", null] });
+    expect(calls.some((c) => c.table === "ndis_claims" && c.method === "or")).toBe(false);
   });
 
   it("no banner when nothing is close", async () => {
-    tables.ndis_claims = { data: [claim({ clients: { name: "Fresh" }, supports_delivered_from: "2027-01-25", claim_date: "2027-01-25" })], error: null };
+    tables.ndis_claims = { data: [claim({ id: "c-fresh", clients: { name: "Fresh" } })], error: null };
+    tables.ndis_claim_ageing = { data: [row({ source_id: "c-fresh", level: "ok", days_left: 85, work_order: 4 })], error: null };
     show(<NDISClaimsManager />);
     const tr = (await screen.findByText("Fresh")).closest("tr")!;
-    expect(within(tr).getByText("On track")).toBeTruthy();
+    expect(await within(tr).findByText("On track")).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
   });
 

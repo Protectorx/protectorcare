@@ -93,30 +93,40 @@ create index if not exists ndis_claims_shift_idx on public.ndis_claims (shift_id
 -- One row per support still waiting for its payment request:
 --   source_kind 'claim': an ndis_claims row that has not reached the NDIA, at one of these stages:
 --     claim_draft       a draft never exported to the bulk claim file
---     awaiting_outcome  exported to the bulk claim file 7 or more days ago with no payment outcome imported:
---                       the file may never have been uploaded, so the deadline may still be running
+--     awaiting_outcome  exported to the bulk claim file with no payment outcome imported, once 7 days have
+--                       passed since the export or 7 or fewer days are left: the file may never have been
+--                       uploaded, so the deadline may still be running
 --     claim_rejected    rejected by the NDIA (a corrected claim is a new payment request, inside the same
---                       window), until a replacement claim exists or its Ops Inbox card is resolved
+--                       window), until a replacement claim is made after the rejection (for the same shift,
+--                       or for a claim with no shift the same participant, item and first day), or its Ops
+--                       Inbox card is written off or dismissed. Resolving the card as "resubmit" lodges
+--                       nothing, so the claim stays listed until the new claim exists.
 --   source_kind 'shift': a completed NDIS shift with no claim at all, at one of these stages:
 --     not_invoiced      not on any live invoice (billing has not picked it up, usually an open shift alert)
 --     invoice_draft     on an invoice that has not been issued yet (draft or on hold)
---     invoice_returned  on an invoice the payer sent back: rejected or disputed, or a plan manager on the
---                       platform rejected or queried it
+--     invoice_returned  on an invoice the payer sent back or that was cancelled: rejected, disputed or
+--                       cancelled, or a plan manager on the platform rejected or queried it
 --     claim_missing     on an issued NDIA-managed invoice, but no claim was created
 --   A shift on an issued plan-managed or self-managed invoice is otherwise not listed: the plan manager or
---   the participant makes that payment request.
+--   the participant makes that payment request (for a plan manager outside the platform there is no review
+--   row to tell us otherwise).
 -- Rows stay listed for 30 days after their deadline, so a missed deadline is seen; older ones drop off.
 -- "Today" is the organisation's local date (tenant_tz, worked out once per organisation, not per row: it
 -- checks pg_timezone_names, which costs milliseconds a call). That is never earlier than the claim gate's
--- current_date in Australia, so the view errs towards warning early.
+-- current_date in Australia, so the view errs towards warning early. A signed-in user sees one organisation
+-- (tenants' own row level security), so this is one call; a caller that bypasses row level security (the
+-- daily job) pays it once per organisation.
 -- shift_id is the shift a row belongs to (a claim's own shift, or the shift itself): the digest reports a
 -- support once whether it is a shift or, later, that shift's claim.
--- work_order sorts rows in the order to work through them: final, past_90_days, urgent, due_soon, ok, expired.
+-- work_order sorts rows in the order to work through them: final, urgent, due_soon, past_90_days, ok, expired.
+-- Supports past 90 days that the claim gate still accepts come after those with a deadline days away, so a
+-- backlog of them can never push the last-days rows past the panel's row limit.
 create or replace view public.ndis_claim_ageing
 with (security_invoker = on) as
 with tz as materialized (
-  select t.id as tenant_id, (now() at time zone public.tenant_tz(t.id))::date as today
+  select t.id as tenant_id, z.name as tz_name, (now() at time zone z.name)::date as today
     from public.tenants t
+    cross join lateral (select public.tenant_tz(t.id) as name) z
 ),
 unclaimed as (
   select 'claim'::text as source_kind,
@@ -132,11 +142,8 @@ unclaimed as (
          c.total::numeric as amount,
          null::text as claim_route,
          c.claim_reference,
-         case when c.status = 'rejected' then nullif(concat_ws(': ', c.reject_code, c.reject_reason), '')
-              when c.payment_status is not null
-                then format('Exported to the bulk claim file on %s; no payment outcome imported yet',
-                            to_char(coalesce(ex.exported_at, c.updated_at) at time zone 'Australia/Sydney', 'FMDD Mon YYYY'))
-         end as note
+         case when c.status = 'rejected' then nullif(concat_ws(': ', c.reject_code, c.reject_reason), '') end as note,
+         case when c.status = 'draft' and c.payment_status = 'pending' then coalesce(ex.exported_at, c.updated_at) end as exported_at
     from public.ndis_claims c
     left join lateral (
       select max(e.created_at) as exported_at
@@ -145,22 +152,26 @@ unclaimed as (
       on c.status = 'draft' and c.payment_status = 'pending'
    where coalesce(c.supports_delivered_from, c.claim_date) >= current_date - 762
      and ((c.status = 'draft' and c.payment_status is null)
-          or (c.status = 'draft' and c.payment_status = 'pending'
-              and coalesce(ex.exported_at, c.updated_at) < now() - interval '7 days')
+          -- exported, no outcome: the 7-day grace is applied below, where the days left are known
+          or (c.status = 'draft' and c.payment_status = 'pending')
           or (c.status = 'rejected'
-              -- replaced: a later claim, not rejected, for the same participant, item and first day
+              -- replaced: a claim, not rejected, made after this one was rejected, for the same shift (or, when
+              -- this claim has no shift, for the same participant, item and first day)
               and not exists (
                 select 1 from public.ndis_claims c3
-                 where c3.tenant_id = c.tenant_id and c3.client_id = c.client_id
-                   and c3.support_item_number = c.support_item_number
-                   and coalesce(c3.supports_delivered_from, c3.claim_date) = coalesce(c.supports_delivered_from, c.claim_date)
-                   and c3.id <> c.id and c3.status <> 'rejected' and c3.created_at >= c.created_at)
-              -- dealt with in the Ops Inbox (resubmitted or written off), and not rejected again since
+                 where c3.tenant_id = c.tenant_id and c3.id <> c.id and c3.status <> 'rejected'
+                   and c3.created_at > coalesce(c.reconciled_at, c.created_at)
+                   and case when c.shift_id is not null then c3.shift_id = c.shift_id
+                            else c3.client_id = c.client_id
+                                 and c3.support_item_number = c.support_item_number
+                                 and coalesce(c3.supports_delivered_from, c3.claim_date)
+                                     = coalesce(c.supports_delivered_from, c.claim_date) end)
+              -- given up on in the Ops Inbox (written off or dismissed), and not rejected again since
               and not (exists (
                          select 1 from public.ops_exceptions o
                           where o.tenant_id = c.tenant_id and o.type = 'claim_rejection'
                             and o.source_table = 'ndis_claims' and o.source_id = c.id::text
-                            and o.status in ('resolved', 'dismissed'))
+                            and (o.status = 'dismissed' or (o.status = 'resolved' and o.resolution_action = 'write_off')))
                        and not exists (
                          select 1 from public.ops_exceptions o
                           where o.tenant_id = c.tenant_id and o.type = 'claim_rejection'
@@ -174,7 +185,7 @@ unclaimed as (
          s.id,
          case when inv.id is null then 'not_invoiced'
               when inv.status in ('draft', 'hold') then 'invoice_draft'
-              when inv.status in ('rejected', 'disputed') or pr.decision in ('rejected', 'queried') then 'invoice_returned'
+              when inv.status in ('rejected', 'disputed', 'cancelled') or pr.decision in ('rejected', 'queried') then 'invoice_returned'
               else 'claim_missing'
          end,
          s.shift_date,
@@ -190,7 +201,8 @@ unclaimed as (
                   order by a.created_at desc limit 1)
               when pr.decision in ('rejected', 'queried') then
                 nullif(concat_ws(': ', 'Plan manager ' || pr.decision, pr.reasoning), '')
-         end
+         end,
+         null::timestamptz
     from public.client_shifts s
     left join lateral (
       select l.invoice_id, l.line_item_id
@@ -217,7 +229,7 @@ unclaimed as (
      and s.shift_date >= current_date - 762
      and not exists (select 1 from public.ndis_claims c2 where c2.shift_id = s.id)
      and (inv.id is null
-          or inv.status in ('draft', 'hold', 'rejected', 'disputed')
+          or inv.status in ('draft', 'hold', 'rejected', 'disputed', 'cancelled')
           or pr.decision in ('rejected', 'queried')
           or cc.claim_route = 'ndia_proda')
 )
@@ -233,7 +245,11 @@ select u.source_kind,
        round(u.amount, 2) as amount,
        u.claim_route,
        u.claim_reference,
-       u.note,
+       coalesce(u.note,
+                case when u.exported_at is not null then
+                  format('Exported to the bulk claim file on %s; no payment outcome imported yet',
+                         to_char(u.exported_at at time zone coalesce(tz.tz_name, 'Australia/Sydney'), 'FMDD Mon YYYY'))
+                end) as note,
        d.today,
        d.age_days,
        d.statutory_window_days,
@@ -243,8 +259,8 @@ select u.source_kind,
        d.deadline,
        d.days_left,
        d.level,
-       case d.level when 'final' then 0 when 'past_90_days' then 1 when 'urgent' then 2
-                    when 'due_soon' then 3 when 'ok' then 4 else 5 end as work_order
+       case d.level when 'final' then 0 when 'urgent' then 1 when 'due_soon' then 2
+                    when 'past_90_days' then 3 when 'ok' then 4 else 5 end as work_order
   from unclaimed u
   left join tz on tz.tenant_id = u.tenant_id
   left join public.clients cl on cl.id = u.client_id
@@ -254,7 +270,9 @@ select u.source_kind,
       from public.ndis_claim_deadline(u.delivered_on,
                                       coalesce(tz.today, (now() at time zone 'Australia/Sydney')::date),
                                       coalesce(g.claim_window_days, 0)) x) d
- where d.age_days <= d.window_days + 30;
+ where d.age_days <= d.window_days + 30
+   -- an exported claim waits 7 days for its outcome, unless its deadline is closer than that
+   and (u.exported_at is null or u.exported_at < now() - interval '7 days' or d.days_left <= 7);
 
 revoke all on public.ndis_claim_ageing from public, anon;
 grant select on public.ndis_claim_ageing to authenticated, service_role;
@@ -342,13 +360,13 @@ begin
       case when g.final_days > 0 then format('%s with 5 days or fewer left', g.final_days) end,
       case when g.urgent > 0 then format('%s with 15 days or fewer left', g.urgent) end,
       case when g.due_soon > 0 then format('%s with 30 days or fewer left', g.due_soon) end,
-      case when g.past_90_days > 0 then format('%s already more than 90 days old (delivered before 1 Dec 2026)', g.past_90_days) end,
+      case when g.past_90_days > 0 then format('%s already more than 90 days old (delivered before 1 Dec 2026, so the claim gate still accepts them, but it is not settled that the old two-year window still applies)', g.past_90_days) end,
       case when g.expired > 0 then format('%s past the claim deadline', g.expired) end
     ], null);
     v_msg := format('%s NDIS support%s delivered but not yet claimed reached a new warning: %s. ',
                     g.total, case when g.total = 1 then '' else 's' end, array_to_string(v_parts, '; '))
-          || 'From 1 Dec 2026 the NDIA does not pay a claim made more than 90 days after the support was '
-          || 'delivered unless exceptional circumstances apply. See Billing Ops, Claim deadlines.';
+          || 'For a support delivered from 1 Dec 2026, the NDIA does not pay a claim made more than 90 days after '
+          || 'delivery unless exceptional circumstances apply. See Billing Ops, Claim deadlines.';
     v_sent := coalesce(public._notify_tenant_managers(g.tenant_id, 'NDIS claim deadlines', v_msg, 'warning',
                                                       '/admin/billing-ops#claim-deadlines'), 0);
     -- Recorded only once someone has been told: an organisation with no manager yet is told when it has one.

@@ -10,9 +10,9 @@ import { NOT_COMPUTABLE, NOT_COMPUTABLE_TITLE } from "@/lib/metric-format";
 
 const LINES: Array<{ level: ClaimDeadlineLevel; text: string }> = [
   { level: "final", text: "5 days or fewer left" },
-  { level: "past_90_days", text: "over 90 days old" },
   { level: "urgent", text: "15 days or fewer left" },
   { level: "due_soon", text: "30 days or fewer left" },
+  { level: "past_90_days", text: "over 90 days old" },
   { level: "expired", text: "past the deadline" },
 ];
 
