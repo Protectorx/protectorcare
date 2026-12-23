@@ -15,7 +15,8 @@
 --      kind, a retry updates it (no second row), and the response carries each kind's breaches; refused: a bad or
 --      revoked session, another worker's shift, a shift not checked in to, a cancelled one, one three days old, a
 --      kind that is not an active chart, an unknown field, a value out of range or not a number, a diastolic not
---      below the systolic, two readings of one kind, more than five, an empty list, a time before the shift
+--      below the systolic, two readings of one kind, more than five, an empty list, a time before the shift; a
+--      retry keeps the reading's time; once the shift is completed the same values pass again and a change is refused
 --   A  alerts: a reading outside a threshold records the breach and notifies the managers (Client Management link)
 --      and the client's coordinator (coordination link) once; a retry with the same values notifies nobody; a new
 --      breach on the retry notifies again for that breach only; a reading of a client with no thresholds breaches
@@ -328,6 +329,34 @@ begin
   perform pg_temp.ob_expect('M a time in the future',
     pg_temp.ob_msg(null, pg_temp.ob_rec(tok1, s1, jsonb_build_array(glu || jsonb_build_object('observed_at', now() + interval '1 hour')))),
     'an observation''s time is during the shift');
+  -- once the shift is completed: the same values again pass (a lost answer), a change does not; a retry keeps the time
+  perform pg_temp.ob_expect('M a retry without a time keeps the reading''s time',
+    pg_temp.ob_owner(format('do $x$ declare t0 timestamptz := (select observed_at from public.client_observations where shift_id = %L and kind = ''weight''); begin perform public.worker_mobile_record_observations(%L, %L, ''[{"kind": "weight", "weight_kg": 182.4}]''); if (select observed_at from public.client_observations where shift_id = %L and kind = ''weight'') <> t0 then raise exception ''moved''; end if; end $x$', s2, tok2, s2, s2)), 'rows:0');
+  -- (the shift's status set directly, past its triggers: only the status matters here)
+  perform set_config('session_replication_role', 'replica', true);
+  update public.client_shifts set status = 'completed' where id = s2;
+  perform set_config('session_replication_role', 'origin', true);
+  perform pg_temp.ob_expect('M a completed shift takes the same values again',
+    pg_temp.ob_try(null, pg_temp.ob_rec(tok2, s2, '[{"kind": "weight", "weight_kg": 182.4}]')), 'rows:1');
+  perform pg_temp.ob_expect('M a completed shift refuses a changed value',
+    pg_temp.ob_msg(null, pg_temp.ob_rec(tok2, s2, '[{"kind": "weight", "weight_kg": 92.4}]')),
+    'the shift is completed: ask a manager to mark the weight reading entered in error before recording it again');
+  perform pg_temp.ob_expect('M a completed shift refuses a changed note too',
+    pg_temp.ob_try(null, pg_temp.ob_rec(tok2, s2, '[{"kind": "weight", "weight_kg": 182.4, "note": "re-weighed"}]')), 'err:55000');
+  perform set_config('session_replication_role', 'replica', true);
+  update public.client_shifts set status = 'scheduled' where id = s2;
+  perform set_config('session_replication_role', 'origin', true);
+  -- the shift moved to worker one after worker two recorded on it: worker one cannot overwrite worker two's reading
+  perform set_config('session_replication_role', 'replica', true);
+  update public.client_shifts set employee_id = pg_temp.ob('e1') where id = s2;
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in) values (t, c2, pg_temp.ob('e1'), s2, now());
+  perform set_config('session_replication_role', 'origin', true);
+  perform pg_temp.ob_expect('M a reading another worker recorded on the shift is not overwritten',
+    pg_temp.ob_msg(null, pg_temp.ob_rec(tok1, s2, '[{"kind": "weight", "weight_kg": 70}]')), 'this shift''s weight observation was recorded by another worker');
+  perform set_config('session_replication_role', 'replica', true);
+  update public.client_shifts set employee_id = pg_temp.ob('e2') where id = s2;
+  delete from public.client_attendance where shift_id = s2 and employee_id = pg_temp.ob('e1');
+  perform set_config('session_replication_role', 'origin', true);
   perform pg_temp.ob_expect('M a refused list writes nothing (the good reading before the bad one is undone)',
     pg_temp.ob_try(null, pg_temp.ob_rec(tok2, s2, '[{"kind": "weight", "weight_kg": 81}, {"kind": "vitals", "pulse": 70}]')), 'err:22023');
   perform pg_temp.ob_expect('M ... and the first reading is as it was',
@@ -366,7 +395,14 @@ begin
   if v ~ '^[0-9a-f-]{36}$' then v_web := v::uuid; end if;
   perform pg_temp.ob_expect('W it is a web reading by the manager, with the low glucose breach alerted',
     (select format('%s/%s/%s/%s', source, recorded_by = pg_temp.ob('mgr'), breaches, alerted_breaches) from public.client_observations where id = v_web),
-    'web/true/{bgl_low}/{bgl_low}');
+    'web/t/{bgl_low}/{bgl_low}');
+  -- thresholds are strict: client one's systolic maximum is 160 and its SpO2 minimum 92
+  v := pg_temp.ob_do(pg_temp.ob('mgr'), format('select public.observation_record(%L, %L)::text', c1, '{"kind": "vitals", "systolic": 160, "spo2": 92}'));
+  perform pg_temp.ob_expect('W a reading at a threshold is recorded', (v ~ '^[0-9a-f-]{36}$')::text, 'true');
+  perform pg_temp.ob_expect('W ... within range (no breach at 160/92)',
+    (select breaches::text from public.client_observations where client_id = c1 and systolic = 160 and spo2 = 92), '{}');
+  perform pg_temp.ob_expect('W one over is a breach',
+    pg_temp.ob_try(pg_temp.ob('mgr'), format('do $x$ declare v uuid; begin v := public.observation_record(%L, %L); if (select breaches from public.client_observations where id = v) <> ''{spo2_low,systolic_high}'' then raise exception ''no breach''; end if; end $x$', c1, '{"kind": "vitals", "systolic": 161, "spo2": 91}')), 'rows:0');
   perform pg_temp.ob_expect('W the coordinator records for their client',
     pg_temp.ob_try(pg_temp.ob('coord'), format('select public.observation_record(%L, %L)', c1, '{"kind": "weight", "weight_kg": 70}')), 'rows:1');
   foreach who in array array['w1', 'w3', 'viewer', 'aud', 'mgraud', 'coord2'] loop
@@ -400,7 +436,7 @@ begin
     pg_temp.ob_do(pg_temp.ob('mgr'), format('select public.observation_void(%L, %L)::text', v_id, 'Meter not calibrated')), '');
   perform pg_temp.ob_expect('V it is kept, marked, with who and why',
     (select format('%s/%s/%s', status, voided_by = pg_temp.ob('mgr'), void_reason) from public.client_observations where id = v_id),
-    'entered_in_error/true/Meter not calibrated');
+    'entered_in_error/t/Meter not calibrated');
   perform pg_temp.ob_expect('V once only',
     pg_temp.ob_msg(pg_temp.ob('mgr'), format('select public.observation_void(%L, %L)', v_id, 'Meter not calibrated')), 'the observation is already marked entered in error');
   v := pg_temp.ob_do(null, format('select public.worker_mobile_observation_chart(%L, %L)::text', tok1, s1));
@@ -415,7 +451,7 @@ begin
     pg_temp.ob_do(pg_temp.ob('mgr'), format('select public.observation_settings_save(%L, %L, %L)::text', c2, array['weight', 'bowel'], '{"weight_min": 45, "weight_max": 180}')), '');
   perform pg_temp.ob_expect('S they are stored, with who saved them',
     (select format('%s/%s/%s/%s', charts, weight_min, weight_max, updated_by = pg_temp.ob('mgr')) from public.client_observation_settings where client_id = c2),
-    '{weight,bowel}/45.0/180.0/true');
+    '{weight,bowel}/45.0/180.0/t');
   perform pg_temp.ob_expect('S the coordinator saves their client''s',
     pg_temp.ob_try(pg_temp.ob('coord'), format('select public.observation_settings_save(%L, %L, %L)', c1, array['vitals'], '{"systolic_max": 150}')), 'rows:1');
   v := pg_temp.ob_do(pg_temp.ob('mgr'), format('select public.observation_settings_save(%L, %L, %L)::text', c2, array['weight'], '{"weight_min": 45, "weight_max": null}'));
@@ -457,9 +493,9 @@ begin
   v_rec := (select id from public.client_observations where shift_id = s1 and kind = 'vitals');
   v_err := (select id from public.client_observations where shift_id = s1 and kind = 'glucose' and status = 'entered_in_error');
   perform pg_temp.ob_expect('T a reading cannot start entered in error',
-    pg_temp.ob_owner(format(q_ins, ', status, voided_at, void_reason', t, c1, pg_temp.ob('mgr'), ', ''entered_in_error'', now(), ''wrong client'''))), 'err:55000');
+    pg_temp.ob_owner(format(q_ins, ', status, voided_at, void_reason', t, c1, pg_temp.ob('mgr'), ', ''entered_in_error'', now(), ''wrong client''')), 'err:55000');
   perform pg_temp.ob_expect('T a reading cannot start alerted',
-    pg_temp.ob_owner(format(q_ins, ', alerted_breaches', t, c1, pg_temp.ob('mgr'), ', ''{weight_high}'''))), 'err:55000');
+    pg_temp.ob_owner(format(q_ins, ', alerted_breaches', t, c1, pg_temp.ob('mgr'), ', ''{weight_high}''')), 'err:55000');
   perform pg_temp.ob_expect('T a reading for another organisation''s client',
     pg_temp.ob_owner(format(q_ins, '', t, cb, pg_temp.ob('mgr'), '')), 'err:42501');
   perform pg_temp.ob_expect('T a vitals row holding a weight',
@@ -498,7 +534,7 @@ begin
   perform pg_temp.ob_expect('T deleting the organisation takes its readings with it',
     pg_temp.ob_owner(format('do $x$ begin delete from public.tenants where id = %L; if exists (select 1 from public.client_observations where tenant_id = %L) then raise exception ''left behind''; end if; end $x$', pg_temp.ob('tc'), pg_temp.ob('tc'))), 'rows:0');
   perform pg_temp.ob_expect('T a worker deleting the client is refused (the readings are kept)',
-    pg_temp.ob_try(pg_temp.ob('w1'), format('delete from public.clients where id = %L', pg_temp.ob('c6'))), 'rows:0');
+    pg_temp.ob_try(pg_temp.ob('w1'), format('delete from public.clients where id = %L', pg_temp.ob('c6'))), 'err:42501');
 end $$;
 
 -- ---- G: catalogue ----------------------------------------------------------------------------------------------------

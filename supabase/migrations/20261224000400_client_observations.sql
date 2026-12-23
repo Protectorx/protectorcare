@@ -448,7 +448,7 @@ revoke all on function public._observation_alert(uuid) from public, anon, authen
 -- The shift the session's worker may record on: theirs, in their organisation, checked in, not cancelled, approved or
 -- locked, and dated today or yesterday (an overnight shift completed the next morning).
 create or replace function public._observation_worker_shift(_session_token text, _shift_id uuid)
-returns table (tenant_id uuid, employee_id uuid, client_id uuid, shift_date date)
+returns table (tenant_id uuid, employee_id uuid, client_id uuid, shift_date date, shift_status text)
 language plpgsql
 volatile
 security definer
@@ -471,7 +471,7 @@ begin
                   where a.shift_id = _shift_id and a.employee_id = v_session.employee_id and a.check_in is not null) then
     raise exception 'check in to the shift before recording observations' using errcode = '55000';
   end if;
-  return query select v_shift.tenant_id, v_session.employee_id, v_shift.client_id, v_shift.shift_date;
+  return query select v_shift.tenant_id, v_session.employee_id, v_shift.client_id, v_shift.shift_date, v_shift.status::text;
 end $$;
 revoke all on function public._observation_worker_shift(text, uuid) from public, anon, authenticated;
 
@@ -504,7 +504,9 @@ comment on function public.worker_mobile_observation_chart(text, uuid) is
 
 -- Record the shift's observations: _observations is a JSON array of {kind, <fields>, observed_at?, note?}, one per
 -- kind, each an active chart of the client. A kind already recorded on this shift is updated (a retried submit), not
--- added again. Returns {recorded, breaches: {kind: [...]}, notified}.
+-- added again, and keeps its time unless a new one is sent; once the shift is completed only the same values may be
+-- sent again (a retry whose answer was lost), and a correction is staff marking the reading entered in error.
+-- Returns {recorded, breaches: {kind: [...]}, notified}.
 create or replace function public.worker_mobile_record_observations(_session_token text, _shift_id uuid, _observations jsonb)
 returns jsonb
 language plpgsql
@@ -514,9 +516,12 @@ set search_path to 'public', 'pg_catalog'
 as $$
 declare
   w record; v_charts text[]; x jsonb; o public.client_observations; v_id uuid; v_kinds text[] := '{}';
-  v_breaches jsonb := '{}'::jsonb; v_sent int := 0; v_n int := 0; v_shift_start timestamptz;
+  v_breaches jsonb := '{}'::jsonb; v_sent int := 0; v_n int := 0; v_shift_start timestamptz; v_at timestamptz;
+  v_prev public.client_observations;
 begin
   select * into w from public._observation_worker_shift(_session_token, _shift_id);
+  -- one submit per shift at a time (a double tap): the second sees the first's rows
+  perform 1 from public.client_shifts s where s.id = _shift_id for update;
   if _observations is null or jsonb_typeof(_observations) <> 'array' or jsonb_array_length(_observations) = 0 then
     raise exception 'send the observations as a list' using errcode = '22023';
   end if;
@@ -534,30 +539,41 @@ begin
     if not (o.kind = any (coalesce(v_charts, '{}'::text[]))) then
       raise exception 'the % chart is not kept for this client', o.kind using errcode = '22023';
     end if;
-    o.observed_at := coalesce(o.observed_at, now());
-    if o.observed_at > now() + interval '10 minutes' or o.observed_at < v_shift_start then
+    v_at := o.observed_at;
+    if v_at > now() + interval '10 minutes' or v_at < v_shift_start then
       raise exception 'an observation''s time is during the shift' using errcode = '22023';
     end if;
-    v_id := null;
+    select * into v_prev from public.client_observations p
+     where p.shift_id = _shift_id and p.kind = o.kind and p.status = 'recorded';
+    -- (the shift row is locked above, so this reading cannot change between this look and the write below)
+    if v_prev.id is not null and v_prev.employee_id is distinct from w.employee_id then
+      -- the shift's reading of this kind was recorded by someone else (the shift moved to this worker since)
+      raise exception 'this shift''s % observation was recorded by another worker', o.kind using errcode = '55000';
+    end if;
+    if v_prev.id is not null and w.shift_status = 'completed'
+       and ((o.systolic, o.diastolic, o.pulse, o.resp_rate, o.temperature, o.spo2, o.bgl, o.bgl_timing, o.bowel_opened,
+             o.bristol_type, o.fluid_in_ml, o.fluid_out_ml, o.weight_kg, o.note, coalesce(v_at, v_prev.observed_at))
+            is distinct from
+            (v_prev.systolic, v_prev.diastolic, v_prev.pulse, v_prev.resp_rate, v_prev.temperature, v_prev.spo2, v_prev.bgl,
+             v_prev.bgl_timing, v_prev.bowel_opened, v_prev.bristol_type, v_prev.fluid_in_ml, v_prev.fluid_out_ml,
+             v_prev.weight_kg, v_prev.note, v_prev.observed_at)) then
+      raise exception 'the shift is completed: ask a manager to mark the % reading entered in error before recording it again', o.kind
+        using errcode = '55000';
+    end if;
     insert into public.client_observations as t
       (tenant_id, client_id, kind, observed_at, source, shift_id, employee_id, systolic, diastolic, pulse, resp_rate,
        temperature, spo2, bgl, bgl_timing, bowel_opened, bristol_type, fluid_in_ml, fluid_out_ml, weight_kg, note)
-    values (w.tenant_id, w.client_id, o.kind, o.observed_at, 'worker_mobile', _shift_id, w.employee_id, o.systolic,
+    values (w.tenant_id, w.client_id, o.kind, coalesce(v_at, now()), 'worker_mobile', _shift_id, w.employee_id, o.systolic,
             o.diastolic, o.pulse, o.resp_rate, o.temperature, o.spo2, o.bgl, o.bgl_timing, o.bowel_opened,
             o.bristol_type, o.fluid_in_ml, o.fluid_out_ml, o.weight_kg, o.note)
     on conflict (shift_id, kind) where shift_id is not null and status = 'recorded' do update
-       set observed_at = excluded.observed_at, systolic = excluded.systolic, diastolic = excluded.diastolic,
+       set observed_at = coalesce(v_at, t.observed_at), systolic = excluded.systolic, diastolic = excluded.diastolic,
            pulse = excluded.pulse, resp_rate = excluded.resp_rate, temperature = excluded.temperature,
            spo2 = excluded.spo2, bgl = excluded.bgl, bgl_timing = excluded.bgl_timing,
            bowel_opened = excluded.bowel_opened, bristol_type = excluded.bristol_type,
            fluid_in_ml = excluded.fluid_in_ml, fluid_out_ml = excluded.fluid_out_ml, weight_kg = excluded.weight_kg,
            note = excluded.note
-     where t.employee_id = excluded.employee_id
     returning t.id into v_id;
-    if v_id is null then
-      -- the shift's reading of this kind was recorded by someone else (the shift moved to this worker since)
-      raise exception 'this shift''s % observation was recorded by another worker', o.kind using errcode = '55000';
-    end if;
     v_sent := v_sent + public._observation_alert(v_id);
     v_breaches := v_breaches || jsonb_build_object(o.kind, (select to_jsonb(t.breaches) from public.client_observations t where t.id = v_id));
     v_n := v_n + 1;
