@@ -34,6 +34,12 @@ import { RATES } from "@/lib/rates-engine";
 import { autoSplitClaimRange } from "@/lib/funding-periods";
 import { deriveGstCode, groupRejections, mapRejection } from "@/lib/claim-rejection-map";
 import ClaimGateSettings from "@/components/client-management/ClaimGateSettings";
+import { ClaimDeadlineBadge } from "@/components/finance/ClaimDeadlineBadge";
+import { useOrgClaimWindowDays } from "@/hooks/use-claim-ageing";
+import { Link } from "react-router-dom";
+import {
+  claimDeadline, claimDeliveredOn, claimNeedsLodging, levelRank, localIsoDate, type ClaimDeadline,
+} from "@/lib/claim-deadline";
 
 const statusColors: Record<string, string> = {
   draft: "secondary",
@@ -55,6 +61,9 @@ export default function NDISClaimsManager() {
   const [bulkResults, setBulkResults] = useState<RowValidationResult[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
   const today = new Date().toISOString().slice(0, 10);
+  // Claim deadlines count from the local date (the UTC date is still yesterday on an Australian morning).
+  const deadlineToday = localIsoDate();
+  const orgWindowDays = useOrgClaimWindowDays();
   const [form, setForm] = useState({
     client_id: "",
     service_booking_id: "",
@@ -463,6 +472,18 @@ export default function NDISClaimsManager() {
     }));
   };
 
+  // How long is left to lodge a claim that has not reached the NDIA yet (null once it has been lodged).
+  const deadlineOf = (c: any): ClaimDeadline | null => {
+    const delivered = claimDeliveredOn(c);
+    return claimNeedsLodging(c) && delivered ? claimDeadline(delivered, deadlineToday, orgWindowDays) : null;
+  };
+  const dueSoon = claims.filter((c: any) => {
+    const d = deadlineOf(c);
+    return d !== null && levelRank(d.level) >= levelRank("due_soon");
+  });
+  const formDeadline = /^\d{4}-\d{2}-\d{2}$/.test(form.service_from)
+    ? claimDeadline(form.service_from, deadlineToday, orgWindowDays) : null;
+
   const toggleSelect = (id: string) => setSelected(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id]);
   const draftClaims = claims.filter((c: any) => c.status === "draft");
   const totalDraft = draftClaims.reduce((s: number, c: any) => s + Number(c.total), 0);
@@ -472,6 +493,17 @@ export default function NDISClaimsManager() {
   return (
     <div className="space-y-4">
       <ClaimingGateBanner program="ndis" />
+      {dueSoon.length > 0 && (
+        <div role="status" className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 p-3 text-sm">
+          <AlertTriangle className="h-4 w-4 text-warning-emphasis mt-0.5 shrink-0" />
+          <p>
+            {dueSoon.length} claim{dueSoon.length === 1 ? " has" : "s have"} 30 days or fewer left to be lodged with the NDIA, or
+            {dueSoon.length === 1 ? " is" : " are"} already past a deadline. Claims made more than 90 days after delivery are not paid
+            unless exceptional circumstances apply.{" "}
+            <Link to="/admin/billing-ops#claim-deadlines" className="font-medium text-primary hover:underline">See every unclaimed support</Link>
+          </p>
+        </div>
+      )}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {[
           { label: "Draft", value: `$${totalDraft.toFixed(2)}`, count: draftClaims.length },
@@ -561,6 +593,18 @@ export default function NDISClaimsManager() {
                 <div><Label>Service from *</Label><Input type="date" value={form.service_from} onChange={e => setForm(f => ({ ...f, service_from: e.target.value, service_to: f.service_to < e.target.value ? e.target.value : f.service_to }))} /></div>
                 <div><Label>Service to *</Label><Input type="date" value={form.service_to} onChange={e => setForm(f => ({ ...f, service_to: e.target.value }))} /></div>
               </div>
+              {formDeadline && formDeadline.level !== "ok" && (
+                <div data-testid="claim-form-deadline" className={`flex gap-2 rounded-md border p-2.5 ${formDeadline.level === "expired" ? "border-destructive bg-destructive/10" : "border-warning bg-warning/15"}`}>
+                  <AlertTriangle className="h-4 w-4 text-warning-emphasis mt-0.5 shrink-0" />
+                  <p className="text-xs">
+                    {formDeadline.level === "expired"
+                      ? `This support was delivered ${formDeadline.ageDays} days ago, past the ${formDeadline.windowDays}-day claim window, so the claim will be refused. Only a Claim and Payment Enquiry to the NDIA, with evidence, can get it paid. Do not change the service date to fit the window.`
+                      : formDeadline.level === "past_90_days"
+                        ? `This support was delivered ${formDeadline.ageDays} days ago, before 1 Dec 2026. It can still be saved, but the NDIA checks claims older than 90 days more closely and may ask for evidence. Lodge it now.`
+                        : `Lodge this claim by ${formDeadline.deadline}: ${formDeadline.daysLeft === 0 ? "today is the last day" : `${formDeadline.daysLeft} day${formDeadline.daysLeft === 1 ? "" : "s"} left`}.`}
+                  </p>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <div><Label>Quantity (hours/units) *</Label><Input type="number" value={form.quantity} onChange={e => setForm(f => ({ ...f, quantity: e.target.value }))} /></div>
                 <div><Label>Unit Price ($) *</Label><Input type="number" value={form.unit_price} onChange={e => setForm(f => ({ ...f, unit_price: e.target.value }))} /></div>
@@ -744,6 +788,7 @@ export default function NDISClaimsManager() {
                 <TableHead className="text-right">Unit Price</TableHead>
                 <TableHead className="text-right">Total</TableHead>
                 <TableHead>Status</TableHead>
+                <TableHead>Lodge by</TableHead>
                 <TableHead>Date</TableHead>
               </TableRow>
             </TableHeader>
@@ -765,6 +810,9 @@ export default function NDISClaimsManager() {
                   <TableCell className="text-right font-semibold">${Number(c.total).toFixed(2)}</TableCell>
                   <TableCell>
                     <Badge variant={statusColors[c.status] as any || "secondary"}>{c.status}</Badge>
+                  </TableCell>
+                  <TableCell>
+                    {(() => { const d = deadlineOf(c); return d ? <ClaimDeadlineBadge d={d} /> : <span className="text-xs text-muted-foreground">—</span>; })()}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">{c.claim_date}</TableCell>
                 </TableRow>

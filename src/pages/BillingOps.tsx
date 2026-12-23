@@ -9,6 +9,7 @@ import { Loader2, RefreshCw, ClipboardCheck, Banknote } from "lucide-react";
 import { toast } from "sonner";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import BillingRuns from "@/components/finance/BillingOps";
+import ClaimDeadlinesPanel from "@/components/finance/ClaimDeadlinesPanel";
 import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
 import { Tier2StepUp, useTier2Policy } from "@/components/admin/Tier2StepUp";
 import { remittancePayStep, rpcMessage } from "@/lib/admin-design";
@@ -165,6 +166,9 @@ export default function BillingOps() {
         <ModuleHeader title="Billing Ops" description="Billing runs across funding types — claims, statements and invoices." />
         <BillingRuns hideHeading />
       </section>
+
+      {/* C03: NDIS supports delivered but not yet claimed, against the 90-day claiming timeframe */}
+      <ClaimDeadlinesPanel />
 
       {/* F3.2 — coordination drafts */}
       <section>
