@@ -130,17 +130,17 @@ begin
   select count(*) into v_n from public.workflow_event_outbox where tenant_id = v_t and trigger_type = 'invoice_overdue';
   if v_n <> 1 then fails := fails || coalesce('[E10 overdue duplicated ' || v_n || '] ', '[automations_regression.sql:131 failure (message had a NULL part)]'); end if;
 
-  -- dispatch: either vault is configured (rows are handed to pg_net) or it says so explicitly
+  -- dispatch (20261224000700): bookkeeping only. The service's job runner claims and runs the events
+  -- (backend/src/workflows.rs); nothing is posted, whatever the vault holds, so no request carrying the
+  -- service key is ever queued, and the events stay pending for the service.
+  select count(*) into v_n from net.http_request_queue;
   v_j := public.dispatch_workflow_events(100);
-  if v_j->>'status' = 'not_configured' then
-    select count(*) into v_n from public.workflow_event_outbox where tenant_id = v_t and status <> 'pending';
-    if v_n <> 0 then fails := fails || coalesce('[D1 rows moved while not configured ' || v_n || '] ', '[automations_regression.sql:137 failure (message had a NULL part)]'); end if;
-  elsif v_j->>'status' = 'ran' then
-    select count(*) into v_n from public.workflow_event_outbox where tenant_id = v_t and (status <> 'dispatched' or request_id is null);
-    if v_n <> 0 then fails := fails || coalesce('[D2 undispatched rows ' || v_n || '] ', '[automations_regression.sql:140 failure (message had a NULL part)]'); end if;
-  else
-    fails := fails || coalesce('[D3 dispatch status ' || coalesce(v_j->>'status','null') || '] ', '[automations_regression.sql:142 failure (message had a NULL part)]');
+  if v_j->>'status' is distinct from 'ran' then fails := fails || coalesce('[D3 dispatch status ' || coalesce(v_j->>'status','null') || '] ', '[automations_regression.sql:138 failure (message had a NULL part)]'); end if;
+  if (select count(*) from net.http_request_queue) <> v_n then
+    fails := fails || coalesce('[D2 dispatch posted] ', '[automations_regression.sql:140 failure (message had a NULL part)]');
   end if;
+  select count(*) into v_n from public.workflow_event_outbox where tenant_id = v_t and status <> 'pending';
+  if v_n <> 0 then fails := fails || coalesce('[D1 rows moved by the bookkeeping ' || v_n || '] ', '[automations_regression.sql:143 failure (message had a NULL part)]'); end if;
 
   -- settle: failures retry with backoff, then fail after 5 attempts; success is done
   select id into v_ob from public.workflow_event_outbox where tenant_id = v_t and trigger_type = 'task_created';

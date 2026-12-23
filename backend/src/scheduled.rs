@@ -14,6 +14,7 @@
 //! get to, the next run picks up.
 
 use crate::jobs::PortedFunctions;
+use crate::provider_register::Refresh;
 use crate::{AppState, email_dispatch, mail};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde_json::Value;
@@ -43,7 +44,10 @@ impl PortedFunctions for Scheduled {
             "qualification-expiry-reminders"
             | "compliance-expiry-reminders"
             | "deliver-webhooks"
-            | "load-public-holidays" => true,
+            | "load-public-holidays"
+            | "check-rate-updates"
+            | "refresh-provider-register"
+            | "execute-workflow" => true,
             // only where there is something to send with: otherwise the job is reported as not run here, not
             // recorded as a success every two minutes
             "process-email-queue" => email_dispatch::configured(&self.state),
@@ -70,6 +74,24 @@ impl PortedFunctions for Scheduled {
                 "qualification-expiry-reminders" => qualification_expiry_reminders(&state).await,
                 "deliver-webhooks" => crate::webhooks::deliver_due(&state).await.map(|_| ()),
                 "load-public-holidays" => crate::holidays::load(&state).await.map(|_| ()),
+                "check-rate-updates" => crate::rate_watch::check(&state).await.map(|_| ()),
+                // the `dispatch-workflow-events` job (migration 20261224000700 points it here)
+                "execute-workflow" => crate::workflows::run(&state).await.map(|_| ()),
+                "refresh-provider-register" => match crate::provider_register::refresh(&state).await {
+                    Ok(Refresh::Ran(refreshed)) if refreshed.failures.is_empty() => Ok(()),
+                    Ok(Refresh::Ran(refreshed)) => Err(refreshed.failures.join("; ")),
+                    // a refresh pressed on the Admin page is running: the register is being brought up to date
+                    Ok(Refresh::Busy) => {
+                        tracing::info!(
+                            "provider register: a refresh was already running, so the job's was not started"
+                        );
+                        Ok(())
+                    }
+                    Err(e) => {
+                        tracing::error!(error = %e, "provider register: the sources could not be read");
+                        Err("the register sources could not be read".into())
+                    }
+                },
                 "compliance-expiry-reminders" => {
                     compliance_expiry_reminders(&state, Utc::now(), None).await.map(|_| ())
                 }
@@ -328,7 +350,7 @@ pub async fn compliance_expiry_reminders(
 }
 
 /// A name that is safe as the display name of a sender: no characters that could end it or start a new header.
-fn display_name(name: &str) -> String {
+pub(crate) fn display_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .filter(|c| !c.is_control() && !"<>\"\\,;:@".contains(*c))
