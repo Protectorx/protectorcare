@@ -73,19 +73,38 @@ as $$
 declare
   c record;
   v_age int;
+  v_team_old boolean;
+  v_team_new boolean;
 begin
-  -- Only staff (or the server itself, with no signed-in user) set a discipline, a qualification or the key worker,
-  -- whatever path the write takes. SEC1 limits client_assignments writes to staff too; this holds without it.
-  if (tg_op = 'INSERT' and (new.discipline is not null or new.qualification is not null or new.is_key_worker))
-     or (tg_op = 'UPDATE' and (new.discipline is distinct from old.discipline
-                               or new.qualification is distinct from old.qualification
-                               or new.is_key_worker is distinct from old.is_key_worker)) then
-    if auth.uid() is not null and not public.is_tenant_staff(auth.uid()) then
+  -- Only staff (or the server itself, with no signed-in user) write a row on a child's early childhood team, whatever
+  -- path the write takes. A worker's login cannot give a row a discipline, a qualification or the key worker role, nor
+  -- re-point, re-open or otherwise edit a row that has one; the one change it may make to such a row is ending it
+  -- (is_active to false, which SEC1 restricts in turn). This holds with or without SEC1.
+  if auth.uid() is not null and not public.is_tenant_staff(auth.uid()) then
+    v_team_new := new.discipline is not null or new.qualification is not null or new.is_key_worker
+                  or new.key_worker_since is not null;
+    if tg_op = 'INSERT' then
+      v_team_old := false;
+    else
+      v_team_old := old.discipline is not null or old.qualification is not null or old.is_key_worker
+                    or old.key_worker_since is not null;
+    end if;
+    if (v_team_old or v_team_new) and not (
+         tg_op = 'UPDATE' and old.is_active and not new.is_active
+         and new.tenant_id = old.tenant_id and new.client_id = old.client_id and new.employee_id = old.employee_id
+         and new.discipline is not distinct from old.discipline
+         and new.qualification is not distinct from old.qualification
+         and new.is_key_worker = old.is_key_worker
+         and new.key_worker_since is not distinct from old.key_worker_since) then
       raise exception 'ec_not_staff: only a manager or administrator can change the child''s team' using errcode = '42501';
     end if;
   end if;
+  -- An ended assignment leaves the early childhood team: no key worker role, no discipline, no qualification. Adding
+  -- the person again starts afresh.
   if not new.is_active then
     new.is_key_worker := false;
+    new.discipline := null;
+    new.qualification := null;
   end if;
   if not new.is_key_worker then
     new.key_worker_since := null;
@@ -113,6 +132,12 @@ begin
       raise exception 'ec_child_too_old: a key worker can only be named for a child younger than 9' using errcode = '22023';
     end if;
     new.key_worker_since := now();
+  else
+    new.key_worker_since := old.key_worker_since;   -- kept by the server, never set by hand
+  end if;
+  -- The key worker writes the team's report, which must give their qualification (NDIA report guidance).
+  if nullif(btrim(coalesce(new.qualification, '')), '') is null then
+    raise exception 'ec_key_worker_needs_qualification: record the key worker''s qualification first' using errcode = '22023';
   end if;
   return new;
 end $$;
@@ -175,6 +200,25 @@ as $$
           or public._ec_member_discipline(_client) is not null);
 $$;
 
+-- The child a goal belongs to, when it is a reviewed goal on a live plan of the organisation (the goals the screens
+-- and the collated report show); null otherwise.
+create or replace function public._ec_goal_client(_goal uuid, _tenant uuid)
+returns uuid
+language sql stable security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+  select cp.client_id
+    from public.care_plan_goals g
+    join public.care_plans cp on cp.id = g.care_plan_id
+    join public.clients c on c.id = cp.client_id
+   where g.id = _goal and g.tenant_id = _tenant and cp.tenant_id = _tenant and c.tenant_id = _tenant
+     and c.deleted_at is null
+     and coalesce(cp.review_status, 'active') = 'active' and coalesce(g.review_status, 'active') = 'active'
+     and coalesce(cp.status, 'active') in ('active', 'under_review');
+$$;
+revoke all on function public._ec_goal_client(uuid, uuid) from public, anon, authenticated;
+grant execute on function public._ec_goal_client(uuid, uuid) to service_role;
+
 revoke all on function public._ec_member_discipline(uuid) from public, anon;
 revoke all on function public._ec_is_key_worker(uuid) from public, anon;
 revoke all on function public._ec_can_read(uuid, uuid) from public, anon;
@@ -214,6 +258,7 @@ create table if not exists public.ec_team_reports (
   summary text check (summary is null or char_length(summary) <= 8000),
   next_steps text check (next_steps is null or char_length(next_steps) <= 4000),
   people_involved text check (people_involved is null or char_length(people_involved) <= 1000),
+  services_started date,
   collated jsonb,
   created_by uuid,
   created_at timestamptz not null default now(),
@@ -260,6 +305,45 @@ begin
                    'for each statement execute function public.tg_block_auditor_writes()', t);
   end loop;
 end $$;
+
+-- A final report is a record: nothing changes or removes it, or its contributions, directly (not the service role, not a
+-- later function). The one way such rows go is a cascade from deleting the child, the goal or the employee (trigger
+-- depth above 1); the report keeps its collated snapshot, so what was signed off still reads the same.
+create or replace function public.tg_ec_final_report_locked()
+returns trigger
+language plpgsql
+security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+declare
+  v_report uuid;
+begin
+  if pg_trigger_depth() > 1 then
+    return coalesce(new, old);
+  end if;
+  if tg_table_name = 'ec_team_reports' then
+    if old.status = 'final' then
+      raise exception 'ec_report_final: a final report cannot be changed or deleted' using errcode = '22023';
+    end if;
+  else
+    v_report := case when tg_op = 'INSERT' then new.report_id else old.report_id end;
+    if exists (select 1 from public.ec_team_reports r where r.id = v_report and r.status = 'final')
+       or (tg_op = 'UPDATE' and exists (select 1 from public.ec_team_reports r where r.id = new.report_id and r.status = 'final')) then
+      raise exception 'ec_report_final: a final report''s contributions cannot change' using errcode = '22023';
+    end if;
+  end if;
+  return coalesce(new, old);
+end $$;
+revoke all on function public.tg_ec_final_report_locked() from public, anon, authenticated;
+
+drop trigger if exists trg_ec_final_report_locked on public.ec_team_reports;
+create trigger trg_ec_final_report_locked
+  before update or delete on public.ec_team_reports
+  for each row execute function public.tg_ec_final_report_locked();
+drop trigger if exists trg_ec_final_report_locked on public.ec_report_contributions;
+create trigger trg_ec_final_report_locked
+  before insert or update or delete on public.ec_report_contributions
+  for each row execute function public.tg_ec_final_report_locked();
 
 comment on table public.ec_goal_parts is
   'R06: a care plan goal split into what each discipline works on (strategy, everyday routine, who leads it). Written only by save_ec_goal_part.';
@@ -331,6 +415,9 @@ begin
          updated_at = now()
    where client_id = p_client_id and employee_id = p_employee_id and tenant_id = v_tenant
   returning id into v_id;
+  if v_id is null and p_discipline is null then
+    raise exception 'ec_not_found: this worker is not on the child''s team' using errcode = '22023';
+  end if;
   if v_id is null then
     insert into public.client_assignments (tenant_id, client_id, employee_id, assigned_by, is_active,
                                            discipline, qualification, is_key_worker)
@@ -367,12 +454,7 @@ begin
   if v_uid is null or v_tenant is null then
     raise exception 'ec_not_found: not signed in to an organisation' using errcode = '42501';
   end if;
-  select cp.client_id into v_client
-    from public.care_plan_goals g
-    join public.care_plans cp on cp.id = g.care_plan_id
-    join public.clients c on c.id = cp.client_id
-   where g.id = p_goal_id and g.tenant_id = v_tenant and cp.tenant_id = v_tenant and c.tenant_id = v_tenant
-     and c.deleted_at is null;
+  v_client := public._ec_goal_client(p_goal_id, v_tenant);
   if v_client is null then
     raise exception 'ec_goal_not_found: goal not found' using errcode = '22023';
   end if;
@@ -392,9 +474,9 @@ begin
     raise exception 'ec_bad_status: %', v_status using errcode = '22023';
   end if;
   if p_owner_employee_id is not null and not exists (
-       select 1 from public.client_assignments ca
+       select 1 from public.client_assignments ca join public.employees e on e.id = ca.employee_id
         where ca.client_id = v_client and ca.employee_id = p_owner_employee_id and ca.tenant_id = v_tenant
-          and ca.is_active and ca.discipline is not null) then
+          and ca.is_active and ca.discipline is not null and e.is_active and e.deleted_at is null) then
     raise exception 'ec_owner_not_on_team: the person responsible must be on the child''s team' using errcode = '22023';
   end if;
 
@@ -435,14 +517,18 @@ declare
   v_id uuid;
   v_title text := btrim(coalesce(p_title, ''));
   v_child text;
+  v_segment text;
 begin
   if v_uid is null or v_tenant is null then
     raise exception 'ec_not_found: not signed in to an organisation' using errcode = '42501';
   end if;
-  select coalesce(nullif(btrim(c.preferred_name), ''), c.name) into v_child
+  select coalesce(nullif(btrim(c.preferred_name), ''), c.name), c.segment into v_child, v_segment
     from public.clients c where c.id = p_client_id and c.tenant_id = v_tenant and c.deleted_at is null;
   if v_child is null then
     raise exception 'ec_not_found: client not found' using errcode = '22023';
+  end if;
+  if v_segment is distinct from 'ndis' then
+    raise exception 'ec_not_ndis: team reports are for NDIS participants' using errcode = '22023';
   end if;
   if not (public.is_tenant_staff(v_uid) or public._ec_is_key_worker(p_client_id)) then
     raise exception 'ec_not_lead: only the child''s key worker or staff can open a team report' using errcode = '42501';
@@ -513,9 +599,7 @@ begin
   if r.status <> 'draft' then
     raise exception 'ec_report_final: this report is final' using errcode = '22023';
   end if;
-  if p_goal_id is not null and not exists (
-       select 1 from public.care_plan_goals g join public.care_plans cp on cp.id = g.care_plan_id
-        where g.id = p_goal_id and cp.client_id = r.client_id and g.tenant_id = v_tenant and cp.tenant_id = v_tenant) then
+  if p_goal_id is not null and public._ec_goal_client(p_goal_id, v_tenant) is distinct from r.client_id then
     raise exception 'ec_goal_not_found: goal not found' using errcode = '22023';
   end if;
   if v_progress = '' then
@@ -572,7 +656,6 @@ as $$
   select jsonb_build_object(
     'child_name', r.child_name,
     'ndis_number_mask', r.ndis_number_mask,
-    'services_started', (select min(t.created_at)::date from team t),
     'key_worker', (select jsonb_build_object('employee_id', t.employee_id, 'name', t.full_name,
                                              'discipline', t.discipline, 'qualification', t.qualification)
                      from team t where t.is_key_worker limit 1),
@@ -611,7 +694,7 @@ grant execute on function public._ec_collate(uuid) to service_role;
 
 -- The key worker (or staff) finalise a draft: the summary is required and at least one team member must have written.
 create or replace function public.finalise_ec_team_report(
-  p_report_id uuid, p_summary text, p_next_steps text, p_people_involved text)
+  p_report_id uuid, p_summary text, p_next_steps text, p_people_involved text, p_services_started date)
 returns void
 language plpgsql
 security definer
@@ -645,9 +728,13 @@ begin
   if v_summary = '' or not exists (select 1 from public.ec_report_contributions where report_id = r.id) then
     raise exception 'ec_report_empty: add the summary and at least one team contribution first' using errcode = '22023';
   end if;
+  if p_services_started is not null and p_services_started > r.period_end then
+    raise exception 'ec_bad_period: services cannot start after the report period ends' using errcode = '22023';
+  end if;
 
   update public.ec_team_reports
      set status = 'final', summary = v_summary, next_steps = v_next, people_involved = v_people,
+         services_started = p_services_started,
          collated = public._ec_collate(r.id), finalised_by = v_uid, finalised_at = now(), updated_at = now()
    where id = r.id;
 
@@ -734,11 +821,12 @@ begin
     'my_discipline', v_disc,
     'team', coalesce((select jsonb_agg(jsonb_build_object(
                          'assignment_id', ca.id, 'employee_id', ca.employee_id, 'name', e.full_name,
-                         'discipline', ca.discipline, 'qualification', ca.qualification, 'is_key_worker', ca.is_key_worker)
+                         'discipline', ca.discipline, 'qualification', ca.qualification, 'is_key_worker', ca.is_key_worker,
+                         'employee_active', e.is_active)
                        order by ca.is_key_worker desc, ca.discipline nulls last, e.full_name)
                         from public.client_assignments ca join public.employees e on e.id = ca.employee_id
                        where ca.client_id = c.id and ca.tenant_id = v_tenant and ca.is_active
-                         and e.is_active and e.deleted_at is null), '[]'::jsonb),
+                         and e.deleted_at is null), '[]'::jsonb),
     'goals', coalesce((select jsonb_agg(jsonb_build_object(
                          'id', g.id, 'goal_text', g.goal_text, 'status', g.status, 'target_date', g.target_date,
                          'parts', coalesce((select jsonb_agg(jsonb_build_object(
@@ -755,7 +843,8 @@ begin
     'reports', coalesce((select jsonb_agg(jsonb_build_object(
                            'id', rp.id, 'title', rp.title, 'period_start', rp.period_start, 'period_end', rp.period_end,
                            'status', rp.status, 'summary', rp.summary, 'next_steps', rp.next_steps,
-                           'people_involved', rp.people_involved, 'finalised_at', rp.finalised_at,
+                           'people_involved', rp.people_involved, 'services_started', rp.services_started,
+                           'finalised_at', rp.finalised_at,
                            'finalised_by_name', coalesce((select fe.full_name from public.employees fe
                                                            where fe.user_id = rp.finalised_by and fe.tenant_id = v_tenant
                                                            limit 1),
@@ -807,7 +896,7 @@ begin
     'public.save_ec_goal_part(uuid, uuid, text, uuid, text, text, text)',
     'public.open_ec_team_report(uuid, date, date, text)',
     'public.save_ec_report_contribution(uuid, uuid, text, text, text, text)',
-    'public.finalise_ec_team_report(uuid, text, text, text)',
+    'public.finalise_ec_team_report(uuid, text, text, text, date)',
     'public.delete_ec_team_report(uuid)',
     'public.ec_child_workspace(uuid)',
     'public.ec_my_children()'] loop

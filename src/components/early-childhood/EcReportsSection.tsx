@@ -55,7 +55,7 @@ export function EcReportsSection({ ws, today }: { ws: EcWorkspace; today: string
         <DialogContent className="max-h-[85vh] max-w-3xl overflow-y-auto">
           <DialogHeader><DialogTitle>Team report</DialogTitle></DialogHeader>
           {viewing && <EcReportView report={viewing} childName={ws.child_name} liveGoals={ws.goals} liveTeam={ws.team} />}
-          <DialogFooter>
+          <DialogFooter className="print:hidden">
             <Button variant="outline" onClick={() => window.print()}><Printer className="mr-1 h-4 w-4" />Print</Button>
           </DialogFooter>
         </DialogContent>
@@ -92,9 +92,8 @@ function OpenReport({ ws, today }: { ws: EcWorkspace; today: string }) {
         <Label className="text-xs" htmlFor="ec-report-end">To</Label>
         <Input id="ec-report-end" type="date" value={end} onChange={(e) => setEnd(e.target.value)} />
       </div>
-      <span title={blocked ?? "Open a team report for this period"} className="inline-flex">
-        <Button size="sm" disabled={!!blocked || open.isPending} onClick={() => open.mutate()}>Open a team report</Button>
-      </span>
+      <Button size="sm" disabled={!!blocked || open.isPending} onClick={() => open.mutate()}>Open a team report</Button>
+      {blocked && <p className="w-full text-xs text-muted-foreground">{blocked}</p>}
     </div>
   );
 }
@@ -190,16 +189,19 @@ function Finalise({ ws, report }: { ws: EcWorkspace; report: EcReport }) {
   const [summary, setSummary] = useState(report.summary ?? "");
   const [next, setNext] = useState(report.next_steps ?? "");
   const [people, setPeople] = useState(report.people_involved ?? "");
+  const [started, setStarted] = useState(report.services_started ?? "");
   const fin = useMutation({
     mutationFn: () => ecApi.finaliseReport({
       reportId: report.id, summary: summary.trim(), nextSteps: next.trim() || null, peopleInvolved: people.trim() || null,
+      servicesStarted: started || null,
     }),
     onSuccess: () => { toast.success("Report finalised"); qc.invalidateQueries({ queryKey: ["ec_workspace", ws.client_id] }); },
     onError: (e: Error) => toast.error(e.message),
   });
   const blocked = report.contributions.length === 0
     ? "Wait for at least one team member's input."
-    : !summary.trim() ? "Write the key worker summary first." : null;
+    : !summary.trim() ? "Write the key worker summary first."
+      : started && started > report.period_end ? "Services cannot start after the report period ends." : null;
   return (
     <div className="space-y-2 border-t pt-2">
       <p className="text-sm font-medium">Key worker summary and sign-off</p>
@@ -210,9 +212,14 @@ function Finalise({ ws, report }: { ws: EcWorkspace; report: EcReport }) {
                 onChange={(e) => setNext(e.target.value)} placeholder="Future goals and recommended supports (optional)" />
       <Input aria-label="People involved" maxLength={1000} value={people} onChange={(e) => setPeople(e.target.value)}
              placeholder="People in the child's life involved in the supports, e.g. parents, kindy educator (optional)" />
-      <span title={blocked ?? "Finalise: the report can no longer change"} className="inline-flex">
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="space-y-1">
+          <Label className="text-xs" htmlFor={`ec-started-${report.id}`}>Services started (the NDIA asks for it)</Label>
+          <Input id={`ec-started-${report.id}`} type="date" value={started} onChange={(e) => setStarted(e.target.value)} />
+        </div>
         <Button size="sm" disabled={!!blocked || fin.isPending} onClick={() => fin.mutate()}>Finalise report</Button>
-      </span>
+      </div>
+      <p className="text-xs text-muted-foreground">{blocked ?? "Once finalised, the report can no longer change."}</p>
     </div>
   );
 }

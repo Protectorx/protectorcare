@@ -52,7 +52,8 @@ const queueRpc = (fn: string, ...results: Res[]) => { (state.rpc[fn] ??= []).pus
 
 const TEAM = [
   { assignment_id: "a1", employee_id: "kw", name: "Kim Speech", discipline: "speech_pathology", qualification: "Speech Pathologist", is_key_worker: true },
-  { assignment_id: "a2", employee_id: "ot", name: "Olly OT", discipline: "occupational_therapy", qualification: null, is_key_worker: false },
+  { assignment_id: "a2", employee_id: "ot", name: "Olly OT", discipline: "occupational_therapy", qualification: "Occupational Therapist", is_key_worker: false },
+  { assignment_id: "a4", employee_id: "pt", name: "Pat Physio", discipline: "physiotherapy", qualification: null, is_key_worker: false },
   { assignment_id: "a3", employee_id: "sw", name: "Sam Support", discipline: null, qualification: null, is_key_worker: false },
 ];
 const GOALS = [
@@ -68,7 +69,7 @@ const contribution = (over: Partial<EcReport["contributions"][number]>) => ({
 });
 const draft = (over: Partial<EcReport> = {}): EcReport => ({
   id: "r1", title: "Six-month report", period_start: "2026-06-23", period_end: "2026-12-23", status: "draft",
-  summary: null, next_steps: null, people_involved: null, finalised_at: null, finalised_by_name: null,
+  summary: null, next_steps: null, people_involved: null, services_started: null, finalised_at: null, finalised_by_name: null,
   contributions: [], collated: null, ...over,
 });
 const workspace = (over: Partial<EcWorkspace> = {}): EcWorkspace => ({
@@ -132,7 +133,7 @@ describe("helpers", () => {
     const r = draft({
       status: "final", finalised_at: "2026-12-23T01:00:00Z",
       collated: {
-        child_name: "Kid One", ndis_number_mask: "*****1234", services_started: "2026-01-10",
+        child_name: "Kid One", ndis_number_mask: "*****1234",
         key_worker: { employee_id: "kw", name: "Kim Speech", discipline: "speech_pathology", qualification: "Speech Pathologist" },
         team: [], general: [],
         goals: [{ ...GOALS[0], parts: [], contributions: [contribution({ progress: "As signed off" })] }],
@@ -144,7 +145,9 @@ describe("helpers", () => {
   });
 
   it("lists the team members who have not written yet", () => {
-    expect(missingDisciplines(draft({ contributions: [contribution({})] }), TEAM)).toEqual(["Kim Speech (Speech pathology)"]);
+    expect(missingDisciplines(draft({ contributions: [contribution({})] }), TEAM)).toEqual(["Kim Speech (Speech pathology)", "Pat Physio (Physiotherapy)"]);
+    const gone = TEAM.map((m) => (m.employee_id === "pt" ? { ...m, employee_active: false } : m));
+    expect(missingDisciplines(draft({ contributions: [contribution({})] }), gone)).toEqual(["Kim Speech (Speech pathology)"]);
   });
 });
 
@@ -154,14 +157,14 @@ describe("calls", () => {
     await ecApi.saveGoalPart({ partId: null, goalId: "g1", discipline: "physiotherapy", ownerEmployeeId: null, strategy: "s", routine: null, status: "active" });
     await ecApi.openReport({ clientId: "kid", periodStart: "2026-06-23", periodEnd: "2026-12-23", title: "T" });
     await ecApi.saveContribution({ reportId: "r1", goalId: null, progress: "p", baseline: "b", outcomeMeasure: "o", recommendations: null });
-    await ecApi.finaliseReport({ reportId: "r1", summary: "s", nextSteps: null, peopleInvolved: "Mum" });
+    await ecApi.finaliseReport({ reportId: "r1", summary: "s", nextSteps: null, peopleInvolved: "Mum", servicesStarted: "2026-02-02" });
     await ecApi.deleteReport("r1");
     expect(state.rpcCalls).toEqual([
       { fn: "set_ec_team_member", args: { p_client_id: "kid", p_employee_id: "ot", p_discipline: "occupational_therapy", p_qualification: "OT", p_key_worker: true } },
       { fn: "save_ec_goal_part", args: { p_part_id: null, p_goal_id: "g1", p_discipline: "physiotherapy", p_owner_employee_id: null, p_strategy: "s", p_routine: null, p_status: "active" } },
       { fn: "open_ec_team_report", args: { p_client_id: "kid", p_period_start: "2026-06-23", p_period_end: "2026-12-23", p_title: "T" } },
       { fn: "save_ec_report_contribution", args: { p_report_id: "r1", p_goal_id: null, p_progress: "p", p_baseline: "b", p_outcome_measure: "o", p_recommendations: null } },
-      { fn: "finalise_ec_team_report", args: { p_report_id: "r1", p_summary: "s", p_next_steps: null, p_people_involved: "Mum" } },
+      { fn: "finalise_ec_team_report", args: { p_report_id: "r1", p_summary: "s", p_next_steps: null, p_people_involved: "Mum", p_services_started: "2026-02-02" } },
       { fn: "delete_ec_team_report", args: { p_report_id: "r1" } },
     ]);
   });
@@ -179,11 +182,13 @@ describe("the team panel", () => {
     wrap(<EcWorkspacePanel clientId="kid" />);
     expect(await screen.findByText("Kid One")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Stop being key worker" })).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: "Make key worker" })).toHaveLength(1); // Olly; Sam has no discipline
+    // Olly has a discipline and a qualification; Pat has no qualification yet; Sam has no discipline
+    expect(screen.getAllByRole("button", { name: "Make key worker" })).toHaveLength(1);
+    expect(screen.getByText("Add their qualification to make them key worker.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Make key worker" }));
     await waitFor(() => expect(state.rpcCalls.some((c) => c.fn === "set_ec_team_member")).toBe(true));
     expect(state.rpcCalls.find((c) => c.fn === "set_ec_team_member")?.args).toEqual({
-      p_client_id: "kid", p_employee_id: "ot", p_discipline: "occupational_therapy", p_qualification: null, p_key_worker: true,
+      p_client_id: "kid", p_employee_id: "ot", p_discipline: "occupational_therapy", p_qualification: "Occupational Therapist", p_key_worker: true,
     });
   });
 
@@ -205,7 +210,7 @@ describe("the team panel", () => {
     expect(screen.queryByRole("button", { name: "Add a discipline's part" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Finalise report" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Open a team report" })).toBeNull();
-    expect(screen.getByText("Still to write: Kim Speech (Speech pathology).")).toBeTruthy();
+    expect(screen.getByText("Still to write: Kim Speech (Speech pathology), Pat Physio (Physiotherapy).")).toBeTruthy();
     // the existing entry for the first goal is filled in and updated in place
     const progress = screen.getByLabelText("Progress: Eat a meal at the table") as HTMLTextAreaElement;
     expect(progress.value).toBe("Sits for 10 minutes");
@@ -236,10 +241,15 @@ describe("the team panel", () => {
     expect((finalise as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Key worker summary"), { target: { value: " Good progress " } });
     fireEvent.change(screen.getByLabelText("People involved"), { target: { value: "Mum, kindy educator" } });
+    fireEvent.change(screen.getByLabelText("Services started (the NDIA asks for it)"), { target: { value: "2027-01-05" } });
+    expect(screen.getByText("Services cannot start after the report period ends.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Finalise report" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Services started (the NDIA asks for it)"), { target: { value: "2026-02-02" } });
     fireEvent.click(screen.getByRole("button", { name: "Finalise report" }));
     await waitFor(() => expect(state.rpcCalls.some((c) => c.fn === "finalise_ec_team_report")).toBe(true));
     expect(state.rpcCalls.find((c) => c.fn === "finalise_ec_team_report")?.args).toEqual({
       p_report_id: "r1", p_summary: "Good progress", p_next_steps: null, p_people_involved: "Mum, kindy educator",
+      p_services_started: "2026-02-02",
     });
   });
 
@@ -249,6 +259,14 @@ describe("the team panel", () => {
     wrap(<EcWorkspacePanel clientId="kid" />);
     fireEvent.click(await screen.findByRole("button", { name: "Make key worker" }));
     await waitFor(() => expect(toastFns.error).toHaveBeenCalledWith("A key worker can only be named for a child younger than 9."));
+  });
+
+  it("tells the office when the recorded key worker is no longer an active employee", async () => {
+    queueRpc("ec_child_workspace", ok(workspace({ can_manage_team: true, can_lead: true,
+      team: TEAM.map((m) => (m.employee_id === "kw" ? { ...m, employee_active: false } : m)) })));
+    wrap(<EcWorkspacePanel clientId="kid" />);
+    expect(await screen.findByText(/Kim Speech is recorded as key worker but is no longer an active employee/)).toBeTruthy();
+    expect(screen.getAllByText("No longer active").length).toBeGreaterThan(0);
   });
 
   it("says so when the workspace cannot be read", async () => {
@@ -261,10 +279,10 @@ describe("the team panel", () => {
 describe("the report view", () => {
   it("prints the final report from what was signed off, with the team's qualifications", () => {
     const r = draft({
-      status: "final", summary: "Good progress", next_steps: "Kindy visit", people_involved: "Mum",
+      status: "final", summary: "Good progress", next_steps: "Kindy visit", people_involved: "Mum", services_started: "2026-01-10",
       finalised_at: "2026-12-23T01:00:00Z", finalised_by_name: "Kim Speech",
       collated: {
-        child_name: "Kid One", ndis_number_mask: "*****1234", services_started: "2026-01-10",
+        child_name: "Kid One", ndis_number_mask: "*****1234",
         key_worker: { employee_id: "kw", name: "Kim Speech", discipline: "speech_pathology", qualification: "Speech Pathologist" },
         team: [{ employee_id: "kw", name: "Kim Speech", discipline: "speech_pathology", qualification: "Speech Pathologist", is_key_worker: true }],
         goals: [{ ...GOALS[0], contributions: [contribution({ baseline: "2 minutes", outcome_measure: "10 minutes" })] }],

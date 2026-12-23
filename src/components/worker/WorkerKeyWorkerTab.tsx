@@ -35,7 +35,7 @@ export default function WorkerKeyWorkerTab() {
               {c.child_name}
               <span className="ml-2 text-xs text-muted-foreground">{disciplineLabel(c.discipline)}</span>
               {c.is_key_worker && <Badge className="ml-2">Key worker</Badge>}
-              {c.open_reports > 0 && <Badge variant="secondary" className="ml-2">{c.open_reports} report open</Badge>}
+              {c.open_reports > 0 && <Badge variant="secondary" className="ml-2">{c.open_reports === 1 ? "1 report open" : `${c.open_reports} reports open`}</Badge>}
             </Button>
           </li>
         ))}

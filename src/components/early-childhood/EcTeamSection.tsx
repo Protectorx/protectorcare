@@ -20,15 +20,19 @@ export function EcTeamSection({ ws }: { ws: EcWorkspace }) {
   const team = ws.team.filter((m) => m.discipline);
   const others = ws.team.filter((m) => !m.discipline);
   const keyWorker = team.find((m) => m.is_key_worker);
+  // The editor rows remount when the server's values change, so they never show a stale discipline or qualification.
+  const rowKey = (m: EcTeamMember) => `${m.assignment_id}:${m.discipline ?? ""}:${m.qualification ?? ""}:${m.is_key_worker}`;
 
   return (
     <section className="space-y-3" aria-label="Early childhood team">
       <div>
         <h3 className="font-medium">Team around the child</h3>
         <p className="text-sm text-muted-foreground">
-          {keyWorker
-            ? `${keyWorker.name} is the key worker: the family's main contact, who brings the team's strategies into everyday routines.`
-            : "No key worker named. If the family wants one, agree with them who it should be, then name them here."}
+          {keyWorker && keyWorker.employee_active === false
+            ? `${keyWorker.name} is recorded as key worker but is no longer an active employee. Agree a new key worker with the family and name them here.`
+            : keyWorker
+              ? `${keyWorker.name} is the key worker: the family's main contact, who brings the team's strategies into everyday routines.`
+              : "No key worker named. If the family wants one, agree with them who it should be, then name them here."}
         </p>
       </div>
       {team.length === 0 ? (
@@ -36,7 +40,7 @@ export function EcTeamSection({ ws }: { ws: EcWorkspace }) {
       ) : (
         <ul className="space-y-2">
           {team.map((m) => (
-            <li key={m.assignment_id}>
+            <li key={rowKey(m)}>
               {ws.can_manage_team ? <MemberEditor ws={ws} member={m} /> : <MemberLine member={m} />}
             </li>
           ))}
@@ -47,7 +51,7 @@ export function EcTeamSection({ ws }: { ws: EcWorkspace }) {
           <p className="text-xs text-muted-foreground">Also assigned to this child, not on the early childhood team:</p>
           <ul className="space-y-2">
             {others.map((m) => (
-              <li key={m.assignment_id}>
+              <li key={rowKey(m)}>
                 {ws.can_manage_team ? <MemberEditor ws={ws} member={m} /> : <MemberLine member={m} />}
               </li>
             ))}
@@ -66,6 +70,7 @@ function MemberLine({ member }: { member: EcTeamMember }) {
       <span className="text-muted-foreground">{disciplineLabel(member.discipline)}</span>
       {member.qualification ? <span className="text-muted-foreground">({member.qualification})</span> : null}
       {member.is_key_worker && <Badge>Key worker</Badge>}
+      {member.employee_active === false && <Badge variant="outline">No longer active</Badge>}
     </div>
   );
 }
@@ -99,6 +104,7 @@ function MemberEditor({ ws, member }: { ws: EcWorkspace; member: EcTeamMember })
     <div className="flex flex-wrap items-end gap-2 rounded-md border p-2">
       <div className="min-w-[10rem] font-medium text-sm">
         {member.name} {member.is_key_worker && <Badge className="ml-1">Key worker</Badge>}
+        {member.employee_active === false && <Badge variant="outline" className="ml-1">No longer active</Badge>}
       </div>
       <div className="space-y-1">
         <Label className="text-xs">Discipline</Label>
@@ -118,8 +124,10 @@ function MemberEditor({ ws, member }: { ws: EcWorkspace; member: EcTeamMember })
       <Button size="sm" variant="outline" disabled={!changed || save.isPending} onClick={() => send(member.is_key_worker && !!disc)}>
         Save
       </Button>
-      {ws.eligible && disc && !member.is_key_worker && (
-        <Button size="sm" disabled={save.isPending} onClick={() => send(true)}>Make key worker</Button>
+      {ws.eligible && disc && !member.is_key_worker && member.employee_active !== false && (
+        qualification.trim()
+          ? <Button size="sm" disabled={save.isPending} onClick={() => send(true)}>Make key worker</Button>
+          : <span className="text-xs text-muted-foreground">Add their qualification to make them key worker.</span>
       )}
       {member.is_key_worker && (
         <Button size="sm" variant="ghost" disabled={save.isPending} onClick={() => send(false)}>Stop being key worker</Button>

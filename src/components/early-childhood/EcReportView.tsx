@@ -1,6 +1,7 @@
 // The collated early childhood team report, as it reads on screen and in print. A final report is laid out from its
 // snapshot (what was signed off); a draft from the live goals and the contributions so far.
 import { Badge } from "@/components/ui/badge";
+import { formatDate } from "@/lib/display-format";
 import { collateReport, disciplineLabel, fmtDay, type EcGoal, type EcReport, type EcTeamMember } from "@/lib/early-childhood";
 
 interface Props {
@@ -13,8 +14,8 @@ interface Props {
 export function EcReportView({ report, childName, liveGoals, liveTeam }: Props) {
   const sections = collateReport(report, liveGoals);
   const snap = report.collated;
-  const team = snap ? snap.team : liveTeam.filter((m) => m.discipline);
-  const keyWorker = snap ? snap.key_worker : liveTeam.find((m) => m.is_key_worker) ?? null;
+  const team = snap ? snap.team : liveTeam.filter((m) => m.discipline && m.employee_active !== false);
+  const keyWorker = snap ? snap.key_worker : liveTeam.find((m) => m.is_key_worker && m.employee_active !== false) ?? null;
 
   return (
     <article className="space-y-4 text-sm" aria-label={`Team report: ${report.title}`}>
@@ -29,7 +30,7 @@ export function EcReportView({ report, childName, liveGoals, liveTeam }: Props) 
           {snap?.child_name ?? childName}: {fmtDay(report.period_start)} to {fmtDay(report.period_end)}
         </p>
         {snap?.ndis_number_mask ? <p>NDIS number: {snap.ndis_number_mask}</p> : null}
-        {snap?.services_started ? <p>Services started: {fmtDay(snap.services_started)}</p> : null}
+        {report.services_started ? <p>Services started: {fmtDay(report.services_started)}</p> : null}
         <p>
           Key worker: {keyWorker ? `${keyWorker.name} (${disciplineLabel(keyWorker.discipline)})` : "none named"}
         </p>
@@ -100,7 +101,7 @@ export function EcReportView({ report, childName, liveGoals, liveTeam }: Props) 
       ) : null}
       {report.status === "final" && (
         <p className="text-xs text-muted-foreground">
-          Finalised {report.finalised_at ? fmtDay(report.finalised_at.slice(0, 10)) : ""}
+          Finalised {report.finalised_at ? formatDate(report.finalised_at) : ""}
           {report.finalised_by_name ? ` by ${report.finalised_by_name}` : ""}.
         </p>
       )}

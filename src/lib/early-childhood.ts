@@ -74,6 +74,8 @@ export type EcTeamMember = {
   discipline: string | null;
   qualification: string | null;
   is_key_worker: boolean;
+  /** False when the person's employee record is inactive: still assigned, but they cannot act on the team. */
+  employee_active?: boolean;
 };
 
 export type EcGoalPart = {
@@ -116,6 +118,7 @@ export type EcReport = {
   summary: string | null;
   next_steps: string | null;
   people_involved: string | null;
+  services_started: string | null;
   finalised_at: string | null;
   finalised_by_name: string | null;
   contributions: EcContribution[];
@@ -126,7 +129,6 @@ export type EcReport = {
 export type EcCollated = {
   child_name: string;
   ndis_number_mask: string | null;
-  services_started: string | null;
   key_worker: { employee_id: string; name: string; discipline: string | null; qualification: string | null } | null;
   team: Array<{ employee_id: string; name: string; discipline: string | null; qualification: string | null; is_key_worker: boolean }>;
   goals: Array<EcGoal & { contributions: EcContribution[] }>;
@@ -167,8 +169,9 @@ export function ecError(message: string | null | undefined): string {
     [/ec_no_discipline/, "Your discipline is not recorded on this child's team. Ask the office to add it."],
     [/ec_child_too_old/, "A key worker can only be named for a child younger than 9."],
     [/ec_no_birth_date/, "Record the child's date of birth first: the key worker role is for children younger than 9."],
-    [/ec_not_ndis/, "The key worker role is for NDIS participants."],
     [/ec_key_worker_needs_discipline/, "Choose the key worker's discipline first."],
+    [/ec_key_worker_needs_qualification/, "Record the key worker's qualification first: the team report names it."],
+    [/ec_not_ndis/, "Early childhood teams are for NDIS participants."],
     [/ec_bad_discipline/, "Choose a discipline from the list."],
     [/ec_report_final/, "This report is final and can no longer be changed."],
     [/ec_report_empty/, "Add the key worker's summary and at least one team contribution before finalising."],
@@ -220,9 +223,12 @@ export const ecApi = {
       p_report_id: a.reportId, p_goal_id: a.goalId, p_progress: a.progress, p_baseline: a.baseline,
       p_outcome_measure: a.outcomeMeasure, p_recommendations: a.recommendations,
     }),
-  finaliseReport: (a: { reportId: string; summary: string; nextSteps: string | null; peopleInvolved: string | null }) =>
+  finaliseReport: (a: {
+    reportId: string; summary: string; nextSteps: string | null; peopleInvolved: string | null; servicesStarted: string | null;
+  }) =>
     call<void>("finalise_ec_team_report", {
       p_report_id: a.reportId, p_summary: a.summary, p_next_steps: a.nextSteps, p_people_involved: a.peopleInvolved,
+      p_services_started: a.servicesStarted,
     }),
   deleteReport: (reportId: string) => call<void>("delete_ec_team_report", { p_report_id: reportId }),
 };
@@ -274,6 +280,6 @@ function byDiscipline(a: EcContribution, b: EcContribution): number {
 export function missingDisciplines(report: EcReport, team: EcTeamMember[]): string[] {
   const wrote = new Set(report.contributions.map((c) => c.employee_id));
   return team
-    .filter((m) => m.discipline && !wrote.has(m.employee_id))
+    .filter((m) => m.discipline && m.employee_active !== false && !wrote.has(m.employee_id))
     .map((m) => `${m.name} (${disciplineLabel(m.discipline)})`);
 }

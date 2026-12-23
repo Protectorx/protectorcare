@@ -1442,10 +1442,11 @@ export default function WorkerPortal() {
           <RequiresOnline label="Shift offers"><WorkerShiftOffersTab employeeId={currentEmployee?.id} /></RequiresOnline>
         </TabsContent>
 
-        {/* Referrals Tab */}
+        {/* Early childhood teams (R06) */}
         <TabsContent value="key_worker">
           <WorkerKeyWorkerTab />
         </TabsContent>
+        {/* Referrals Tab */}
         <TabsContent value="referrals">
           <WorkerReferralsTab tenantId={tenantId} userId={user?.id} />
         </TabsContent>

@@ -1,5 +1,7 @@
-// Client Management > Early Childhood: NDIS participants younger than 9 and their early childhood teams. The office
-// builds each child's team, names the key worker the family chose, and sees the goals and team reports.
+// Client Management > Early Childhood: NDIS participants younger than 9, and any older child who still has an early
+// childhood team (a key worker named before their 9th birthday, reports to finish). The office builds each child's
+// team, names the key worker the family chose, and sees the goals and team reports. The age shown here uses this
+// device's date; the server decides with the organisation's own dates.
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -28,29 +30,39 @@ export default function EarlyChildhoodTab() {
         .select("id, name, preferred_name, date_of_birth")
         .eq("segment", "ndis")
         .is("deleted_at", null)
-        .not("date_of_birth", "is", null)
         .order("name");
       if (error) throw new Error(`Couldn't load participants: ${error.message}`);
       return (data ?? []) as ChildRow[];
     },
     enabled: !!tenantId,
   });
+  const { data: withTeam = [] } = useQuery({
+    queryKey: ["ec_children_with_team", tenantId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("client_assignments").select("client_id").eq("is_active", true).not("discipline", "is", null);
+      if (error) throw new Error(`Couldn't load early childhood teams: ${error.message}`);
+      return ((data ?? []) as Array<{ client_id: string }>).map((r) => r.client_id);
+    },
+    enabled: !!tenantId,
+  });
 
   const children = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const teams = new Set(withTeam);
     return clients
       .map((c) => ({ ...c, age: ageOn(c.date_of_birth, today) }))
-      .filter((c) => c.age !== null && c.age < EC_AGE_LIMIT)
+      .filter((c) => (c.age !== null && c.age < EC_AGE_LIMIT) || teams.has(c.id))
       .filter((c) => !q || `${c.preferred_name ?? ""} ${c.name}`.toLowerCase().includes(q));
-  }, [clients, search, today]);
+  }, [clients, withTeam, search, today]);
 
   return (
     <div className="space-y-4">
       <div>
         <h2 className="text-lg font-semibold">Early childhood teams</h2>
         <p className="text-sm text-muted-foreground">
-          NDIS participants younger than {EC_AGE_LIMIT}. Put the child's therapists on one team, name the key worker the family
-          chose, split each goal across the disciplines, and collate one team report.
+          NDIS participants younger than {EC_AGE_LIMIT}, and older children who still have a team. Put the child's therapists on
+          one team, name the key worker the family chose, split each goal across the disciplines, and collate one team report.
         </p>
       </div>
       <div className="grid gap-4 md:grid-cols-[16rem_1fr]">
@@ -63,7 +75,7 @@ export default function EarlyChildhoodTab() {
               <p className="text-sm text-destructive">{(error as Error).message}</p>
             ) : children.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                No NDIS participants younger than {EC_AGE_LIMIT} with a date of birth.
+                No NDIS participants younger than {EC_AGE_LIMIT} (a child needs a date of birth to appear here).
               </p>
             ) : (
               <ul className="space-y-1">
