@@ -312,7 +312,7 @@ export default function ProviderReportsTab() {
   );
 }
 
-function FinalReport({ report, clientName, onClose, onBilled }: {
+export function FinalReport({ report, clientName, onClose, onBilled }: {
   report: ProviderReportRow; clientName: string; onClose: () => void; onBilled: () => void;
 }) {
   const [minutes, setMinutes] = useState("");
