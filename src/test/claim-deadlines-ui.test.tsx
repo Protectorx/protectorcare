@@ -164,6 +164,13 @@ describe("Dashboard: claim deadlines card", () => {
     expect(screen.getByRole("link", { name: "Open claim deadlines" }).getAttribute("href")).toBe("/admin/billing-ops#claim-deadlines");
   });
 
+  it("counts a support with 30 days left, not only the last few days", async () => {
+    tables.ndis_claim_ageing = { data: [row({ level: "due_soon", days_left: 30 }), row({ level: "ok", days_left: 80 })], error: null };
+    show(<ClaimDeadlinesCard />);
+    expect(await screen.findByText("1 delivered support needs claiming soon")).toBeTruthy();
+    expect(screen.getByText("30 days or fewer left").parentElement?.textContent).toContain("1");
+  });
+
   it("says nothing is close when every support has more than 30 days", async () => {
     tables.ndis_claim_ageing = { data: [row({ level: "ok", days_left: 80 })], error: null };
     show(<ClaimDeadlinesCard />);
