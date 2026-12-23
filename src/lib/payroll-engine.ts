@@ -14,6 +14,7 @@ import { calculateWithholding, type TaxDeclaration } from "@/lib/payg-tax";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { addKmToPayroll } from "@/lib/km-reimbursement";
 import { orThrow, writeOrThrow } from "@/lib/db-result";
+import { localMidnightMs } from "@/lib/payroll-export";
 
 // Australian Superannuation Guarantee rate.
 // FY2025-26 onwards: 12.0% (legislated final step of the SG schedule).
@@ -102,21 +103,32 @@ export async function generateSchadsPayrollRun(
   // embed `client_shifts:shift_id(...)` consumes the FK into the embedded
   // object and does NOT return the scalar. Without it, every sleepover-bands
   // lookup keyed by att.shift_id missed and active hours silently never paid.
+  // The period is the organisation's own days: from local midnight on periodStart to local midnight after
+  // periodEnd. Bare date strings were read by the database as UTC midnight, so for an Australian tenant a
+  // shift before 10:00/11:00 on the first day fell into the previous period and the last day's evening
+  // shifts were left out. A failed read would price every shift in the browser's timezone and drop state
+  // holidays, so it stops the run.
+  const tenantRow = orThrow(await supabase.from("tenants").select("timezone").eq("id", tenantId).maybeSingle(),
+    "the organisation's timezone");
+  const periodTz = (tenantRow as { timezone?: string } | null)?.timezone || "Australia/Sydney";
+  const dayAfterPeriod = new Date(Date.parse(periodEnd) + 86400000).toISOString().slice(0, 10);
+  const periodFromIso = new Date(localMidnightMs(periodStart, periodTz)).toISOString();
+  const periodToIso = new Date(localMidnightMs(dayAfterPeriod, periodTz)).toISOString();
   const [hrRowsRaw, careRowsRaw] = await Promise.all([
     fetchAllRows((from, to) => supabase
       .from("attendances")
       .select(`*, ${empSelect}`)
       .eq("tenant_id", tenantId)
-      .gte("check_in", periodStart)
-      .lte("check_in", periodEnd + "T23:59:59")
+      .gte("check_in", periodFromIso)
+      .lt("check_in", periodToIso)
       .not("check_out", "is", null)
       .order("check_in").range(from, to)),
     fetchAllRows((from, to) => supabase
       .from("client_attendance")
       .select(`employee_id, shift_id, check_in, check_out, worked_hours, is_demo_data, client_shifts:shift_id(is_sleepover, is_broken_shift), ${empSelect}`)
       .eq("tenant_id", tenantId)
-      .gte("check_in", periodStart)
-      .lte("check_in", periodEnd + "T23:59:59")
+      .gte("check_in", periodFromIso)
+      .lt("check_in", periodToIso)
       .not("check_out", "is", null)
       .not("is_demo_data", "is", true) // never pay demo/seeded attendance
       .order("check_in").range(from, to)),
@@ -191,10 +203,6 @@ export async function generateSchadsPayrollRun(
   // derived from the tenant timezone; unknown falls back to nationally-observed holidays only.
   // The range extends one day past the period: the last night's sleepover activity crosses
   // midnight into a date whose holiday status still prices this run.
-  // A failed read would price every shift in the browser's timezone and drop state holidays.
-  const tenantRow = orThrow(await supabase.from("tenants").select("timezone").eq("id", tenantId).maybeSingle(),
-    "the organisation's timezone");
-  const dayAfterPeriod = new Date(Date.parse(periodEnd) + 86400000).toISOString().slice(0, 10);
   const holidays = await fetchHolidayDates(
     jurisdictionFromTimezone((tenantRow as { timezone?: string } | null)?.timezone),
     periodStart, dayAfterPeriod,

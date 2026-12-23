@@ -191,6 +191,27 @@ export function makeLocalParts(timeZone: string): (iso: string) => { date: strin
 }
 
 /**
+ * The instant (epoch ms) a tenant-local date begins: midnight on `ymd` in `timeZone`. Two passes of the
+ * offset, so a date whose offset differs from the instant used to guess it (a daylight-saving change in
+ * between) still lands exactly on local midnight. Australian clocks change at 02:00/03:00, never at midnight.
+ */
+export function localMidnightMs(ymd: string, timeZone: string): number {
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+  });
+  const offset = (ms: number) => {
+    const p = fmt.formatToParts(new Date(ms));
+    const g = (t: string) => Number(p.find((x) => x.type === t)?.value ?? "0");
+    const hour = g("hour") === 24 ? 0 : g("hour");
+    return Date.UTC(g("year"), g("month") - 1, g("day"), hour, g("minute"), g("second")) - Math.floor(ms / 1000) * 1000;
+  };
+  const [y, m, d] = ymd.split("-").map(Number);
+  const wall = Date.UTC(y, (m ?? 1) - 1, d ?? 1);
+  return wall - offset(wall - offset(wall));
+}
+
+/**
  * Sleepover active time per tenant-local DATE and loading band, in the tenant's timezone. Each closed
  * period is read to the whole minute (as the engine reads clock times) and cut at the local band
  * edges (00:00, 06:00, 18:00), found as real instants, so each piece counts the time that actually

@@ -6,9 +6,9 @@
 //
 // Which attendance an approved timesheet covers: exactly the rows the database counted. A worker's
 // week is submitted (submit_timesheet) and locked on approval (review_timesheet) over
-//   check_in >= week_start::timestamptz and check_in < (week_start + 7)::timestamptz,
-// which on the hosted database (session time zone UTC) is midnight UTC to midnight UTC. The export
-// uses the same bounds, and then checks each approved week against the hours and record count that
+//   check_in >= week_start at local midnight and check_in < (week_start + 7) at local midnight,
+// in the organisation's timezone (tenant_tz; since 20261223204100, before which it was midnight UTC).
+// The export uses the same bounds, and then checks each approved week against the hours and record count that
 // were approved (worker_timesheets.total_hours / line_count). A week that differs (an edit after
 // approval, an Ops Inbox "trim" that approved the rostered hours, or a database that does not run in
 // UTC) is LEFT OUT of the file and returned in `mismatches`, so the UI can say exactly which week
@@ -20,7 +20,7 @@
 import { dbUntyped } from "@/integrations/supabase/db";
 import { orThrow } from "@/lib/db-result";
 import { fetchHolidayDates, jurisdictionFromTimezone } from "@/lib/holidays";
-import { isoWeekKey, makeLocalParts, type CategoriseContext, type ExportWorker } from "@/lib/payroll-export";
+import { isoWeekKey, localMidnightMs, makeLocalParts, type CategoriseContext, type ExportWorker } from "@/lib/payroll-export";
 
 export interface WeekMismatch {
   employeeName: string;
@@ -80,8 +80,6 @@ function chunks<T>(xs: T[], n: number): T[][] {
 }
 
 const addDays = (ymd: string, n: number) => new Date(Date.parse(`${ymd}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
-/** The database's week bounds: week_start::timestamptz in a UTC session. */
-const weekStartMs = (ymd: string) => Date.parse(`${ymd}T00:00:00Z`);
 const r2 = (n: number) => Math.round(n * 100) / 100;
 /** The Monday of a YYYY-MM-DD date's week. */
 const mondayOf = (ymd: string) => addDays(ymd, -((new Date(`${ymd}T00:00:00Z`).getUTCDay() + 6) % 7));
@@ -99,6 +97,8 @@ export async function loadPayrollExportData(
   const tenant = orThrow(await client.from("tenants").select("timezone").eq("id", tenantId).maybeSingle(),
     "the organisation's timezone");
   const timeZone: string = (tenant as { timezone?: string } | null)?.timezone || "Australia/Sydney";
+  /** The database's week bounds: local midnight in the organisation's timezone, as tenant_tz() gives it. */
+  const weekStartMs = (ymd: string) => localMidnightMs(ymd, timeZone);
 
   // Timesheets are weekly: a week belongs to the period when it STARTS inside it.
   const sheets = await allRows((from, to) => client.from("worker_timesheets")
@@ -155,7 +155,7 @@ export async function loadPayrollExportData(
     const t = Date.parse(String(a.check_in));
     if (!Number.isFinite(t)) return null;
     return (sheetsByEmp.get(String(a.employee_id)) ?? [])
-      .find((s) => t >= weekStartMs(s.weekStart) && t < weekStartMs(s.weekStart) + 7 * DAY_MS) ?? null;
+      .find((s) => t >= weekStartMs(s.weekStart) && t < weekStartMs(addDays(s.weekStart, 7))) ?? null;
   };
 
   // Attendance on the period's own days that no timesheet covers (any status): not in the file.
