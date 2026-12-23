@@ -33,6 +33,10 @@ export interface TenantSettings {
 
   // Payroll export: each SCHADS pay category's pay item in the organisation's payroll system, per format.
   payroll_export_items?: Partial<Record<PayrollFormat, PayItemMapping>>;
+  // Missed check-in alerts (sweep_missed_checkins): on unless switched off, and the minutes after a shift's
+  // start before an unchecked-in worker is alerted (default 15; the server keeps it within 1 to 240).
+  missed_checkin_alerts_enabled?: boolean;
+  missed_checkin_grace_minutes?: number;
 }
 
 const DEFAULT_SETTINGS: TenantSettings = {

@@ -900,6 +900,10 @@ and non-definer function bodies (a definer helper called from invoker code keeps
 - 61 `worker_mobile_*` RPCs the `/m` worker app calls with the anon key and a PIN session token; each validates the
   token (directly or through `_worker_mobile_space_guard`). The anon allowlist now holds all 68 (`anon_definer` in
   `supabase/tests/security_catalogue_gate_regression.sql`, read by `security-definer-guard.test.ts`; 19 Dec 2026).
+  Added since: `worker_mobile_report_absence` (P06, 23 Dec 2026, migration `20261223140000`): the worker says they
+  can't work one of their own rostered shifts. It validates the session and that the shift is the session's worker's,
+  and `_record_shift_absence` checks again under the shift's row lock; pinned by
+  `supabase/tests/missed_checkin_sick_call_regression.sql` (S8-S11, S16).
   The TypeScript list it replaces held 7 worker RPCs (3 of them closed below), `has_role` and `get_user_tenant_id`;
   on a database built from the migrations anon can execute none of those five.
 

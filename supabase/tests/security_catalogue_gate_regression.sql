@@ -104,6 +104,7 @@ select 'anon_definer', x from unnest(array[
   'worker_mobile_invite_preview',
   'worker_mobile_kb_acknowledge',
   'worker_mobile_kb_library',
+  'worker_mobile_report_absence',   -- P06: the worker's own rostered shift only, re-checked under the row lock
   'worker_mobile_request_leave',
   'worker_mobile_request_profile_change',
   'worker_mobile_request_swap',

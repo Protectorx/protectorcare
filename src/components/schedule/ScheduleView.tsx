@@ -42,6 +42,8 @@ import { ScheduleList } from "./ScheduleList";
 import { ShiftDetailSheet } from "./ShiftDetailSheet";
 import { ShiftFormDialog, type ShiftFormInitial } from "./ShiftFormDialog";
 import { BroadcastDialog } from "./BroadcastDialog";
+import { ReportAbsenceDialog, SickCallCoverDialog } from "./SickCallDialogs";
+import { useOpenSickCalls, type OpenSickCall } from "@/hooks/use-sick-calls";
 import { BulkEditBar } from "./BulkEditBar";
 import { AlertsSheet } from "./AlertsSheet";
 
@@ -85,6 +87,8 @@ export function ScheduleView({ segment, initial, initialKey }: Props) {
   const [openId, setOpenId] = useState<string | null>(initial?.shiftId ?? null);
   const [form, setForm] = useState<{ open: boolean; shift?: ScheduleShift | null; initial?: ShiftFormInitial }>({ open: false });
   const [broadcast, setBroadcast] = useState<ScheduleShift | null>(null);
+  const [absenceFor, setAbsenceFor] = useState<ScheduleShift | null>(null);
+  const [coverFor, setCoverFor] = useState<OpenSickCall | null>(null);
   const [completeId, setCompleteId] = useState<string | null>(null);
   const [cancelId, setCancelId] = useState<string | null>(null);
   const [alertsOpen, setAlertsOpen] = useState(initial?.panel === "alerts" || initial?.panel === "offers");
@@ -153,6 +157,8 @@ export function ScheduleView({ segment, initial, initialKey }: Props) {
     }
   };
   const ctx = { tenantId: tenantId!, userId: user?.id };
+  const sickCalls = useOpenSickCalls(canManage ? tenantId : null);
+  const sickByShift = useMemo(() => new Map((sickCalls.data ?? []).map((c) => [c.shift_id, c])), [sickCalls.data]);
 
   const onAdd = (row: ScheduleRow, date: string) => {
     const init: ShiftFormInitial = { shift_date: date };
@@ -361,6 +367,9 @@ export function ScheduleView({ segment, initial, initialKey }: Props) {
         onCancel={() => openShift && setCancelId(openShift.id)}
         onPrint={() => openShift && print("shift_report", openShift.id)}
         onShowAlerts={() => { setAlertsTab("alerts"); setAlertsOpen(true); }}
+        sickCall={openShift ? sickByShift.get(openShift.id) ?? null : null}
+        onReportAbsence={() => openShift && setAbsenceFor(openShift)}
+        onApproveCover={() => { const c = openShift ? sickByShift.get(openShift.id) : null; if (c) setCoverFor(c); }}
       />
       {openId && !data.shifts.isLoading && !data.shifts.error && !openShift && (
         <OutOfRangeNotice onClose={() => setOpenId(null)} />
@@ -368,6 +377,15 @@ export function ScheduleView({ segment, initial, initialKey }: Props) {
       <ShiftFormDialog open={form.open} onOpenChange={(o) => setForm((f) => ({ ...f, open: o }))} segment={segment} shift={form.shift} initial={form.initial}
         onSaved={(id) => { if (form.shift) setOpenId(id); }} />
       {broadcast && tenantId && <BroadcastDialog shift={broadcast} tenantId={tenantId} onClose={() => setBroadcast(null)} />}
+      {absenceFor && (
+        <ReportAbsenceDialog
+          shift={{ id: absenceFor.id, shift_date: absenceFor.shift_date, start_time: absenceFor.start_time, end_time: absenceFor.end_time,
+                   worker: absenceFor.employees?.full_name ?? null, client: absenceFor.clients?.name ?? null }}
+          onClose={() => setAbsenceFor(null)}
+          onReported={() => refresh()}
+        />
+      )}
+      {coverFor && tenantId && <SickCallCoverDialog sickCall={coverFor} tenantId={tenantId} onClose={() => { setCoverFor(null); refresh(); }} />}
       {completeId && (
         <ShiftCompletionWizard shiftId={completeId} open={!!completeId} onOpenChange={(o) => { if (!o) { setCompleteId(null); refresh(); } }} />
       )}

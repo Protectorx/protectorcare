@@ -86,6 +86,20 @@ export const useSwapColleagues = (shiftId: string | null) =>
   useRpcQuery<Array<{ employee_id: string; full_name: string }>>(["wm-swap-colleagues", shiftId], "worker_mobile_swap_colleagues", { _shift_id: shiftId }, !!shiftId);
 export const useSwapReturnOptions = (shiftId: string | null, colleague: string | null) =>
   useRpcQuery<Array<{ shift_id: string; label: string }>>(["wm-swap-returns", shiftId, colleague], "worker_mobile_swap_return_options", { _shift_id: shiftId, _colleague: colleague }, !!shiftId && !!colleague);
+/** The worker can't work a rostered shift (sick, or declining it): the office is told and offers it to others. */
+export function useReportAbsence() {
+  const token = useToken();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { shiftId: string; kind: "sick" | "declined"; reason: string }) =>
+      call<{ sick_call_id: string }>("worker_mobile_report_absence", { _session_token: token, _shift_id: v.shiftId, _kind: v.kind, _reason: v.reason.trim() || null }),
+    onSuccess: () => {
+      for (const k of ["wm-roster-week", "wm-upcoming", "worker-mobile-shifts-today", "wm-shift"]) qc.invalidateQueries({ queryKey: [k] });
+      toast("Sent to the office. The shift is off your roster and will be offered to someone else.");
+    },
+  });
+}
+
 export function useRequestSwap() {
   const token = useToken();
   const qc = useQueryClient();

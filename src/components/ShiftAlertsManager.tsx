@@ -15,6 +15,8 @@ import { toast } from "sonner";
 import { AlertTriangle, CheckCircle, Clock, MapPin, Shield, Bell, FileWarning, Users } from "lucide-react";
 import { format } from "date-fns";
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
+import { SickCallCoverDialog } from "@/components/schedule/SickCallDialogs";
+import { useOpenSickCalls, type OpenSickCall } from "@/hooks/use-sick-calls";
 
 /** Shift alerts across the whole organisation (not just the week on screen). `onShowShift` jumps the
  *  Schedule to an alert's shift. */
@@ -28,6 +30,10 @@ export default function ShiftAlertsManager({ onShowShift, readOnly = false }: {
   const [tab, setTab] = useState("open");
   const [resolveDialog, setResolveDialog] = useState<{ open: boolean; alertId: string | null }>({ open: false, alertId: null });
   const [resolutionNotes, setResolutionNotes] = useState("");
+  // Sick calls waiting for cover: their alert carries the Approve cover action.
+  const sickCalls = useOpenSickCalls(readOnly ? null : tenant?.id);
+  const sickByShift = useMemo(() => new Map((sickCalls.data ?? []).map((c) => [c.shift_id, c])), [sickCalls.data]);
+  const [cover, setCover] = useState<OpenSickCall | null>(null);
 
   const { data: alerts = [], isLoading, error: loadError } = useQuery({
     queryKey: ["shift_alerts", tenant?.id, tab],
@@ -97,7 +103,8 @@ export default function ShiftAlertsManager({ onShowShift, readOnly = false }: {
     switch (type) {
       case "geofence_violation": return <MapPin className="h-4 w-4 text-destructive" />;
       case "missed_checkin": return <Clock className="h-4 w-4 text-warning-emphasis" />;
-      case "sick_leave": return <Users className="h-4 w-4 text-info" />;
+      case "sick_leave":
+      case "shift_declined": return <Users className="h-4 w-4 text-info" />;
       case "document_expired": return <FileWarning className="h-4 w-4 text-warning-emphasis" />;
       default: return <Shield className="h-4 w-4" />;
     }
@@ -164,6 +171,12 @@ export default function ShiftAlertsManager({ onShowShift, readOnly = false }: {
                           Approve extra hours
                         </Button>
                       )}
+                      {!readOnly && a.status !== "resolved" && a.shift_id && sickByShift.has(a.shift_id)
+                        && (a.alert_type === "sick_leave" || a.alert_type === "shift_declined") && (
+                        <Button size="sm" className="mr-1.5" onClick={() => setCover(sickByShift.get(a.shift_id) ?? null)}>
+                          {sickByShift.get(a.shift_id)?.status === "offered" ? "Offer to more" : "Approve cover"}
+                        </Button>
+                      )}
                       {!readOnly && a.status !== "resolved" && (
                         <Button
                           size="sm"
@@ -202,6 +215,8 @@ export default function ShiftAlertsManager({ onShowShift, readOnly = false }: {
           </Card>
         </TabsContent>
       </Tabs>
+
+      {cover && tenant && <SickCallCoverDialog sickCall={cover} tenantId={tenant.id} onClose={() => setCover(null)} />}
 
       {/* Resolve dialog */}
       <Dialog open={resolveDialog.open} onOpenChange={o => { if (!o) setResolveDialog({ open: false, alertId: null }); }}>
