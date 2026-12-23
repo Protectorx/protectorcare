@@ -31,6 +31,17 @@
 
 begin;
 
+-- Patch helper (this session only): replaces _old with _new in _src, and raises unless _old occurs exactly once.
+create or replace function pg_temp._s03_swap(_src text, _old text, _new text, _what text)
+returns text language plpgsql immutable as $$
+declare n int := (length(_src) - length(replace(_src, _old, ''))) / greatest(length(_old), 1);
+begin
+  if n <> 1 then
+    raise exception '% anchor: expected exactly 1 match, found %', _what, n;
+  end if;
+  return replace(_src, _old, _new);
+end $$;
+
 create or replace function public._shift_budget_target(
   _tenant_id uuid, _client_id uuid, _segment text, _bucket_code text, _service text, _date date,
   _quantity numeric, _unit_price numeric, _gross numeric)
@@ -90,18 +101,15 @@ do $$
 declare
   v_def text := pg_get_functiondef('public.bill_completed_shift(uuid,uuid)'::regprocedure);
   v_new text := v_def;
-  v_step text;
 begin
   if position('_shift_budget_target' in v_def) > 0 then
     return;  -- already patched
   end if;
-  v_step := replace(v_new, '  v_debited boolean := false;', '  v_debited boolean := false;
+  v_new := pg_temp._s03_swap(v_new, '  v_debited boolean := false;', '  v_debited boolean := false;
   v_debit_amt numeric;
-  v_debit_basis text;');
-  if v_step = v_new then raise exception 'bill_completed_shift patch: declare anchor not found'; end if;
-  v_new := v_step;
+  v_debit_basis text;', 'bill_completed_shift patch: declare');
 
-  v_step := replace(v_new, '  v_code := public.ndis_item_bucket_code(v_item);
+  v_new := pg_temp._s03_swap(v_new, '  v_code := public.ndis_item_bucket_code(v_item);
   select b.id into v_bucket from public.funding_buckets b
   where b.client_id = s.client_id and b.segment = coalesce(s.segment, ''ndis'')
     and coalesce(b.is_active, true)
@@ -111,15 +119,11 @@ begin
   -- government subsidy; otherwise as before.
   select t.bucket_id, t.amount, t.basis into v_bucket, v_debit_amt, v_debit_basis
     from public._shift_budget_target(s.tenant_id, s.client_id, coalesce(s.segment, ''ndis''), v_code, s.service_type,
-                                     s.shift_date, v_qty, s.unit_price, v_total) t;');
-  if v_step = v_new then raise exception 'bill_completed_shift patch: bucket anchor not found'; end if;
-  v_new := v_step;
+                                     s.shift_date, v_qty, s.unit_price, v_total) t;', 'bill_completed_shift patch: bucket');
 
-  v_step := replace(v_new, '        (s.tenant_id, s.client_id, v_bucket, ''debit'', v_total,', '        (s.tenant_id, s.client_id, v_bucket, ''debit'', v_debit_amt,');
-  if v_step = v_new then raise exception 'bill_completed_shift patch: amount anchor not found'; end if;
-  v_new := v_step;
+  v_new := pg_temp._s03_swap(v_new, '        (s.tenant_id, s.client_id, v_bucket, ''debit'', v_total,', '        (s.tenant_id, s.client_id, v_bucket, ''debit'', v_debit_amt,', 'bill_completed_shift patch: amount');
 
-  v_step := replace(v_new, '      v_debited := true;
+  v_new := pg_temp._s03_swap(v_new, '      v_debited := true;
     exception when others then', '      v_debited := true;
       if v_debit_basis = ''sah_unpriced_gross'' then
         perform public._raise_shift_alert(s.tenant_id, _shift_id, s.client_id, s.employee_id,
@@ -128,11 +132,9 @@ begin
           format(''%s — %s: the Support at Home subsidy could not be worked out (no cap, rate or means-test class for the service on that date), so the budget was debited the full price of %s'',
                  s.client_name, s.shift_date, v_total));
       end if;
-    exception when others then');
-  if v_step = v_new then raise exception 'bill_completed_shift patch: alert anchor not found'; end if;
-  v_new := v_step;
+    exception when others then', 'bill_completed_shift patch: alert');
 
-  v_step := replace(v_new, '    end;
+  v_new := pg_temp._s03_swap(v_new, '    end;
   end if;
 
   -- ---- SUBCONTRACTOR REMITTANCE: per shift ----', '    end;
@@ -144,9 +146,7 @@ begin
       format(''%s — %s: provision the quarter''''s Support at Home budget; %s was not debited'', s.client_name, s.shift_date, v_debit_amt));
   end if;
 
-  -- ---- SUBCONTRACTOR REMITTANCE: per shift ----');
-  if v_step = v_new then raise exception 'bill_completed_shift patch: no-budget anchor not found'; end if;
-  v_new := v_step;
+  -- ---- SUBCONTRACTOR REMITTANCE: per shift ----', 'bill_completed_shift patch: no-budget');
 
   execute v_new;
 end $$;
@@ -156,12 +156,11 @@ do $$
 declare
   v_def text := pg_get_functiondef('public.tg_shift_funding_commit()'::regprocedure);
   v_new text := v_def;
-  v_step text;
 begin
   if position('_shift_budget_target' in v_def) > 0 then
     return;  -- already patched
   end if;
-  v_step := replace(v_new, '      v_code := public.ndis_item_bucket_code(new.ndis_support_item_number);
+  v_new := pg_temp._s03_swap(v_new, '      v_code := public.ndis_item_bucket_code(new.ndis_support_item_number);
       select b.id into v_bucket from public.funding_buckets b
       where b.client_id = new.client_id and b.segment = coalesce(new.segment, ''ndis'')
         and coalesce(b.is_active, true)
@@ -170,9 +169,102 @@ begin
       -- The same bucket and amount billing will debit (20261224003700), so the commit is released in full.
       select t.bucket_id, t.amount into v_bucket, v_est
         from public._shift_budget_target(new.tenant_id, new.client_id, coalesce(new.segment, ''ndis''), v_code,
-                                         new.service_type, new.shift_date, v_hours, new.unit_price, v_est) t;');
-  if v_step = v_new then raise exception 'tg_shift_funding_commit patch: bucket anchor not found'; end if;
-  v_new := v_step;
+                                         new.service_type, new.shift_date, v_hours, new.unit_price, v_est) t;', 'tg_shift_funding_commit patch: bucket');
+  execute v_new;
+end $$;
+
+-- ---- _shift_charge_target: the budget's own target ----------------------------------------------------------
+-- The reconciliation (20260929090200) keeps a shift's net budget debit equal to its target, and bill_completed_shift
+-- runs it straight after posting the debit. Its target was the billed line total, so it reversed the subsidy debit and
+-- re-posted the full price. The target now also carries budget_target: per live line, the amount _shift_budget_target
+-- gives for the part of the line attendance supports (the subsidy for Support at Home, the gross otherwise), and
+-- budget_bucket_id: the Support at Home bucket for the shift's quarter and service (null for anyone else). The
+-- remittance still follows the gross target.
+do $$
+declare
+  v_def text := pg_get_functiondef('public._shift_charge_target(uuid)'::regprocedure);
+  v_new text := v_def;
+begin
+  if position('budget_target' in v_def) > 0 then
+    return;  -- already patched
+  end if;
+  v_new := pg_temp._s03_swap(v_new, '  v_invoice uuid; v_lines int := 0;', '  v_invoice uuid; v_lines int := 0;
+  sh record; v_btarget numeric := 0; v_bbucket uuid;', '_shift_charge_target patch: declare');
+
+  v_new := pg_temp._s03_swap(v_new, '  v_left := v_supported;
+  for r in', '  v_left := v_supported;
+  -- The shift, for the budget amount of each line (20261224003700).
+  select cs.tenant_id, cs.client_id, coalesce(cs.segment, ''ndis'') as segment, cs.service_type, cs.shift_date
+    into sh from public.client_shifts cs where cs.id = _shift_id;
+  select t.bucket_id into v_bbucket
+    from public._shift_budget_target(sh.tenant_id, sh.client_id, sh.segment, null, sh.service_type, sh.shift_date,
+                                     0, null, 0) t
+   where t.basis <> ''gross'';
+  for r in', '_shift_charge_target patch: shift');
+
+  v_new := pg_temp._s03_swap(v_new, '      v_target := v_target + case when v_supported > 0 then coalesce(r.invoice_total, 0) else 0 end;
+      continue;', '      v_target := v_target + case when v_supported > 0 then coalesce(r.invoice_total, 0) else 0 end;
+      v_btarget := v_btarget + case when v_supported > 0 then coalesce(r.invoice_total, 0) else 0 end;
+      continue;', '_shift_charge_target patch: legacy');
+
+  v_new := pg_temp._s03_swap(v_new, '      v_target := v_target + round(v_part * r.unit_price, 2);', '      v_target := v_target + round(v_part * r.unit_price, 2);
+      v_btarget := v_btarget + (select t.amount
+        from public._shift_budget_target(sh.tenant_id, sh.client_id, sh.segment, null, sh.service_type, sh.shift_date,
+                                         v_part, r.unit_price, round(v_part * r.unit_price, 2)) t);', '_shift_charge_target patch: hourly');
+
+  v_new := pg_temp._s03_swap(v_new, '      v_target := v_target + case when v_supported > 0 then round(r.quantity * r.unit_price, 2) else 0 end;', '      v_target := v_target + case when v_supported > 0 then round(r.quantity * r.unit_price, 2) else 0 end;
+      if v_supported > 0 then
+        v_btarget := v_btarget + (select t.amount
+          from public._shift_budget_target(sh.tenant_id, sh.client_id, sh.segment, null, sh.service_type, sh.shift_date,
+                                           r.quantity, r.unit_price, round(r.quantity * r.unit_price, 2)) t);
+      end if;', '_shift_charge_target patch: unit');
+
+  v_new := pg_temp._s03_swap(v_new, '''supported_hours'', v_supported, ''invoice_id'', v_invoice, ''lines'', v_lines);', '''supported_hours'', v_supported, ''invoice_id'', v_invoice, ''lines'', v_lines,
+                            ''budget_target'', round(v_btarget, 2), ''budget_bucket_id'', v_bbucket);', '_shift_charge_target patch: return');
+  execute v_new;
+end $$;
+
+-- ---- _reconcile_shift_charges: the budget follows budget_target -------------------------------------------------
+-- The budget part reconciles to budget_target instead of the gross target, and a Support at Home re-post goes to
+-- budget_bucket_id (the bucket for the shift's quarter and service); anyone else's re-post goes, as before, to the
+-- bucket the shift was last debited from. The remittance part and the billed_exceeds_attendance alert are unchanged.
+do $$
+declare
+  v_def text := pg_get_functiondef('public._reconcile_shift_charges(uuid,text,uuid)'::regprocedure);
+  v_new text := v_def;
+begin
+  if position('budget_target' in v_def) > 0 then
+    return;  -- already patched
+  end if;
+  v_new := pg_temp._s03_swap(v_new, '  v_client_name text; v_superseded boolean := false; v_rebill uuid;', '  v_client_name text; v_superseded boolean := false; v_rebill uuid;
+  v_btarget numeric;', '_reconcile_shift_charges patch: declare');
+
+  v_new := pg_temp._s03_swap(v_new, '  v_invoice := nullif(t->>''invoice_id'', '''')::uuid;
+', '  v_invoice := nullif(t->>''invoice_id'', '''')::uuid;
+  -- What the budget is drawn by (20261224003700): the Support at Home subsidy, else the gross target.
+  v_btarget := coalesce((t->>''budget_target'')::numeric, v_target);
+', '_reconcile_shift_charges patch: target');
+
+  v_new := pg_temp._s03_swap(v_new, '  if v_budget_rows > 0 and v_budget_net <> v_target then', '  if v_budget_rows > 0 and v_budget_net <> v_btarget then', '_reconcile_shift_charges patch: compare');
+
+  v_new := pg_temp._s03_swap(v_new, '    if v_target > 0 then
+      select bl.funding_bucket_id into v_bucket from public.budget_ledger bl
+       where bl.shift_id = _shift_id and bl.entry_type = ''debit'' and bl.amount > 0
+         and bl.source_type in (''shift'', ''shift_rebill'')
+       order by bl.created_at desc, bl.id desc limit 1;', '    if v_btarget > 0 then
+      v_bucket := nullif(t->>''budget_bucket_id'', '''')::uuid;
+      if v_bucket is null then
+        select bl.funding_bucket_id into v_bucket from public.budget_ledger bl
+         where bl.shift_id = _shift_id and bl.entry_type = ''debit'' and bl.amount > 0
+           and bl.source_type in (''shift'', ''shift_rebill'')
+         order by bl.created_at desc, bl.id desc limit 1;
+      end if;', '_reconcile_shift_charges patch: rebill bucket');
+
+  v_new := pg_temp._s03_swap(v_new, '        (s.tenant_id, s.client_id, v_bucket, ''debit'', v_target, ''shift_rebill'',', '        (s.tenant_id, s.client_id, v_bucket, ''debit'', v_btarget, ''shift_rebill'',', '_reconcile_shift_charges patch: rebill amount');
+
+  v_new := pg_temp._s03_swap(v_new, '''ledger'', ''budget'', ''before'', v_budget_net, ''after'', v_target)', '''ledger'', ''budget'', ''before'', v_budget_net, ''after'', v_btarget)', '_reconcile_shift_charges patch: posted');
+
+  v_new := pg_temp._s03_swap(v_new, 'jsonb_build_object(''reason'', v_reason, ''target'', v_target,', 'jsonb_build_object(''reason'', v_reason, ''target'', v_target, ''budget_target'', v_btarget,', '_reconcile_shift_charges patch: audit');
   execute v_new;
 end $$;
 
