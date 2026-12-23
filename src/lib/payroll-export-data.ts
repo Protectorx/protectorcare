@@ -1,36 +1,57 @@
 // Reads what a payroll export needs: the APPROVED weekly timesheets in a period and the attendance
 // they cover, plus everything the SCHADS split depends on (tenant timezone, public holidays, sleepover
-// active periods, casual or permanent). Every read goes through orThrow: a failed read stops the
-// export, it is never treated as "no rows" (a pay file with a worker or a sleepover missing would
-// underpay without anyone noticing).
+// active periods, casual or permanent). Every read goes through orThrow and is paged: a failed or
+// truncated read stops the export, it is never treated as "no rows" (a pay file with a worker or a
+// sleepover missing would underpay without anyone noticing).
 //
-// Read only. Nothing is marked as exported: an export can be repeated, and the payroll system's own
-// "replace" import option is how a corrected file is loaded.
+// Which attendance an approved timesheet covers: exactly the rows the database counted. A worker's
+// week is submitted (submit_timesheet) and locked on approval (review_timesheet) over
+//   check_in >= week_start::timestamptz and check_in < (week_start + 7)::timestamptz,
+// which on the hosted database (session time zone UTC) is midnight UTC to midnight UTC. The export
+// uses the same bounds, and then checks each approved week against the hours and record count that
+// were approved (worker_timesheets.total_hours / line_count). Any difference (an edit after
+// approval, or a database that does not run in UTC) is returned in `mismatches`, and the UI refuses
+// to write a file until it is resolved.
+//
+// Read only. Nothing is marked as exported, so the same weeks can be exported twice if two periods
+// overlap: the audit log records each export (format, period, totals) to check against.
 
 import { dbUntyped } from "@/integrations/supabase/db";
 import { orThrow } from "@/lib/db-result";
 import { fetchHolidayDates, jurisdictionFromTimezone } from "@/lib/holidays";
-import { makeLocalParts, weekIndexFor, type CategoriseContext, type ExportWorker } from "@/lib/payroll-export";
+import type { CategoriseContext, ExportWorker } from "@/lib/payroll-export";
+
+export interface WeekMismatch {
+  employeeName: string;
+  weekStart: string;
+  approvedHours: number;
+  approvedRecords: number;
+  foundHours: number;
+  foundRecords: number;
+}
 
 export interface PayrollExportData {
   workers: ExportWorker[];
   ctx: CategoriseContext;
+  /** Approved weeks whose attendance no longer matches what was approved. Blocks the file. */
+  mismatches: WeekMismatch[];
   /** Timesheets in the period that are not approved (left out of the file). */
   notApproved: Array<{ employeeName: string; weekStart: string; status: string }>;
+  /** Closed attendance in the period that no timesheet covers (not in the file). */
+  noTimesheet: Array<{ employeeName: string; records: number; hours: number }>;
   /** Workers with an approved timesheet who are not paid through this payroll. */
   excluded: Array<{ employeeName: string; reason: string }>;
-  /** Pay ProtectorCare tracks that the file does not carry: enter it in the payroll system. */
+  /** Pay ProtectorCare tracks that the file does not carry, for anyone in the organisation. */
   notInFile: {
     cancellationPay: Array<{ employeeName: string; shiftDate: string; hours: number }>;
     leave: Array<{ employeeName: string; type: string; startDate: string; endDate: string }>;
     travel: Array<{ employeeName: string; km: number }>;
   };
-  /** True when the browser's timezone is not the organisation's: sleepover bands use the browser's clock. */
-  browserTimeZoneDiffers: boolean;
 }
 
 const PAGE = 1000;
 const ID_CHUNK = 100;
+const DAY_MS = 86400000;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Client = any;
@@ -54,8 +75,10 @@ function chunks<T>(xs: T[], n: number): T[][] {
   return out;
 }
 
-const addDays = (ymd: string, n: number) =>
-  new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+const addDays = (ymd: string, n: number) => new Date(Date.parse(`${ymd}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+/** The database's week bounds: week_start::timestamptz in a UTC session. */
+const weekStartMs = (ymd: string) => Date.parse(`${ymd}T00:00:00Z`);
+const r2 = (n: number) => Math.round(n * 100) / 100;
 
 export async function loadPayrollExportData(
   tenantId: string,
@@ -73,120 +96,151 @@ export async function loadPayrollExportData(
 
   // Timesheets are weekly: a week belongs to the period when it STARTS inside it.
   const sheets = await allRows((from, to) => client.from("worker_timesheets")
-    .select("id, employee_id, week_start, status")
+    .select("id, employee_id, week_start, status, total_hours, line_count")
     .eq("tenant_id", tenantId)
     .gte("week_start", periodStart)
     .lte("week_start", periodEnd)
     .order("week_start").order("id").range(from, to), "the timesheets for the period");
 
-  const empIds = [...new Set(sheets.map((s) => String(s.employee_id)))];
+  // The attendance window: every week in the period, and at least the period's own days.
+  const lastWeekStart = sheets.map((s) => String(s.week_start)).sort().pop() ?? periodStart;
+  const windowEnd = addDays(lastWeekStart > periodEnd ? lastWeekStart : periodEnd, 7);
+  const att = await allRows((from, to) => client.from("client_attendance")
+    .select("id, employee_id, shift_id, check_in, check_out, worked_hours, is_demo_data, client_shifts:shift_id(is_sleepover, is_broken_shift)")
+    .eq("tenant_id", tenantId)
+    .gte("check_in", `${periodStart}T00:00:00Z`)
+    .lt("check_in", `${windowEnd}T00:00:00Z`)
+    .order("check_in").order("id").range(from, to), "the attendance for the period");
+
+  // Names and payroll details for everyone the export mentions.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const employees = new Map<string, any>();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const mapping = new Map<string, any>();
-  for (const ids of chunks(empIds, ID_CHUNK)) {
-    const rows = orThrow(await client.from("employees")
-      .select("id, full_name, external_id, email, schads_employment_type, subcontractor_entity_id")
-      .eq("tenant_id", tenantId).in("id", ids), "the workers on the timesheets") ?? [];
-    for (const e of rows) employees.set(String(e.id), e);
-    const maps = orThrow(await client.from("schads_worker_mapping")
-      .select("employee_id, employment_type")
-      .eq("tenant_id", tenantId).eq("status", "confirmed").in("employee_id", ids),
-      "the confirmed worker classifications") ?? [];
-    for (const m of maps) mapping.set(String(m.employee_id), m);
-  }
+  const loadEmployees = async (ids: string[]) => {
+    const missing = ids.filter((id) => !employees.has(id));
+    for (const part of chunks([...new Set(missing)], ID_CHUNK)) {
+      const rows = await allRows((from, to) => client.from("employees")
+        .select("id, full_name, external_id, email, schads_employment_type, subcontractor_entity_id, is_demo_data")
+        .eq("tenant_id", tenantId).in("id", part).order("id").range(from, to), "the workers");
+      for (const e of rows) employees.set(String(e.id), e);
+    }
+  };
+  await loadEmployees([...sheets.map((s) => String(s.employee_id)), ...att.map((a) => String(a.employee_id))]);
   const nameOf = (id: string) => employees.get(id)?.full_name || "Unknown worker";
 
   const notApproved = sheets.filter((s) => s.status !== "approved")
     .map((s) => ({ employeeName: nameOf(String(s.employee_id)), weekStart: String(s.week_start), status: String(s.status) }));
   const excluded: PayrollExportData["excluded"] = [];
+  const exclude = (name: string, reason: string) => {
+    if (!excluded.some((x) => x.employeeName === name && x.reason === reason)) excluded.push({ employeeName: name, reason });
+  };
 
-  // Approved weeks per worker, in date order.
-  const weeksByEmp = new Map<string, Array<{ timesheetId: string; weekStart: string }>>();
+  // Which rows each timesheet covers, by the database's bounds.
+  const sheetsByEmp = new Map<string, Array<{ id: string; weekStart: string; status: string; totalHours: number; lineCount: number }>>();
   for (const s of sheets) {
-    if (s.status !== "approved") continue;
     const id = String(s.employee_id);
-    const e = employees.get(id);
-    if (!e) {
-      excluded.push({ employeeName: "Unknown worker", reason: `timesheet for the week of ${s.week_start} has no worker record in this organisation` });
-      continue;
-    }
-    // A subcontractor's workers are paid by their subcontractor, never through this payroll.
-    if (e.subcontractor_entity_id) {
-      if (!excluded.some((x) => x.employeeName === e.full_name && x.reason.startsWith("paid by"))) {
-        excluded.push({ employeeName: e.full_name, reason: "paid by their subcontractor" });
-      }
-      continue;
-    }
-    const list = weeksByEmp.get(id) ?? [];
-    list.push({ timesheetId: String(s.id), weekStart: String(s.week_start) });
-    weeksByEmp.set(id, list);
+    const list = sheetsByEmp.get(id) ?? [];
+    list.push({ id: String(s.id), weekStart: String(s.week_start), status: String(s.status),
+      totalHours: Number(s.total_hours ?? 0), lineCount: Number(s.line_count ?? 0) });
+    sheetsByEmp.set(id, list);
   }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const sheetFor = (a: any) => {
+    const t = Date.parse(String(a.check_in));
+    if (!Number.isFinite(t)) return null;
+    return (sheetsByEmp.get(String(a.employee_id)) ?? [])
+      .find((s) => t >= weekStartMs(s.weekStart) && t < weekStartMs(s.weekStart) + 7 * DAY_MS) ?? null;
+  };
 
-  const payIds = [...weeksByEmp.keys()];
-  const local = makeLocalParts(timeZone);
+  // Attendance no timesheet covers (any status): not in the file, and said so.
+  const uncovered = new Map<string, { records: number; hours: number }>();
+  for (const a of att) {
+    if (a.check_out == null || a.is_demo_data === true) continue;
+    if (sheetFor(a)) continue;
+    const id = String(a.employee_id);
+    const cur = uncovered.get(id) ?? { records: 0, hours: 0 };
+    cur.records += 1;
+    cur.hours = r2(cur.hours + Number(a.worked_hours ?? 0));
+    uncovered.set(id, cur);
+  }
+  const noTimesheet = [...uncovered.entries()]
+    .filter(([id]) => !employees.get(id)?.is_demo_data && !employees.get(id)?.subcontractor_entity_id)
+    .map(([id, v]) => ({ employeeName: nameOf(id), ...v }))
+    .sort((a, b) => a.employeeName.localeCompare(b.employeeName));
+
+  // Approved weeks, checked against what was approved, then the payable rows.
+  const mismatches: WeekMismatch[] = [];
   const workers: ExportWorker[] = [];
   const sleepoverShiftIds = new Set<string>();
-  if (payIds.length) {
-    const allWeekStarts = [...weeksByEmp.values()].flat().map((w) => w.weekStart).sort();
-    // A generous UTC window; each row is then placed by its tenant-local check-in date.
-    const fromTs = `${addDays(allWeekStarts[0], -1)}T00:00:00Z`;
-    const toTs = `${addDays(allWeekStarts[allWeekStarts.length - 1], 8)}T00:00:00Z`;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const att: any[] = [];
-    for (const ids of chunks(payIds, ID_CHUNK)) {
-      att.push(...await allRows((from, to) => client.from("client_attendance")
-        .select("id, employee_id, shift_id, check_in, check_out, worked_hours, is_demo_data, client_shifts:shift_id(is_sleepover, is_broken_shift)")
-        .eq("tenant_id", tenantId)
-        .in("employee_id", ids)
-        .gte("check_in", fromTs)
-        .lt("check_in", toTs)
-        .not("check_out", "is", null)
-        .order("check_in").order("id").range(from, to), "the attendance for the approved timesheets"));
-    }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const mapping = new Map<string, any>();
+  const payIds: string[] = [];
+  for (const [id, list] of sheetsByEmp) {
+    if (!list.some((s) => s.status === "approved")) continue;
+    const e = employees.get(id);
+    if (!e) { exclude("Unknown worker", "an approved timesheet has no worker record in this organisation"); continue; }
+    if (e.is_demo_data) { exclude(e.full_name, "demo worker"); continue; }
+    // A subcontractor's workers are paid by their subcontractor, never through this payroll.
+    if (e.subcontractor_entity_id) { exclude(e.full_name, "paid by their subcontractor"); continue; }
+    payIds.push(id);
+  }
+  for (const part of chunks(payIds, ID_CHUNK)) {
+    const maps = await allRows((from, to) => client.from("schads_worker_mapping")
+      .select("employee_id, employment_type")
+      .eq("tenant_id", tenantId).eq("status", "confirmed").in("employee_id", part)
+      .order("employee_id").range(from, to), "the confirmed worker classifications");
+    for (const m of maps) mapping.set(String(m.employee_id), m);
+  }
 
-    for (const id of payIds) {
-      const e = employees.get(id);
-      const weeks = (weeksByEmp.get(id) ?? []).sort((a, b) => a.weekStart.localeCompare(b.weekStart));
-      const starts = weeks.map((w) => w.weekStart);
-      const byWeek = weeks.map((w) => ({ ...w, attendance: [] as ExportWorker["weeks"][number]["attendance"] }));
-      for (const a of att) {
-        if (String(a.employee_id) !== id) continue;
-        if (a.is_demo_data === true) continue; // never pay demo/seeded attendance
-        const lp = local(String(a.check_in));
-        if (!lp) continue;
-        const wi = weekIndexFor(lp.date, starts);
-        if (wi < 0) continue; // not in an approved week of this worker
-        const isSleepover = !!a.client_shifts?.is_sleepover;
-        if (isSleepover && a.shift_id) sleepoverShiftIds.add(String(a.shift_id));
-        byWeek[wi].attendance.push({
-          shiftId: a.shift_id ? String(a.shift_id) : null,
-          checkIn: String(a.check_in),
-          checkOut: String(a.check_out),
-          workedHours: Number(a.worked_hours ?? 0),
-          isSleepover,
-          isBrokenShift: !!a.client_shifts?.is_broken_shift,
-        });
-      }
-      const employmentType = mapping.get(id)?.employment_type
-        ?? (String(e?.schads_employment_type || "").toLowerCase() === "casual" ? "casual" : "full_time_part_time");
-      workers.push({
-        employeeId: id,
-        fullName: e?.full_name || "Unknown worker",
-        payrollId: e?.external_id ? String(e.external_id) : null,
-        email: e?.email ?? null,
-        isCasual: employmentType === "casual",
-        weeks: byWeek,
+  for (const id of payIds) {
+    const e = employees.get(id);
+    const approved = (sheetsByEmp.get(id) ?? []).filter((s) => s.status === "approved")
+      .sort((a, b) => a.weekStart.localeCompare(b.weekStart));
+    const weeks = approved.map((s) => ({ timesheetId: s.id, weekStart: s.weekStart, attendance: [] as ExportWorker["weeks"][number]["attendance"] }));
+    const found = approved.map(() => ({ records: 0, hours: 0 }));
+    for (const a of att) {
+      if (String(a.employee_id) !== id) continue;
+      const s = sheetFor(a);
+      const wi = s ? approved.findIndex((x) => x.id === s.id) : -1;
+      if (wi < 0) continue;
+      // What the database counted for the week: every row, open or demo included.
+      found[wi].records += 1;
+      found[wi].hours += Number(a.worked_hours ?? 0);
+      if (a.check_out == null || a.is_demo_data === true) continue; // not payable
+      const isSleepover = !!a.client_shifts?.is_sleepover;
+      if (isSleepover && a.shift_id) sleepoverShiftIds.add(String(a.shift_id));
+      weeks[wi].attendance.push({
+        shiftId: a.shift_id ? String(a.shift_id) : null,
+        checkIn: String(a.check_in),
+        checkOut: String(a.check_out),
+        workedHours: Number(a.worked_hours ?? 0),
+        isSleepover,
+        isBrokenShift: !!a.client_shifts?.is_broken_shift,
       });
     }
+    approved.forEach((s, wi) => {
+      if (found[wi].records !== s.lineCount || Math.abs(found[wi].hours - s.totalHours) > 0.005) {
+        mismatches.push({ employeeName: e.full_name, weekStart: s.weekStart, approvedHours: r2(s.totalHours),
+          approvedRecords: s.lineCount, foundHours: r2(found[wi].hours), foundRecords: found[wi].records });
+      }
+    });
+    const employmentType = mapping.get(id)?.employment_type
+      ?? (String(e?.schads_employment_type || "").toLowerCase() === "casual" ? "casual" : "full_time_part_time");
+    workers.push({
+      employeeId: id,
+      fullName: e?.full_name || "Unknown worker",
+      payrollId: e?.external_id ? String(e.external_id) : null,
+      email: e?.email ?? null,
+      isCasual: employmentType === "casual",
+      weeks,
+    });
   }
   workers.sort((a, b) => a.fullName.localeCompare(b.fullName));
 
   const sleepoverPeriodsByShift = new Map<string, Array<{ start_ts: string; end_ts: string | null }>>();
-  for (const ids of chunks([...sleepoverShiftIds], ID_CHUNK)) {
-    const rows = orThrow(await client.from("sleepover_periods")
-      .select("shift_id, start_ts, end_ts").in("shift_id", ids).not("end_ts", "is", null),
-      "the sleepover active periods") ?? [];
+  for (const part of chunks([...sleepoverShiftIds], ID_CHUNK)) {
+    const rows = await allRows((from, to) => client.from("sleepover_periods")
+      .select("id, shift_id, start_ts, end_ts").in("shift_id", part).not("end_ts", "is", null)
+      .order("id").range(from, to), "the sleepover active periods");
     for (const r of rows) {
       const list = sleepoverPeriodsByShift.get(String(r.shift_id)) ?? [];
       list.push({ start_ts: String(r.start_ts), end_ts: r.end_ts == null ? null : String(r.end_ts) });
@@ -194,44 +248,30 @@ export async function loadPayrollExportData(
     }
   }
 
-  // The last week can run 6 days past the period end, and a sleepover's last night one more.
-  const lastWeekStart = [...weeksByEmp.values()].flat().map((w) => w.weekStart).sort().pop() ?? periodEnd;
-  const holidays = await fetchHolidayDates(jurisdictionFromTimezone(timeZone), periodStart,
-    addDays(lastWeekStart > periodEnd ? lastWeekStart : periodEnd, 8), client);
+  // A sleepover on the window's last night runs one day past it.
+  const holidays = await fetchHolidayDates(jurisdictionFromTimezone(timeZone), periodStart, addDays(windowEnd, 1), client);
 
-  // What the file does not carry, for the workers in it.
+  // What the file does not carry, for anyone in the organisation.
   const notInFile: PayrollExportData["notInFile"] = { cancellationPay: [], leave: [], travel: [] };
-  const lastDay = addDays(lastWeekStart > periodEnd ? lastWeekStart : periodEnd, 6);
-  for (const ids of chunks(payIds, ID_CHUNK)) {
-    const cp = orThrow(await client.from("cancellation_pay_items")
-      .select("employee_id, hours, shift_date")
-      .eq("tenant_id", tenantId).eq("status", "pending").in("employee_id", ids).lte("shift_date", lastDay),
-      "the pending cancelled-shift pay") ?? [];
-    for (const r of cp) notInFile.cancellationPay.push({ employeeName: nameOf(String(r.employee_id)), shiftDate: String(r.shift_date), hours: Number(r.hours ?? 0) });
-    const lv = orThrow(await client.from("leave_requests")
-      .select("employee_id, type, start_date, end_date")
-      .eq("tenant_id", tenantId).eq("status", "approved").in("employee_id", ids)
-      .lte("start_date", lastDay).gte("end_date", periodStart),
-      "the approved leave") ?? [];
-    for (const r of lv) notInFile.leave.push({ employeeName: nameOf(String(r.employee_id)), type: String(r.type ?? "leave"), startDate: String(r.start_date), endDate: String(r.end_date) });
-    const km = orThrow(await client.from("km_reimbursements")
-      .select("employee_id, distance_km")
-      .eq("tenant_id", tenantId).eq("added_to_payroll", false).in("employee_id", ids),
-      "the pending travel claims") ?? [];
-    const kmByEmp = new Map<string, number>();
-    for (const r of km) kmByEmp.set(String(r.employee_id), (kmByEmp.get(String(r.employee_id)) ?? 0) + Number(r.distance_km ?? 0));
-    for (const [id, total] of kmByEmp) if (total > 0) notInFile.travel.push({ employeeName: nameOf(id), km: Math.round(total * 10) / 10 });
-  }
+  const lastDay = addDays(windowEnd, -1);
+  const cp = await allRows((from, to) => client.from("cancellation_pay_items")
+    .select("id, employee_id, hours, shift_date")
+    .eq("tenant_id", tenantId).eq("status", "pending").lte("shift_date", lastDay)
+    .order("shift_date").order("id").range(from, to), "the pending cancelled-shift pay");
+  const lv = await allRows((from, to) => client.from("leave_requests")
+    .select("id, employee_id, type, start_date, end_date")
+    .eq("tenant_id", tenantId).eq("status", "approved").lte("start_date", lastDay).gte("end_date", periodStart)
+    .order("start_date").order("id").range(from, to), "the approved leave");
+  const km = await allRows((from, to) => client.from("km_reimbursements")
+    .select("id, employee_id, distance_km")
+    .eq("tenant_id", tenantId).eq("added_to_payroll", false)
+    .order("id").range(from, to), "the pending travel claims");
+  await loadEmployees([...cp, ...lv, ...km].map((r) => String(r.employee_id)));
+  for (const r of cp) notInFile.cancellationPay.push({ employeeName: nameOf(String(r.employee_id)), shiftDate: String(r.shift_date), hours: Number(r.hours ?? 0) });
+  for (const r of lv) notInFile.leave.push({ employeeName: nameOf(String(r.employee_id)), type: String(r.type ?? "leave"), startDate: String(r.start_date), endDate: String(r.end_date) });
+  const kmByEmp = new Map<string, number>();
+  for (const r of km) kmByEmp.set(String(r.employee_id), (kmByEmp.get(String(r.employee_id)) ?? 0) + Number(r.distance_km ?? 0));
+  for (const [id, total] of kmByEmp) if (total > 0) notInFile.travel.push({ employeeName: nameOf(id), km: Math.round(total * 10) / 10 });
 
-  let browserTz = "";
-  try { browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { /* unknown */ }
-
-  return {
-    workers,
-    ctx: { timeZone, holidays, sleepoverPeriodsByShift },
-    notApproved,
-    excluded,
-    notInFile,
-    browserTimeZoneDiffers: sleepoverShiftIds.size > 0 && !!browserTz && browserTz !== timeZone,
-  };
+  return { workers, ctx: { timeZone, holidays, sleepoverPeriodsByShift }, mismatches, notApproved, noTimesheet, excluded, notInFile };
 }

@@ -12,7 +12,7 @@ import {
   brokenShiftAllowanceFor, type SchadsRate,
 } from "@/lib/schads-engine";
 import {
-  categoriseWorker, roundUnits, weekIndexFor, PAY_CATEGORIES, PAY_CATEGORY_ORDER,
+  categoriseWorker, roundUnits, sleepoverBandsByDateInZone, PAY_CATEGORIES, PAY_CATEGORY_ORDER,
   type ExportAttendance, type ExportWorker, type PayLine, type CategoriseContext,
 } from "@/lib/payroll-export";
 
@@ -246,6 +246,35 @@ describe("categoriseWorker: sleepovers", () => {
   });
 });
 
+describe("sleepover banding is in the organisation's timezone, not the browser's", () => {
+  it("matches the engine's banding when the two timezones are the same, across a daylight-saving change", () => {
+    // Fixed-seed periods over Sydney's DST start (Sun 4 Oct 2026, 02:00 -> 03:00) and ordinary nights.
+    let seed = 7;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    for (let i = 0; i < 400; i++) {
+      const base = Date.parse(i % 2 ? "2026-10-03T08:00:00Z" : "2026-07-10T08:00:00Z") + Math.floor(rnd() * 20 * 3600) * 1000;
+      const periods = [0, 1, 2].map((k) => {
+        const s = base + k * 3 * 3600000 + Math.floor(rnd() * 3600) * 1000;
+        return { start_ts: new Date(s).toISOString(), end_ts: new Date(s + Math.floor(rnd() * 150 * 60) * 1000).toISOString() };
+      });
+      expect(Object.fromEntries(sleepoverBandsByDateInZone(periods, TZ))).toEqual(Object.fromEntries(computeSleepoverActiveBandsByDate(periods)));
+    }
+  });
+
+  it("bands a Sydney night in Perth time for a Perth organisation, whatever the browser's timezone", () => {
+    // 23:15 Sat to 00:45 Sun in Sydney (AEST, UTC+10) is 21:15 to 22:45 Sat in Perth (UTC+8).
+    const periods = [{ start_ts: "2026-07-11T13:15:00Z", end_ts: "2026-07-11T14:45:00Z" }];
+    const r = sleepoverBandsByDateInZone(periods, "Australia/Perth");
+    expect([...r.entries()]).toEqual([["2026-07-11", { nightHours: 0, eveningHours: 1.5, normalHours: 0, totalHours: 1.5 }]]);
+    const w = categoriseWorker(worker([{ weekStart: MON, attendance: [{ shiftId: "s", checkIn: "2026-07-11T12:00:00Z",
+      checkOut: "2026-07-11T21:00:00Z", workedHours: 9, isSleepover: true, isBrokenShift: false }] }]),
+      ctx({ timeZone: "Australia/Perth", sleepoverPeriodsByShift: new Map([["s", periods]]) }));
+    expect(units(w.lines, "saturday")).toBeCloseTo(1.5, 10);
+    expect(units(w.lines, "sunday")).toBe(0);
+    expect(units(w.lines, "evening_loading")).toBeCloseTo(1.5, 10);
+  });
+});
+
 describe("categoriseWorker: broken shifts are one allowance per day", () => {
   it("two engagements with a gap over 60 minutes: one break", () => {
     const r = categoriseWorker(worker([{ weekStart: MON, attendance: [row(MON, "07:00", "09:00", 2), row(MON, "15:00", "18:00", 3)] }]), ctx());
@@ -286,6 +315,15 @@ describe("categoriseWorker: weekly overtime top-up", () => {
     expect(units(r.lines, "weekly_overtime_topup")).toBe(0);
     expect(units(r.lines, "overtime_first_2h")).toBeCloseTo(2, 10);
   });
+  it("gives the same top-up hours the pay run adds for a one-week period", () => {
+    // The pay run (payroll-engine.ts): missing OT = sum of weekly excess over 38h - daily OT booked,
+    // paid at base x overtime_first_2h_multiplier. For one week the two agree on the hours.
+    const att = [0, 1, 2, 3, 4, 5].map((d) => row(addDays(MON, d), "08:00", "15:00", 7));
+    const r = categoriseWorker(worker([{ weekStart: MON, attendance: att }]), ctx());
+    const payRunMissingOt = Math.max(0, 42 - 38) - 0;
+    const topUp = r.lines.filter((l) => l.category === "weekly_overtime_topup");
+    expect(priceLines(topUp, FTPT, false)).toBeCloseTo(payRunMissingOt * FTPT.base_hourly_rate * FTPT.overtime_first_2h_multiplier, 6);
+  });
   it("is worked out per approved week, not netted across the period", () => {
     const heavy = [0, 1, 2, 3, 4, 5].map((d) => row(addDays(MON, d), "08:00", "15:00", 7)); // 42h, no OT
     const otWeek = [7, 8].map((d) => row(addDays(MON, d), "06:00", "18:00", 12));          // 24h, 8.8h daily OT
@@ -313,11 +351,6 @@ describe("helpers", () => {
     expect(roundUnits("ordinary", 7.6049)).toBe(7.6);
     expect(roundUnits("evening_loading", 0.125)).toBe(0.13);
     expect(roundUnits("sleepover_allowance", 1)).toBe(1);
-  });
-  it("weekIndexFor finds the 7-day window a date falls in", () => {
-    expect(weekIndexFor("2026-07-12", ["2026-07-06", "2026-07-13"])).toBe(0);
-    expect(weekIndexFor("2026-07-13", ["2026-07-06", "2026-07-13"])).toBe(1);
-    expect(weekIndexFor("2026-07-20", ["2026-07-06", "2026-07-13"])).toBe(-1);
   });
   it("every category has a group from the brief and a unit", () => {
     for (const c of PAY_CATEGORY_ORDER) {
@@ -397,6 +430,32 @@ describe("buildPayrollFile: Employment Hero timesheet upload", () => {
     const r = buildPayrollFile("employment_hero", data, ehMapping(), PERIOD);
     expect(r.content).toBeNull();
     expect(r.errors.join(" ")).toMatch(/formula/);
+  });
+
+  it("merges two categories mapped to the same pay category into one line per worker and date", () => {
+    const m = ehMapping();
+    m.weekly_overtime_topup = { item: "PC-overtime_first_2h", casualItem: "PC-overtime_first_2h-CAS" };
+    const w = worker([{ weekStart: MON, attendance: [0, 1, 2, 3, 4].map((d) => row(addDays(MON, d), "08:00", "16:00", 8))
+      .concat([row(addDays(MON, 5), "06:00", "16:00", 10)]) }], { payrollId: "EMP-9" });
+    const r = buildPayrollFile("employment_hero", [{ worker: w, lines: categoriseWorker(w, ctx()).lines }], m, PERIOD);
+    expect(r.errors).toEqual([]);
+    const sat = r.content!.split("\r\n").filter((l) => l.startsWith("EMP-9,11/07/2026,") && l.includes("PC-overtime_first_2h"));
+    // 50h, 4.4h of it daily OT: 7.6h weekly top-up on Saturday, merged with that day's 2h of daily OT.
+    expect(sat).toEqual(['EMP-9,11/07/2026,9.6,PC-overtime_first_2h,"ProtectorCare: Overtime, first 2 hours; Weekly overtime top-up (over 38h)"']);
+    const fri = r.content!.split("\r\n").filter((l) => l.startsWith("EMP-9,10/07/2026,") && l.includes("PC-overtime_first_2h"));
+    expect(fri).toEqual(['EMP-9,10/07/2026,0.4,PC-overtime_first_2h,"ProtectorCare: Overtime, first 2 hours"']);
+    expect(r.totals.weekly_overtime_topup).toBe(7.6);
+    expect(r.totals.overtime_first_2h).toBe(4);
+  });
+
+  it("merges same-item lines into one, adding the units and naming both categories", () => {
+    const m = ehMapping();
+    m.evening_loading = { item: "LOADING" };
+    m.night_loading = { item: "LOADING" };
+    const w = worker([{ weekStart: MON, attendance: [row(MON, "20:00", "02:00", 6)] }], { payrollId: "EMP-8" });
+    const r = buildPayrollFile("employment_hero", [{ worker: w, lines: categoriseWorker(w, ctx()).lines }], m, PERIOD);
+    const lines = r.content!.split("\r\n").filter((l) => l.includes("LOADING"));
+    expect(lines).toEqual(["EMP-8,06/07/2026,6,LOADING,ProtectorCare: Evening loading hours (18:00-24:00); Night loading hours (00:00-06:00)"]);
   });
 
   it("falls back to the permanent item when no casual item is set", () => {

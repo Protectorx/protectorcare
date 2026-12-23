@@ -25,6 +25,8 @@
 //     time once (the pay run prices each row, so a second row would pay the night twice);
 //   - hours over 38 in a timesheet week that were not already daily overtime are exported per week
 //     as "weekly overtime top-up" units (the pay run nets the excess across the whole pay period);
+//   - sleepover active time is banded in the organisation's timezone (the pay run uses the browser's
+//     clock, which is wrong when payroll is run from another state);
 //   - paid leave, cancelled-shift pay and travel reimbursements are NOT in the file: payroll systems
 //     hold leave themselves, and the other two are tracked as paid/unpaid in ProtectorCare. The UI
 //     lists what is pending so it is not missed.
@@ -33,8 +35,8 @@
 // in `warnings`, never guessed.
 
 import {
-  getDayType, computeLoadingMinutes, computeBrokenShiftTier, computeSleepoverActiveBandsByDate,
-  type DayType,
+  getDayType, computeLoadingMinutes, computeBrokenShiftTier,
+  type DayType, type SleepoverActiveBands,
 } from "@/lib/schads-engine";
 import { RATES } from "@/lib/rates-engine";
 import { csvCell } from "@/lib/csv";
@@ -89,7 +91,7 @@ export const PAY_CATEGORIES: Record<PayCategory, PayCategoryInfo> = {
   overtime_after_2h: { label: "Overtime, after 2 hours", group: "overtime", unit: "hours",
     paysAs: "the overtime rate after two hours (200%)", defaultItem: "Overtime 2.0x" },
   weekly_overtime_topup: { label: "Weekly overtime top-up (over 38h)", group: "overtime", unit: "hours",
-    paysAs: "the difference between overtime and the rate already paid: these hours are also in the hours lines",
+    paysAs: "only the overtime premium: these hours are already in the hours lines above. (ProtectorCare's own pay run currently adds 150% of the base rate for them.)",
     defaultItem: "Weekly Overtime Top-up" },
   sleepover_allowance: { label: "Sleepover allowance", group: "allowance", unit: "each",
     paysAs: "one sleepover allowance per unit", defaultItem: "Sleepover Allowance" },
@@ -187,18 +189,69 @@ export function makeLocalParts(timeZone: string): (iso: string) => { date: strin
   };
 }
 
-/** Days between two YYYY-MM-DD dates (b - a). */
-function dayDiff(a: string, b: string): number {
-  return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
-}
-
-/** The timesheet week (index into weeks) a local date falls in, or -1. */
-export function weekIndexFor(date: string, weekStarts: string[]): number {
-  for (let i = 0; i < weekStarts.length; i++) {
-    const d = dayDiff(weekStarts[i], date);
-    if (d >= 0 && d < 7) return i;
+/**
+ * Sleepover active time per tenant-local DATE, banded in the tenant's timezone. The same rule as the
+ * engine's computeSleepoverActiveBandsByDate (each closed period split at local midnight, each piece
+ * banded by its whole-minute clock times, 2-decimal hours per date), but in `timeZone` rather than
+ * the browser's clock, so an export run from another state bands the night correctly.
+ */
+export function sleepoverBandsByDateInZone(
+  periods: Array<{ start_ts: string; end_ts: string | null }>,
+  timeZone: string,
+): Map<string, SleepoverActiveBands> {
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+  });
+  const parts = (ms: number) => {
+    const p = fmt.formatToParts(new Date(ms));
+    const g = (t: string) => Number(p.find((x) => x.type === t)?.value ?? "0");
+    const hour = g("hour") === 24 ? 0 : g("hour");
+    return { y: g("year"), m: g("month"), d: g("day"), hh: hour, mi: g("minute"), ss: g("second") };
+  };
+  const offset = (ms: number) => {
+    const q = parts(ms);
+    return Date.UTC(q.y, q.m - 1, q.d, q.hh, q.mi, q.ss) - Math.floor(ms / 1000) * 1000;
+  };
+  const nextMidnight = (ms: number) => {
+    const q = parts(ms);
+    const wall = Date.UTC(q.y, q.m - 1, q.d + 1);
+    const guess = wall - offset(ms);
+    return wall - offset(guess);
+  };
+  const two = (n: number) => String(n).padStart(2, "0");
+  const acc = new Map<string, { night: number; evening: number; normal: number }>();
+  for (const p of periods) {
+    if (!p.end_ts) continue;
+    let s = Date.parse(p.start_ts);
+    const e = Date.parse(p.end_ts);
+    if (!Number.isFinite(s) || !Number.isFinite(e) || !(e > s)) continue;
+    while (s < e) {
+      const midnight = nextMidnight(s);
+      const pieceEnd = midnight < e ? midnight : e;
+      const a = parts(s);
+      const sT = `${two(a.hh)}:${two(a.mi)}`;
+      let eT: string;
+      if (pieceEnd === midnight) eT = "24:00";
+      else { const b = parts(pieceEnd); eT = `${two(b.hh)}:${two(b.mi)}`; }
+      if (sT !== eT) {
+        const b = computeLoadingMinutes(sT, eT === "24:00" ? "00:00" : eT);
+        const key = `${a.y}-${two(a.m)}-${two(a.d)}`;
+        const cur = acc.get(key) ?? { night: 0, evening: 0, normal: 0 };
+        cur.night += b.nightMinutes; cur.evening += b.eveningMinutes; cur.normal += b.normalMinutes;
+        acc.set(key, cur);
+      }
+      if (!(pieceEnd > s)) break; // defensive: never loop on a clock that does not advance
+      s = pieceEnd;
+    }
   }
-  return -1;
+  const r = (m: number) => Math.round((m / 60) * 100) / 100;
+  const out = new Map<string, SleepoverActiveBands>();
+  for (const [date, b] of acc) {
+    out.set(date, { nightHours: r(b.night), eveningHours: r(b.evening), normalHours: r(b.normal),
+      totalHours: r(b.night + b.evening + b.normal) });
+  }
+  return out;
 }
 
 // ─── Layer 1: split into SCHADS categories ─────────────────────────────────────────────────────────
@@ -268,7 +321,7 @@ export function categoriseWorker(worker: ExportWorker, ctx: CategoriseContext): 
         if (sid) sleepoverShiftsSeen.add(sid);
         add(inLocal.date, "sleepover_allowance", 1);
         touchWeek(wi, inLocal.date);
-        const bandsByDate = computeSleepoverActiveBandsByDate(sid ? (ctx.sleepoverPeriodsByShift.get(sid) ?? []) : []);
+        const bandsByDate = sleepoverBandsByDateInZone(sid ? (ctx.sleepoverPeriodsByShift.get(sid) ?? []) : [], ctx.timeZone);
         for (const [date, b] of [...bandsByDate.entries()].sort(([a], [c]) => a.localeCompare(c))) {
           if (!(b.totalHours > 0)) continue;
           add(date, DAY_TYPE_CATEGORY[getDayType(date, ctx.holidays)], b.totalHours);
@@ -510,8 +563,8 @@ export function buildPayrollFile(
   const errorOnce = new Set<string>();
   const err = (m: string) => { if (!errorOnce.has(m)) { errorOnce.add(m); errors.push(m); } };
 
-  type Row = { worker: ExportWorker; date: string; category: PayCategory; item: string; units: number };
-  const rows: Row[] = [];
+  type Row = { worker: ExportWorker; date: string; categories: PayCategory[]; item: string; units: number };
+  const merged = new Map<string, Row>();
   const workersWithLines = new Set<string>();
   for (const { worker, lines } of data) {
     for (const l of lines) {
@@ -528,11 +581,23 @@ export function buildPayrollFile(
         totals[l.category] = Math.round(((totals[l.category] ?? 0) + u) * 100) / 100;
         continue;
       }
-      rows.push({ worker, date: l.date, category: l.category, item, units: u });
+      // Two categories mapped to the same pay item on the same day become one line: the payroll
+      // systems expect one line per worker, date and pay item.
+      const key = `${worker.employeeId}\u0000${l.date}\u0000${item}`;
+      const cur = merged.get(key);
+      if (cur) {
+        cur.units = Math.round((cur.units + u) * 100) / 100;
+        if (!cur.categories.includes(l.category)) cur.categories.push(l.category);
+      } else {
+        merged.set(key, { worker, date: l.date, categories: [l.category], item, units: u });
+      }
       workersWithLines.add(worker.employeeId);
       totals[l.category] = Math.round(((totals[l.category] ?? 0) + u) * 100) / 100;
     }
   }
+
+  const rows: Row[] = [...merged.values()];
+  const labelOf = (r: Row) => r.categories.map((c) => PAY_CATEGORIES[c].label).join("; ");
 
   // Values that would split a column, or that a spreadsheet would run as a formula, are refused
   // rather than changed: a changed name or ID would no longer match the payroll system.
@@ -553,7 +618,7 @@ export function buildPayrollFile(
       const id = (r.worker.payrollId ?? "").trim();
       if (!id) err(`${r.worker.fullName} has no Employee external ID (set it as the worker's payroll ID).`);
       else checkText(`Employee external ID of ${r.worker.fullName}`, id);
-      checkText(`Pay category external ID for "${PAY_CATEGORIES[r.category].label}"`, r.item);
+      checkText(`Pay category external ID for "${labelOf(r)}"`, r.item);
     }
     if (!errors.length) {
       // No header row: the upload has no "first row is headings" option, so a heading line would be
@@ -561,7 +626,7 @@ export function buildPayrollFile(
       const out: string[][] = [];
       for (const r of rows) {
         out.push([(r.worker.payrollId ?? "").trim(), auDate(r.date), unitsText(r.units), r.item,
-          `ProtectorCare: ${PAY_CATEGORIES[r.category].label}`]);
+          `ProtectorCare: ${labelOf(r)}`]);
       }
       content = out.map((cells) => cells.map(csvCell).join(",")).join("\r\n") + "\r\n";
     }
@@ -574,7 +639,7 @@ export function buildPayrollFile(
       if (!last) err(`A worker has no name to match in MYOB.`);
       checkText(`Surname of ${r.worker.fullName}`, last, 30);
       checkText(`First name of ${r.worker.fullName}`, first, 20);
-      checkText(`Payroll category for "${PAY_CATEGORIES[r.category].label}"`, r.item, 31);
+      checkText(`Payroll category for "${labelOf(r)}"`, r.item, 31);
       if (!card) err(`${r.worker.fullName} has no Employee Card ID (set it as the worker's payroll ID).`);
       else checkText(`Employee Card ID of ${r.worker.fullName}`, card, 15);
     }
@@ -584,7 +649,7 @@ export function buildPayrollFile(
           "Employee Card ID", "Start/Stop Time"].join("\t")];
       for (const r of rows) {
         const { first, last } = splitName(r.worker.fullName);
-        out.push([last, first, r.item, "", `ProtectorCare: ${PAY_CATEGORIES[r.category].label}`, auDate(r.date),
+        out.push([last, first, r.item, "", `ProtectorCare: ${labelOf(r)}`.slice(0, 255), auDate(r.date),
           unitsText(r.units), (r.worker.payrollId ?? "").trim(), ""].join("\t"));
       }
       content = out.join("\r\n") + "\r\n";
@@ -592,7 +657,7 @@ export function buildPayrollFile(
   } else {
     // Xero Payroll AU has no timesheet import. This sheet is laid out like Xero's timesheet screen
     // (one line per earnings rate, an amount for each day) for entering by hand.
-    for (const r of rows) checkText(`Earnings rate for "${PAY_CATEGORIES[r.category].label}"`, r.item);
+    for (const r of rows) checkText(`Earnings rate for "${labelOf(r)}"`, r.item);
     for (const r of rows) checkText(`Name of ${r.worker.fullName}`, r.worker.fullName);
     if (!errors.length) {
       const days: string[] = [];

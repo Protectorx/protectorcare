@@ -48,7 +48,7 @@ function download(filename: string, mime: string, content: string) {
  */
 export default function PayrollExportPanel() {
   const { tenantId, user } = useAuth();
-  const { settings, updateSettings } = useTenantSettings();
+  const { settings, updateSettings, isLoading: settingsLoading, settingsError } = useTenantSettings();
   const initial = lastFortnight();
   const [periodStart, setPeriodStart] = useState(initial.start);
   const [periodEnd, setPeriodEnd] = useState(initial.end);
@@ -91,11 +91,27 @@ export default function PayrollExportPanel() {
     : null;
   const linesAfterPeriod = loadedFor ? allDates.filter((d) => d > loadedFor.end).length : 0;
 
-  const file = useMemo(() => {
+  const built = useMemo(() => {
     if (!split || !filePeriod) return null;
     return buildPayrollFile(format, split.rows, mapping, filePeriod);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [split, format, mapping, filePeriod?.start, filePeriod?.end]);
+
+  // Reasons there must be no file, beyond the file's own checks. The saved mapping must have loaded:
+  // falling back to the defaults would put a casual's hours on the permanent pay item.
+  const blockers: string[] = [];
+  if (settingsLoading) blockers.push("Your saved pay items are still loading.");
+  if (settingsError) blockers.push(`Your saved pay items could not be loaded (${(settingsError as Error).message}). Nothing can be exported until they load.`);
+  for (const m of data?.mismatches ?? []) {
+    blockers.push(`${m.employeeName}: the week of ${auDate(m.weekStart)} was approved with ${unitsText(m.approvedHours)}h in ${m.approvedRecords} record(s), ` +
+      `but its attendance now holds ${unitsText(m.foundHours)}h in ${m.foundRecords}. Have it submitted and approved again, then export.`);
+  }
+  const stale = !loadedFor || loading || loadedFor.start !== periodStart || loadedFor.end !== periodEnd;
+  const file = built && {
+    ...built,
+    errors: [...blockers, ...built.errors],
+    content: blockers.length || stale ? null : built.content,
+  };
 
   const load = async () => {
     if (!tenantId) return;
@@ -177,6 +193,9 @@ export default function PayrollExportPanel() {
       {data && split && loadedFor && (
         <>
           <Notices data={data} warnings={split.warnings} linesAfterPeriod={linesAfterPeriod} periodEnd={loadedFor.end} />
+          {stale && !loading && (
+            <p className="text-sm text-destructive" role="alert">The period has changed since the timesheets were loaded. Load them again before downloading.</p>
+          )}
 
           <Card>
             <CardHeader>
@@ -333,7 +352,7 @@ function Notices({ data, warnings, linesAfterPeriod, periodEnd }: {
   for (const x of data.excluded) items.push(`${x.employeeName}: left out (${x.reason}).`);
   items.push(...warnings);
   if (linesAfterPeriod > 0) items.push(`${linesAfterPeriod} line(s) fall after ${auDate(periodEnd)} (a week or a sleepover running past the period end). Check they fit your payroll system's pay period.`);
-  if (data.browserTimeZoneDiffers) items.push(`This browser is not in your organisation's timezone (${data.ctx.timeZone}); sleepover active time is banded by this browser's clock. Export from a computer set to ${data.ctx.timeZone}.`);
+  for (const n of data.noTimesheet) items.push(`${n.employeeName}: ${n.records} attendance record(s), ${unitsText(n.hours)}h, in this period are on no timesheet, so they are not in the file.`);
   for (const c of data.notInFile.cancellationPay) items.push(`${c.employeeName}: ${unitsText(c.hours)}h cancelled-shift pay for ${auDate(c.shiftDate)} is owed and not in the file.`);
   for (const l of data.notInFile.leave) items.push(`${l.employeeName}: approved ${l.type} leave ${auDate(l.startDate)} to ${auDate(l.endDate)} is not in the file; record it in your payroll system.`);
   for (const t of data.notInFile.travel) items.push(`${t.employeeName}: ${t.km} km of travel claims are not in the file.`);

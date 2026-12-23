@@ -8,10 +8,11 @@ import type { PayrollExportData } from "@/lib/payroll-export-data";
 const mutate = vi.fn();
 const audit = vi.fn();
 let loadResult: PayrollExportData | Error;
+let settingsState: { isLoading: boolean; settingsError: Error | null };
 
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ tenantId: "t1", user: { id: "u1" } }) }));
 vi.mock("@/hooks/use-tenant-settings", () => ({
-  useTenantSettings: () => ({ settings: {}, updateSettings: { mutate, isPending: false } }),
+  useTenantSettings: () => ({ settings: {}, updateSettings: { mutate, isPending: false }, ...settingsState }),
 }));
 vi.mock("@/lib/audit-log", () => ({ logAuditAction: (...a: unknown[]) => audit(...a) }));
 vi.mock("@/lib/payroll-export-data", () => ({
@@ -29,16 +30,18 @@ const data = (): PayrollExportData => ({
     ] }],
   }],
   ctx: { timeZone: "Australia/Sydney", holidays: [], sleepoverPeriodsByShift: new Map() },
+  mismatches: [],
   notApproved: [{ employeeName: "Jo Casual", weekStart: "2026-07-13", status: "submitted" }],
+  noTimesheet: [{ employeeName: "Pat Unsubmitted", records: 1, hours: 3 }],
   excluded: [],
   notInFile: { cancellationPay: [{ employeeName: "Alex Citizen", shiftDate: "2026-07-08", hours: 2 }], leave: [], travel: [] },
-  browserTimeZoneDiffers: false,
 });
 
 beforeEach(() => {
   mutate.mockReset();
   audit.mockReset();
   loadResult = data();
+  settingsState = { isLoading: false, settingsError: null };
   // jsdom has no object URLs; the download only needs them to exist.
   (URL as unknown as { createObjectURL: () => string }).createObjectURL = () => "blob:x";
   (URL as unknown as { revokeObjectURL: () => void }).revokeObjectURL = () => {};
@@ -84,6 +87,44 @@ describe("PayrollExportPanel", () => {
     await screen.findByText(/Check before you import/);
     expect(screen.getByText(/Jo Casual: the week of 13\/07\/2026 is submitted, not approved/)).toBeTruthy();
     expect(screen.getByText(/2h cancelled-shift pay for 08\/07\/2026 is owed and not in the file/)).toBeTruthy();
+    expect(screen.getByText(/Pat Unsubmitted: 1 attendance record\(s\), 3h, in this period are on no timesheet/)).toBeTruthy();
+  });
+
+  const mapAll = () => {
+    for (const label of ["Ordinary hours (Mon-Fri)", "Saturday hours", "Overtime, first 2 hours"]) {
+      fireEvent.change(screen.getByLabelText(`Pay category external ID for ${label}`), { target: { value: `ID-${label.length}` } });
+    }
+  };
+
+  it("will not download a file for a period other than the one shown", async () => {
+    render(<PayrollExportPanel />);
+    fireEvent.click(loadButton());
+    await screen.findByText("Alex Citizen");
+    mapAll();
+    await waitFor(() => expect((downloadButton() as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.change(screen.getByLabelText("to"), { target: { value: "2030-01-01" } });
+    expect((downloadButton() as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/The period has changed since the timesheets were loaded/)).toBeTruthy();
+  });
+
+  it("will not write a file while the saved pay items have not loaded", async () => {
+    settingsState = { isLoading: false, settingsError: new Error("permission denied for table tenant_settings") };
+    render(<PayrollExportPanel />);
+    fireEvent.click(loadButton());
+    await screen.findByText("Alex Citizen");
+    mapAll();
+    expect(screen.getByText(/Your saved pay items could not be loaded \(permission denied/)).toBeTruthy();
+    expect((downloadButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("will not write a file while an approved week no longer matches what was approved", async () => {
+    loadResult = { ...data(), mismatches: [{ employeeName: "Alex Citizen", weekStart: "2026-07-06",
+      approvedHours: 12, approvedRecords: 2, foundHours: 14, foundRecords: 3 }] };
+    render(<PayrollExportPanel />);
+    fireEvent.click(loadButton());
+    await screen.findByText(/was approved with 12h in 2 record\(s\), but its attendance now holds 14h in 3/);
+    mapAll();
+    expect((downloadButton() as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("shows a failed load as an error, with nothing to download", async () => {
