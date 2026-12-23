@@ -4,6 +4,7 @@ import { KpiCard } from "@/components/KpiCard";
 import { MetricKpiCard, MetricValue } from "@/components/dashboard/MetricValue";
 import { formatMetric, formatPercent } from "@/lib/metric-format";
 import { ReportBuilder, type ReportConfig } from "@/components/ReportBuilder";
+import { NdiaMarketPanel } from "@/components/NdiaMarketPanel";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -213,6 +214,7 @@ export default function Reporting() {
           <TabsTrigger value="tasks">Tasks</TabsTrigger>
           <TabsTrigger value="builder"><Wrench className="h-3.5 w-3.5 mr-1" /> Report Builder</TabsTrigger>
           <TabsTrigger value="saved">Saved Reports</TabsTrigger>
+          <TabsTrigger value="market">Market data</TabsTrigger>
         </TabsList>
 
         <TabsContent value="pipeline" className="mt-4">
@@ -332,6 +334,10 @@ export default function Reporting() {
 
         <TabsContent value="builder" className="mt-4">
           <ReportBuilder initialConfig={loadedConfig} />
+        </TabsContent>
+
+        <TabsContent value="market" className="mt-4">
+          <NdiaMarketPanel />
         </TabsContent>
 
         <TabsContent value="saved" className="mt-4">
