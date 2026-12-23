@@ -116,6 +116,7 @@ jobs:
             registration_workflow_regression.sql \
             consent_regression.sql \
             field_visibility_regression.sql \
+            client_risk_assessments_regression.sql \
             change_request_regression.sql \
             claiming_gates_regression.sql \
             ndis_remoteness_regression.sql \
