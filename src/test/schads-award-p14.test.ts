@@ -257,6 +257,15 @@ describe("the pay run (dry run) with the fixes", () => {
     expect((r.entries[0].breakdownJson.duplicate_sleepover_records as unknown[]).length).toBe(1);
   });
 
+  it("3. two records of one sleepover with the same check-in (entered twice) still pay one allowance", async () => {
+    const { generateSchadsPayrollRun } = await import("@/lib/payroll-engine");
+    const sleep = { shift_id: "sl-3", client_shifts: { is_sleepover: true, is_broken_shift: false } };
+    st.attendance.push(row("2026-07-08", "22:00", "23:59", 2, sleep), row("2026-07-08", "22:00", "23:59", 2, sleep));
+    const r = await generateSchadsPayrollRun("t", "u", "2026-07-06", "2026-07-12", { allowLegacyRates: true, dryRun: true });
+    expect(r.entries[0].grossPay).toBe(62.87);
+    expect((r.entries[0].breakdownJson.duplicate_sleepover_records as unknown[]).length).toBe(1);
+  });
+
   it("3. a sleepover whose first record fell in the previous period is not paid again in this one", async () => {
     const { generateSchadsPayrollRun } = await import("@/lib/payroll-engine");
     const sleep = { shift_id: "sl-2", client_shifts: { is_sleepover: true, is_broken_shift: false } };
