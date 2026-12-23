@@ -23,14 +23,6 @@ export interface PageContent {
 }
 
 export const PUBLIC_PAGES: Record<string, PageContent> = {
-  "knowledge-hub": {
-    title: "Knowledge Hub",
-    description: "Plain-language guides and articles about the NDIS.",
-    eyebrow: "Help",
-    intro: "Guides and articles to help you understand and make the most of your NDIS plan.",
-    sections: [{ heading: "Coming soon", body: ["We're building our knowledge hub. For now, start with our NDIS guides."] }],
-    cta: { label: "Understanding the NDIS", to: "/ndis" },
-  },
   "about-us": {
     title: "About us",
     description: "Protector & Care Advocacy Services — a registered NDIS provider focused on transparent plan management and coordination.",
