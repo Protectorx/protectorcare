@@ -11,7 +11,9 @@ security and its SQL regression suites are unchanged, and this service tells the
 - `db/test.sh` — runs the SQL regression suites in `supabase/tests` against that database.
 - `src/` — the Axum service. `db::begin` opens each request's transaction as the caller. `storage` serves
   files; `s3` talks to the object store; `scan` is the upload scanner.
-- `tests/` — integration tests against the built database.
+- `tests/` — integration tests against the built database. Every file in `tests/api/` is one test program
+  (`tests/api/main.rs` lists them), so they build once and share the test threads; the email dispatcher's tests
+  empty the shared mail queues and are a program of their own, `tests/email_dispatch.rs`.
 
 ## Run
 
@@ -20,6 +22,10 @@ bash backend/db/build.sh        # Docker must be running; database on 127.0.0.1:
 bash backend/db/test.sh         # every SQL suite named in .github/workflows/db-regression.yml
 cd backend && cargo test
 ```
+
+One file's tests: `cargo test --test api signin::`. The dispatcher's: `cargo test --test email_dispatch`. Tests run
+8 at a time (`.cargo/config.toml`), which keeps them within the database's 100 connections; a `RUST_TEST_THREADS` set
+in the environment wins.
 
 To start the service, set these and `cargo run` (it listens on `127.0.0.1:8787` unless `BIND_ADDR` says otherwise):
 
@@ -61,7 +67,7 @@ Settings are checked at start-up; an unsafe or meaningless value stops the servi
 
 `/auth/v1/token` (password and refresh grants), `/auth/v1/user` and `/auth/v1/logout` speak the paths and JSON the
 browser's auth client already uses. What they guarantee is listed at the top of `src/signin.rs` and pinned by
-`tests/signin.rs`.
+`tests/api/signin.rs`.
 
 How the schema tells who wrote a row (`public._write_path()`): the sign-in service must connect as
 `supabase_auth_admin`; the job runner, when built, must set `application_name = 'pg_cron'`.
@@ -84,7 +90,7 @@ Known limits:
 
 The `public-signup` function, `/auth/v1/verify` (GET shows a page, POST uses the link),
 `POST /auth/v1/recover`, `POST /auth/v1/token?grant_type=pkce` and `PUT /auth/v1/user` (password only). What they
-guarantee is listed at the top of `src/account.rs` and pinned by `tests/account.rs`.
+guarantee is listed at the top of `src/account.rs` and pinned by `tests/api/account.rs`.
 
 How the two flows run:
 
@@ -154,7 +160,7 @@ Known limits:
   code lasts five minutes, works once and needs the browser's secret.
 - A session begun from a reset reports `amr` "password" after its first refresh.
 - The HTTPS client checks certificates against the operating system's store: the container image needs
-  `ca-certificates`. `tests/account.rs` has a test of the real connection to Cloudflare that runs only with
+  `ca-certificates`. `tests/api/account.rs` has a test of the real connection to Cloudflare that runs only with
   `cargo test -- --ignored`.
 
 ## Email
@@ -197,7 +203,7 @@ Set-up on the AWS side, all of it required:
    `SES_CONFIGURATION_SET`, or identity notifications). Turn on SES's own account-level suppression list too.
 5. `SES_SNS_TOPIC_ARN` and `SES_SNS_URL_KEY` set here. Until then the endpoint answers 503.
 
-Pinned by `tests/ses_feedback.rs`, whose signing keys are made when the tests run.
+Pinned by `tests/api/ses_feedback.rs`, whose signing keys are made when the tests run.
 
 Differences from the edge function, on purpose:
 
@@ -306,7 +312,7 @@ Known limits:
 
 `src/jobs.rs` runs what the schema has scheduled in `cron.job`, in place of the `pg_cron` extension: once a
 minute it starts each command that is due and records the run in `cron.job_run_details`. Schedules are read by
-`src/schedule.rs`. Its rules are at the top of `jobs.rs` and pinned by `tests/jobs.rs`.
+`src/schedule.rs`. Its rules are at the top of `jobs.rs` and pinned by `tests/api/jobs.rs`.
 
 - Jobs run as the login in `JOBS_DATABASE_URL`, on connections named `pg_cron` (which is how the schema
   recognises a scheduled job's writes). That login must own the schema's functions, as the `postgres` role did

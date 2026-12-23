@@ -32,7 +32,7 @@
 //!   is discarded before the connection is used again, and the outcome is recorded on a different connection.
 //!
 //! What is in `cron.job` is run as written, with the full rights of that login. Only the owner of the schema can
-//! write to that table; that is the boundary, and `tests/jobs.rs` pins it.
+//! write to that table; that is the boundary, and `tests/api/jobs.rs` pins it.
 
 use crate::schedule::Schedule;
 use chrono::{DateTime, Duration, DurationRound, Utc};

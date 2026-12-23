@@ -1,0 +1,7 @@
+# `cargo test` runs the API's integration tests (tests/api) as one program, so tests of every file run at once
+# against the one database. Postgres allows 100 connections (db/compose.yaml), the data API keeps up to 20 of them,
+# and a test can hold several. One test per core ran a 24-core machine out of connections; 8 at a time stays at
+# about half of them, and keeps a two-core CI runner busy while tests wait on the database. A RUST_TEST_THREADS set
+# in the environment wins over this.
+[env]
+RUST_TEST_THREADS = "8"
