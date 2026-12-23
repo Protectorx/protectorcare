@@ -174,6 +174,18 @@ begin
       fails := fails || coalesce(format('[S10 refused for another reason: %s] ', sqlerrm), '[shift_service_location_regression.sql:174 failure (message had a NULL part)]');
   end;
 
+  -- S11: a participant the check cannot see (here: a shift filed under another organisation) counts
+  -- as national, so a remote place still needs a reason. Never a higher cap by default.
+  begin
+    insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status, segment,
+                                      service_postcode, service_locality)
+    values (v_other, v_alice, v_on, '16:00', '16:30', 'scheduled', 'ndis', '0870', 'Alice Springs');
+    fails := fails || coalesce('[S11 a remote location for a participant the check could not see was accepted without a reason] ', '[shift_service_location_regression.sql:183 failure (message had a NULL part)]');
+  exception when sqlstate '22023' then null;
+    when others then
+      fails := fails || coalesce(format('[S11 refused for another reason: %s] ', sqlerrm), '[shift_service_location_regression.sql:186 failure (message had a NULL part)]');
+  end;
+
   -- ---- C: claims made from shifts --------------------------------------------------------------
   -- C1: a claim from the remote shift is priced remote, from the shift, at the remote cap.
   begin
@@ -186,17 +198,17 @@ begin
        or v_detail ->> 'postcode' is distinct from '0870' or v_detail ->> 'locality' is distinct from 'Alice Springs'
        or v_cap is distinct from v_rem or not coalesce(v_verified, false) then
       fails := fails || coalesce(format('[C1 claim from a remote shift: region %s cap %s verified %s detail %s] ',
-        v_region, v_cap, v_verified, v_detail), '[shift_service_location_regression.sql:189 failure (message had a NULL part)]');
+        v_region, v_cap, v_verified, v_detail), '[shift_service_location_regression.sql:201 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[C1 a claim at the remote cap from a remote shift was refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:192 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[C1 a claim at the remote cap from a remote shift was refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:204 failure (message had a NULL part)]');
   end;
   -- C2: one cent over the remote cap is refused (enforce).
   begin
     insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total,
                                     claim_date, status, supports_delivered_from, shift_id)
     values (v_tenant, v_sydney, v_item, 1, v_rem + 0.01, v_rem + 0.01, v_on, 'draft', v_on, v_sh_remote);
-    fails := fails || coalesce('[C2 a claim above the remote cap from a remote shift was accepted] ', '[shift_service_location_regression.sql:199 failure (message had a NULL part)]');
+    fails := fails || coalesce('[C2 a claim above the remote cap from a remote shift was accepted] ', '[shift_service_location_regression.sql:211 failure (message had a NULL part)]');
   exception when others then null;
   end;
   -- C3: the claim and its reason are audited, so a reviewer can see why it was priced there.
@@ -205,7 +217,7 @@ begin
      and a.new_data ->> 'location_source' = 'shift' and a.new_data ->> 'region' = 'remote'
      and a.new_data ->> 'location_reason' = 'Respite week at the Alice Springs camp';
   if n <> 1 then
-    fails := fails || coalesce(format('[C3 the claim priced at a shift location was not audited with its reason (%s rows)] ', n), '[shift_service_location_regression.sql:208 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[C3 the claim priced at a shift location was not audited with its reason (%s rows)] ', n), '[shift_service_location_regression.sql:220 failure (message had a NULL part)]');
   end if;
   -- C4: a shift with no service location keeps pricing at the participant's address.
   begin
@@ -214,10 +226,10 @@ begin
     values (v_tenant, v_sydney, v_item, 1, v_nat, v_nat, v_on, 'draft', v_on, v_sh_home)
     returning pricing_region, pricing_region_detail into v_region, v_detail;
     if v_region is distinct from 'national' or v_detail ->> 'location_source' is distinct from 'participant' then
-      fails := fails || coalesce(format('[C4 a shift with no service location: %s %s] ', v_region, v_detail), '[shift_service_location_regression.sql:217 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[C4 a shift with no service location: %s %s] ', v_region, v_detail), '[shift_service_location_regression.sql:229 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[C4 claim from a shift with no service location refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:220 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[C4 claim from a shift with no service location refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:232 failure (message had a NULL part)]');
   end;
   -- C5: a location typed on the claim still wins over the shift's.
   begin
@@ -226,10 +238,10 @@ begin
     values (v_tenant, v_sydney, v_item, 1, v_nat, v_nat, v_on, 'draft', v_on, v_sh_remote, '2000', 'Sydney')
     returning pricing_region, pricing_region_detail into v_region, v_detail;
     if v_region is distinct from 'national' or v_detail ->> 'location_source' is distinct from 'claim' then
-      fails := fails || coalesce(format('[C5 a location typed on the claim did not win: %s %s] ', v_region, v_detail), '[shift_service_location_regression.sql:229 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[C5 a location typed on the claim did not win: %s %s] ', v_region, v_detail), '[shift_service_location_regression.sql:241 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[C5 claim with a typed location refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:232 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[C5 claim with a typed location refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:244 failure (message had a NULL part)]');
   end;
   -- C6: telehealth from the remote shift is priced at the provider (Sydney site), not at the
   -- shift's service location: a remote-cap telehealth claim is refused.
@@ -237,7 +249,7 @@ begin
     insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total,
                                     claim_date, status, supports_delivered_from, shift_id, delivery_mode)
     values (v_tenant, v_sydney, v_item, 1, v_rem, v_rem, v_on, 'draft', v_on, v_sh_remote, 'telehealth');
-    fails := fails || coalesce('[C6 telehealth from a remote shift was capped at the shift''s service location] ', '[shift_service_location_regression.sql:240 failure (message had a NULL part)]');
+    fails := fails || coalesce('[C6 telehealth from a remote shift was capped at the shift''s service location] ', '[shift_service_location_regression.sql:252 failure (message had a NULL part)]');
   exception when others then null;
   end;
   begin
@@ -246,10 +258,10 @@ begin
     values (v_tenant, v_sydney, v_item, 1, v_nat, v_nat, v_on, 'draft', v_on, v_sh_remote, 'telehealth')
     returning pricing_region_detail into v_detail;
     if v_detail ->> 'location_source' = 'shift' or v_detail ->> 'location_kind' is distinct from 'provider_location' then
-      fails := fails || coalesce(format('[C6b telehealth used the shift''s service location: %s] ', v_detail), '[shift_service_location_regression.sql:249 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[C6b telehealth used the shift''s service location: %s] ', v_detail), '[shift_service_location_regression.sql:261 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[C6b telehealth at the national price refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:252 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[C6b telehealth at the national price refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:264 failure (message had a NULL part)]');
   end;
   -- C7: another participant's shift is not used (the Sydney shift id on an Alice claim, and the
   -- remote Sydney shift on a claim for the participant with no address).
@@ -257,7 +269,7 @@ begin
     insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total,
                                     claim_date, status, supports_delivered_from, shift_id)
     values (v_tenant, v_none, v_item, 1, v_rem, v_rem, v_on, 'draft', v_on, v_sh_remote);
-    fails := fails || coalesce('[C7 another participant''s remote shift priced this claim remote] ', '[shift_service_location_regression.sql:260 failure (message had a NULL part)]');
+    fails := fails || coalesce('[C7 another participant''s remote shift priced this claim remote] ', '[shift_service_location_regression.sql:272 failure (message had a NULL part)]');
   exception when others then null;
   end;
   begin
@@ -266,10 +278,10 @@ begin
     values (v_tenant, v_alice, v_item, 1, v_rem, v_rem, v_on, 'draft', v_on, v_sh_metro)
     returning pricing_region, pricing_region_detail into v_region, v_detail;
     if v_region is distinct from 'remote' or v_detail ->> 'location_source' is distinct from 'participant' then
-      fails := fails || coalesce(format('[C7b another participant''s shift was used: %s %s] ', v_region, v_detail), '[shift_service_location_regression.sql:269 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[C7b another participant''s shift was used: %s %s] ', v_region, v_detail), '[shift_service_location_regression.sql:281 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[C7b claim with another participant''s shift refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:272 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[C7b claim with another participant''s shift refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:284 failure (message had a NULL part)]');
   end;
   -- C8: another organisation's shift is not used either.
   begin
@@ -281,10 +293,27 @@ begin
     insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total,
                                     claim_date, status, supports_delivered_from, shift_id)
     values (v_tenant, v_sydney, v_item, 1, v_rem, v_rem, v_on, 'draft', v_on, v_sh_other);
-    fails := fails || coalesce('[C8 another organisation''s remote shift priced this claim remote] ', '[shift_service_location_regression.sql:284 failure (message had a NULL part)]');
+    fails := fails || coalesce('[C8 another organisation''s remote shift priced this claim remote] ', '[shift_service_location_regression.sql:296 failure (message had a NULL part)]');
   exception when others then
     if v_sh_other is null then
-      fails := fails || coalesce(format('[C8 the other organisation''s shift could not be made: %s] ', sqlerrm), '[shift_service_location_regression.sql:287 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[C8 the other organisation''s shift could not be made: %s] ', sqlerrm), '[shift_service_location_regression.sql:299 failure (message had a NULL part)]');
+    end if;
+  end;
+  -- C8b: nor a shift filed under another organisation for this same participant.
+  v_sh_other := null;
+  begin
+    insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status, segment,
+                                      service_postcode, service_locality, service_location_reason)
+    values (v_other, v_sydney, v_on, '17:00', '17:30', 'scheduled', 'ndis', '0870', 'Alice Springs',
+            'Filed under the other organisation')
+    returning id into v_sh_other;
+    insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total,
+                                    claim_date, status, supports_delivered_from, shift_id)
+    values (v_tenant, v_sydney, v_item, 1, v_rem, v_rem, v_on, 'draft', v_on, v_sh_other);
+    fails := fails || coalesce('[C8b another organisation''s shift for this participant priced the claim remote] ', '[shift_service_location_regression.sql:313 failure (message had a NULL part)]');
+  exception when others then
+    if v_sh_other is null then
+      fails := fails || coalesce(format('[C8b the other organisation''s shift could not be made: %s] ', sqlerrm), '[shift_service_location_regression.sql:316 failure (message had a NULL part)]');
     end if;
   end;
   -- C9: a claim priced at a national shift location is audited too (a typed place, like the claim's).
@@ -296,10 +325,10 @@ begin
     select count(*) into n from public.audit_logs a
      where a.entity_id = v_id and a.action = 'claim_pricing_region_set' and a.new_data ->> 'location_source' = 'shift';
     if v_region is distinct from 'national' or v_detail ->> 'location_source' is distinct from 'shift' or n <> 1 then
-      fails := fails || coalesce(format('[C9 a claim at a national shift location: %s %s, %s audit rows] ', v_region, v_detail, n), '[shift_service_location_regression.sql:299 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[C9 a claim at a national shift location: %s %s, %s audit rows] ', v_region, v_detail, n), '[shift_service_location_regression.sql:328 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[C9 claim from a national shift location refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:302 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[C9 claim from a national shift location refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:331 failure (message had a NULL part)]');
   end;
   -- C10: editing the shift afterwards does not move a claim already made from it.
   select id into v_id from public.ndis_claims
@@ -308,24 +337,29 @@ begin
   begin
     update public.client_shifts set service_postcode = '2000', service_locality = 'Sydney', service_location_reason = null
      where id = v_sh_remote;
-    update public.ndis_claims set notes = 'checked by the coordinator' where id = v_id
+    -- unit_price is one of the columns the claim gate runs on, so the region is worked out again.
+    update public.ndis_claims set unit_price = unit_price, notes = 'checked by the coordinator' where id = v_id
     returning pricing_region, pricing_region_detail into v_region, v_detail;
     if v_region is distinct from 'remote' or v_detail ->> 'postcode' is distinct from '0870' then
-      fails := fails || coalesce(format('[C10 a later shift edit repriced a claim made from it: %s %s] ', v_region, v_detail), '[shift_service_location_regression.sql:314 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[C10 a later shift edit repriced a claim made from it: %s %s] ', v_region, v_detail), '[shift_service_location_regression.sql:344 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[C10 editing a claim after its shift moved was refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:317 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[C10 editing a claim after its shift moved was refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:347 failure (message had a NULL part)]');
   end;
   -- C11: the functions that make claims from shifts still pass the shift's id, which is how the
-  -- claim finds the shift's location.
-  for r in select * from (values ('bill_completed_shift'), ('_issue_weekly_invoice'), ('reissue_weekly_invoice'),
-                                 ('review_subcontractor_claim')) v(fn)
+  -- claim finds the shift's location. bill_completed_shift bills a shift onto a weekly invoice line;
+  -- _issue_weekly_invoice / reissue_weekly_invoice turn the lines into claims. Any of them that
+  -- inserts claims must carry shift_id, and the three claim makers must still insert them.
+  for r in select * from (values ('bill_completed_shift', false), ('_issue_weekly_invoice', true),
+                                 ('reissue_weekly_invoice', true), ('review_subcontractor_claim', true)) v(fn, must_insert)
   loop
     select string_agg(pg_get_functiondef(p.oid), ' ') into v_txt
       from pg_proc p join pg_namespace s on s.oid = p.pronamespace
      where s.nspname = 'public' and p.proname = r.fn;
-    if v_txt is null or v_txt !~* 'insert into public\.ndis_claims[^;]*shift_id' then
-      fails := fails || coalesce(format('[C11 %s no longer writes shift_id on the claims it makes] ', r.fn), '[shift_service_location_regression.sql:328 failure (message had a NULL part)]');
+    if v_txt is null
+       or (r.must_insert and v_txt !~* 'insert into public\.ndis_claims')
+       or (v_txt ~* 'insert into public\.ndis_claims' and v_txt !~* 'insert into public\.ndis_claims[^;]*shift_id') then
+      fails := fails || coalesce(format('[C11 %s no longer writes shift_id on the claims it makes] ', r.fn), '[shift_service_location_regression.sql:362 failure (message had a NULL part)]');
     end if;
   end loop;
 
@@ -336,28 +370,28 @@ begin
     v_detail := public.ndis_shift_location_check(v_sydney, '0870', 'Alice Springs', v_on);
     if v_detail ->> 'region' is distinct from 'remote' or v_detail ->> 'home_region' is distinct from 'national'
        or (v_detail ->> 'reason_required')::boolean is distinct from true then
-      fails := fails || coalesce(format('[P1 check for a Sydney participant in Alice Springs: %s] ', v_detail), '[shift_service_location_regression.sql:339 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P1 check for a Sydney participant in Alice Springs: %s] ', v_detail), '[shift_service_location_regression.sql:373 failure (message had a NULL part)]');
     end if;
     v_detail := public.ndis_shift_location_check(v_alice, '2000', 'Sydney', v_on);
     if v_detail ->> 'region' is distinct from 'national' or (v_detail ->> 'reason_required')::boolean is distinct from false then
-      fails := fails || coalesce(format('[P2 check for an Alice Springs participant in Sydney: %s] ', v_detail), '[shift_service_location_regression.sql:343 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P2 check for an Alice Springs participant in Sydney: %s] ', v_detail), '[shift_service_location_regression.sql:377 failure (message had a NULL part)]');
     end if;
     v_detail := public.ndis_shift_location_check(v_alice, null, null, v_on);
     if v_detail ->> 'home_region' is distinct from 'remote' or (v_detail ->> 'reason_required')::boolean is distinct from false then
-      fails := fails || coalesce(format('[P3 check with no service location: %s] ', v_detail), '[shift_service_location_regression.sql:347 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P3 check with no service location: %s] ', v_detail), '[shift_service_location_regression.sql:381 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[P1 the check failed for a staff user: %s] ', sqlerrm), '[shift_service_location_regression.sql:350 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P1 the check failed for a staff user: %s] ', sqlerrm), '[shift_service_location_regression.sql:384 failure (message had a NULL part)]');
   end;
   -- P4: a staff user's own shift write goes through the same check (the trigger runs as the writer).
   begin
     insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status, segment,
                                       service_postcode, service_locality)
     values (v_tenant, v_sydney, v_on, '14:00', '14:30', 'scheduled', 'ndis', '6770', 'Halls Creek');
-    fails := fails || coalesce('[P4 a staff user rostered a very remote service location without a reason] ', '[shift_service_location_regression.sql:357 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P4 a staff user rostered a very remote service location without a reason] ', '[shift_service_location_regression.sql:391 failure (message had a NULL part)]');
   exception when sqlstate '22023' then null;
     when others then
-      fails := fails || coalesce(format('[P4 refused for another reason: %s] ', sqlerrm), '[shift_service_location_regression.sql:360 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P4 refused for another reason: %s] ', sqlerrm), '[shift_service_location_regression.sql:394 failure (message had a NULL part)]');
   end;
   begin
     insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status, segment,
@@ -366,10 +400,10 @@ begin
             'Family visit with support worker')
     returning id into v_sh_auth;
     if v_sh_auth is null then
-      fails := fails || coalesce('[P4b no shift id returned] ', '[shift_service_location_regression.sql:369 failure (message had a NULL part)]');
+      fails := fails || coalesce('[P4b no shift id returned] ', '[shift_service_location_regression.sql:403 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[P4b a staff user''s very remote shift with a reason was refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:372 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P4b a staff user''s very remote shift with a reason was refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:406 failure (message had a NULL part)]');
   end;
   perform set_config('role', 'postgres', true);
   reset role;
@@ -382,24 +416,23 @@ begin
   begin
     v_detail := public.ndis_shift_location_check(v_alice, '0870', 'Alice Springs', v_on);
     if v_detail ->> 'home_region' is not null or (v_detail ->> 'reason_required')::boolean is distinct from true then
-      fails := fails || coalesce(format('[P5 another organisation saw this participant''s region: %s] ', v_detail), '[shift_service_location_regression.sql:385 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P5 another organisation saw this participant''s region: %s] ', v_detail), '[shift_service_location_regression.sql:419 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[P5 the check failed for another organisation''s user: %s] ', sqlerrm), '[shift_service_location_regression.sql:388 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P5 the check failed for another organisation''s user: %s] ', sqlerrm), '[shift_service_location_regression.sql:422 failure (message had a NULL part)]');
   end;
   perform set_config('role', 'postgres', true);
   reset role;
   perform set_config('request.jwt.claims', '', true);
 
-  -- P6: anon cannot call the check.
-  perform set_config('role', 'anon', true);
-  begin
-    perform public.ndis_shift_location_check(v_alice, '0870', null, v_on);
-    fails := fails || coalesce('[P6 anon called ndis_shift_location_check] ', '[shift_service_location_regression.sql:398 failure (message had a NULL part)]');
-  exception when insufficient_privilege then null;
-  end;
-  perform set_config('role', 'postgres', true);
-  reset role;
+  -- P6: anon cannot call the check (the grant itself, not an error from inside the function).
+  if has_function_privilege('anon', 'public.ndis_shift_location_check(uuid, text, text, date)', 'execute') then
+    fails := fails || coalesce('[P6 anon may execute ndis_shift_location_check] ', '[shift_service_location_regression.sql:430 failure (message had a NULL part)]');
+  end if;
+  if has_function_privilege('anon', 'public.tg_client_shifts_service_location()', 'execute')
+     and not exists (select 1 from pg_proc where oid = 'public.tg_client_shifts_service_location()'::regprocedure and prosecdef is false) then
+    fails := fails || coalesce('[P6b the shift trigger function became SECURITY DEFINER and executable by anon] ', '[shift_service_location_regression.sql:434 failure (message had a NULL part)]');
+  end if;
 
   if fails is distinct from '' then
     raise exception 'SHIFT SERVICE LOCATION REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');

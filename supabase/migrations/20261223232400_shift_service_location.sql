@@ -2,8 +2,9 @@
 --
 -- WHY. The NDIS price limit depends on "the physical location where the service takes place,
 -- regardless of the participants' usual home address" (NDIS Pricing Schedule 2026-27, Part 1, as
--- recorded in 20261220100000_ndis_pricing_region.sql). Claims made from shifts (bill_completed_shift,
--- _issue_weekly_invoice, reissue_weekly_invoice, review_subcontractor_claim) carry the shift's id
+-- recorded in 20261220100000_ndis_pricing_region.sql). Claims made from shifts (weekly invoice lines
+-- from bill_completed_shift, turned into claims by _issue_weekly_invoice / reissue_weekly_invoice, and
+-- review_subcontractor_claim) carry the shift's id
 -- but no service address, so a face-to-face support delivered away from home (a remote camp, a
 -- respite stay, a community activity in another town) was priced at the participant's home.
 --
