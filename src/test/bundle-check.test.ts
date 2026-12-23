@@ -10,7 +10,11 @@ import { ALLOWED_VITE, jwtPayload, scanName, scanText, viteReads, wholeEnvUses }
 type Finding = { file: string; kind: string; detail: string };
 // Loaded by a path TypeScript does not follow, so the app's type check does not take in the build tool's types.
 const VITE_CONFIG = "../../vite.config";
-const loadViteConfig = () => import(/* @vite-ignore */ VITE_CONFIG) as Promise<{ default: unknown }>;
+type Asset = { type: string; fileName: string; source: string };
+type BuildPlugin = { name?: string; generateBundle?: (options: unknown, bundle: Record<string, Asset>) => Promise<void> };
+type ResolvedConfig = { build: { sourcemap?: unknown }; esbuild: { drop?: unknown }; plugins: (BuildPlugin | false)[] };
+type ConfigFn = (env: { mode: string; command: string }) => ResolvedConfig | Promise<ResolvedConfig>;
+const loadViteConfig = async () => (await import(/* @vite-ignore */ VITE_CONFIG) as { default: ConfigFn }).default;
 const kinds = (fs: Finding[]) => fs.map((f) => f.kind);
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const jwt = (payload: object) => `eyJ${"hbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"}.${b64(payload)}.${"s".repeat(43)}`;
@@ -125,28 +129,27 @@ describe("the source", () => {
 
 describe("the build config", () => {
   it("keeps source maps off and drops console output in a production build only", async () => {
-    const { default: config } = await loadViteConfig();
-    const prod = await (config as (env: { mode: string; command: string }) => Promise<Record<string, any>> | Record<string, any>)({ mode: "production", command: "build" });
+    const config = await loadViteConfig();
+    const prod = await config({ mode: "production", command: "build" });
     expect(prod.build.sourcemap).toBe(false);
     expect(prod.esbuild.drop).toEqual(["console", "debugger"]);
-    expect((prod.plugins as Array<{ name?: string }>).flat().some((p) => p?.name === "strip-copied-script-debug")).toBe(true);
-    const dev = await (config as (env: { mode: string; command: string }) => Record<string, any>)({ mode: "development", command: "serve" });
+    expect(prod.plugins.flat().some((p) => p && p.name === "strip-copied-script-debug")).toBe(true);
+    const dev = await config({ mode: "development", command: "serve" });
     expect(dev.esbuild.drop).toBeUndefined();
   });
 });
 
 describe("copied script assets", () => {
   it("lose their console calls and source map comment in a production build", async () => {
-    const { default: config } = await loadViteConfig();
-    const prod = await (config as (env: { mode: string; command: string }) => Record<string, any>)({ mode: "production", command: "build" });
-    const plugin = (prod.plugins as Array<{ name?: string; generateBundle?: (o: unknown, b: Record<string, any>) => Promise<void> }>)
-      .flat().find((p) => p?.name === "strip-copied-script-debug")!;
-    const bundle: Record<string, any> = {
+    const config = await loadViteConfig();
+    const prod = await config({ mode: "production", command: "build" });
+    const plugin = prod.plugins.flat().find((p): p is BuildPlugin => !!p && p.name === "strip-copied-script-debug")!;
+    const bundle: Record<string, Asset> = {
       "assets/pdf.worker-x.mjs": { type: "asset", fileName: "assets/pdf.worker-x.mjs", source: 'export function f(){console.warn("w");return 1}\n//# sourceMappingURL=pdf.worker.mjs.map\n' },
       "assets/style.css": { type: "asset", fileName: "assets/style.css", source: "a{}" },
     };
     await plugin.generateBundle!({}, bundle);
-    const worker = bundle["assets/pdf.worker-x.mjs"].source as string;
+    const worker = bundle["assets/pdf.worker-x.mjs"].source;
     expect(worker).not.toMatch(/console|sourceMappingURL/);
     expect(worker).toMatch(/export function f/);
     expect(bundle["assets/style.css"].source).toBe("a{}");
