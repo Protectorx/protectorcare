@@ -257,7 +257,7 @@ end $$;
 
 -- ---- P: the portal ------------------------------------------------------------------------------------------------
 do $$
-declare v text; n int;
+declare v text; n int; v_p14 text; v_p14b text; v_a7 text;
 begin
   v := pg_temp.acr('pu', 'select public.mportal_rights()::text');
   perform pg_temp.expect('P1 participant reads it', v, 'ok:');
@@ -317,26 +317,32 @@ begin
   perform pg_temp.expect('P10 staff are not portal users', pg_temp.acr('admin_a', 'select public.mportal_acknowledge_rights(''aca2024-s23'', true)::text'), 'err:P0001:not_a_portal_user');
   perform pg_temp.expect('P11 anon cannot read it', pg_temp.acr('anon', 'select public.mportal_rights()::text'), 'err:42501');
 
-  -- An archived client's family can no longer read or acknowledge (rolled back).
+  -- An archived client's family can no longer read or acknowledge. The archive is rolled back, and so would be any row
+  -- written inside the block, so the results leave it in variables. (Archiving does not revoke the family link: only
+  -- the functions' own check refuses.)
   begin
     update public.clients set deleted_at = now() where id = pg_temp.id('ca');
-    perform pg_temp.expect('P14 archived client: no acknowledgement', pg_temp.acr('fam_nom', 'select public.mportal_acknowledge_rights(''aca2024-s23'', true)::text'), 'err:P0001:not_a_portal_user');
-    perform pg_temp.expect('P14b archived client: nothing to read', pg_temp.acr('fam_nom', 'select public.mportal_rights()::text'), 'err:P0001:not_a_portal_user');
+    v_p14 := pg_temp.acr('fam_nom', 'select public.mportal_acknowledge_rights(''aca2024-s23'', true)::text');
+    v_p14b := pg_temp.acr('fam_nom', 'select public.mportal_rights()::text');
     raise exception 'acr_undo';
   exception when others then
-    if sqlerrm <> 'acr_undo' then insert into acr_fail values (coalesce('[P14 archiving the client failed: ' || sqlerrm || ']', '[aged_care_rights_regression.sql:312 failure (message had a NULL part)]')); end if;
+    if sqlerrm <> 'acr_undo' then v_p14 := 'archive failed: ' || sqlerrm; end if;
   end;
+  perform pg_temp.expect('P14 archived client: no acknowledgement', v_p14, 'err:P0001:not_a_portal_user');
+  perform pg_temp.expect('P14b archived client: nothing to read', v_p14b, 'err:P0001:not_a_portal_user');
 
-  -- Removing the nominee contact clears the link on the record and nothing else (rolled back).
+  -- Removing the nominee contact clears the link on the record and nothing else (rolled back; result kept in n).
   begin
     delete from public.family_portal_users where id = pg_temp.id('f_nom');
     select count(*) into n from public.aged_care_rights_records
      where recorded_by = pg_temp.id('fam_nom') and family_contact_id is null and received_by_name = 'Gail Margaret Guardian';
-    if n <> 1 then insert into acr_fail values (coalesce('[A7 removing the contact did not just clear the link: ' || n || ']', '[aged_care_rights_regression.sql:287 failure (message had a NULL part)]')); end if;
     raise exception 'acr_undo';
   exception when others then
-    if sqlerrm <> 'acr_undo' then insert into acr_fail values (coalesce('[A7 removing the contact failed: ' || sqlerrm || ']', '[aged_care_rights_regression.sql:290 failure (message had a NULL part)]')); end if;
+    if sqlerrm <> 'acr_undo' then n := -1; v_a7 := sqlerrm; end if;
   end;
+  if n is distinct from 1 then
+    insert into acr_fail values (coalesce('[A7 removing the contact did not just clear the link: ' || n || ' ' || coalesce(v_a7, '') || ']', '[aged_care_rights_regression.sql:340 failure (message had a NULL part)]'));
+  end if;
   insert into acr_res values ('A7');
 end $$;
 
