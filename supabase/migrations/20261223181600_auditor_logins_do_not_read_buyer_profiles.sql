@@ -68,7 +68,7 @@ as $$
 $$;
 
 comment on function public._caller_is_auditor_login() is
-  'True when the calling login (auth.uid()) is an auditor login: public._is_auditor_login (the auditor role, any auditor_assignments row, or the auditor_accounts mark) or a login create-auditor made (raw_user_meta_data account_type external_auditor). The rule backend/src/functions/compliance_identity.rs applies. No argument: it answers only about the caller. For row-level policies (auditor_logins_no_read on compliance_business_profiles and compliance_doc_entitlements, 20261217130000).';
+  'True when the calling login (auth.uid()) is an auditor login: public._is_auditor_login (the auditor role, any auditor_assignments row, or the auditor_accounts mark) or a login create-auditor made (raw_user_meta_data account_type external_auditor). The rule backend/src/functions/compliance_identity.rs applies. No argument: it answers only about the caller. For row-level policies (auditor_logins_no_read on compliance_business_profiles and compliance_doc_entitlements, 20261223181600).';
 
 revoke all on function public._caller_is_auditor_login() from public, anon;
 grant execute on function public._caller_is_auditor_login() to authenticated, service_role;

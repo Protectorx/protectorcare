@@ -12,7 +12,7 @@
 //!    (confirmed, and the login not deleted). The edge function's `getClaims` checked only a token's signature and
 //!    expiry where the project signed with asymmetric keys, so a signed-out token kept working until it expired.
 //!    An auditor login is never a buyer this way (`public._is_auditor_login`, asked as `service_role`, to which
-//!    migration `20261217130000` grants it: the `auditor` role, an assignment or a mark in `auditor_accounts`; or
+//!    migration `20261223181600` grants it: the `auditor` role, an assignment or a mark in `auditor_accounts`; or
 //!    `account_type` `external_auditor` on the login, which a login can remove from itself while sign-in is
 //!    Supabase's: an owner question, see `compliance_business_profile`): `create-auditor` makes
 //!    such logins already confirmed, for an address a company administrator types, so their email proves nothing
@@ -25,7 +25,7 @@
 //!    PDF it returns to an auditor login made for the buyer's address. The data API applies the same rule to
 //!    `compliance_business_profiles` and `compliance_doc_entitlements`: restrictive read policies refuse an auditor
 //!    login by these four marks (`public._caller_is_auditor_login()`, migration
-//!    `20261217130000_auditor_logins_do_not_read_buyer_profiles`; a purchase made under the auditor login's own id
+//!    `20261223181600_auditor_logins_do_not_read_buyer_profiles`; a purchase made under the auditor login's own id
 //!    stays readable to it; see `compliance_business_profile`).
 //!
 //! Also here: the hashes of the access code and of the session token, exactly the edge functions', so the codes and

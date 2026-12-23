@@ -8,11 +8,11 @@
 // auditor login made for a buyer's address was served that buyer's purchases, and compliance-doc-download stamped
 // the buyer's business profile and logo into the PDFs it returned to it. The rule is the Rust service's
 // (backend/src/functions/compliance_identity.rs) and the data API's (migration
-// 20261217130000_auditor_logins_do_not_read_buyer_profiles). An auditor login is one by any of:
+// 20261223181600_auditor_logins_do_not_read_buyer_profiles). An auditor login is one by any of:
 //   * account_type 'external_auditor' in the token's user_metadata (what create-auditor writes on every login it
 //     makes). A user can change their own metadata (auth.updateUser) and this arm only ever refuses, but the one
 //     login only it catches (one whose role insert and clean-up delete both failed in create-auditor) can remove
-//     it and is then a buyer: an owner question, with create-auditor's (migration 20261217130000's header);
+//     it and is then a buyer: an owner question, with create-auditor's (migration 20261223181600's header);
 //   * public._is_auditor_login(uid): the auditor role, any auditor_assignments row, or the auditor_accounts mark,
 //     asked as the service (the function is closed to clients; that migration grants it to service_role by name).
 // If the database cannot answer, the caller is refused (fail closed). An auditor who has bought templates proves the

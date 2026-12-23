@@ -4,7 +4,7 @@
 // purchases and business profile as the service. An auditor login is never such a buyer: create-auditor makes those
 // already confirmed, for any address a company administrator types, so an auditor login made for a buyer's address
 // was served the buyer's personalised PDFs, their business details and logo stamped in (the same rule as the Rust
-// service's compliance_identity and migration 20261217130000).
+// service's compliance_identity and migration 20261223181600).
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";

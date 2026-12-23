@@ -22,7 +22,7 @@
 //!   An auditor login is no buyer (401): such logins are made already confirmed for any address, and are read-only
 //!   (`trg_auditor_read_only` refuses their writes to this table; this function writes as the service, which the
 //!   trigger lets through). The edge function served them. The data API refuses them the same way: migration
-//!   `20261217130000_auditor_logins_do_not_read_buyer_profiles` adds a restrictive read policy (see below).
+//!   `20261223181600_auditor_logins_do_not_read_buyer_profiles` adds a restrictive read policy (see below).
 //! - `upsert` no longer checks the buyer's own (verified) email as an email address: the edge function's schema
 //!   did (`z.string().email().max(255)`), so a buyer whose address passed `compliance-verify-email` but not zod's
 //!   rule (a one-letter domain ending, `!` or `#` in the local part, a domain that is not ASCII) could never save.
@@ -84,7 +84,7 @@
 //! /rest/v1/compliance_business_profiles` (their writes were already refused by `auditor_no_insert`,
 //! `auditor_no_update`, `auditor_no_delete`); and `compliance_doc_entitlements`' (`Users see their own
 //! entitlements`, by `user_id` or the same email) let it read the buyer's purchases, guest download token included.
-//! Migration `20261217130000_auditor_logins_do_not_read_buyer_profiles` adds a restrictive `SELECT` policy for
+//! Migration `20261223181600_auditor_logins_do_not_read_buyer_profiles` adds a restrictive `SELECT` policy for
 //! `authenticated` on each, `using (not (select public._caller_is_auditor_login()))` (on the purchases, `user_id =
 //! (select auth.uid()) or` that, so a purchase made under the auditor login's own id stays its own):
 //! `_is_auditor_login`'s role, assignment and mark, and `account_type` `external_auditor` on the login, the rule

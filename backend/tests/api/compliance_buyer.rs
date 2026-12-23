@@ -6,7 +6,7 @@
 //! The development database is shared: every buyer email, login and document made here starts `cbuy-`, and only
 //! those are removed afterwards.
 
-mod common;
+use crate::common;
 
 use axum::body::{Body, Bytes};
 use axum::http::{Request, StatusCode};
@@ -1735,7 +1735,7 @@ async fn an_auditor_login_is_no_buyer() {
         assert_eq!(w.profile_row(email).await, Some((Some("Owner Co".into()), None)));
     }
     // Nor does the data API give them the row of the address they were made for, nor that address's purchases
-    // (migration 20261217130000: restrictive read policies, by the same rule), while a buyer's own login still reads
+    // (migration 20261223181600: restrictive read policies, by the same rule), while a buyer's own login still reads
     // its own rows there, and an auditor login still reads a purchase made under its own login.
     let get = |path: &'static str, token: String| {
         let w = &w;

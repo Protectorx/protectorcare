@@ -1,4 +1,4 @@
--- 20261217130000_auditor_logins_do_not_read_buyer_profiles: an auditor login reads no compliance-template buyer's
+-- 20261223181600_auditor_logins_do_not_read_buyer_profiles: an auditor login reads no compliance-template buyer's
 -- business profile, nor any purchase of theirs, through the data API, whichever of the rule's arms makes it an
 -- auditor login; it still reads a purchase made under its own login; and a buyer's own login still reads its own
 -- rows. Runs in CI against a database built from migrations; everything is rolled back.
