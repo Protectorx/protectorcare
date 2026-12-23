@@ -133,6 +133,7 @@ begin
   perform pg_temp.sc_shift('direct', tA, pg_temp.sc('e1'), interval '-4 hours', 180);
   perform pg_temp.sc_shift('guard', tA, pg_temp.sc('e1'), interval '-4 hours', 180);
   perform pg_temp.sc_shift('done', tA, pg_temp.sc('e1'), interval '-4 hours', 180, 'completed');
+  perform pg_temp.sc_shift('steal', tA, pg_temp.sc('e1'), interval '-4 hours', 180);
   -- w2's shift, an unassigned one, the office's, and another organisation's
   perform pg_temp.sc_shift('w2s', tA, pg_temp.sc('e2'), interval '-4 hours', 180);
   perform pg_temp.sc_shift('unassigned', tA, null, interval '-4 hours', 180);
@@ -146,6 +147,12 @@ begin
   perform pg_temp.sc_att(pg_temp.sc('open'), true, interval '10 minutes', null);
   perform pg_temp.sc_att(pg_temp.sc('old'), false, interval '-1 day', 60);
   perform pg_temp.sc_att(pg_temp.sc('officeatt'), true, interval '0 minutes', 120);
+  -- w2 visited the client of w1's 'steal' shift inside its window, unlinked: that is not w1's evidence
+  insert into sc_ids values ('att_w2', gen_random_uuid());
+  insert into public.client_attendance (id, tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+  select pg_temp.sc('att_w2'), tA, pg_temp.sc('c_steal'), pg_temp.sc('e2'), null, b.starts_at + interval '5 minutes',
+         b.starts_at + interval '95 minutes', 1.5
+    from public._shift_bounds(pg_temp.sc('steal')) b;
 
   -- completion forms: w1's own on 'form' and on 'future'; w2's on w1's 'otherform'
   insert into sc_ids values ('rec_form', gen_random_uuid()), ('rec_future', gen_random_uuid()), ('rec_other', gen_random_uuid());
@@ -222,17 +229,21 @@ begin
   fails := fails || coalesce(pg_temp.sc_re('C10 an attendance outside the shift''s window is not evidence', v, '^err:completion_needs_evidence'), '[shift_completion_rpc_regression.sql C10 failure (message had a NULL part)]');
   select count(*) into v_n from public.client_attendance where shift_id = pg_temp.sc('old');
   fails := fails || coalesce(pg_temp.sc_eq('C10b and it is not linked', v_n::text, '0'), '[shift_completion_rpc_regression.sql C10b failure (message had a NULL part)]');
+  v := pg_temp.sc_as(w1, format('select public.complete_shift(%L)::text', pg_temp.sc('steal')));
+  select v || '/' || coalesce(shift_id::text, '-') into v from public.client_attendance where id = pg_temp.sc('att_w2');
+  fails := fails || coalesce(pg_temp.sc_re('C10c another worker''s attendance at the client is not my evidence, and is not linked to my shift', v, '^err:completion_needs_evidence.*/-$'), '[shift_completion_rpc_regression.sql C10c failure (message had a NULL part)]');
   v := pg_temp.sc_as(null, format('select public.complete_shift(%L)::text', pg_temp.sc('att')));
   fails := fails || coalesce(pg_temp.sc_re('C11 anon cannot call it', v, '^err:permission denied'), '[shift_completion_rpc_regression.sql C11 failure (message had a NULL part)]');
   select count(*) into v_n from public.client_shifts
    where id in (pg_temp.sc('none'), pg_temp.sc('open'), pg_temp.sc('w2s'), pg_temp.sc('cancelled'), pg_temp.sc('future'),
-                pg_temp.sc('otherform'), pg_temp.sc('old'), pg_temp.sc('unassigned')) and status = 'completed';
+                pg_temp.sc('otherform'), pg_temp.sc('old'), pg_temp.sc('unassigned'), pg_temp.sc('steal')) and status = 'completed';
   fails := fails || coalesce(pg_temp.sc_eq('C12 none of the refused shifts is completed', v_n::text, '0'), '[shift_completion_rpc_regression.sql C12 failure (message had a NULL part)]');
 
   v := pg_temp.sc_as(w1, format('select public.complete_shift(%L)::text', pg_temp.sc('att')));
   v_j := case when v like 'ok:%' then substr(v, 4)::jsonb end;
   fails := fails || coalesce(pg_temp.sc_eq('C13 a closed attendance completes it',
-    concat_ws('/', v_j->>'completed', v_j->>'already', v_j->>'evidence', (v_j ? 'bill')::text), 'true/false/attendance/true'), '[shift_completion_rpc_regression.sql C13 failure (message had a NULL part)]');
+    concat_ws('/', v_j->>'completed', v_j->>'already', v_j->>'evidence', jsonb_typeof(v_j->'bill'), (v_j->'bill' ? 'billed')::text),
+    'true/false/attendance/object/true'), '[shift_completion_rpc_regression.sql C13 failure (message had a NULL part)]');
   select status || '/' || completion_evidence || '/' || (completed_at is not null)::text into v from public.client_shifts where id = pg_temp.sc('att');
   fails := fails || coalesce(pg_temp.sc_eq('C13b the shift is completed, with its evidence', v, 'completed/attendance/true'), '[shift_completion_rpc_regression.sql C13b failure (message had a NULL part)]');
   v := pg_temp.sc_as(w1, format('select public.complete_shift(%L)::text', pg_temp.sc('unlinked')));
