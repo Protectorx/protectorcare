@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTenantSettings } from "@/hooks/use-tenant-settings";
 import { Button } from "@/components/ui/button";
@@ -218,7 +219,13 @@ export default function PayrollExportPanel() {
                     return (
                       <TableRow key={r.worker.employeeId}>
                         <TableCell>{name}{r.worker.isCasual && <Badge variant="outline" className="ml-2">casual</Badge>}</TableCell>
-                        <TableCell>{r.worker.payrollId || <span className="text-destructive">missing</span>}</TableCell>
+                        <TableCell>
+                          {r.worker.payrollId || (
+                            // Set on the worker's profile (P13); the export refuses the file until it is.
+                            <Link to={`/hr/employees/${r.worker.employeeId}`} className="text-destructive underline"
+                              aria-label={`Set the payroll ID of ${r.worker.fullName}`}>missing: set it</Link>
+                          )}
+                        </TableCell>
                         <TableCell className="text-right">
                           {unitsText(r.workedHours)}
                           {r.topUp > 0 && <span className="block text-xs text-muted-foreground">+{unitsText(r.topUp)} min. engagement</span>}

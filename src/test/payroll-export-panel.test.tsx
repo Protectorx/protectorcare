@@ -3,6 +3,7 @@
 // carry, and audit-logs the export.
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import type { PayrollExportData } from "@/lib/payroll-export-data";
 
 const mutate = vi.fn();
@@ -80,6 +81,16 @@ describe("PayrollExportPanel", () => {
     expect([tenant, user, action, entity]).toEqual(["t1", "u1", "exported", "payroll_export"]);
     expect(detail).toMatchObject({ format: "employment_hero", workers: 1, lines: 3,
       totals: { ordinary: 7.6, saturday: 4, overtime_first_2h: 0.4 } });
+  });
+
+  it("links a worker with no payroll ID to their profile, where it is set (P13)", async () => {
+    const d = data();
+    d.workers[0] = { ...d.workers[0], payrollId: null };
+    loadResult = d;
+    render(<MemoryRouter><PayrollExportPanel /></MemoryRouter>);
+    fireEvent.click(loadButton());
+    const link = await screen.findByRole("link", { name: "Set the payroll ID of Alex Citizen" });
+    expect(link.getAttribute("href")).toBe("/hr/employees/e1");
   });
 
   it("lists weeks that are not approved and pay the file does not carry", async () => {
