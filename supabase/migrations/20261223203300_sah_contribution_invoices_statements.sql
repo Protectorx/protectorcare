@@ -467,7 +467,7 @@ revoke all on function public._sah_statement_payload(uuid, date, boolean) from p
 create or replace function public._sah_statement_html(_p jsonb)
 returns text
 language plpgsql
-immutable
+stable
 set search_path to 'public', 'pg_catalog'
 as $$
 declare
