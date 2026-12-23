@@ -1,8 +1,8 @@
 -- 20261223204000_client_assignments_write_scope: a worker cannot make themselves "my client" for a client they were
 -- not given. public.is_my_client() answers true for an active client_assignments row or any client_shifts row naming
 -- the worker, and that answer opens the client's clinical records; so only the organisation's managers and admins
--- (public.is_tenant_staff) add, change or remove an assignment, and a worker cannot insert a shift. Runs in CI against a
--- database built from migrations; everything is rolled back.
+-- (public.is_tenant_staff) add, change or remove an assignment, and a worker cannot insert a shift. Only staff
+-- hard-delete a client. Runs in CI against a database built from migrations; everything is rolled back.
 --
 -- Pins:
 --   W  a worker cannot assign themselves or another worker to a client, re-activate an ended assignment (update or
@@ -29,6 +29,10 @@
 --      refused by the older guards (worker_self_scope, the worker pay guard), pinned here as extra coverage;
 --      afterwards is_my_client() still answers false; a worker still updates their own shift's notes and reads it;
 --      the manager, the company admin and the platform admin still book a worker or an open shift
+--   K  clients: only staff hard-delete a client; a worker, the coordinator, the viewer, a partner, family and client
+--      logins, tenant B's worker delete none (rows 0); the auditor and the manager-auditor are stopped by the auditor
+--      guard; the manager, the company admin and the platform admin may; tenant B's manager, even unfiltered, reaches
+--      only tenant B's clients
 --   G  catalogue: RLS on; the three write policies name is_tenant_staff and no other permissive write policy exists;
 --      the RESTRICTIVE ties, the auditor policies and the auditor trigger are still attached; anon holds no write
 --      grant and no client role holds TRUNCATE; no SECURITY DEFINER function other than is_my_client() mentions
@@ -408,6 +412,32 @@ begin
     pg_temp.sa_try(pg_temp.sa('mgraud'), format(q_shift, t, c2, e1, 'scheduled')), 'err:42501');
 end $$;
 
+-- ---- K: hard-deleting a client ---------------------------------------------------------------------------------------
+do $$
+declare c4 uuid := pg_temp.sa('c4'); who text;
+begin
+  foreach who in array array['w1', 'w2', 'coord', 'viewer', 'partner', 'fam', 'cli', 'wb'] loop
+    perform pg_temp.sa_expect('K ' || who || ' deletes client four',
+      pg_temp.sa_try(pg_temp.sa(who), format('delete from public.clients where id = %L', c4)), 'rows:0');
+  end loop;
+  foreach who in array array['aud', 'mgraud'] loop
+    perform pg_temp.sa_expect('K ' || who || ' deletes client four (the auditor guard)',
+      pg_temp.sa_try(pg_temp.sa(who), format('delete from public.clients where id = %L', c4)), 'err:42501');
+  end loop;
+  foreach who in array array['mgr', 'adm', 'plat'] loop
+    perform pg_temp.sa_expect('K ' || who || ' deletes client four',
+      pg_temp.sa_try(pg_temp.sa(who), format('delete from public.clients where id = %L', c4)), 'rows:1');
+  end loop;
+  perform pg_temp.sa_expect('K tenant B''s manager deletes client four', 
+    pg_temp.sa_try(pg_temp.sa('mgrb'), format('delete from public.clients where id = %L', c4)), 'rows:0');
+  -- with no filter the read policy is not applied, so this shows the delete policy's own organisation check
+  perform pg_temp.sa_expect('K tenant B''s manager, unfiltered, reaches only tenant B''s client',
+    pg_temp.sa_try(pg_temp.sa('mgrb'), 'delete from public.clients'), 'rows:1');
+  perform pg_temp.sa_expect('K a worker, unfiltered, reaches no client',
+    pg_temp.sa_try(pg_temp.sa('w1'), 'delete from public.clients'), 'rows:0');
+  perform pg_temp.sa_expect('K client four is still there', (select count(*)::text from public.clients where id = c4), '1');
+end $$;
+
 -- ---- G: catalogue ----------------------------------------------------------------------------------------------------
 do $$
 declare v_bad text;
@@ -442,6 +472,10 @@ begin
     (select format('%s/%s/%s', permissive, cmd, with_check like '%is_tenant_staff(auth.uid())%' and with_check like '%_worker_scope_exempt()%')
        from pg_policies where schemaname = 'public' and tablename = 'client_shifts' and policyname = 'worker_no_insert'),
     'RESTRICTIVE/INSERT/t');
+  select string_agg(policyname, ', ' order by policyname) into v_bad from pg_policies
+   where schemaname = 'public' and tablename = 'clients' and permissive = 'PERMISSIVE' and cmd in ('DELETE', 'ALL')
+     and coalesce(qual, '') not like '%is_tenant_staff(auth.uid())%';
+  perform pg_temp.sa_expect('G every permissive delete policy on clients names is_tenant_staff', coalesce(v_bad, '-'), '-');
   perform pg_temp.sa_expect('G client_shifts keeps RLS on',
     (select relrowsecurity::text from pg_class where oid = 'public.client_shifts'::regclass), 'true');
   select string_agg(p.oid::regprocedure::text, ', ' order by p.oid::regprocedure::text) into v_bad
@@ -457,13 +491,13 @@ begin
   for r in select msg from sa_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 150 then
+  if v_n is null or v_n < 165 then
     fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)), '[client_assignments_write_scope_regression.sql: the probe count message had a NULL part]');
   end if;
   if fails is distinct from '' then
     raise exception 'client assignments write scope regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
-  raise notice 'client assignments write scope regression PASS (% probes: W, O, S, T, R, H, G)', v_n;
+  raise notice 'client assignments write scope regression PASS (% probes: W, O, S, T, R, H, K, G)', v_n;
 end $$;
 
 rollback;

@@ -32,6 +32,11 @@
 --     staff or exempt from worker scoping (public._worker_scope_exempt()), the same test as the existing
 --     worker_no_delete. A worker's update of their own shift is unchanged: RLS already refuses another
 --     worker's or an open shift, and the pay guard refuses moving it to another client.
+--
+-- Also: clients_delete let any member of the organisation hard-delete a client (and with it, by cascade, its
+-- records). Nothing in the app hard-deletes a client: clients are archived (deleted_at), the recycle bin's permanent
+-- delete does not list clients, and deleting an organisation goes through org_deletion_requests on the server. The
+-- delete policy now needs is_tenant_staff as well.
 
 drop policy if exists "client_assignments_insert" on public.client_assignments;
 create policy "client_assignments_insert" on public.client_assignments for insert to authenticated
@@ -63,6 +68,13 @@ comment on policy "client_assignments_delete" on public.client_assignments is
 comment on policy worker_no_insert on public.client_shifts is
   'SEC1: a worker does not insert shifts (a shift naming them makes is_my_client() true); staff, or a login exempt from worker scoping, may.';
 
+drop policy if exists "clients_delete" on public.clients;
+create policy "clients_delete" on public.clients for delete to authenticated
+  using (tenant_id = (select public.get_user_tenant_id(auth.uid()))
+         and (select public.is_tenant_staff(auth.uid())));
+comment on policy "clients_delete" on public.clients is
+  'SEC1: only the organisation''s staff (is_tenant_staff) hard-delete a client; the app archives clients (deleted_at) instead.';
+
 -- Self-check: RLS on both tables; every client_assignments policy that admits a write names
 -- is_tenant_staff; the client_shifts insert guard is in place.
 do $$
@@ -86,5 +98,14 @@ begin
   if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'client_shifts'
                     and policyname = 'worker_no_insert' and permissive = 'RESTRICTIVE' and cmd = 'INSERT') then
     raise exception 'SEC1: client_shifts.worker_no_insert is missing';
+  end if;
+
+  select string_agg(policyname, ', ' order by policyname) into v_bad
+    from pg_policies
+   where schemaname = 'public' and tablename = 'clients'
+     and permissive = 'PERMISSIVE' and cmd in ('DELETE', 'ALL')
+     and coalesce(qual, '') not like '%is_tenant_staff(auth.uid())%';
+  if v_bad is not null then
+    raise exception 'SEC1: delete policies on clients without the staff check: %', v_bad;
   end if;
 end $$;
