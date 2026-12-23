@@ -16,7 +16,8 @@
 --   T  as the owner (past RLS) an approved version's content, status and hazards cannot change and it cannot be
 --      deleted or truncated; a version cannot be inserted approved or for another organisation's client; deleting
 --      the client still removes its assessments when staff or the server deletes it (a one-version series and a
---      superseded-and-archived one), not when a worker does; deleting a login that approved one still works
+--      superseded-and-archived one) or the server deletes the organisation, not when a worker does; deleting a login
+--      that approved one still works
 --   V  versions: an approved version is not edited; a review copies it into a draft (asked twice, the same draft);
 --      approving the draft supersedes the old version, which keeps its hazards; the worker then sees only the new one
 --   E  bad input is refused: no hazards, a review date past the interval or not after today, a risk after controls
@@ -27,7 +28,8 @@
 --      archived one, a soft-deleted client's and another organisation's do not reach tenant A's people
 --   W  a worker assigned to the client (client_assignments, no shift) reads like a rostered one; a manager who is
 --      also an auditor writes nothing; start_review, discard_draft and archive refuse the viewer, the auditor, the
---      manager-auditor, tenant B's manager and a portal login; a soft-deleted client's assessments are not written
+--      manager-auditor, tenant B's manager and a portal login; another organisation's assessment id gets the same
+--      'not found' as an id that does not exist; a soft-deleted client's assessments are not written
 --   G  grants and catalogue: the tables are RLS, auditor-blocked and select-only for clients; no function is anon-
 --      executable; the cycle and helpers are not callable by clients; the cron job is scheduled
 
@@ -85,6 +87,26 @@ begin
   return coalesce(v, 'err:<null>');
 end $f$;
 
+-- run `p_sql` as `p_uid` and undo it: the refusal's message, or 'no error'
+create function pg_temp.ra_msg(p_uid uuid, p_sql text) returns text
+language plpgsql as $f$
+declare v text; v_msg text;
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', p_uid, 'role', 'authenticated')::text, true);
+  perform set_config('role', 'authenticated', true);
+  begin
+    execute p_sql;
+    raise exception using errcode = 'P0001', message = 'ra_undo';
+  exception when others then
+    get stacked diagnostics v_msg = message_text;
+    v := case when v_msg = 'ra_undo' then 'no error' else v_msg end;
+  end;
+  perform set_config('role', 'postgres', true);
+  reset role;
+  perform set_config('request.jwt.claims', null, true);
+  return coalesce(v, '<null>');
+end $f$;
+
 -- run `p_sql` as the owner (triggers on, past RLS) and undo it: 'rows:<n>' or 'err:<sqlstate>'
 create function pg_temp.ra_owner(p_sql text) returns text
 language plpgsql as $f$
@@ -136,20 +158,21 @@ declare
   t uuid := gen_random_uuid(); tb uuid := gen_random_uuid(); k text;
 begin
   set local session_replication_role = replica;
-  insert into ra_ids values ('t', t), ('tb', tb), ('c1', gen_random_uuid()), ('c2', gen_random_uuid()),
+  insert into ra_ids values ('t', t), ('tb', tb), ('tc', gen_random_uuid()), ('cc', gen_random_uuid()), ('c1', gen_random_uuid()), ('c2', gen_random_uuid()),
                             ('c3', gen_random_uuid()), ('cb', gen_random_uuid()), ('e1', gen_random_uuid()),
                             ('e2', gen_random_uuid()), ('eb', gen_random_uuid()), ('e3', gen_random_uuid()),
                             ('c4', gen_random_uuid()), ('c5', gen_random_uuid()), ('c6', gen_random_uuid());
   insert into public.tenants (id, name, slug) values
     (t, 'RA Care', 'ra-' || substr(md5(random()::text), 1, 10)),
-    (tb, 'RA Other', 'rb-' || substr(md5(random()::text), 1, 10));
+    (tb, 'RA Other', 'rb-' || substr(md5(random()::text), 1, 10)),
+    (pg_temp.ra('tc'), 'RA Closing', 'rc-' || substr(md5(random()::text), 1, 10));
   foreach k in array array['mgr', 'adm', 'coord', 'coord2', 'w1', 'w2', 'w3', 'viewer', 'aud', 'fam', 'mgrb', 'wb',
-                           'apr', 'mgraud'] loop
+                           'apr', 'mgraud', 'mgrc'] loop
     insert into ra_ids values (k, gen_random_uuid());
     insert into auth.users (id, aud, role, email, created_at, updated_at)
     values (pg_temp.ra(k), 'authenticated', 'authenticated', k || '-' || pg_temp.ra(k) || '@ra.test', now(), now());
     insert into public.profiles (id, tenant_id, full_name)
-    values (pg_temp.ra(k), case when k in ('mgrb', 'wb') then tb when k = 'fam' then null else t end, k)
+    values (pg_temp.ra(k), case when k in ('mgrb', 'wb') then tb when k = 'mgrc' then pg_temp.ra('tc') when k = 'fam' then null else t end, k)
     on conflict (id) do update set tenant_id = excluded.tenant_id;
   end loop;
   insert into public.user_roles (user_id, role) values
@@ -157,11 +180,12 @@ begin
     (pg_temp.ra('coord2'), 'employee'), (pg_temp.ra('w1'), 'employee'), (pg_temp.ra('w2'), 'employee'),
     (pg_temp.ra('viewer'), 'viewer'), (pg_temp.ra('aud'), 'auditor'), (pg_temp.ra('fam'), 'family'),
     (pg_temp.ra('mgrb'), 'manager'), (pg_temp.ra('wb'), 'employee'), (pg_temp.ra('w3'), 'employee'),
-    (pg_temp.ra('apr'), 'manager'), (pg_temp.ra('mgraud'), 'manager'), (pg_temp.ra('mgraud'), 'auditor');
+    (pg_temp.ra('apr'), 'manager'), (pg_temp.ra('mgraud'), 'manager'), (pg_temp.ra('mgraud'), 'auditor'),
+    (pg_temp.ra('mgrc'), 'manager');
   insert into public.clients (id, tenant_id, name) values
     (pg_temp.ra('c1'), t, 'Rita Client'), (pg_temp.ra('c2'), t, 'Sam Client'), (pg_temp.ra('c3'), t, 'Tess Client'),
     (pg_temp.ra('cb'), tb, 'Other Client'), (pg_temp.ra('c4'), t, 'Vic Client'), (pg_temp.ra('c5'), t, 'Una Client'),
-    (pg_temp.ra('c6'), t, 'Wes Client');
+    (pg_temp.ra('c6'), t, 'Wes Client'), (pg_temp.ra('cc'), pg_temp.ra('tc'), 'Closing Client');
   insert into public.employees (id, tenant_id, full_name, user_id) values
     (pg_temp.ra('e1'), t, 'Worker One', pg_temp.ra('w1')), (pg_temp.ra('e2'), t, 'Worker Two', pg_temp.ra('w2')),
     (pg_temp.ra('eb'), tb, 'Worker B', pg_temp.ra('wb')), (pg_temp.ra('e3'), t, 'Worker Three', pg_temp.ra('w3'));
@@ -333,6 +357,14 @@ begin
       pg_temp.ra_try(pg_temp.ra(who), format('select public.risk_assessment_approve(%L)', a2)),
       case when who in ('mgrb', 'fam') then 'err:42704' else 'err:42501' end);
   end loop;
+  foreach v in array array[format('select public.risk_assessment_approve(%L)', a2), format('select public.risk_assessment_discard_draft(%L)', a2),
+                           format('select public.risk_assessment_start_review(%L)', a1), format('select public.risk_assessment_archive(%L, %L)', a1, 'x'),
+                           format('select public.risk_assessment_save_draft(%L, null, %L)', a2, 'x')] loop
+    perform pg_temp.ra_expect('W tenant B''s manager is told only "not found": ' || split_part(v, '(', 1),
+      pg_temp.ra_msg(pg_temp.ra('mgrb'), v), 'risk assessment not found');
+  end loop;
+  perform pg_temp.ra_expect('W an id that does not exist: the same answer',
+    pg_temp.ra_msg(pg_temp.ra('mgr'), format('select public.risk_assessment_approve(%L)', gen_random_uuid())), 'risk assessment not found');
   perform pg_temp.ra_expect('V asked again, the same draft',
     pg_temp.ra_do(pg_temp.ra('mgr'), format('select public.risk_assessment_start_review(%L)::text', a1)), coalesce(a2::text, '-'));
   perform pg_temp.ra_expect('V the worker still reads only version 1',
@@ -436,6 +468,40 @@ begin
     pg_temp.ra_try(pg_temp.ra('mgr'), format('delete from public.clients where id = %L', pg_temp.ra('c4'))), 'rows:1');
   perform pg_temp.ra_expect('T worker one deletes client four',
     pg_temp.ra_try(pg_temp.ra('w1'), format('delete from public.clients where id = %L', pg_temp.ra('c4'))), 'err:42501');
+
+  -- the server deletes a whole organisation that holds an approved assessment
+  v := pg_temp.ra_do(pg_temp.ra('mgrc'), pg_temp.ra_save(null, pg_temp.ra('cc'), pg_temp.ra_hazards()));
+  if pg_temp.ra_uuid(v) then
+    perform pg_temp.ra_do(pg_temp.ra('mgrc'), format('select public.risk_assessment_approve(%L)::text', v));
+  end if;
+  perform pg_temp.ra_expect('T tenant C has a current assessment',
+    (select count(*)::text from public.client_risk_assessments where tenant_id = pg_temp.ra('tc') and status = 'approved'), '1');
+  perform pg_temp.ra_expect('T the server deletes tenant C',
+    pg_temp.ra_owner(format('delete from public.tenants where id = %L', pg_temp.ra('tc'))), 'rows:1');
+end $$;
+
+-- ---- T: the organisation path of the delete rule, whatever order the cascades fire in --------------------------
+-- Deleting an organisation reaches these rows twice (tenant_id, and through clients); which cascade fires first
+-- depends on the foreign-key trigger names. Here the organisation row alone is removed (no cascade, as if its
+-- direct cascade reached this table before the clients one) while the client is still there.
+do $$
+declare v text;
+begin
+  begin
+    set local session_replication_role = replica;
+    delete from public.tenants where id = pg_temp.ra('tc');
+    set local session_replication_role = origin;
+    delete from public.client_risk_assessments where client_id = pg_temp.ra('cc');
+    v := 'deleted';
+    raise exception using errcode = 'P0001', message = 'ra_undo';
+  exception when others then
+    if sqlerrm <> 'ra_undo' then v := 'err:' || sqlstate; end if;
+  end;
+  perform pg_temp.ra_expect('T with its organisation gone and its client still there, the server deletes an approved version',
+    coalesce(v, '<null>'), 'deleted');
+  perform pg_temp.ra_expect('T (the organisation and its assessment are back)',
+    (select count(*)::text from public.client_risk_assessments a join public.tenants t on t.id = a.tenant_id
+      where a.client_id = pg_temp.ra('cc') and a.status = 'approved'), '1');
 end $$;
 
 -- ---- N --------------------------------------------------------------------------------------------------------
@@ -470,6 +536,8 @@ begin
 
   delete from public.notifications where tenant_id in (t, tb);
   v_cycle := public.run_risk_assessment_review_cycle();
+  perform pg_temp.ra_expect('N the run says what it did',
+    format('%s/%s/%s', v_cycle->>'due_soon', v_cycle->>'overdue', v_cycle->>'notified'), '2/0/6');
   perform pg_temp.ra_expect('N due within 14 days: the managers and administrator, and the coordinator of client two',
     (select string_agg(p.full_name, ',' order by p.full_name) from public.notifications n join public.profiles p on p.id = n.user_id
       where n.tenant_id = t and n.title = 'Risk assessment review due' and strpos(n.message, 'Personal care and home') > 0), 'adm,apr,coord2,mgr,mgraud');
@@ -575,7 +643,7 @@ begin
         and a.attname in ('created_by', 'approved_by', 'archived_by')), '0');
   perform pg_temp.ra_expect('G the review cron is scheduled',
     (select count(*)::text from cron.job where jobname = 'risk-assessment-reviews'
-        and command like '%run_risk_assessment_review_cycle()%'), '1');
+        and command like '%run_risk_assessment_review_cycle()%' and schedule = '50 20 * * *'), '1');
   perform pg_temp.ra_expect('G the matrix', (select string_agg(public.risk_rating(s), ',' order by s) from unnest(array[1, 4, 5, 9, 10, 16, 20, 25]) s),
     'low,low,medium,medium,high,high,extreme,extreme');
 end $$;
@@ -587,7 +655,7 @@ begin
   for r in select msg from ra_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 220 then
+  if v_n is null or v_n < 230 then
     fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)), '[client_risk_assessments_regression.sql: the probe count message had a NULL part]');
   end if;
   if fails is distinct from '' then

@@ -375,7 +375,8 @@ revoke all on function public._risk_assessment_client_gate(uuid, boolean) from p
 
 -- The assessment as the caller's organisation holds it: one answer ('risk assessment not found') for an id that does
 -- not exist and for another organisation's. With _lock, every version of its series is locked first, in id order,
--- so approve, start_review and archive on one series queue behind each other instead of deadlocking.
+-- so approve, start_review and archive on one series queue behind each other instead of deadlocking; the callers
+-- load once without the lock, check the caller may act, then load again with it (so a refused caller locks nothing).
 create or replace function public._risk_assessment_load(_assessment_id uuid, _lock boolean)
 returns public.client_risk_assessments
 language plpgsql
@@ -394,6 +395,10 @@ begin
     perform 1 from public.client_risk_assessments a where a.series_id = v_series order by a.id for update;
   end if;
   select * into v_row from public.client_risk_assessments a where a.id = _assessment_id;
+  if v_row.id is null then
+    -- discarded (or its draft archived away) while this call waited for the lock
+    raise exception 'risk assessment not found' using errcode = '42704';
+  end if;
   return v_row;
 end $$;
 revoke all on function public._risk_assessment_load(uuid, boolean) from public, anon, authenticated;
@@ -437,8 +442,9 @@ begin
   if _assessment_id is null then
     v_tenant := public._risk_assessment_client_gate(_client_id, false);
   else
-    v_row := public._risk_assessment_load(_assessment_id, true);
+    v_row := public._risk_assessment_load(_assessment_id, false);
     v_tenant := public._risk_assessment_client_gate(v_row.client_id, false);
+    v_row := public._risk_assessment_load(_assessment_id, true);
     if _client_id is not null and _client_id <> v_row.client_id then
       raise exception 'a risk assessment stays with its client' using errcode = '22023';
     end if;
@@ -532,9 +538,10 @@ set search_path to 'public', 'pg_catalog'
 as $$
 declare v_row public.client_risk_assessments; v_cur public.client_risk_assessments; v_tenant uuid; v_id uuid;
 begin
-  -- one review at a time per series (the load locks the series)
-  v_row := public._risk_assessment_load(_assessment_id, true);
+  -- one review at a time per series (the second load locks the series)
+  v_row := public._risk_assessment_load(_assessment_id, false);
   v_tenant := public._risk_assessment_client_gate(v_row.client_id, false);
+  v_row := public._risk_assessment_load(_assessment_id, true);
   if coalesce(_reason, '') not in ('scheduled', 'incident', 'change_in_needs', 'new_hazard', 'other') then
     raise exception 'a review reason is scheduled, incident, change_in_needs, new_hazard or other' using errcode = '22023';
   end if;
@@ -578,8 +585,9 @@ set search_path to 'public', 'pg_catalog'
 as $$
 declare v_row public.client_risk_assessments; v_tenant uuid; v_today date; v_due date; v_latest date; v_rating text;
 begin
-  v_row := public._risk_assessment_load(_assessment_id, true);
+  v_row := public._risk_assessment_load(_assessment_id, false);
   v_tenant := public._risk_assessment_client_gate(v_row.client_id, true);
+  v_row := public._risk_assessment_load(_assessment_id, true);
   if v_row.status <> 'draft' then
     raise exception 'only a draft can be approved' using errcode = '55000';
   end if;
@@ -621,8 +629,9 @@ set search_path to 'public', 'pg_catalog'
 as $$
 declare v_row public.client_risk_assessments;
 begin
-  v_row := public._risk_assessment_load(_assessment_id, true);
+  v_row := public._risk_assessment_load(_assessment_id, false);
   perform public._risk_assessment_client_gate(v_row.client_id, false);
+  v_row := public._risk_assessment_load(_assessment_id, true);
   if v_row.status <> 'draft' then
     raise exception 'only a draft can be discarded' using errcode = '55000';
   end if;
@@ -644,8 +653,9 @@ set search_path to 'public', 'pg_catalog'
 as $$
 declare v_row public.client_risk_assessments; v_cur uuid;
 begin
-  v_row := public._risk_assessment_load(_assessment_id, true);
+  v_row := public._risk_assessment_load(_assessment_id, false);
   perform public._risk_assessment_client_gate(v_row.client_id, true);
+  v_row := public._risk_assessment_load(_assessment_id, true);
   if coalesce(btrim(_reason), '') = '' then
     raise exception 'say why the assessment is archived' using errcode = '22023';
   end if;
@@ -674,7 +684,7 @@ set search_path to 'public', 'pg_catalog'
 as $$
 declare
   r record; v_today date; v_days int; v_overdue boolean; v_title text; v_msg text; v_type text;
-  v_soon int := 0; v_late int := 0; v_sent int := 0; v_n int;
+  v_soon int := 0; v_late int := 0; v_sent int := 0; v_n int; v_rows int;
 begin
   -- one run at a time (two at once would both see last_alerted_on unset and notify twice)
   if not pg_try_advisory_xact_lock(hashtext('public.run_risk_assessment_review_cycle')) then
@@ -719,8 +729,8 @@ begin
                         where ur.user_id = ca.user_id
                           and ur.role in ('manager'::public.app_role, 'company_admin'::public.app_role,
                                           'platform_admin'::public.app_role));
-    get diagnostics v_sent = row_count;
-    v_sent := v_sent + coalesce(v_n, 0);
+    get diagnostics v_rows = row_count;
+    v_sent := v_sent + v_rows + coalesce(v_n, 0);
 
     update public.client_risk_assessments set last_alerted_on = v_today where id = r.id;
     if v_overdue then v_late := v_late + 1; else v_soon := v_soon + 1; end if;

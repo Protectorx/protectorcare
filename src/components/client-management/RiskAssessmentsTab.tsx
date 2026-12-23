@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
@@ -85,12 +85,17 @@ interface Props {
 export default function RiskAssessmentsTab({ clientId: fixedClientId }: Props = {}) {
   const { tenantId, user, hasRole } = useAuth();
   const qc = useQueryClient();
-  const [params] = useSearchParams();
+  const location = useLocation();
   // an auditor writes nothing, whatever other role it holds (the database refuses it)
   const isStaff = (hasRole("manager") || hasRole("company_admin") || hasRole("platform_admin")) && !hasRole("auditor");
   const today = localToday();
 
-  const [pickedClientId, setClientId] = useState(() => params.get("client") ?? "");
+  const [pickedClientId, setClientId] = useState(() => new URLSearchParams(location.search).get("client") ?? "");
+  // follow ?client= on every navigation (an alert's link while this tab is already open does not remount it)
+  useEffect(() => {
+    const c = new URLSearchParams(location.search).get("client");
+    if (c && !fixedClientId) setClientId(c);
+  }, [location.key, location.search, fixedClientId]);
   const clientId = fixedClientId ?? pickedClientId;
   const [discarding, setDiscarding] = useState<RiskAssessment | null>(null);
   const [editor, setEditor] = useState<DraftForm | null>(null);
@@ -119,12 +124,15 @@ export default function RiskAssessmentsTab({ clientId: fixedClientId }: Props = 
     enabled: !!tenantId && !fixedClientId,
     queryFn: async () => {
       const horizon = new Date(); horizon.setDate(horizon.getDate() + 30);
+      // joined to the client so a soft-deleted client's assessments drop out here, whatever the size of the client list
       const { data, error } = await dbUntyped.from("client_risk_assessments")
-        .select("id, client_id, title, next_review_due, overall_rating")
-        .eq("status", "approved").lte("next_review_due", horizon.toLocaleDateString("en-CA"))
+        .select("id, client_id, title, next_review_due, overall_rating, clients!inner(name, deleted_at)")
+        .eq("status", "approved").is("clients.deleted_at", null)
+        .lte("next_review_due", horizon.toLocaleDateString("en-CA"))
         .order("next_review_due").limit(50);
       if (error) throw error;
-      return (data ?? []) as Pick<RiskAssessment, "id" | "client_id" | "title" | "next_review_due" | "overall_rating">[];
+      return (data ?? []) as (Pick<RiskAssessment, "id" | "client_id" | "title" | "next_review_due" | "overall_rating">
+        & { clients: { name: string } | null })[];
     },
   });
 
@@ -137,10 +145,12 @@ export default function RiskAssessmentsTab({ clientId: fixedClientId }: Props = 
       return (data ?? []).length > 0;
     },
   });
-  const canWrite = isStaff || (isCoordinator && !hasRole("auditor"));
-  // a soft-deleted client is not in the list: its assessments are history, nothing more is done with them
-  const dueShown = dueList.filter((d) => clients.some((c) => c.id === d.client_id));
-  const canApprove = isStaff;
+  // a soft-deleted client (reached by a stale link) is not in the list: its assessments are history, nothing more is
+  // done with them, so no action is offered
+  const clientActive = !!fixedClientId || clients.some((c) => c.id === clientId);
+  const canWrite = clientActive && (isStaff || (isCoordinator && !hasRole("auditor")));
+  const canApprove = clientActive && isStaff;
+  const dueShown = dueList;
 
   const { data, isLoading } = useQuery({
     queryKey: ["risk-assessments", clientId],
@@ -276,7 +286,7 @@ export default function RiskAssessmentsTab({ clientId: fixedClientId }: Props = 
               <TableBody>
                 {dueShown.map((d) => (
                   <TableRow key={d.id} className="cursor-pointer" onClick={() => setClientId(d.client_id)}>
-                    <TableCell>{clientName(d.client_id)}</TableCell>
+                    <TableCell>{d.clients?.name ?? clientName(d.client_id)}</TableCell>
                     <TableCell>{d.title}</TableCell>
                     <TableCell><RatingBadge rating={d.overall_rating} /></TableCell>
                     <TableCell><ReviewBadge due={d.next_review_due} today={today} /></TableCell>
