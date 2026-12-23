@@ -27,11 +27,14 @@
 --   * staff alone approve a draft and archive an assessment.
 -- Triggers keep approved versions fixed whoever writes (the service role included): an approved, superseded or
 -- archived version's content never changes, its hazards never change, and it is never deleted except when its
--- client is deleted.
+-- client (or organisation) is deleted, and then only by staff or the server. Neither table can be truncated.
+-- The people columns (created_by, approved_by, archived_by) are kept as plain ids, not foreign keys, so deleting a
+-- login neither fails on the fixed history nor erases who approved it.
 --
--- Alerts. run_risk_assessment_review_cycle() runs daily (cron 'risk-assessment-reviews'): once when a current
--- assessment's review falls due within 14 days, and once a week while it is overdue, it notifies the organisation's
--- managers and the client's assigned coordinators.
+-- Alerts. run_risk_assessment_review_cycle() runs daily (cron 'risk-assessment-reviews', 20:50 UTC, early morning in
+-- Australia): once when a current assessment's review falls due within 14 days, once when it falls overdue and then
+-- weekly while it stays overdue, it notifies the organisation's managers (linked to Client Management) and the
+-- client's assigned coordinators (linked to their coordination workspace).
 
 -- ---- 1. the matrix ----------------------------------------------------------------------------------------------
 create or replace function public.risk_rating(_score integer)
@@ -81,10 +84,10 @@ create table if not exists public.client_risk_assessments (
   assessed_on date not null default current_date,
   overall_rating text check (overall_rating in ('low', 'medium', 'high', 'extreme')),
   next_review_due date,
-  created_by uuid references auth.users(id) on delete set null,
-  approved_by uuid references auth.users(id) on delete set null,
+  created_by uuid,
+  approved_by uuid,
   approved_at timestamptz,
-  archived_by uuid references auth.users(id) on delete set null,
+  archived_by uuid,
   archived_at timestamptz,
   archive_reason text check (archive_reason is null or length(archive_reason) <= 2000),
   last_alerted_on date,
@@ -114,6 +117,8 @@ comment on table public.client_risk_assessments is
 comment on column public.client_risk_assessments.series_id is 'The first version''s id; every version of one assessment shares it.';
 comment on column public.client_risk_assessments.overall_rating is 'Set on approval: the worst residual rating of the version''s hazards.';
 comment on column public.client_risk_assessments.next_review_due is 'Set on approval: assessed_on plus review_interval_months, or an earlier date staff chose.';
+comment on column public.client_risk_assessments.created_by is 'The login that created this version (a plain id: history outlives the login).';
+comment on column public.client_risk_assessments.approved_by is 'The login that approved this version (a plain id: history outlives the login).';
 comment on column public.client_risk_assessments.last_alerted_on is 'The day run_risk_assessment_review_cycle() last raised a review alert for this version.';
 
 create table if not exists public.client_risk_hazards (
@@ -160,11 +165,18 @@ as $$
 declare v_prev public.client_risk_assessments; v_client_tenant uuid;
 begin
   if tg_op = 'DELETE' then
-    -- a draft may be discarded; a version past draft goes only with its client (a cascade runs inside the
-    -- clients foreign-key trigger, so one trigger level deeper than any direct delete)
-    if old.status <> 'draft' and pg_trigger_depth() < 2 then
-      raise exception 'an approved risk assessment version is kept: archive the assessment instead'
-        using errcode = '55000';
+    -- a draft may be discarded; a version past draft goes only with its client or organisation (the foreign-key
+    -- cascade, which runs after that row is gone), and only when staff or the server deletes it
+    if old.status <> 'draft' then
+      if exists (select 1 from public.clients c where c.id = old.client_id)
+         and exists (select 1 from public.tenants t where t.id = old.tenant_id) then
+        raise exception 'an approved risk assessment version is kept: archive the assessment instead'
+          using errcode = '55000';
+      end if;
+      if auth.uid() is not null and not public.is_tenant_staff(auth.uid()) then
+        raise exception 'only a manager or administrator deletes a client with approved risk assessments'
+          using errcode = '42501';
+      end if;
     end if;
     return old;
   end if;
@@ -244,10 +256,16 @@ as $$
 declare v_parent public.client_risk_assessments;
 begin
   if tg_op = 'DELETE' then
-    if pg_trigger_depth() < 2 then
-      select * into v_parent from public.client_risk_assessments a where a.id = old.assessment_id;
-      if v_parent.id is not null and v_parent.status <> 'draft' then
+    -- with a draft, or after its version is gone; otherwise only with the client or organisation (as above)
+    select * into v_parent from public.client_risk_assessments a where a.id = old.assessment_id;
+    if v_parent.id is not null and v_parent.status <> 'draft' then
+      if exists (select 1 from public.clients c where c.id = old.client_id)
+         and exists (select 1 from public.tenants t where t.id = old.tenant_id) then
         raise exception 'the hazards of an approved risk assessment version are kept' using errcode = '55000';
+      end if;
+      if auth.uid() is not null and not public.is_tenant_staff(auth.uid()) then
+        raise exception 'only a manager or administrator deletes a client with approved risk assessments'
+          using errcode = '42501';
       end if;
     end if;
     return old;
@@ -271,6 +289,26 @@ create trigger trg_client_risk_hazard_guard
   before insert or update or delete on public.client_risk_hazards
   for each row execute function public.tg_client_risk_hazard_guard();
 
+-- TRUNCATE fires no row trigger, so it is refused outright (the history of every organisation is in these tables)
+create or replace function public.tg_client_risk_no_truncate()
+returns trigger
+language plpgsql
+set search_path to 'public', 'pg_catalog'
+as $$
+begin
+  raise exception 'risk assessment history is kept: % cannot be truncated', tg_table_name using errcode = '55000';
+end $$;
+revoke all on function public.tg_client_risk_no_truncate() from public, anon, authenticated;
+
+drop trigger if exists trg_client_risk_assessments_no_truncate on public.client_risk_assessments;
+create trigger trg_client_risk_assessments_no_truncate
+  before truncate on public.client_risk_assessments
+  for each statement execute function public.tg_client_risk_no_truncate();
+drop trigger if exists trg_client_risk_hazards_no_truncate on public.client_risk_hazards;
+create trigger trg_client_risk_hazards_no_truncate
+  before truncate on public.client_risk_hazards
+  for each statement execute function public.tg_client_risk_no_truncate();
+
 -- ---- 4. who sees what -------------------------------------------------------------------------------------------
 alter table public.client_risk_assessments enable row level security;
 alter table public.client_risk_hazards enable row level security;
@@ -279,6 +317,8 @@ revoke all on table public.client_risk_assessments from public, anon, authentica
 revoke all on table public.client_risk_hazards from public, anon, authenticated;
 grant select on table public.client_risk_assessments to authenticated;
 grant select on table public.client_risk_hazards to authenticated;
+revoke all on table public.client_risk_assessments from service_role;
+revoke all on table public.client_risk_hazards from service_role;
 grant select, insert, update, delete on table public.client_risk_assessments to service_role;
 grant select, insert, update, delete on table public.client_risk_hazards to service_role;
 
@@ -333,6 +373,31 @@ begin
 end $$;
 revoke all on function public._risk_assessment_client_gate(uuid, boolean) from public, anon, authenticated;
 
+-- The assessment as the caller's organisation holds it: one answer ('risk assessment not found') for an id that does
+-- not exist and for another organisation's. With _lock, every version of its series is locked first, in id order,
+-- so approve, start_review and archive on one series queue behind each other instead of deadlocking.
+create or replace function public._risk_assessment_load(_assessment_id uuid, _lock boolean)
+returns public.client_risk_assessments
+language plpgsql
+volatile
+security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+declare v_row public.client_risk_assessments; v_series uuid;
+begin
+  select a.series_id into v_series from public.client_risk_assessments a
+   where a.id = _assessment_id and a.tenant_id = public.get_user_tenant_id(auth.uid());
+  if v_series is null then
+    raise exception 'risk assessment not found' using errcode = '42704';
+  end if;
+  if _lock then
+    perform 1 from public.client_risk_assessments a where a.series_id = v_series order by a.id for update;
+  end if;
+  select * into v_row from public.client_risk_assessments a where a.id = _assessment_id;
+  return v_row;
+end $$;
+revoke all on function public._risk_assessment_load(uuid, boolean) from public, anon, authenticated;
+
 create or replace function public._risk_assessment_today(_tenant uuid)
 returns date
 language sql
@@ -372,10 +437,7 @@ begin
   if _assessment_id is null then
     v_tenant := public._risk_assessment_client_gate(_client_id, false);
   else
-    select * into v_row from public.client_risk_assessments a where a.id = _assessment_id for update;
-    if v_row.id is null then
-      raise exception 'risk assessment not found' using errcode = '42704';
-    end if;
+    v_row := public._risk_assessment_load(_assessment_id, true);
     v_tenant := public._risk_assessment_client_gate(v_row.client_id, false);
     if _client_id is not null and _client_id <> v_row.client_id then
       raise exception 'a risk assessment stays with its client' using errcode = '22023';
@@ -470,16 +532,12 @@ set search_path to 'public', 'pg_catalog'
 as $$
 declare v_row public.client_risk_assessments; v_cur public.client_risk_assessments; v_tenant uuid; v_id uuid;
 begin
-  select * into v_row from public.client_risk_assessments a where a.id = _assessment_id;
-  if v_row.id is null then
-    raise exception 'risk assessment not found' using errcode = '42704';
-  end if;
+  -- one review at a time per series (the load locks the series)
+  v_row := public._risk_assessment_load(_assessment_id, true);
   v_tenant := public._risk_assessment_client_gate(v_row.client_id, false);
   if coalesce(_reason, '') not in ('scheduled', 'incident', 'change_in_needs', 'new_hazard', 'other') then
     raise exception 'a review reason is scheduled, incident, change_in_needs, new_hazard or other' using errcode = '22023';
   end if;
-  -- one review at a time per series
-  perform 1 from public.client_risk_assessments a where a.series_id = v_row.series_id for update;
   select a.id into v_id from public.client_risk_assessments a where a.series_id = v_row.series_id and a.status = 'draft';
   if v_id is not null then
     return v_id;
@@ -520,10 +578,7 @@ set search_path to 'public', 'pg_catalog'
 as $$
 declare v_row public.client_risk_assessments; v_tenant uuid; v_today date; v_due date; v_latest date; v_rating text;
 begin
-  select * into v_row from public.client_risk_assessments a where a.id = _assessment_id for update;
-  if v_row.id is null then
-    raise exception 'risk assessment not found' using errcode = '42704';
-  end if;
+  v_row := public._risk_assessment_load(_assessment_id, true);
   v_tenant := public._risk_assessment_client_gate(v_row.client_id, true);
   if v_row.status <> 'draft' then
     raise exception 'only a draft can be approved' using errcode = '55000';
@@ -566,10 +621,7 @@ set search_path to 'public', 'pg_catalog'
 as $$
 declare v_row public.client_risk_assessments;
 begin
-  select * into v_row from public.client_risk_assessments a where a.id = _assessment_id for update;
-  if v_row.id is null then
-    raise exception 'risk assessment not found' using errcode = '42704';
-  end if;
+  v_row := public._risk_assessment_load(_assessment_id, true);
   perform public._risk_assessment_client_gate(v_row.client_id, false);
   if v_row.status <> 'draft' then
     raise exception 'only a draft can be discarded' using errcode = '55000';
@@ -592,15 +644,11 @@ set search_path to 'public', 'pg_catalog'
 as $$
 declare v_row public.client_risk_assessments; v_cur uuid;
 begin
-  select * into v_row from public.client_risk_assessments a where a.id = _assessment_id;
-  if v_row.id is null then
-    raise exception 'risk assessment not found' using errcode = '42704';
-  end if;
+  v_row := public._risk_assessment_load(_assessment_id, true);
   perform public._risk_assessment_client_gate(v_row.client_id, true);
   if coalesce(btrim(_reason), '') = '' then
     raise exception 'say why the assessment is archived' using errcode = '22023';
   end if;
-  perform 1 from public.client_risk_assessments a where a.series_id = v_row.series_id for update;
   select a.id into v_cur from public.client_risk_assessments a where a.series_id = v_row.series_id and a.status = 'approved';
   if v_cur is null then
     raise exception 'only an approved assessment is archived (discard a draft instead)' using errcode = '55000';
@@ -626,9 +674,12 @@ set search_path to 'public', 'pg_catalog'
 as $$
 declare
   r record; v_today date; v_days int; v_overdue boolean; v_title text; v_msg text; v_type text;
-  v_link constant text := '/client-management?tab=risk_assessments';
   v_soon int := 0; v_late int := 0; v_sent int := 0; v_n int;
 begin
+  -- one run at a time (two at once would both see last_alerted_on unset and notify twice)
+  if not pg_try_advisory_xact_lock(hashtext('public.run_risk_assessment_review_cycle')) then
+    return jsonb_build_object('skipped', 'another run is in progress', 'run_at', now());
+  end if;
   for r in
     select a.id, a.tenant_id, a.client_id, a.title, a.next_review_due, a.last_alerted_on, c.name as client_name
       from public.client_risk_assessments a
@@ -645,7 +696,7 @@ begin
     if not v_overdue then
       continue when r.last_alerted_on is not null and r.last_alerted_on >= r.next_review_due - 14;
     else
-      continue when r.last_alerted_on is not null and r.last_alerted_on >= r.next_review_due
+      continue when r.last_alerted_on is not null and r.last_alerted_on > r.next_review_due
                     and v_today - r.last_alerted_on < 7;
     end if;
 
@@ -655,10 +706,12 @@ begin
                     to_char(r.next_review_due, 'DD Mon YYYY'));
     v_type := case when v_overdue then 'error' else 'warning' end;
 
-    v_n := public._notify_tenant_managers(r.tenant_id, v_title, v_msg, v_type, v_link);
-    -- and the client's assigned coordinators who are not already told as managers
+    v_n := public._notify_tenant_managers(r.tenant_id, v_title, v_msg, v_type,
+                                          '/client-management?tab=risk_assessments&client=' || r.client_id);
+    -- and the client's assigned coordinators who are not already told as managers, linked to their workspace
     insert into public.notifications (tenant_id, user_id, title, message, type, link)
-    select distinct r.tenant_id, ca.user_id, v_title, v_msg, v_type, v_link
+    select distinct r.tenant_id, ca.user_id, v_title, v_msg, v_type,
+           '/coordination?client=' || r.client_id || '&tab=risks'
       from public.coordinator_assignments ca
       join public.profiles p on p.id = ca.user_id and p.tenant_id = r.tenant_id
      where ca.client_id = r.client_id and ca.tenant_id = r.tenant_id and ca.is_active
@@ -672,14 +725,14 @@ begin
     update public.client_risk_assessments set last_alerted_on = v_today where id = r.id;
     if v_overdue then v_late := v_late + 1; else v_soon := v_soon + 1; end if;
   end loop;
-  return jsonb_build_object('due_soon', v_soon, 'overdue', v_late, 'run_at', now());
+  return jsonb_build_object('due_soon', v_soon, 'overdue', v_late, 'notified', v_sent, 'run_at', now());
 end $$;
 revoke all on function public.run_risk_assessment_review_cycle() from public, anon, authenticated;
 grant execute on function public.run_risk_assessment_review_cycle() to service_role;
 comment on function public.run_risk_assessment_review_cycle() is
   'Daily: notifies managers and the client''s assigned coordinators once when a current risk assessment''s review falls due within 14 days, and weekly while it is overdue.';
 
-select cron.schedule('risk-assessment-reviews', '20 2 * * *', $$select public.run_risk_assessment_review_cycle();$$)
+select cron.schedule('risk-assessment-reviews', '50 20 * * *', $$select public.run_risk_assessment_review_cycle();$$)
  where not exists (select 1 from cron.job where jobname = 'risk-assessment-reviews');
 
 -- ---- 7. the auditor write block on the new tables (the catalogue gate requires it) --------------------------------
@@ -700,6 +753,11 @@ begin
     end loop;
     if not exists (select 1 from pg_trigger g where g.tgrelid = ('public.' || t)::regclass and g.tgname = 'trg_auditor_read_only') then
       raise exception 'risk assessments: % has no auditor write block', t;
+    end if;
+    if has_table_privilege('service_role', 'public.' || t, 'truncate')
+       or not exists (select 1 from pg_trigger g
+                       where g.tgrelid = ('public.' || t)::regclass and g.tgname = 'trg_' || t || '_no_truncate') then
+      raise exception 'risk assessments: % can be truncated', t;
     end if;
   end loop;
   if not exists (select 1 from cron.job where jobname = 'risk-assessment-reviews') then

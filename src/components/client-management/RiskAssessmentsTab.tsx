@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
@@ -35,6 +36,9 @@ import {
 const localToday = () => new Date().toLocaleDateString("en-CA");
 const fmtDate = (d: string | null | undefined) =>
   d ? new Date(`${d}T00:00:00`).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" }) : "-";
+/** A timestamp shown as the viewer's own calendar day (an approval at 8am in Sydney is still that day). */
+const fmtStamp = (ts: string | null | undefined) =>
+  ts ? new Date(ts).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" }) : "-";
 
 function RatingBadge({ rating }: { rating: RiskRating | null | undefined }) {
   if (!rating) return <span className="text-xs text-muted-foreground">Not rated</span>;
@@ -51,6 +55,7 @@ function ReviewBadge({ due, today }: { due: string | null; today: string }) {
 
 interface DraftForm {
   id: string | null;
+  version: number;
   title: string;
   assessment_type: string;
   summary: string;
@@ -61,7 +66,7 @@ interface DraftForm {
 }
 
 const blankForm = (): DraftForm => ({
-  id: null, title: "", assessment_type: "general", summary: "", review_interval_months: 12,
+  id: null, version: 1, title: "", assessment_type: "general", summary: "", review_interval_months: 12,
   assessed_on: localToday(), review_note: "", hazards: [emptyHazard()],
 });
 
@@ -72,13 +77,22 @@ interface Series {
   versions: RiskAssessment[];
 }
 
-export default function RiskAssessmentsTab() {
+interface Props {
+  /** Fixed client (the coordination workspace): no client picker and no organisation-wide due list. */
+  clientId?: string;
+}
+
+export default function RiskAssessmentsTab({ clientId: fixedClientId }: Props = {}) {
   const { tenantId, user, hasRole } = useAuth();
   const qc = useQueryClient();
-  const isStaff = hasRole("manager") || hasRole("company_admin") || hasRole("platform_admin");
+  const [params] = useSearchParams();
+  // an auditor writes nothing, whatever other role it holds (the database refuses it)
+  const isStaff = (hasRole("manager") || hasRole("company_admin") || hasRole("platform_admin")) && !hasRole("auditor");
   const today = localToday();
 
-  const [clientId, setClientId] = useState("");
+  const [pickedClientId, setClientId] = useState(() => params.get("client") ?? "");
+  const clientId = fixedClientId ?? pickedClientId;
+  const [discarding, setDiscarding] = useState<RiskAssessment | null>(null);
   const [editor, setEditor] = useState<DraftForm | null>(null);
   const [viewing, setViewing] = useState<RiskAssessment | null>(null);
   const [historyOf, setHistoryOf] = useState<Series | null>(null);
@@ -102,7 +116,7 @@ export default function RiskAssessmentsTab() {
   // unless they are rostered, and then only the current versions RLS shows them).
   const { data: dueList = [] } = useQuery({
     queryKey: ["risk-due", tenantId],
-    enabled: !!tenantId,
+    enabled: !!tenantId && !fixedClientId,
     queryFn: async () => {
       const horizon = new Date(); horizon.setDate(horizon.getDate() + 30);
       const { data, error } = await dbUntyped.from("client_risk_assessments")
@@ -116,14 +130,16 @@ export default function RiskAssessmentsTab() {
 
   const { data: isCoordinator = false } = useQuery({
     queryKey: ["risk-coordinator", clientId, user?.id],
-    enabled: !!clientId && !!user?.id && !isStaff,
+    enabled: !!clientId && !!user?.id && !isStaff && !hasRole("auditor"),
     queryFn: async () => {
       const { data } = await dbUntyped.from("coordinator_assignments").select("id")
         .eq("client_id", clientId).eq("user_id", user!.id).eq("is_active", true).limit(1);
       return (data ?? []).length > 0;
     },
   });
-  const canWrite = isStaff || isCoordinator;
+  const canWrite = isStaff || (isCoordinator && !hasRole("auditor"));
+  // a soft-deleted client is not in the list: its assessments are history, nothing more is done with them
+  const dueShown = dueList.filter((d) => clients.some((c) => c.id === d.client_id));
   const canApprove = isStaff;
 
   const { data, isLoading } = useQuery({
@@ -209,7 +225,7 @@ export default function RiskAssessmentsTab() {
       const { error } = await dbRpc("risk_assessment_discard_draft", { _assessment_id: a.id });
       if (error) throw error;
     },
-    onSuccess: () => { toast.success("Draft discarded"); refresh(); },
+    onSuccess: () => { toast.success("Draft discarded"); setDiscarding(null); refresh(); },
     onError: (e) => reportSaveError(e, { entity: "draft", verb: "discard" }),
   });
 
@@ -224,7 +240,7 @@ export default function RiskAssessmentsTab() {
   });
 
   const openDraft = (a: RiskAssessment) => setEditor({
-    id: a.id, title: a.title, assessment_type: a.assessment_type, summary: a.summary ?? "",
+    id: a.id, version: a.version, title: a.title, assessment_type: a.assessment_type, summary: a.summary ?? "",
     review_interval_months: a.review_interval_months, assessed_on: a.assessed_on, review_note: a.review_note ?? "",
     hazards: hazardsOf(a.id).map(hazardToDraft),
   });
@@ -235,19 +251,21 @@ export default function RiskAssessmentsTab() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end gap-4">
-        <div className="space-y-1">
-          <Label htmlFor="ra-client">Client</Label>
-          <Select value={clientId} onValueChange={setClientId}>
-            <SelectTrigger id="ra-client" className="w-72"><SelectValue placeholder="Choose a client" /></SelectTrigger>
-            <SelectContent>{clients.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
-          </Select>
-        </div>
+        {!fixedClientId && (
+          <div className="space-y-1">
+            <Label htmlFor="ra-client">Client</Label>
+            <Select value={clientId} onValueChange={setClientId}>
+              <SelectTrigger id="ra-client" className="w-72"><SelectValue placeholder="Choose a client" /></SelectTrigger>
+              <SelectContent>{clients.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+        )}
         {clientId && canWrite && (
           <Button onClick={() => setEditor(blankForm())}><Plus className="mr-2 h-4 w-4" />New risk assessment</Button>
         )}
       </div>
 
-      {dueList.length > 0 && (
+      {dueShown.length > 0 && (
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center gap-2 text-base"><CalendarClock className="h-4 w-4" />Reviews due in the next 30 days</CardTitle>
@@ -256,7 +274,7 @@ export default function RiskAssessmentsTab() {
             <Table>
               <TableHeader><TableRow><TableHead>Client</TableHead><TableHead>Assessment</TableHead><TableHead>Rating</TableHead><TableHead>Review</TableHead></TableRow></TableHeader>
               <TableBody>
-                {dueList.map((d) => (
+                {dueShown.map((d) => (
                   <TableRow key={d.id} className="cursor-pointer" onClick={() => setClientId(d.client_id)}>
                     <TableCell>{clientName(d.client_id)}</TableCell>
                     <TableCell>{d.title}</TableCell>
@@ -312,7 +330,7 @@ export default function RiskAssessmentsTab() {
                       <Button size="sm" onClick={() => setApproving({ a: s.draft!, due: defaultReviewDue(s.draft!.assessed_on, s.draft!.review_interval_months) })}>Approve</Button>
                     )}
                     {s.draft && canWrite && (
-                      <Button size="sm" variant="ghost" onClick={() => discard.mutate(s.draft!)} disabled={discard.isPending}>
+                      <Button size="sm" variant="ghost" onClick={() => setDiscarding(s.draft)} disabled={discard.isPending}>
                         <Trash2 className="mr-1 h-3.5 w-3.5" />Discard draft
                       </Button>
                     )}
@@ -370,7 +388,7 @@ export default function RiskAssessmentsTab() {
                   <Label htmlFor="ra-summary">Summary</Label>
                   <Input id="ra-summary" value={editor.summary} maxLength={4000} onChange={(e) => setEditor({ ...editor, summary: e.target.value })} />
                 </div>
-                {editor.id && (
+                {editor.version > 1 && (
                   <div className="space-y-1 md:col-span-4">
                     <Label htmlFor="ra-note">What changed in this review</Label>
                     <Textarea id="ra-note" rows={2} value={editor.review_note} maxLength={2000} onChange={(e) => setEditor({ ...editor, review_note: e.target.value })} />
@@ -460,7 +478,7 @@ export default function RiskAssessmentsTab() {
                 <DialogDescription>
                   {labelOf(ASSESSMENT_TYPES, viewing.assessment_type)} · assessed {fmtDate(viewing.assessed_on)} ·
                   {" "}{labelOf(ALL_REVIEW_REASONS, viewing.review_reason)}
-                  {viewing.approved_at ? ` · approved ${fmtDate(viewing.approved_at.slice(0, 10))}` : ""}
+                  {viewing.approved_at ? ` · approved ${fmtStamp(viewing.approved_at)}` : ""}
                   {viewing.next_review_due ? ` · next review ${fmtDate(viewing.next_review_due)}` : ""}
                 </DialogDescription>
               </DialogHeader>
@@ -563,12 +581,26 @@ export default function RiskAssessmentsTab() {
         </DialogContent>
       </Dialog>
 
+      {/* discard a draft */}
+      <Dialog open={!!discarding} onOpenChange={(o) => !o && setDiscarding(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Discard draft version {discarding?.version}?</DialogTitle>
+            <DialogDescription>The draft and its hazards are deleted. The current approved version, if any, is unchanged.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setDiscarding(null)}>Keep it</Button>
+            <Button variant="destructive" onClick={() => discarding && discard.mutate(discarding)} disabled={discard.isPending}>Discard</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* archive */}
       <Dialog open={!!archiving} onOpenChange={(o) => !o && setArchiving(null)}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Archive this assessment</DialogTitle>
-            <DialogDescription>Workers stop seeing it and no further review falls due. Every version is kept.</DialogDescription>
+            <DialogDescription>Workers stop seeing it and no further review falls due. Every approved version is kept; an open draft is discarded.</DialogDescription>
           </DialogHeader>
           {archiving && (
             <div className="space-y-1">

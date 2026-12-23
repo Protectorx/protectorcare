@@ -14,6 +14,7 @@ import CarePlansTab from "@/components/client-management/CarePlansTab";
 import GoalsTracker from "@/components/client-management/GoalsTracker";
 import CarePlanSupportsEditor from "@/components/client-management/CarePlanSupportsEditor";
 import EMARTab from "@/components/client-management/EMARTab";
+import RiskAssessmentsTab from "@/components/client-management/RiskAssessmentsTab";
 import { useCaseload, useClientOverview, useClientTimeline, useCoordinationAccess } from "@/hooks/use-coordination";
 import {
   filterCaseload, formatDate, formatMoney, formatWindow, planStatusLabel, sortAlerts, sortCaseload,
@@ -155,7 +156,8 @@ function CaseloadItem({ r, active, onOpen }: { r: CaseloadRow; active: boolean; 
 
 function ClientRecord({ row, onBack }: { row: CaseloadRow; onBack: () => void }) {
   const { data: overview, error, refetch, isFetching, isLoading } = useClientOverview(row.client_id);
-  const [tab, setTab] = useState("plan");
+  // ?tab= opens a tab directly (the risk-assessment review alert links to ?tab=risks)
+  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get("tab") ?? "plan");
   const alerts = sortAlerts(row.alerts);
 
   return (
@@ -198,6 +200,7 @@ function ClientRecord({ row, onBack }: { row: CaseloadRow; onBack: () => void })
           <TabsTrigger value="plan">Care plan</TabsTrigger>
           <TabsTrigger value="goals">Goals &amp; supports</TabsTrigger>
           <TabsTrigger value="meds">Medication chart</TabsTrigger>
+          <TabsTrigger value="risks">Risk assessments</TabsTrigger>
           <TabsTrigger value="timeline">Notes &amp; timeline</TabsTrigger>
           <TabsTrigger value="funding">Funding</TabsTrigger>
         </TabsList>
@@ -221,6 +224,9 @@ function ClientRecord({ row, onBack }: { row: CaseloadRow; onBack: () => void })
         </TabsContent>
         <TabsContent value="meds" className="mt-4">
           <EMARTab key={row.client_id} clientId={row.client_id} chartOnly />
+        </TabsContent>
+        <TabsContent value="risks" className="mt-4">
+          <RiskAssessmentsTab key={row.client_id} clientId={row.client_id} />
         </TabsContent>
         <TabsContent value="timeline" className="mt-4">
           <Timeline clientId={row.client_id} />
