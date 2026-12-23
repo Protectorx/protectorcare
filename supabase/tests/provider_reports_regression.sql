@@ -6,7 +6,7 @@
 --
 -- Pins:
 --   R  reads: staff of A read A's reports and only those; worker A, the auditor, manager B and anon read none
---      (an auditor who also holds a manager role is still refused every write)
+--      (an auditor login cannot also hold a staff role: user_roles refuses it, auditor_login_cannot_hold_role)
 --   W  no direct writes: insert / update / delete on provider_reports are refused to every client role, staff too
 --   S  save_provider_report: creates and edits drafts of the caller's own organisation only (client, plan of that
 --      client), refuses workers, auditors and other organisations, validates the type, title, period, sections and
@@ -58,7 +58,7 @@ do $$
 declare
   v_ta uuid; v_tb uuid;
   v_mgr uuid := gen_random_uuid(); v_adm uuid := gen_random_uuid(); v_wrk uuid := gen_random_uuid();
-  v_aud uuid := gen_random_uuid(); v_mgrb uuid := gen_random_uuid(); v_audm uuid := gen_random_uuid();
+  v_aud uuid := gen_random_uuid(); v_mgrb uuid := gen_random_uuid();
   v_ca uuid; v_ca2 uuid; v_cb uuid; v_cag uuid; v_pa uuid; v_pa2 uuid; v_pb uuid;
   v_r1 uuid; v_r2 uuid; v_r3 uuid; v_r4 uuid; v_r5 uuid; v_rag uuid; v_rb uuid;
   v_claim uuid; v_got text; v_n int; v_s text; v_row record; v_by uuid;
@@ -69,14 +69,13 @@ begin
   insert into public.tenants (name, slug, plan) values ('PRR B', 'prr-b-' || substr(md5(random()::text), 1, 8), 'business') returning id into v_tb;
   insert into auth.users (id, email, encrypted_password, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, aud, role)
   select u, 'prr-' || substr(md5(random()::text), 1, 10) || '@example.test', crypt('x', gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated', 'authenticated'
-    from unnest(array[v_mgr, v_adm, v_wrk, v_aud, v_mgrb, v_audm]) u;
+    from unnest(array[v_mgr, v_adm, v_wrk, v_aud, v_mgrb]) u;
   insert into public.profiles (id, tenant_id, full_name) values
     (v_mgr, v_ta, 'PRR Manager A'), (v_adm, v_ta, 'PRR Admin A'), (v_wrk, v_ta, 'PRR Worker A'),
-    (v_aud, v_ta, 'PRR Auditor'), (v_mgrb, v_tb, 'PRR Manager B'), (v_audm, v_ta, 'PRR Auditor Manager')
+    (v_aud, v_ta, 'PRR Auditor'), (v_mgrb, v_tb, 'PRR Manager B')
   on conflict (id) do update set tenant_id = excluded.tenant_id;
   insert into public.user_roles (user_id, role) values
-    (v_mgr, 'manager'), (v_adm, 'company_admin'), (v_wrk, 'employee'), (v_aud, 'auditor'), (v_mgrb, 'manager'),
-    (v_audm, 'auditor'), (v_audm, 'manager')
+    (v_mgr, 'manager'), (v_adm, 'company_admin'), (v_wrk, 'employee'), (v_aud, 'auditor'), (v_mgrb, 'manager')
   on conflict do nothing;
   insert into public.employees (tenant_id, full_name, hire_date, user_id) values (v_ta, 'PRR Worker A', current_date - 100, v_wrk);
 
@@ -126,8 +125,6 @@ begin
   fails := fails || coalesce(pg_temp.pr_check('S8 worker', v_got, 'err:42501:not_authorised'), '[S8 failure (message had a NULL part)]');
   v_got := pg_temp.pr_try('authenticated', v_aud, format(v_save, 'null', v_ca, 'null', 'Auditor', '[]', 'false', 'null'));
   fails := fails || coalesce(pg_temp.pr_check('S9 auditor', v_got, 'err:42501:not_authorised'), '[S9 failure (message had a NULL part)]');
-  v_got := pg_temp.pr_try('authenticated', v_audm, format(v_save, 'null', v_ca, 'null', 'Auditor manager', '[]', 'false', 'null'));
-  fails := fails || coalesce(pg_temp.pr_check('S9b an auditor who is also a manager', v_got, 'err:42501:not_authorised'), '[S9b failure (message had a NULL part)]');
   v_got := pg_temp.pr_try('authenticated', v_mgrb, format(v_save, quote_literal(v_r1), v_ca, 'null', 'Hijack', '[]', 'false', 'null'));
   fails := fails || coalesce(pg_temp.pr_check('S10 manager B edits A''s report', v_got, 'err:22023:client_not_found'), '[S10 failure (message had a NULL part)]');
   v_got := pg_temp.pr_try('authenticated', v_mgrb, format(v_save, quote_literal(v_r1), v_cb, 'null', 'Hijack', '[]', 'false', 'null'));
@@ -200,13 +197,13 @@ begin
   v_r4 := nullif(substr(v_got, 4), '')::uuid;
   v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.finalise_provider_report(%L)::text', v_r4));
   fails := fails || coalesce(pg_temp.pr_check('F10 an NDIA-requested report needs its reference', v_got, 'err:22023:ndia_request_ref_required'), '[F10 failure (message had a NULL part)]');
-  -- An auditor who is also a manager can do none of it.
-  v_got := pg_temp.pr_try('authenticated', v_audm, format('select public.finalise_provider_report(%L)::text', v_r3));
-  fails := fails || coalesce(pg_temp.pr_check('F11 auditor-manager finalises', v_got, 'err:42501:not_authorised'), '[F11 failure (message had a NULL part)]');
-  v_got := pg_temp.pr_try('authenticated', v_audm, format('select public.delete_provider_report(%L)::text', v_r3));
-  fails := fails || coalesce(pg_temp.pr_check('F12 auditor-manager deletes', v_got, 'err:42501:not_authorised'), '[F12 failure (message had a NULL part)]');
-  v_got := pg_temp.pr_try('authenticated', v_audm, format('select public.bill_provider_report(%L, ''01_011_0107_1_1'', 60, ''non_face_to_face'')::text', v_r1));
-  fails := fails || coalesce(pg_temp.pr_check('F13 auditor-manager bills', v_got, 'err:42501:not_authorised'), '[F13 failure (message had a NULL part)]');
+  -- The auditor can do none of it.
+  v_got := pg_temp.pr_try('authenticated', v_aud, format('select public.finalise_provider_report(%L)::text', v_r3));
+  fails := fails || coalesce(pg_temp.pr_check('F11 auditor finalises', v_got, 'err:42501:not_authorised'), '[F11 failure (message had a NULL part)]');
+  v_got := pg_temp.pr_try('authenticated', v_aud, format('select public.delete_provider_report(%L)::text', v_r3));
+  fails := fails || coalesce(pg_temp.pr_check('F12 auditor deletes', v_got, 'err:42501:not_authorised'), '[F12 failure (message had a NULL part)]');
+  v_got := pg_temp.pr_try('authenticated', v_aud, format('select public.bill_provider_report(%L, ''01_011_0107_1_1'', 60, ''non_face_to_face'')::text', v_r1));
+  fails := fails || coalesce(pg_temp.pr_check('F13 auditor bills', v_got, 'err:42501:not_authorised'), '[F13 failure (message had a NULL part)]');
 
   -- D: delete a draft
   v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.delete_provider_report(%L)::text', v_r3));
