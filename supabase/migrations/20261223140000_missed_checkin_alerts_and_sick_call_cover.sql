@@ -59,6 +59,9 @@ create table if not exists public.missed_checkin_log (
 );
 alter table public.missed_checkin_log enable row level security;
 revoke all on public.missed_checkin_log from public, anon, authenticated;
+-- auditors write nothing (security catalogue gate W), here or in shift_sick_calls below
+create trigger trg_auditor_read_only before insert or update or delete or truncate on public.missed_checkin_log
+  for each statement execute function public.tg_block_auditor_writes();
 comment on table public.missed_checkin_log is
   'Shifts that have had a missed_checkin alert (sweep_missed_checkins), so each shift is alerted once. No policies: only the definer functions read or write it.';
 
@@ -222,6 +225,8 @@ comment on table public.shift_sick_calls is
   'A worker could not work a rostered shift (sick, or declined it). The shift was released; a manager approves who it is offered to (approve_sick_call_cover). Written only by definer functions.';
 
 alter table public.shift_sick_calls enable row level security;
+create trigger trg_auditor_read_only before insert or update or delete or truncate on public.shift_sick_calls
+  for each statement execute function public.tg_block_auditor_writes();
 revoke all on public.shift_sick_calls from public, anon, authenticated;
 grant select on public.shift_sick_calls to authenticated;
 drop policy if exists shift_sick_calls_read on public.shift_sick_calls;
