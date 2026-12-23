@@ -75,7 +75,8 @@ export default function SahStatementsTab() {
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("sah_statement_settings").select("charging_from").eq("tenant_id", tenantId!).maybeSingle();
       if (error) throw error;
-      const { count } = await dbUntyped.from("sah_monthly_statements").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId!);
+      const { count, error: countError } = await dbUntyped.from("sah_monthly_statements").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId!);
+      if (countError) throw countError;
       return { chargingFrom: (data as { charging_from?: string } | null)?.charging_from ?? null, locked: (count ?? 0) > 0 };
     },
     enabled: !!tenantId && isStaff,
