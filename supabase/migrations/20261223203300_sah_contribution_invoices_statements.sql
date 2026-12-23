@@ -707,7 +707,8 @@ begin
            coalesce((s->>'service'), a.service_code) || ' on ' || to_char(a.service_date_from, 'FMDD Mon YYYY')
              || coalesce(' (' || trim(to_char(a.quantity, 'FM999990.##')) || ' ' || coalesce(a.unit, '') || ')', '') as descr
       from public.aged_care_claims a
-      left join lateral (select x from jsonb_array_elements(v_p->'services') x where (x->>'claim_id')::uuid = a.id) l(s) on true
+      left join lateral (select e.val from jsonb_array_elements(v_p->'services') as e(val)
+                          where (e.val->>'claim_id')::uuid = a.id) l(s) on true
      where a.client_id = _client_id and a.tenant_id = v_tenant and a.status not in ('cancelled', 'rejected')
        and a.service_date_from between v_month and (v_month + interval '1 month - 1 day')::date
        and a.contribution_invoice_id is null and coalesce(a.participant_contribution, 0) > 0
