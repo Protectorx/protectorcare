@@ -131,13 +131,13 @@ export default function AssignWorkerDialog({ open, onOpenChange, clientId }: Pro
               {currentAssignments.map((a: any) => (
                 <div key={a.id} className="flex items-center justify-between rounded-md border p-2">
                   <span className="text-sm">{(a as any).employees?.full_name}</span>
-                  <Button variant="ghost" size="icon" aria-label={`Remove ${(a as any).employees?.full_name ?? "this worker"}`}
+                  <Button variant="ghost" size="icon" aria-label={`Remove ${a.employees?.full_name ?? "this worker"}`}
                           onClick={() => {
                             // R06: ending the assignment also takes them off the child's early childhood team.
                             const ec = a.is_key_worker
                               ? " They are the child's key worker: ending this also ends that role and takes them off the early childhood team."
                               : a.discipline ? " This also takes them off the child's early childhood team." : "";
-                            if (ec && !window.confirm(`Remove ${(a as any).employees?.full_name ?? "this worker"} from this client?${ec}`)) return;
+                            if (ec && !window.confirm(`Remove ${a.employees?.full_name ?? "this worker"} from this client?${ec}`)) return;
                             unassign.mutate(a.id);
                           }}>
                     <X className="h-4 w-4" />
