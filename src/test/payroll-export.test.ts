@@ -230,6 +230,25 @@ describe("categoriseWorker: sleepovers", () => {
     expect(r.lines.map((l) => [l.category, l.units])).toEqual([["sleepover_allowance", 1]]);
   });
 
+  it("pays a sleepover only from its earliest attendance record, even when that record is in another file", () => {
+    const r = categoriseWorker(worker([{ weekStart: MON, attendance: [sleepRow()] }]),
+      ctx({ sleepoverPeriodsByShift: new Map([[shift, periods]]), sleepoverFirstCheckIn: new Map([[shift, at(addDays(SAT, -1), "22:00")]]) }));
+    expect(r.lines).toEqual([]);
+    expect(r.warnings.join(" ")).toMatch(/paid from its first attendance record/);
+  });
+
+  it("a weekend shift that crosses midnight keeps its loadings, as the engine prices it", () => {
+    const r = categoriseWorker(worker([{ weekStart: MON, attendance: [row("2026-07-11", "22:00", "06:00", 8)] }]), ctx());
+    expect(units(r.lines, "evening_loading")).toBeCloseTo(1.9, 10);
+    expect(units(r.lines, "night_loading")).toBeCloseTo(5.7, 10);
+  });
+
+  it("a public holiday shift that crosses midnight has no loadings: 250% is the top rate", () => {
+    const r = categoriseWorker(worker([{ weekStart: MON, attendance: [row("2026-07-07", "22:00", "06:00", 8)] }]), ctx({ holidays: ["2026-07-07"] }));
+    expect(units(r.lines, "evening_loading") + units(r.lines, "night_loading")).toBe(0);
+    expect(units(r.lines, "public_holiday")).toBeCloseTo(7.6, 10);
+  });
+
   it("a second attendance row for the same sleepover shift does not pay the night twice", () => {
     const r = categoriseWorker(worker([{ weekStart: MON, attendance: [sleepRow(), sleepRow()] }]),
       ctx({ sleepoverPeriodsByShift: new Map([[shift, periods]]) }));
@@ -327,6 +346,18 @@ describe("categoriseWorker: weekly overtime top-up", () => {
     expect(units(r.lines, "weekly_overtime_topup", addDays(MON, 5))).toBeCloseTo(2, 10);
     expect(units(r.lines, "weekly_overtime_topup_after_2h", addDays(MON, 5))).toBeCloseTo(2, 10);
   });
+  it("daily overtime takes the week's first overtime hours before the weekly top-up does (as the pay run)", () => {
+    // Monday 8.6 h (1 h daily overtime), then four 8.35 h days (0.75 h each)
+    const att = [row(MON, "08:00", "16:36", 8.6)].concat([1, 2, 3, 4].map((d) => row(addDays(MON, d), "08:00", "16:21", 8.35)));
+    const r = categoriseWorker(worker([{ weekStart: MON, attendance: att }]), ctx());
+    // 8.6 + 4 x 8.35 = 42 h; daily OT 1 + 4 x 0.75 = 4 h; the week's excess 4 h is all daily OT: no top-up
+    expect(units(r.lines, "weekly_overtime_topup") + units(r.lines, "weekly_overtime_topup_after_2h")).toBe(0);
+    const att2 = [row(MON, "08:00", "16:36", 8.6)].concat([1, 2, 3, 4, 5].map((d) => row(addDays(MON, d), "08:00", "14:41", 6.68)));
+    const r2 = categoriseWorker(worker([{ weekStart: MON, attendance: att2 }]), ctx());
+    // 8.6 + 5 x 6.68 = 42 h; daily OT 1 h; top-up 3 h: 1 h left of the first 2, then 2 h after
+    expect(units(r2.lines, "weekly_overtime_topup")).toBeCloseTo(1, 6);
+    expect(units(r2.lines, "weekly_overtime_topup_after_2h")).toBeCloseTo(2, 6);
+  });
   it("daily overtime already booked counts against the weekly excess", () => {
     const att = [0, 1, 2, 3, 4].map((d) => row(addDays(MON, d), "08:00", "16:00", 8)); // 40h, 2h daily OT
     const r = categoriseWorker(worker([{ weekStart: MON, attendance: att }]), ctx());
@@ -340,7 +371,7 @@ describe("categoriseWorker: weekly overtime top-up", () => {
     const topUp = r.lines.filter((l) => l.category === "weekly_overtime_topup" || l.category === "weekly_overtime_topup_after_2h");
     expect(priceLines(topUp, FTPT, false)).toBeCloseTo(2 * FTPT.base_hourly_rate * 0.5 + 2 * FTPT.base_hourly_rate * 1.0, 6);
   });
-  it("tests 38 hours per local Monday-to-Sunday week, not per timesheet (whose weeks start at midnight UTC)", () => {
+  it("tests 38 hours per local Monday-to-Sunday week, not per timesheet", () => {
     // One timesheet (UTC week) holding Mon-Sat 7h shifts and the NEXT Monday 09:00-17:00 local:
     // local week one has 42h (4h top-up); the Monday belongs to local week two (8h, no top-up).
     const att = [0, 1, 2, 3, 4, 5].map((d) => row(addDays(MON, d), "08:00", "15:00", 7)).concat([row(addDays(MON, 7), "09:00", "17:00", 8)]);

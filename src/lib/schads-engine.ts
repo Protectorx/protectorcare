@@ -344,7 +344,15 @@ export function calculateSchadsPay(
   // Saturday, Sunday and public holiday rates REPLACE the shift loadings: SCHADS cl. 26.2 (weekend rates are
   // "in substitution for and not cumulative upon" the cl. 29 shift premiums) and cl. 34.2 (public holiday
   // rates instead of any shift or weekend rate). Award text consolidated to 1 Dec 2026 (PR814259).
-  const loadingsApply = dayType === "weekday";
+  // Except a Saturday or Sunday shift that crosses midnight. The engine prices a shift at its START day's rate,
+  // so a Saturday-night shift's Sunday hours (or a Sunday-night shift's hours on a public holiday) are already
+  // below that day's rate (cl. 26.1); taking its loadings away as well would pay it even less. Such a shift
+  // keeps them until the engine prices each day's hours at that day's rate (an owner follow-up). A public
+  // holiday shift never needs them: 250% is the highest rate. Overnight = the end clock time is not after the
+  // start, as computeLoadingMinutes reads it.
+  const clockMin = (t: string) => { const [h, m] = t.split(":").map(Number); return (h ?? 0) * 60 + (m ?? 0); };
+  const crossesMidnight = clockMin(endTime) <= clockMin(startTime);
+  const loadingsApply = dayType === "weekday" || (crossesMidnight && (dayType === "saturday" || dayType === "sunday"));
   const normalRatio = normalHours > 0 ? normalHours / workedHours : 0;
   const normalNightHours   = loadingsApply ? nightHours   * normalRatio : 0;
   const normalEveningHours = loadingsApply ? eveningHours * normalRatio : 0;

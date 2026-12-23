@@ -10,8 +10,8 @@
 // in the organisation's timezone (tenant_tz; since 20261223204100, before which it was midnight UTC).
 // The export uses the same bounds, and then checks each approved week against the hours and record count that
 // were approved (worker_timesheets.total_hours / line_count). A week that differs (an edit after
-// approval, an Ops Inbox "trim" that approved the rostered hours, or a database that does not run in
-// UTC) is LEFT OUT of the file and returned in `mismatches`, so the UI can say exactly which week
+// approval, or an Ops Inbox "trim" that approved the rostered hours) is LEFT OUT of the file and
+// returned in `mismatches`, so the UI can say exactly which week
 // must be paid by hand or corrected; the other workers' weeks still export.
 //
 // Read only. Nothing is marked as exported, so the same weeks can be exported twice if two periods
@@ -97,12 +97,13 @@ export async function loadPayrollExportData(
   const tenant = orThrow(await client.from("tenants").select("timezone").eq("id", tenantId).maybeSingle(),
     "the organisation's timezone");
   const timeZone: string = (tenant as { timezone?: string } | null)?.timezone || "Australia/Sydney";
-  /** The database's week bounds: local midnight in the organisation's timezone, as tenant_tz() gives it. */
-  const weekStartMs = (ymd: string) => localMidnightMs(ymd, timeZone);
+  /** The database's week bounds: local midnight in the timezone the timesheet was counted in (week_tz, set
+   *  by submit_timesheet since 20261223204100); a timesheet submitted before that was counted in UTC. */
+  const weekStartMs = (ymd: string, tz: string | null = timeZone) => (tz ? localMidnightMs(ymd, tz) : Date.parse(`${ymd}T00:00:00Z`));
 
   // Timesheets are weekly: a week belongs to the period when it STARTS inside it.
   const sheets = await allRows((from, to) => client.from("worker_timesheets")
-    .select("id, employee_id, week_start, status, total_hours, line_count")
+    .select("id, employee_id, week_start, status, total_hours, line_count, week_tz")
     .eq("tenant_id", tenantId)
     .gte("week_start", periodStart)
     .lte("week_start", periodEnd)
@@ -142,12 +143,12 @@ export async function loadPayrollExportData(
   };
 
   // Which rows each timesheet covers, by the database's bounds.
-  const sheetsByEmp = new Map<string, Array<{ id: string; weekStart: string; status: string; totalHours: number; lineCount: number }>>();
+  const sheetsByEmp = new Map<string, Array<{ id: string; weekStart: string; status: string; totalHours: number; lineCount: number; tz: string | null }>>();
   for (const s of sheets) {
     const id = String(s.employee_id);
     const list = sheetsByEmp.get(id) ?? [];
     list.push({ id: String(s.id), weekStart: String(s.week_start), status: String(s.status),
-      totalHours: Number(s.total_hours ?? 0), lineCount: Number(s.line_count ?? 0) });
+      totalHours: Number(s.total_hours ?? 0), lineCount: Number(s.line_count ?? 0), tz: s.week_tz ? String(s.week_tz) : null });
     sheetsByEmp.set(id, list);
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -155,7 +156,7 @@ export async function loadPayrollExportData(
     const t = Date.parse(String(a.check_in));
     if (!Number.isFinite(t)) return null;
     return (sheetsByEmp.get(String(a.employee_id)) ?? [])
-      .find((s) => t >= weekStartMs(s.weekStart) && t < weekStartMs(addDays(s.weekStart, 7))) ?? null;
+      .find((s) => t >= weekStartMs(s.weekStart, s.tz) && t < weekStartMs(addDays(s.weekStart, 7), s.tz)) ?? null;
   };
 
   // Attendance on the period's own days that no timesheet covers (any status): not in the file.
@@ -276,6 +277,19 @@ export async function loadPayrollExportData(
   }
   workers.sort((a, b) => a.fullName.localeCompare(b.fullName));
 
+  // The earliest attendance record of each sleepover shift, across all time (no period filter): only it pays.
+  const sleepoverFirstCheckIn = new Map<string, string>();
+  for (const part of chunks([...sleepoverShiftIds], ID_CHUNK)) {
+    const rows = await allRows((from, to) => client.from("client_attendance")
+      .select("id, shift_id, check_in").eq("tenant_id", tenantId).in("shift_id", part)
+      .order("check_in").order("id").range(from, to), "the sleepover shifts' attendance");
+    for (const r of rows) {
+      const sid = String(r.shift_id);
+      const cur = sleepoverFirstCheckIn.get(sid);
+      if (!cur || Date.parse(String(r.check_in)) < Date.parse(cur)) sleepoverFirstCheckIn.set(sid, String(r.check_in));
+    }
+  }
+
   const sleepoverPeriodsByShift = new Map<string, Array<{ start_ts: string; end_ts: string | null }>>();
   for (const part of chunks([...sleepoverShiftIds], ID_CHUNK)) {
     const rows = await allRows((from, to) => client.from("sleepover_periods")
@@ -314,5 +328,5 @@ export async function loadPayrollExportData(
   for (const [id, total] of kmByEmp) if (total > 0) notInFile.travel.push({ employeeName: nameOf(id), km: Math.round(total * 10) / 10 });
 
   splitWeeks.sort((a, b) => a.employeeName.localeCompare(b.employeeName) || a.weekOf.localeCompare(b.weekOf));
-  return { workers, ctx: { timeZone, holidays, sleepoverPeriodsByShift }, mismatches, splitWeeks, notApproved, noTimesheet, excluded, notInFile };
+  return { workers, ctx: { timeZone, holidays, sleepoverPeriodsByShift, sleepoverFirstCheckIn }, mismatches, splitWeeks, notApproved, noTimesheet, excluded, notInFile };
 }

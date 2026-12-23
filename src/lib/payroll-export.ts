@@ -152,6 +152,9 @@ export interface CategoriseContext {
   holidays: string[];
   /** Closed and open sleepover active periods by shift id. Open periods are ignored. */
   sleepoverPeriodsByShift: Map<string, Array<{ start_ts: string; end_ts: string | null }>>;
+  /** The earliest attendance check-in of each sleepover shift, across all time: only that record pays the
+   *  sleepover, so a night split over two pay periods is not paid in both (the pay run does the same). */
+  sleepoverFirstCheckIn?: Map<string, string>;
   /** SCHADS disability minimum engagement in hours (default from the rates engine). */
   minEngagementHours?: number;
   /** Ordinary hours per engagement before overtime (the pay run uses 7.6). */
@@ -323,7 +326,7 @@ export function categoriseWorker(worker: ExportWorker, ctx: CategoriseContext): 
   };
 
   // Weekly overtime is tested per Monday-to-Sunday week of the tenant-local date, as the pay run
-  // groups it (not per timesheet: the database's timesheet weeks start at midnight UTC).
+  // groups it (not per timesheet: a timesheet's week may start on any weekday).
   const weeks = new Map<string, { hours: number; dailyOt: number; lastDate: string }>();
   const touchWeek = (date: string, hours: number, ot: number) => {
     const k = isoWeekKey(date);
@@ -353,6 +356,12 @@ export function categoriseWorker(worker: ExportWorker, ctx: CategoriseContext): 
 
       if (att.isSleepover) {
         const sid = att.shiftId ?? "";
+        const first = sid ? ctx.sleepoverFirstCheckIn?.get(sid) : undefined;
+        if (sid && first && Date.parse(first) !== Date.parse(att.checkIn)) {
+          warnings.push(`${worker.fullName}: sleepover shift on ${inLocal.date} is paid from its first attendance record, ` +
+            "which is not this one; this record is left out.");
+          continue;
+        }
         if (sid && sleepoverShiftsSeen.has(sid)) {
           warnings.push(`${worker.fullName}: sleepover shift on ${inLocal.date} has more than one attendance record; ` +
             "its allowance and active time are exported once.");
@@ -389,8 +398,9 @@ export function categoriseWorker(worker: ExportWorker, ctx: CategoriseContext): 
       const topUp = minEng > 0 && hours < minEng ? minEng - hours : 0;
 
       add(date, dayCat, normal + topUp);
-      // Weekend and public holiday rates replace the shift loadings (SCHADS cl. 26.2, 34.2).
-      if (dayCat === "ordinary") {
+      // Weekend and public holiday rates replace the shift loadings (SCHADS cl. 26.2, 34.2), except on a
+      // Saturday or Sunday shift that crosses midnight, as calculateSchadsPay prices it.
+      if (dayCat === "ordinary" || ((dayCat === "saturday" || dayCat === "sunday") && outLocal.time <= inLocal.time)) {
         add(date, "evening_loading", eveningHours * normalRatio);
         add(date, "night_loading", nightHours * normalRatio);
       }
@@ -417,14 +427,15 @@ export function categoriseWorker(worker: ExportWorker, ctx: CategoriseContext): 
     if (tier === 2) add(date, "broken_shift_2_breaks", 1);
   }
 
-  // The pay run's weeklyOvertimeTopUp: per ISO week, the first 2 hours at the first-2-hours premium, the rest
-  // at the after-2-hours premium.
+  // The pay run's weeklyOvertimeTopUp: per ISO week; the week's first 2 overtime hours (daily overtime first)
+  // at the first-2-hours premium, the rest at the after-2-hours premium.
   for (const w of weeks.values()) {
     const excess = Math.max(0, w.hours - weekly);
     const topup = excess - w.dailyOt;
     if (topup > 0 && w.lastDate) {
-      add(w.lastDate, "weekly_overtime_topup", Math.min(2, topup));
-      add(w.lastDate, "weekly_overtime_topup_after_2h", Math.max(0, topup - 2));
+      const first = Math.min(topup, Math.max(0, 2 - w.dailyOt));
+      add(w.lastDate, "weekly_overtime_topup", first);
+      add(w.lastDate, "weekly_overtime_topup_after_2h", topup - first);
     }
   }
 

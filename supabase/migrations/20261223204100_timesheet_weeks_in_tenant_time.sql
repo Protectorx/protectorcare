@@ -11,9 +11,22 @@
 -- Both functions now use the tenant's local midnight, as the auto-approval does: week_start::timestamp at time
 -- zone tenant_tz(tenant). Nothing else changes (same checks, same audit rows, same grants).
 --
--- Existing timesheets keep the totals they were submitted with. A week already approved under the UTC rule whose
--- rows now count differently is reported by the payroll export (P12) as "approved with N h, records now hold M h"
--- and left out of the file, never paid on a guess.
+-- Each timesheet records the timezone its week was counted in (week_tz, set by submit_timesheet). A timesheet
+-- submitted before this migration has none: it was counted in UTC, so review_timesheet locks its rows by UTC and
+-- the payroll export reads its week by UTC, both matching the totals that were submitted. Re-submitting it
+-- counts it again in the organisation's time.
+--
+-- Pay runs record the instants they covered (covered_from / covered_to). A run made before this change covered
+-- up to period_end 23:59:59 UTC (Monday 10:00/11:00 in eastern Australia), so the first run after it starts
+-- where that run ended, not at local midnight: no early-Monday shift is paid twice.
+
+ALTER TABLE public.worker_timesheets ADD COLUMN IF NOT EXISTS week_tz text;
+COMMENT ON COLUMN public.worker_timesheets.week_tz IS
+  'The timezone the week was counted in (local midnight to local midnight). NULL: submitted before 20261223204100, counted in UTC.';
+ALTER TABLE public.payroll_runs ADD COLUMN IF NOT EXISTS covered_from timestamptz;
+ALTER TABLE public.payroll_runs ADD COLUMN IF NOT EXISTS covered_to timestamptz;
+COMMENT ON COLUMN public.payroll_runs.covered_to IS
+  'The first instant this run does not cover (attendance check_in < covered_to). NULL: made before 20261223204100, which covered up to period_end 23:59:59 UTC.';
 
 CREATE OR REPLACE FUNCTION public.submit_timesheet(_week_start date)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public','pg_catalog' AS $$
@@ -31,12 +44,12 @@ BEGIN
     WHERE tenant_id=v_tenant AND employee_id=v_emp AND week_start=_week_start FOR UPDATE;
   IF v_status = 'approved' THEN RAISE EXCEPTION 'already_approved'; END IF;
   IF v_id IS NULL THEN
-    INSERT INTO public.worker_timesheets (tenant_id, employee_id, week_start, status, total_hours, line_count, submitted_at)
-      VALUES (v_tenant, v_emp, _week_start, 'submitted', v_hours, v_lines, now()) RETURNING id INTO v_id;
+    INSERT INTO public.worker_timesheets (tenant_id, employee_id, week_start, status, total_hours, line_count, submitted_at, week_tz)
+      VALUES (v_tenant, v_emp, _week_start, 'submitted', v_hours, v_lines, now(), v_tz) RETURNING id INTO v_id;
   ELSE
     UPDATE public.worker_timesheets
       SET status='submitted', total_hours=v_hours, line_count=v_lines, submitted_at=now(),
-          reviewed_by=NULL, reviewed_at=NULL, review_note=NULL, updated_at=now()
+          reviewed_by=NULL, reviewed_at=NULL, review_note=NULL, updated_at=now(), week_tz=v_tz
       WHERE id=v_id;
   END IF;
   INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, new_data)
@@ -66,7 +79,8 @@ BEGIN
      SET status=v_new, reviewed_by=v_uid, reviewed_at=now(), review_note=_note, updated_at=now()
    WHERE id=_timesheet_id;
   IF _approve THEN
-    v_tz := public.tenant_tz(r.tenant_id);
+    -- Lock the rows the timesheet was counted over: its own timezone, or UTC for one submitted before week_tz.
+    v_tz := COALESCE(r.week_tz, 'UTC');
     UPDATE public.client_attendance
        SET is_locked=true, locked_at=now()
      WHERE tenant_id=r.tenant_id AND employee_id=r.employee_id

@@ -68,8 +68,8 @@ const emp = (id: string, name: string, over: Row = {}): Row => ({
   id, tenant_id: T, full_name: name, external_id: `X-${id}`, email: null, schads_employment_type: "permanent",
   subcontractor_entity_id: null, is_demo_data: false, ...over,
 });
-const sheet = (id: string, e: string, week: string, status: string, total: number, lines: number): Row =>
-  ({ id, tenant_id: T, employee_id: e, week_start: week, status, total_hours: total, line_count: lines });
+const sheet = (id: string, e: string, week: string, status: string, total: number, lines: number, tz: string | null = "Australia/Sydney"): Row =>
+  ({ id, tenant_id: T, employee_id: e, week_start: week, status, total_hours: total, line_count: lines, week_tz: tz });
 
 // Weeks of Mon 6 Jul and Mon 13 Jul 2026. The database's week of 6 Jul runs from local midnight in Sydney
 // (AEST): 2026-07-05T14:00Z to 2026-07-12T14:00Z.
@@ -166,6 +166,24 @@ describe("loadPayrollExportData", () => {
     const d = await load(t);
     expect(d.mismatches.map((m) => [m.employeeName, m.approvedHours, m.foundHours])).toEqual([["Alex Citizen", 17, 19]]);
     expect(d.workers.map((w) => w.fullName)).toEqual(["Jo Casual"]);
+  });
+
+  it("gives the export each sleepover shift's earliest attendance record, from any period", async () => {
+    const t = base();
+    t.client_attendance.push(att("a13", "e1", "2026-07-01T12:00:00Z", 2, { shift_id: "sh-sleep" })); // before the period
+    const d = await load(t);
+    expect(d.ctx.sleepoverFirstCheckIn?.get("sh-sleep")).toBe("2026-07-01T12:00:00Z");
+    expect((await load()).ctx.sleepoverFirstCheckIn?.get("sh-sleep")).toBe("2026-07-12T12:00:00Z");
+  });
+
+  it("reads a timesheet submitted before week_tz by the UTC week it was counted in", async () => {
+    const t = base();
+    // Counted in UTC: 2026-07-06T00:00Z to 2026-07-13T00:00Z holds a1, a2, a3 and a4 (a0 is before it): 4 rows, 21 h.
+    t.worker_timesheets = t.worker_timesheets.map((r) => (r.id === "ts1" ? sheet("ts1", "e1", "2026-07-06", "approved", 21, 4, null) : r));
+    const d = await load(t);
+    expect(d.mismatches).toEqual([]);
+    const alex = d.workers.find((w) => w.employeeId === "e1")!;
+    expect(alex.weeks[0].attendance.map((a) => a.checkIn)).toEqual(["2026-07-06T02:00:00Z", "2026-07-12T12:00:00Z", "2026-07-12T23:00:00Z"]);
   });
 
   it("has no split weeks when timesheet weeks start on a Monday: they are the local Monday-to-Sunday weeks", async () => {

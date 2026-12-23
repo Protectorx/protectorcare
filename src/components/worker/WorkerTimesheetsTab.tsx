@@ -44,17 +44,20 @@ export default function WorkerTimesheetsTab({ employeeId }: { employeeId?: strin
 
   // The week runs from local midnight on Monday in the organisation's timezone, as submit_timesheet counts it
   // (a bare date would be read as UTC midnight: Monday 10:00 or 11:00 in eastern Australia).
-  const { data: tz } = useQuery({
+  const { data: tz, isLoading: tzLoading } = useQuery({
     queryKey: ["tenant_timezone", tenantId],
     enabled: !!tenantId,
     queryFn: async (): Promise<string> => {
       const { data, error } = await dbUntyped.from("tenants").select("timezone").eq("id", tenantId!).maybeSingle();
       if (error) throw error;
-      return (data as { timezone?: string } | null)?.timezone || "Australia/Sydney";
+      const name = (data as { timezone?: string } | null)?.timezone;
+      // An unknown name falls back to Sydney, as tenant_tz() does on the server.
+      try { if (name) { new Intl.DateTimeFormat("en-CA", { timeZone: name }); return name; } } catch { /* unknown */ }
+      return "Australia/Sydney";
     },
   });
 
-  const { data: att = [], isLoading } = useQuery({
+  const { data: att = [], isLoading: attLoading } = useQuery({
     queryKey: ["my_week_attendance", employeeId, weekStart, tz],
     queryFn: async (): Promise<Attendance[]> => {
       const { data, error } = await dbUntyped.from("client_attendance")
@@ -127,7 +130,7 @@ export default function WorkerTimesheetsTab({ employeeId }: { employeeId?: strin
         </div>
       </CardHeader>
       <CardContent>
-        {isLoading ? (
+        {attLoading || tzLoading ? (
           <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
         ) : att.length === 0 ? (
           <p className="py-8 text-center text-sm text-muted-foreground">No recorded hours for this week.</p>

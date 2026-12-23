@@ -112,7 +112,19 @@ export async function generateSchadsPayrollRun(
     "the organisation's timezone");
   const periodTz = (tenantRow as { timezone?: string } | null)?.timezone || "Australia/Sydney";
   const dayAfterPeriod = new Date(Date.parse(periodEnd) + 86400000).toISOString().slice(0, 10);
-  const periodFromIso = new Date(localMidnightMs(periodStart, periodTz)).toISOString();
+  // Never pay attendance an earlier run already covered. Runs record the instants they covered (covered_from /
+  // covered_to, since 20261223204100); a run made before that covered up to period_end 23:59:59 UTC, which in
+  // Australia is the next Monday 10:00/11:00, so the first run after the change starts there, not at midnight.
+  const earlierRuns = orThrow(await dbUntyped.from("payroll_runs")
+    .select("period_end, covered_to")
+    .eq("tenant_id", tenantId)
+    .lt("period_end", periodStart)
+    .gte("period_end", new Date(Date.parse(periodStart) - 7 * 86400000).toISOString().slice(0, 10)),
+    "the earlier pay runs");
+  const coveredUntilMs = Math.max(0, ...((earlierRuns ?? []) as Array<{ period_end: string; covered_to: string | null }>)
+    .map((r) => (r.covered_to ? Date.parse(r.covered_to) : Date.parse(`${r.period_end}T23:59:59Z`) + 1000)));
+  const periodFromMs = Math.max(localMidnightMs(periodStart, periodTz), coveredUntilMs);
+  const periodFromIso = new Date(periodFromMs).toISOString();
   const periodToIso = new Date(localMidnightMs(dayAfterPeriod, periodTz)).toISOString();
   const [hrRowsRaw, careRowsRaw] = await Promise.all([
     fetchAllRows((from, to) => supabase
@@ -183,6 +195,21 @@ export async function generateSchadsPayrollRun(
   // Monday activity is weekday-night, not Sunday) — the same banding the
   // claims side uses, so what we pay and what we claim can never diverge.
   const sleepoverBandsByShift = new Map<string, Map<string, SleepoverActiveBands>>();
+  // Only a sleepover shift's EARLIEST attendance record pays it, looked up across all time: a night split over
+  // two records that fall in different pay periods is not paid in both runs.
+  const sleepoverFirstCheckIn = new Map<string, number>();
+  if (sleepoverShiftIds.length > 0) {
+    const firstRows = orThrow(await dbUntyped
+      .from("client_attendance")
+      .select("shift_id, check_in")
+      .eq("tenant_id", tenantId)
+      .in("shift_id", sleepoverShiftIds), "the sleepover shifts' attendance");
+    for (const r of (firstRows ?? []) as Array<{ shift_id: string; check_in: string }>) {
+      const t = Date.parse(r.check_in);
+      const cur = sleepoverFirstCheckIn.get(String(r.shift_id));
+      if (Number.isFinite(t) && (cur === undefined || t < cur)) sleepoverFirstCheckIn.set(String(r.shift_id), t);
+    }
+  }
   if (sleepoverShiftIds.length > 0) {
     // A failed read must not pay an active sleepover night as the allowance alone.
     const spRows = orThrow(await dbUntyped
@@ -467,7 +494,9 @@ export async function generateSchadsPayrollRun(
       const isSleepoverAtt = !!(att as any)._sleepover;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const sleepoverShiftId = isSleepoverAtt ? String((att as any).shift_id ?? "") : "";
-      if (sleepoverShiftId && sleepoverShiftsPaid.has(sleepoverShiftId)) {
+      const firstMs = sleepoverShiftId ? sleepoverFirstCheckIn.get(sleepoverShiftId) : undefined;
+      if (sleepoverShiftId && ((firstMs !== undefined && Date.parse(String(att.check_in)) !== firstMs)
+          || sleepoverShiftsPaid.has(sleepoverShiftId))) {
         // Kept out of `shifts` (every row there prints on the payslip); recorded for the run's reviewers.
         duplicateSleepovers.push({ shift_id: sleepoverShiftId, check_in: String(att.check_in), hours });
         continue;
@@ -708,6 +737,8 @@ export async function generateSchadsPayrollRun(
       run_number: runNumber,
       period_start: periodStart,
       period_end: periodEnd,
+      covered_from: periodFromIso,
+      covered_to: periodToIso,
       status: "draft",
       total_gross: totals.gross,
       total_tax: totals.tax,
@@ -990,8 +1021,9 @@ function isoWeekKey(ymd: string): string {
 /**
  * The weekly overtime premium for hours over 38 in an ISO week that daily overtime did not already pay
  * (SCHADS cl. 28.1, award consolidated to 1 Dec 2026). Those hours were already paid at the rate of their day,
- * so each gets only the difference up to the overtime rate: the first two such hours in the week at
- * overtime_first_2h_multiplier, the rest at overtime_after_2h_multiplier, less the ordinary rate already paid
+ * so each gets only the difference up to the overtime rate: what is left of the week's first two overtime hours
+ * after daily overtime at overtime_first_2h_multiplier, the rest at overtime_after_2h_multiplier, less the
+ * ordinary rate already paid
  * (base, plus the additive casual loading on a permanent rate row). The old rule added the full 150% on top,
  * paying those hours 250% in all.
  *
@@ -1014,7 +1046,9 @@ export function weeklyOvertimeTopUp(
   for (const [week, hours] of Object.entries(hoursByWeek).sort(([a], [b]) => a.localeCompare(b))) {
     const missing = Math.max(0, Math.max(0, hours - weeklyOrdinaryHours) - (otByWeek[week] ?? 0));
     if (!(missing > 0)) continue;
-    const first = Math.min(2, missing);
+    // The week's first two overtime hours at time and a half, daily overtime first (cl. 28.1(b): one overtime
+    // pool for the week); only what daily overtime left of them goes to the weekly hours.
+    const first = Math.min(missing, Math.max(0, 2 - (otByWeek[week] ?? 0)));
     const after = missing - first;
     const amount = Math.round(rate.base_hourly_rate * (first * prem1 + after * prem2) * 100) / 100;
     out.push({ week, missing: Math.round(missing * 100) / 100, amount });

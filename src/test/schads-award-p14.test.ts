@@ -51,6 +51,14 @@ describe("1. weekend and public holiday rates replace the shift loadings (cl. 26
     // 7.6 x 36.22 x 2.5 = 688.18, plus 0.4 h overtime at the engine's 150% (a separate owner question)
     expect(r.totalPay).toBe(709.91);
   });
+  it("a Sunday-night shift into Monday keeps its loadings, as before", () => {
+    // evening 1.9 h x 36.22 x 12.5% = 8.602; night 5.7 h x 36.22 x 15% = 30.968
+    expect(calculateSchadsPay(L21, 8, "sunday", "22:00", "06:00", 7.6, false, false, false).loadingAmount).toBeCloseTo(39.57, 2);
+  });
+  it("a Saturday-night shift into Sunday keeps its loadings: $474.21, as before (its Sunday hours are already below the Sunday rate)", () => {
+    // 7.6 x 36.22 x 1.5 = 412.908; evening 1.9 h x 36.22 x 12.5% = 8.602; night 5.7 h x 36.22 x 15% = 30.968; OT 21.732
+    expect(calculateSchadsPay(L21, 8, "saturday", "22:00", "06:00", 7.6, false, false, false).totalPay).toBe(474.21);
+  });
   it("a casual on a permanent row: Saturday 175% and still no loading", () => {
     // 4 h x 36.22 x (1.5 + 0.25) = 253.54
     expect(calculateSchadsPay(L21, 4, "saturday", "18:00", "22:00", 7.6, false, false, true).totalPay).toBe(253.54);
@@ -92,8 +100,9 @@ describe("2. weeklyOvertimeTopUp: the overtime premium only, per week (cl. 28.1)
   it("daily overtime already booked in the week is not paid again", async () => {
     const { weeklyOvertimeTopUp } = await import("@/lib/payroll-engine");
     expect(weeklyOvertimeTopUp({ "2026-W28": 40 }, { "2026-W28": 2 }, L21, false)).toEqual([]);
-    // 42 h with 1.5 h of daily overtime: 2.5 h more, 2 at 50% and 0.5 at 100% = 36.22 + 18.11
-    expect(weeklyOvertimeTopUp({ "2026-W28": 42 }, { "2026-W28": 1.5 }, L21, false)[0]).toEqual({ week: "2026-W28", missing: 2.5, amount: 54.33 });
+    // 42 h with 1 h of daily overtime: 3 h more. Daily overtime took 1 of the week's first 2 overtime hours, so
+    // 1 h at 50% and 2 h at 100% = 18.11 + 72.44 (cl. 28.1(b): one overtime pool for the week)
+    expect(weeklyOvertimeTopUp({ "2026-W28": 42 }, { "2026-W28": 1 }, L21, false)[0]).toEqual({ week: "2026-W28", missing: 3, amount: 90.55 });
   });
   it("is worked out week by week, never netted across the pay period", async () => {
     const { weeklyOvertimeTopUp } = await import("@/lib/payroll-engine");
@@ -135,6 +144,8 @@ type Call = { prop: string; args: unknown[] };
 const st = vi.hoisted(() => ({
   attendance: [] as Record<string, unknown>[],
   sleepover: [] as Record<string, unknown>[],
+  sleepAll: [] as Record<string, unknown>[],
+  earlierRuns: [] as Record<string, unknown>[],
   calls: {} as Record<string, Call[][]>,
 }));
 
@@ -151,7 +162,13 @@ vi.mock("@/integrations/supabase/client", () => {
     switch (table) {
       case "tenants": return { data: { timezone: "Australia/Sydney" }, error: null };
       case "schads_pay_rates": return { data: single ? rate : [rate], error: null };
-      case "client_attendance": return { data: page(st.attendance), error: null };
+      case "client_attendance":
+        // the all-time look-up of a sleepover shift's records (filtered by shift, not by period)
+        if (calls.some((c) => c.prop === "in" && c.args[0] === "shift_id")) return { data: st.sleepAll.length ? st.sleepAll : st.attendance, error: null };
+        return { data: page(st.attendance), error: null };
+      case "payroll_runs":
+        if (calls.some((c) => c.prop === "select" && String(c.args[0]).includes("covered_to"))) return { data: st.earlierRuns, error: null };
+        return { data: single ? null : [], error: null };
       case "sleepover_periods": return { data: st.sleepover, error: null };
       case "employees":
         if (calls.some((c) => c.prop === "not")) return { data: [], error: null }; // subcontractor check
@@ -196,7 +213,7 @@ const row = (date: string, from: string, to: string, hours: number, over: Record
   client_shifts: { is_sleepover: false, is_broken_shift: false }, employees: emp, ...over,
 });
 
-beforeEach(() => { st.attendance = []; st.sleepover = []; st.calls = {}; });
+beforeEach(() => { st.attendance = []; st.sleepover = []; st.sleepAll = []; st.earlierRuns = []; st.calls = {}; });
 
 describe("the pay run (dry run) with the fixes", () => {
   it("2. Mon-Fri, two 4-hour shifts a day (40 h, no daily overtime): $1,485.02, the award amount (was $1,557.46)", async () => {
@@ -224,10 +241,11 @@ describe("the pay run (dry run) with the fixes", () => {
     const r = await generateSchadsPayrollRun("t", "u", "2026-07-06", "2026-07-12", { allowLegacyRates: true, dryRun: true });
     const e = r.entries[0];
     // Monday 7.6 x 36.22 + 2 x 36.22 x 1.5 + 0.4 x 36.22 x 2 = 412.908; the rest 32 x 36.22 = 1159.04;
-    // weekly: 4 h over 38 less 2.4 h already overtime = 1.6 h at 50% = 28.976
+    // weekly: 4 h over 38 less 2.4 h already overtime = 1.6 h, and daily overtime already used the week's first
+    // 2 overtime hours, so all 1.6 h at 100% = 57.952. Award: 38 + 2 x 1.5 + 2 x 2 = 45 x 36.22 = 1629.90.
     expect((e.breakdownJson.shifts as Array<Record<string, unknown>>).filter((s) => s.adjustment === "weekly_38h_ot_topup"))
-      .toEqual([{ adjustment: "weekly_38h_ot_topup", week: "2026-W28", missing_ot_hours: 1.6, topup_amount: 28.98 }]);
-    expect(e.grossPay).toBe(1600.93);
+      .toEqual([{ adjustment: "weekly_38h_ot_topup", week: "2026-W28", missing_ot_hours: 1.6, topup_amount: 57.95 }]);
+    expect(e.grossPay).toBe(1629.9);
   });
 
   it("3. a sleepover shift with two attendance records pays one allowance: $62.87 (was $125.74)", async () => {
@@ -237,6 +255,45 @@ describe("the pay run (dry run) with the fixes", () => {
     const r = await generateSchadsPayrollRun("t", "u", "2026-07-06", "2026-07-12", { allowLegacyRates: true, dryRun: true });
     expect(r.entries[0].grossPay).toBe(62.87);
     expect((r.entries[0].breakdownJson.duplicate_sleepover_records as unknown[]).length).toBe(1);
+  });
+
+  it("3. a sleepover whose first record fell in the previous period is not paid again in this one", async () => {
+    const { generateSchadsPayrollRun } = await import("@/lib/payroll-engine");
+    const sleep = { shift_id: "sl-2", client_shifts: { is_sleepover: true, is_broken_shift: false } };
+    const first = row("2026-07-05", "22:00", "23:59", 2, sleep);   // Sunday: the previous period
+    const second = row("2026-07-06", "00:00", "07:00", 7, sleep);  // Monday: this period
+    st.attendance.push(second);
+    st.sleepAll.push(first, second);
+    const r = await generateSchadsPayrollRun("t", "u", "2026-07-06", "2026-07-12", { allowLegacyRates: true, dryRun: true });
+    expect(r.entries[0].grossPay).toBe(0);
+    expect((r.entries[0].breakdownJson.duplicate_sleepover_records as unknown[]).length).toBe(1);
+  });
+
+  it("4. the first run after the change starts where an old-rule run ended (no Monday shift paid twice)", async () => {
+    const { generateSchadsPayrollRun } = await import("@/lib/payroll-engine");
+    st.attendance.push(row("2026-07-06", "11:00", "15:00", 4));
+    st.earlierRuns.push({ period_end: "2026-07-05", covered_to: null }); // made before covered_to existed
+    await generateSchadsPayrollRun("t", "u", "2026-07-06", "2026-07-12", { allowLegacyRates: true, dryRun: true });
+    const calls = st.calls.client_attendance[0];
+    // The old run covered up to 2026-07-05 23:59:59 UTC (Monday 09:59:59 in Sydney): this run starts after it.
+    expect(calls.find((c) => c.prop === "gte" && c.args[0] === "check_in")?.args[1]).toBe("2026-07-06T00:00:00.000Z");
+  });
+
+  it("4. a run records the instants it covered (local midnight to local midnight), for the next run to start from", async () => {
+    const { generateSchadsPayrollRun } = await import("@/lib/payroll-engine");
+    st.attendance.push(row("2026-07-06", "11:00", "15:00", 4));
+    // Not a dry run: the fake returns no run row, so it stops right after the insert, which is all this needs.
+    await generateSchadsPayrollRun("t", "u", "2026-07-06", "2026-07-12", { allowLegacyRates: true }).catch(() => undefined);
+    const ins = st.calls.payroll_runs.flat().find((c) => c.prop === "insert")?.args[0];
+    expect(ins).toMatchObject({ covered_from: "2026-07-05T14:00:00.000Z", covered_to: "2026-07-12T14:00:00.000Z" });
+  });
+
+  it("4. after a run that recorded its window, the next starts exactly at its end", async () => {
+    const { generateSchadsPayrollRun } = await import("@/lib/payroll-engine");
+    st.attendance.push(row("2026-07-06", "11:00", "15:00", 4));
+    st.earlierRuns.push({ period_end: "2026-07-05", covered_to: "2026-07-05T14:00:00.000Z" });
+    await generateSchadsPayrollRun("t", "u", "2026-07-06", "2026-07-12", { allowLegacyRates: true, dryRun: true });
+    expect(st.calls.client_attendance[0].find((c) => c.prop === "gte" && c.args[0] === "check_in")?.args[1]).toBe("2026-07-05T14:00:00.000Z");
   });
 
   it("1. a Saturday 14:00-22:00 shift in the pay run: $434.64, no evening loading", async () => {

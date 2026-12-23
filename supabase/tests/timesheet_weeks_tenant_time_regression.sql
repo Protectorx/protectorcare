@@ -11,6 +11,9 @@
 --      the Monday week
 --   W5 the two functions keep their access rules: a worker cannot approve, staff of another organisation cannot,
 --      anon cannot call them
+--   W6 each timesheet records the timezone it was counted in (week_tz); one with none (submitted before the
+--      change, when weeks were counted in UTC) is locked by its UTC week on approval, so approval locks the rows
+--      it was counted over
 
 \set ON_ERROR_STOP on
 begin;
@@ -20,8 +23,8 @@ declare
   v_t uuid; v_p uuid; v_tb uuid;
   v_wrk uuid := gen_random_uuid(); v_mgr uuid := gen_random_uuid(); v_wrkp uuid := gen_random_uuid(); v_mgrb uuid := gen_random_uuid();
   v_emp uuid; v_empp uuid; v_client uuid; v_clientp uuid;
-  v_mon uuid; v_wed uuid; v_sun uuid; v_next uuid; v_perth uuid;
-  v_j jsonb; v_ts uuid; v_n int; v_s text;
+  v_mon uuid; v_wed uuid; v_sun uuid; v_next uuid; v_late uuid; v_perth uuid;
+  v_j jsonb; v_ts uuid; v_ts2 uuid; v_n int; v_s text;
   fails text := '';
 begin
   insert into public.tenants (name, slug, plan, timezone) values ('TW Sydney', 'tw-s-' || substr(md5(random()::text), 1, 8), 'business', 'Australia/Sydney') returning id into v_t;
@@ -49,6 +52,9 @@ begin
   values (v_t, v_client, v_emp, '2026-07-12 23:00+10', '2026-07-13 01:00+10', 2) returning id into v_sun;   -- Sun 13:00 UTC
   insert into public.client_attendance (tenant_id, client_id, employee_id, check_in, check_out, worked_hours)
   values (v_t, v_client, v_emp, '2026-07-13 07:00+10', '2026-07-13 12:00+10', 5) returning id into v_next;  -- Sun 21:00 UTC
+  -- Monday 20 July 09:00 local is Sunday 19 July 23:00 UTC: the local week of 20 July, the UTC week of 13 July.
+  insert into public.client_attendance (tenant_id, client_id, employee_id, check_in, check_out, worked_hours)
+  values (v_t, v_client, v_emp, '2026-07-20 09:00+10', '2026-07-20 10:00+10', 1) returning id into v_late;
   -- Perth (AWST, UTC+8): Monday 6 July 07:00 is Sunday 23:00 UTC.
   insert into public.client_attendance (tenant_id, client_id, employee_id, check_in, check_out, worked_hours)
   values (v_p, v_clientp, v_empp, '2026-07-06 07:00+08', '2026-07-06 10:00+08', 3) returning id into v_perth;
@@ -61,6 +67,10 @@ begin
   v_ts := (v_j ->> 'id')::uuid;
   if (v_j ->> 'total_hours')::numeric is distinct from 9 or (v_j ->> 'line_count')::int is distinct from 3 then
     fails := fails || coalesce('[W1 week of 6 Jul counted ' || coalesce(v_j::text, 'null') || ', expected 9 h in 3 records] ', '[W1 failure (message had a NULL part)]');
+  end if;
+  select week_tz into v_s from public.worker_timesheets where id = v_ts;
+  if v_s is distinct from 'Australia/Sydney' then
+    fails := fails || coalesce('[W6a week_tz ' || coalesce(v_s, 'null') || ', expected Australia/Sydney] ', '[W6a failure (message had a NULL part)]');
   end if;
 
   -- W5: a worker cannot approve, another organisation's manager cannot
@@ -89,7 +99,7 @@ begin
   if (v_j ->> 'attendance_locked')::int is distinct from 3 then
     fails := fails || coalesce('[W2 locked ' || coalesce(v_j::text, 'null') || ', expected 3] ', '[W2 failure (message had a NULL part)]');
   end if;
-  select string_agg(case id when v_mon then 'mon' when v_wed then 'wed' when v_sun then 'sun' when v_next then 'next' end, ',' order by check_in)
+  select string_agg(case id when v_mon then 'mon' when v_wed then 'wed' when v_sun then 'sun' when v_next then 'next' when v_late then 'late' end, ',' order by check_in)
     into v_s from public.client_attendance where employee_id = v_emp and is_locked;
   if v_s is distinct from 'mon,wed,sun' then
     fails := fails || coalesce('[W2b locked rows ' || coalesce(v_s, 'none') || ', expected mon,wed,sun] ', '[W2b failure (message had a NULL part)]');
@@ -100,8 +110,23 @@ begin
   perform set_config('role', 'authenticated', true);
   v_j := public.submit_timesheet('2026-07-13');
   perform set_config('role', 'postgres', true); perform set_config('request.jwt.claims', '', true);
+  v_ts2 := (v_j ->> 'id')::uuid;
   if (v_j ->> 'total_hours')::numeric is distinct from 5 or (v_j ->> 'line_count')::int is distinct from 1 then
     fails := fails || coalesce('[W3 week of 13 Jul counted ' || coalesce(v_j::text, 'null') || ', expected 5 h in 1 record] ', '[W3 failure (message had a NULL part)]');
+  end if;
+
+  -- W6c: a timesheet with no week_tz (as every one submitted before the change) is locked by its UTC week:
+  -- 13 Jul 00:00 UTC to 20 Jul 00:00 UTC holds the 20 July 09:00 local shift and not the 13 July 07:00 one
+  update public.worker_timesheets set week_tz = null where id = v_ts2;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  perform set_config('role', 'authenticated', true);
+  v_j := public.review_timesheet(v_ts2, true, null);
+  perform set_config('role', 'postgres', true); perform set_config('request.jwt.claims', '', true);
+  select string_agg(case id when v_mon then 'mon' when v_wed then 'wed' when v_sun then 'sun' when v_next then 'next' when v_late then 'late' end, ',' order by check_in)
+    into v_s from public.client_attendance where employee_id = v_emp and is_locked;
+  if (v_j ->> 'attendance_locked')::int is distinct from 1 or v_s is distinct from 'mon,wed,sun,late' then
+    fails := fails || coalesce('[W6c a timesheet with no week_tz locked ' || coalesce(v_j::text, 'null') || ' / ' || coalesce(v_s, 'none')
+      || ', expected 1 and mon,wed,sun,late] ', '[W6c failure (message had a NULL part)]');
   end if;
 
   -- W4: Perth's own midnight
@@ -111,6 +136,10 @@ begin
   perform set_config('role', 'postgres', true); perform set_config('request.jwt.claims', '', true);
   if (v_j ->> 'total_hours')::numeric is distinct from 3 or (v_j ->> 'line_count')::int is distinct from 1 then
     fails := fails || coalesce('[W4 Perth week of 6 Jul counted ' || coalesce(v_j::text, 'null') || ', expected 3 h in 1 record] ', '[W4 failure (message had a NULL part)]');
+  end if;
+  select week_tz into v_s from public.worker_timesheets where id = (v_j ->> 'id')::uuid;
+  if v_s is distinct from 'Australia/Perth' then
+    fails := fails || coalesce('[W6b Perth week_tz ' || coalesce(v_s, 'null') || ', expected Australia/Perth] ', '[W6b failure (message had a NULL part)]');
   end if;
 
   -- W5c: anon can call neither

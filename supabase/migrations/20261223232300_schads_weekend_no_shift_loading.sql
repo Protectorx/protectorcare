@@ -3,7 +3,10 @@
 -- SCHADS (MA000100, consolidated to 1 Dec 2026, PR814259): cl. 26.2 makes the Saturday and Sunday rates "in
 -- substitution for and not cumulative upon" the shift premiums of cl. 29, and cl. 34.2 pays public holidays at
 -- 250% instead of any shift or weekend rate. The engine added the evening (12.5%) and night (15%) loadings on
--- every day type, so weekend and public holiday evening and night work was overpaid.
+-- every day type, so weekend and public holiday evening and night work was overpaid. A Saturday or Sunday
+-- shift that crosses midnight keeps its loadings: it is priced at its start day's rate, so its later day's
+-- hours are already below that day's rate (cl. 26.1), and removing the loadings would pay it less still. A
+-- public holiday shift never needs them: 250% is the highest rate.
 --
 -- This is the SQL port of src/lib/schads-engine.ts (calculateSchadsPay, calculateSleepoverPayByDate), kept in
 -- step by supabase/tests/schads_pay_parity_regression.sql and src/test/schads-parity.test.ts. Only the loading
@@ -60,8 +63,13 @@ begin
   v_base_pay := v_normal * v_eff;
 
   v_nratio := case when v_normal > 0 then v_normal / _worked_hours else 0 end;
-  -- Saturday, Sunday and public holiday rates replace the shift loadings (SCHADS cl. 26.2, cl. 34.2).
-  v_loading := case when _day_type = 'weekday' then
+  -- Saturday, Sunday and public holiday rates replace the shift loadings (SCHADS cl. 26.2, cl. 34.2), except
+  -- on a Saturday or Sunday shift that crosses midnight: it is priced at its start day's rate, so its later
+  -- day's hours are already below that day's rate (cl. 26.1), and it keeps the loadings (calculateSchadsPay).
+  -- A public holiday shift never needs them: 250% is the highest rate.
+  v_loading := case when _day_type = 'weekday'
+                      or (_day_type in ('saturday', 'sunday')
+                          and public._schads_hm_minutes(_end_time) <= public._schads_hm_minutes(_start_time)) then
                  (v_night_h * v_nratio) * v_base * (_rate->>'night_loading')::numeric
                + (v_even_h * v_nratio) * v_base * (_rate->>'evening_loading')::numeric
                else 0 end;
