@@ -149,7 +149,7 @@ begin
   loop
     v_n := v_n + 1;
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, segment, service_type)
-    values (v_a, r.client, v_emp, r.d, make_time(6 + v_n, 0, 0), make_time(6 + v_n, 50, 0), 'completed', 'aged_care', r.svc) returning id into v_sh;
+    values (v_a, r.client, v_emp, r.d, make_time(v_n, 0, 0), make_time(v_n, 50, 0), 'completed', 'aged_care', r.svc) returning id into v_sh;
     insert into public.service_records (tenant_id, client_id, shift_id, employee_id, service_date, service_type, hours, rate, total, status)
     values (v_a, r.client, v_sh, v_emp, r.d, r.svc, r.hrs, r.rate, r.hrs * r.rate, 'approved') returning id into v_sh;
     case r.k
