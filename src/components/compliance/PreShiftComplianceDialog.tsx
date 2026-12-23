@@ -158,6 +158,11 @@ export default function PreShiftComplianceDialog({
             </Card>
           )}
 
+          {clientAlerts.isError && (
+            <p className="rounded-md border border-destructive/40 bg-destructive/5 p-2.5 text-xs" role="alert">
+              The client's alerts could not be loaded. Ask the office about allergies and risks before you start.
+            </p>
+          )}
           {alertItems.length > 0 && (
             <Card className={alertItems.some((a) => a.level === "critical") ? "border-destructive/40" : "border-warning/40"}>
               <CardHeader className="pb-2">

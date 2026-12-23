@@ -36,6 +36,7 @@ export function ClientAlertList({ alerts, className }: { alerts: ClientAlertItem
           </Badge>
           <span>
             <b className={a.level === "info" ? "font-medium" : undefined}>{a.title}</b>
+            {a.office_only && <span className="ml-1.5 text-xs text-muted-foreground">(office only: not shown to workers)</span>}
             {a.detail && <span className="text-muted-foreground"> — {a.detail}</span>}
           </span>
         </li>

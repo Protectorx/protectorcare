@@ -9,7 +9,8 @@
 --   window, and show_to_workers: an alert staff keep to themselves is never shown to a worker, here or in the app.
 --   Staff (manager, company_admin, platform_admin) write; a viewer, an auditor and a worker do not.
 --   Readers: staff, office readers (viewer / auditor, as on the clinical tables), the client's coordinator, and a
---   worker rostered to the client (is_my_client, the seam the clinical tables use) for the shown alerts only.
+--   current worker rostered to the client (_client_alert_worker: an active assignment, or a shift from 30 days ago
+--   on) for the shown alerts only.
 --
 -- * public._client_alert_items(client, date, for_worker): one list, most serious first, built from the client's
 --   current allergies (severe or anaphylaxis = critical, any other = warning), the hand-written alerts, authorised
@@ -29,7 +30,7 @@
 --   clients.contact_preference_note. The rule, in public.contact_channel_allowed: with a preference, contact only
 --   by that channel, and 'written' (no calls or texts) allows email. public.client_contact_withheld(tenant,
 --   channel, address) says when a message to an address of one of the organisation's clients goes against that
---   client's preference; send-sms and the email service refuse such a message (see the PR for the call sites).
+--   client's preference; send-sms, the email service (Rust and edge) and email campaigns honour it.
 --   Account emails (portal invites, password resets) and statements a client asks for are not notices and are not
 --   withheld.
 
@@ -57,6 +58,10 @@ comment on column public.clients.contact_channel_preference is
 comment on column public.clients.contact_preference_note is
   'Free text that qualifies the preference, e.g. "after 10 am", "through their sister". Shown with it.';
 
+-- authenticated reads clients column by column (20260816120000 rebuilt the grant that way), so a new column is
+-- unreadable until granted. Row access stays with the clients policies.
+grant select (contact_channel_preference, contact_preference_note) on public.clients to authenticated;
+
 create or replace function public.contact_channel_allowed(_preference text, _channel text)
 returns boolean
 language sql immutable
@@ -71,34 +76,94 @@ grant execute on function public.contact_channel_allowed(text, text) to authenti
 comment on function public.contact_channel_allowed(text, text) is
   'True when contact by _channel (phone, sms, email) honours a client''s _preference: no preference, the preferred channel itself, or email for a written-only preference.';
 
--- The preference of a live client of the organisation whose phone (sms) or email (email) is _address and whose
--- preference does not allow that channel; null when the message may go. SECURITY INVOKER: a signed-in caller sees
--- only the clients its own policies let it read; the services that send call it as service_role.
+-- One key per Australian number: normalize_au_phone, and "+61 0412..." (a trunk 0 kept after the country code) read as
+-- "+61 412...".
+create or replace function public._contact_phone_key(_phone text)
+returns text
+language sql immutable
+set search_path to 'public', 'pg_catalog'
+as $$
+  select regexp_replace(public.normalize_au_phone(_phone), '^\+610', '+61');
+$$;
+revoke all on function public._contact_phone_key(text) from public, anon;
+grant execute on function public._contact_phone_key(text) to authenticated, service_role;
+
+-- The preference that withholds a message by _channel (sms, email) to _address, or null when the message may go.
+-- It is withheld when the address is a live client's of the organisation whose preference rules the channel out,
+-- and no other client of the organisation at that address allows it (a shared household phone reaches the one who
+-- does), and it is not a current worker's of the organisation (a carer employed by the provider who shares the
+-- client's phone still gets their shift texts). SECURITY INVOKER: a signed-in caller sees only the rows its own
+-- policies let it read; the services that send call it as service_role.
 create or replace function public.client_contact_withheld(_tenant_id uuid, _channel text, _address text)
 returns text
 language sql stable
 set search_path to 'public', 'pg_catalog'
 as $$
-  select c.contact_channel_preference
-    from public.clients c
-   where c.tenant_id = _tenant_id
-     and c.deleted_at is null
-     and c.contact_channel_preference is not null
-     and not public.contact_channel_allowed(c.contact_channel_preference, _channel)
-     and case _channel
-           when 'email' then nullif(lower(btrim(_address)), '') is not null
-                         and lower(btrim(c.email)) = lower(btrim(_address))
-           when 'sms' then public.normalize_au_phone(_address) is not null
-                       and public.normalize_au_phone(c.phone) = public.normalize_au_phone(_address)
-           else false
-         end
-   order by c.created_at, c.id
+  with m as (
+    select c.id, c.created_at, c.contact_channel_preference as pref
+      from public.clients c
+     where c.tenant_id = _tenant_id
+       and c.deleted_at is null
+       and case _channel
+             when 'email' then nullif(lower(btrim(_address)), '') is not null
+                           and lower(btrim(c.email)) = lower(btrim(_address))
+             when 'sms' then public._contact_phone_key(_address) is not null
+                         and public._contact_phone_key(c.phone) = public._contact_phone_key(_address)
+             else false
+           end
+  )
+  select m.pref
+    from m
+   where not public.contact_channel_allowed(m.pref, _channel)
+     and not exists (select 1 from m m2 where public.contact_channel_allowed(m2.pref, _channel))
+     and not exists (select 1 from public.employees e
+                      where e.tenant_id = _tenant_id and e.deleted_at is null and coalesce(e.is_active, true)
+                        and case _channel
+                              when 'email' then lower(btrim(e.email)) = lower(btrim(_address))
+                              when 'sms' then public._contact_phone_key(e.phone) = public._contact_phone_key(_address)
+                              else false
+                            end)
+   order by m.created_at, m.id
    limit 1;
 $$;
 revoke all on function public.client_contact_withheld(uuid, text, text) from public, anon;
 grant execute on function public.client_contact_withheld(uuid, text, text) to authenticated, service_role;
 comment on function public.client_contact_withheld(uuid, text, text) is
-  'The contact preference that withholds a message by _channel (sms, email) to _address, when _address is the phone or email of a live client of _tenant_id whose preference does not allow that channel; null otherwise. Security invoker.';
+  'The contact preference that withholds a message by _channel (sms, email) to _address: the address is a live client''s of _tenant_id whose preference rules the channel out, no other client there at that address allows it, and it is not a current worker''s. Null when the message may go. Security invoker.';
+
+-- Email campaigns: a client who asked not to be emailed (phone or SMS only) is left out, as a suppressed address is.
+-- (The 20261002060100 body, with the one addition.)
+create or replace function public._email_campaign_audience_rows(p_tenant uuid, p_audiences text[])
+ returns table(email text, source text, source_id uuid, suppressed boolean)
+ language sql
+ stable security definer
+ set search_path to 'public', 'pg_catalog'
+as $function$
+  with raw as (
+    select lower(trim(c.email)) as email, 'client'::text as source, c.id as source_id, 1 as rank
+      from public.clients c
+     where 'clients' = any(p_audiences) and c.tenant_id = p_tenant and c.deleted_at is null and c.status = 'active'
+       and c.email is not null
+    union all
+    select lower(trim(p.email)), 'partner', p.id, 2
+      from public.partners p
+     where 'partners' = any(p_audiences) and p.tenant_id = p_tenant and p.deleted_at is null and p.email is not null
+    union all
+    select lower(trim(l.email)), 'lead', l.id, 3
+      from public.leads l
+     where 'leads' = any(p_audiences) and l.tenant_id = p_tenant and l.deleted_at is null and l.email is not null
+  ), one as (
+    select distinct on (r.email) r.email, r.source, r.source_id
+      from raw r
+     where public._email_campaign_valid_email(r.email)
+     order by r.email, r.rank, r.source_id
+  )
+  select o.email, o.source, o.source_id,
+         exists (select 1 from public.suppressed_emails s where s.email = o.email)
+         or exists (select 1 from public.email_unsubscribe_tokens t where t.email = o.email and t.used_at is not null)
+         or (o.source = 'client' and public.client_contact_withheld(p_tenant, 'email', o.email) is not null)
+    from one o;
+$function$;
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- 2. Hand-written client alerts
@@ -133,13 +198,36 @@ comment on table public.client_alerts is
 
 alter table public.client_alerts enable row level security;
 
+-- A worker who may see a client's alerts: a current worker of the organisation (active, not deleted) with an active
+-- assignment to the client or a shift with them that is not cancelled, from 30 days ago on. (is_my_client, the
+-- clinical tables' rule, also counts any past shift and an archived worker; staff-written alerts are narrower.)
+create or replace function public._client_alert_worker(_client_id uuid)
+returns boolean
+language sql stable security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+  select _client_id is not null and exists (
+    select 1 from public.employees e
+     where e.id = public.my_employee_id() and e.deleted_at is null and coalesce(e.is_active, true)
+       and (exists (select 1 from public.client_assignments ca
+                     where ca.client_id = _client_id and ca.employee_id = e.id and ca.is_active)
+            or exists (select 1 from public.client_shifts cs
+                        where cs.client_id = _client_id and cs.employee_id = e.id and cs.tenant_id = e.tenant_id
+                          and coalesce(cs.status, '') <> 'cancelled'
+                          and cs.shift_date >= (now() at time zone public.tenant_tz(e.tenant_id))::date - 30)));
+$$;
+revoke all on function public._client_alert_worker(uuid) from public, anon;
+grant execute on function public._client_alert_worker(uuid) to authenticated, service_role;
+comment on function public._client_alert_worker(uuid) is
+  'True when the caller is a current worker with an active assignment to the client, or a shift with them (not cancelled) from 30 days ago on. Who may read the alerts staff show to workers.';
+
 drop policy if exists client_alerts_read on public.client_alerts;
 create policy client_alerts_read on public.client_alerts for select to authenticated
   using (tenant_id = public.get_user_tenant_id(auth.uid())
          and (public.is_tenant_staff(auth.uid())
               or (select public._worker_scope_exempt())
               or public._is_client_coordinator(client_id)
-              or (show_to_workers and public.is_my_client(client_id))));
+              or (show_to_workers and public._client_alert_worker(client_id))));
 
 drop policy if exists client_alerts_write on public.client_alerts;
 create policy client_alerts_write on public.client_alerts for all to authenticated
@@ -210,7 +298,8 @@ as $$
              'label', case x.category when 'risk' then 'Risk' when 'behaviour' then 'Behaviour' when 'medical' then 'Medical'
                                       when 'safety' then 'Safety' when 'home' then 'Home access'
                                       when 'communication' then 'Communication' else 'Note' end,
-             'title', btrim(x.title), 'detail', nullif(btrim(x.detail), '')) as item
+             'title', btrim(x.title), 'detail', nullif(btrim(x.detail), ''),
+             'office_only', not x.show_to_workers) as item
       from public.client_alerts x join c on x.client_id = c.id and x.tenant_id = c.tenant_id
      where x.ended_at is null
        and (x.starts_on is null or x.starts_on <= _on)
@@ -291,7 +380,7 @@ begin
   v_full := public.is_tenant_staff(auth.uid())
          or public._worker_scope_office_reader()
          or public._is_client_coordinator(_client_id);
-  if not v_full and not public.is_my_client(_client_id) then
+  if not v_full and not public._client_alert_worker(_client_id) then
     raise exception 'client not found' using errcode = '42501';
   end if;
   return jsonb_build_object(

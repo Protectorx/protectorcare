@@ -1,11 +1,14 @@
--- 20261223140000_client_alerts_and_contact_preference: client alerts reach the worker on shift, only for their own
+-- 20261223140200_client_alerts_and_contact_preference: client alerts reach the worker on shift, only for their own
 -- clients and only the ones staff mean them to see; only staff write them; the contact preference is enforced by the
 -- rule its senders use. Runs in CI against a database built from migrations; everything is rolled back.
 --
 -- Pins:
 --   R  who reads client_alerts rows: staff, a viewer, an auditor and the client's coordinator read every alert of the
 --      client; a worker rostered to the client reads only the ones shown to workers; a worker of the same organisation
---      who is not rostered to the client reads none; another organisation's manager reads none (cross-tenant)
+--      who is not rostered to the client reads none; another organisation's manager reads none (cross-tenant); nor
+--      does a family portal login, an archived worker whose shift was long ago, a worker whose only shift was 40 days
+--      ago or whose only shift is cancelled; a worker with an active assignment does; anon has no table privilege
+--   G  staff read and change the two new client columns through the API role (column grants)
 --   W  who writes them: the manager adds, changes and ends an alert; a worker, a viewer, an auditor and a coordinator
 --      add none and change or delete none; another organisation's manager cannot add one to this organisation, nor to
 --      its own organisation naming this organisation's client; nobody records an alert as written by someone else, or
@@ -20,7 +23,9 @@
 --      another worker's token and another organisation's worker
 --   P  the contact preference: contact_channel_allowed's rule; client_contact_withheld matches the client's phone in
 --      any format and its email in any case, honours written = email, ignores other organisations' and deleted
---      clients; a preference outside the four is refused
+--      clients; a preference outside the four is refused; "+61 0412..." matches; a shared household phone where another
+--      client allows texts, or a worker's own phone, is not withheld; email campaigns leave out a client who asked
+--      not to be emailed
 
 begin;
 
@@ -91,27 +96,35 @@ begin
   insert into public.tenants (id, name, slug) values
     (ta, 'CA Care', 'ca-' || substr(md5(random()::text), 1, 10)),
     (tb, 'CB Care', 'cb-' || substr(md5(random()::text), 1, 10));
-  foreach k in array array['mgr', 'w1', 'w2', 'viewer', 'aud', 'coord', 'mgrb', 'wb'] loop
+  foreach k in array array['mgr', 'w1', 'w2', 'viewer', 'aud', 'coord', 'mgrb', 'wb', 'w3', 'w4', 'w5', 'w6', 'w7', 'fam'] loop
     insert into ca_ids values (k, gen_random_uuid());
     insert into auth.users (id, aud, role, email, created_at, updated_at)
     values (pg_temp.ca(k), 'authenticated', 'authenticated', k || '-' || pg_temp.ca(k) || '@ca.test', now(), now());
     insert into public.profiles (id, tenant_id, full_name)
-    values (pg_temp.ca(k), case when k in ('mgrb', 'wb') then tb else ta end, k)
+    values (pg_temp.ca(k), case when k in ('mgrb', 'wb') then tb when k = 'fam' then null else ta end, k)
     on conflict (id) do update set tenant_id = excluded.tenant_id;
   end loop;
   insert into public.user_roles (user_id, role) values
     (pg_temp.ca('mgr'), 'manager'), (pg_temp.ca('w1'), 'employee'), (pg_temp.ca('w2'), 'employee'),
     (pg_temp.ca('viewer'), 'viewer'), (pg_temp.ca('aud'), 'auditor'), (pg_temp.ca('mgrb'), 'manager'),
-    (pg_temp.ca('wb'), 'employee');
+    (pg_temp.ca('wb'), 'employee'), (pg_temp.ca('w3'), 'employee'), (pg_temp.ca('w4'), 'employee'),
+    (pg_temp.ca('w5'), 'employee'), (pg_temp.ca('w6'), 'employee'), (pg_temp.ca('w7'), 'employee'), (pg_temp.ca('fam'), 'family');
 
   v_today := (now() at time zone public.tenant_tz(ta))::date;
   insert into ca_ids values ('e1', gen_random_uuid()), ('e2', gen_random_uuid()), ('eb', gen_random_uuid()),
     ('c1', gen_random_uuid()), ('c2', gen_random_uuid()), ('c3', gen_random_uuid()), ('c4', gen_random_uuid()),
     ('cb', gen_random_uuid()), ('s1', gen_random_uuid()), ('s1b', gen_random_uuid()), ('sb', gen_random_uuid()),
     ('a1', gen_random_uuid()), ('a2', gen_random_uuid()), ('a3', gen_random_uuid()), ('a4', gen_random_uuid()),
-    ('a5', gen_random_uuid()), ('ab', gen_random_uuid());
+    ('a5', gen_random_uuid()), ('ab', gen_random_uuid()), ('e3', gen_random_uuid()), ('e4', gen_random_uuid()),
+    ('e5', gen_random_uuid()), ('e6', gen_random_uuid()), ('c5', gen_random_uuid()), ('c6', gen_random_uuid()),
+    ('c7', gen_random_uuid()), ('e7', gen_random_uuid());
   insert into public.employees (id, tenant_id, full_name, user_id, is_active) values
     (pg_temp.ca('e1'), ta, 'Worker One', pg_temp.ca('w1'), true),
+    (pg_temp.ca('e3'), ta, 'Archived Worker', pg_temp.ca('w3'), false),
+    (pg_temp.ca('e4'), ta, 'Lapsed Worker', pg_temp.ca('w4'), true),
+    (pg_temp.ca('e5'), ta, 'Assigned Worker', pg_temp.ca('w5'), true),
+    (pg_temp.ca('e6'), ta, 'Cancelled Worker', pg_temp.ca('w6'), true),
+    (pg_temp.ca('e7'), ta, 'Left Today Worker', pg_temp.ca('w7'), false),
     (pg_temp.ca('e2'), ta, 'Worker Two', pg_temp.ca('w2'), true),
     (pg_temp.ca('eb'), tb, 'Worker B', pg_temp.ca('wb'), true);
   insert into public.clients (id, tenant_id, name, phone, email, contact_channel_preference, contact_preference_note, deleted_at) values
@@ -119,7 +132,13 @@ begin
     (pg_temp.ca('c2'), ta, 'Bo Second', null, null, null, null, null),
     (pg_temp.ca('c3'), ta, 'Cy Texter', '+61 400 111 222', 'cy@ca.test', 'sms', null, null),
     (pg_temp.ca('c4'), ta, 'Di Gone', '0400 999 888', 'di@ca.test', 'email', null, now()),
-    (pg_temp.ca('cb'), tb, 'Other Org Client', '0412 345 678', 'alex@ca.test', 'phone', null, null);
+    (pg_temp.ca('cb'), tb, 'Other Org Client', '0412 345 678', 'alex@ca.test', 'phone', null, null),
+    -- a household phone shared by a written-only client and one with no preference
+    (pg_temp.ca('c5'), ta, 'Ed Household', '0455 000 111', null, 'written', null, null),
+    (pg_temp.ca('c6'), ta, 'Flo Household', '0455 000 111', null, null, null, null),
+    -- an email-only client whose phone is also worker one's (a family carer employed by the provider)
+    (pg_temp.ca('c7'), ta, 'Gus Carer-Family', '0433 111 000', null, 'email', null, null);
+  update public.employees set phone = '0433 111 000' where id = pg_temp.ca('e1');
   insert into public.coordinator_assignments (tenant_id, user_id, client_id, is_active, start_date)
   values (ta, pg_temp.ca('coord'), pg_temp.ca('c1'), true, v_today - 30);
 
@@ -128,6 +147,15 @@ begin
     (pg_temp.ca('s1'), ta, pg_temp.ca('c1'), pg_temp.ca('e1'), v_today, '09:00', '11:00', 'scheduled'),
     (pg_temp.ca('s1b'), ta, pg_temp.ca('c1'), pg_temp.ca('e1'), v_today + 10, '09:00', '11:00', 'scheduled'),
     (pg_temp.ca('sb'), tb, pg_temp.ca('cb'), pg_temp.ca('eb'), v_today, '09:00', '11:00', 'scheduled');
+  -- the archived worker's shift with c1 was 400 days ago; the lapsed worker's 40 days ago; the cancelled one's is
+  -- next week but cancelled; the assigned worker has no shift, only an active assignment
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status) values
+    (ta, pg_temp.ca('c1'), pg_temp.ca('e3'), v_today - 400, '09:00', '11:00', 'completed'),
+    (ta, pg_temp.ca('c1'), pg_temp.ca('e4'), v_today - 40, '09:00', '11:00', 'completed'),
+    (ta, pg_temp.ca('c1'), pg_temp.ca('e6'), v_today + 7, '09:00', '11:00', 'cancelled'),
+    -- an archived worker still on today's roster
+    (ta, pg_temp.ca('c1'), pg_temp.ca('e7'), v_today, '13:00', '15:00', 'scheduled');
+  insert into public.client_assignments (tenant_id, client_id, employee_id, is_active) values (ta, pg_temp.ca('c1'), pg_temp.ca('e5'), true);
 
   insert into public.client_alerts (id, tenant_id, client_id, category, level, title, detail, show_to_workers, starts_on, ends_on, ended_at, created_by) values
     (pg_temp.ca('a1'), ta, pg_temp.ca('c1'), 'home', 'warning', 'Dog on property', 'Ask for it to be put out back.', true, null, null, null, pg_temp.ca('mgr')),
@@ -171,6 +199,27 @@ begin
   perform pg_temp.ca_expect('R7 other organisation manager reads no alert of c1', pg_temp.ca_val(pg_temp.ca('mgrb'), format(q, pg_temp.ca('c1'))), '0');
   perform pg_temp.ca_expect('R8 worker reads no alert of another organisation', pg_temp.ca_val(pg_temp.ca('w1'), format(q, pg_temp.ca('cb'))), '0');
   perform pg_temp.ca_expect('R9 other organisation worker reads its own client alert', pg_temp.ca_val(pg_temp.ca('wb'), format(q, pg_temp.ca('cb'))), '1');
+  perform pg_temp.ca_expect('R10 a family portal login reads no alert', pg_temp.ca_val(pg_temp.ca('fam'), format(q, pg_temp.ca('c1'))), '0');
+  perform pg_temp.ca_expect('R11 an archived worker with an old shift reads no alert', pg_temp.ca_val(pg_temp.ca('w3'), format(q, pg_temp.ca('c1'))), '0');
+  perform pg_temp.ca_expect('R11b an archived worker reads no alert, even with a shift today', pg_temp.ca_val(pg_temp.ca('w7'), format(q, pg_temp.ca('c1'))), '0');
+  perform pg_temp.ca_expect('R12 a worker whose only shift was 40 days ago reads no alert', pg_temp.ca_val(pg_temp.ca('w4'), format(q, pg_temp.ca('c1'))), '0');
+  perform pg_temp.ca_expect('R13 a worker whose only shift is cancelled reads no alert', pg_temp.ca_val(pg_temp.ca('w6'), format(q, pg_temp.ca('c1'))), '0');
+  perform pg_temp.ca_expect('R14 a worker with an active assignment reads the shown alerts', pg_temp.ca_val(pg_temp.ca('w5'), format(q, pg_temp.ca('c1'))), '4');
+  perform pg_temp.ca_expect('R15 anon has no privilege on the table', has_table_privilege('anon', 'public.client_alerts', 'select')::text, 'false');
+end $$;
+
+-- G: the new client columns through the API role
+do $$
+begin
+  perform pg_temp.ca_expect('G1 the manager reads the preference and its note',
+    pg_temp.ca_val(pg_temp.ca('mgr'), format('select contact_channel_preference || ''|'' || contact_preference_note from public.clients where id = %L', pg_temp.ca('c1'))),
+    'written|Letters to the PO box');
+  perform pg_temp.ca_expect('G2 the manager changes the preference',
+    pg_temp.ca_try(pg_temp.ca('mgr'), format('update public.clients set contact_channel_preference = ''sms'', contact_preference_note = null where id = %L', pg_temp.ca('c1'))),
+    'rows:1');
+  perform pg_temp.ca_expect('G3 the client list query of the app runs',
+    pg_temp.ca_val(pg_temp.ca('mgr'), format('select (count(*) > 0)::text from (select id, name, email, phone, contact_channel_preference, contact_preference_note from public.clients where tenant_id = %L) x', pg_temp.ca('ta'))),
+    'true');
 end $$;
 
 -- W: who writes them
@@ -208,6 +257,9 @@ begin
   perform pg_temp.ca_expect('W11 an alert is not re-attributed',
     case when pg_temp.ca_try(pg_temp.ca('mgr'), format('update public.client_alerts set created_by = %L where id = %L', pg_temp.ca('w1'), pg_temp.ca('a3'))) like 'err:%'
          then 'refused' else 'written' end, 'refused');
+  perform pg_temp.ca_expect('W13 an alert is not moved to another organisation''s client',
+    case when pg_temp.ca_try(pg_temp.ca('mgr'), format('update public.client_alerts set client_id = %L where id = %L', pg_temp.ca('cb'), pg_temp.ca('a3'))) like 'err:%'
+         then 'refused' else 'written' end, 'refused');
   perform pg_temp.ca_expect('W12 a level outside the three is refused',
     case when pg_temp.ca_try(pg_temp.ca('mgr'), format('update public.client_alerts set level = %L where id = %L', 'urgent', pg_temp.ca('a3'))) like 'err:%'
          then 'refused' else 'written' end, 'refused');
@@ -239,6 +291,13 @@ begin
     has_function_privilege('anon', 'public._client_alert_items(uuid, date, boolean)', 'execute')::text, 'false');
   perform pg_temp.ca_expect('S10 authenticated cannot run the item builder',
     has_function_privilege('authenticated', 'public._client_alert_items(uuid, date, boolean)', 'execute')::text, 'false');
+  perform pg_temp.ca_expect('S12 an auditor: every alert', pg_temp.ca_val(pg_temp.ca('aud'), format(q_n, c1)), '10');
+  perform pg_temp.ca_expect('S13 a family portal login is refused', pg_temp.ca_val(pg_temp.ca('fam'), format(q_n, c1)), 'err:42501');
+  perform pg_temp.ca_expect('S14 an archived worker is refused', pg_temp.ca_val(pg_temp.ca('w3'), format(q_n, c1)), 'err:42501');
+  perform pg_temp.ca_expect('S15 a lapsed worker is refused', pg_temp.ca_val(pg_temp.ca('w4'), format(q_n, c1)), 'err:42501');
+  perform pg_temp.ca_expect('S16 staff see which alerts are office only',
+    pg_temp.ca_val(pg_temp.ca('mgr'), format('select string_agg(x->>''title'', ''|'') from jsonb_array_elements(public.client_alert_summary(%L)->''alerts'') x where (x->>''office_only'')::boolean', c1)),
+    'Fee dispute open');
   perform pg_temp.ca_expect('S11 a deleted client is refused',
     pg_temp.ca_val(pg_temp.ca('mgr'), format(q_n, pg_temp.ca('c4'))), 'err:42501');
 end $$;
@@ -331,6 +390,15 @@ begin
   exception when check_violation then v_s := 'refused';
   end;
   perform pg_temp.ca_expect('P8 a preference outside the four is refused', v_s, 'refused');
+  perform pg_temp.ca_expect('P10 a "+61 0412..." number matches',
+    coalesce(public.client_contact_withheld(ta, 'sms', '+61 0412 345 678'), '-'), 'written');
+  perform pg_temp.ca_expect('P11 a household phone where another client allows texts is not withheld',
+    coalesce(public.client_contact_withheld(ta, 'sms', '0455000111'), '-'), '-');
+  perform pg_temp.ca_expect('P12 a worker''s own phone is not withheld',
+    coalesce(public.client_contact_withheld(ta, 'sms', '0433 111 000'), '-'), '-');
+  perform pg_temp.ca_expect('P13 email campaigns leave out a client who asked not to be emailed',
+    (select string_agg(email || '=' || suppressed::text, ' ' order by email)
+       from public._email_campaign_audience_rows(ta, array['clients'])), 'alex@ca.test=false cy@ca.test=true');
   perform pg_temp.ca_expect('P9 anon cannot run the withholding check',
     has_function_privilege('anon', 'public.client_contact_withheld(uuid, text, text)', 'execute')::text, 'false');
 end $$;
@@ -342,7 +410,7 @@ begin
   for r in select msg from ca_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 60 then
+  if v_n is null or v_n < 85 then
     fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)), '[client_alerts_contact_pref_regression.sql: the probe count message had a NULL part]');
   end if;
   if fails is distinct from '' then

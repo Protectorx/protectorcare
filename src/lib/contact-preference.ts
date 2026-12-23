@@ -44,6 +44,8 @@ export interface ClientAlertItem {
   label: string;
   title: string;
   detail: string | null;
+  /** Hand-written alerts staff keep from workers; only in staff lists. */
+  office_only?: boolean;
 }
 export interface ClientAlertSummary {
   alerts: ClientAlertItem[];

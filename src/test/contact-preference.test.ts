@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { contactChannelAllowed, preferenceLabel, preferenceWarning, criticalAlerts, type ClientAlertItem } from "@/lib/contact-preference";
 import { classifySendReply } from "@/lib/communication-service";
+import { smsOutcome } from "../../supabase/functions/_shared/billing-grace-sms";
 
 const MIGRATION = readFileSync(join(process.cwd(), "supabase/migrations/20261223140200_client_alerts_and_contact_preference.sql"), "utf8");
 
@@ -48,11 +49,37 @@ describe("contact preference rule", () => {
   });
 });
 
+describe("a text withheld by the client's preference", () => {
+  it("is final for the billing and swap texts, not retried", () => {
+    expect(smsOutcome({ ok: true, status: 200, data: { success: false, skipped: true, reason: "contact_preference", preference: "written" }, error: null }))
+      .toEqual({ status: "suppressed", detail: "client asked not to be texted (prefers written)" });
+  });
+});
+
 describe("an email withheld by the client's preference", () => {
   it("is reported as not sent, naming the preference", () => {
     expect(classifySendReply({ success: false, queued: false, reason: "contact_preference", preference: "sms" } as never, null)).toEqual({
       outcome: "failed",
       message: "Not sent: this client asked to be contacted by text message, not by email.",
     });
+  });
+});
+
+describe("the edge functions that send to clients check the preference first", () => {
+  // Deno code is not run here, so this pins the call and its fail-closed branch in the source.
+  const read = (f: string) => readFileSync(join(process.cwd(), "supabase/functions", f, "index.ts"), "utf8");
+  it("send-sms checks it after the opt-out list, and refuses to send when the check fails", () => {
+    const src = read("send-sms");
+    const at = src.indexOf('rpc("client_contact_withheld"');
+    expect(at).toBeGreaterThan(src.indexOf('.from("sms_suppression")'));
+    expect(at).toBeLessThan(src.indexOf('.from("sms_logs").insert('));
+    expect(src.slice(at, at + 900)).toMatch(/_channel: "sms"[\s\S]*if \(preferenceErr\) \{[^}]*return json\(500, \{ error: "contact_preference_check_failed" \}\);[\s\S]*reason: "contact_preference"/);
+  });
+  it("send-transactional-email checks it before queueing, and refuses to send when the check fails", () => {
+    const src = read("send-transactional-email");
+    const at = src.indexOf("rpc('client_contact_withheld'");
+    expect(at).toBeGreaterThan(0);
+    expect(at).toBeLessThan(src.indexOf("// 5. Enqueue the pre-rendered email"));
+    expect(src.slice(at, at + 1200)).toMatch(/_channel: 'email'[\s\S]*if \(preferenceError\) \{[\s\S]*?return new Response\([\s\S]*?status: 500[\s\S]*reason: 'contact_preference'/);
   });
 });
