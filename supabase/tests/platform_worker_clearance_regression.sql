@@ -30,7 +30,8 @@
 --       fill suggestions apply the rule
 --   B   (C17B) a support recorded after the fact is judged by the clearance in force on its day (the screening
 --       history by the end of that day, local time): completed while cleared despite a later "in process" record,
---       refused after it, refused once the recorded clearance expired, refused before a later clearance or record;
+--       refused after it, refused once the recorded clearance expired, refused before a later clearance when
+--       something contrary was on record by then, allowed before a late-entered one with nothing on record;
 --       a check-in row does not stand in for it; an approved timesheet follows the day, a live check-in today's
 --       record; an umbrella organisation counts unless its registration is verified; aged care only when both the
 --       client and the shift say so (T5, T15-T15c), and a booking moved to an NDIS client or re-marked is screened
@@ -619,7 +620,7 @@ begin
     (pg_temp.id('tp'), pg_temp.id('e_renew'), 'in_process_s14'), (pg_temp.id('tp'), pg_temp.id('e_hist'), 'in_process_s14'),
     (pg_temp.id('tu2'), pg_temp.id('e_u2'), 'in_process_s14'), (pg_temp.id('tu3'), pg_temp.id('e_u3'), 'in_process_s14');
   -- Gus: in process from 2 January, cleared on 20 January (today's record cleared). Tia: cleared at 23:30 on 10 January,
-  -- in process at 00:30 on 11 January (local time). Noa: a record first made on 20 January, with no history.
+  -- in process at 00:30 on 11 January (local time). Noa: a clearance first entered on 20 January, with no history.
   insert into public.screening_records (tenant_id, employee_id, state, check_number, expiry_date, created_at) values
     (pg_temp.id('tp'), pg_temp.id('e_late'), 'cleared', 'C-G', date '2099-12-31', now()),
     (pg_temp.id('tp'), pg_temp.id('e_tz'), 'in_process_s14', null, null, now()),
@@ -702,9 +703,9 @@ begin
   -- B10 the day ends at midnight in the organisation's time zone: Tia was cleared until 00:30 on 11 January (local)
   perform pg_temp.b_complete('B10 a support on the last day of the clearance', 'e_tz', date '2027-01-10', true);
   perform pg_temp.b_complete('B10b a support on the next day', 'e_tz', date '2027-01-11', false);
-  -- B11 a record first made on 20 January, with no history, is no clearance on 10 January, and counts from then
-  perform pg_temp.b_complete('B11 a support before the record existed', 'e_new', date '2027-01-14', false);
-  perform pg_temp.b_complete('B11b a support after it', 'e_new', date '2027-01-23', true);
+  -- B11 a clearance entered on 20 January with nothing on record before it covers an earlier day (late data entry;
+  -- B9 is the case with something contrary on record by then)
+  perform pg_temp.b_complete('B11 a support before a late-entered clearance', 'e_new', date '2027-01-14', true);
   execute 'set constraints public.client_shift_worker_no_overlap immediate';
   alter table public.client_shifts enable trigger trg_client_shifts_completion_date;
   execute 'set constraints public.client_shift_worker_no_overlap deferred';
@@ -913,7 +914,7 @@ begin
     fails := fails || coalesce(r.msg || ' ', '[platform_worker_clearance_regression.sql:284 failure (message had a NULL part)]');
   end loop;
   select count(*) into n from pw_res;
-  if n < 90 then
+  if n < 89 then
     fails := fails || coalesce('[only ' || n || ' probes ran]', '[platform_worker_clearance_regression.sql:288 failure (message had a NULL part)]');
   end if;
   if fails is distinct from '' then

@@ -8,8 +8,10 @@
 --    completed, claimed and paid; and a clearance recorded later must not cover days before it. A completion that
 --    did not go through in_progress, and a check-in row written already checked out (manual timesheet approval,
 --    back-entry), are judged by the screening history (screening_record_events: the state and expiry as recorded by
---    the end of that day in the organisation's time zone). Only a record older than its history (no event by then)
---    falls back to today's record. A check-in row does not exempt a completion: it can be written ahead of the visit.
+--    the end of that day in the organisation's time zone). When nothing was recorded by then (a record older than its
+--    history, or a clearance entered after the day), today's record decides; something contrary on record by then
+--    (in process, suspended, a lapsed clearance) refuses. A check-in row does not exempt a completion: it can be
+--    written ahead of the visit.
 -- 2. An organisation under the platform's umbrella counts unless its own NDIS registration is verified. Before, an
 --    organisation that declared itself 'registered' (which its own admin can do, unverified) dropped out of the rule
 --    while still claiming through Protector & Care.
@@ -61,8 +63,8 @@ comment on function public._support_is_ndis(uuid, text) is
 
 -- ── 1. supports recorded after the fact ───────────────────────────────────────────────────────────────────────────
 -- The platform rule for a support already delivered on _on, by the clearance in force that day: the screening
--- history as recorded by the end of the day (in the organisation's time zone). A record with no event by then (older
--- than the history) is judged as it stands today; no record by then is no clearance.
+-- history as recorded by the end of the day (in the organisation's time zone). With nothing recorded by then (a record
+-- older than the history, or a clearance entered after the day), the record as it stands today decides.
 create or replace function public._platform_clearance_gap_on_day(_employee uuid, _on date)
 returns text
 language plpgsql stable security definer set search_path to 'public', 'pg_catalog' as $$
@@ -84,10 +86,7 @@ begin
     if v_state = 'cleared' and (v_expiry is null or v_expiry >= v_on) then return null; end if;
     return v_reason;
   end if;
-  if exists (select 1 from public.screening_records s where s.employee_id = _employee and s.created_at < v_end) then
-    return public._platform_clearance_gap(_employee, v_on);
-  end if;
-  return v_reason;
+  return public._platform_clearance_gap(_employee, v_on);
 end; $$;
 revoke all on function public._platform_clearance_gap_on_day(uuid, date) from public, anon, authenticated;
 grant execute on function public._platform_clearance_gap_on_day(uuid, date) to service_role;
