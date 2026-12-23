@@ -105,11 +105,11 @@ begin
     perform set_config('role', 'authenticated', true);
     perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
     res := public.mark_ndis_claims_exported(jsonb_build_array(
-      jsonb_build_object('id', c3, 'claim_reference', 'MXE-3', 'registration_number', '4050012345', 'ndis_number', '430000001',
+      jsonb_build_object('id', c3, 'claim_reference', 'MXE-3-' || v_txt, 'registration_number', '4050012345', 'ndis_number', '430000001',
                          'supports_delivered_from', v_today - 3, 'supports_delivered_to', v_today - 3, 'gst_code', 'P2'),
       jsonb_build_object('id', c_x, 'claim_reference', 'MXE-X', 'registration_number', '4050012345', 'ndis_number', '430000001',
                          'supports_delivered_from', v_today - 3, 'supports_delivered_to', v_today - 3, 'gst_code', 'P2'),
-      jsonb_build_object('id', c4, 'claim_reference', 'MXE-4', 'registration_number', '4050012345', 'ndis_number', '430000001',
+      jsonb_build_object('id', c4, 'claim_reference', 'MXE-4-' || v_txt, 'registration_number', '4050012345', 'ndis_number', '430000001',
                          'supports_delivered_from', v_today - 3, 'supports_delivered_to', v_today - 3, 'gst_code', 'P2')));
     perform set_config('role', 'postgres', true); reset role;
     if res->'accepted' is distinct from jsonb_build_array(c3, c4)
