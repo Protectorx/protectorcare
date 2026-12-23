@@ -21,11 +21,13 @@
 --   C  after cover: a replacement put on the shift is alerted when they do not check in, but a worker who has just
 --      accepted the shift from an offer has the grace period from when they accepted it
 --   Z  a shift whose subcontractor comes from its worker: released, its authorisation resets; filled by a worker of
---      the same provider, the authorisation is put back; filled from another provider, it stays reset
---   X  a sick call cancels open swap requests on the shift
+--      the same provider it waits for re-authorisation (nothing is put back); from another provider it just stays
+--      reset; a rejection made while it was vacant stands
+--   X  a sick call cancels open swap requests on the shift and tells the other worker
 --   E  a sick call on a shift that has ended cannot be approved, and the sweep closes it
 -- Also in M and L: approved and confirmed shifts are alerted too; a check-in recorded without its shift (the Attendance
--- tab) counts, before the alert and after it; a check-in that was on time but recorded after the alert says so.
+-- tab) counts, before the alert and after it, but only within that shift's check-in window (a split shift's morning
+-- check-in does not cover the afternoon); a check-in that was on time but recorded after the alert says so.
 
 \set ON_ERROR_STOP on
 begin;
@@ -76,11 +78,13 @@ $f$;
 
 -- a scheduled shift for its own client (so shifts at the same time never meet the client overlap rule)
 create function pg_temp.mc_shift(p_key text, p_tenant uuid, p_emp uuid, p_start timestamp, p_minutes int,
-                                 p_created timestamptz, p_status text default 'scheduled') returns uuid
+                                 p_created timestamptz, p_status text default 'scheduled', p_client uuid default null) returns uuid
 language plpgsql as $f$
-declare v_c uuid; v_s uuid;
+declare v_c uuid := p_client; v_s uuid;
 begin
-  insert into public.clients (tenant_id, name) values (p_tenant, 'Client ' || p_key) returning id into v_c;
+  if v_c is null then
+    insert into public.clients (tenant_id, name) values (p_tenant, 'Client ' || p_key) returning id into v_c;
+  end if;
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, created_at)
   values (p_tenant, v_c, p_emp, p_start::date, p_start::time, (p_start + make_interval(mins => p_minutes))::time,
           p_status, p_created)
@@ -92,7 +96,7 @@ end $f$;
 -- fixtures, written as the owner with triggers off
 do $$
 declare
-  tA uuid := gen_random_uuid(); tB uuid := gen_random_uuid(); k text; v_tok text;
+  tA uuid := gen_random_uuid(); tB uuid := gen_random_uuid(); k text; v_tok text; v_tok_client uuid;
   nA timestamp; nB timestamp; old timestamptz := now() - interval '3 days';
 begin
   set local session_replication_role = replica;
@@ -100,7 +104,7 @@ begin
   insert into public.tenants (id, name, slug, timezone) values
     (tA, 'MC Care', 'mc-a-' || substr(md5(random()::text), 1, 10), 'Australia/Sydney'),
     (tB, 'MC West', 'mc-b-' || substr(md5(random()::text), 1, 10), 'Australia/Perth');
-  foreach k in array array['mgrA', 'admA', 'mgrB', 'w1', 'w2', 'viewA'] loop
+  foreach k in array array['mgrA', 'admA', 'mgrB', 'w1', 'w2', 'w3', 'viewA'] loop
     insert into mc_ids values (k, gen_random_uuid());
     insert into auth.users (id, aud, role, email, created_at, updated_at)
     values (pg_temp.mc(k), 'authenticated', 'authenticated', k || '-' || pg_temp.mc(k) || '@mc.test', now(), now());
@@ -109,16 +113,16 @@ begin
   end loop;
   insert into public.user_roles (user_id, role) values
     (pg_temp.mc('mgrA'), 'manager'), (pg_temp.mc('admA'), 'company_admin'), (pg_temp.mc('mgrB'), 'manager'),
-    (pg_temp.mc('w1'), 'employee'), (pg_temp.mc('w2'), 'employee'), (pg_temp.mc('viewA'), 'viewer');
+    (pg_temp.mc('w1'), 'employee'), (pg_temp.mc('w2'), 'employee'), (pg_temp.mc('w3'), 'employee'), (pg_temp.mc('viewA'), 'viewer');
 
   insert into mc_ids values ('provZ', gen_random_uuid()), ('provY', gen_random_uuid());
   foreach k in array array['e1', 'e2', 'e3', 'e4', 'e5', 'e6', 'e7', 'e8', 'e9', 'e10', 'e11', 'e12', 'e13', 'e14', 'e15',
-                           'e16', 'e17', 'e18', 'e19', 'e20', 'e21', 'e22', 'eB'] loop
+                           'e16', 'e17', 'e18', 'e19', 'e20', 'e21', 'e22', 'e23', 'eB'] loop
     insert into mc_ids values (k, gen_random_uuid());
     -- e15 and e16 work for subcontractor Z, e17 for subcontractor Y; the rest are in-house
     insert into public.employees (id, tenant_id, full_name, is_active, user_id, provider_id)
     values (pg_temp.mc(k), case when k = 'eB' then tB else tA end, 'Worker ' || k, true,
-            case k when 'e1' then pg_temp.mc('w1') when 'e2' then pg_temp.mc('w2') end,
+            case k when 'e1' then pg_temp.mc('w1') when 'e2' then pg_temp.mc('w2') when 'e20' then pg_temp.mc('w3') end,
             case k when 'e15' then pg_temp.mc('provZ') when 'e16' then pg_temp.mc('provZ') when 'e17' then pg_temp.mc('provY') end);
     insert into public.document_compliance (tenant_id, employee_id, document_type, document_name, status, expiry_date, blocks_shifts)
     values (case when k = 'eB' then tB else tA end, pg_temp.mc(k), 'worker_screening', 'NDIS Worker Screening', 'valid',
@@ -161,11 +165,19 @@ begin
   perform pg_temp.mc_shift('s9', tA, pg_temp.mc('e21'), (nA::date - 1) + time '09:00', 60, old);
   -- a 24-hour shift (end = start) that began an hour ago, entered just now (so not a missed check-in)
   perform pg_temp.mc_shift('s10', tA, pg_temp.mc('e22'), nA - interval '1 hour', 0, now());
-  -- s6 and s7 are authorised (the support coordinator and PRTCAS legs)
+  perform pg_temp.mc_shift('s11', tA, pg_temp.mc('e15'), (nA::date + 1) + time '13:00', 120, old);
+  -- e23 has two visits with one client today: the morning one (checked in from the Attendance tab, no shift named)
+  -- and one that started 20 minutes ago
+  insert into public.clients (tenant_id, name) values (tA, 'Client split') returning id into v_tok_client;
+  perform pg_temp.mc_shift('mAM', tA, pg_temp.mc('e23'), nA - interval '6 hours', 60, old, 'scheduled', v_tok_client);
+  perform pg_temp.mc_shift('mPM', tA, pg_temp.mc('e23'), nA - interval '20 minutes', 120, old, 'scheduled', v_tok_client);
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in)
+  values (tA, v_tok_client, pg_temp.mc('e23'), null, now() - interval '6 hours' + interval '3 minutes');
+  -- s6, s7 and s11 are authorised (the support coordinator and PRTCAS legs)
   update public.client_shifts
      set authorization_status = 'authorized', coordinator_authorized_by = pg_temp.mc('mgrA'), coordinator_authorized_at = now() - interval '1 day',
          provider_authorized_by = pg_temp.mc('admA'), provider_authorized_at = now() - interval '1 day'
-   where id in (pg_temp.mc('s6'), pg_temp.mc('s7'));
+   where id in (pg_temp.mc('s6'), pg_temp.mc('s7'), pg_temp.mc('s11'));
   -- e19 has asked e20 to swap s8
   insert into public.shift_swap_requests (tenant_id, shift_id, requester_employee_id, target_employee_id, status)
   values (tA, pg_temp.mc('s8'), pg_temp.mc('e19'), pg_temp.mc('e20'), 'pending_colleague');
@@ -229,6 +241,10 @@ begin
   select count(*) into v_n from public.shift_alerts
    where shift_id in (pg_temp.mc('m10'), pg_temp.mc('m11')) and alert_type = 'missed_checkin' and status = 'open';
   fails := fails || coalesce(pg_temp.mc_eq('M2b approved and confirmed shifts are alerted too', v_n::text, '2'), '[missed_checkin_sick_call_regression.sql M2b failure (message had a NULL part)]');
+  select count(*) into v_n from public.shift_alerts where shift_id = pg_temp.mc('mPM') and alert_type = 'missed_checkin';
+  fails := fails || coalesce(pg_temp.mc_eq('M2c the morning check-in does not count for the afternoon visit', v_n::text, '1'), '[missed_checkin_sick_call_regression.sql M2c failure (message had a NULL part)]');
+  select count(*) into v_n from public.shift_alerts where shift_id = pg_temp.mc('mAM') and alert_type = 'missed_checkin';
+  fails := fails || coalesce(pg_temp.mc_eq('M2d it counts for the morning one', v_n::text, '0'), '[missed_checkin_sick_call_regression.sql M2d failure (message had a NULL part)]');
   select count(*) into v_n from public.shift_alerts where shift_id = pg_temp.mc('m8') and alert_type = 'missed_checkin';
   fails := fails || coalesce(pg_temp.mc_eq('M3 an earlier alert row does not stop it', v_n::text, '2'), '[missed_checkin_sick_call_regression.sql M3 failure (message had a NULL part)]');
   select count(*) into v_n from public.missed_checkin_log l join public.shift_alerts sa on sa.id = l.alert_id
@@ -260,7 +276,7 @@ begin
   select count(*) into v_n from public.shift_alerts where shift_id = pg_temp.mc('m1') and alert_type = 'missed_checkin';
   fails := fails || coalesce(pg_temp.mc_eq('M6 not raised twice', v_n::text, '1'), '[missed_checkin_sick_call_regression.sql M6 failure (message had a NULL part)]');
   select count(*) into v_n from public.notifications where user_id = mgrA and title = 'Missed check-in';
-  fails := fails || coalesce(pg_temp.mc_eq('M7 managers told once per shift (m1, m8, m9, m10, m11, m13, m14, m15)', v_n::text, '8'), '[missed_checkin_sick_call_regression.sql M7 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.mc_eq('M7 managers told once per shift (m1, m8, m9, m10, m11, m13, m14, m15, mPM)', v_n::text, '9'), '[missed_checkin_sick_call_regression.sql M7 failure (message had a NULL part)]');
 
   -- M: a shorter grace period reaches the shift that started 10 minutes ago
   insert into public.tenant_settings (tenant_id, settings) values (tA, '{"missed_checkin_grace_minutes": 5}');
@@ -476,9 +492,9 @@ begin
   v := pg_temp.mc_as(null, format('select public.worker_mobile_respond_offer(%L, %L, true)', pg_temp.mt('e16'), v_offer));
   select coalesce(employee_id::text, '-') || '/' || coalesce(authorization_status, '-') || '/' || coalesce(coordinator_authorized_by::text, '-')
          || '/' || coalesce(provider_authorized_by::text, '-') into v from public.client_shifts where id = pg_temp.mc('s6');
-  fails := fails || coalesce(pg_temp.mc_eq('Z2 filled by the same provider, the authorisation is put back', v, e16 || '/authorized/' || mgrA || '/' || admA), '[missed_checkin_sick_call_regression.sql Z2 failure (message had a NULL part)]');
-  select count(*) into v_n from public.audit_logs where entity_id = pg_temp.mc('s6') and action = 'shift_authorization_restored';
-  fails := fails || coalesce(pg_temp.mc_eq('Z2b audited', v_n::text, '1'), '[missed_checkin_sick_call_regression.sql Z2b failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.mc_eq('Z2 filled by the same provider, it stays pending', v, e16 || '/pending/-/-'), '[missed_checkin_sick_call_regression.sql Z2 failure (message had a NULL part)]');
+  select coalesce(max(changed), '-') into v from public.shift_awaiting_reauthorisation where shift_id = pg_temp.mc('s6');
+  fails := fails || coalesce(pg_temp.mc_eq('Z2b and waits for re-authorisation', v, 'worker (sick call cover)'), '[missed_checkin_sick_call_regression.sql Z2b failure (message had a NULL part)]');
   v := pg_temp.mc_as(mgrA, format('select public.report_shift_absence(%L, %L, %L)', pg_temp.mc('s7'), 'sick', null));
   select id into v_id from public.shift_sick_calls where shift_id = pg_temp.mc('s7') and status = 'awaiting_approval';
   v := pg_temp.mc_as(mgrA, format('select public.approve_sick_call_cover(%L, %L::uuid[], %L, %L)', v_id, array[e18], null, null));
@@ -487,11 +503,24 @@ begin
   select coalesce(employee_id::text, '-') || '/' || coalesce(authorization_status, '-') || '/' || coalesce(coordinator_authorized_by::text, '-')
     into v from public.client_shifts where id = pg_temp.mc('s7');
   fails := fails || coalesce(pg_temp.mc_eq('Z3 filled from another provider, it stays reset', v, e18 || '/pending/-'), '[missed_checkin_sick_call_regression.sql Z3 failure (message had a NULL part)]');
+  select count(*) into v_n from public.shift_awaiting_reauthorisation where shift_id = pg_temp.mc('s7');
+  fails := fails || coalesce(pg_temp.mc_eq('Z3b with nothing to re-authorise (that provider never was)', v_n::text, '0'), '[missed_checkin_sick_call_regression.sql Z3b failure (message had a NULL part)]');
+  -- rejected while vacant, then filled by the same provider: the rejection stands
+  v := pg_temp.mc_as(mgrA, format('select public.report_shift_absence(%L, %L, %L)', pg_temp.mc('s11'), 'sick', null));
+  update public.client_shifts set authorization_status = 'rejected' where id = pg_temp.mc('s11');
+  update public.client_shifts set employee_id = e16 where id = pg_temp.mc('s11');
+  select coalesce(employee_id::text, '-') || '/' || coalesce(authorization_status, '-') || '/' || coalesce(coordinator_authorized_by::text, '-')
+    into v from public.client_shifts where id = pg_temp.mc('s11');
+  fails := fails || coalesce(pg_temp.mc_eq('Z4 a rejection made while it was vacant stands', v, e16 || '/rejected/-'), '[missed_checkin_sick_call_regression.sql Z4 failure (message had a NULL part)]');
+  select count(*) into v_n from public.shift_awaiting_reauthorisation where shift_id = pg_temp.mc('s11');
+  fails := fails || coalesce(pg_temp.mc_eq('Z4b and is not queued again', v_n::text, '0'), '[missed_checkin_sick_call_regression.sql Z4b failure (message had a NULL part)]');
 
   -- X: the swap that can no longer happen
   v := pg_temp.mc_as(mgrA, format('select public.report_shift_absence(%L, %L, %L)', pg_temp.mc('s8'), 'declined', null));
   select string_agg(status, ',') into v from public.shift_swap_requests where shift_id = pg_temp.mc('s8');
   fails := fails || coalesce(pg_temp.mc_eq('X1 the open swap request is cancelled', v, 'cancelled'), '[missed_checkin_sick_call_regression.sql X1 failure (message had a NULL part)]');
+  select count(*) into v_n from public.notifications where user_id = pg_temp.mc('w3') and title = 'Shift swap cancelled';
+  fails := fails || coalesce(pg_temp.mc_eq('X2 the colleague is told', v_n::text, '1'), '[missed_checkin_sick_call_regression.sql X2 failure (message had a NULL part)]');
 
   -- E: a sick call left on a shift that has ended
   insert into public.shift_sick_calls (tenant_id, shift_id, employee_id, kind, reported_via)

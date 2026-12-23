@@ -221,7 +221,8 @@ export function ShiftDetailSheet({
                 <Button size="sm" variant={blocked ? "outline" : "default"} disabled={approving} onClick={onApprove}><Check className="mr-1 h-3.5 w-3.5" />Approve</Button>
               </span>
             )}
-            {s.status === "scheduled" && !completed && !vacant && onReportAbsence && (
+            {/* scheduled, confirmed and approved are all before delivery (report_shift_absence takes all three) */}
+            {["scheduled", "confirmed", "approved"].includes(s.status) && !completed && !vacant && onReportAbsence && (
               <Button size="sm" variant="outline" onClick={onReportAbsence} title="The worker called in sick or can't work it: release the shift and choose who to offer it to">
                 <UserX className="mr-1 h-3.5 w-3.5" />Can't attend
               </Button>

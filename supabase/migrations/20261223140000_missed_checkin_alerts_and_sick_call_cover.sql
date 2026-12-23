@@ -5,17 +5,18 @@
 --    shift's times as UTC. sweep_missed_checkins() now runs every five minutes. A rostered shift (scheduled,
 --    confirmed or approved: all before delivery) whose worker has not checked in once the organisation's grace
 --    period after the start has passed gets one missed_checkin alert for that worker, and the organisation's managers
---    (who do the rostering) and the worker are told. A worker who took the shift over from an offer gets the grace
+--    (who do the rostering) are told, and so is the worker if they have a login (the PIN-only worker app has no
+--    notification feed yet). A worker who took the shift over from an offer gets the grace
 --    period from when they accepted it. When the worker then checks in, the alert closes itself and says how late
 --    they were (or that the check-in was on time and only recorded late), and the managers are told.
---    A check-in counts whether it names the shift or, as the Attendance tab records it, only the worker, the client
---    and the day.
+--    A check-in counts whether it names the shift or, as the Attendance tab records it, only the worker and the client,
+--    at a time within the shift's check-in window (two hours either side, as the roster guard allows).
 --    Per organisation, in tenant_settings.settings: missed_checkin_alerts_enabled (default on) and
 --    missed_checkin_grace_minutes (default 15, from 1 to 240). Company admins set them on the Settings page.
 --    Which shift and worker have been alerted is kept in missed_checkin_log, which only the database writes. Alerts
 --    are not used for that: a signed-in worker could write alerts that name them (worker_self_scope).
---    The sweep and a check-in both take the shift's row before they look at the log, so a check-in made while the
---    sweep runs either stops the alert or closes it.
+--    The sweep and a check-in both take a lock on the shift (an advisory lock, so a check-in does not lock the shift's
+--    row) before they look at the log, so a check-in made while the sweep runs either stops the alert or closes it.
 --
 -- 2. Sick calls. A worker who cannot work a rostered shift (sick, or declining it) says so from the worker app
 --    (worker_mobile_report_absence) or the signed-in worker portal, or the office records the call
@@ -25,9 +26,10 @@
 --    the offers through broadcast_shift_offer, so the first to accept wins and the accept-time gates (leave, double
 --    booking, compliance) apply as for any offer. The sick call closes itself when the shift is filled or cancelled,
 --    or when it ends unfilled.
---    Releasing a shift whose subcontractor comes from its worker resets the shift's authorisation (the provider is
---    briefly none). When a worker of the same provider fills it, and nothing else about the shift changed, the
---    authorisation it had is put back, as a direct swap within the provider would have kept it.
+--    Releasing an authorised shift whose subcontractor comes from its worker resets its authorisation (the provider is
+--    briefly none). When a worker of the same provider then fills it while it is still pending, it is marked as
+--    awaiting re-authorisation (shift_awaiting_reauthorisation), so it waits for two fresh sign-offs like any other
+--    reset. Nothing is put back automatically: a decision recorded while it was vacant stands.
 --
 -- 3. Workers and shift alerts. A worker can no longer change an alert (worker_no_update): with worker_self_scope
 --    alone, a signed-in worker could mark their own missed check-in resolved. A worker can still add only the
@@ -58,7 +60,8 @@ $$;
 revoke all on function public._missed_checkin_grace_minutes(uuid) from public, anon, authenticated;
 
 -- Has this worker checked in to this shift? A check-in that names the shift, or one recorded without a shift (the
--- Attendance tab) for the same client on the shift's day in the organisation's timezone.
+-- Attendance tab) for the same client within the shift's check-in window: two hours either side, as the roster guard
+-- allows (so a split shift's morning check-in does not count for the evening).
 create or replace function public._shift_has_check_in(_shift uuid, _employee uuid)
 returns boolean
 language sql
@@ -69,11 +72,12 @@ as $$
   select exists (
     select 1
       from public.client_shifts cs
+      left join lateral public._shift_bounds(cs.id) b on true
       join public.client_attendance a
         on a.employee_id = _employee
        and (a.shift_id = cs.id
             or (a.shift_id is null and a.client_id = cs.client_id
-                and (a.check_in at time zone public.tenant_tz(cs.tenant_id))::date = cs.shift_date))
+                and a.check_in >= b.starts_at - interval '2 hours' and a.check_in <= b.ends_at + interval '2 hours'))
      where cs.id = _shift);
 $$;
 revoke all on function public._shift_has_check_in(uuid, uuid) from public, anon, authenticated;
@@ -91,6 +95,7 @@ create table if not exists public.missed_checkin_log (
 alter table public.missed_checkin_log enable row level security;
 revoke all on public.missed_checkin_log from public, anon, authenticated;
 -- auditors write nothing (security catalogue gate W), here or in shift_sick_calls below
+drop trigger if exists trg_auditor_read_only on public.missed_checkin_log;
 create trigger trg_auditor_read_only before insert or update or delete or truncate on public.missed_checkin_log
   for each statement execute function public.tg_block_auditor_writes();
 comment on table public.missed_checkin_log is
@@ -131,6 +136,7 @@ comment on table public.shift_sick_calls is
   'A worker could not work a rostered shift (sick, or declined it). The shift was released; a manager approves who it is offered to (approve_sick_call_cover). Written only by definer functions.';
 
 alter table public.shift_sick_calls enable row level security;
+drop trigger if exists trg_auditor_read_only on public.shift_sick_calls;
 create trigger trg_auditor_read_only before insert or update or delete or truncate on public.shift_sick_calls
   for each statement execute function public.tg_block_auditor_writes();
 revoke all on public.shift_sick_calls from public, anon, authenticated;
@@ -189,13 +195,14 @@ begin
        and not public._shift_has_check_in(cs.id, cs.employee_id)
      order by cs.shift_date, cs.start_time
   loop
-    -- Take the shift, then look again. A check-in or sick call that committed meanwhile is seen now; one still in
-    -- progress holds the shift, so it is left for the next run. A check-in that comes after this waits for the
-    -- shift, and so finds the log row below and closes the alert.
+    -- Take the shift (a sick call holds its row) and the check-in lock (a check-in holds that), then look again. A
+    -- check-in or sick call that committed meanwhile is seen now; one still in progress is left for the next run. A
+    -- check-in that comes after this waits for the check-in lock, and so finds the log row below and closes the alert.
     perform 1 from public.client_shifts cs
      where cs.id = r.id and cs.employee_id = r.employee_id and cs.status in ('scheduled', 'confirmed', 'approved')
      for update skip locked;
     continue when not found;
+    continue when not pg_try_advisory_xact_lock(hashtext('missed_checkin'), hashtext(r.id::text));
     continue when public._shift_has_check_in(r.id, r.employee_id);
 
     insert into public.missed_checkin_log (shift_id, employee_id, tenant_id)
@@ -258,19 +265,22 @@ declare
   v_note text;
 begin
   if v_shift is null then
-    -- recorded without its shift (the Attendance tab): the worker's alerted shift with that client that day
-    select ml.shift_id into v_shift
-      from public.missed_checkin_log ml
-      join public.client_shifts cs on cs.id = ml.shift_id
-     where ml.employee_id = new.employee_id and ml.checked_in_at is null and cs.client_id = new.client_id
-       and cs.shift_date = (v_at at time zone v_tz)::date
-     order by cs.start_time
+    -- recorded without its shift (the Attendance tab): the worker's shift with that client whose check-in window holds
+    -- this time, the nearest start first. Found before the lock below, so the log is read only after it.
+    select cs.id into v_shift
+      from public.client_shifts cs
+      cross join lateral public._shift_bounds(cs.id) b
+     where cs.employee_id = new.employee_id and cs.client_id = new.client_id
+       and cs.status in ('scheduled', 'confirmed', 'approved', 'in_progress')
+       and v_at >= b.starts_at - interval '2 hours' and v_at <= b.ends_at + interval '2 hours'
+     order by abs(extract(epoch from (b.starts_at - v_at)))
      limit 1;
     if v_shift is null then return null; end if;
   end if;
 
-  -- The sweep takes the shift before it writes the log; taking it here first means that log row, if any, is there.
-  perform 1 from public.client_shifts where id = v_shift for update;
+  -- The sweep holds this lock while it writes the log; waiting for it here means that log row, if any, is there. An
+  -- advisory lock, not the shift row's: a check-in leaves the row's own locks as they were.
+  perform pg_advisory_xact_lock(hashtext('missed_checkin'), hashtext(v_shift::text));
   select ml.shift_id, ml.alert_id, ml.tenant_id, cs.shift_date, cs.start_time,
          c.name as client_name, e.full_name as employee_name
     into l
@@ -381,11 +391,22 @@ begin
 
   -- Release the shift: it is vacant until a replacement accepts an offer (or the office assigns one).
   update public.client_shifts set employee_id = null, updated_at = now() where id = s.id;
-  -- a swap of this shift can no longer happen
-  update public.shift_swap_requests
-     set status = 'cancelled', decided_at = now(), updated_at = now(),
-         decision_reason = 'The shift was released: its worker cannot work it.'
-   where status in ('pending_colleague', 'pending_manager') and (shift_id = s.id or return_shift_id = s.id);
+  -- a swap of this shift can no longer happen, and the other worker in each request is told (the one who called in knows)
+  with cancelled as (
+    update public.shift_swap_requests
+       set status = 'cancelled', decided_at = now(), updated_at = now(),
+           decision_reason = 'The shift was released: its worker cannot work it.'
+     where status in ('pending_colleague', 'pending_manager') and (shift_id = s.id or return_shift_id = s.id)
+    returning requester_employee_id, target_employee_id
+  )
+  insert into public.notifications (tenant_id, user_id, title, message, type, link)
+  select s.tenant_id, e.user_id, 'Shift swap cancelled',
+         format('The swap for the shift on %s was cancelled: the shift was released.', to_char(s.shift_date, 'FMDay DD Mon')),
+         'info', '/m/work'
+    from cancelled c
+    join public.employees e
+      on e.id = case when c.requester_employee_id = _employee then c.target_employee_id else c.requester_employee_id end
+   where e.user_id is not null;
 
   select full_name into v_name from public.employees where id = _employee;
   v_when := to_char(s.shift_date, 'FMDay DD Mon') || ' ' || to_char(s.start_time, 'HH24:MI') || '-' || to_char(s.end_time, 'HH24:MI');
@@ -536,8 +557,8 @@ revoke all on function public.approve_sick_call_cover(uuid, uuid[], text, timest
 grant execute on function public.approve_sick_call_cover(uuid, uuid[], text, timestamptz) to authenticated;
 
 -- An open sick call closes when its shift gets a worker (an accepted offer, or the office assigning one) or is
--- cancelled, and so does its alert. When a worker of the same provider fills the shift and nothing else about it
--- changed, the authorisation it had when it was released is put back. Never blocks the roster change itself.
+-- cancelled, and so does its alert. A shift that was authorised before the release, filled again by the same provider,
+-- is marked as awaiting re-authorisation. Never blocks the roster change itself.
 create or replace function public.tg_shift_sick_call_follow()
 returns trigger
 language plpgsql
@@ -571,28 +592,22 @@ begin
      set status = 'resolved', resolved_at = now(), resolution_notes = v_note, updated_at = now()
    where shift_id = new.id and alert_type in ('sick_leave', 'shift_declined') and status in ('open', 'escalated');
 
+  -- Filled by a worker of the provider it was authorised for, and still pending (nobody has decided it since the
+  -- release): it waits for two fresh sign-offs, as any reset authorised shift does. Its own block, so a failure here
+  -- never undoes the sick call's closing above.
   if v_status = 'covered' and v_held is not null and v_held->>'provider' is not null
      and public._shift_live_provider(new.employee_id, new.delivered_by_entity_id, new.subcontractor_entity_id)
            is not distinct from (v_held->>'provider')::uuid
-     -- the release reset it (the provider was briefly none) and nothing else changed since
-     and new.authorization_status is distinct from 'authorized'
-     and new.coordinator_authorized_at is null and new.provider_authorized_at is null
-     and new.client_id is not distinct from (v_held->>'client_id')::uuid
-     and new.shift_date is not distinct from (v_held->>'shift_date')::date
-     and new.start_time is not distinct from (v_held->>'start_time')::time
-     and new.end_time is not distinct from (v_held->>'end_time')::time
-     and new.unit_price is not distinct from (v_held->>'unit_price')::numeric
-     and public._support_item_code(new.ndis_support_item_number) is not distinct from v_held->>'item' then
-    update public.client_shifts
-       set authorization_status = v_held->>'authorization_status',
-           coordinator_authorized_by = (v_held->>'coordinator_authorized_by')::uuid,
-           coordinator_authorized_at = (v_held->>'coordinator_authorized_at')::timestamptz,
-           provider_authorized_by = (v_held->>'provider_authorized_by')::uuid,
-           provider_authorized_at = (v_held->>'provider_authorized_at')::timestamptz
-     where id = new.id;
-    insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, new_data)
-    values (new.tenant_id, auth.uid(), 'shift_authorization_restored', 'client_shift', new.id,
-            jsonb_build_object('reason', 'filled by the same provider after a sick call', 'employee_id', new.employee_id));
+     and new.authorization_status = 'pending'
+     and new.coordinator_authorized_at is null and new.provider_authorized_at is null then
+    begin
+      insert into public.shift_awaiting_reauthorisation (shift_id, reset_at, changed, reset_by)
+      values (new.id, now(), 'worker (sick call cover)', auth.uid())
+      on conflict (shift_id) do update
+         set reset_at = excluded.reset_at, changed = excluded.changed, reset_by = excluded.reset_by;
+    exception when others then
+      raise warning '[tg_shift_sick_call_follow] shift % re-authorisation mark: %', new.id, sqlerrm;
+    end;
   end if;
   return null;
 exception when others then
@@ -606,6 +621,89 @@ drop trigger if exists client_shift_sick_call_follow on public.client_shifts;
 create trigger client_shift_sick_call_follow
   after update of employee_id, status on public.client_shifts
   for each row execute function public.tg_shift_sick_call_follow();
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- The audit actions only the server writes: as before, plus this change's two (shift_sick_call_reported and
+-- sick_call_cover_approved), so a client cannot write rows that look like them. This replaces the function whole: a
+-- later migration that replaces it must keep these.
+-- ---------------------------------------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.audit_server_only_actions()
+ RETURNS text[]
+ LANGUAGE sql
+ IMMUTABLE PARALLEL SAFE
+ SET search_path TO 'pg_catalog'
+AS $function$
+  select array[
+    'ai_auto_act_mistake', 'ai_connection_unreadable', 'api_client_created', 'applicant_hired', 'approve',
+    'audit_export',
+    'audit_export_approved', 'audit_export_declined', 'audit_export_requested', 'auditor_consent_bypass',
+    'auditor_document_opened', 'auditor_export', 'auditor_session_started', 'auto_linked', 'billing_resync',
+    'billing_resync_dry_run', 'billing_run_created', 'billing_run_status', 'br1_subcontractor_referred',
+    'br1_transition_cancelled', 'br1_transition_completed', 'br1_transition_declared',
+    'br1_transition_notice_started', 'br1_transition_rejected', 'br1_transition_verified', 'branding_updated',
+    'cancellation_pay_superseded', 'care_plan_approved', 'care_plan_ndis_decrypt', 'care_plan_rejected',
+    'chat_channel_archived', 'claim_ndis_decrypt', 'claim_ndis_draft_failed',
+    'claim_outside_funding_periods', 'claim_pricing_region_set', 'claim_priced_above_recommended_max', 'cleared',
+    'client_document_opened_in_app', 'client_document_shared', 'client_document_unshared', 'client_ndis_lookup',
+    'client_pii_decrypt', 'client_pii_match', 'compliance_chase', 'compliance_escalate', 'coordinator_assigned',
+    'coordinator_assignment_updated', 'coordinator_designated', 'coordinator_designation_revoked',
+    'coordinator_unassigned', 'demo_data_cleared', 'document_request_fulfilled', 'document_verified',
+    'dual_factor_disabled', 'dual_factor_enabled', 'email_campaign_failed', 'email_campaign_scheduled',
+    'email_campaign_sent', 'email_campaign_unscheduled', 'employee_bank_decrypt', 'employee_details_updated',
+    'engagement_classification_set', 'entity_bank_decrypt', 'entity_contact_updated', 'fairness_alert_actioned',
+    'family_access_revoked', 'family_contact_nominated', 'family_request_approved', 'family_request_denied',
+    'final_report_required', 'firewall_mode_changed', 'funder_payment_recorded', 'funding_period_rolled_over',
+    'funding_periods_generated',
+    'hcp_prices_approved', 'hcp_prices_rejected',
+    'helpdesk_ticket_logged', 'helpdesk_ticket_updated', 'hours_overrun_approved', 'infected_public_object_removed',
+    'intake_stage_moved', 'integration_status_updated', 'invoice_skipped_no_rate', 'invoice_skipped_zero_total',
+    'job_position_created', 'job_position_deleted', 'job_position_updated', 'kb_article_archived',
+    'kb_article_created', 'kb_article_draft', 'kb_article_published', 'kb_article_updated', 'laya_decision_flagged',
+    'laya_decision_reviewed', 'laya_settings_updated', 'leave_approved', 'leave_rejected', 'leave_requested',
+    'legal_nominee_ended', 'legal_nominee_marked', 'manual_timesheet_approved', 'manual_timesheet_declined',
+    'mportal_caseload_imported', 'mportal_client_onboarded', 'mportal_invoice_approve', 'mportal_invoice_query',
+    'mportal_invoice_resolved', 'mportal_note_dismissed', 'mportal_note_satisfied', 'ndis_claim_ndis_decrypt',
+    'ndis_claims_invoiced', 'ndis_claims_submitted', 'ops_exception_group_resolved', 'ops_exception_resolved',
+    'participant_provider_choice', 'payment_release_requested', 'payment_restricted', 'payment_restriction_cleared',
+    'payroll_adjustments_applied', 'payroll_entry_corrected', 'payroll_entry_flag_dismissed',
+    'payroll_entry_flagged', 'payroll_run_discarded', 'payslip_generated', 'plan_review_evidence_built',
+    'plan_review_status', 'platform_inbound_email_changed', 'platform_operator_claimed', 'platform_support_status',
+    'pm_ndia_claim_export', 'pm_ndia_claim_reexport', 'pm_risk_cleared', 'pm_risk_held', 'portal_request_actioned',
+    'portal_request_rejected', 'print_document_opened', 'profile_change_applied', 'profile_change_approved',
+    'profile_change_cancelled', 'profile_change_first_approval', 'profile_change_rejected',
+    'provider_remittance_created',
+    'qualification_added', 'qualification_verified', 'regulatory_notice_acknowledged', 'remittance_paid',
+    'remittance_payment_request_cancelled', 'remittance_payment_requested', 'remittance_shift_netted',
+    'remittance_shift_paid', 'remittance_shift_recovered', 'reportable_incident_recorded', 'retention_destruction',
+    'roc_version_activated', 'roster_published', 'sah_carryover', 'sah_quarter_provisioned', 'sales_enquiry_status',
+    'sc_audit_finding_recorded', 'schads_award_cutover', 'schads_award_rates_provisioned',
+    'schads_mapping_confirmed', 'schads_mapping_unconfirmed', 'schads_mappings_created',
+    'screening_verification_recorded', 'service_agreement_accepted_in_app', 'service_agreement_amounts_repaired',
+    'service_agreement_cancelled', 'service_agreement_edited', 'service_agreement_sent', 'service_agreement_signed',
+    'service_agreement_variation_started', 'shift_added', 'shift_authorization_leg', 'shift_authorization_rejected',
+    'shift_authorization_reset', 'shift_authorized', 'shift_charges_reconciled', 'shift_invoices_approved',
+    'shift_offer_accepted', 'shift_offer_broadcast', 'shift_offers_all_declined', 'shift_pay_recalculated', 'shift_sick_call_reported',
+    'shift_swap_approved', 'shift_swap_cancelled', 'shift_swap_colleague_accepted', 'shift_swap_colleague_declined',
+    'shift_swap_declined', 'shift_swap_requested', 'sick_call_cover_approved', 'space_coordinator_goal_added', 'space_coordinator_goal_amended',
+    'space_coordinator_plan_added', 'space_coordinator_plan_amended', 'space_coordinator_support_added',
+    'space_coordinator_support_amended', 'sub_space_coordinator_assigned', 'sub_space_coordinator_unassigned',
+    'sub_space_shift_booked', 'sub_space_shift_cancelled', 'sub_space_shift_changed',
+    'sub_worker_screening_submitted', 'subcontractor_care_note', 'subcontractor_claim_amount_reset',
+    'subcontractor_claim_authorized', 'subcontractor_claim_item_reset', 'subcontractor_claim_leg_recorded',
+    'subcontractor_claim_rejected', 'subcontractor_claim_reopened', 'subcontractor_disengaged',
+    'subcontractor_liability_unauthorized', 'subcontractor_participant_report', 'submission_converted_to_incident',
+    'submission_marked_paid', 'tax_declaration_recorded', 'tenant_holiday_override_deleted',
+    'tenant_holiday_override_set', 'tenant_mfa_policy_changed', 'timesheet_approved', 'timesheet_rejected',
+    'timesheet_submitted', 'umbrella_invoice_from_claim', 'umbrella_invoice_from_claim_failed',
+    'upload_quarantine_manual_release', 'user_mfa_disabled', 'user_mfa_enabled', 'user_role_granted',
+    'user_role_revoked', 'voluntary_super_changed', 'weekly_invoice_disputed', 'weekly_invoice_issued',
+    'weekly_invoice_line_corrected', 'weekly_invoice_line_removed', 'weekly_invoice_reissued',
+    'weekly_invoice_reopened', 'weekly_invoice_withdrawn_empty', 'worker_capacity_set',
+    'worker_date_of_birth_added', 'worker_document_uploaded', 'worker_mobile_pin_set',
+    'worker_mobile_setup_completed', 'worker_onboarding_approved', 'worker_onboarding_changes_requested',
+    'worker_onboarding_details', 'worker_onboarding_submitted', 'worker_qualification_added'
+  ]::text[]
+$function$;
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- 3. Workers and shift alerts
