@@ -516,22 +516,26 @@ begin
   begin
     insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status, segment)
     values (v_tenant, v_sydney, v_on, '21:00', '21:30', 'scheduled', 'ndis') returning id into v_sh_billed;
-    insert into public.invoices (tenant_id, invoice_number, status, subtotal, tax_amount, total, source_type)
-    values (v_tenant, 'SL-'||substr(md5(random()::text),1,8), 'draft', 0, 0, 0, 'weekly') returning id into v_inv;
-    insert into public.invoice_shift_links (tenant_id, shift_id, invoice_id) values (v_tenant, v_sh_billed, v_inv);
+    -- billed: the shift's own invoice (shift_invoice_id finds it through source_type/source_id)
+    insert into public.invoices (tenant_id, invoice_number, status, subtotal, tax_amount, total, source_type, source_id)
+    values (v_tenant, 'SL-'||substr(md5(random()::text),1,8), 'draft', 0, 0, 0, 'client_shift', v_sh_billed)
+    returning id into v_inv;
+    if public.shift_invoice_id(v_sh_billed) is distinct from v_inv then
+      fails := fails || coalesce('[A2 the fixture shift is not seen as billed] ', '[shift_service_location_regression.sql:524 failure (message had a NULL part)]');
+    end if;
   exception when others then
-    fails := fails || coalesce(format('[A2 the billed-shift fixture could not be made: %s] ', sqlerrm), '[shift_service_location_regression.sql:523 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[A2 the billed-shift fixture could not be made: %s] ', sqlerrm), '[shift_service_location_regression.sql:527 failure (message had a NULL part)]');
   end;
   begin
     update public.client_shifts set service_postcode = '0870', service_locality = 'Alice Springs',
                                     service_location_reason = 'Respite week at the camp' where id = v_sh_billed;
-    fails := fails || coalesce('[A2 a billed shift''s service location was changed] ', '[shift_service_location_regression.sql:528 failure (message had a NULL part)]');
+    fails := fails || coalesce('[A2 a billed shift''s service location was changed] ', '[shift_service_location_regression.sql:532 failure (message had a NULL part)]');
   exception when check_violation then
     if sqlerrm not like 'This shift is on an invoice%' then
-      fails := fails || coalesce(format('[A2 refused for another reason: %s] ', sqlerrm), '[shift_service_location_regression.sql:531 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[A2 refused for another reason: %s] ', sqlerrm), '[shift_service_location_regression.sql:535 failure (message had a NULL part)]');
     end if;
     when others then
-      fails := fails || coalesce(format('[A2 refused for another reason: %s] ', sqlerrm), '[shift_service_location_regression.sql:534 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[A2 refused for another reason: %s] ', sqlerrm), '[shift_service_location_regression.sql:538 failure (message had a NULL part)]');
   end;
 
   -- ---- W: a worker cannot set or change where the support happens -------------------------------
@@ -555,20 +559,20 @@ begin
     update public.client_shifts set service_postcode = '6770', service_locality = 'Halls Creek',
                                     service_location_reason = 'Family visit out bush' where id = v_sh_worker;
     get diagnostics n = row_count;
-    fails := fails || coalesce(format('[W1 a worker moved their own shift to a very remote place (%s rows)] ', n), '[shift_service_location_regression.sql:558 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[W1 a worker moved their own shift to a very remote place (%s rows)] ', n), '[shift_service_location_regression.sql:562 failure (message had a NULL part)]');
   exception when insufficient_privilege then
     if sqlerrm not like 'workers cannot change where the support happens%' then
-      fails := fails || coalesce(format('[W1 refused for another reason: %s] ', sqlerrm), '[shift_service_location_regression.sql:561 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[W1 refused for another reason: %s] ', sqlerrm), '[shift_service_location_regression.sql:565 failure (message had a NULL part)]');
     end if;
   end;
   -- W2: nor can they clear it.
   begin
     update public.client_shifts set service_postcode = null where id = v_sh_worker;
     get diagnostics n = row_count;
-    fails := fails || coalesce(format('[W2 a worker cleared their shift''s service location (%s rows)] ', n), '[shift_service_location_regression.sql:568 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[W2 a worker cleared their shift''s service location (%s rows)] ', n), '[shift_service_location_regression.sql:572 failure (message had a NULL part)]');
   exception when insufficient_privilege then
     if sqlerrm not like 'workers cannot change where the support happens%' then
-      fails := fails || coalesce(format('[W2 refused for another reason: %s] ', sqlerrm), '[shift_service_location_regression.sql:571 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[W2 refused for another reason: %s] ', sqlerrm), '[shift_service_location_regression.sql:575 failure (message had a NULL part)]');
     end if;
   end;
   -- W3: their other edits still work (the guard is not over-broad).
@@ -576,20 +580,20 @@ begin
     update public.client_shifts set notes = 'bring towels' where id = v_sh_worker;
     get diagnostics n = row_count;
     if n <> 1 then
-      fails := fails || coalesce(format('[W3 a worker could not edit their own shift''s notes (%s rows)] ', n), '[shift_service_location_regression.sql:579 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[W3 a worker could not edit their own shift''s notes (%s rows)] ', n), '[shift_service_location_regression.sql:583 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[W3 a worker''s notes edit was refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:582 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[W3 a worker''s notes edit was refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:586 failure (message had a NULL part)]');
   end;
   -- W4: nor can they create a shift with a service location.
   begin
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, segment,
                                       service_postcode, service_locality, service_location_reason)
     values (v_tenant, v_sydney, v_emp, v_on + 1, '20:00', '20:30', 'scheduled', 'ndis', '6770', 'Halls Creek', 'Family visit out bush');
-    fails := fails || coalesce('[W4 a worker created a shift with a very remote service location] ', '[shift_service_location_regression.sql:589 failure (message had a NULL part)]');
+    fails := fails || coalesce('[W4 a worker created a shift with a very remote service location] ', '[shift_service_location_regression.sql:593 failure (message had a NULL part)]');
   exception when insufficient_privilege then
     if sqlerrm not like 'workers cannot set where the support happens%' then
-      fails := fails || coalesce(format('[W4 refused for another reason: %s] ', sqlerrm), '[shift_service_location_regression.sql:592 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[W4 refused for another reason: %s] ', sqlerrm), '[shift_service_location_regression.sql:596 failure (message had a NULL part)]');
     end if;
   end;
   perform set_config('role', 'postgres', true);
@@ -603,28 +607,28 @@ begin
     v_detail := public.ndis_shift_location_check(v_sydney, '0870', 'Alice Springs', v_on);
     if v_detail ->> 'region' is distinct from 'remote' or v_detail ->> 'home_region' is distinct from 'national'
        or (v_detail ->> 'reason_required')::boolean is distinct from true then
-      fails := fails || coalesce(format('[P1 check for a Sydney participant in Alice Springs: %s] ', v_detail), '[shift_service_location_regression.sql:606 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P1 check for a Sydney participant in Alice Springs: %s] ', v_detail), '[shift_service_location_regression.sql:610 failure (message had a NULL part)]');
     end if;
     v_detail := public.ndis_shift_location_check(v_alice, '2000', 'Sydney', v_on);
     if v_detail ->> 'region' is distinct from 'national' or (v_detail ->> 'reason_required')::boolean is distinct from false then
-      fails := fails || coalesce(format('[P2 check for an Alice Springs participant in Sydney: %s] ', v_detail), '[shift_service_location_regression.sql:610 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P2 check for an Alice Springs participant in Sydney: %s] ', v_detail), '[shift_service_location_regression.sql:614 failure (message had a NULL part)]');
     end if;
     v_detail := public.ndis_shift_location_check(v_alice, null, null, v_on);
     if v_detail ->> 'home_region' is distinct from 'remote' or (v_detail ->> 'reason_required')::boolean is distinct from false then
-      fails := fails || coalesce(format('[P3 check with no service location: %s] ', v_detail), '[shift_service_location_regression.sql:614 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P3 check with no service location: %s] ', v_detail), '[shift_service_location_regression.sql:618 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[P1 the check failed for a staff user: %s] ', sqlerrm), '[shift_service_location_regression.sql:617 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P1 the check failed for a staff user: %s] ', sqlerrm), '[shift_service_location_regression.sql:621 failure (message had a NULL part)]');
   end;
   -- P4: a staff user's own shift write goes through the same check (the trigger runs as the writer).
   begin
     insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status, segment,
                                       service_postcode, service_locality)
     values (v_tenant, v_sydney, v_on, '14:00', '14:30', 'scheduled', 'ndis', '6770', 'Halls Creek');
-    fails := fails || coalesce('[P4 a staff user rostered a very remote service location without a reason] ', '[shift_service_location_regression.sql:624 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P4 a staff user rostered a very remote service location without a reason] ', '[shift_service_location_regression.sql:628 failure (message had a NULL part)]');
   exception when sqlstate '22023' then null;
     when others then
-      fails := fails || coalesce(format('[P4 refused for another reason: %s] ', sqlerrm), '[shift_service_location_regression.sql:627 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P4 refused for another reason: %s] ', sqlerrm), '[shift_service_location_regression.sql:631 failure (message had a NULL part)]');
   end;
   begin
     insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status, segment,
@@ -633,10 +637,10 @@ begin
             'Family visit with support worker')
     returning id into v_sh_auth;
     if v_sh_auth is null then
-      fails := fails || coalesce('[P4b no shift id returned] ', '[shift_service_location_regression.sql:636 failure (message had a NULL part)]');
+      fails := fails || coalesce('[P4b no shift id returned] ', '[shift_service_location_regression.sql:640 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[P4b a staff user''s very remote shift with a reason was refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:639 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P4b a staff user''s very remote shift with a reason was refused: %s] ', sqlerrm), '[shift_service_location_regression.sql:643 failure (message had a NULL part)]');
   end;
   perform set_config('role', 'postgres', true);
   reset role;
@@ -649,10 +653,10 @@ begin
   begin
     v_detail := public.ndis_shift_location_check(v_alice, '0870', 'Alice Springs', v_on);
     if v_detail ->> 'home_region' is not null or (v_detail ->> 'reason_required')::boolean is distinct from true then
-      fails := fails || coalesce(format('[P5 another organisation saw this participant''s region: %s] ', v_detail), '[shift_service_location_regression.sql:652 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P5 another organisation saw this participant''s region: %s] ', v_detail), '[shift_service_location_regression.sql:656 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[P5 the check failed for another organisation''s user: %s] ', sqlerrm), '[shift_service_location_regression.sql:655 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P5 the check failed for another organisation''s user: %s] ', sqlerrm), '[shift_service_location_regression.sql:659 failure (message had a NULL part)]');
   end;
   perform set_config('role', 'postgres', true);
   reset role;
@@ -660,16 +664,16 @@ begin
 
   -- P6: anon cannot call the check (the grant itself, not an error from inside the function).
   if has_function_privilege('anon', 'public.ndis_shift_location_check(uuid, text, text, date)', 'execute') then
-    fails := fails || coalesce('[P6 anon may execute ndis_shift_location_check] ', '[shift_service_location_regression.sql:663 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P6 anon may execute ndis_shift_location_check] ', '[shift_service_location_regression.sql:667 failure (message had a NULL part)]');
   end if;
   if has_function_privilege('anon', 'public.tg_client_shifts_service_location()', 'execute')
      or has_function_privilege('authenticated', 'public.tg_client_shifts_service_location()', 'execute') then
-    fails := fails || coalesce('[P6b anon or authenticated may execute the shift trigger function] ', '[shift_service_location_regression.sql:667 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P6b anon or authenticated may execute the shift trigger function] ', '[shift_service_location_regression.sql:671 failure (message had a NULL part)]');
   end if;
 
   -- P6c: anon cannot call the location lookup either (it was dropped and made again with new arguments).
   if has_function_privilege('anon', 'public.ndis_pricing_location(uuid, uuid, uuid, text, text, text, text, date, date)', 'execute') then
-    fails := fails || coalesce('[P6c anon may execute ndis_pricing_location] ', '[shift_service_location_regression.sql:672 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P6c anon may execute ndis_pricing_location] ', '[shift_service_location_regression.sql:676 failure (message had a NULL part)]');
   end if;
 
   -- P7: the check reads only the caller's own organisation's participants, even for a user who can
@@ -686,10 +690,10 @@ begin
   begin
     v_detail := public.ndis_shift_location_check(v_alice, '0870', 'Alice Springs', v_on);
     if v_detail ->> 'home_region' is not null then
-      fails := fails || coalesce(format('[P7 the check read another organisation''s participant: %s] ', v_detail), '[shift_service_location_regression.sql:689 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P7 the check read another organisation''s participant: %s] ', v_detail), '[shift_service_location_regression.sql:693 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[P7 the check failed for a platform administrator: %s] ', sqlerrm), '[shift_service_location_regression.sql:692 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P7 the check failed for a platform administrator: %s] ', sqlerrm), '[shift_service_location_regression.sql:696 failure (message had a NULL part)]');
   end;
   perform set_config('role', 'postgres', true);
   reset role;
