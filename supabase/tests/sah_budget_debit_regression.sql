@@ -20,7 +20,7 @@ declare
   v_p uuid; v_n uuid; v_l uuid; v_x uuid; v_q uuid; v_plan_p uuid; v_plan_n uuid; v_plan_l uuid; v_plan_x uuid; v_plan_q uuid;
   b_svc_q4 uuid; b_cm_q4 uuid; b_svc_q3 uuid; b_cm_q3 uuid; b_legacy uuid; b_ndis uuid; b_q_svc uuid; b_q_cm uuid;
   s_da uuid; s_cm uuid; s_pc uuid; s_sep uuid; s_unpriced uuid; s_noq uuid; s_roster uuid; s_legacy uuid; s_ndis uuid;
-  s_r1 uuid; s_r4 uuid; s_rx uuid; v_att uuid;
+  s_r1 uuid; s_r4 uuid; s_rx uuid; s_re uuid; v_att uuid;
   v_item text := '01_011_0107_1_1';
   j jsonb; r record; v_txt text; v_n_int int;
   fails text := '';
@@ -270,6 +270,19 @@ begin
   if v_txt is distinct from 'shift:' || b_ndis || '=200.00,shift_rebill:' || b_ndis || '=100.00,shift_reversal:' || b_ndis || '=-200.00'
      or (j->>'budget_target') is distinct from '100.00' or (j->>'budget_bucket_id') is not null then
     fails := fails || coalesce(format('[R6 NDIS: budget rows %s, target %s] ', v_txt, j), '[sah_budget_debit_regression.sql:272 failure (message had a NULL part)]');
+  end if;
+
+  -- R7: an NDIS item billed per occurrence (unit E: one of 50, whatever the hours) keeps its gross budget debit when
+  -- attendance is recorded: a non-hourly line counts in full in the budget target too.
+  insert into public.client_shifts (tenant_id, client_id, care_plan_id, employee_id, shift_date, start_time, end_time, status, unit_price, segment, ndis_support_item_number)
+  values (v_t, v_x, v_plan_x, v_emp, date '2026-10-13', '13:00', '14:00', 'completed', 50, 'ndis', '01_021_0120_1_1') returning id into s_re;
+  j := public.bill_completed_shift(s_re, null);
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+  values (v_t, v_x, v_emp, s_re, timestamptz '2026-10-13 13:00+00', timestamptz '2026-10-13 13:30+00', 0.5);
+  select string_agg(l.funding_bucket_id::text || '=' || round(l.amount, 2), ',') into v_txt
+    from public.budget_ledger l where l.shift_id = s_re and l.entry_type = 'debit';
+  if v_txt is distinct from b_ndis || '=50.00' or (j->>'unit') is distinct from 'E' then
+    fails := fails || coalesce(format('[R7 NDIS per-occurrence item: budget rows %s (billing %s)] ', v_txt, j), '[sah_budget_debit_regression.sql:285 failure (message had a NULL part)]');
   end if;
 
   if fails is distinct from '' then
