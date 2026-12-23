@@ -123,6 +123,8 @@ begin
          (pg_temp.id('f_care'), ta, pg_temp.id('ca'), 'Cara Care', 'cara@acr.test', 'Niece', pg_temp.id('fam_care'), true, 'care', now());
   insert into public.participant_legal_nominees (id, tenant_id, client_id, family_id, nominee_type, legal_name, evidence_note, marked_by)
   values (pg_temp.id('nom'), ta, pg_temp.id('ca'), pg_temp.id('f_nom'), 'guardian', 'Gail Margaret Guardian', 'Guardianship order seen', pg_temp.id('admin_a'));
+  -- SET LOCAL lasts to the end of the transaction: triggers back on for everything below.
+  set local session_replication_role = origin;
 end $$;
 
 -- ---- R: staff record it -------------------------------------------------------------------------------------------
@@ -148,13 +150,15 @@ begin
     pg_temp.acr('admin_a', format('select public.record_aged_care_rights(%L::uuid, current_date, false, null, false, null, ''none'', ''self'')::text', pg_temp.id('ca'))), 'err:23514');
   perform pg_temp.expect('R12 a supporter without a name refused',
     pg_temp.acr('admin_a', format('select public.record_aged_care_rights(%L::uuid, current_date, true, ''printed'', true, ''phone'', ''verbal'', ''supporter'')::text', pg_temp.id('ca'))), 'err:23514');
-  perform pg_temp.expect('R12b a supporter with a name accepted',
-    pg_temp.acr('admin_a', format('select public.record_aged_care_rights(%L::uuid, current_date, false, null, true, ''phone'', ''verbal'', ''supporter'', ''  Sam   Supporter '', ''Friend'')::text', pg_temp.id('ca'))), 'ok:');
+  v := pg_temp.acr('admin_a', format('select public.record_aged_care_rights(%L::uuid, current_date, false, null, true, ''phone'', ''verbal'', ''supporter'', ''  Sam   Supporter '', ''Friend'')::text', pg_temp.id('ca')));
+  perform pg_temp.expect('R12b a supporter with a name accepted', v, 'ok:');
+  if v like 'ok:%' then insert into acr_ids values ('r12b', substr(v, 4)::uuid); end if;
   select count(*) into n from public.aged_care_rights_records where client_id = pg_temp.id('ca') and received_by_name = 'Sam Supporter';
   if n <> 1 then insert into acr_fail values (coalesce('[R12c the receiver''s name was not tidied: ' || n || ' rows]', '[aged_care_rights_regression.sql:150 failure (message had a NULL part)]')); end if;
   perform pg_temp.expect('R13 a correction supersedes', pg_temp.acr('admin_a', pg_temp.rec('ca', '2026-12-01', format(', null, null, null, ''corrected the format'', %L::uuid', pg_temp.id('r1')))), 'ok:');
   perform pg_temp.expect('R13b a record is corrected only once', pg_temp.acr('admin_a', pg_temp.rec('ca', '2026-12-01', format(', null, null, null, null, %L::uuid', pg_temp.id('r1')))), 'err:22023');
-  perform pg_temp.expect('R14 a correction of another client''s record refused', pg_temp.acr('admin_a', pg_temp.rec('ca2', '2026-12-01', format(', null, null, null, null, %L::uuid', pg_temp.id('r1')))), 'err:22023');
+  -- (a record nobody has corrected yet, so only the same-client rule can refuse it)
+  perform pg_temp.expect('R14 a correction of another client''s record refused', pg_temp.acr('admin_a', pg_temp.rec('ca2', '2026-12-01', format(', null, null, null, null, %L::uuid', pg_temp.id('r12b')))), 'err:22023');
   perform pg_temp.expect('R15 an unknown version refused', pg_temp.acr('admin_a', pg_temp.rec('ca', null, ', null, null, null, null, null, ''no-such-version''')), 'err:22023');
   perform pg_temp.expect('R16 anon cannot run it', pg_temp.acr('anon', pg_temp.rec('ca')), 'err:42501');
   -- The row says who entered it, from the staff path.
