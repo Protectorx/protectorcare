@@ -16,7 +16,8 @@
 --       manager sees exactly what the owner sees for it; anon cannot read it
 --   N1  notify_ndis_claim_deadlines(): one digest per organisation to its managers only, for supports at a
 --       warning level; nothing for supports on track
---   N2  each support is reported once per level: a second run sends nothing; a higher level is reported again
+--   N2  each support is reported once per level: a second run sends nothing; a higher level is reported again;
+--       a lower level after a higher one is not
 --   N3  hygiene: the notifier and its table are internal; the table is auditor-blocked; the job is scheduled
 
 \set ON_ERROR_STOP on
@@ -323,6 +324,12 @@ begin
   perform public.notify_ndis_claim_deadlines();
   select count(*) into n from public.notifications where title = 'NDIS claim deadlines' and user_id = v_mgr;
   if n <> 2 then fails := fails || coalesce('[N2c a lower level was reported again (' || n || ')] ', '[N2c failure (message had a NULL part)]'); end if;
+  -- B was first reported at 15 days (it never had a 30-day report); moved back to 25 days left, it is not
+  -- reported at the lower level either
+  update public.client_shifts set shift_date = v_today - 65 where id = s_draft;
+  perform public.notify_ndis_claim_deadlines();
+  select count(*) into n from public.notifications where title = 'NDIS claim deadlines' and user_id = v_mgr;
+  if n <> 2 then fails := fails || coalesce('[N2d a support first reported higher was reported at a lower level (' || n || ')] ', '[N2d failure (message had a NULL part)]'); end if;
 
   -- ---- N3 hygiene ----------------------------------------------------------------------------------------
   if exists (select 1 from pg_proc p where p.oid = 'public.notify_ndis_claim_deadlines()'::regprocedure
