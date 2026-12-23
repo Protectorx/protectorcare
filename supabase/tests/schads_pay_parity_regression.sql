@@ -211,6 +211,53 @@ $fx${
    }
   },
   {
+   "name": "saturday ending at midnight (no loadings)",
+   "rate": {
+    "classification_level": 2,
+    "pay_point": 3,
+    "stream": "sacs",
+    "employment_type": "full_time_part_time",
+    "base_hourly_rate": 35.12,
+    "saturday_multiplier": 1.5,
+    "sunday_multiplier": 2,
+    "public_holiday_multiplier": 2.5,
+    "evening_loading": 0.125,
+    "night_loading": 0.15,
+    "overtime_first_2h_multiplier": 1.5,
+    "overtime_after_2h_multiplier": 2,
+    "sleepover_allowance": 60.02,
+    "broken_shift_allowance": 21.81,
+    "broken_shift_allowance_2br": 28.87
+   },
+   "worked": 8,
+   "dayType": "saturday",
+   "start": "16:00:00",
+   "end": "00:00:00",
+   "std": 7.6,
+   "sleepover": false,
+   "broken": false,
+   "casual": false,
+   "casualLoading": 0.25,
+   "minEng": 2,
+   "expected": {
+    "baseRate": 35.12,
+    "effectiveRate": 52.68,
+    "penaltyMultiplier": 1.5,
+    "penaltyType": "saturday",
+    "normalHours": 7.6,
+    "overtimeHours": 0.4,
+    "loadingAmount": 0,
+    "overtimeAmount": 21.072,
+    "allowanceAmount": 0,
+    "basePay": 400.368,
+    "totalPay": 421.44,
+    "schadsLevel": 2,
+    "paidHours": 8,
+    "minEngagementTopUpHours": 0,
+    "minEngagementTopUpAmount": 0
+   }
+  },
+  {
    "name": "sunday short shift (minimum engagement)",
    "rate": {
     "classification_level": 2,

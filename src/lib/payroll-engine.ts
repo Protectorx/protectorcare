@@ -195,16 +195,25 @@ export async function generateSchadsPayrollRun(
   // Monday activity is weekday-night, not Sunday) — the same banding the
   // claims side uses, so what we pay and what we claim can never diverge.
   const sleepoverBandsByShift = new Map<string, Map<string, SleepoverActiveBands>>();
-  // Only a sleepover shift's EARLIEST attendance record pays it, looked up across all time: a night split over
-  // two records that fall in different pay periods is not paid in both runs.
+  // Only a sleepover shift's EARLIEST PAYABLE attendance record pays it (checked out, with worked hours, not demo
+  // data: the rows a run pays), looked up across all time: a night split over two records that fall in different
+  // pay periods is not paid in both runs. Paged and in chunks of shift ids, so no record is silently cut off.
   const sleepoverFirstCheckIn = new Map<string, number>();
-  if (sleepoverShiftIds.length > 0) {
-    const firstRows = orThrow(await dbUntyped
-      .from("client_attendance")
-      .select("shift_id, check_in")
-      .eq("tenant_id", tenantId)
-      .in("shift_id", sleepoverShiftIds), "the sleepover shifts' attendance");
-    for (const r of (firstRows ?? []) as Array<{ shift_id: string; check_in: string }>) {
+  for (let i = 0; i < sleepoverShiftIds.length; i += 200) {
+    const part = sleepoverShiftIds.slice(i, i + 200);
+    let firstRows: Array<{ shift_id: string; check_in: string; check_out: string | null; worked_hours: number | null; is_demo_data: boolean | null }>;
+    try {
+      firstRows = await fetchAllRows((from, to) => dbUntyped
+        .from("client_attendance")
+        .select("id, shift_id, check_in, check_out, worked_hours, is_demo_data")
+        .eq("tenant_id", tenantId)
+        .in("shift_id", part)
+        .order("check_in").order("id").range(from, to));
+    } catch (e) {
+      throw new Error(`Couldn't read the sleepover shifts' attendance: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    for (const r of firstRows) {
+      if (r.check_out == null || !(Number(r.worked_hours) > 0) || r.is_demo_data === true) continue;
       const t = Date.parse(r.check_in);
       const cur = sleepoverFirstCheckIn.get(String(r.shift_id));
       if (Number.isFinite(t) && (cur === undefined || t < cur)) sleepoverFirstCheckIn.set(String(r.shift_id), t);
@@ -478,7 +487,7 @@ export async function generateSchadsPayrollRun(
     // double-count.
     const hoursByWeek: Record<string, number> = {};
     // Daily overtime already booked per ISO week: the weekly test only adds what that did not already pay.
-    const otByWeek: Record<string, number> = {};
+    const otByWeek: Record<string, { first: number; after: number }> = {};
     // A sleepover is paid once per night (SCHADS cl. 25.7(d): the allowance is "for each night"), and its
     // active time comes from the shift's device-logged periods, not from the attendance record. A second
     // attendance record for the same sleepover shift (a worker who clocked out and back in overnight) must not
@@ -556,7 +565,9 @@ export async function generateSchadsPayrollRun(
           totalOT += result.overtimeHours;
           if (!sleepoverBandsByDate && result.overtimeHours > 0) {
             const wk = isoWeekKey(checkInDate);
-            otByWeek[wk] = (otByWeek[wk] ?? 0) + result.overtimeHours;
+            const w = (otByWeek[wk] ??= { first: 0, after: 0 });
+            w.first += Math.min(result.overtimeHours, 2);
+            w.after += Math.max(0, result.overtimeHours - 2);
           }
           shiftBreakdowns.push({
             date: checkInDate,
@@ -620,6 +631,7 @@ export async function generateSchadsPayrollRun(
             adjustment: "weekly_38h_ot_topup",
             week: w.week,
             missing_ot_hours: w.missing,
+            ...(w.retiered > 0 ? { retiered_ot_hours: w.retiered } : {}),
             topup_amount: w.amount,
           });
         }
@@ -1019,13 +1031,17 @@ function isoWeekKey(ymd: string): string {
 
 
 /**
- * The weekly overtime premium for hours over 38 in an ISO week that daily overtime did not already pay
- * (SCHADS cl. 28.1, award consolidated to 1 Dec 2026). Those hours were already paid at the rate of their day,
- * so each gets only the difference up to the overtime rate: what is left of the week's first two overtime hours
- * after daily overtime at overtime_first_2h_multiplier, the rest at overtime_after_2h_multiplier, less the
- * ordinary rate already paid
- * (base, plus the additive casual loading on a permanent rate row). The old rule added the full 150% on top,
- * paying those hours 250% in all.
+ * The weekly overtime top-up for an ISO week (SCHADS cl. 28.1, award consolidated to 1 Dec 2026): after it,
+ *   - every hour over 38 in the week is paid as overtime, and
+ *   - all but the first 2 of them are paid at double time (one overtime ladder for the week, cl. 28.1(b)),
+ * counting the daily overtime the shifts already paid (`otByWeek`: hours in its first-2-hours tier and after).
+ *   - Hours over 38 that daily overtime did not pay get the premium up to the overtime rate: what is left of
+ *     the week's first 2 overtime hours at overtime_first_2h_multiplier, the rest at
+ *     overtime_after_2h_multiplier, less the ordinary rate already paid (base, plus the additive casual loading
+ *     on a permanent rate row). The old rule added the full 150% on top, paying those hours 250% in all.
+ *   - Where several shifts each paid their own first 2 overtime hours at time and a half, the week can have more
+ *     time-and-a-half hours than its ladder allows: the excess (`retiered`) gets the difference up to double time.
+ * Daily overtime is never reduced, so the week is paid the higher of the per-shift and the per-week ladder.
  *
  * Assumes the extra hours were paid at the ordinary weekday rate. Hours that fell on a weekend or public
  * holiday were already paid at least the overtime rate, so the premium added for them is more than the
@@ -1033,25 +1049,31 @@ function isoWeekKey(ymd: string): string {
  */
 export function weeklyOvertimeTopUp(
   hoursByWeek: Record<string, number>,
-  otByWeek: Record<string, number>,
+  otByWeek: Record<string, { first: number; after: number }>,
   rate: SchadsRate,
   isCasual: boolean,
   weeklyOrdinaryHours = 38,
   casualLoading = 0.25,
-): Array<{ week: string; missing: number; amount: number }> {
+): Array<{ week: string; missing: number; retiered: number; amount: number }> {
   const cc = isCasual && rate.employment_type !== "casual" ? casualLoading : 0;
   const prem1 = Math.max(0, rate.overtime_first_2h_multiplier - (1 + cc));
   const prem2 = Math.max(0, rate.overtime_after_2h_multiplier - (1 + cc));
-  const out: Array<{ week: string; missing: number; amount: number }> = [];
+  const upgrade = Math.max(0, rate.overtime_after_2h_multiplier - rate.overtime_first_2h_multiplier);
+  const r6 = (v: number) => Math.round(v * 1e6) / 1e6;
+  const out: Array<{ week: string; missing: number; retiered: number; amount: number }> = [];
   for (const [week, hours] of Object.entries(hoursByWeek).sort(([a], [b]) => a.localeCompare(b))) {
-    const missing = Math.max(0, Math.max(0, hours - weeklyOrdinaryHours) - (otByWeek[week] ?? 0));
-    if (!(missing > 0)) continue;
-    // The week's first two overtime hours at time and a half, daily overtime first (cl. 28.1(b): one overtime
-    // pool for the week); only what daily overtime left of them goes to the weekly hours.
-    const first = Math.min(missing, Math.max(0, 2 - (otByWeek[week] ?? 0)));
-    const after = missing - first;
-    const amount = Math.round(rate.base_hourly_rate * (first * prem1 + after * prem2) * 100) / 100;
-    out.push({ week, missing: Math.round(missing * 100) / 100, amount });
+    const excess = Math.max(0, hours - weeklyOrdinaryHours);
+    const f1 = otByWeek[week]?.first ?? 0;
+    const f2 = otByWeek[week]?.after ?? 0;
+    // Hours over 38 not yet paid as overtime: what is left of the week's first 2 overtime hours, then the rest.
+    const missing = r6(Math.max(0, excess - f1 - f2));
+    const first = r6(Math.min(missing, Math.max(0, Math.min(excess, 2) - f1)));
+    const after = r6(missing - first);
+    // Time-and-a-half hours beyond the week's first 2: raised to double time.
+    const retiered = r6(Math.max(0, Math.max(0, excess - 2) - f2 - after));
+    if (!(missing > 0) && !(retiered > 0)) continue;
+    const amount = Math.round(rate.base_hourly_rate * (first * prem1 + after * prem2 + retiered * upgrade) * 100) / 100;
+    out.push({ week, missing: Math.round(missing * 100) / 100, retiered: Math.round(retiered * 100) / 100, amount });
   }
   return out;
 }

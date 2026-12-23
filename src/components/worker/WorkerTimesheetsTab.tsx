@@ -26,7 +26,8 @@ const fmtDay = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateString(
 const fmtTime = (ts: string | null) => (ts ? new Date(ts).toLocaleTimeString("en-AU", { hour: "2-digit", minute: "2-digit" }) : "—");
 
 type Attendance = { id: string; client_id: string | null; check_in: string; check_out: string | null; worked_hours: number | null };
-type Header = { id: string; status: string; total_hours: number; submitted_at: string | null; reviewed_at: string | null; review_note: string | null };
+type Header = { id: string; status: string; total_hours: number; submitted_at: string | null; reviewed_at: string | null; review_note: string | null;
+  counted_from: string | null; counted_to: string | null };
 
 const STATUS: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
   draft: { label: "Not submitted", variant: "outline" },
@@ -57,19 +58,41 @@ export default function WorkerTimesheetsTab({ employeeId }: { employeeId?: strin
     },
   });
 
+  const { data: header, isLoading: headerLoading } = useQuery({
+    queryKey: ["my_timesheet", employeeId, weekStart],
+    queryFn: async (): Promise<Header | null> => {
+      const { data, error } = await dbUntyped.from("worker_timesheets")
+        .select("id, status, total_hours, submitted_at, reviewed_at, review_note, counted_from, counted_to")
+        .eq("employee_id", employeeId!).eq("week_start", weekStart).maybeSingle();
+      if (error) throw error;
+      return (data ?? null) as Header | null;
+    },
+    enabled: !!employeeId,
+  });
+
+  // A submitted week shows the span it was counted over (one submitted before 20261223204100: its UTC week);
+  // a week not yet submitted shows local midnight to local midnight.
+  const span = useMemo(() => {
+    if (!tz || headerLoading) return null;
+    if (header) {
+      return { from: header.counted_from ?? `${weekStart}T00:00:00Z`, to: header.counted_to ?? `${addDays(weekStart, 7)}T00:00:00Z` };
+    }
+    return { from: new Date(localMidnightMs(weekStart, tz)).toISOString(), to: new Date(localMidnightMs(addDays(weekStart, 7), tz)).toISOString() };
+  }, [tz, headerLoading, header, weekStart]);
+
   const { data: att = [], isLoading: attLoading } = useQuery({
-    queryKey: ["my_week_attendance", employeeId, weekStart, tz],
+    queryKey: ["my_week_attendance", employeeId, weekStart, span?.from, span?.to],
     queryFn: async (): Promise<Attendance[]> => {
       const { data, error } = await dbUntyped.from("client_attendance")
         .select("id, client_id, check_in, check_out, worked_hours")
         .eq("employee_id", employeeId!)
-        .gte("check_in", new Date(localMidnightMs(weekStart, tz!)).toISOString())
-        .lt("check_in", new Date(localMidnightMs(addDays(weekStart, 7), tz!)).toISOString())
+        .gte("check_in", span!.from)
+        .lt("check_in", span!.to)
         .order("check_in", { ascending: true });
       if (error) throw error;
       return (data ?? []) as Attendance[];
     },
-    enabled: !!employeeId && !!tz,
+    enabled: !!employeeId && !!span,
   });
 
   const clientIds = useMemo(() => Array.from(new Set(att.map((a) => a.client_id).filter(Boolean))) as string[], [att]);
@@ -81,18 +104,6 @@ export default function WorkerTimesheetsTab({ employeeId }: { employeeId?: strin
       return Object.fromEntries((data ?? []).map((c: any) => [c.id, c.name]));
     },
     enabled: clientIds.length > 0,
-  });
-
-  const { data: header } = useQuery({
-    queryKey: ["my_timesheet", employeeId, weekStart],
-    queryFn: async (): Promise<Header | null> => {
-      const { data, error } = await dbUntyped.from("worker_timesheets")
-        .select("id, status, total_hours, submitted_at, reviewed_at, review_note")
-        .eq("employee_id", employeeId!).eq("week_start", weekStart).maybeSingle();
-      if (error) throw error;
-      return (data ?? null) as Header | null;
-    },
-    enabled: !!employeeId,
   });
 
   const totalHours = useMemo(() => att.reduce((s, a) => s + (Number(a.worked_hours) || 0), 0), [att]);
@@ -130,7 +141,7 @@ export default function WorkerTimesheetsTab({ employeeId }: { employeeId?: strin
         </div>
       </CardHeader>
       <CardContent>
-        {attLoading || tzLoading ? (
+        {attLoading || tzLoading || headerLoading ? (
           <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
         ) : att.length === 0 ? (
           <p className="py-8 text-center text-sm text-muted-foreground">No recorded hours for this week.</p>

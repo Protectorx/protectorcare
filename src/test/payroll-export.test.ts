@@ -237,6 +237,11 @@ describe("categoriseWorker: sleepovers", () => {
     expect(r.warnings.join(" ")).toMatch(/paid from its first attendance record/);
   });
 
+  it("a Saturday shift ending at midnight has no loadings, as the engine prices it", () => {
+    const r = categoriseWorker(worker([{ weekStart: MON, attendance: [row("2026-07-11", "16:00", "00:00", 8)] }]), ctx());
+    expect(units(r.lines, "evening_loading") + units(r.lines, "night_loading")).toBe(0);
+  });
+
   it("a weekend shift that crosses midnight keeps its loadings, as the engine prices it", () => {
     const r = categoriseWorker(worker([{ weekStart: MON, attendance: [row("2026-07-11", "22:00", "06:00", 8)] }]), ctx());
     expect(units(r.lines, "evening_loading")).toBeCloseTo(1.9, 10);
@@ -350,8 +355,15 @@ describe("categoriseWorker: weekly overtime top-up", () => {
     // Monday 8.6 h (1 h daily overtime), then four 8.35 h days (0.75 h each)
     const att = [row(MON, "08:00", "16:36", 8.6)].concat([1, 2, 3, 4].map((d) => row(addDays(MON, d), "08:00", "16:21", 8.35)));
     const r = categoriseWorker(worker([{ weekStart: MON, attendance: att }]), ctx());
-    // 8.6 + 4 x 8.35 = 42 h; daily OT 1 + 4 x 0.75 = 4 h; the week's excess 4 h is all daily OT: no top-up
+    // 8.6 + 4 x 8.35 = 42 h; daily OT 1 + 4 x 0.75 = 4 h, all at 150%; the week's excess 4 h is all daily OT,
+    // but its ladder allows only 2 at 150%: the last 2 move to 200%, from the latest days (Fri 0.75, Thu 0.75,
+    // Wed 0.5)
     expect(units(r.lines, "weekly_overtime_topup") + units(r.lines, "weekly_overtime_topup_after_2h")).toBe(0);
+    expect(units(r.lines, "overtime_first_2h")).toBeCloseTo(2, 6);
+    expect(units(r.lines, "overtime_after_2h")).toBeCloseTo(2, 6);
+    expect(units(r.lines, "overtime_after_2h", addDays(MON, 4))).toBeCloseTo(0.75, 6);
+    expect(units(r.lines, "overtime_first_2h", addDays(MON, 2))).toBeCloseTo(0.25, 6);
+    expect(r.lines.some((l) => l.category === "overtime_first_2h" && l.date === addDays(MON, 4))).toBe(false);
     const att2 = [row(MON, "08:00", "16:36", 8.6)].concat([1, 2, 3, 4, 5].map((d) => row(addDays(MON, d), "08:00", "14:41", 6.68)));
     const r2 = categoriseWorker(worker([{ weekStart: MON, attendance: att2 }]), ctx());
     // 8.6 + 5 x 6.68 = 42 h; daily OT 1 h; top-up 3 h: 1 h left of the first 2, then 2 h after

@@ -51,6 +51,10 @@ describe("1. weekend and public holiday rates replace the shift loadings (cl. 26
     // 7.6 x 36.22 x 2.5 = 688.18, plus 0.4 h overtime at the engine's 150% (a separate owner question)
     expect(r.totalPay).toBe(709.91);
   });
+  it("a Saturday shift ending at midnight has no loadings: it has no Sunday hours", () => {
+    // 7.6 x 36.22 x 1.5 = 412.908 + OT 0.4 h at 150% = 21.732 -> 434.64, as Saturday 14:00-22:00
+    expect(calculateSchadsPay(L21, 8, "saturday", "16:00", "00:00", 7.6, false, false, false).totalPay).toBe(434.64);
+  });
   it("a Sunday-night shift into Monday keeps its loadings, as before", () => {
     // evening 1.9 h x 36.22 x 12.5% = 8.602; night 5.7 h x 36.22 x 15% = 30.968
     expect(calculateSchadsPay(L21, 8, "sunday", "22:00", "06:00", 7.6, false, false, false).loadingAmount).toBeCloseTo(39.57, 2);
@@ -90,7 +94,7 @@ describe("1. weekend and public holiday rates replace the shift loadings (cl. 26
 describe("2. weeklyOvertimeTopUp: the overtime premium only, per week (cl. 28.1)", () => {
   it("2 hours over 38 already paid at ordinary time get 50% more: $36.22 (was $108.66)", async () => {
     const { weeklyOvertimeTopUp } = await import("@/lib/payroll-engine");
-    expect(weeklyOvertimeTopUp({ "2026-W28": 40 }, {}, L21, false)).toEqual([{ week: "2026-W28", missing: 2, amount: 36.22 }]);
+    expect(weeklyOvertimeTopUp({ "2026-W28": 40 }, {}, L21, false)).toEqual([{ week: "2026-W28", missing: 2, retiered: 0, amount: 36.22 }]);
   });
   it("past the first 2 hours the premium is 100%: 4 hours over 38 = $108.66 (was $217.32)", async () => {
     const { weeklyOvertimeTopUp } = await import("@/lib/payroll-engine");
@@ -99,15 +103,28 @@ describe("2. weeklyOvertimeTopUp: the overtime premium only, per week (cl. 28.1)
   });
   it("daily overtime already booked in the week is not paid again", async () => {
     const { weeklyOvertimeTopUp } = await import("@/lib/payroll-engine");
-    expect(weeklyOvertimeTopUp({ "2026-W28": 40 }, { "2026-W28": 2 }, L21, false)).toEqual([]);
+    expect(weeklyOvertimeTopUp({ "2026-W28": 40 }, { "2026-W28": { first: 2, after: 0 } }, L21, false)).toEqual([]);
     // 42 h with 1 h of daily overtime: 3 h more. Daily overtime took 1 of the week's first 2 overtime hours, so
     // 1 h at 50% and 2 h at 100% = 18.11 + 72.44 (cl. 28.1(b): one overtime pool for the week)
-    expect(weeklyOvertimeTopUp({ "2026-W28": 42 }, { "2026-W28": 1 }, L21, false)[0]).toEqual({ week: "2026-W28", missing: 3, amount: 90.55 });
+    expect(weeklyOvertimeTopUp({ "2026-W28": 42 }, { "2026-W28": { first: 1, after: 0 } }, L21, false)[0])
+      .toEqual({ week: "2026-W28", missing: 3, retiered: 0, amount: 90.55 });
+  });
+  it("two shifts that each paid 2 h at 150%: the week's ladder allows only 2, so 2 h more are raised to 200%", async () => {
+    const { weeklyOvertimeTopUp } = await import("@/lib/payroll-engine");
+    // 44 h, daily overtime 4 h all at 150%: 2 h over 38 still ordinary -> 2 x 36.22 x 1.0 = 72.44; and of the 4
+    // daily hours at 150% only 2 fit the week's first 2, so 2 x 36.22 x (2.0 - 1.5) = 36.22. Total 108.66.
+    expect(weeklyOvertimeTopUp({ "2026-W28": 44 }, { "2026-W28": { first: 4, after: 0 } }, L21, false))
+      .toEqual([{ week: "2026-W28", missing: 2, retiered: 2, amount: 108.66 }]);
+    // No hours left at ordinary, but 3 time-and-a-half hours beyond the week's first 2: 3 x 18.11 = 54.33
+    expect(weeklyOvertimeTopUp({ "2026-W28": 43 }, { "2026-W28": { first: 5, after: 0 } }, L21, false))
+      .toEqual([{ week: "2026-W28", missing: 0, retiered: 3, amount: 54.33 }]);
+    // Never takes daily overtime back: 5 h at 150% in a 40-hour week is more than the week's ladder
+    expect(weeklyOvertimeTopUp({ "2026-W28": 40 }, { "2026-W28": { first: 5, after: 0 } }, L21, false)).toEqual([]);
   });
   it("is worked out week by week, never netted across the pay period", async () => {
     const { weeklyOvertimeTopUp } = await import("@/lib/payroll-engine");
-    const r = weeklyOvertimeTopUp({ "2026-W28": 40, "2026-W29": 30 }, { "2026-W29": 3 }, L21, false);
-    expect(r).toEqual([{ week: "2026-W28", missing: 2, amount: 36.22 }]);
+    const r = weeklyOvertimeTopUp({ "2026-W28": 40, "2026-W29": 30 }, { "2026-W29": { first: 2, after: 1 } }, L21, false);
+    expect(r).toEqual([{ week: "2026-W28", missing: 2, retiered: 0, amount: 36.22 }]);
   });
   it("a casual on a permanent row already had 125%: the premium to 150% is 25%", async () => {
     const { weeklyOvertimeTopUp } = await import("@/lib/payroll-engine");
@@ -231,7 +248,7 @@ describe("the pay run (dry run) with the fixes", () => {
     ]);
   });
 
-  it("2. daily overtime earlier in the week counts against the weekly excess: $1,600.93", async () => {
+  it("2. daily overtime earlier in the week counts against the weekly excess: $1,629.90, the award amount", async () => {
     const { generateSchadsPayrollRun } = await import("@/lib/payroll-engine");
     // Monday 10 h (2.4 h daily overtime), then two 4-hour shifts Tuesday to Friday: 42 h in the week.
     st.attendance.push(row("2026-07-06", "07:00", "17:00", 10));
@@ -246,6 +263,21 @@ describe("the pay run (dry run) with the fixes", () => {
     expect((e.breakdownJson.shifts as Array<Record<string, unknown>>).filter((s) => s.adjustment === "weekly_38h_ot_topup"))
       .toEqual([{ adjustment: "weekly_38h_ot_topup", week: "2026-W28", missing_ot_hours: 1.6, topup_amount: 57.95 }]);
     expect(e.grossPay).toBe(1629.9);
+  });
+
+  it("2. two 9.6-hour days in a 44-hour week: the week's overtime ladder (2 h at 150%, 4 h at 200%), $1,774.77 to the cent per shift", async () => {
+    const { generateSchadsPayrollRun } = await import("@/lib/payroll-engine");
+    st.attendance.push(row("2026-07-06", "07:00", "16:36", 9.6), row("2026-07-07", "07:00", "16:36", 9.6));
+    for (const d of ["2026-07-08", "2026-07-09", "2026-07-10"]) st.attendance.push(row(d, "07:00", "14:36", 7.6));
+    st.attendance.push(row("2026-07-10", "15:00", "17:00", 2)); // a 24-minute break: not a broken shift
+    const r = await generateSchadsPayrollRun("t", "u", "2026-07-06", "2026-07-12", { allowLegacyRates: true, dryRun: true });
+    const e = r.entries[0];
+    // Days: 40 h ordinary + 4 h daily overtime at 150% = 46 x 36.22. Week: 6 h over 38, 2 of them at 150% and 4
+    // at 200% = 38 + 3 + 8 = 49 x 36.22 = 1774.78 (round 1 paid 48 x 36.22). Each shift is paid to the cent, and
+    // a 7.6-hour day is 275.272 -> 275.27, so the five shifts at 7.6 h ordinary come to 1 cent less: 1774.77.
+    expect((e.breakdownJson.shifts as Array<Record<string, unknown>>).filter((s) => s.adjustment === "weekly_38h_ot_topup"))
+      .toEqual([{ adjustment: "weekly_38h_ot_topup", week: "2026-W28", missing_ot_hours: 2, retiered_ot_hours: 2, topup_amount: 108.66 }]);
+    expect(e.grossPay).toBe(1774.77);
   });
 
   it("3. a sleepover shift with two attendance records pays one allowance: $62.87 (was $125.74)", async () => {
@@ -264,6 +296,19 @@ describe("the pay run (dry run) with the fixes", () => {
     const r = await generateSchadsPayrollRun("t", "u", "2026-07-06", "2026-07-12", { allowLegacyRates: true, dryRun: true });
     expect(r.entries[0].grossPay).toBe(62.87);
     expect((r.entries[0].breakdownJson.duplicate_sleepover_records as unknown[]).length).toBe(1);
+  });
+
+  it("3. a mistaken 0-hour record before the real one does not stop the night being paid", async () => {
+    const { generateSchadsPayrollRun } = await import("@/lib/payroll-engine");
+    const sleep = { shift_id: "sl-4", client_shifts: { is_sleepover: true, is_broken_shift: false } };
+    const tap = row("2026-07-08", "21:58", "21:58", 0, sleep);   // checked in and out by mistake
+    const real = row("2026-07-08", "21:59", "23:59", 2, sleep);
+    st.attendance.push(tap, real);
+    st.sleepAll.push(tap, real, { ...row("2026-07-08", "21:57", "21:57", 3, sleep), check_out: null },   // still open
+      { ...row("2026-07-08", "21:56", "22:56", 1, sleep), is_demo_data: true });                        // demo data
+    const r = await generateSchadsPayrollRun("t", "u", "2026-07-06", "2026-07-12", { allowLegacyRates: true, dryRun: true });
+    expect(r.entries[0].grossPay).toBe(62.87);
+    expect(r.entries[0].breakdownJson.duplicate_sleepover_records).toBeUndefined();
   });
 
   it("3. a sleepover whose first record fell in the previous period is not paid again in this one", async () => {

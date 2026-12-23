@@ -11,9 +11,15 @@
 --      the Monday week
 --   W5 the two functions keep their access rules: a worker cannot approve, staff of another organisation cannot,
 --      anon cannot call them
---   W6 each timesheet records the timezone it was counted in (week_tz); one with none (submitted before the
---      change, when weeks were counted in UTC) is locked by its UTC week on approval, so approval locks the rows
---      it was counted over
+--   W6 each timesheet records the span it counted (counted_from / counted_to); one with none (submitted before
+--      the change, when weeks were counted in UTC) is locked by its UTC week on approval, so approval locks the
+--      rows it was counted over
+--   W7 the switchover: when the week before was counted by its UTC week (no recorded span), this week starts where
+--      that one ended (Monday 10:00 in Sydney), so a Monday 07:00 shift is not in both timesheets
+--   W8 likewise when the week after already exists with no recorded span: this week ends where that one starts
+--   W9 the nightly auto-approval (rule TS-01) locks the span the timesheet counted (a Perth Monday 07:00 shift,
+--      before the UTC week starts)
+--   W10 the Ops Inbox approve action locks the span the timesheet counted
 
 \set ON_ERROR_STOP on
 begin;
@@ -24,7 +30,8 @@ declare
   v_wrk uuid := gen_random_uuid(); v_mgr uuid := gen_random_uuid(); v_wrkp uuid := gen_random_uuid(); v_mgrb uuid := gen_random_uuid();
   v_emp uuid; v_empp uuid; v_client uuid; v_clientp uuid;
   v_mon uuid; v_wed uuid; v_sun uuid; v_next uuid; v_late uuid; v_perth uuid;
-  v_j jsonb; v_ts uuid; v_ts2 uuid; v_n int; v_s text;
+  v_sw1 uuid; v_sw2 uuid; v_ops uuid; v_ch uuid; v_ex uuid;
+  v_j jsonb; v_ts uuid; v_ts2 uuid; v_ts10 uuid; v_tsp uuid; v_n int; v_s text; v_from timestamptz; v_to timestamptz;
   fails text := '';
 begin
   insert into public.tenants (name, slug, plan, timezone) values ('TW Sydney', 'tw-s-' || substr(md5(random()::text), 1, 8), 'business', 'Australia/Sydney') returning id into v_t;
@@ -68,9 +75,10 @@ begin
   if (v_j ->> 'total_hours')::numeric is distinct from 9 or (v_j ->> 'line_count')::int is distinct from 3 then
     fails := fails || coalesce('[W1 week of 6 Jul counted ' || coalesce(v_j::text, 'null') || ', expected 9 h in 3 records] ', '[W1 failure (message had a NULL part)]');
   end if;
-  select week_tz into v_s from public.worker_timesheets where id = v_ts;
-  if v_s is distinct from 'Australia/Sydney' then
-    fails := fails || coalesce('[W6a week_tz ' || coalesce(v_s, 'null') || ', expected Australia/Sydney] ', '[W6a failure (message had a NULL part)]');
+  select counted_from, counted_to into v_from, v_to from public.worker_timesheets where id = v_ts;
+  if v_from is distinct from '2026-07-06 00:00+10'::timestamptz or v_to is distinct from '2026-07-13 00:00+10'::timestamptz then
+    fails := fails || coalesce('[W6a counted ' || coalesce(v_from::text, 'null') || ' to ' || coalesce(v_to::text, 'null')
+      || ', expected 6 Jul 00:00 to 13 Jul 00:00 Sydney] ', '[W6a failure (message had a NULL part)]');
   end if;
 
   -- W5: a worker cannot approve, another organisation's manager cannot
@@ -115,9 +123,9 @@ begin
     fails := fails || coalesce('[W3 week of 13 Jul counted ' || coalesce(v_j::text, 'null') || ', expected 5 h in 1 record] ', '[W3 failure (message had a NULL part)]');
   end if;
 
-  -- W6c: a timesheet with no week_tz (as every one submitted before the change) is locked by its UTC week:
+  -- W6c: a timesheet with no recorded span (as every one submitted before the change) is locked by its UTC week:
   -- 13 Jul 00:00 UTC to 20 Jul 00:00 UTC holds the 20 July 09:00 local shift and not the 13 July 07:00 one
-  update public.worker_timesheets set week_tz = null where id = v_ts2;
+  update public.worker_timesheets set counted_from = null, counted_to = null where id = v_ts2;
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   perform set_config('role', 'authenticated', true);
   v_j := public.review_timesheet(v_ts2, true, null);
@@ -125,7 +133,7 @@ begin
   select string_agg(case id when v_mon then 'mon' when v_wed then 'wed' when v_sun then 'sun' when v_next then 'next' when v_late then 'late' end, ',' order by check_in)
     into v_s from public.client_attendance where employee_id = v_emp and is_locked;
   if (v_j ->> 'attendance_locked')::int is distinct from 1 or v_s is distinct from 'mon,wed,sun,late' then
-    fails := fails || coalesce('[W6c a timesheet with no week_tz locked ' || coalesce(v_j::text, 'null') || ' / ' || coalesce(v_s, 'none')
+    fails := fails || coalesce('[W6c a timesheet with no recorded span locked ' || coalesce(v_j::text, 'null') || ' / ' || coalesce(v_s, 'none')
       || ', expected 1 and mon,wed,sun,late] ', '[W6c failure (message had a NULL part)]');
   end if;
 
@@ -137,9 +145,77 @@ begin
   if (v_j ->> 'total_hours')::numeric is distinct from 3 or (v_j ->> 'line_count')::int is distinct from 1 then
     fails := fails || coalesce('[W4 Perth week of 6 Jul counted ' || coalesce(v_j::text, 'null') || ', expected 3 h in 1 record] ', '[W4 failure (message had a NULL part)]');
   end if;
-  select week_tz into v_s from public.worker_timesheets where id = (v_j ->> 'id')::uuid;
-  if v_s is distinct from 'Australia/Perth' then
-    fails := fails || coalesce('[W6b Perth week_tz ' || coalesce(v_s, 'null') || ', expected Australia/Perth] ', '[W6b failure (message had a NULL part)]');
+  v_tsp := (v_j ->> 'id')::uuid;
+  select counted_from into v_from from public.worker_timesheets where id = v_tsp;
+  if v_from is distinct from '2026-07-06 00:00+08'::timestamptz then
+    fails := fails || coalesce('[W6b Perth counted from ' || coalesce(v_from::text, 'null') || ', expected 6 Jul 00:00 Perth] ', '[W6b failure (message had a NULL part)]');
+  end if;
+
+  -- W7: the week of 27 Jul was submitted and approved before the change (no recorded span: its UTC week, to
+  -- Mon 3 Aug 10:00 Sydney). The week of 3 Aug starts there: the Mon 3 Aug 07:00 shift stays in the old week.
+  insert into public.worker_timesheets (tenant_id, employee_id, week_start, status, total_hours, line_count, submitted_at)
+  values (v_t, v_emp, '2026-07-27', 'approved', 2, 1, now());
+  insert into public.client_attendance (tenant_id, client_id, employee_id, check_in, check_out, worked_hours)
+  values (v_t, v_client, v_emp, '2026-08-03 07:00+10', '2026-08-03 09:00+10', 2) returning id into v_sw1;   -- Sun 21:00 UTC
+  insert into public.client_attendance (tenant_id, client_id, employee_id, check_in, check_out, worked_hours)
+  values (v_t, v_client, v_emp, '2026-08-03 11:00+10', '2026-08-03 14:00+10', 3) returning id into v_sw2;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_wrk, 'role', 'authenticated')::text, true);
+  perform set_config('role', 'authenticated', true);
+  v_j := public.submit_timesheet('2026-08-03');
+  perform set_config('role', 'postgres', true); perform set_config('request.jwt.claims', '', true);
+  select counted_from into v_from from public.worker_timesheets where id = (v_j ->> 'id')::uuid;
+  if (v_j ->> 'total_hours')::numeric is distinct from 3 or (v_j ->> 'line_count')::int is distinct from 1
+     or v_from is distinct from '2026-08-03 00:00+00'::timestamptz then
+    fails := fails || coalesce('[W7 week of 3 Aug after a UTC week counted ' || coalesce(v_j::text, 'null') || ' from ' || coalesce(v_from::text, 'null')
+      || ', expected 3 h in 1 record from 3 Aug 00:00 UTC] ', '[W7 failure (message had a NULL part)]');
+  end if;
+
+  -- W8: the week of 17 Aug was submitted before the change (its UTC week starts Mon 17 Aug 10:00 Sydney). The
+  -- week of 10 Aug, submitted now, ends there: it has the Mon 17 Aug 08:00 shift, and its own Monday 07:00 one.
+  insert into public.worker_timesheets (tenant_id, employee_id, week_start, status, total_hours, line_count, submitted_at)
+  values (v_t, v_emp, '2026-08-17', 'submitted', 0, 0, now());
+  insert into public.client_attendance (tenant_id, client_id, employee_id, check_in, check_out, worked_hours)
+  values (v_t, v_client, v_emp, '2026-08-10 07:00+10', '2026-08-10 08:00+10', 1) returning id into v_ops;   -- Sun 21:00 UTC
+  insert into public.client_attendance (tenant_id, client_id, employee_id, check_in, check_out, worked_hours)
+  values (v_t, v_client, v_emp, '2026-08-17 08:00+10', '2026-08-17 12:00+10', 4) returning id into v_ch;    -- Sun 22:00 UTC
+  perform set_config('request.jwt.claims', json_build_object('sub', v_wrk, 'role', 'authenticated')::text, true);
+  perform set_config('role', 'authenticated', true);
+  v_j := public.submit_timesheet('2026-08-10');
+  perform set_config('role', 'postgres', true); perform set_config('request.jwt.claims', '', true);
+  v_ts10 := (v_j ->> 'id')::uuid;
+  select counted_from, counted_to into v_from, v_to from public.worker_timesheets where id = v_ts10;
+  if (v_j ->> 'total_hours')::numeric is distinct from 5 or (v_j ->> 'line_count')::int is distinct from 2
+     or v_from is distinct from '2026-08-10 00:00+10'::timestamptz or v_to is distinct from '2026-08-17 00:00+00'::timestamptz then
+    fails := fails || coalesce('[W8 week of 10 Aug before a UTC week counted ' || coalesce(v_j::text, 'null') || ' over ' || coalesce(v_from::text, 'null')
+      || ' to ' || coalesce(v_to::text, 'null') || ', expected 5 h in 2 records, 10 Aug 00:00 Sydney to 17 Aug 00:00 UTC] ', '[W8 failure (message had a NULL part)]');
+  end if;
+
+  -- W9: rule TS-01 auto-approves the Perth week (attendance matches the roster) and locks its Monday 07:00 shift
+  insert into public.ops_policy_rules (tenant_id, rule_id, enabled, params) values (v_p, 'TS-01', true, '{"tolerance_minutes": 15}'::jsonb)
+  on conflict (tenant_id, rule_id) do update set enabled = true, params = excluded.params;
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (v_p, v_clientp, v_empp, '2026-07-06', '07:00', '10:00', 'completed');
+  perform public.run_timesheet_automation();
+  select status into v_s from public.worker_timesheets where id = v_tsp;
+  select count(*) into v_n from public.client_attendance where id = v_perth and is_locked;
+  if v_s is distinct from 'approved' or v_n is distinct from 1 then
+    fails := fails || coalesce('[W9 auto-approval left the Perth week ' || coalesce(v_s, 'null') || ' with ' || v_n
+      || ' of its Monday 07:00 shift locked, expected approved and 1] ', '[W9 failure (message had a NULL part)]');
+  end if;
+
+  -- W10: approving the week of 10 Aug from the Ops Inbox locks both its rows (the Monday 07:00 one is before its
+  -- UTC week)
+  insert into public.ops_exceptions (tenant_id, type, severity, cause, source_table, source_id)
+  values (v_t, 'timesheet_delta', 'money', 'P14 test', 'worker_timesheets', v_ts10::text) returning id into v_ex;
+  perform set_config('app.ops_resolution', 'single', true);
+  update public.ops_exceptions set status = 'resolved', resolution_action = 'approve', resolved_by = v_mgr, resolved_at = now()
+   where id = v_ex;
+  perform set_config('app.ops_resolution', '', true);
+  select status into v_s from public.worker_timesheets where id = v_ts10;
+  select count(*) into v_n from public.client_attendance where id in (v_ops, v_ch) and is_locked;
+  if v_s is distinct from 'approved' or v_n is distinct from 2 then
+    fails := fails || coalesce('[W10 Ops Inbox approval left the week of 10 Aug ' || coalesce(v_s, 'null') || ' with ' || v_n
+      || ' of its 2 rows locked, expected approved and 2] ', '[W10 failure (message had a NULL part)]');
   end if;
 
   -- W5c: anon can call neither

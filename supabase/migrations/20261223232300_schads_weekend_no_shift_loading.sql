@@ -69,6 +69,7 @@ begin
   -- A public holiday shift never needs them: 250% is the highest rate.
   v_loading := case when _day_type = 'weekday'
                       or (_day_type in ('saturday', 'sunday')
+                          and public._schads_hm_minutes(_end_time) > 0
                           and public._schads_hm_minutes(_end_time) <= public._schads_hm_minutes(_start_time)) then
                  (v_night_h * v_nratio) * v_base * (_rate->>'night_loading')::numeric
                + (v_even_h * v_nratio) * v_base * (_rate->>'evening_loading')::numeric

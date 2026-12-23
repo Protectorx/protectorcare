@@ -327,12 +327,14 @@ export function categoriseWorker(worker: ExportWorker, ctx: CategoriseContext): 
 
   // Weekly overtime is tested per Monday-to-Sunday week of the tenant-local date, as the pay run
   // groups it (not per timesheet: a timesheet's week may start on any weekday).
-  const weeks = new Map<string, { hours: number; dailyOt: number; lastDate: string }>();
+  const weeks = new Map<string, { hours: number; f1: number; f2: number; firstByDate: Map<string, number>; lastDate: string }>();
   const touchWeek = (date: string, hours: number, ot: number) => {
     const k = isoWeekKey(date);
-    const w = weeks.get(k) ?? { hours: 0, dailyOt: 0, lastDate: "" };
+    const w = weeks.get(k) ?? { hours: 0, f1: 0, f2: 0, firstByDate: new Map<string, number>(), lastDate: "" };
     w.hours += hours;
-    w.dailyOt += ot;
+    w.f1 += Math.min(ot, 2);
+    w.f2 += Math.max(0, ot - 2);
+    if (ot > 0) w.firstByDate.set(date, (w.firstByDate.get(date) ?? 0) + Math.min(ot, 2));
     if (date > w.lastDate) w.lastDate = date;
     weeks.set(k, w);
   };
@@ -400,7 +402,7 @@ export function categoriseWorker(worker: ExportWorker, ctx: CategoriseContext): 
       add(date, dayCat, normal + topUp);
       // Weekend and public holiday rates replace the shift loadings (SCHADS cl. 26.2, 34.2), except on a
       // Saturday or Sunday shift that crosses midnight, as calculateSchadsPay prices it.
-      if (dayCat === "ordinary" || ((dayCat === "saturday" || dayCat === "sunday") && outLocal.time <= inLocal.time)) {
+      if (dayCat === "ordinary" || ((dayCat === "saturday" || dayCat === "sunday") && outLocal.time > "00:00" && outLocal.time <= inLocal.time)) {
         add(date, "evening_loading", eveningHours * normalRatio);
         add(date, "night_loading", nightHours * normalRatio);
       }
@@ -427,19 +429,31 @@ export function categoriseWorker(worker: ExportWorker, ctx: CategoriseContext): 
     if (tier === 2) add(date, "broken_shift_2_breaks", 1);
   }
 
-  // The pay run's weeklyOvertimeTopUp: per ISO week; the week's first 2 overtime hours (daily overtime first)
-  // at the first-2-hours premium, the rest at the after-2-hours premium.
+  // The pay run's weeklyOvertimeTopUp, per ISO week: every hour over 38 is overtime and all but the week's first
+  // 2 of them are double time, counting the daily overtime already exported. Hours over 38 not yet overtime go
+  // to the weekly top-up lines (first-2-hours premium, then after-2-hours premium); time-and-a-half hours beyond
+  // the week's first 2 (several shifts each paying their own first 2) move to double time, latest day first.
+  const r6 = (v: number) => Math.round(v * 1e6) / 1e6;
   for (const w of weeks.values()) {
+    if (!w.lastDate) continue;
     const excess = Math.max(0, w.hours - weekly);
-    const topup = excess - w.dailyOt;
-    if (topup > 0 && w.lastDate) {
-      const first = Math.min(topup, Math.max(0, 2 - w.dailyOt));
-      add(w.lastDate, "weekly_overtime_topup", first);
-      add(w.lastDate, "weekly_overtime_topup_after_2h", topup - first);
+    const missing = r6(Math.max(0, excess - w.f1 - w.f2));
+    const first = r6(Math.min(missing, Math.max(0, Math.min(excess, 2) - w.f1)));
+    const after = r6(missing - first);
+    add(w.lastDate, "weekly_overtime_topup", first);
+    add(w.lastDate, "weekly_overtime_topup_after_2h", after);
+    let retiered = r6(Math.max(0, Math.max(0, excess - 2) - w.f2 - after));
+    for (const [date, units] of [...w.firstByDate.entries()].sort(([a], [b]) => b.localeCompare(a))) {
+      if (!(retiered > 0)) break;
+      const move = Math.min(units, retiered);
+      const line = acc.get(`${date}|overtime_first_2h`);
+      if (line) line.units = r6(line.units - move);
+      add(date, "overtime_after_2h", move);
+      retiered = r6(retiered - move);
     }
   }
 
-  const lines = [...acc.values()].sort((a, b) =>
+  const lines = [...acc.values()].filter((l) => l.units > 1e-9).sort((a, b) =>
     a.date.localeCompare(b.date) || PAY_CATEGORY_ORDER.indexOf(a.category) - PAY_CATEGORY_ORDER.indexOf(b.category));
   return { lines, warnings, workedHours: workedTotal, minEngagementTopUpHours: topUpTotal };
 }
