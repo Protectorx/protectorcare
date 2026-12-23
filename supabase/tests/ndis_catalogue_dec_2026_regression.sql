@@ -7,7 +7,11 @@
 --       01_020_0120_1_1): the 1 July amounts up to 30 November, the new amounts from 1 December, in all three regions;
 --       each has exactly its two versions, the first ending 30 November
 --   G   the claim gate (enforce) prices them by the day the support was delivered: a claim at the new cap passes on
---       1 December and is refused on 30 November; one cent over the new cap is refused on 1 December
+--       1 December and is refused on 30 November; one cent over the new cap is refused on 1 December. (The claim is
+--       written for today and then moved to those days: the claim window is checked on INSERT only and the price cap
+--       on every write, so the probe does not expire when 1 December 2026 leaves the 90-day window.)
+--   F   every field of every row of the table: an md5 of the whole table matches the workbook (the generator,
+--       scripts/gen-ndis-catalogue-update.py, computes the same value; re-pin it when the catalogue is next loaded)
 --   N   the 22 new group 0138 '_ADL' items start on 1 October 2026 and are open-ended; none is in effect the day before
 --   L   the 19 legacy items are in, with their published end dates: in effect on the end date, not the day after
 --   T   in effect on 23 December 2026: 1,017 items, national amounts summing $192,185.20, which is the workbook exactly
@@ -20,7 +24,7 @@ begin;
 
 do $$
 declare
-  fails text := ''; n int; s numeric; r record; v_tenant uuid; v_client uuid; v_cap numeric;
+  fails text := ''; n int; s numeric; r record; v_tenant uuid; v_client uuid; v_cap numeric; v_claim uuid; f text;
 begin
   -- ---- V: the four repriced items, all three regions -------------------------------------------------------------
   for r in select * from (values
@@ -65,37 +69,45 @@ begin
   insert into public.clients (tenant_id, name, segment, status, city, state, zip_code)
   values (v_tenant, 'CD Sydney', 'ndis', 'active', 'Sydney', 'NSW', '2000') returning id into v_client;
 
+  -- Today's claim, well under any cap; then moved to the boundary days and prices.
+  insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total, claim_date, status, supports_delivered_from)
+  values (v_tenant, v_client, '01_004_0107_1_1', 1, 1.00, 1.00, current_date, 'draft', current_date)
+  returning id into v_claim;
   begin
-    insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total, claim_date, status, supports_delivered_from)
-    values (v_tenant, v_client, '01_004_0107_1_1', 1, 65.73, 65.73, date '2026-12-01', 'draft', date '2026-12-01')
-    returning price_cap_at_claim into v_cap;
+    update public.ndis_claims set unit_price = 65.73, total = 65.73, claim_date = date '2026-12-01', supports_delivered_from = date '2026-12-01'
+     where id = v_claim returning price_cap_at_claim into v_cap;
     if v_cap is distinct from 65.73 then
-      fails := fails || coalesce('[G1 the claim of 1 Dec 2026 was capped at ' || v_cap || ', not 65.73] ', '[ndis_catalogue_dec_2026_regression.sql:70 failure (message had a NULL part)]');
+      fails := fails || coalesce('[G1 the claim of 1 Dec 2026 was capped at ' || v_cap || ', not 65.73] ', '[ndis_catalogue_dec_2026_regression.sql:75 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce('[G1 a claim at the new cap on 1 Dec 2026 was refused: ' || sqlerrm || '] ', '[ndis_catalogue_dec_2026_regression.sql:73 failure (message had a NULL part)]');
+    fails := fails || coalesce('[G1 a claim at the new cap on 1 Dec 2026 was refused: ' || sqlerrm || '] ', '[ndis_catalogue_dec_2026_regression.sql:78 failure (message had a NULL part)]');
   end;
   begin
-    insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total, claim_date, status, supports_delivered_from)
-    values (v_tenant, v_client, '01_004_0107_1_1', 1, 65.73, 65.73, date '2026-11-30', 'draft', date '2026-11-30');
-    fails := fails || coalesce('[G2 a claim at the new cap for 30 Nov 2026 was accepted] ', '[ndis_catalogue_dec_2026_regression.sql:78 failure (message had a NULL part)]');
-  exception when others then null;
+    update public.ndis_claims set unit_price = 65.73, total = 65.73, claim_date = date '2026-11-30', supports_delivered_from = date '2026-11-30'
+     where id = v_claim;
+    fails := fails || coalesce('[G2 a claim at the new cap for 30 Nov 2026 was accepted] ', '[ndis_catalogue_dec_2026_regression.sql:83 failure (message had a NULL part)]');
+  exception when others then
+    if sqlerrm not like 'Price cap exceeded%' then
+      fails := fails || coalesce('[G2 refused for another reason: ' || sqlerrm || '] ', '[ndis_catalogue_dec_2026_regression.sql:86 failure (message had a NULL part)]');
+    end if;
   end;
   begin
-    insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total, claim_date, status, supports_delivered_from)
-    values (v_tenant, v_client, '01_004_0107_1_1', 1, 65.74, 65.74, date '2026-12-01', 'draft', date '2026-12-01');
-    fails := fails || coalesce('[G3 a claim one cent over the new cap was accepted] ', '[ndis_catalogue_dec_2026_regression.sql:84 failure (message had a NULL part)]');
-  exception when others then null;
+    update public.ndis_claims set unit_price = 65.74, total = 65.74, claim_date = date '2026-12-01', supports_delivered_from = date '2026-12-01'
+     where id = v_claim;
+    fails := fails || coalesce('[G3 a claim one cent over the new cap was accepted] ', '[ndis_catalogue_dec_2026_regression.sql:92 failure (message had a NULL part)]');
+  exception when others then
+    if sqlerrm not like 'Price cap exceeded%' then
+      fails := fails || coalesce('[G3 refused for another reason: ' || sqlerrm || '] ', '[ndis_catalogue_dec_2026_regression.sql:95 failure (message had a NULL part)]');
+    end if;
   end;
   begin
-    insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total, claim_date, status, supports_delivered_from)
-    values (v_tenant, v_client, '01_004_0107_1_1', 1, 61.16, 61.16, date '2026-11-30', 'draft', date '2026-11-30')
-    returning price_cap_at_claim into v_cap;
+    update public.ndis_claims set unit_price = 61.16, total = 61.16, claim_date = date '2026-11-30', supports_delivered_from = date '2026-11-30'
+     where id = v_claim returning price_cap_at_claim into v_cap;
     if v_cap is distinct from 61.16 then
-      fails := fails || coalesce('[G4 the claim of 30 Nov 2026 was capped at ' || v_cap || ', not 61.16] ', '[ndis_catalogue_dec_2026_regression.sql:91 failure (message had a NULL part)]');
+      fails := fails || coalesce('[G4 the claim of 30 Nov 2026 was capped at ' || v_cap || ', not 61.16] ', '[ndis_catalogue_dec_2026_regression.sql:102 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce('[G4 a claim at the old cap on 30 Nov 2026 was refused: ' || sqlerrm || '] ', '[ndis_catalogue_dec_2026_regression.sql:94 failure (message had a NULL part)]');
+    fails := fails || coalesce('[G4 a claim at the old cap on 30 Nov 2026 was refused: ' || sqlerrm || '] ', '[ndis_catalogue_dec_2026_regression.sql:105 failure (message had a NULL part)]');
   end;
 
   -- ---- N: the new 0138 '_ADL' items ------------------------------------------------------------------------------
@@ -125,7 +137,12 @@ begin
     if n <> 1 then
       fails := fails || coalesce('[L1 ' || r.item || ' is not loaded to ' || r.ends || '] ', '[ndis_catalogue_dec_2026_regression.sql:122 failure (message had a NULL part)]');
     end if;
-    if public.ndis_price_cap(r.item, 'national', r.ends) is distinct from r.cap
+    -- In effect on its end date and not the day after (an unpriced item's cap is NULL either way, so count rows).
+    select count(*) into n from ndis.papl_catalogue c where c.item_number = r.item
+       and c.effective_from <= r.ends and (c.effective_to is null or c.effective_to >= r.ends);
+    if n <> 1 or exists (select 1 from ndis.papl_catalogue c where c.item_number = r.item
+                           and c.effective_from <= r.ends + 1 and (c.effective_to is null or c.effective_to >= r.ends + 1))
+       or public.ndis_price_cap(r.item, 'national', r.ends) is distinct from r.cap
        or public.ndis_price_cap(r.item, 'national', r.ends + 1) is not null then
       fails := fails || coalesce('[L2 ' || r.item || ' is not priced up to ' || r.ends || ' and no further] ', '[ndis_catalogue_dec_2026_regression.sql:126 failure (message had a NULL part)]');
     end if;
@@ -140,6 +157,23 @@ begin
    where effective_from <= date '2026-12-23' and (effective_to is null or effective_to >= date '2026-12-23');
   if n <> 1017 or s <> 192185.20 then
     fails := fails || coalesce('[T1 in effect on 23 Dec 2026: ' || n || ' items summing ' || s || ', not 1017 summing 192185.20] ', '[ndis_catalogue_dec_2026_regression.sql:138 failure (message had a NULL part)]');
+  end if;
+
+  -- ---- F: the whole table, every field -------------------------------------------------------------------------
+  select md5(string_agg(concat_ws('|', item_number, coalesce(item_name, ''), coalesce(registration_group, ''),
+           coalesce(category_number, ''), coalesce(category_name, ''), coalesce(unit, ''), coalesce(quotable::text, ''),
+           coalesce(trim_scale(price_national)::text, ''), coalesce(trim_scale(price_remote)::text, ''),
+           coalesce(trim_scale(price_very_remote)::text, ''), effective_from::text, coalesce(effective_to::text, ''),
+           coalesce(non_face_to_face::text, ''), coalesce(provider_travel::text, ''),
+           coalesce(short_notice_cancellation::text, ''), coalesce(claim_type, '')), E'\n'
+           order by item_number collate "C", effective_from))
+    into f from ndis.papl_catalogue;
+  if f is distinct from '159d0bb102df05ec6c20f0029f720dd5' then
+    fails := fails || coalesce('[F1 the table does not match the workbook: fingerprint ' || f || '] ', '[ndis_catalogue_dec_2026_regression.sql:158 failure (message had a NULL part)]');
+  end if;
+  select count(*) into n from ndis.papl_catalogue;
+  if n <> 1021 then
+    fails := fails || coalesce('[F2 expected 1021 rows (1017 in the workbook and the 4 versions they replaced), found ' || n || '] ', '[ndis_catalogue_dec_2026_regression.sql:162 failure (message had a NULL part)]');
   end if;
 
   -- ---- O: no overlapping versions --------------------------------------------------------------------------------

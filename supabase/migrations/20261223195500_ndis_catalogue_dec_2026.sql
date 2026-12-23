@@ -25,7 +25,8 @@
 -- Idempotent: the ends are only applied to a version still open, and the inserts replace a row with the same item and
 -- start date, so the result is the workbook's either way. Checks at the end stop the migration if the outcome differs.
 
-SET search_path TO ndis, public;
+BEGIN;
+SET LOCAL search_path TO ndis, public;
 
 -- 1. Loaded versions that a newer version replaces end the day before it starts.
 UPDATE ndis.papl_catalogue SET effective_to = DATE '2026-11-30'
@@ -88,10 +89,15 @@ ON CONFLICT (item_number, effective_from) DO UPDATE SET
   item_name = EXCLUDED.item_name, registration_group = EXCLUDED.registration_group, category_number = EXCLUDED.category_number, category_name = EXCLUDED.category_name, unit = EXCLUDED.unit, quotable = EXCLUDED.quotable, price_national = EXCLUDED.price_national, price_remote = EXCLUDED.price_remote, price_very_remote = EXCLUDED.price_very_remote, effective_to = EXCLUDED.effective_to, non_face_to_face = EXCLUDED.non_face_to_face, provider_travel = EXCLUDED.provider_travel, short_notice_cancellation = EXCLUDED.short_notice_cancellation, claim_type = EXCLUDED.claim_type,
   catalogue_version = EXCLUDED.catalogue_version, source = EXCLUDED.source, loaded_at = now();
 
--- 3. Checks: what is in effect on 23 December 2026 now matches the workbook.
+-- 3. Checks: the whole table is the workbook (every field of every row, plus the four versions it replaced), and
+--    what is in effect on 23 December 2026 counts and sums as the workbook does.
 DO $$
-DECLARE n int; s numeric;
+DECLARE n int; s numeric; f text;
 BEGIN
+  SELECT md5(string_agg(concat_ws('|', item_number, coalesce(item_name, ''), coalesce(registration_group, ''), coalesce(category_number, ''), coalesce(category_name, ''), coalesce(unit, ''), coalesce(quotable::text, ''), coalesce(trim_scale(price_national)::text, ''), coalesce(trim_scale(price_remote)::text, ''), coalesce(trim_scale(price_very_remote)::text, ''), effective_from::text, coalesce(effective_to::text, ''), coalesce(non_face_to_face::text, ''), coalesce(provider_travel::text, ''), coalesce(short_notice_cancellation::text, ''), coalesce(claim_type, '')), E'\n' order by item_number collate "C", effective_from)) INTO f FROM ndis.papl_catalogue;
+  IF f IS DISTINCT FROM '159d0bb102df05ec6c20f0029f720dd5' THEN
+    RAISE EXCEPTION 'NDIS catalogue: the table does not match the workbook (fingerprint %, expected 159d0bb102df05ec6c20f0029f720dd5)', f;
+  END IF;
   SELECT count(*), coalesce(sum(price_national), 0) INTO n, s FROM ndis.papl_catalogue
    WHERE effective_from <= DATE '2026-12-23' AND (effective_to IS NULL OR effective_to >= DATE '2026-12-23');
   IF n <> 1017 OR s <> 192185.20 THEN
@@ -114,3 +120,5 @@ BEGIN
     RAISE EXCEPTION 'NDIS catalogue: 01_020_0120_1_1 does not change from 60.1 to 64.59 on 2026-12-01';
   END IF;
 END $$;
+
+COMMIT;

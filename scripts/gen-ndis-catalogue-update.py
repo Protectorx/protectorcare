@@ -145,6 +145,33 @@ def tuple_sql(r):
     return "(" + ",".join(out) + ")"
 
 
+def canon(v):
+    """A field as the migration's check renders it in SQL (trim_scale for numbers, true/false, '' for NULL)."""
+    if v is None:
+        return ""
+    if v is True:
+        return "true"
+    if v is False:
+        return "false"
+    return str(v)
+
+
+def fingerprint(rows):
+    """md5 of every field of every row, ordered by item number (byte order) and start date: the same text the
+    migration's check and the suite build with string_agg in SQL."""
+    lines = ["|".join(canon(r[f]) for f in FIELDS) for r in sorted(rows, key=lambda r: (r["item_number"].encode(), r["effective_from"]))]
+    return hashlib.md5("\n".join(lines).encode("utf-8")).hexdigest()
+
+
+FINGERPRINT_SQL = ("md5(string_agg(concat_ws('|', item_number, coalesce(item_name, ''), coalesce(registration_group, ''), "
+                   "coalesce(category_number, ''), coalesce(category_name, ''), coalesce(unit, ''), coalesce(quotable::text, ''), "
+                   "coalesce(trim_scale(price_national)::text, ''), coalesce(trim_scale(price_remote)::text, ''), "
+                   "coalesce(trim_scale(price_very_remote)::text, ''), effective_from::text, coalesce(effective_to::text, ''), "
+                   "coalesce(non_face_to_face::text, ''), coalesce(provider_travel::text, ''), "
+                   "coalesce(short_notice_cancellation::text, ''), coalesce(claim_type, '')), E'\\n' "
+                   "order by item_number collate \"C\", effective_from))")
+
+
 def day_before(iso):
     return (dt.date.fromisoformat(iso) - dt.timedelta(days=1)).isoformat()
 
@@ -186,6 +213,7 @@ def main():
     in_effect = lambda r, d: r["effective_from"] <= d and (r["effective_to"] is None or r["effective_to"] >= d)
     ended = {(e["item"], e["from"]): e["to"] for e in ends}
     final = [dict(r, effective_to=ended.get((r["item_number"], r["effective_from"]), r["effective_to"])) for r in dbs] + adds
+    fp = fingerprint(final)
     n_today = sum(1 for r in final if in_effect(r, today))
     sum_today = sum(Decimal(r["price_national"]) for r in final if in_effect(r, today) and r["price_national"] is not None)
 
@@ -220,7 +248,8 @@ def main():
     w("-- Idempotent: the ends are only applied to a version still open, and the inserts replace a row with the same item and")
     w("-- start date, so the result is the workbook's either way. Checks at the end stop the migration if the outcome differs.")
     w("")
-    w("SET search_path TO ndis, public;")
+    w("BEGIN;")
+    w("SET LOCAL search_path TO ndis, public;")
     w("")
     w("-- 1. Loaded versions that a newer version replaces end the day before it starts.")
     for e in ends:
@@ -235,10 +264,15 @@ def main():
     w("  " + ", ".join(f"{f} = EXCLUDED.{f}" for f in FIELDS if f not in ("item_number", "effective_from")) + ",")
     w("  catalogue_version = EXCLUDED.catalogue_version, source = EXCLUDED.source, loaded_at = now();")
     w("")
-    w("-- 3. Checks: what is in effect on 23 December 2026 now matches the workbook.")
+    w("-- 3. Checks: the whole table is the workbook (every field of every row, plus the four versions it replaced), and")
+    w("--    what is in effect on 23 December 2026 counts and sums as the workbook does.")
     w("DO $$")
-    w("DECLARE n int; s numeric;")
+    w("DECLARE n int; s numeric; f text;")
     w("BEGIN")
+    w(f"  SELECT {FINGERPRINT_SQL} INTO f FROM ndis.papl_catalogue;")
+    w(f"  IF f IS DISTINCT FROM '{fp}' THEN")
+    w(f"    RAISE EXCEPTION 'NDIS catalogue: the table does not match the workbook (fingerprint %, expected {fp})', f;")
+    w("  END IF;")
     w("  SELECT count(*), coalesce(sum(price_national), 0) INTO n, s FROM ndis.papl_catalogue")
     w("   WHERE effective_from <= DATE '2026-12-23' AND (effective_to IS NULL OR effective_to >= DATE '2026-12-23');")
     w(f"  IF n <> {n_today} OR s <> {sum_today} THEN")
@@ -250,12 +284,14 @@ def main():
         w(f"    RAISE EXCEPTION 'NDIS catalogue: {e['item']} does not change from {e['old'][0]} to {e['new'][0]} on {day_after(e['to'])}';")
         w("  END IF;")
     w("END $$;")
+    w("")
+    w("COMMIT;")
     open(out_sql, "w", encoding="utf-8", newline="\n").write("\n".join(lines) + "\n")
     report = {"sha256": digest, "loaded": len(dbs), "workbook_rows": len(xs), "matching": len(dbs) - len(ends),
               "ended": ends, "new_versions": [r["item_number"] for r in adds_new_version],
               "new_items": [{"item": r["item_number"], "sheet": r["sheet"], "from": r["effective_from"], "to": r["effective_to"],
                              "national": r["price_national"]} for r in adds_new_item],
-              "not_in_workbook": not_in_workbook, "in_effect_2026_12_23": {"count": n_today, "sum_national": str(sum_today)}}
+              "not_in_workbook": not_in_workbook, "fingerprint": fp, "in_effect_2026_12_23": {"count": n_today, "sum_national": str(sum_today)}}
     if report_path:
         json.dump(report, open(report_path, "w", encoding="utf-8"), indent=1)
     print(json.dumps({k: v for k, v in report.items() if k not in ("ended", "new_items")}, indent=1))
