@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   validateFormSchema, validateResponse, normaliseKey, clinicalFields, MAX_FIELDS,
-  answersForSubmit, fillableSchema, answerText, ratingSteps, formSaveError,
+  answersForSubmit, fillableSchema, displaySchema, answerText, ratingSteps, formSaveError,
 } from "@/lib/form-schema";
 
 const good = {
@@ -246,7 +246,7 @@ describe("fillableSchema — the database's definition rules, no repairs", () =>
     expect(one({ type: "rating", min: 0, max: 10 })).not.toBeNull();
     expect(one({ type: "number", min: 3, max: 3 })).not.toBeNull();
   });
-  it("refuses what _form_definition_check refuses (each case is a D probe in the SQL suite)", () => {
+  it("refuses what _form_definition_check refuses (mirrors the D probes in the SQL suite)", () => {
     expect(one({ key: "Bad Key", type: "short_text" })).toBeNull();
     expect(fillableSchema({ title: "T", fields: [{ key: "a", label: "A", type: "short_text" }, { key: "a", label: "B", type: "short_text" }] })).toBeNull();
     expect(fillableSchema({ title: "T", fields: [] })).toBeNull();
@@ -264,6 +264,10 @@ describe("fillableSchema — the database's definition rules, no repairs", () =>
     expect(one({ type: "rating", min: 1.5, max: 5 })).toBeNull();
     expect(one({ type: "rating", min: 5, max: 5 })).toBeNull();
     expect(fillableSchema({ title: "T", fields: Array.from({ length: 101 }, (_, i) => ({ key: `f${i}`, label: "F", type: "short_text" })) })).toBeNull();
+    expect(fillableSchema({ title: "T", fields: [{ key: true, label: "A", type: "short_text" }] })).toBeNull();
+    expect(one({ type: "single_choice", options: [" One", "Two"] })).toBeNull();
+    expect(one({ type: "multi_choice", options: ["One", "One"] })).toBeNull();
+    expect(one({ type: "number", max: 1e12 })).toBeNull();
   });
   it("accepts every definition the form builder's validator produces", () => {
     const r = validateFormSchema({
@@ -325,5 +329,33 @@ describe("formSaveError", () => {
     expect(formSaveError(new Error("already_sent"))).toMatch(/already waiting/);
     expect(formSaveError(new Error("answer_required"))).toMatch(/required question/);
     expect(formSaveError(new Error("something else"))).toBe("something else");
+  });
+});
+
+describe("round 2: what is sent and what is shown match what was asked", () => {
+  it("sends a choice exactly as the form offers it, and refuses a single option given for a multi choice", () => {
+    const schema = fillableSchema({ title: "T", fields: [
+      { key: "c", label: "C", type: "single_choice", options: ["Yes please", "No thanks"] },
+      { key: "m", label: "M", type: "multi_choice", options: ["a", "b"] },
+    ] })!;
+    expect(answersForSubmit(schema, { c: "Yes please" })).toEqual({ c: "Yes please" });
+    expect(validateResponse(schema, { m: "a" }).errors.m).toBeTruthy();
+  });
+  it("counts characters as the database does, not UTF-16 units", () => {
+    const schema = fillableSchema({ title: "T", fields: [{ key: "s", label: "S", type: "short_text" }] })!;
+    expect(validateResponse(schema, { s: "\u{1F600}".repeat(1000) }).ok).toBe(true);
+    expect(validateResponse(schema, { s: "\u{1F600}".repeat(1001) }).ok).toBe(false);
+  });
+  it("shows saved answers under the question they were given for, keys never renamed", () => {
+    const shown = displaySchema({ title: "Old", fields: [
+      { key: "pain_", label: "Pain last week", type: "rating", min: 0, max: 100 },
+      { key: "pain", label: "Pain today", type: "rating", min: 0, max: 100 },
+    ] })!;
+    expect(shown.fields.map((f) => [f.key, f.label])).toEqual([["pain_", "Pain last week"], ["pain", "Pain today"]]);
+    expect(fillableSchema({ title: "Old", fields: [{ key: "pain_", label: "P", type: "rating", min: 0, max: 100 }] })).toBeNull();
+  });
+  it("the builder drops repeated options", () => {
+    const r = validateFormSchema({ title: "T", fields: [{ key: "c", label: "C", type: "single_choice", options: ["A", " A", "B"] }] });
+    expect(r.schema!.fields[0].options).toEqual(["A", "B"]);
   });
 });

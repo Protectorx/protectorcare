@@ -148,7 +148,7 @@ export function validateFormSchema(raw: unknown): ValidationResult {
     let options: string[] | undefined;
     if (CHOICE_TYPES.includes(type)) {
       const rawOpts = Array.isArray(f.options) ? f.options : [];
-      options = rawOpts.map((o) => asString(o)).filter(Boolean).slice(0, MAX_OPTIONS);
+      options = [...new Set(rawOpts.map((o) => asString(o)).filter(Boolean))].slice(0, MAX_OPTIONS);
       // A choice field with fewer than two options is not a choice.
       if (options.length < 2) {
         warnings.push(`Field "${label}": a ${type} needs at least two options, treated as short text.`);
@@ -247,7 +247,7 @@ export function validateResponse(
         if (typeof v !== "string") { errors[f.key] = "Must be text"; break; }
         const s = v.trim();
         const max = TEXT_LIMITS[f.type]!;
-        if (s.length > max) { errors[f.key] = `Keep it under ${max.toLocaleString("en-AU")} characters`; break; }
+        if ([...s].length > max) { errors[f.key] = `Keep it under ${max.toLocaleString("en-AU")} characters`; break; }
         if (f.type === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) errors[f.key] = "Not a valid email address";
         if (f.type === "phone" && !/^[0-9+() .-]+$/.test(s)) errors[f.key] = "Use digits, spaces and + ( ) - only";
         break;
@@ -273,7 +273,8 @@ export function validateResponse(
         if (typeof v !== "string" || !(f.options ?? []).includes(v)) errors[f.key] = "Not one of the available options";
         break;
       case "multi_choice": {
-        const vals = Array.isArray(v) ? v : [v];
+        if (!Array.isArray(v)) { errors[f.key] = "Contains an unavailable option"; break; }
+        const vals = v;
         if (vals.some((x) => typeof x !== "string" || !(f.options ?? []).includes(x))) errors[f.key] = "Contains an unavailable option";
         else if (new Set(vals).size !== vals.length) errors[f.key] = "An option is picked twice";
         break;
@@ -293,7 +294,8 @@ export function answersForSubmit(schema: FormSchema, answers: Record<string, unk
     const v = answers[f.key];
     if (isEmptyAnswer(v)) continue;
     if ((f.type === "number" || f.type === "rating") && typeof v === "string" && NUMBER_TEXT.test(v.trim())) out[f.key] = Number(v.trim());
-    else if (typeof v === "string") out[f.key] = v.trim();
+    // A choice is sent exactly as the form offers it (the database compares it with the options as stored).
+    else if (typeof v === "string" && f.type !== "single_choice") out[f.key] = v.trim();
     else out[f.key] = v;
   }
   return out;
@@ -325,8 +327,9 @@ const FIELD_KEY = /^[a-z][a-z0-9_]{0,59}$/;
  * A form as the server hands it out (the definition stored in surveys.questions, or the copy a request or
  * response keeps), taken exactly as stored: no repairs. Null when it breaks any rule of the database's
  * _form_definition_check (1 to 100 fields; unique snake_case keys; a label and a known type; a choice with at
- * least two non-blank text options; min/max numbers where given, max not below min; a rating scale of whole
- * numbers at most 10 steps wide), because answers to it would be refused. Repairing it here instead would show
+ * least two distinct, non-blank text options without whitespace around them; min/max numbers below 1e12 either way
+ * where given, max not below min; a rating scale of whole numbers at most 10 steps wide), because answers to it
+ * would be refused. Repairing it here instead would show
  * a different form from the one the database checks the answers against.
  */
 export function fillableSchema(raw: { title?: unknown; description?: unknown; fields?: unknown } | null | undefined): FormSchema | null {
@@ -349,9 +352,11 @@ export function fillableSchema(raw: { title?: unknown; description?: unknown; fi
     let options: string[] | undefined;
     if (CHOICE_TYPES.includes(type as FieldType)) {
       if (!Array.isArray(f.options) || f.options.length < 2
-          || f.options.some((o) => typeof o !== "string" || !o.trim())) return null;
+          || f.options.some((o) => typeof o !== "string" || !o.trim() || o.trim() !== o)
+          || new Set(f.options).size !== f.options.length) return null;
       options = f.options as string[];
     }
+    if (Math.abs(min ?? 0) >= 1e12 || Math.abs(max ?? 0) >= 1e12) return null;
     if (type === "number" && min !== undefined && max !== undefined && max < min) return null;
     if (type === "rating") {
       min = min ?? 1; max = max ?? 5;
@@ -370,6 +375,33 @@ export function fillableSchema(raw: { title?: unknown; description?: unknown; fi
   const title = typeof raw.title === "string" && raw.title.trim() ? raw.title.trim() : "Form";
   const description = typeof raw.description === "string" && raw.description.trim() ? raw.description.trim() : undefined;
   return { version: FORM_SCHEMA_VERSION, title, description, fields };
+}
+
+/**
+ * A stored copy of a form, for showing the answers saved against it. The form as it was answered when it passes the
+ * rules above; otherwise (older copies) each field as stored, its key never changed, so every answer stays under the
+ * question it was given for. Null when there is nothing to show.
+ */
+export function displaySchema(raw: { title?: unknown; description?: unknown; fields?: unknown } | null | undefined): FormSchema | null {
+  const strict = fillableSchema(raw);
+  if (strict) return strict;
+  if (!raw || !Array.isArray(raw.fields)) return null;
+  const fields: FormField[] = [];
+  for (const rf of raw.fields) {
+    if (!rf || typeof rf !== "object" || Array.isArray(rf)) continue;
+    const f = rf as Record<string, unknown>;
+    if (typeof f.key !== "string" || !f.key) continue;
+    const type = typeof f.type === "string" && (FIELD_TYPES as readonly string[]).includes(f.type) ? (f.type as FieldType) : "short_text";
+    fields.push({
+      key: f.key,
+      label: typeof f.label === "string" && f.label.trim() ? f.label.trim() : f.key,
+      type, required: f.required === true, clinical: f.clinical === true,
+      options: Array.isArray(f.options) ? f.options.filter((o): o is string => typeof o === "string") : undefined,
+    });
+  }
+  if (fields.length === 0) return null;
+  const title = typeof raw.title === "string" && raw.title.trim() ? raw.title.trim() : "Form";
+  return { version: FORM_SCHEMA_VERSION, title, fields };
 }
 
 /** Plain words for the database's refusals when answers are saved or a form is sent. */
@@ -398,7 +430,7 @@ export function formSaveError(e: unknown): string {
     form_already_answered: "You’ve already answered this form — thank you.",
     form_request_cancelled: "Your provider withdrew this form, so there’s nothing to send.",
     rate_limited: "Too many forms saved in the last hour — try again later.",
-    family_contact_sees_another_record: "This contact’s app login opens a different participant’s record, so they wouldn’t see the form there.",
+    recipient_sees_another_record: "That person’s app login opens a different record, so they wouldn’t see this form there.",
   };
   return map[msg] ?? (msg || "Something went wrong — try again.");
 }

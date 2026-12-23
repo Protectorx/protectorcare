@@ -155,7 +155,7 @@ create policy form_requests_read on public.form_requests for select to authentic
 -- and other Unicode spaces), so "blank" means the same here as in the browser.
 create or replace function public._form_trim(_s text)
 returns text
-language sql immutable
+language sql stable
 set search_path to 'public', 'pg_catalog'
 as $$
   select regexp_replace(_s,
@@ -165,9 +165,10 @@ $$;
 revoke all on function public._form_trim(text) from public, anon, authenticated;
 
 -- A form definition every response can be checked against, with nothing left to repair: a list of 1 to 100 fields,
--- each an object with a unique snake_case key, a label and a known type; a choice field with at least two options,
--- each non-blank text; min and max, where given, numbers, with max not below min; a rating's scale (1 to 5 unless
--- given) whole numbers, at most 10 steps wide. src/lib/form-schema.ts (fillableSchema) applies the same rules, so the
+-- each an object with a unique snake_case key (text), a label and a known type; a choice field with at least two
+-- options, each non-blank text without whitespace around it, none repeated; min and max, where given, numbers smaller
+-- than 1e12 either way, with max not below min; a rating's scale (1 to 5 unless given) whole numbers, at most 10
+-- steps wide. src/lib/form-schema.ts (fillableSchema) applies the same rules, so the
 -- screens offer only forms the database accepts. Returns the keys; raises form_definition_invalid otherwise.
 create or replace function public._form_definition_check(_fields jsonb)
 returns text[]
@@ -184,8 +185,9 @@ begin
     if jsonb_typeof(f) <> 'object' then raise exception 'form_definition_invalid'; end if;
     k := f ->> 'key';
     t := f ->> 'type';
-    if k is null or k !~ '^[a-z][a-z0-9_]{0,59}$' or k = any (v_keys)
-       or t is null or t not in ('short_text', 'long_text', 'number', 'date', 'yes_no', 'single_choice',
+    if jsonb_typeof(f -> 'key') is distinct from 'string' or jsonb_typeof(f -> 'type') is distinct from 'string'
+       or k !~ '^[a-z][a-z0-9_]{0,59}$' or k = any (v_keys)
+       or t not in ('short_text', 'long_text', 'number', 'date', 'yes_no', 'single_choice',
                                  'multi_choice', 'rating', 'email', 'phone')
        or jsonb_typeof(f -> 'label') is distinct from 'string' or public._form_trim(f ->> 'label') = ''
        or (f ? 'required' and jsonb_typeof(f -> 'required') not in ('boolean', 'null')) then
@@ -194,7 +196,9 @@ begin
     if t in ('single_choice', 'multi_choice')
        and (jsonb_typeof(f -> 'options') is distinct from 'array' or jsonb_array_length(f -> 'options') < 2
             or exists (select 1 from jsonb_array_elements(f -> 'options') o
-                        where jsonb_typeof(o) <> 'string' or public._form_trim(o #>> '{}') = '')) then
+                        where jsonb_typeof(o) <> 'string' or public._form_trim(o #>> '{}') = ''
+                           or public._form_trim(o #>> '{}') <> (o #>> '{}'))
+            or (select count(distinct o #>> '{}') from jsonb_array_elements(f -> 'options') o) <> jsonb_array_length(f -> 'options')) then
       raise exception 'form_definition_invalid';
     end if;
     if (f ? 'min' and jsonb_typeof(f -> 'min') not in ('number', 'null'))
@@ -203,6 +207,7 @@ begin
     end if;
     lo := case when jsonb_typeof(f -> 'min') = 'number' then (f ->> 'min')::numeric end;
     hi := case when jsonb_typeof(f -> 'max') = 'number' then (f ->> 'max')::numeric end;
+    if abs(coalesce(lo, 0)) >= 1e12 or abs(coalesce(hi, 0)) >= 1e12 then raise exception 'form_definition_invalid'; end if;
     if t = 'number' and lo is not null and hi is not null and hi < lo then raise exception 'form_definition_invalid'; end if;
     if t = 'rating' then
       lo := coalesce(lo, 1); hi := coalesce(hi, 5);
@@ -361,14 +366,14 @@ as $$
 $$;
 revoke all on function public._form_fillable(uuid, uuid) from public, anon, authenticated;
 
--- A shift a worker may file a form on: not cancelled, and from a week before it to the day after it (the
--- organisation's own date). Staff are not held to this.
+-- A shift a worker may file a form on: not cancelled or called in sick (the statuses the rest of the schema treats as
+-- not live), dated from a week ago to tomorrow (the organisation's own date). Staff are not held to this.
 create or replace function public._form_worker_shift_current(_tenant uuid, _shift_date date, _status text)
 returns boolean
 language sql stable
 set search_path to 'public', 'pg_catalog'
 as $$
-  select coalesce(_status, '') not in ('cancelled', 'canceled')
+  select coalesce(_status, '') not in ('cancelled', 'canceled', 'sick')
      and _shift_date between (now() at time zone public.tenant_tz(_tenant))::date - 7
                          and (now() at time zone public.tenant_tz(_tenant))::date + 1;
 $$;
@@ -440,6 +445,29 @@ grant execute on function public.form_submit(uuid, uuid, jsonb, uuid) to authent
 comment on function public.form_submit(uuid, uuid, jsonb, uuid) is
   'Fill in a published form about a client (optionally on one of the client''s shifts). Staff: any client and shift of their organisation. A worker: a client they have a care relationship with (is_my_client) and only their own shift. Office readers and auditors are refused. Returns the response id.';
 
+-- The record a login opens in the phone portal, chosen exactly as _mportal_viewer chooses it: its own participant
+-- record if it has one that is not suspended (the oldest), otherwise its newest valid family contact row. A form sent
+-- to someone whose login opens a different record would never be seen there.
+create or replace function public._form_portal_record(_login uuid, out vclient uuid, out vfamily uuid)
+language plpgsql stable
+set search_path to 'public', 'pg_catalog'
+as $$
+begin
+  select cl.id into vclient
+    from public.clients cl
+   where cl.user_id = _login and cl.deleted_at is null and not public._client_portal_suspended(_login)
+   order by cl.created_at limit 1;
+  if vclient is not null then return; end if;
+  select fu.id, fu.client_id into vfamily, vclient
+    from public.family_portal_users fu
+   where fu.user_id = _login and coalesce(fu.is_active, true) and fu.revoked_at is null
+     and fu.client_id is not null and coalesce(fu.approval_status, 'approved') = 'approved'
+     and (fu.expires_at is null or fu.expires_at > now())
+   order by fu.created_at desc limit 1;
+end;
+$$;
+revoke all on function public._form_portal_record(uuid) from public, anon, authenticated;
+
 -- ── web: staff send a form to the participant or a family contact ─────────────────────────────────────────────────
 create or replace function public.form_send_request(
   _survey_id uuid, _client_id uuid, _family_portal_user_id uuid default null,
@@ -449,7 +477,7 @@ language plpgsql security definer
 set search_path to 'public', 'pg_catalog'
 as $$
 declare v_uid uuid := auth.uid(); v_tenant uuid; c record; v_family uuid; v_family_login uuid; v_snapshot jsonb;
-        v_id uuid; v_msg text; v_today date; v_login uuid; v_link text;
+        v_id uuid; v_msg text; v_today date; v_login uuid; v_link text; v_rec record;
 begin
   if v_uid is null then raise exception 'not_permitted' using errcode = '42501'; end if;
   v_tenant := public.get_user_tenant_id(v_uid);
@@ -467,21 +495,20 @@ begin
        and coalesce(fu.is_active, true) and fu.revoked_at is null and coalesce(fu.approval_status, 'approved') = 'approved'
        and (fu.expires_at is null or fu.expires_at > now());
     if v_family is null then raise exception 'family_contact_not_found'; end if;
-    -- The portal opens one record per login (_mportal_viewer: a participant record first, then the newest valid
-    -- family record). A form sent to a contact whose login opens another record would never be seen.
-    if v_family_login is not null
-       and (exists (select 1 from public.clients cl where cl.user_id = v_family_login and cl.deleted_at is null)
-            or exists (select 1 from public.family_portal_users o
-                        where o.user_id = v_family_login and o.id <> v_family and o.client_id is not null
-                          and coalesce(o.is_active, true) and o.revoked_at is null
-                          and coalesce(o.approval_status, 'approved') = 'approved'
-                          and (o.expires_at is null or o.expires_at > now())
-                          and o.created_at > (select x.created_at from public.family_portal_users x where x.id = v_family))) then
-      raise exception 'family_contact_sees_another_record';
+  end if;
+
+  -- The portal opens one record per login (_form_portal_record). Refused when the recipient's login opens a different
+  -- one now; a login that opens nothing yet (not signed in, or suspended) is sent to, and sees it once it can.
+  v_login := case when v_family is null then c.user_id else v_family_login end;
+  if v_login is not null then
+    select * into v_rec from public._form_portal_record(v_login);
+    if v_rec.vclient is not null
+       and (v_rec.vclient is distinct from _client_id or v_rec.vfamily is distinct from v_family) then
+      raise exception 'recipient_sees_another_record';
     end if;
   end if;
 
-  v_msg := nullif(btrim(coalesce(_message, '')), '');
+  v_msg := nullif(public._form_trim(coalesce(_message, '')), '');
   if length(v_msg) > 1000 then raise exception 'message_too_long'; end if;
   v_today := (now() at time zone public.tenant_tz(v_tenant))::date;
   if _due_on is not null and (_due_on < v_today or _due_on > v_today + 366) then raise exception 'invalid_due_date'; end if;
@@ -501,7 +528,6 @@ begin
   end;
 
   -- The recipient's portal inbox, when they have a login.
-  v_login := case when v_family is null then c.user_id else v_family_login end;
   v_link := case when v_family is null then '/m/p/forms' else '/m/f/forms' end;
   if v_login is not null then
     insert into public.notifications (tenant_id, user_id, title, message, type, link)

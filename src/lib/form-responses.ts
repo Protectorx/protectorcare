@@ -1,6 +1,6 @@
 // Filled-in forms (public.form_responses) as the staff screens show them: the row shape, the copy of the
 // form kept with it, and who answered.
-import { validateFormSchema, type FormSchema } from "@/lib/form-schema";
+import { displaySchema, type FormSchema } from "@/lib/form-schema";
 
 export type Answers = Record<string, unknown>;
 
@@ -13,9 +13,9 @@ export interface FamilyContact { id: string; name: string; relationship: string 
 
 export const RESPONDENT_KIND_LABEL: Record<string, string> = { staff: "Staff", worker: "Worker", participant: "Participant", family: "Family" };
 
-/** A form copy as stored with a response, for showing it (lenient: it was checked when it was answered). */
+/** A form copy as stored with a response, for showing its answers (keys exactly as stored; see displaySchema). */
 export const viewSchema = (snap: ResponseRow["form_snapshot"]): FormSchema | null =>
-  validateFormSchema({ title: snap?.title ?? "Form", description: snap?.description, fields: snap?.fields }).schema;
+  displaySchema({ title: snap?.title ?? "Form", description: snap?.description, fields: snap?.fields });
 
 export function respondentName(r: ResponseRow, names: Record<string, string>, family: FamilyContact[]): string {
   if (r.respondent_kind === "family") return family.find((f) => f.id === r.family_portal_user_id)?.name ?? "Family contact";

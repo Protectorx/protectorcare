@@ -6,13 +6,16 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { usePortal } from "@/components/mobile/PortalLayout";
 import { usePortalAction, usePortalForms, type PortalFormOpen } from "@/hooks/use-mobile-portal";
-import { answersForSubmit, fillableSchema, validateFormSchema, validateResponse } from "@/lib/form-schema";
+import { answersForSubmit, displaySchema, fillableSchema, validateResponse } from "@/lib/form-schema";
 import { shortDate } from "@/lib/mobile-portal";
 import { MobileAnswers, MobileFormFields } from "@/components/mobile/FormFields";
 import { LoadFail, Spinner, caps, h1, muted, rowBtn, ruled, sub } from "./ui";
 
-/** The day a timestamp falls on here (not in UTC, which is the day before for a morning in Australia). */
-const localDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA");
+/** The day a timestamp falls on here, as YYYY-MM-DD (not in UTC, which is the day before for a morning in Australia). */
+const localDay = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 
 export default function Forms() {
   const ctx = usePortal();
@@ -51,7 +54,7 @@ export default function Forms() {
             <div style={ruled}>
               <div style={{ ...caps, marginBottom: 4 }}>Sent</div>
               {q.data.answered.map((a) => {
-                const schema = validateFormSchema({ title: a.title, fields: a.fields }).schema;
+                const schema = displaySchema({ title: a.title, fields: a.fields });
                 return (
                   <div key={a.id} style={{ borderBottom: "1px solid var(--color-neutral-300)" }}>
                     <button type="button" style={{ ...rowBtn, borderBottom: 0 }} aria-expanded={shown === a.id}

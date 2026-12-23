@@ -57,10 +57,11 @@
 --
 -- HAND EDIT (20261223120500_forms_capture_answers; the generator is not in the repository): form definitions
 -- (public.surveys) are written by staff only: three RESTRICTIVE surveys_staff_* policies refuse any other login an
--- insert, update or delete. 28 letters of 10 surveys probes (3272-3275, 3277-3279, 3281-3283) changed, every one a
--- refusal where there was a write: the partner, worker_a and viewer_a letters (the fifth, seventh and eighth) of the
--- tenant A probes to 'k' (insert, upsert) or 'z' (update), and worker_b's letter (the fifteenth) of 3274 to 'k'. Staff
--- letters are unchanged. The new tables form_responses and form_requests grant client roles SELECT only, so they add
+-- insert, update or delete. 28 letters of 10 surveys probes (3272-3275, 3277-3279, 3281-3283) changed, each to a
+-- refusal: the partner, worker_a and viewer_a letters (the fifth, seventh and eighth) of the tenant A probes to 'k'
+-- (insert, upsert) or 'z' (update), and worker_b's letter (the fifteenth) of 3274 to 'k'. 19 of them were writes ('o'
+-- or 'T'); the other 9 were already refused by another guard and are now refused first by surveys_staff_* (3275 'r',
+-- 3277 and 3281 't'), whose own letters manager_a and company_admin_a still show. Staff letters are unchanged. The new tables form_responses and form_requests grant client roles SELECT only, so they add
 -- no write probes.
 --
 -- How a write is judged (FIXES7 L1): every write runs in the shape a client sends it - no RETURNING that reads the row

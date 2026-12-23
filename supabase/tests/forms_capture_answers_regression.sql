@@ -19,7 +19,7 @@
 --      non-object; what is stored is trimmed and typed; the form's response count goes up; a broken definition is
 --      refused
 --   P  the portal: staff send a form to the participant or to one family contact (not another client's, not a
---      revoked one, not one whose login opens a different record in the portal); the recipient's login is notified; one open request per form and recipient; each recipient
+--      revoked one, not one whose login opens a different record in the portal, as _mportal_viewer picks it); the recipient's login is notified; one open request per form and recipient; each recipient
 --      lists and answers only their own requests, once, against the copy that was sent (a later edit of the form
 --      does not change it); cancelled requests cannot be answered; the sender is told; a worker, a viewer and
 --      another organisation's staff cannot send or cancel
@@ -142,7 +142,7 @@ begin
   v_today := (now() at time zone public.tenant_tz(t))::date;
 
   foreach k in array array['mgr', 'w1', 'w2', 'unlinked', 'viewer', 'auditor', 'mgr_aud', 'part', 'fam', 'fam2', 'fam_rev',
-                            'outsider', 'part2', 'fam_multi']
+                            'outsider', 'part2', 'fam_multi', 'fam_multi2']
   loop
     insert into fc_ids values (k, gen_random_uuid());
     insert into auth.users (id, aud, role, email, created_at, updated_at)
@@ -161,7 +161,7 @@ begin
     (pg_temp.fc('unlinked'), 'employee'), (pg_temp.fc('viewer'), 'viewer'), (pg_temp.fc('auditor'), 'auditor'),
     (pg_temp.fc('mgr_aud'), 'manager'), (pg_temp.fc('mgr_aud'), 'auditor'), (pg_temp.fc('part'), 'client'),
     (pg_temp.fc('fam'), 'family'), (pg_temp.fc('fam2'), 'family'), (pg_temp.fc('outsider'), 'manager'),
-    (pg_temp.fc('part2'), 'client'), (pg_temp.fc('fam_multi'), 'family');
+    (pg_temp.fc('part2'), 'client'), (pg_temp.fc('fam_multi'), 'family'), (pg_temp.fc('fam_multi2'), 'family');
 
   insert into fc_ids values ('e1', gen_random_uuid()), ('e2', gen_random_uuid()), ('eo', gen_random_uuid());
   insert into public.employees (id, tenant_id, full_name, user_id, is_active) values
@@ -171,12 +171,14 @@ begin
 
   -- c1: the participant w1 visits (and who has a portal login); c2: nobody w1 visits; co: another organisation's
   insert into fc_ids values ('c1', gen_random_uuid()), ('c2', gen_random_uuid()), ('co', gen_random_uuid()),
-                            ('c_del', gen_random_uuid());
-  insert into public.clients (id, tenant_id, name, segment, status, user_id, deleted_at) values
-    (pg_temp.fc('c1'), t, 'FC Dana', 'ndis', 'active', pg_temp.fc('part'), null),
-    (pg_temp.fc('c2'), t, 'FC Eli', 'ndis', 'active', pg_temp.fc('part2'), null),
-    (pg_temp.fc('co'), o, 'FC Fay', 'ndis', 'active', null, null),
-    (pg_temp.fc('c_del'), t, 'FC Gone', 'ndis', 'inactive', null, now());
+                            ('c_del', gen_random_uuid()), ('c4', gen_random_uuid());
+  insert into public.clients (id, tenant_id, name, segment, status, user_id, deleted_at, created_at) values
+    (pg_temp.fc('c1'), t, 'FC Dana', 'ndis', 'active', pg_temp.fc('part'), null, now() - interval '3 days'),
+    (pg_temp.fc('c2'), t, 'FC Eli', 'ndis', 'active', pg_temp.fc('part2'), null, now() - interval '2 days'),
+    (pg_temp.fc('co'), o, 'FC Fay', 'ndis', 'active', null, null, now()),
+    (pg_temp.fc('c_del'), t, 'FC Gone', 'ndis', 'inactive', null, now(), now()),
+    -- the same login on a newer record: the portal opens the oldest (c2), so c4's participant forms would go unseen
+    (pg_temp.fc('c4'), t, 'FC Eli (second record)', 'ndis', 'active', pg_temp.fc('part2'), null, now() - interval '1 day');
 
   insert into fc_ids values ('fu', gen_random_uuid()), ('fu2', gen_random_uuid()), ('fu_rev', gen_random_uuid());
   insert into public.family_portal_users (id, tenant_id, client_id, email, name, relationship, is_active, user_id, revoked_at)
@@ -190,11 +192,17 @@ begin
   values (pg_temp.fc('fu_m_old'), t, pg_temp.fc('c2'), 'multi-a@fc.test', 'FC Mo', 'Father', true, pg_temp.fc('fam_multi'), now() - interval '2 days'),
          (pg_temp.fc('fu_m_new'), t, pg_temp.fc('c1'), 'multi-b@fc.test', 'FC Mo', 'Father', true, pg_temp.fc('fam_multi'), now() - interval '1 day'),
          (pg_temp.fc('fu_p'), t, pg_temp.fc('c2'), 'dana@fc.test', 'FC Dana', 'Sister', true, pg_temp.fc('part'), now());
+  -- a login whose newer contact row was revoked: the portal opens the older, valid one
+  insert into fc_ids values ('fu_m2_old', gen_random_uuid()), ('fu_m2_new', gen_random_uuid());
+  insert into public.family_portal_users (id, tenant_id, client_id, email, name, relationship, is_active, user_id, created_at, revoked_at)
+  values (pg_temp.fc('fu_m2_old'), t, pg_temp.fc('c2'), 'multi2-a@fc.test', 'FC Lee', 'Aunt', true, pg_temp.fc('fam_multi2'), now() - interval '2 days', null),
+         (pg_temp.fc('fu_m2_new'), t, pg_temp.fc('c1'), 'multi2-b@fc.test', 'FC Lee', 'Aunt', true, pg_temp.fc('fam_multi2'), now() - interval '1 day', now());
 
   -- shifts: s1 w1 with c1; s2 w2 with c1; s3 nobody... with c2; so another organisation's
   insert into fc_ids values ('s1', gen_random_uuid()), ('s2', gen_random_uuid()), ('s3', gen_random_uuid()),
                             ('so', gen_random_uuid()), ('s_old', gen_random_uuid()), ('s_canc', gen_random_uuid()),
-                            ('s_del', gen_random_uuid());
+                            ('s_del', gen_random_uuid()), ('s_m7', gen_random_uuid()), ('s_m8', gen_random_uuid()),
+                            ('s_p1', gen_random_uuid()), ('s_p2', gen_random_uuid()), ('s_sick', gen_random_uuid());
   insert into public.client_shifts (id, tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, service_type) values
     (pg_temp.fc('s1'), t, pg_temp.fc('c1'), pg_temp.fc('e1'), v_today, '09:00', '11:00', 'scheduled', 'Community access'),
     (pg_temp.fc('s2'), t, pg_temp.fc('c1'), pg_temp.fc('e2'), v_today + 1, '09:00', '11:00', 'scheduled', 'Community access'),
@@ -203,7 +211,13 @@ begin
     -- w1's shifts that are not current: a month ago, cancelled today, and one with a deleted client
     (pg_temp.fc('s_old'), t, pg_temp.fc('c1'), pg_temp.fc('e1'), v_today - 30, '09:00', '11:00', 'completed', 'Community access'),
     (pg_temp.fc('s_canc'), t, pg_temp.fc('c1'), pg_temp.fc('e1'), v_today, '13:00', '14:00', 'cancelled', 'Community access'),
-    (pg_temp.fc('s_del'), t, pg_temp.fc('c_del'), pg_temp.fc('e1'), v_today, '15:00', '16:00', 'scheduled', 'Community access');
+    (pg_temp.fc('s_del'), t, pg_temp.fc('c_del'), pg_temp.fc('e1'), v_today, '15:00', '16:00', 'scheduled', 'Community access'),
+    -- the window's edges (a week ago and tomorrow are in; a day further either way is out), and a sick call today
+    (pg_temp.fc('s_m7'), t, pg_temp.fc('c1'), pg_temp.fc('e1'), v_today - 7, '09:00', '10:00', 'completed', 'Community access'),
+    (pg_temp.fc('s_m8'), t, pg_temp.fc('c1'), pg_temp.fc('e1'), v_today - 8, '09:00', '10:00', 'completed', 'Community access'),
+    (pg_temp.fc('s_p1'), t, pg_temp.fc('c1'), pg_temp.fc('e1'), v_today + 1, '16:00', '17:00', 'scheduled', 'Community access'),
+    (pg_temp.fc('s_p2'), t, pg_temp.fc('c1'), pg_temp.fc('e1'), v_today + 2, '16:00', '17:00', 'scheduled', 'Community access'),
+    (pg_temp.fc('s_sick'), t, pg_temp.fc('c1'), pg_temp.fc('e1'), v_today, '18:00', '19:00', 'sick', 'Community access');
 
   -- forms: f1 published; f_draft unpublished; f_del published but deleted; f_o another organisation's; f_bad broken
   insert into fc_ids values ('f1', gen_random_uuid()), ('f_draft', gen_random_uuid()), ('f_del', gen_random_uuid()),
@@ -397,6 +411,12 @@ begin
     ('D16 a rating 0 to 100',            '[{"key":"a","label":"A","type":"rating","min":0,"max":100}]'),
     ('D17 a rating of halves',           '[{"key":"a","label":"A","type":"rating","min":1.5,"max":5}]'),
     ('D18 a rating 5 to 5',              '[{"key":"a","label":"A","type":"rating","min":5,"max":5}]'),
+    ('D22 a key that is not text',      '[{"key":true,"label":"A","type":"short_text"}]'),
+    ('D23 a type that is not text',     '[{"key":"a","label":"A","type":["short_text"]}]'),
+    ('D24 an option with spaces around it', '[{"key":"a","label":"A","type":"single_choice","options":[" One","Two"]}]'),
+    ('D25 a repeated option',           '[{"key":"a","label":"A","type":"multi_choice","options":["One","One"]}]'),
+    ('D26 a bound of 1e12',             '[{"key":"a","label":"A","type":"number","max":1000000000000}]'),
+    ('D27 a bound beyond any number',   '[{"key":"a","label":"A","type":"number","min":-1e400}]'),
     ('D19 101 fields',                   (select jsonb_agg(jsonb_build_object('key', 'f' || g, 'label', 'F' || g, 'type', 'short_text'))::text
                                             from generate_series(1, 101) g))
   ) p(name, fields) loop
@@ -542,15 +562,23 @@ begin
 
   -- a contact whose login opens a different record in the portal would never see the form
   perform pg_temp.fc_expect('P33 a contact row the login does not open (it opens a newer one)', pg_temp.fc_run(pg_temp.fc('mgr'), 'authenticated', format(
-    $q$select public.form_send_request(%L, %L, %L)$q$, pg_temp.fc('f1'), pg_temp.fc('c2'), pg_temp.fc('fu_m_old'))), 'err:family_contact_sees_another_record');
+    $q$select public.form_send_request(%L, %L, %L)$q$, pg_temp.fc('f1'), pg_temp.fc('c2'), pg_temp.fc('fu_m_old'))), 'err:recipient_sees_another_record');
   perform pg_temp.fc_prefix('P34 the contact row the login opens', pg_temp.fc_run(pg_temp.fc('mgr'), 'authenticated', format(
     $q$select public.form_send_request(%L, %L, %L)$q$, pg_temp.fc('f1'), pg_temp.fc('c1'), pg_temp.fc('fu_m_new'))), 'ok:');
   v := pg_temp.fc_run(pg_temp.fc('fam_multi'), 'authenticated', 'select jsonb_array_length(public.mportal_forms() -> ''open'')::text');
   perform pg_temp.fc_expect('P34 and that login sees it', v, 'ok:1');
   perform pg_temp.fc_expect('P35 a contact row whose login is a participant''s', pg_temp.fc_run(pg_temp.fc('mgr'), 'authenticated', format(
-    $q$select public.form_send_request(%L, %L, %L)$q$, pg_temp.fc('f1'), pg_temp.fc('c2'), pg_temp.fc('fu_p'))), 'err:family_contact_sees_another_record');
-  v := pg_temp.fc_run(pg_temp.fc('part2'), 'authenticated', 'select jsonb_array_length(public.mportal_forms() -> ''open'')::text');
-  perform pg_temp.fc_expect('P36 a participant stamped into the organisation still lists only their own', v, 'ok:0');
+    $q$select public.form_send_request(%L, %L, %L)$q$, pg_temp.fc('f1'), pg_temp.fc('c2'), pg_temp.fc('fu_p'))), 'err:recipient_sees_another_record');
+  perform pg_temp.fc_prefix('P36 staff send a form to a participant stamped into the organisation', pg_temp.fc_run(pg_temp.fc('mgr'), 'authenticated', format(
+    $q$select public.form_send_request(%L, %L)$q$, pg_temp.fc('f2'), pg_temp.fc('c2'))), 'ok:');
+  v := pg_temp.fc_run(pg_temp.fc('part2'), 'authenticated', 'select (public.mportal_forms() -> ''open'' -> 0 ->> ''title'') || ''|'' || jsonb_array_length(public.mportal_forms() -> ''open'')');
+  perform pg_temp.fc_expect('P36 and they list exactly that one', v, 'ok:FC Consent check|1');
+  perform pg_temp.fc_prefix('P37 a contact row whose newer row was revoked is still reachable', pg_temp.fc_run(pg_temp.fc('mgr'), 'authenticated', format(
+    $q$select public.form_send_request(%L, %L, %L)$q$, pg_temp.fc('f1'), pg_temp.fc('c2'), pg_temp.fc('fu_m2_old'))), 'ok:');
+  v := pg_temp.fc_run(pg_temp.fc('fam_multi2'), 'authenticated', 'select jsonb_array_length(public.mportal_forms() -> ''open'')::text');
+  perform pg_temp.fc_expect('P37 and that login sees it', v, 'ok:1');
+  perform pg_temp.fc_expect('P38 a participant record the login does not open (it opens an older one)', pg_temp.fc_run(pg_temp.fc('mgr'), 'authenticated', format(
+    $q$select public.form_send_request(%L, %L)$q$, pg_temp.fc('f1'), pg_temp.fc('c4'))), 'err:recipient_sees_another_record');
 end $$;
 
 -- ── M: the worker app ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -602,7 +630,10 @@ begin
     ('M12 a revoked session',            'fc-token-rev', 's1',     'f1',   'err:Invalid or expired session'),
     ('M13 a month-old shift',            'fc-token-w1',  's_old',  'f1',   'err:Shift not found for this worker'),
     ('M14 a cancelled shift',            'fc-token-w1',  's_canc', 'f1',   'err:Shift not found for this worker'),
-    ('M15 a shift whose client was deleted', 'fc-token-w1', 's_del', 'f1', 'err:Shift not found for this worker')
+    ('M15 a shift whose client was deleted', 'fc-token-w1', 's_del', 'f1', 'err:Shift not found for this worker'),
+    ('M19 a shift called in sick',       'fc-token-w1',  's_sick', 'f1',   'err:Shift not found for this worker'),
+    ('M20 a shift eight days ago',       'fc-token-w1',  's_m8',   'f1',   'err:Shift not found for this worker'),
+    ('M21 a shift the day after tomorrow','fc-token-w1', 's_p2',   'f1',   'err:Shift not found for this worker')
   ) p(name, token, shift, form, want) loop
     perform pg_temp.fc_expect(probe.name, pg_temp.fc_run(null, 'anon', format(
       $q$select public.worker_mobile_submit_form(%L, %L, %L, '{"visit_summary":"x"}')::text$q$,
@@ -614,6 +645,12 @@ begin
     $q$select public.worker_mobile_get_forms('fc-token-w1', %L)::text$q$, pg_temp.fc('s_del'))), 'err:Shift not found for this worker');
   perform pg_temp.fc_expect('M18 nor with an expired session', pg_temp.fc_run(null, 'anon', format(
     $q$select public.worker_mobile_get_forms('fc-token-old', %L)::text$q$, pg_temp.fc('s1'))), 'err:Invalid or expired session');
+  perform pg_temp.fc_prefix('M22 a shift a week ago is in the window', pg_temp.fc_run(null, 'anon', format(
+    $q$select public.worker_mobile_submit_form('fc-token-w1', %L, %L, '{"visit_summary":"Late note"}') ->> 'id'$q$, pg_temp.fc('s_m7'), pg_temp.fc('f1'))), 'ok:');
+  perform pg_temp.fc_prefix('M23 a shift tomorrow is in the window', pg_temp.fc_run(null, 'anon', format(
+    $q$select public.worker_mobile_submit_form('fc-token-w1', %L, %L, '{"visit_summary":"Pre-visit check"}') ->> 'id'$q$, pg_temp.fc('s_p1'), pg_temp.fc('f1'))), 'ok:');
+  perform pg_temp.fc_expect('M24 the web refuses a worker''s sick shift too', pg_temp.fc_run(pg_temp.fc('w1'), 'authenticated', format(
+    $q$select public.form_submit(%L, %L, '{"visit_summary":"x"}'::jsonb, %L)$q$, pg_temp.fc('f1'), pg_temp.fc('c1'), pg_temp.fc('s_sick'))), 'err:shift_not_found');
 end $$;
 
 -- ── R / Q: who reads what ─────────────────────────────────────────────────────────────────────────────────────────
@@ -703,17 +740,28 @@ begin
     $q$update public.surveys set is_published = true where id = %L$q$, pg_temp.fc('f_draft'))), 'rows:1');
   perform pg_temp.fc_expect('G8 a worker still reads the forms', pg_temp.fc_count(pg_temp.fc('w1'), format(
     $q$select count(*)::text from public.surveys where id = %L$q$, pg_temp.fc('f1'))), '1');
-  perform pg_temp.fc_expect('G9 staff cannot publish a form nobody could answer', pg_temp.fc_try(pg_temp.fc('mgr'), 'authenticated', format(
-    $q$insert into public.surveys (tenant_id, title, questions, is_published, status) values (%L, 'Broken', '[{"key":"a","label":"A","type":"single_choice","options":["Only"]}]', true, 'published')$q$,
-    pg_temp.fc('t'))), 'err:P0001');
+  perform pg_temp.fc_expect('G9 staff cannot publish a form nobody could answer', pg_temp.fc_run(pg_temp.fc('mgr'), 'authenticated', format(
+    $q$insert into public.surveys (tenant_id, title, questions, is_published, status) values (%L, 'Broken', '[{"key":"a","label":"A","type":"single_choice","options":["Only"]}]', true, 'published') returning id::text$q$,
+    pg_temp.fc('t'))), 'err:form_definition_invalid');
   perform pg_temp.fc_expect('G10 but can save it as a draft', pg_temp.fc_try(pg_temp.fc('mgr'), 'authenticated', format(
     $q$insert into public.surveys (tenant_id, title, questions) values (%L, 'Broken draft', '[{"key":"a","label":"A","type":"single_choice","options":["Only"]}]')$q$,
     pg_temp.fc('t'))), 'rows:1');
-  perform pg_temp.fc_expect('G11 nor break the questions of a published form', pg_temp.fc_try(pg_temp.fc('mgr'), 'authenticated', format(
-    $q$update public.surveys set questions = '[{"key":"a","label":"A","type":"rating","min":0,"max":100}]' where id = %L$q$, pg_temp.fc('f1'))), 'err:P0001');
+  perform pg_temp.fc_expect('G11 nor break the questions of a published form', pg_temp.fc_run(pg_temp.fc('mgr'), 'authenticated', format(
+    $q$update public.surveys set questions = '[{"key":"a","label":"A","type":"rating","min":0,"max":100}]' where id = %L returning id::text$q$, pg_temp.fc('f1'))), 'err:form_definition_invalid');
+  perform pg_temp.fc_expect('G16 nor through an upsert', pg_temp.fc_run(pg_temp.fc('mgr'), 'authenticated', format(
+    $q$insert into public.surveys (id, tenant_id, title, questions) values (%L, %L, 'x', '[]') on conflict (id) do update set questions = '[{"key":"a","label":"A","type":"signature"}]' returning id::text$q$,
+    pg_temp.fc('f1'), pg_temp.fc('t'))), 'err:form_definition_invalid');
+  perform pg_temp.fc_expect('G15 a published form that breaks the rules can still be unpublished', pg_temp.fc_try(pg_temp.fc('mgr'), 'authenticated', format(
+    $q$update public.surveys set is_published = false, status = 'draft' where id = %L$q$, pg_temp.fc('f_bad'))), 'rows:1');
   update public.surveys set is_published = false, status = 'draft' where id = pg_temp.fc('f_bad');
-  perform pg_temp.fc_expect('G12 nor publish a broken draft', pg_temp.fc_try(pg_temp.fc('mgr'), 'authenticated', format(
-    $q$update public.surveys set is_published = true where id = %L$q$, pg_temp.fc('f_bad'))), 'err:P0001');
+  perform pg_temp.fc_expect('G12 nor publish a broken draft', pg_temp.fc_run(pg_temp.fc('mgr'), 'authenticated', format(
+    $q$update public.surveys set is_published = true where id = %L returning id::text$q$, pg_temp.fc('f_bad'))), 'err:form_definition_invalid');
+  -- a broken form that was published and then deleted cannot come back by being undeleted
+  insert into fc_ids values ('f_del_bad', gen_random_uuid());
+  insert into public.surveys (id, tenant_id, title, questions, is_published, status, deleted_at)
+  values (pg_temp.fc('f_del_bad'), pg_temp.fc('t'), 'FC Deleted broken', '[{"key":"a","label":"A","type":"signature"}]', true, 'published', now());
+  perform pg_temp.fc_expect('G14 nor undelete a published form nobody could answer', pg_temp.fc_run(pg_temp.fc('mgr'), 'authenticated', format(
+    $q$update public.surveys set deleted_at = null where id = %L returning id::text$q$, pg_temp.fc('f_del_bad'))), 'err:form_definition_invalid');
   perform pg_temp.fc_expect('G13 a published form with a sound definition can still be edited', pg_temp.fc_try(pg_temp.fc('mgr'), 'authenticated', format(
     $q$update public.surveys set title = 'FC Home safety check (v2)' where id = %L$q$, pg_temp.fc('f1'))), 'rows:1');
 end $$;
@@ -733,7 +781,8 @@ begin
     from pg_proc p
    where p.pronamespace = 'public'::regnamespace
      and p.proname in ('_form_answers_check', '_form_definition_check', '_form_definition_ok', '_form_trim', '_form_snapshot',
-                       '_form_fillable', '_form_response_record', '_form_worker_shift_current', 'tg_surveys_published_definition')
+                       '_form_fillable', '_form_response_record', '_form_worker_shift_current', '_form_portal_record',
+                       'tg_surveys_published_definition')
      and (has_function_privilege('authenticated', p.oid, 'execute') or has_function_privilege('anon', p.oid, 'execute'));
   perform pg_temp.fc_expect('X2 the internal helpers are not executable by client roles', v, null);
 
@@ -762,7 +811,7 @@ begin
   for r in select msg from fc_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 200 then
+  if v_n is null or v_n < 240 then
     fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)), '[forms_capture_answers_regression.sql: the probe count message had a NULL part]');
   end if;
   if fails is distinct from '' then
