@@ -33,7 +33,7 @@
 --      client, kind, shift and recorder do not change; one entered in error does not change; marking it in error
 --      changes nothing else; an alert sent stays recorded; a row holds only its kind's values; a reading is not
 --      deleted or truncated, but goes with its client
---   G  catalogue: both tables RLS, auditor-blocked, select-only for clients, not truncatable by the service role; the
+--   G  catalogue: both tables RLS, row-audited, auditor-blocked, select-only for clients, not truncatable by the service role; the
 --      two phone functions are the only new anon-executable ones; the helpers are not client-callable; every new
 --      definer function pins its search_path
 
@@ -161,7 +161,7 @@ declare
 begin
   set local session_replication_role = replica;
   insert into ob_ids values ('t', t), ('tb', tb), ('tc', gen_random_uuid()), ('c6', gen_random_uuid()), ('cc', gen_random_uuid());
-  foreach k in array array['c1', 'c2', 'c5', 'cb', 'e1', 'e2', 'e3', 'eb', 's1', 's1b', 's1c', 's1old', 's2', 'sb'] loop
+  foreach k in array array['c1', 'c2', 'c5', 'cb', 'e1', 'e2', 'e3', 'eb', 's1', 's1b', 's1c', 's1old', 's2', 'sb', 's1y', 's1sick', 's1appr', 's1lock', 's_c5'] loop
     insert into ob_ids values (k, gen_random_uuid());
   end loop;
   insert into public.tenants (id, name, slug) values
@@ -169,12 +169,12 @@ begin
     (tb, 'OB Other', 'oc-' || substr(md5(random()::text), 1, 10)),
     (pg_temp.ob('tc'), 'OB Closing', 'od-' || substr(md5(random()::text), 1, 10));
   v_today := (now() at time zone coalesce(public.tenant_tz(t), 'Australia/Sydney'))::date;
-  foreach k in array array['mgr', 'adm', 'coord', 'coord2', 'w1', 'w2', 'w3', 'viewer', 'aud', 'mgraud', 'fam', 'mgrb', 'wb'] loop
+  foreach k in array array['mgr', 'adm', 'coord', 'coord2', 'w1', 'w2', 'w3', 'viewer', 'aud', 'mgraud', 'fam', 'mgrb', 'wb', 'coordx', 'coordb'] loop
     insert into ob_ids values (k, gen_random_uuid());
     insert into auth.users (id, aud, role, email, created_at, updated_at)
     values (pg_temp.ob(k), 'authenticated', 'authenticated', k || '-' || pg_temp.ob(k) || '@ob.test', now(), now());
     insert into public.profiles (id, tenant_id, full_name)
-    values (pg_temp.ob(k), case when k in ('mgrb', 'wb') then tb when k = 'fam' then null else t end, k)
+    values (pg_temp.ob(k), case when k in ('mgrb', 'wb', 'coordb') then tb when k = 'fam' then null else t end, k)
     on conflict (id) do update set tenant_id = excluded.tenant_id;
   end loop;
   insert into public.user_roles (user_id, role) values
@@ -182,7 +182,7 @@ begin
     (pg_temp.ob('coord2'), 'employee'), (pg_temp.ob('w1'), 'employee'), (pg_temp.ob('w2'), 'employee'),
     (pg_temp.ob('w3'), 'employee'), (pg_temp.ob('viewer'), 'viewer'), (pg_temp.ob('aud'), 'auditor'),
     (pg_temp.ob('mgraud'), 'manager'), (pg_temp.ob('mgraud'), 'auditor'), (pg_temp.ob('fam'), 'family'),
-    (pg_temp.ob('mgrb'), 'manager'), (pg_temp.ob('wb'), 'employee');
+    (pg_temp.ob('mgrb'), 'manager'), (pg_temp.ob('wb'), 'employee'), (pg_temp.ob('coordx'), 'employee'), (pg_temp.ob('coordb'), 'employee');
   insert into public.clients (id, tenant_id, name) values
     (pg_temp.ob('c1'), t, 'Olive Client'), (pg_temp.ob('c2'), t, 'Pat Client'), (pg_temp.ob('c5'), t, 'Gone Client'),
     (pg_temp.ob('cb'), tb, 'Other Client'), (pg_temp.ob('c6'), t, 'Leaving Client'), (pg_temp.ob('cc'), pg_temp.ob('tc'), 'Closing Client');
@@ -200,15 +200,24 @@ begin
     (pg_temp.ob('s1'), t, pg_temp.ob('c1'), pg_temp.ob('e1'), v_today, '09:00', '11:00', 'scheduled'),
     (pg_temp.ob('s1b'), t, pg_temp.ob('c1'), pg_temp.ob('e1'), v_today, '13:00', '14:00', 'scheduled'),
     (pg_temp.ob('s1c'), t, pg_temp.ob('c1'), pg_temp.ob('e1'), v_today, '15:00', '16:00', 'cancelled'),
-    (pg_temp.ob('s1old'), t, pg_temp.ob('c1'), pg_temp.ob('e1'), v_today - 3, '09:00', '11:00', 'scheduled'),
+    (pg_temp.ob('s1old'), t, pg_temp.ob('c1'), pg_temp.ob('e1'), v_today - 2, '09:00', '11:00', 'scheduled'),
+    (pg_temp.ob('s1y'), t, pg_temp.ob('c1'), pg_temp.ob('e1'), v_today - 1, '09:00', '11:00', 'scheduled'),
+    (pg_temp.ob('s1sick'), t, pg_temp.ob('c1'), pg_temp.ob('e1'), v_today, '17:00', '18:00', 'sick'),
+    (pg_temp.ob('s1appr'), t, pg_temp.ob('c1'), pg_temp.ob('e1'), v_today, '19:00', '20:00', 'approved'),
+    (pg_temp.ob('s1lock'), t, pg_temp.ob('c1'), pg_temp.ob('e1'), v_today, '21:00', '22:00', 'scheduled'),
+    (pg_temp.ob('s_c5'), t, pg_temp.ob('c5'), pg_temp.ob('e1'), v_today, '06:00', '07:00', 'scheduled'),
     (pg_temp.ob('s2'), t, pg_temp.ob('c2'), pg_temp.ob('e2'), v_today, '09:00', '11:00', 'scheduled'),
     (pg_temp.ob('sb'), tb, pg_temp.ob('cb'), pg_temp.ob('eb'), v_today, '09:00', '11:00', 'scheduled');
   -- checked in to every shift but s1b
   insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in)
   select s.tenant_id, s.client_id, s.employee_id, s.id, now() - interval '1 hour'
-    from public.client_shifts s where s.id in (pg_temp.ob('s1'), pg_temp.ob('s1c'), pg_temp.ob('s1old'), pg_temp.ob('s2'), pg_temp.ob('sb'));
+    from public.client_shifts s where s.id in (pg_temp.ob('s1'), pg_temp.ob('s1c'), pg_temp.ob('s1old'), pg_temp.ob('s2'), pg_temp.ob('sb'),
+                                               pg_temp.ob('s1y'), pg_temp.ob('s1sick'), pg_temp.ob('s1appr'), pg_temp.ob('s1lock'), pg_temp.ob('s_c5'));
+  update public.client_shifts set is_locked = true where id = pg_temp.ob('s1lock');
   insert into public.coordinator_assignments (tenant_id, user_id, client_id, is_active, start_date) values
-    (t, pg_temp.ob('coord'), pg_temp.ob('c1'), true, current_date - 30), (t, pg_temp.ob('coord2'), pg_temp.ob('c2'), true, current_date - 30);
+    (t, pg_temp.ob('coord'), pg_temp.ob('c1'), true, current_date - 30), (t, pg_temp.ob('coord2'), pg_temp.ob('c2'), true, current_date - 30),
+    -- an ended assignment, and one whose login belongs to tenant B: neither is alerted
+    (t, pg_temp.ob('coordx'), pg_temp.ob('c1'), false, current_date - 30), (t, pg_temp.ob('coordb'), pg_temp.ob('c1'), true, current_date - 30);
   -- phone sessions
   foreach k in array array['w1', 'w2', 'wb', 'w1revoked'] loop
     insert into ob_tok values (k, 'ob-' || k || '-' || md5(random()::text));
@@ -263,24 +272,31 @@ begin
     '{systolic_high}/{systolic_high}');
   select count(*) into v_n from public.notifications where tenant_id = t;
   v := pg_temp.ob_do(null, pg_temp.ob_rec(tok1, s1, jsonb_build_array(vit)));
-  perform pg_temp.ob_expect('A a retry with the same values notifies nobody', (v::jsonb->>'notified'), '0');
+  perform pg_temp.ob_expect('A the phone is not told who was notified', coalesce(v::jsonb->>'notified', 'absent'), 'absent');
+  perform pg_temp.ob_expect('M the same values again change nothing (one vitals row)',
+    (select count(*)::text from public.client_observations where shift_id = s1 and kind = 'vitals'), '1');
   perform pg_temp.ob_expect('A ... and adds no notification', (select (count(*) - v_n)::text from public.notifications where tenant_id = t), '0');
   v := pg_temp.ob_do(null, pg_temp.ob_rec(tok1, s1, jsonb_build_array(vit || '{"spo2": 90}')));
-  perform pg_temp.ob_expect('M a retry updates the reading: still one vitals row, now SpO2 90',
-    (select format('%s/%s', count(*), max(spo2)) from public.client_observations where shift_id = s1 and kind = 'vitals'), '1/90');
+  perform pg_temp.ob_expect('M a changed reading is recorded as a new one: SpO2 90',
+    (select format('%s/%s', count(*), max(spo2)) from public.client_observations where shift_id = s1 and kind = 'vitals' and status = 'recorded'), '1/90');
+  perform pg_temp.ob_expect('M ... and the earlier one stays, marked replaced, with its values',
+    (select format('%s/%s/%s', count(*), max(spo2), max(void_reason)) from public.client_observations where shift_id = s1 and kind = 'vitals' and status = 'entered_in_error'),
+    '1/96/Replaced by a corrected reading from the same shift');
   perform pg_temp.ob_expect('A a new breach on the retry notifies the four again',
     (select (count(*) - v_n)::text from public.notifications where tenant_id = t), '4');
-  perform pg_temp.ob_expect('A ... for the new breach only',
-    (select bool_and(n.message like '%: spo2 low.') from public.notifications n where n.tenant_id = t and n.created_at = now()
-       and n.title like 'Observation outside%' and n.message like '%SpO2 90%')::text, 'true');
+  perform pg_temp.ob_expect('A ... naming both breaches of the new reading',
+    (select format('%s/%s', count(*), bool_and(n.message like '%: spo2 low, systolic high.')) from public.notifications n
+      where n.tenant_id = t and n.title like 'Observation outside%' and n.message like '%SpO2 90%'), '4/t');
   perform pg_temp.ob_expect('A both breaches are recorded and alerted',
-    (select format('%s/%s', breaches, alerted_breaches) from public.client_observations where shift_id = s1 and kind = 'vitals'),
+    (select format('%s/%s', breaches, alerted_breaches) from public.client_observations where shift_id = s1 and kind = 'vitals' and status = 'recorded'),
     '{spo2_low,systolic_high}/{spo2_low,systolic_high}');
+  perform pg_temp.ob_expect('A an ended coordinator assignment and a coordinator of another organisation are not alerted',
+    (select count(*)::text from public.notifications n where n.user_id in (pg_temp.ob('coordx'), pg_temp.ob('coordb'))), '0');
   perform pg_temp.ob_expect('A tenant B''s people are never notified',
     (select count(*)::text from public.notifications n where n.user_id in (pg_temp.ob('mgrb'), pg_temp.ob('wb'))), '0');
   -- client two keeps weight, with no thresholds
   v := pg_temp.ob_do(null, pg_temp.ob_rec(tok2, s2, '[{"kind": "weight", "weight_kg": 182.4}]'));
-  perform pg_temp.ob_expect('A a client with no thresholds: no breach, nobody notified', v, '{"breaches": {"weight": []}, "notified": 0, "recorded": 1}');
+  perform pg_temp.ob_expect('A a client with no thresholds: no breach, nobody notified', v, '{"breaches": {"weight": []}, "recorded": 1}');
   v := pg_temp.ob_do(null, format('select public.worker_mobile_observation_chart(%L, %L)::text', tok1, s1));
   perform pg_temp.ob_expect('M the chart now shows the last reading of each kind, from this shift',
     (select format('%s/%s/%s', v::jsonb->'last'->'vitals'->>'systolic', v::jsonb->'last'->'glucose'->>'bgl', v::jsonb->'last'->'vitals'->>'this_shift')), '170/6.2/true');
@@ -298,8 +314,24 @@ begin
     'check in to the shift before recording observations');
   perform pg_temp.ob_expect('M a cancelled shift', pg_temp.ob_msg(null, pg_temp.ob_rec(tok1, pg_temp.ob('s1c'), jsonb_build_array(glu))),
     'observations are recorded on a shift you are working today');
-  perform pg_temp.ob_expect('M a shift three days old', pg_temp.ob_msg(null, pg_temp.ob_rec(tok1, pg_temp.ob('s1old'), jsonb_build_array(glu))),
+  perform pg_temp.ob_expect('M a shift two days old', pg_temp.ob_msg(null, pg_temp.ob_rec(tok1, pg_temp.ob('s1old'), jsonb_build_array(glu))),
     'observations are recorded on a shift you are working today');
+  foreach v in array array['s1sick', 's1appr', 's1lock'] loop
+    perform pg_temp.ob_expect('M a shift that is ' || v, pg_temp.ob_msg(null, pg_temp.ob_rec(tok1, pg_temp.ob(v), jsonb_build_array(glu))),
+      'observations are recorded on a shift you are working today');
+  end loop;
+  perform pg_temp.ob_expect('M a shift of a soft-deleted client', pg_temp.ob_msg(null, pg_temp.ob_rec(tok1, pg_temp.ob('s_c5'), jsonb_build_array(glu))),
+    'Shift not found for this worker');
+  -- yesterday's shift (completed this morning) is still open for observations, until it is completed
+  perform pg_temp.ob_expect('M yesterday''s shift takes observations',
+    pg_temp.ob_do(null, pg_temp.ob_rec(tok1, pg_temp.ob('s1y'), '[{"kind": "vitals", "pulse": 70}]')), '{"breaches": {"vitals": []}, "recorded": 1}');
+  perform set_config('session_replication_role', 'replica', true);
+  update public.client_shifts set status = 'completed' where id = pg_temp.ob('s1y');
+  perform set_config('session_replication_role', 'origin', true);
+  perform pg_temp.ob_expect('M a completed shift takes no new kind',
+    pg_temp.ob_msg(null, pg_temp.ob_rec(tok1, pg_temp.ob('s1y'), jsonb_build_array(glu))), 'the shift is completed: observations are recorded before it is completed');
+  perform pg_temp.ob_expect('M ... but the same values again',
+    pg_temp.ob_try(null, pg_temp.ob_rec(tok1, pg_temp.ob('s1y'), '[{"kind": "vitals", "pulse": 70}]')), 'rows:1');
   perform pg_temp.ob_expect('M a kind that is not an active chart', pg_temp.ob_msg(null, pg_temp.ob_rec(tok1, s1, '[{"kind": "weight", "weight_kg": 80}]')),
     'the weight chart is not kept for this client');
   perform pg_temp.ob_expect('M an unknown kind', pg_temp.ob_msg(null, pg_temp.ob_rec(tok1, s1, '[{"kind": "mood"}]')), 'unknown observation kind: mood');
@@ -323,15 +355,18 @@ begin
     'at most one observation of each kind per shift');
   perform pg_temp.ob_expect('M an empty list', pg_temp.ob_msg(null, pg_temp.ob_rec(tok1, s1, '[]')), 'send the observations as a list');
   perform pg_temp.ob_expect('M not a list', pg_temp.ob_msg(null, pg_temp.ob_rec(tok1, s1, glu)), 'send the observations as a list');
-  perform pg_temp.ob_expect('M a time before the shift',
-    pg_temp.ob_msg(null, pg_temp.ob_rec(tok1, s1, jsonb_build_array(glu || jsonb_build_object('observed_at', now() - interval '3 days')))),
-    'an observation''s time is during the shift');
+  -- the worker checked in an hour ago
+  perform pg_temp.ob_expect('M a time before the check-in',
+    pg_temp.ob_msg(null, pg_temp.ob_rec(tok1, s1, jsonb_build_array(glu || jsonb_build_object('observed_at', now() - interval '2 hours')))),
+    'an observation''s time is after you checked in and not in the future');
   perform pg_temp.ob_expect('M a time in the future',
     pg_temp.ob_msg(null, pg_temp.ob_rec(tok1, s1, jsonb_build_array(glu || jsonb_build_object('observed_at', now() + interval '1 hour')))),
-    'an observation''s time is during the shift');
+    'an observation''s time is after you checked in and not in the future');
+  perform pg_temp.ob_expect('M a time since the check-in',
+    pg_temp.ob_try(null, pg_temp.ob_rec(tok1, s1, jsonb_build_array(glu || jsonb_build_object('observed_at', now() - interval '30 minutes')))), 'rows:1');
   -- once the shift is completed: the same values again pass (a lost answer), a change does not; a retry keeps the time
   perform pg_temp.ob_expect('M a retry without a time keeps the reading''s time',
-    pg_temp.ob_owner(format('do $x$ declare t0 timestamptz := (select observed_at from public.client_observations where shift_id = %L and kind = ''weight''); begin perform public.worker_mobile_record_observations(%L, %L, ''[{"kind": "weight", "weight_kg": 182.4}]''); if (select observed_at from public.client_observations where shift_id = %L and kind = ''weight'') <> t0 then raise exception ''moved''; end if; end $x$', s2, tok2, s2, s2)), 'rows:0');
+    pg_temp.ob_owner(format('do $x$ declare t0 timestamptz; begin update public.client_observations set observed_at = observed_at - interval ''30 minutes'' where shift_id = %4$L and kind = ''weight''; t0 := (select observed_at from public.client_observations where shift_id = %1$L and kind = ''weight''); perform public.worker_mobile_record_observations(%L, %L, ''[{"kind": "weight", "weight_kg": 182.4}]''); if (select observed_at from public.client_observations where shift_id = %L and kind = ''weight'') <> t0 then raise exception ''moved''; end if; end $x$', s2, tok2, s2, s2)), 'rows:0');
   -- (the shift's status set directly, past its triggers: only the status matters here)
   perform set_config('session_replication_role', 'replica', true);
   update public.client_shifts set status = 'completed' where id = s2;
@@ -340,7 +375,7 @@ begin
     pg_temp.ob_try(null, pg_temp.ob_rec(tok2, s2, '[{"kind": "weight", "weight_kg": 182.4}]')), 'rows:1');
   perform pg_temp.ob_expect('M a completed shift refuses a changed value',
     pg_temp.ob_msg(null, pg_temp.ob_rec(tok2, s2, '[{"kind": "weight", "weight_kg": 92.4}]')),
-    'the shift is completed: ask a manager to mark the weight reading entered in error before recording it again');
+    'the shift is completed: ask a manager to mark the weight reading entered in error');
   perform pg_temp.ob_expect('M a completed shift refuses a changed note too',
     pg_temp.ob_try(null, pg_temp.ob_rec(tok2, s2, '[{"kind": "weight", "weight_kg": 182.4, "note": "re-weighed"}]')), 'err:55000');
   perform set_config('session_replication_role', 'replica', true);
@@ -364,7 +399,7 @@ begin
 
   -- ---- R -------------------------------------------------------------------------------------------------------
   foreach who in array array['mgr', 'adm', 'coord', 'viewer', 'aud', 'w1', 'w3'] loop
-    perform pg_temp.ob_expect('R ' || who || ' reads client one''s observations', pg_temp.ob_do(pg_temp.ob(who), format(q_obs, c1)), '2');
+    perform pg_temp.ob_expect('R ' || who || ' reads client one''s observations', pg_temp.ob_do(pg_temp.ob(who), format(q_obs, c1)), '4');
     perform pg_temp.ob_expect('R ' || who || ' reads client one''s settings', pg_temp.ob_do(pg_temp.ob(who), format(q_set, c1)), '1');
   end loop;
   foreach who in array array['w2', 'coord2', 'mgrb', 'wb', 'fam'] loop
@@ -403,6 +438,9 @@ begin
     (select breaches::text from public.client_observations where client_id = c1 and systolic = 160 and spo2 = 92), '{}');
   perform pg_temp.ob_expect('W one over is a breach',
     pg_temp.ob_try(pg_temp.ob('mgr'), format('do $x$ declare v uuid; begin v := public.observation_record(%L, %L); if (select breaches from public.client_observations where id = v) <> ''{spo2_low,systolic_high}'' then raise exception ''no breach''; end if; end $x$', c1, '{"kind": "vitals", "systolic": 161, "spo2": 91}')), 'rows:0');
+  perform pg_temp.ob_expect('W the recorder is not alerted about their own reading; the others are',
+    (select string_agg(p.full_name, ',' order by p.full_name) from public.notifications n join public.profiles p on p.id = n.user_id
+      where n.tenant_id = t and n.message like 'Blood glucose 3.1 mmol/L%'), 'adm,coord,mgraud');
   perform pg_temp.ob_expect('W the coordinator records for their client',
     pg_temp.ob_try(pg_temp.ob('coord'), format('select public.observation_record(%L, %L)', c1, '{"kind": "weight", "weight_kg": 70}')), 'rows:1');
   foreach who in array array['w1', 'w3', 'viewer', 'aud', 'mgraud', 'coord2'] loop
@@ -479,6 +517,12 @@ begin
   perform pg_temp.ob_expect('S a threshold that is not a number',
     pg_temp.ob_msg(pg_temp.ob('mgr'), format('select public.observation_settings_save(%L, %L, %L)', c1, array['vitals'], '{"pulse_max": "120"}')),
     'the pulse_max threshold is a number');
+  perform pg_temp.ob_expect('S a whole-number threshold with decimals',
+    pg_temp.ob_msg(pg_temp.ob('mgr'), format('select public.observation_settings_save(%L, %L, %L)', c1, array['vitals'], '{"pulse_min": 99.6, "pulse_max": 100.4}')),
+    'the pulse thresholds are whole numbers');
+  perform pg_temp.ob_expect('S decimals are checked as they are stored',
+    pg_temp.ob_msg(pg_temp.ob('mgr'), format('select public.observation_settings_save(%L, %L, %L)', c1, array['vitals'], '{"temperature_min": 44.96, "temperature_max": 45.0}')),
+    'the temperature minimum must be below its maximum');
   perform pg_temp.ob_expect('S null charts',
     pg_temp.ob_try(pg_temp.ob('mgr'), format('select public.observation_settings_save(%L, null, %L)', c1, '{}')), 'err:22023');
 end $$;
@@ -490,7 +534,7 @@ declare
   cb uuid := pg_temp.ob('cb'); s1 uuid := pg_temp.ob('s1'); v_rec uuid; v_err uuid;
   q_ins text := 'insert into public.client_observations (tenant_id, client_id, kind, observed_at, source, recorded_by, weight_kg%s) values (%L, %L, ''weight'', now(), ''web'', %L, 70%s)';
 begin
-  v_rec := (select id from public.client_observations where shift_id = s1 and kind = 'vitals');
+  v_rec := (select id from public.client_observations where shift_id = s1 and kind = 'vitals' and status = 'recorded');
   v_err := (select id from public.client_observations where shift_id = s1 and kind = 'glucose' and status = 'entered_in_error');
   perform pg_temp.ob_expect('T a reading cannot start entered in error',
     pg_temp.ob_owner(format(q_ins, ', status, voided_at, void_reason', t, c1, pg_temp.ob('mgr'), ', ''entered_in_error'', now(), ''wrong client''')), 'err:55000');
@@ -533,8 +577,14 @@ begin
     pg_temp.ob_owner(format('do $x$ begin delete from public.clients where id = %L; if exists (select 1 from public.client_observations where client_id = %L) then raise exception ''left behind''; end if; end $x$', pg_temp.ob('c6'), pg_temp.ob('c6'))), 'rows:0');
   perform pg_temp.ob_expect('T deleting the organisation takes its readings with it',
     pg_temp.ob_owner(format('do $x$ begin delete from public.tenants where id = %L; if exists (select 1 from public.client_observations where tenant_id = %L) then raise exception ''left behind''; end if; end $x$', pg_temp.ob('tc'), pg_temp.ob('tc'))), 'rows:0');
-  perform pg_temp.ob_expect('T a worker deleting the client is refused (the readings are kept)',
-    pg_temp.ob_try(pg_temp.ob('w1'), format('delete from public.clients where id = %L', pg_temp.ob('c6'))), 'err:42501');
+  -- the cascade as a signed-in login deleting the client (past the clients table's own policy): staff take the
+  -- readings with it, anyone else is refused
+  perform pg_temp.ob_expect('T a non-staff login deleting a client with readings is refused',
+    pg_temp.ob_owner(format('do $x$ begin perform set_config(''request.jwt.claims'', json_build_object(''sub'', %L, ''role'', ''authenticated'')::text, true); delete from public.clients where id = %L; end $x$', pg_temp.ob('w1'), pg_temp.ob('c6'))), 'err:42501');
+  perform pg_temp.ob_expect('T ... with the guard''s own sentence',
+    pg_temp.ob_owner(format('do $x$ begin perform set_config(''request.jwt.claims'', json_build_object(''sub'', %L, ''role'', ''authenticated'')::text, true); begin delete from public.clients where id = %L; raise exception ''deleted''; exception when insufficient_privilege then if sqlerrm <> ''only a manager or administrator deletes a client with observations'' then raise exception ''wrong refusal: %%'', sqlerrm; end if; end; end $x$', pg_temp.ob('w1'), pg_temp.ob('c6'))), 'rows:0');
+  perform pg_temp.ob_expect('T staff deleting a client with readings takes them with it',
+    pg_temp.ob_owner(format('do $x$ begin perform set_config(''request.jwt.claims'', json_build_object(''sub'', %L, ''role'', ''authenticated'')::text, true); delete from public.clients where id = %L; if exists (select 1 from public.client_observations where client_id = %L) then raise exception ''left behind''; end if; end $x$', pg_temp.ob('mgr'), pg_temp.ob('c6'), pg_temp.ob('c6'))), 'rows:0');
 end $$;
 
 -- ---- G: catalogue ----------------------------------------------------------------------------------------------------
@@ -543,6 +593,8 @@ declare t text; v_cmd text; f text; v_bad text;
 begin
   foreach t in array array['client_observations', 'client_observation_settings'] loop
     perform pg_temp.ob_expect('G RLS on ' || t, (select relrowsecurity::text from pg_class where oid = ('public.' || t)::regclass), 'true');
+    perform pg_temp.ob_expect('G row audit on ' || t,
+      (select count(*)::text from pg_trigger where tgrelid = ('public.' || t)::regclass and tgfoid = 'public.tg_audit_row()'::regprocedure and tgenabled <> 'D'), '1');
     perform pg_temp.ob_expect('G auditor block on ' || t,
       (select count(*)::text from pg_trigger where tgrelid = ('public.' || t)::regclass and tgname = 'trg_auditor_read_only'), '1');
     foreach v_cmd in array array['insert', 'update', 'delete', 'truncate'] loop
@@ -584,7 +636,7 @@ begin
   for r in select msg from ob_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 150 then
+  if v_n is null or v_n < 200 then
     fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)), '[client_observations_regression.sql: the probe count message had a NULL part]');
   end if;
   if fails is distinct from '' then
