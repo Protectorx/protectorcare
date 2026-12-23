@@ -34,6 +34,14 @@ export function currentMonth(today: Date): string {
   return ymd(new Date(today.getFullYear(), today.getMonth(), 1));
 }
 
+/** Today in Australia/Sydney (the server decides "the month has ended" on that clock), as a local-calendar Date. */
+export function sydneyToday(now: Date = new Date()): Date {
+  const parts = new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Sydney", year: "numeric", month: "2-digit", day: "2-digit" })
+    .formatToParts(now);
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value);
+  return new Date(get("year"), get("month") - 1, get("day"));
+}
+
 /** The months a statement can be issued for (they have ended), newest first, as YYYY-MM-01. */
 export function endedMonths(today: Date, count = 12): string[] {
   const out: string[] = [];
@@ -48,7 +56,7 @@ export function issueBy(month: string): string {
 }
 
 export function statementState(r: StatementOverviewRow): StatementState {
-  if (r.statement_id) return "issued";
+  if (r.statement_id || r.final_statement_id) return "issued";
   if ((r.unclaimed_services ?? 0) > 0 || (r.unpriced_lines ?? 0) > 0 || (r.lines_need_reprice ?? 0) > 0) return "blocked";
   if ((r.services ?? 0) === 0 && (r.care_lines ?? 0) === 0 && Number(r.to_invoice ?? 0) === 0) return "nothing";
   return "ready";
@@ -56,7 +64,7 @@ export function statementState(r: StatementOverviewRow): StatementState {
 
 /** Not issued and past its due date (the last day of the following month). */
 export function isOverdue(r: StatementOverviewRow, today: string): boolean {
-  return !r.statement_id && !!r.issue_by && today > r.issue_by && statementState(r) !== "nothing";
+  return statementState(r) === "ready" && !!r.issue_by && today > r.issue_by;
 }
 
 export function blockerText(r: StatementOverviewRow): string | null {
@@ -70,7 +78,7 @@ export function blockerText(r: StatementOverviewRow): string | null {
 /** After a statement was issued: what has changed since (late lines, repricing, cancellations) and will be charged
  *  or refunded on the next statement. Null when nothing is waiting. */
 export function carriedToNext(r: StatementOverviewRow): number | null {
-  if (!r.statement_id) return null;
+  if (!r.statement_id && !r.final_statement_id) return null;
   const n = Math.round(Number(r.to_invoice ?? 0) * 100) / 100;
   return n === 0 ? null : n;
 }
@@ -117,6 +125,11 @@ export function sahStatementError(message: string | undefined | null): string {
   if (m.startsWith("contributions_not_worked_out")) return "Some claim lines have no contribution worked out: fix them in SaH Claims (Validate drafts) first.";
   if (m.startsWith("lines_need_reprice")) return "Some draft claim lines no longer match the rules on their service date (for example a new contribution rate): use \u201cUpdate drafts\u201d in SaH Claims first.";
   if (m.includes("already_issued")) return "A statement for this month has already been issued.";
+  if (m.startsWith("final_issued")) return "A final statement was issued for this month: no regular statement can follow it.";
+  if (m.startsWith("charging_start_not_set")) return "Choose the month statements start charging contributions from (at the top of this page) first.";
+  if (m.startsWith("charging_start_locked")) return "The charging start cannot change once statements have been issued.";
+  if (m.startsWith("before_charging_start")) return "This month is before the month statements start charging contributions from.";
+  if (m.startsWith("figures_changed")) return "The statement's figures changed since the preview (a late line or an adjustment): check the preview again.";
   if (m.includes("month_not_ended")) return "A monthly statement can only be issued once the month has ended.";
   if (m.includes("a rate already starts on that date")) return "A rate already starts on that date.";
   if (m.includes("read_only")) return "Your access is read-only.";

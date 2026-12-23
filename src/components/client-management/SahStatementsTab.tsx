@@ -17,7 +17,7 @@ import { FileText, Loader2, Printer, Percent, Undo2, AlertTriangle } from "lucid
 import { printHtml } from "@/lib/print-html";
 import {
   endedMonths, currentMonth, statementState, isOverdue, blockerText, overviewSummary, emailOutcome, RATE_BASIS, basisLabel,
-  sahStatementError, carriedToNext, validAmount, type StatementOverviewRow,
+  sahStatementError, carriedToNext, validAmount, sydneyToday, type StatementOverviewRow,
 } from "@/lib/sah-statements";
 
 // Support at Home monthly statements (program manual ch. 17) and participant contribution invoices. Everything is
@@ -37,7 +37,7 @@ const todayIso = () => {
 interface Preview {
   html: string;
   totals: { contribution: number; subsidy: number; adjustments: number; to_invoice: number };
-  blockers: { unclaimed_services: number; unpriced_lines: number; lines_need_reprice: number };
+  blockers: { unclaimed_services: number; unpriced_lines: number; lines_need_reprice: number; charging_start_not_set?: boolean; before_charging_start?: boolean };
   warnings: { rejected_lines: number; sent_lines_mismatch: number; services_awaiting_approval: number };
   issued: { id: string; issued_at: string; invoice_id: string | null } | null;
 }
@@ -58,8 +58,8 @@ export default function SahStatementsTab() {
   const isStaff = hasRole("company_admin") || hasRole("platform_admin") || hasRole("manager");
   const qc = useQueryClient();
   // Ended months; the current month is offered for a final statement only (services have stopped).
-  const thisMonth = useMemo(() => currentMonth(new Date()), []);
-  const months = useMemo(() => [thisMonth, ...endedMonths(new Date(), 12)], [thisMonth]);
+  const thisMonth = useMemo(() => currentMonth(sydneyToday()), []);
+  const months = useMemo(() => [thisMonth, ...endedMonths(sydneyToday(), 12)], [thisMonth]);
   const [month, setMonth] = useState(months[1]);
   const finalOnly = month === thisMonth;
 
@@ -68,6 +68,31 @@ export default function SahStatementsTab() {
   const [sendEmail, setSendEmail] = useState(true);
   const [ratesFor, setRatesFor] = useState<StatementOverviewRow | null>(null);
   const [adjustFor, setAdjustFor] = useState<StatementOverviewRow | null>(null);
+
+  // The month from which statements charge contributions: set once, before the first statement.
+  const settings = useQuery({
+    queryKey: ["sah-statement-settings", tenantId],
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("sah_statement_settings").select("charging_from").eq("tenant_id", tenantId!).maybeSingle();
+      if (error) throw error;
+      const { count } = await dbUntyped.from("sah_monthly_statements").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId!);
+      return { chargingFrom: (data as { charging_from?: string } | null)?.charging_from ?? null, locked: (count ?? 0) > 0 };
+    },
+    enabled: !!tenantId && isStaff,
+  });
+  const [startMonth, setStartMonth] = useState<string>("");
+  const setStart = useMutation({
+    mutationFn: async () => {
+      const { error } = await dbRpc("sah_set_contribution_charging_start", { _from: startMonth });
+      if (error) throw new Error(sahStatementError(error.message));
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["sah-statement-settings"] });
+      qc.invalidateQueries({ queryKey: ["sah-statement-overview"] });
+      toast.success("Charging start saved");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
 
   const overview = useQuery({
     queryKey: ["sah-statement-overview", tenantId, month],
@@ -98,7 +123,8 @@ export default function SahStatementsTab() {
     mutationFn: async () => {
       const { data, error } = await dbRpc<{ invoice_number: string | null; invoice_total: number; emailed_to: string | null; email_skipped_reason: string | null }>(
         "sah_issue_monthly_statement",
-        { _client_id: previewFor!.client_id, _month: month, _final: finalStatement, _send_email: sendEmail });
+        { _client_id: previewFor!.client_id, _month: month, _final: finalStatement, _send_email: sendEmail,
+          _expected_total: preview.data ? Number(preview.data.totals.to_invoice) : null });
       if (error) throw new Error(sahStatementError(error.message));
       return data!;
     },
@@ -144,6 +170,30 @@ export default function SahStatementsTab() {
           </Select>
         </div>
       </div>
+
+      {settings.data && (
+        settings.data.chargingFrom ? (
+          <div className="text-sm text-muted-foreground">
+            Statements charge contributions for services from <strong>{monthLabel(settings.data.chargingFrom)}</strong>
+            {settings.data.locked ? " (fixed now that statements have been issued)." : "."}
+          </div>
+        ) : (
+          <div role="alert" className="rounded-lg border border-warning/15 bg-warning/15 p-3 text-sm flex flex-wrap items-end gap-3">
+            <div className="max-w-xl">
+              <strong>Choose the month statements start charging contributions from.</strong> Contributions for services before it
+              are treated as invoiced already (outside these statements) and are never charged here. It cannot change once a
+              statement has been issued.
+            </div>
+            <div className="w-48">
+              <Select value={startMonth} onValueChange={setStartMonth}>
+                <SelectTrigger><SelectValue placeholder="Month" /></SelectTrigger>
+                <SelectContent>{months.slice(1).map((m) => <SelectItem key={m} value={m}>{monthLabel(m)}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <Button size="sm" onClick={() => setStart.mutate()} disabled={!startMonth || setStart.isPending}>Save charging start</Button>
+          </div>
+        )
+      )}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {[
@@ -191,10 +241,10 @@ export default function SahStatementsTab() {
                     <TableCell className="text-xs">
                       {state === "issued" && (
                         <div>
-                          <Badge variant="default">Issued</Badge>{" "}
+                          <Badge variant="default">{r.statement_id ? "Issued" : "Final issued"}</Badge>{" "}
                           {r.invoice_number && <span className="font-mono">{r.invoice_number}</span>}
                           <div className="text-muted-foreground">{emailOutcome(r)}</div>
-                          {r.final_statement_id && <div className="text-muted-foreground">Final statement issued</div>}
+                          {r.statement_id && r.final_statement_id && <div className="text-muted-foreground">Final statement issued</div>}
                           {carried != null && <div className="text-warning-emphasis">{money(carried)} changed since: on the next statement</div>}
                         </div>
                       )}
@@ -208,7 +258,12 @@ export default function SahStatementsTab() {
                           <Printer className="h-4 w-4 mr-1" /> View
                         </Button>
                       )}
-                      {!r.statement_id && !finalOnly && (
+                      {r.final_statement_id && (
+                        <Button size="sm" variant="ghost" onClick={() => printIssued(r.final_statement_id!)} title="Print or save the final statement as PDF">
+                          <Printer className="h-4 w-4 mr-1" /> View final
+                        </Button>
+                      )}
+                      {!r.statement_id && !r.final_statement_id && !finalOnly && (
                         <Button size="sm" variant="outline" onClick={() => { setFinalStatement(false); setSendEmail(true); setPreviewFor(r); }}>
                           Preview
                         </Button>
@@ -245,6 +300,13 @@ export default function SahStatementsTab() {
                   This statement cannot be issued yet: {blockerText({ ...previewFor!, ...preview.data.blockers })}.
                 </div>
               )}
+              {(preview.data.blockers.charging_start_not_set || preview.data.blockers.before_charging_start) && (
+                <div role="alert" className="rounded border border-destructive/30 bg-destructive/10 p-3 text-sm">
+                  {preview.data.blockers.charging_start_not_set
+                    ? "Choose the month statements start charging contributions from (at the top of this page) first."
+                    : "This month is before the month statements start charging contributions from."}
+                </div>
+              )}
               {(preview.data.warnings.rejected_lines > 0 || preview.data.warnings.sent_lines_mismatch > 0 || preview.data.warnings.services_awaiting_approval > 0) && (
                 <div className="rounded border border-warning/30 bg-warning/10 p-3 text-sm space-y-1">
                   {preview.data.warnings.rejected_lines > 0 && <div>{preview.data.warnings.rejected_lines} rejected claim line(s) in this month are left off the statement.</div>}
@@ -264,7 +326,8 @@ export default function SahStatementsTab() {
                   onClick={() => issueMut.mutate()}
                   disabled={issueMut.isPending || !!preview.data.issued
                     || preview.data.blockers.unclaimed_services > 0 || preview.data.blockers.unpriced_lines > 0
-                    || preview.data.blockers.lines_need_reprice > 0}
+                    || preview.data.blockers.lines_need_reprice > 0
+                    || !!preview.data.blockers.charging_start_not_set || !!preview.data.blockers.before_charging_start}
                 >
                   {issueMut.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
                   {preview.data.issued ? "Already issued" : "Issue statement"}
@@ -314,6 +377,22 @@ function RatesDialog({ row, onClose }: { row: StatementOverviewRow; onClose: () 
     onError: (e: Error) => toast.error(e.message),
   });
   const pctOk = (v: string) => v.trim() !== "" && Number(v) >= 0 && Number(v) <= 100;
+  // Remove a rate recorded in error: the period it closed reopens (audited, with the reason).
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [deleteReason, setDeleteReason] = useState("");
+  const remove = useMutation({
+    mutationFn: async () => {
+      const { error } = await dbRpc("sah_delete_participant_contribution_rate", { _rate_id: deleting, _reason: deleteReason.trim() });
+      if (error) throw new Error(sahStatementError(error.message));
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["sah-participant-rates", row.client_id] });
+      qc.invalidateQueries({ queryKey: ["sah-statement-overview"] });
+      toast.success("Rate removed");
+      setDeleting(null);
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
   const canSave = !!form.from && (capped || (pctOk(form.independence) && pctOk(form.everyday))) && !save.isPending;
 
   return (
@@ -325,18 +404,28 @@ function RatesDialog({ row, onClose }: { row: StatementOverviewRow; onClose: () 
           from the date given, and take precedence over the means-test class table. Clinical supports never carry a contribution.
         </p>
         <Table>
-          <TableHeader><TableRow><TableHead>From</TableHead><TableHead>To</TableHead><TableHead className="text-right">Independence</TableHead><TableHead className="text-right">Everyday living</TableHead><TableHead>Basis</TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>From</TableHead><TableHead>To</TableHead><TableHead className="text-right">Independence</TableHead><TableHead className="text-right">Everyday living</TableHead><TableHead>Basis</TableHead><TableHead /></TableRow></TableHeader>
           <TableBody>
-            {(rates.data ?? []).length === 0 && <TableRow><TableCell colSpan={5} className="text-sm text-muted-foreground">None recorded: the means-test class table applies.</TableCell></TableRow>}
+            {(rates.data ?? []).length === 0 && <TableRow><TableCell colSpan={6} className="text-sm text-muted-foreground">None recorded: the means-test class table applies.</TableCell></TableRow>}
             {(rates.data ?? []).map((r) => (
               <TableRow key={r.id}>
                 <TableCell>{r.effective_from}</TableCell><TableCell>{r.effective_to ?? "—"}</TableCell>
                 <TableCell className="text-right">{Number(r.independence_percent)}%</TableCell><TableCell className="text-right">{Number(r.everyday_living_percent)}%</TableCell>
                 <TableCell className="text-xs">{basisLabel(r.basis)}{r.reference ? ` (${r.reference})` : ""}</TableCell>
+                <TableCell className="text-right">
+                  <Button size="sm" variant="ghost" onClick={() => { setDeleting(r.id); setDeleteReason(""); }} title="Remove a rate recorded in error">Remove</Button>
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
+        {deleting && (
+          <div className="flex flex-wrap items-end gap-2 rounded border p-2">
+            <div className="flex-1 min-w-[220px]"><Label>Why remove this rate?</Label><Input value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} placeholder="e.g. typed 50 instead of 5" /></div>
+            <Button variant="outline" size="sm" onClick={() => setDeleting(null)}>Keep it</Button>
+            <Button variant="destructive" size="sm" onClick={() => remove.mutate()} disabled={deleteReason.trim().length < 5 || remove.isPending}>Remove rate</Button>
+          </div>
+        )}
         <div className="grid grid-cols-2 md:grid-cols-5 gap-2 items-end">
           <div><Label>From</Label><Input type="date" value={form.from} onChange={(e) => setForm((f) => ({ ...f, from: e.target.value }))} /></div>
           <div><Label>Independence %</Label><Input type="number" min="0" max="100" step="0.01" disabled={capped} value={capped ? "0" : form.independence} onChange={(e) => setForm((f) => ({ ...f, independence: e.target.value }))} /></div>

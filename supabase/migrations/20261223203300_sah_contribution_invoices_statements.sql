@@ -30,8 +30,11 @@
 --      the figures and the exact HTML that was issued; sah_contribution_charges: the ledger of what each claim line
 --      has been charged to the participant. Each statement charges, per line, the contribution the line carries now
 --      less what the ledger holds, so a line added late, repriced, cancelled, rejected or moved is charged or
---      refunded on the next statement and nothing is charged twice. Charging starts at the participant's first
---      statement month (contributions before it were invoiced outside this ledger and are not charged again).
+--      refunded on the next statement and nothing is charged twice. An adjustment recorded against a line counts as
+--      charged on it; a line already sent with a contribution the rules do not give is charged what they give.
+--      Charging starts at the organisation's charging start (sah_statement_settings, set once with
+--      sah_set_contribution_charging_start): contributions before it were invoiced outside this ledger.
+--      Contribution invoices and credit notes are locked to clients except their status (tg_sah_contribution_invoice_guard).
 --   4. Staff RPCs: sah_set_participant_contribution_rate, sah_delete_participant_contribution_rate, sah_record_contribution_adjustment,
 --      sah_statement_overview(month), sah_statement_preview(client, month), sah_issue_monthly_statement(client,
 --      month, final, send_email), sah_monthly_statement_html(id). Portal RPCs (participant, or family with full
@@ -154,6 +157,26 @@ comment on table public.sah_contribution_charges is
   'by sah_issue_monthly_statement.';
 create index if not exists sah_cc_claim_idx on public.sah_contribution_charges (claim_id, client_id);
 create index if not exists sah_cc_client_idx on public.sah_contribution_charges (client_id);
+
+-- The month from which an organisation charges contributions through these statements. Fixed once anything has
+-- been charged: contributions for services before it were invoiced outside this ledger and are never charged here.
+create table if not exists public.sah_statement_settings (
+  tenant_id      uuid primary key references public.tenants (id) on delete cascade,
+  charging_from  date not null,
+  set_by         uuid,
+  set_at         timestamptz not null default now(),
+  constraint sah_ss_month_ck check (charging_from = date_trunc('month', charging_from)::date)
+);
+comment on table public.sah_statement_settings is
+  'The month from which an organisation charges Support at Home contributions through monthly statements '
+  '(sah_set_contribution_charging_start). Lines delivered before it are never charged by the statements.';
+alter table public.sah_statement_settings enable row level security;
+drop policy if exists sah_ss_staff_read on public.sah_statement_settings;
+create policy sah_ss_staff_read on public.sah_statement_settings for select to authenticated
+  using (tenant_id = public.get_user_tenant_id(auth.uid()) and public.is_tenant_staff(auth.uid()));
+revoke all on public.sah_statement_settings from anon;
+revoke insert, update, delete, truncate, references, trigger on public.sah_statement_settings from authenticated;
+grant select on public.sah_statement_settings to authenticated;
 
 -- Staff of the organisation read these; nobody writes them directly (the RPCs below do, and audit it).
 alter table public.sah_participant_contribution_rates enable row level security;
@@ -350,6 +373,46 @@ comment on function public.sah_delete_participant_contribution_rate(uuid, text) 
   'Remove a Support at Home participant contribution rate recorded in error, reopening the period it closed. Audited '
   '(sah_contribution_rate_deleted). Managers and administrators.';
 
+create or replace function public.sah_set_contribution_charging_start(_from date)
+returns date
+language plpgsql
+security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_tenant uuid;
+  v_month date := date_trunc('month', _from)::date;
+  v_old date;
+begin
+  if v_uid is null or not public.is_tenant_staff(v_uid) then
+    raise exception 'not authorised' using errcode = '42501';
+  end if;
+  if public.current_user_is_auditor() then raise exception 'read_only' using errcode = '42501'; end if;
+  v_tenant := public.get_user_tenant_id(v_uid);
+  if v_tenant is null then raise exception 'not authorised' using errcode = '42501'; end if;
+  if _from is null then raise exception 'month_required' using errcode = '22023'; end if;
+  perform 1 from public.tenants t where t.id = v_tenant for update;
+  if exists (select 1 from public.sah_contribution_charges ch where ch.tenant_id = v_tenant)
+     or exists (select 1 from public.sah_monthly_statements st where st.tenant_id = v_tenant) then
+    raise exception 'charging_start_locked: statements have already been issued' using errcode = '23514';
+  end if;
+  select ss.charging_from into v_old from public.sah_statement_settings ss where ss.tenant_id = v_tenant;
+  insert into public.sah_statement_settings (tenant_id, charging_from, set_by)
+  values (v_tenant, v_month, v_uid)
+  on conflict (tenant_id) do update set charging_from = excluded.charging_from, set_by = excluded.set_by, set_at = now();
+  insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, old_data, new_data)
+  values (v_tenant, v_uid, 'sah_contribution_charging_start_set', 'tenants', v_tenant,
+          case when v_old is not null then jsonb_build_object('charging_from', v_old) end,
+          jsonb_build_object('charging_from', v_month));
+  return v_month;
+end;
+$$;
+comment on function public.sah_set_contribution_charging_start(date) is
+  'Set the month from which the organisation charges Support at Home contributions through monthly statements. '
+  'Refused once a statement has been issued (it would charge, or stop charging, services already settled). Audited '
+  '(sah_contribution_charging_start_set). Managers and administrators.';
+
 create or replace function public.sah_record_contribution_adjustment(_claim_id uuid, _amount numeric, _reason text, _client_id uuid default null)
 returns uuid
 language plpgsql
@@ -422,7 +485,8 @@ as $$
 $$;
 revoke all on function public._sah_service_name(uuid, text, text, date) from public, anon, authenticated;
 
-create or replace function public._sah_statement_payload(_client_id uuid, _month date, _final boolean default false)
+create or replace function public._sah_statement_payload(_client_id uuid, _month date, _final boolean default false,
+                                                         _light boolean default false)
 returns jsonb
 language plpgsql
 stable
@@ -441,6 +505,8 @@ declare
   v_contrib numeric; v_subsidy numeric; v_adj_total numeric;
   v_month_charges numeric; v_corrections numeric; v_already numeric;
   v_unclaimed int; v_unpriced int; v_reprice int; v_rejected int; v_sent_mismatch int; v_awaiting int;
+  v_no_start boolean;
+  v_scan_from date;
 begin
   select c.id, c.tenant_id, c.name, c.aged_care_number_mask into v_client from public.clients c where c.id = _client_id;
   if v_client.id is null then
@@ -469,10 +535,14 @@ begin
      and a.status not in ('cancelled', 'rejected')
      and a.service_date_from >= v_q and a.service_date_from <= v_to;
 
-  -- Contributions are charged from the participant's first statement month on: anything delivered before it was
-  -- invoiced outside this ledger (or never), and is not charged again here.
-  select least(coalesce(min(s.period_month), v_from), v_from) into v_floor
-    from public.sah_monthly_statements s where s.client_id = _client_id;
+  -- Contributions are charged from the organisation's charging start on (sah_statement_settings): anything delivered
+  -- before it was invoiced outside this ledger, and is never charged here. Without a start nothing can be issued.
+  select ss.charging_from into v_floor from public.sah_statement_settings ss where ss.tenant_id = v_client.tenant_id;
+  v_no_start := v_floor is null;
+  v_floor := coalesce(v_floor, v_from);
+  -- The full scan (every line since the start, each checked at its service date) is for preview and issue; the
+  -- overview's light pass looks at the month's lines only.
+  v_scan_from := case when coalesce(_light, false) then greatest(v_floor, v_from) else v_floor end;
 
   -- Each service in the month except care management (shown as a total below).
   select coalesce(jsonb_agg(jsonb_build_object(
@@ -510,10 +580,18 @@ begin
     union
     select ch.claim_id from public.sah_contribution_charges ch where ch.client_id = _client_id
   ), base as (
+    -- charged: the ledger for this line and participant, plus any adjustment recorded against the line (a refund
+    -- already given by hand is not given again by the ledger).
+    -- rules_expected: for a line already sent with a contribution the rules on its service date do not give, the
+    -- contribution they do give (the participant is charged that, whatever was lodged).
     select a.id, a.tenant_id, a.client_id, a.service_code, a.sah_service_type, a.service_date_from, a.quantity, a.unit,
-           a.status, a.participant_contribution,
+           a.status, a.participant_contribution, a.total, a.subsidy_amount,
            coalesce((select sum(ch.amount) from public.sah_contribution_charges ch
-                      where ch.claim_id = a.id and ch.client_id = _client_id), 0) as charged
+                      where ch.claim_id = a.id and ch.client_id = _client_id), 0)
+           + coalesce((select sum(j.amount) from public.sah_contribution_adjustments j
+                        where j.claim_id = a.id and j.client_id = _client_id), 0) as charged,
+           case when not coalesce(_light, false) and a.status in ('exported', 'submitted', 'paid') then
+             (select k.expected_contribution from public._sah_claim_check(a.id) k where k.contribution_mismatch) end as rules_expected
       from public.aged_care_claims a
       join scope s on s.id = a.id
      where a.service_date_from <= v_to
@@ -521,13 +599,13 @@ begin
     select b.*,
            case when b.client_id = _client_id and b.status not in ('cancelled', 'rejected')
                      and (b.service_date_from >= v_floor or b.charged <> 0)
-                then coalesce(b.participant_contribution, 0) else 0 end as expected
+                then coalesce(b.rules_expected, b.participant_contribution, 0) else 0 end as expected
       from base b
   )
   select coalesce(jsonb_agg(jsonb_build_object(
            'claim_id', l.id, 'date', l.service_date_from,
            'service', public._sah_service_name(l.tenant_id, l.service_code, l.sah_service_type, l.service_date_from),
-           'quantity', l.quantity, 'unit', l.unit, 'status', l.status,
+           'quantity', l.quantity, 'unit', l.unit, 'status', l.status, 'price', l.total, 'subsidy', l.subsidy_amount,
            'expected', l.expected, 'charged', l.charged, 'amount', l.expected - l.charged,
            'kind', case when l.charged = 0 and l.service_date_from between v_from and v_to then 'charge' else 'correction' end)
            order by l.service_date_from, l.id) filter (where l.expected <> l.charged), '[]'::jsonb),
@@ -571,7 +649,7 @@ begin
     cross join lateral public._sah_claim_check(a.id) k
    where a.client_id = _client_id and a.tenant_id = v_client.tenant_id
      and a.status <> 'cancelled'
-     and a.service_date_from between v_floor and v_to;
+     and a.service_date_from between v_scan_from and v_to;
 
   return jsonb_build_object(
     'client', jsonb_build_object('id', v_client.id, 'name', v_client.name, 'aged_care_id', v_client.aged_care_number_mask),
@@ -593,17 +671,18 @@ begin
                                  'month_charges', v_month_charges, 'corrections', v_corrections,
                                  'adjustments', v_adj_total, 'to_invoice', v_month_charges + v_corrections + v_adj_total),
     'blockers', jsonb_build_object('unclaimed_services', v_unclaimed, 'unpriced_lines', v_unpriced,
-                                   'lines_need_reprice', v_reprice),
+                                   'lines_need_reprice', v_reprice, 'charging_start_not_set', v_no_start,
+                                   'before_charging_start', not v_no_start and v_from < v_floor),
     'warnings', jsonb_build_object('rejected_lines', v_rejected, 'sent_lines_mismatch', v_sent_mismatch,
                                    'services_awaiting_approval', v_awaiting));
 end;
 $$;
-comment on function public._sah_statement_payload(uuid, date, boolean) is
+comment on function public._sah_statement_payload(uuid, date, boolean, boolean) is
   'Internal. The figures of a Support at Home monthly statement (program manual ch. 17) for a participant and month: '
   'funding from the quarter''s buckets and the claim lines'' subsidy, the month''s services, care management, what is '
-  'still to charge or refund per claim line against sah_contribution_charges (from the participant''s first statement '
-  'month on), the open adjustments, blockers and warnings.';
-revoke all on function public._sah_statement_payload(uuid, date, boolean) from public, anon, authenticated;
+  'still to charge or refund per claim line against sah_contribution_charges and claim-linked adjustments (from the organisation''s charging '
+  'start on), the open adjustments, blockers and warnings. _light (the overview) checks only the month''s lines.';
+revoke all on function public._sah_statement_payload(uuid, date, boolean, boolean) from public, anon, authenticated;
 
 create or replace function public._sah_statement_html(_p jsonb)
 returns text
@@ -632,7 +711,10 @@ begin
   end loop;
   for s in select * from jsonb_array_elements(coalesce(_p->'charges', '[]'::jsonb)) loop
     if s->>'kind' = 'correction' then
-      v_corr := v_corr || '<tr><td>' || public._html_escape(s->>'service') || ' on ' || to_char((s->>'date')::date, 'FMDD Mon YYYY')
+      v_corr := v_corr || '<tr><td>' || to_char((s->>'date')::date, 'FMDD Mon YYYY') || '</td><td>' || public._html_escape(s->>'service')
+        || '</td><td style="text-align:right">' || public._html_escape(coalesce(trim_scale((s->>'quantity')::numeric)::text, '') || ' ' || coalesce(s->>'unit', ''))
+        || '</td><td style="text-align:right">' || public._pm_money((s->>'price')::numeric)
+        || '</td><td style="text-align:right">' || public._pm_money((s->>'subsidy')::numeric)
         || '</td><td>' || case when (s->>'charged')::numeric = 0 then 'Not charged before'
                                else 'Charged ' || public._pm_money((s->>'charged')::numeric) || ' before, now '
                                     || public._pm_money((s->>'expected')::numeric) end
@@ -678,14 +760,14 @@ begin
        else '' end
     || case when v_corr = '' then ''
        else '<h3>Corrections and late charges for earlier services</h3><table cellpadding="4" style="border-collapse:collapse">'
-         || '<tr><th align="left">Service</th><th align="left">Change</th><th align="right">Amount</th></tr>' || v_corr || '</table>' end
+         || '<tr><th align="left">Date</th><th align="left">Service</th><th align="right">Hours/units</th><th align="right">Price</th>'
+         || '<th align="right">Government subsidy</th><th align="left">Change</th><th align="right">Amount</th></tr>' || v_corr || '</table>' end
     || case when v_adj = '' then ''
        else '<h3>Adjustments and refunds</h3><table cellpadding="4" style="border-collapse:collapse">'
          || '<tr><th align="left">Service</th><th align="left">Reason</th><th align="right">Amount</th></tr>' || v_adj || '</table>' end
-    || '<h3>Your contribution</h3><table cellpadding="4" style="border-collapse:collapse">'
-    || '<tr><td>Contributions for this month''s services</td><td style="text-align:right">' || public._pm_money((t->>'contribution')::numeric) || '</td></tr>'
-    || case when (t->>'already_invoiced')::numeric <> 0
-       then '<tr><td>Already invoiced on an earlier statement</td><td style="text-align:right">' || public._pm_money((t->>'already_invoiced')::numeric) || '</td></tr>' else '' end
+    || '<h3>Your contribution</h3>'
+    || '<p>Contributions for this month''s services: ' || public._pm_money((t->>'contribution')::numeric) || '.</p>'
+    || '<table cellpadding="4" style="border-collapse:collapse">'
     || '<tr><td>Charged on this statement for this month''s services</td><td style="text-align:right">' || public._pm_money((t->>'month_charges')::numeric) || '</td></tr>'
     || case when (t->>'corrections')::numeric <> 0
        then '<tr><td>Corrections and late charges</td><td style="text-align:right">' || public._pm_money((t->>'corrections')::numeric) || '</td></tr>' else '' end
@@ -734,7 +816,7 @@ begin
     raise exception 'client not in your organisation' using errcode = '42501';
   end if;
   if _month is null then raise exception 'month_required' using errcode = '22023'; end if;
-  v_p := public._sah_statement_payload(_client_id, _month, _final);
+  v_p := public._sah_statement_payload(_client_id, _month, _final, false);
   return v_p || jsonb_build_object('html', public._sah_statement_html(v_p),
     'issued', (select jsonb_build_object('id', s.id, 'issued_at', s.issued_at, 'invoice_id', s.invoice_id)
                  from public.sah_monthly_statements s
@@ -769,7 +851,7 @@ begin
                                                      and (date_trunc('month', _month) + interval '1 month - 1 day')::date))
      order by cl.name, cl.id
   loop
-    v_p := public._sah_statement_payload(c.id, _month, false);
+    v_p := public._sah_statement_payload(c.id, _month, false, true);
     select st.id, st.issued_at, i.invoice_number, st.invoice_total, st.emailed_to, st.email_skipped_reason into s
       from public.sah_monthly_statements st left join public.invoices i on i.id = st.invoice_id
      where st.client_id = c.id and st.period_month = date_trunc('month', _month)::date and not st.is_final;
@@ -803,7 +885,8 @@ comment on function public.sah_statement_overview(date) is
   'would carry to the next one), what blocks it, and the statements issued (regular and final). Managers and administrators.';
 
 create or replace function public.sah_issue_monthly_statement(
-  _client_id uuid, _month date, _final boolean default false, _send_email boolean default true)
+  _client_id uuid, _month date, _final boolean default false, _send_email boolean default true,
+  _expected_total numeric default null)
 returns jsonb
 language plpgsql
 security definer
@@ -847,15 +930,27 @@ begin
               where s.client_id = _client_id and s.period_month = v_month and s.is_final = coalesce(_final, false)) then
     raise exception 'already_issued' using errcode = '23505';
   end if;
+  -- A final statement says services stopped: no regular statement for the same month after it.
+  if not coalesce(_final, false) and exists (select 1 from public.sah_monthly_statements s
+              where s.client_id = _client_id and s.period_month = v_month and s.is_final) then
+    raise exception 'final_issued' using errcode = '23514';
+  end if;
 
   -- Lock the participant's claim lines (theirs, and any charged to them before) so nothing changes under the statement.
   perform 1 from public.aged_care_claims a
    where a.tenant_id = v_tenant
      and (a.client_id = _client_id
           or exists (select 1 from public.sah_contribution_charges ch where ch.claim_id = a.id and ch.client_id = _client_id))
+   order by a.id
      for update;
 
-  v_p := public._sah_statement_payload(_client_id, v_month, _final);
+  v_p := public._sah_statement_payload(_client_id, v_month, _final, false);
+  if (v_p->'blockers'->>'charging_start_not_set')::boolean then
+    raise exception 'charging_start_not_set: choose the month statements start charging contributions from' using errcode = '23514';
+  end if;
+  if (v_p->'blockers'->>'before_charging_start')::boolean then
+    raise exception 'before_charging_start: this month is before the organisation''s charging start' using errcode = '23514';
+  end if;
   if (v_p->'blockers'->>'unclaimed_services')::int > 0 then
     raise exception 'services_not_claimed: % delivered service(s) in the month have no claim line', (v_p->'blockers'->>'unclaimed_services')
       using errcode = '23514';
@@ -870,6 +965,10 @@ begin
   end if;
   v_html := public._sah_statement_html(v_p);
   v_total := round((v_p->'totals'->>'to_invoice')::numeric, 2);
+  -- What the person issuing was shown: if the figures moved since (a late line, an adjustment), they see it again.
+  if _expected_total is not null and round(_expected_total, 2) is distinct from v_total then
+    raise exception 'figures_changed: the statement now comes to %', v_total using errcode = '40001';
+  end if;
 
   insert into public.sah_monthly_statements
     (id, tenant_id, client_id, period_month, is_final, payload, html, contribution_total, subsidy_total, adjustments_total,
@@ -963,9 +1062,10 @@ begin
                             'emailed_to', case when v_skip is null then v_email end, 'email_skipped_reason', v_skip);
 end;
 $$;
-comment on function public.sah_issue_monthly_statement(uuid, date, boolean, boolean) is
+comment on function public.sah_issue_monthly_statement(uuid, date, boolean, boolean, numeric) is
   'Issue a participant''s Support at Home statement for a month that has ended (a final statement also for the current '
-  'month, Australia/Sydney date), once per month and once as final. Refused while a delivered service in the month has '
+  'month, Australia/Sydney date), once per month and once as final (no regular statement after a final one), only from the '
+  'organisation''s charging start, and only if the total is still _expected_total when given. Refused while a delivered service in the month has '
   'no claim line, a line has no contribution, or a draft or validated line does not match the rules on its service date. '
   'Records each charge and correction in sah_contribution_charges, raises an invoice (SAHC, due in 14 days) or a credit '
   'note (SAHCR) for the net amount, settles the adjustments in its figures, snapshots the figures and HTML, emails it '
@@ -1029,6 +1129,59 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------------------------
+-- 7b. A contribution invoice or credit note is the statement's record: a client role may move it between sent,
+--     overdue and paid, and nothing else (no new ones, no edits to its money, lines or identity, no deletion). A
+--     correction is an adjustment on the next statement.
+-- ---------------------------------------------------------------------------------------------
+create or replace function public.tg_sah_contribution_invoice_guard()
+returns trigger
+language plpgsql
+set search_path to 'public', 'pg_catalog'
+as $$
+begin
+  if current_user not in ('authenticated', 'anon') then
+    return coalesce(new, old);
+  end if;
+  if tg_table_name = 'invoices' then
+    if tg_op = 'INSERT' then
+      if new.source_type = 'sah_contribution' then
+        raise exception 'sah_contribution_invoice_locked: contribution invoices are raised by issuing a statement' using errcode = '42501';
+      end if;
+      return new;
+    end if;
+    if old.source_type is distinct from 'sah_contribution' then
+      return coalesce(new, old);
+    end if;
+    if tg_op = 'DELETE' then
+      raise exception 'sah_contribution_invoice_locked: record an adjustment on the next statement instead' using errcode = '42501';
+    end if;
+    if (new.tenant_id, new.invoice_number, new.subtotal, new.tax_amount, new.total, new.source_type, new.source_id,
+        new.invoice_type, new.billing_client_id, new.deleted_at, new.issued_date)
+       is distinct from
+       (old.tenant_id, old.invoice_number, old.subtotal, old.tax_amount, old.total, old.source_type, old.source_id,
+        old.invoice_type, old.billing_client_id, old.deleted_at, old.issued_date)
+       or new.status::text not in ('sent', 'overdue', 'paid') then
+      raise exception 'sah_contribution_invoice_locked: only its status (sent, overdue, paid) can change' using errcode = '42501';
+    end if;
+    return new;
+  end if;
+  -- invoice_line_items
+  if exists (select 1 from public.invoices i
+              where i.id in (new.invoice_id, old.invoice_id) and i.source_type = 'sah_contribution') then
+    raise exception 'sah_contribution_invoice_locked: its lines are the statement''s' using errcode = '42501';
+  end if;
+  return coalesce(new, old);
+end;
+$$;
+revoke all on function public.tg_sah_contribution_invoice_guard() from public, anon, authenticated;
+drop trigger if exists trg_sah_contribution_invoice_guard on public.invoices;
+create trigger trg_sah_contribution_invoice_guard before insert or update or delete on public.invoices
+  for each row execute function public.tg_sah_contribution_invoice_guard();
+drop trigger if exists trg_sah_contribution_invoice_lines_guard on public.invoice_line_items;
+create trigger trg_sah_contribution_invoice_lines_guard before insert or update or delete on public.invoice_line_items
+  for each row execute function public.tg_sah_contribution_invoice_guard();
+
+-- ---------------------------------------------------------------------------------------------
 -- 8. Grants, server-only audit actions, auditor block
 -- ---------------------------------------------------------------------------------------------
 revoke all on function public.sah_set_participant_contribution_rate(uuid, date, numeric, numeric, text, text, text) from public, anon;
@@ -1036,7 +1189,8 @@ revoke all on function public.sah_record_contribution_adjustment(uuid, numeric, 
 revoke all on function public.sah_delete_participant_contribution_rate(uuid, text) from public, anon;
 revoke all on function public.sah_statement_preview(uuid, date, boolean) from public, anon;
 revoke all on function public.sah_statement_overview(date) from public, anon;
-revoke all on function public.sah_issue_monthly_statement(uuid, date, boolean, boolean) from public, anon;
+revoke all on function public.sah_issue_monthly_statement(uuid, date, boolean, boolean, numeric) from public, anon;
+revoke all on function public.sah_set_contribution_charging_start(date) from public, anon;
 revoke all on function public.sah_monthly_statement_html(uuid) from public, anon;
 revoke all on function public.mportal_sah_statements() from public, anon;
 revoke all on function public.mportal_sah_statement_html(uuid) from public, anon;
@@ -1045,27 +1199,33 @@ grant execute on function public.sah_record_contribution_adjustment(uuid, numeri
 grant execute on function public.sah_delete_participant_contribution_rate(uuid, text) to authenticated;
 grant execute on function public.sah_statement_preview(uuid, date, boolean) to authenticated;
 grant execute on function public.sah_statement_overview(date) to authenticated;
-grant execute on function public.sah_issue_monthly_statement(uuid, date, boolean, boolean) to authenticated;
+grant execute on function public.sah_issue_monthly_statement(uuid, date, boolean, boolean, numeric) to authenticated;
+grant execute on function public.sah_set_contribution_charging_start(date) to authenticated;
 grant execute on function public.sah_monthly_statement_html(uuid) to authenticated;
 grant execute on function public.mportal_sah_statements() to authenticated;
 grant execute on function public.mportal_sah_statement_html(uuid) to authenticated;
 
--- The audit rows these functions write are server-only (a signed-in user cannot insert look-alikes). Appended in
--- place after sah_claim_repriced (20261223140100), so no existing entry is lost.
+-- The audit rows these functions write are server-only (a signed-in user cannot insert look-alikes). Each name is
+-- appended in place after sah_claim_repriced (20261223140100) when missing, so no existing entry is lost.
 do $$
 declare
-  v_def text := pg_get_functiondef('public.audit_server_only_actions()'::regprocedure);
+  v_def text;
   v_new text;
+  v_name text;
 begin
-  if position('''sah_statement_issued''' in v_def) = 0 then
-    v_new := replace(v_def, '''sah_claim_repriced'',',
-                     '''sah_claim_repriced'', ''sah_contribution_adjusted'', ''sah_contribution_rate_deleted'', ''sah_contribution_rate_set'', ''sah_statement_issued'',');
-    if v_new = v_def then
-      raise exception 'audit_server_only_actions(): anchor sah_claim_repriced not found';
+  foreach v_name in array array['sah_statement_issued', 'sah_contribution_rate_set', 'sah_contribution_rate_deleted',
+                                'sah_contribution_charging_start_set', 'sah_contribution_adjusted'] loop
+    v_def := pg_get_functiondef('public.audit_server_only_actions()'::regprocedure);
+    if position('''' || v_name || '''' in v_def) = 0 then
+      v_new := replace(v_def, '''sah_claim_repriced'',', '''sah_claim_repriced'', ''' || v_name || ''',');
+      if v_new = v_def then
+        raise exception 'audit_server_only_actions(): anchor sah_claim_repriced not found';
+      end if;
+      execute v_new;
     end if;
-    execute v_new;
-  end if;
-  if not (array['sah_contribution_adjusted', 'sah_contribution_rate_deleted', 'sah_contribution_rate_set', 'sah_statement_issued'] <@ public.audit_server_only_actions()) then
+  end loop;
+  if not (array['sah_contribution_adjusted', 'sah_contribution_charging_start_set', 'sah_contribution_rate_deleted',
+                'sah_contribution_rate_set', 'sah_statement_issued'] <@ public.audit_server_only_actions()) then
     raise exception 'the Support at Home statement actions are not server-only audit actions';
   end if;
 end $$;

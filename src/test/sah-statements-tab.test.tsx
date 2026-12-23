@@ -7,8 +7,23 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
 const rpc = vi.fn();
+// The charging start (sah_statement_settings) and whether statements exist are read straight from the tables.
+let chargingFrom: string | null = "2026-10-01";
 vi.mock("@/integrations/supabase/db", () => ({
-  dbUntyped: { from: () => ({ select: () => ({ eq: () => ({ order: async () => ({ data: [], error: null }) }) }) }) },
+  dbUntyped: {
+    from: (table: string) => ({
+      select: () => ({
+        eq: () => {
+          const res = { data: [], error: null, count: 0 };
+          return {
+            order: async () => res,
+            maybeSingle: async () => ({ data: table === "sah_statement_settings" && chargingFrom ? { charging_from: chargingFrom } : null, error: null }),
+            then: (ok: (r: unknown) => unknown) => Promise.resolve(res).then(ok),
+          };
+        },
+      }),
+    }),
+  },
   dbRpc: (...args: unknown[]) => rpc(...args),
 }));
 vi.mock("@/contexts/AuthContext", () => ({
@@ -30,7 +45,7 @@ vi.mock("@/components/ui/select", () => ({
 }));
 
 import SahStatementsTab from "@/components/client-management/SahStatementsTab";
-import { endedMonths } from "@/lib/sah-statements";
+import { endedMonths, sydneyToday } from "@/lib/sah-statements";
 
 const base = {
   subsidy: "142.50", contribution: "17.50", to_invoice: "12.50", unclaimed_services: 0, unpriced_lines: 0,
@@ -46,7 +61,7 @@ function renderTab() {
   return render(<QueryClientProvider client={qc}><SahStatementsTab /></QueryClientProvider>);
 }
 
-beforeEach(() => { rpc.mockReset(); toastSuccess.mockReset(); toastError.mockReset(); });
+beforeEach(() => { rpc.mockReset(); toastSuccess.mockReset(); toastError.mockReset(); chargingFrom = "2026-10-01"; });
 
 describe("SahStatementsTab", () => {
   it("lists the month from the server and issues a statement with the chosen options", async () => {
@@ -63,11 +78,12 @@ describe("SahStatementsTab", () => {
     // Do not email this one.
     fireEvent.click(within(dialog).getAllByRole("checkbox")[0]);
     fireEvent.click(within(dialog).getByRole("button", { name: "Issue statement" }));
+    // It sends the total it showed: the server refuses if the figures moved since.
     await waitFor(() => expect(rpc).toHaveBeenCalledWith("sah_issue_monthly_statement", expect.objectContaining({
-      _client_id: "c1", _final: false, _send_email: false })));
+      _client_id: "c1", _final: false, _send_email: false, _expected_total: 12.5 })));
     // The month issued is the one shown: by default the last month that has ended.
     const call = rpc.mock.calls.find((c) => c[0] === "sah_issue_monthly_statement")!;
-    expect((call[1] as { _month: string })._month).toBe(endedMonths(new Date(), 1)[0]);
+    expect((call[1] as { _month: string })._month).toBe(endedMonths(sydneyToday(), 1)[0]);
     await waitFor(() => expect(toastSuccess).toHaveBeenCalled());
     expect(String(toastSuccess.mock.calls[0][0])).toMatch(/SAHC-0001/);
   });
@@ -85,6 +101,34 @@ describe("SahStatementsTab", () => {
     await within(dialog).findByText(/cannot be issued yet/);
     expect(within(dialog).getByRole("button", { name: "Issue statement" })).toBeDisabled();
     expect(rpc.mock.calls.some((c) => c[0] === "sah_issue_monthly_statement")).toBe(false);
+  });
+
+  it("asks for the charging start before anything can be issued, and saves it", async () => {
+    chargingFrom = null;
+    rpc.mockImplementation(async (fn: string) => {
+      if (fn === "sah_statement_overview") return { data: [], error: null };
+      if (fn === "sah_set_contribution_charging_start") return { data: "2026-10-01", error: null };
+      return { data: null, error: null };
+    });
+    renderTab();
+    expect(await screen.findByText(/Choose the month statements start charging contributions from/)).toBeTruthy();
+    const save = screen.getByRole("button", { name: "Save charging start" });
+    expect(save).toBeDisabled();
+    const selects = screen.getAllByRole("combobox");
+    fireEvent.change(selects[1], { target: { value: endedMonths(sydneyToday(), 2)[1] } }); // [0] is the month picker
+    fireEvent.click(save);
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith("sah_set_contribution_charging_start", { _from: endedMonths(sydneyToday(), 2)[1] }));
+  });
+
+  it("a month with only a final statement shows as issued, with the final to view", async () => {
+    rpc.mockImplementation(async (fn: string) => {
+      if (fn === "sah_statement_overview") return { data: [{ ...base, client_id: "c3", client_name: "Fay", services: 0, final_statement_id: "f1" }], error: null };
+      return { data: null, error: null };
+    });
+    renderTab();
+    expect(await screen.findByText("Final issued")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /View final/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Preview" })).toBeNull();
   });
 
   it("shows the server's refusal in plain language", async () => {

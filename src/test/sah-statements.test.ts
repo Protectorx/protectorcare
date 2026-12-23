@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   endedMonths, issueBy, statementState, isOverdue, blockerText, overviewSummary, emailOutcome, basisLabel,
-  sahStatementError, currentMonth, carriedToNext, validAmount, type StatementOverviewRow,
+  sahStatementError, currentMonth, carriedToNext, validAmount, sydneyToday, type StatementOverviewRow,
 } from "@/lib/sah-statements";
 
 const row = (o: Partial<StatementOverviewRow> = {}): StatementOverviewRow => ({
@@ -74,6 +74,30 @@ describe("round 1 helpers", () => {
   });
   it("the reprice refusal in plain language", () => {
     expect(sahStatementError("lines_need_reprice: 1 draft or validated claim line(s)")).toMatch(/Update drafts/);
+  });
+});
+
+describe("round 2 helpers", () => {
+  it("today is Sydney's date, whatever the browser's clock zone", () => {
+    // 23 Dec 2026 15:30 UTC is 24 Dec 02:30 in Sydney (summer time).
+    const d = sydneyToday(new Date(Date.UTC(2026, 11, 23, 15, 30)));
+    expect([d.getFullYear(), d.getMonth(), d.getDate()]).toEqual([2026, 11, 24]);
+    // 31 Dec 2026 14:00 UTC is already 1 Jan 2027 in Sydney: December has ended there.
+    const e = sydneyToday(new Date(Date.UTC(2026, 11, 31, 14, 0)));
+    expect(currentMonth(e)).toBe("2027-01-01");
+  });
+  it("a month with only a final statement is issued, not overdue, and carries changes", () => {
+    const fin = row({ final_statement_id: "f", to_invoice: "-3.00" });
+    expect(statementState(fin)).toBe("issued");
+    expect(isOverdue(fin, "2030-01-01")).toBe(false);
+    expect(carriedToNext(fin)).toBe(-3);
+  });
+  it("the new refusals in plain language", () => {
+    expect(sahStatementError("final_issued")).toMatch(/final statement was issued/);
+    expect(sahStatementError("charging_start_not_set: choose")).toMatch(/Choose the month/);
+    expect(sahStatementError("charging_start_locked: statements")).toMatch(/cannot change/);
+    expect(sahStatementError("before_charging_start: this month")).toMatch(/before the month/);
+    expect(sahStatementError("figures_changed: the statement now comes to 5")).toMatch(/changed since the preview/);
   });
 });
 
