@@ -269,11 +269,16 @@ begin
     end if;
   end;
 
-  -- G7: the stamp cannot be written around: writing 'registered' is recomputed.
-  update public.ndis_claims set price_cap_basis = 'registered', price_cap_at_claim = 999 where id = v_id2
+  -- G7: the stamps cannot be written around: writing either one alone is recomputed.
+  update public.ndis_claims set price_cap_basis = 'registered' where id = v_id2
   returning price_cap_basis, price_cap_at_claim into v_basis, v_cap;
   if v_basis is distinct from 'unregistered' or v_cap is distinct from v_reg then
-    fails := fails || coalesce(format('[G7 a written stamp survived: basis %s cap %s] ', v_basis, v_cap), '[ndis_unregistered_pricing_regression.sql:276 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[G7 a written basis survived: basis %s cap %s] ', v_basis, v_cap), '[ndis_unregistered_pricing_regression.sql:276 failure (message had a NULL part)]');
+  end if;
+  update public.ndis_claims set price_cap_at_claim = 999 where id = v_id2
+  returning price_cap_basis, price_cap_at_claim into v_basis, v_cap;
+  if v_basis is distinct from 'unregistered' or v_cap is distinct from v_reg then
+    fails := fails || coalesce(format('[G7b a written cap survived: basis %s cap %s] ', v_basis, v_cap), '[ndis_unregistered_pricing_regression.sql:281 failure (message had a NULL part)]');
   end if;
 
   -- G8 (set up): an unregistered claim that is then submitted to the NDIA.
@@ -292,11 +297,11 @@ begin
   returning id, price_cap_verified, evidence_note, price_cap_basis into v_id, v_verified, v_note, v_basis;
   if coalesce(v_verified, true) or v_basis is distinct from 'unregistered'
      or position('not registered for registration group 0133' in coalesce(v_note, '')) = 0 then
-    fails := fails || coalesce(format('[W1 warn mode: verified %s basis %s note %s] ', v_verified, v_basis, v_note), '[ndis_unregistered_pricing_regression.sql:295 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[W1 warn mode: verified %s basis %s note %s] ', v_verified, v_basis, v_note), '[ndis_unregistered_pricing_regression.sql:300 failure (message had a NULL part)]');
   end if;
   if not exists (select 1 from public.audit_logs a where a.entity_id = v_id and a.action = 'claim_priced_above_recommended_max'
                     and a.new_data ->> 'price_cap_basis' = 'unregistered') then
-    fails := fails || coalesce('[W2 the above-cap audit row does not say the cap was the unregistered one] ', '[ndis_unregistered_pricing_regression.sql:299 failure (message had a NULL part)]');
+    fails := fails || coalesce('[W2 the above-cap audit row does not say the cap was the unregistered one] ', '[ndis_unregistered_pricing_regression.sql:304 failure (message had a NULL part)]');
   end if;
   insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total,
                                   claim_date, status, supports_delivered_from)
@@ -305,12 +310,12 @@ begin
   if coalesce(v_verified, true) or v_basis is distinct from 'registered_only'
      or position('registration group 0138' in coalesce(v_note, '')) = 0
      or not exists (select 1 from public.audit_logs a where a.entity_id = v_id and a.action = 'claim_registration_group_missing') then
-    fails := fails || coalesce(format('[W3 warn mode, registered-only item: verified %s basis %s note %s] ', v_verified, v_basis, v_note), '[ndis_unregistered_pricing_regression.sql:308 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[W3 warn mode, registered-only item: verified %s basis %s note %s] ', v_verified, v_basis, v_note), '[ndis_unregistered_pricing_regression.sql:313 failure (message had a NULL part)]');
   end if;
   -- Re-saving does not add the note twice.
   update public.ndis_claims set unit_price = 50 where id = v_id returning evidence_note into v_note;
   if coalesce((length(v_note) - length(replace(v_note, 'registration group 0138', ''))) / length('registration group 0138'), 0) <> 1 then
-    fails := fails || coalesce(format('[W4 the registered-only note was added again on re-save: %s] ', v_note), '[ndis_unregistered_pricing_regression.sql:313 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[W4 the registered-only note was added again on re-save: %s] ', v_note), '[ndis_unregistered_pricing_regression.sql:318 failure (message had a NULL part)]');
   end if;
   update public.claim_gate_config set price_cap_mode = 'enforce' where tenant_id = v_tenant;
 
@@ -321,42 +326,42 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
   begin
     perform public.set_tenant_registration_group(v_tenant, '0125', date '2026-07-01');
-    fails := fails || coalesce('[A1 a company admin recorded its own registration group] ', '[ndis_unregistered_pricing_regression.sql:324 failure (message had a NULL part)]');
+    fails := fails || coalesce('[A1 a company admin recorded its own registration group] ', '[ndis_unregistered_pricing_regression.sql:329 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   -- A2: nor write the table directly.
   begin
     insert into public.tenant_registration_groups (tenant_id, registration_group, registered_from)
     values (v_tenant, '0125', date '2026-07-01');
-    fails := fails || coalesce('[A2 a company admin inserted a registration group directly] ', '[ndis_unregistered_pricing_regression.sql:330 failure (message had a NULL part)]');
+    fails := fails || coalesce('[A2 a company admin inserted a registration group directly] ', '[ndis_unregistered_pricing_regression.sql:335 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   begin
     update public.tenant_registration_groups set registered_from = date '2020-01-01' where tenant_id = v_tenant;
     get diagnostics v_n = row_count;
-    if v_n <> 0 then fails := fails || coalesce('[A2b a company admin updated a registration group directly] ', '[ndis_unregistered_pricing_regression.sql:335 failure (message had a NULL part)]'); end if;
+    if v_n <> 0 then fails := fails || coalesce('[A2b a company admin updated a registration group directly] ', '[ndis_unregistered_pricing_regression.sql:340 failure (message had a NULL part)]'); end if;
   exception when insufficient_privilege then null; end;
   -- A3: it can read its own organisation's groups, and only those.
   select count(*) into v_n from public.tenant_registration_groups where tenant_id = v_tenant;
   select count(*) into v_n2 from public.tenant_registration_groups where tenant_id in (v_other, v_unverified);
   if v_n <> 1 or v_n2 <> 0 then
-    fails := fails || coalesce(format('[A3 a company admin sees %s own and %s other organisations'' groups (want 1 and 0)] ', v_n, v_n2), '[ndis_unregistered_pricing_regression.sql:341 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[A3 a company admin sees %s own and %s other organisations'' groups (want 1 and 0)] ', v_n, v_n2), '[ndis_unregistered_pricing_regression.sql:346 failure (message had a NULL part)]');
   end if;
   -- A4: the internal registration check is not callable by a signed-in user.
   begin
     perform public.ndis_provider_registered_for(v_other, '0133', v_after);
-    fails := fails || coalesce('[A4 a signed-in user called ndis_provider_registered_for] ', '[ndis_unregistered_pricing_regression.sql:346 failure (message had a NULL part)]');
+    fails := fails || coalesce('[A4 a signed-in user called ndis_provider_registered_for] ', '[ndis_unregistered_pricing_regression.sql:351 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   -- A5: the cap lookup is: it reads reference data only.
   if (select cap from public.ndis_price_limit('04_104_0125_6_1', 'national', date '2027-01-04', false)) is distinct from 58.86 then
-    fails := fails || coalesce('[A5 ndis_price_limit gave a signed-in user the wrong cap] ', '[ndis_unregistered_pricing_regression.sql:350 failure (message had a NULL part)]');
+    fails := fails || coalesce('[A5 ndis_price_limit gave a signed-in user the wrong cap] ', '[ndis_unregistered_pricing_regression.sql:355 failure (message had a NULL part)]');
   end if;
 
   -- A6: Protector & Care records 0125 from 1 Jul 2026; audited.
   perform set_config('request.jwt.claims', json_build_object('sub', v_platform, 'role', 'authenticated')::text, true);
-  v_grp := public.set_tenant_registration_group(v_tenant, ' 0125 ', date '2026-07-01', null, 'Certificate checked');
+  v_grp := public.set_tenant_registration_group(v_tenant, ' 0125 ', date '2026-07-01', null, 'Certificate checked'); perform set_config('role', 'postgres', true); -- audit_logs is read as the owner: RLS hides other organisations' rows
   if not exists (select 1 from public.audit_logs a where a.entity_id = v_grp and a.action = 'tenant_registration_group_set'
                     and a.tenant_id = v_tenant and a.new_data ->> 'registration_group' = '0125') then
-    fails := fails || coalesce('[A6 recording a registration group was not audited] ', '[ndis_unregistered_pricing_regression.sql:358 failure (message had a NULL part)]');
-  end if;
+    fails := fails || coalesce('[A6 recording a registration group was not audited] ', '[ndis_unregistered_pricing_regression.sql:363 failure (message had a NULL part)]');
+  end if; perform set_config('role', 'authenticated', true);
   -- A7: bad input is refused.
   for r in select * from (values ('A7a not four digits', '125', date '2026-07-01', null::date),
                                  ('A7b ends before it starts', '0133', date '2027-02-01', date '2027-01-01'),
@@ -364,34 +369,34 @@ begin
   loop
     begin
       perform public.set_tenant_registration_group(v_tenant, r.g, r.f, r.t);
-      fails := fails || coalesce(format('[%s: accepted] ', r.label), '[ndis_unregistered_pricing_regression.sql:367 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[%s: accepted] ', r.label), '[ndis_unregistered_pricing_regression.sql:372 failure (message had a NULL part)]');
     exception when others then null; end;
   end loop;
   -- A8: recording the same start again updates that period (an end date), audited with the old one.
-  perform public.set_tenant_registration_group(v_tenant, '0125', date '2026-07-01', date '2030-06-30');
+  perform public.set_tenant_registration_group(v_tenant, '0125', date '2026-07-01', date '2030-06-30'); perform set_config('role', 'postgres', true); -- audit_logs is read as the owner: RLS hides other organisations' rows
   if (select registered_to from public.tenant_registration_groups where id = v_grp) is distinct from date '2030-06-30'
      or not exists (select 1 from public.audit_logs a where a.entity_id = v_grp and a.action = 'tenant_registration_group_set'
                        and a.old_data ->> 'registered_to' is null and a.old_data ->> 'registration_group' = '0125'
                        and a.new_data ->> 'registered_to' = '2030-06-30') then
-    fails := fails || coalesce('[A8 correcting a period did not update it or was not audited with the old value] ', '[ndis_unregistered_pricing_regression.sql:376 failure (message had a NULL part)]');
-  end if;
+    fails := fails || coalesce('[A8 correcting a period did not update it or was not audited with the old value] ', '[ndis_unregistered_pricing_regression.sql:381 failure (message had a NULL part)]');
+  end if; perform set_config('role', 'authenticated', true);
   -- A9: remove (a record made in error), audited; then record 0138 for the SIL checks.
   v_id := public.set_tenant_registration_group(v_tenant, '0133', date '2026-07-01');
-  perform public.remove_tenant_registration_group(v_id);
+  perform public.remove_tenant_registration_group(v_id); perform set_config('role', 'postgres', true); -- audit_logs is read as the owner: RLS hides other organisations' rows
   if exists (select 1 from public.tenant_registration_groups where id = v_id)
      or not exists (select 1 from public.audit_logs a where a.entity_id = v_id and a.action = 'tenant_registration_group_removed'
                        and a.old_data ->> 'registration_group' = '0133') then
-    fails := fails || coalesce('[A9 removing a registration group did not remove it, or was not audited] ', '[ndis_unregistered_pricing_regression.sql:384 failure (message had a NULL part)]');
-  end if;
+    fails := fails || coalesce('[A9 removing a registration group did not remove it, or was not audited] ', '[ndis_unregistered_pricing_regression.sql:389 failure (message had a NULL part)]');
+  end if; perform set_config('role', 'authenticated', true);
   perform public.set_tenant_registration_group(v_tenant, '0138', date '2026-07-01');
 
   -- A10: a company admin cannot remove one either.
   perform set_config('request.jwt.claims', json_build_object('sub', v_other_admin, 'role', 'authenticated')::text, true);
   begin
     perform public.remove_tenant_registration_group(v_grp);
-    fails := fails || coalesce('[A10 a company admin removed a registration group] ', '[ndis_unregistered_pricing_regression.sql:392 failure (message had a NULL part)]');
+    fails := fails || coalesce('[A10 a company admin removed a registration group] ', '[ndis_unregistered_pricing_regression.sql:397 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
-  reset role;
+  reset role; perform set_config('request.jwt.claims', '', true);
 
   -- ---- G (continued): after the groups are recorded --------------------------------------------
   -- G9: the claim made while 0125 was not recorded is re-saved at the registered price: accepted.
@@ -400,15 +405,15 @@ begin
     returning price_cap_basis, price_cap_at_claim into v_basis, v_cap;
     if v_basis is distinct from 'registered'
        or v_cap is distinct from public.ndis_price_cap('04_104_0125_6_1', 'national', v_after) then
-      fails := fails || coalesce(format('[G9 after 0125 was recorded: basis %s cap %s] ', v_basis, v_cap), '[ndis_unregistered_pricing_regression.sql:403 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[G9 after 0125 was recorded: basis %s cap %s] ', v_basis, v_cap), '[ndis_unregistered_pricing_regression.sql:408 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[G9 a backdated registration group did not lift the cap on a draft claim: %s] ', sqlerrm), '[ndis_unregistered_pricing_regression.sql:406 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[G9 a backdated registration group did not lift the cap on a draft claim: %s] ', sqlerrm), '[ndis_unregistered_pricing_regression.sql:411 failure (message had a NULL part)]');
   end;
   -- G10: the submitted claim keeps the answer it was made with.
   update public.ndis_claims set unit_price = unit_price where id = v_lock returning price_cap_basis into v_basis;
   if v_basis is distinct from 'unregistered' then
-    fails := fails || coalesce(format('[G10 a submitted claim was repriced by a later registration record: %s] ', v_basis), '[ndis_unregistered_pricing_regression.sql:411 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[G10 a submitted claim was repriced by a later registration record: %s] ', v_basis), '[ndis_unregistered_pricing_regression.sql:416 failure (message had a NULL part)]');
   end if;
   -- G11: with 0138 recorded, the SIL item is claimable at its registered cap.
   begin
@@ -417,10 +422,10 @@ begin
     values (v_tenant, v_client, '01_801_0138_1_1', 1, 50, 50, current_date, 'draft', v_after)
     returning price_cap_basis into v_basis;
     if v_basis is distinct from 'registered' then
-      fails := fails || coalesce(format('[G11 SIL item with its group recorded: basis %s] ', v_basis), '[ndis_unregistered_pricing_regression.sql:420 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[G11 SIL item with its group recorded: basis %s] ', v_basis), '[ndis_unregistered_pricing_regression.sql:425 failure (message had a NULL part)]');
     end if;
   exception when others then
-    fails := fails || coalesce(format('[G11 a registered SIL provider was refused: %s] ', sqlerrm), '[ndis_unregistered_pricing_regression.sql:423 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[G11 a registered SIL provider was refused: %s] ', sqlerrm), '[ndis_unregistered_pricing_regression.sql:428 failure (message had a NULL part)]');
   end;
   -- G12: a registration group that ends before the service date no longer counts.
   update public.tenant_registration_groups set registered_to = v_after - 1 where id = v_grp;
@@ -429,10 +434,10 @@ begin
                                     claim_date, status, supports_delivered_from)
     values (v_tenant, v_client, '04_106_0125_6_1', 1, public.ndis_price_cap('04_106_0125_6_1', 'national', v_after),
             public.ndis_price_cap('04_106_0125_6_1', 'national', v_after), current_date, 'draft', v_after);
-    fails := fails || coalesce('[G12 a group that had ended still gave the registered price] ', '[ndis_unregistered_pricing_regression.sql:432 failure (message had a NULL part)]');
+    fails := fails || coalesce('[G12 a group that had ended still gave the registered price] ', '[ndis_unregistered_pricing_regression.sql:437 failure (message had a NULL part)]');
   exception when others then
     if sqlerrm not like 'Price cap exceeded%' then
-      fails := fails || coalesce(format('[G12 unexpected refusal: %s] ', sqlerrm), '[ndis_unregistered_pricing_regression.sql:435 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[G12 unexpected refusal: %s] ', sqlerrm), '[ndis_unregistered_pricing_regression.sql:440 failure (message had a NULL part)]');
     end if;
   end;
 
@@ -473,10 +478,10 @@ begin
   loop
     begin
       perform public.pm_draft_ndia_claims(v_inv1, jsonb_build_array(r.line::jsonb));
-      fails := fails || coalesce(format('[%s: an unregistered provider''s line was drafted at the registered price] ', r.label), '[ndis_unregistered_pricing_regression.sql:476 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[%s: an unregistered provider''s line was drafted at the registered price] ', r.label), '[ndis_unregistered_pricing_regression.sql:481 failure (message had a NULL part)]');
     exception when others then
       if sqlerrm is distinct from 'over_unregistered_price_cap:04_104_0125_6_1:58.86' then
-        fails := fails || coalesce(format('[%s: unexpected %s] ', r.label, sqlerrm), '[ndis_unregistered_pricing_regression.sql:479 failure (message had a NULL part)]');
+        fails := fails || coalesce(format('[%s: unexpected %s] ', r.label, sqlerrm), '[ndis_unregistered_pricing_regression.sql:484 failure (message had a NULL part)]');
       end if;
     end;
   end loop;
@@ -485,43 +490,43 @@ begin
   select provider_registered::text || '|' || price_cap_basis || '|' || price_cap::text into v_txt
     from public.pm_ndia_claims where invoice_id = v_inv1;
   if v_n is distinct from 1 or v_txt is distinct from 'true|registered|73.58' then
-    fails := fails || coalesce(format('[P2 registered provider''s line: %s lines, %s] ', v_n, v_txt), '[ndis_unregistered_pricing_regression.sql:488 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P2 registered provider''s line: %s lines, %s] ', v_n, v_txt), '[ndis_unregistered_pricing_regression.sql:493 failure (message had a NULL part)]');
   end if;
   -- P3: unregistered at the unregistered price: drafted, stamped unregistered.
   v_n := public.pm_draft_ndia_claims(v_inv2, '[{"support_item_number":"04_104_0125_6_1","delivered_from":"2027-01-04","hours":1,"unit_price":58.86}]');
   select provider_registered::text || '|' || price_cap_basis || '|' || price_cap::text into v_txt
     from public.pm_ndia_claims where invoice_id = v_inv2;
   if v_n is distinct from 1 or v_txt is distinct from 'false|unregistered|58.86' then
-    fails := fails || coalesce(format('[P3 unregistered provider''s line: %s lines, %s] ', v_n, v_txt), '[ndis_unregistered_pricing_regression.sql:495 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P3 unregistered provider''s line: %s lines, %s] ', v_n, v_txt), '[ndis_unregistered_pricing_regression.sql:500 failure (message had a NULL part)]');
   end if;
   -- P4: delivered on 31 Dec 2026: the catalogue cap for everyone.
   v_n := public.pm_draft_ndia_claims(v_inv3, '[{"support_item_number":"04_104_0125_6_1","delivered_from":"2026-12-31","hours":1,"unit_price":73.58}]');
   select price_cap_basis into v_txt from public.pm_ndia_claims where invoice_id = v_inv3;
   if v_n is distinct from 1 or v_txt is distinct from 'not_differentiated' then
-    fails := fails || coalesce(format('[P4 a line delivered before 1 Jan 2027: %s lines, basis %s] ', v_n, v_txt), '[ndis_unregistered_pricing_regression.sql:501 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P4 a line delivered before 1 Jan 2027: %s lines, basis %s] ', v_n, v_txt), '[ndis_unregistered_pricing_regression.sql:506 failure (message had a NULL part)]');
   end if;
   -- P5: a registered-only item from an unregistered provider is refused outright.
   begin
     perform public.pm_draft_ndia_claims(v_inv4, '[{"support_item_number":"01_801_0138_1_1","delivered_from":"2027-01-04","hours":1,"unit_price":10}]');
-    fails := fails || coalesce('[P5 an unregistered provider''s registered-only SIL line was drafted] ', '[ndis_unregistered_pricing_regression.sql:506 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P5 an unregistered provider''s registered-only SIL line was drafted] ', '[ndis_unregistered_pricing_regression.sql:511 failure (message had a NULL part)]');
   exception when others then
     if sqlerrm is distinct from 'registered_provider_only:01_801_0138_1_1' then
-      fails := fails || coalesce(format('[P5 unexpected %s] ', sqlerrm), '[ndis_unregistered_pricing_regression.sql:509 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[P5 unexpected %s] ', sqlerrm), '[ndis_unregistered_pricing_regression.sql:514 failure (message had a NULL part)]');
     end if;
   end;
   -- P6: an exempt item keeps the catalogue cap for an unregistered provider.
   v_n := public.pm_draft_ndia_claims(v_inv4, '[{"support_item_number":"01_019_0120_1_1","delivered_from":"2027-01-04","hours":1,"unit_price":59.01}]');
   select price_cap_basis into v_txt from public.pm_ndia_claims where invoice_id = v_inv4;
   if v_n is distinct from 1 or v_txt is distinct from 'not_differentiated' then
-    fails := fails || coalesce(format('[P6 exempt item on a PM line: %s lines, basis %s] ', v_n, v_txt), '[ndis_unregistered_pricing_regression.sql:516 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P6 exempt item on a PM line: %s lines, basis %s] ', v_n, v_txt), '[ndis_unregistered_pricing_regression.sql:521 failure (message had a NULL part)]');
   end if;
-  reset role;
+  reset role; perform set_config('request.jwt.claims', '', true);
 
   -- ---- S: surface ------------------------------------------------------------------------------
   foreach v_txt in array array['claim_registration_group_missing', 'tenant_registration_group_removed',
                                'tenant_registration_group_set', 'claim_pricing_region_set'] loop
     if not (v_txt = any (public.audit_server_only_actions())) then
-      fails := fails || coalesce(format('[S1 %s is not a server-only audit action] ', v_txt), '[ndis_unregistered_pricing_regression.sql:524 failure (message had a NULL part)]');
+      fails := fails || coalesce(format('[S1 %s is not a server-only audit action] ', v_txt), '[ndis_unregistered_pricing_regression.sql:529 failure (message had a NULL part)]');
     end if;
   end loop;
   if has_function_privilege('anon', 'public.ndis_price_limit(text, text, date, boolean)', 'execute')
@@ -531,7 +536,7 @@ begin
      or has_table_privilege('authenticated', 'public.tenant_registration_groups', 'insert')
      or has_table_privilege('authenticated', 'public.tenant_registration_groups', 'update')
      or has_table_privilege('authenticated', 'public.tenant_registration_groups', 'delete') then
-    fails := fails || coalesce('[S2 a client role can reach a function or table it must not] ', '[ndis_unregistered_pricing_regression.sql:534 failure (message had a NULL part)]');
+    fails := fails || coalesce('[S2 a client role can reach a function or table it must not] ', '[ndis_unregistered_pricing_regression.sql:539 failure (message had a NULL part)]');
   end if;
 
   if fails is distinct from '' then
