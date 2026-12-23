@@ -97,7 +97,7 @@ export interface ReportEvidence {
   cancellations: Array<{ date: string; reason: string | null; byParticipant: boolean | null }>;
   goals: EvidenceGoal[];
   incidents: Array<{ date: string; type: string | null; severity: string | null }>;
-  budgets: Array<{ category: string; allocated: number; used: number }>;
+  budgets: Array<{ category: string; allocated: number; spent: number; committed: number }>;
   contacts: Array<{ name: string; relationship: string | null }>;
 }
 
@@ -171,7 +171,9 @@ export function compileProviderReport(ev: ReportEvidence): Record<SectionKey, st
 
   // Goals
   let goals: string;
-  if (ev.goals.length === 0) {
+  if (!ev.plan) {
+    goals = "No plan is selected for this report, so the plan's goals are not listed.";
+  } else if (ev.goals.length === 0) {
     goals = "No goals are recorded for this plan.";
   } else {
     goals = ev.goals.map((g) => {
@@ -216,10 +218,13 @@ export function compileProviderReport(ev: ReportEvidence): Record<SectionKey, st
   const rn: string[] = [];
   const elapsed = planElapsedPct(ev.plan, ev.period.to);
   if (elapsed !== null) rn.push(`${elapsed}% of the plan period has passed (plan ${auDate(ev.plan?.start)} to ${auDate(ev.plan?.end)}).`);
-  if (ev.budgets.length) {
+  if (!ev.plan) {
+    rn.push("No plan is selected for this report, so funding is not included.");
+  } else if (ev.budgets.length) {
     rn.push(...ev.budgets.map((b) => {
-      const pct = b.allocated > 0 ? Math.round((b.used / b.allocated) * 100) : null;
-      return `- ${b.category}: ${money(b.used)} of ${money(b.allocated)} used${pct !== null ? ` (${pct}%)` : ""}`;
+      const pct = b.allocated > 0 ? Math.round((b.spent / b.allocated) * 100) : null;
+      return `- ${b.category}: ${money(b.spent)} spent of ${money(b.allocated)}${pct !== null ? ` (${pct}%)` : ""}` +
+        `${b.committed > 0 ? `, and ${money(b.committed)} committed to booked supports` : ""}`;
     }));
   } else {
     rn.push("No funding categories are recorded for this plan.");
@@ -300,7 +305,8 @@ export const SERVER_ERRORS: Record<string, string> = {
   report_already_billed: "The writing time for this report has already been claimed.",
   client_not_ndis: "Only NDIS participants' reports can be claimed from the NDIS.",
   minutes_invalid: "Enter the minutes spent writing, from 1 to 1,440.",
-  claim_date_invalid: "The date must be within or after the report's period, and not in the future.",
+  claim_date_invalid: "The date written must be between the day the report was first saved and the day it was finalised.",
+  unit_price_above_limit: "That price is above the NDIS price limit for the item where your organisation is.",
   item_not_in_catalogue: "That support item isn't in the NDIS support catalogue for that date.",
   item_not_hourly: "Report writing is claimed by the hour: choose an hourly support item.",
   item_not_non_face_to_face: "That support item can't be claimed as non-face-to-face. Use an item the catalogue allows, or the discipline's Non-Face-to-Face line.",

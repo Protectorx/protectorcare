@@ -28,7 +28,7 @@ const ev = (over: Partial<ReportEvidence> = {}): ReportEvidence => ({
     { id: "g2", text: "Cook two meals a week", status: "at_risk", targetDate: null, progressNotes: "Paused while kitchen is renovated.", notes: [] },
   ],
   incidents: [{ date: "2026-10-12", type: "fall", severity: "low" }],
-  budgets: [{ category: "Core Supports", allocated: 20000, used: 9000 }, { category: "Capacity Building", allocated: 5000, used: 0 }],
+  budgets: [{ category: "Core Supports", allocated: 20000, spent: 9000, committed: 1500 }, { category: "Capacity Building", allocated: 5000, spent: 0, committed: 0 }],
   contacts: [{ name: "Sam Parent", relationship: "mother" }, { name: "Local library", relationship: null }],
   ...over,
 });
@@ -69,19 +69,25 @@ describe("compileProviderReport", () => {
 
   it("drafts the reasonable-and-necessary evidence from plan time and funds used", () => {
     expect(c.reasonable_necessary).toContain("40% of the plan period has passed (plan 01/07/2026 to 30/06/2027).");
-    expect(c.reasonable_necessary).toContain("- Core Supports: $9,000 of $20,000 used (45%)");
-    expect(c.reasonable_necessary).toContain("- Capacity Building: $0 of $5,000 used (0%)");
+    expect(c.reasonable_necessary).toContain("- Core Supports: $9,000 spent of $20,000 (45%), and $1,500 committed to booked supports");
+    expect(c.reasonable_necessary).toContain("- Capacity Building: $0 spent of $5,000 (0%)\n");
     expect(c.reasonable_necessary).toContain("The supports delivered work towards 2 current goals.");
   });
 
   it("says plainly when there is nothing recorded, rather than leaving a section looking complete", () => {
-    const e = compileProviderReport(ev({ delivered: [], goals: [], incidents: [], budgets: [], contacts: [], cancellations: [], plan: null }));
+    const e = compileProviderReport(ev({ delivered: [], goals: [], incidents: [], budgets: [], contacts: [], cancellations: [] }));
     expect(e.supports_delivered).toBe("No completed supports are recorded between 01/10/2026 to 25/11/2026.");
     expect(e.goals).toBe("No goals are recorded for this plan.");
     expect(e.risks).toBe("No incidents are recorded between 01/10/2026 to 25/11/2026.");
-    expect(e.reasonable_necessary).toBe("No funding categories are recorded for this plan.");
+    expect(e.reasonable_necessary).toContain("No funding categories are recorded for this plan.");
     expect(e.informal_supports).toBe("");
     expect(e.barriers).toBe("");
+  });
+
+  it("does not say a plan has no goals or funds when no plan was chosen", () => {
+    const e = compileProviderReport(ev({ plan: null, goals: [], budgets: [] }));
+    expect(e.goals).toBe("No plan is selected for this report, so the plan's goals are not listed.");
+    expect(e.reasonable_necessary).toBe("No plan is selected for this report, so funding is not included.");
   });
 
   it("keeps a long note short", () => {
@@ -177,6 +183,7 @@ function fakeClient(tables: Record<string, Row[]>, failOn?: string) {
 }
 
 const T = (): Record<string, Row[]> => ({
+  tenants: [{ id: "t1", timezone: "Australia/Sydney" }],
   clients: [{ id: "c1", name: "Pat Participant" }],
   care_plans: [{ id: "p1", plan_start_date: "2026-07-01", plan_end_date: "2027-06-30" }],
   client_shifts: [
@@ -192,13 +199,19 @@ const T = (): Record<string, Row[]> => ({
     { id: "g2", care_plan_id: "p1", goal_text: "Old goal", status: "achieved", target_date: null, progress_notes: null, review_status: "superseded", created_at: "2026-07-02", is_demo_data: false },
   ],
   client_notes: [
-    { id: "n1", related_goal_id: "g1", content: "Early note", created_at: "2026-10-05T01:00:00", is_demo_data: false },
-    { id: "n2", related_goal_id: "g1", content: "Latest note", created_at: "2026-11-20T01:00:00", is_demo_data: false },
-    { id: "n3", related_goal_id: "g1", content: "Before the period", created_at: "2026-09-01T01:00:00", is_demo_data: false },
+    { id: "n1", related_goal_id: "g1", content: "Early note", created_at: "2026-10-05T01:00:00Z", is_demo_data: false },
+    { id: "n2", related_goal_id: "g1", content: "Latest note", created_at: "2026-11-20T01:00:00Z", is_demo_data: false },
+    { id: "n3", related_goal_id: "g1", content: "Before the period", created_at: "2026-09-01T01:00:00Z", is_demo_data: false },
+    // 1 Oct 00:00 in Sydney (AEST) is 30 Sep in UTC: inside the period.
+    { id: "n4", related_goal_id: "g1", content: "First morning", created_at: "2026-09-30T14:00:00Z", is_demo_data: false },
+    // 26 Nov 01:30 in Sydney (AEDT) is still 25 Nov in UTC: after the period.
+    { id: "n5", related_goal_id: "g1", content: "Next morning", created_at: "2026-11-25T14:30:00Z", is_demo_data: false },
   ],
   incidents: [
     { id: "i1", client_id: "c1", occurred_at: "2026-10-12T03:00:00Z", created_at: "2026-10-12T04:00:00Z", incident_type: "fall", severity: "low", is_demo_data: false },
     { id: "i2", client_id: "c1", occurred_at: null, created_at: "2026-08-01T00:00:00Z", incident_type: "other", severity: "high", is_demo_data: false },
+    // 1 Oct 07:30 in Sydney is 30 Sep in UTC: on the period's first day, dated by the organisation's day.
+    { id: "i3", client_id: "c1", occurred_at: "2026-09-30T21:30:00Z", created_at: "2026-09-30T21:40:00Z", incident_type: "behaviour", severity: "medium", is_demo_data: false },
   ],
   funding_buckets: [
     { id: "b1", care_plan_id: "p1", category_name: "Core", allocated_amount: 1000, spent_amount: 200, committed_amount: 50, is_active: true, review_status: "active", is_demo_data: false },
@@ -208,19 +221,19 @@ const T = (): Record<string, Row[]> => ({
 });
 
 describe("loadReportEvidence", () => {
-  const scope = { clientId: "c1", carePlanId: "p1", from: "2026-10-01", to: "2026-11-25" };
+  const scope = { tenantId: "t1", clientId: "c1", carePlanId: "p1", from: "2026-10-01", to: "2026-11-25" };
   it("reads the period's delivered supports, cancellations, active goals with their notes, incidents, funds and contacts", async () => {
     const e = await loadReportEvidence(scope, fakeClient(T()));
     expect(e.delivered.map((d) => [d.date, d.hours])).toEqual([["2026-10-02", 3], ["2026-10-03", 8]]);
     expect(e.cancellations).toEqual([{ date: "2026-10-04", reason: "Unwell", byParticipant: true }]);
     expect(e.goals.map((g) => g.text)).toEqual(["Bus alone"]);
-    expect(e.goals[0].notes.map((n) => n.content)).toEqual(["Latest note", "Early note"]);
-    expect(e.incidents).toEqual([{ date: "2026-10-12", type: "fall", severity: "low" }]);
-    expect(e.budgets).toEqual([{ category: "Core", allocated: 1000, used: 250 }]);
+    expect(e.goals[0].notes.map((n) => [n.date, n.content])).toEqual([["2026-11-20", "Latest note"], ["2026-10-05", "Early note"], ["2026-10-01", "First morning"]]);
+    expect(e.incidents).toEqual([{ date: "2026-10-12", type: "fall", severity: "low" }, { date: "2026-10-01", type: "behaviour", severity: "medium" }]);
+    expect(e.budgets).toEqual([{ category: "Core", allocated: 1000, spent: 200, committed: 50 }]);
     expect(e.contacts).toEqual([{ name: "Sam Parent", relationship: "mother" }]);
     expect(e.plan).toEqual({ start: "2026-07-01", end: "2027-06-30" });
   });
-  for (const table of ["clients", "care_plans", "client_shifts", "shift_cancellations", "care_plan_goals", "client_notes", "incidents", "funding_buckets", "client_contacts"]) {
+  for (const table of ["tenants", "clients", "care_plans", "client_shifts", "shift_cancellations", "care_plan_goals", "client_notes", "incidents", "funding_buckets", "client_contacts"]) {
     it(`stops when ${table} cannot be read`, async () => {
       await expect(loadReportEvidence(scope, fakeClient(T(), table))).rejects.toThrow(/Couldn't load/);
     });

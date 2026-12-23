@@ -29,6 +29,9 @@ import {
 const today = () => new Date().toLocaleDateString("en-CA");
 
 interface Draft {
+  /** Identifies this draft on screen: an answer that arrives after the user moved on is not applied to another. */
+  nonce: string;
+  clientId: string;
   id: string | null;
   carePlanId: string | null;
   reportType: ReportType;
@@ -41,8 +44,10 @@ interface Draft {
   ndiaRequestRef: string;
 }
 
+const newNonce = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
 const fromRow = (r: ProviderReportRow): Draft => ({
-  id: r.id, carePlanId: r.care_plan_id, reportType: r.report_type, title: r.title, from: r.period_from, to: r.period_to,
+  nonce: newNonce(), clientId: r.client_id, id: r.id, carePlanId: r.care_plan_id, reportType: r.report_type, title: r.title, from: r.period_from, to: r.period_to,
   sections: r.sections ?? {}, recommendations: (r.recommendations ?? []).map(cleanRecommendation),
   ndiaRequested: r.ndia_requested, ndiaRequestRef: r.ndia_request_ref ?? "",
 });
@@ -75,28 +80,44 @@ export default function ProviderReportsTab() {
   });
   const clientName = clients.data?.find((c) => c.id === clientId)?.name ?? "";
 
-  const invalidate = () => qc.invalidateQueries({ queryKey: ["provider_reports", clientId] });
+  const invalidate = (forClient: string = clientId) => qc.invalidateQueries({ queryKey: ["provider_reports", forClient] });
+  /** Apply a change only to the draft it was started from. */
+  const onDraft = (nonce: string, change: (d: Draft) => Draft | null) =>
+    setDraft((cur) => (cur && cur.nonce === nonce ? change(cur) : cur));
+  const input = (d: Draft) => ({
+    id: d.id, clientId: d.clientId, carePlanId: d.carePlanId, reportType: d.reportType, title: d.title, from: d.from, to: d.to,
+    sections: d.sections, recommendations: d.recommendations.map(cleanRecommendation),
+    ndiaRequested: d.ndiaRequested, ndiaRequestRef: d.ndiaRequestRef.trim() || null,
+  });
 
   const startNew = () => {
     const plan = plans.data?.[0] ?? null;
     const p = defaultPeriod("progress", today(), plan?.plan_start_date ?? null);
     setViewing(null);
-    setDraft({ id: null, carePlanId: plan?.id ?? null, reportType: "progress", title: `Progress report: ${clientName}`,
+    setDraft({ nonce: newNonce(), clientId, id: null, carePlanId: plan?.id ?? null, reportType: "progress", title: `Progress report: ${clientName}`,
       from: p.from, to: p.to, sections: {}, recommendations: [], ndiaRequested: false, ndiaRequestRef: "" });
   };
 
   const compile = async () => {
-    if (!draft || !clientId) return;
-    const filled = Object.values(draft.sections).some((v) => (v ?? "").trim());
+    if (!draft || !tenantId) return;
+    const d0 = draft;
+    const filled = Object.values(d0.sections).some((v) => (v ?? "").trim());
     if (filled && !window.confirm("Replace the drafted sections with text compiled from the records? Sections you wrote yourself (functional capacity) are kept.")) return;
     setCompiling(true);
     try {
-      const ev = await loadReportEvidence({ clientId, carePlanId: draft.carePlanId, from: draft.from, to: draft.to });
+      const ev = await loadReportEvidence({ tenantId, clientId: d0.clientId, carePlanId: d0.carePlanId, from: d0.from, to: d0.to });
       const compiled = compileProviderReport(ev);
-      const next = { ...draft.sections };
-      for (const s of REPORT_SECTIONS) if (s.drafted) next[s.key] = compiled[s.key];
-      setDraft({ ...draft, sections: next });
-      toast.success("Compiled from the records. Review each section and add your own assessment.");
+      let applied = false;
+      onDraft(d0.nonce, (cur) => {
+        // Compiled for one plan and period: if either changed meanwhile, the text no longer fits.
+        if (cur.carePlanId !== d0.carePlanId || cur.from !== d0.from || cur.to !== d0.to) return cur;
+        applied = true;
+        const next = { ...cur.sections };
+        for (const s of REPORT_SECTIONS) if (s.drafted) next[s.key] = compiled[s.key];
+        return { ...cur, sections: next };
+      });
+      if (applied) toast.success("Compiled from the records. Review each section and add your own assessment.");
+      else toast.error("The report changed while its records were loading. Compile again.");
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -105,36 +126,31 @@ export default function ProviderReportsTab() {
   };
 
   const save = useMutation({
-    mutationFn: async (d: Draft) => saveProviderReport({
-      id: d.id, clientId, carePlanId: d.carePlanId, reportType: d.reportType, title: d.title, from: d.from, to: d.to,
-      sections: d.sections, recommendations: d.recommendations.map(cleanRecommendation),
-      ndiaRequested: d.ndiaRequested, ndiaRequestRef: d.ndiaRequestRef.trim() || null,
-    }),
-    onSuccess: (id) => { setDraft((d) => (d ? { ...d, id } : d)); invalidate(); toast.success("Draft saved."); },
+    mutationFn: async (d: Draft) => saveProviderReport(input(d)),
+    onSuccess: (id, d) => { onDraft(d.nonce, (cur) => ({ ...cur, id })); invalidate(d.clientId); toast.success("Draft saved."); },
     onError: (e) => toast.error(serverErrorText((e as Error).message)),
   });
 
   const finalise = useMutation({
     mutationFn: async (d: Draft) => {
-      const id = await saveProviderReport({
-        id: d.id, clientId, carePlanId: d.carePlanId, reportType: d.reportType, title: d.title, from: d.from, to: d.to,
-        sections: d.sections, recommendations: d.recommendations.map(cleanRecommendation),
-        ndiaRequested: d.ndiaRequested, ndiaRequestRef: d.ndiaRequestRef.trim() || null,
-      });
+      const id = await saveProviderReport(input(d));
+      // Keep the saved id on the draft before finalising: if finalising fails, a retry updates this report
+      // instead of creating a second one.
+      onDraft(d.nonce, (cur) => ({ ...cur, id }));
       await finaliseProviderReport(id);
       return id;
     },
-    onSuccess: async () => {
-      setDraft(null);
-      await invalidate();
+    onSuccess: async (_id, d) => {
+      onDraft(d.nonce, () => null);
+      await invalidate(d.clientId);
       toast.success("Report finalised. Print it, and claim the time spent writing it if it is billable.");
     },
-    onError: (e) => toast.error(serverErrorText((e as Error).message)),
+    onError: (e, d) => { invalidate(d.clientId); toast.error(serverErrorText((e as Error).message)); },
   });
 
   const remove = useMutation({
-    mutationFn: (id: string) => deleteProviderReport(id),
-    onSuccess: () => { setDraft(null); invalidate(); toast.success("Draft deleted."); },
+    mutationFn: (d: Draft) => deleteProviderReport(d.id!),
+    onSuccess: (_r, d) => { onDraft(d.nonce, () => null); invalidate(d.clientId); toast.success("Draft deleted."); },
     onError: (e) => toast.error(serverErrorText((e as Error).message)),
   });
 
@@ -159,8 +175,9 @@ export default function ProviderReportsTab() {
               <SelectContent>{(clients.data ?? []).map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
             </Select>
           </div>
-          {clientId && <Button onClick={startNew} disabled={plans.isLoading}><Plus className="h-4 w-4 mr-1" /> New report</Button>}
+          {clientId && <Button onClick={startNew} disabled={plans.isLoading || !!plans.error}><Plus className="h-4 w-4 mr-1" /> New report</Button>}
           {clients.error && <p className="text-sm text-destructive" role="alert">{(clients.error as Error).message}</p>}
+          {plans.error && <p className="text-sm text-destructive" role="alert">{(plans.error as Error).message}</p>}
         </CardContent>
       </Card>
 
@@ -300,7 +317,7 @@ export default function ProviderReportsTab() {
               <Button onClick={() => {
                 if (window.confirm("Finalise this report? A final report can't be edited or deleted.")) finalise.mutate(draft);
               }} disabled={finalise.isPending || problems.length > 0}>Finalise</Button>
-              {draft.id && <Button variant="ghost" onClick={() => { if (window.confirm("Delete this draft?")) remove.mutate(draft.id!); }}>Delete draft</Button>}
+              {draft.id && <Button variant="ghost" onClick={() => { if (window.confirm("Delete this draft?")) remove.mutate(draft); }}>Delete draft</Button>}
               <Button variant="ghost" onClick={() => setDraft(null)}>Close</Button>
             </div>
           </CardContent>
@@ -318,7 +335,8 @@ export function FinalReport({ report, clientName, onClose, onBilled }: {
   const [minutes, setMinutes] = useState("");
   const [kind, setKind] = useState<BillKind>(report.ndia_requested ? "ndia_requested" : "non_face_to_face");
   const [item, setItem] = useState("");
-  const [date, setDate] = useState(today());
+  // Writing happened while the report was drafted: default to the day it was finalised.
+  const [date, setDate] = useState(report.finalised_at ? new Date(report.finalised_at).toLocaleDateString("en-CA") : today());
   const [price, setPrice] = useState("");
   const [claimId, setClaimId] = useState<string | null>(report.claim_id);
   const mins = Number(minutes);

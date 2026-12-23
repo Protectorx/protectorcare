@@ -132,6 +132,8 @@ set search_path to 'public', 'pg_catalog'
 as $$
 declare
   v_tenant uuid := public._provider_report_actor();
+  v_uid uuid := auth.uid();
+  v_today date := (now() at time zone public.tenant_tz(v_tenant))::date;
   v_row public.provider_reports;
   v_id uuid;
 begin
@@ -148,11 +150,15 @@ begin
   if length(btrim(coalesce(_title, ''))) not between 1 and 200 then
     raise exception 'title_invalid' using errcode = '22023';
   end if;
-  if _period_from is null or _period_to is null or _period_to < _period_from or _period_to > current_date + 1 then
+  -- The organisation's own today: the hosted database runs in UTC, a day behind Australia every morning.
+  if _period_from is null or _period_to is null or _period_to < _period_from or _period_to > v_today then
     raise exception 'period_invalid' using errcode = '22023';
   end if;
   if _sections is null or jsonb_typeof(_sections) <> 'object' or pg_column_size(_sections) > 200000
-     or exists (select 1 from jsonb_each(_sections) kv where jsonb_typeof(kv.value) not in ('string', 'null')) then
+     or exists (select 1 from jsonb_each(_sections) kv
+                 where jsonb_typeof(kv.value) not in ('string', 'null')
+                    or kv.key not in ('supports_delivered', 'goals', 'functional_capacity', 'informal_supports',
+                                      'barriers', 'risks', 'reasonable_necessary')) then
     raise exception 'sections_invalid' using errcode = '22023';
   end if;
   if _recommendations is null or not public._provider_report_recommendations_ok(_recommendations) then
@@ -163,7 +169,7 @@ begin
     insert into public.provider_reports (tenant_id, client_id, care_plan_id, report_type, title, period_from, period_to,
                                          sections, recommendations, ndia_requested, ndia_request_ref, author_id)
     values (v_tenant, _client_id, _care_plan_id, _report_type, btrim(_title), _period_from, _period_to,
-            _sections, _recommendations, coalesce(_ndia_requested, false), nullif(btrim(coalesce(_ndia_request_ref, '')), ''), auth.uid())
+            _sections, _recommendations, coalesce(_ndia_requested, false), nullif(btrim(coalesce(_ndia_request_ref, '')), ''), v_uid)
     returning id into v_id;
   else
     select * into v_row from public.provider_reports where id = _report_id for update;
@@ -182,7 +188,7 @@ begin
   end if;
 
   insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, new_data)
-  values (v_tenant, auth.uid(), 'provider_report_saved', 'provider_report', v_id,
+  values (v_tenant, v_uid, 'provider_report_saved', 'provider_report', v_id,
           jsonb_build_object('client_id', _client_id, 'report_type', _report_type,
                              'period_from', _period_from, 'period_to', _period_to));
   return v_id;
@@ -201,6 +207,7 @@ set search_path to 'public', 'pg_catalog'
 as $$
 declare
   v_tenant uuid := public._provider_report_actor();
+  v_uid uuid := auth.uid();
   v_row public.provider_reports;
   v_bad int;
 begin
@@ -226,10 +233,10 @@ begin
   end if;
 
   update public.provider_reports
-     set status = 'final', finalised_at = now(), finalised_by = auth.uid(), updated_at = now()
+     set status = 'final', finalised_at = now(), finalised_by = v_uid, updated_at = now()
    where id = _report_id;
   insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, new_data)
-  values (v_tenant, auth.uid(), 'provider_report_finalised', 'provider_report', _report_id,
+  values (v_tenant, v_uid, 'provider_report_finalised', 'provider_report', _report_id,
           jsonb_build_object('client_id', v_row.client_id, 'recommendations', jsonb_array_length(v_row.recommendations)));
 end $$;
 revoke all on function public.finalise_provider_report(uuid) from public, anon;
@@ -246,6 +253,7 @@ set search_path to 'public', 'pg_catalog'
 as $$
 declare
   v_tenant uuid := public._provider_report_actor();
+  v_uid uuid := auth.uid();
   v_row public.provider_reports;
 begin
   select * into v_row from public.provider_reports where id = _report_id for update;
@@ -255,7 +263,7 @@ begin
   if v_row.status <> 'draft' then raise exception 'report_final' using errcode = '22023'; end if;
   delete from public.provider_reports where id = _report_id;
   insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, old_data)
-  values (v_tenant, auth.uid(), 'provider_report_deleted', 'provider_report', _report_id,
+  values (v_tenant, v_uid, 'provider_report_deleted', 'provider_report', _report_id,
           jsonb_build_object('client_id', v_row.client_id, 'title', v_row.title));
 end $$;
 revoke all on function public.delete_provider_report(uuid) from public, anon;
@@ -266,7 +274,7 @@ grant execute on function public.delete_provider_report(uuid) to authenticated;
 -- =====================================================================================================
 create or replace function public.bill_provider_report(
   _report_id uuid, _support_item_number text, _minutes integer, _kind text,
-  _claim_date date default current_date, _unit_price numeric default null)
+  _claim_date date default null, _unit_price numeric default null)
 returns uuid
 language plpgsql
 security definer
@@ -274,6 +282,9 @@ set search_path to 'public', 'ndis', 'pg_catalog'
 as $$
 declare
   v_tenant uuid := public._provider_report_actor();
+  v_uid uuid := auth.uid();
+  v_tz text := public.tenant_tz(v_tenant);
+  v_today date := (now() at time zone public.tenant_tz(v_tenant))::date;
   v_row public.provider_reports;
   v_segment text;
   v_item ndis.papl_catalogue;
@@ -283,14 +294,16 @@ declare
   v_price numeric;
   v_qty numeric;
   v_claim uuid;
-  v_date date := coalesce(_claim_date, current_date);
+  v_date date;
 begin
   select * into v_row from public.provider_reports where id = _report_id for update;
   if v_row.id is null or v_row.tenant_id is distinct from v_tenant then
     raise exception 'report_not_found' using errcode = '22023';
   end if;
   if v_row.status <> 'final' then raise exception 'report_not_final' using errcode = '22023'; end if;
-  if v_row.claim_id is not null or v_row.billed_at is not null then
+  -- Once per report. A draft claim deleted from the claims screen clears claim_id (on delete set null),
+  -- and the time can then be claimed again on the right item.
+  if v_row.claim_id is not null then
     raise exception 'report_already_billed' using errcode = '22023';
   end if;
   select c.segment into v_segment from public.clients c where c.id = v_row.client_id and c.tenant_id = v_tenant;
@@ -298,8 +311,11 @@ begin
   if _minutes is null or _minutes < 1 or _minutes > 1440 then
     raise exception 'minutes_invalid' using errcode = '22023';
   end if;
-  -- Written within the report's period or after it, and not in the future.
-  if v_date < v_row.period_from or v_date > current_date then
+  -- The writing happened while the report was drafted: from the day it was first saved to the day it was
+  -- finalised, in the organisation's own dates (the default is the day it was finalised).
+  v_date := coalesce(_claim_date, (v_row.finalised_at at time zone v_tz)::date);
+  if v_date < (v_row.created_at at time zone v_tz)::date or v_date > (v_row.finalised_at at time zone v_tz)::date
+     or v_date > v_today then
     raise exception 'claim_date_invalid' using errcode = '22023';
   end if;
 
@@ -331,8 +347,10 @@ begin
   v_region := coalesce(public.ndis_claim_pricing_preview(v_row.client_id, v_date, v_claim_type, 'non_face_to_face',
                                                          null, null, null) ->> 'region', 'national');
   v_cap := public.ndis_price_cap(v_item.item_number, v_region, v_date);
-  v_price := coalesce(_unit_price, v_cap);
+  v_price := round(coalesce(_unit_price, v_cap), 2);
   if v_price is null or v_price <= 0 then raise exception 'unit_price_required' using errcode = '22023'; end if;
+  -- A known price limit is a hard limit here, whatever the organisation's claim gate mode.
+  if v_cap is not null and v_price > v_cap then raise exception 'unit_price_above_limit' using errcode = '22023'; end if;
   v_qty := round(_minutes / 60.0, 2);
 
   insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, hours, unit_price, total,
@@ -344,10 +362,10 @@ begin
   returning id into v_claim;
 
   update public.provider_reports
-     set claim_id = v_claim, writing_minutes = _minutes, billed_at = now(), billed_by = auth.uid(), updated_at = now()
+     set claim_id = v_claim, writing_minutes = _minutes, billed_at = now(), billed_by = v_uid, updated_at = now()
    where id = _report_id;
   insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, new_data)
-  values (v_tenant, auth.uid(), 'provider_report_billed', 'provider_report', _report_id,
+  values (v_tenant, v_uid, 'provider_report_billed', 'provider_report', _report_id,
           jsonb_build_object('claim_id', v_claim, 'support_item_number', v_item.item_number, 'claim_type', v_claim_type,
                              'minutes', _minutes, 'quantity', v_qty, 'unit_price', v_price));
   return v_claim;

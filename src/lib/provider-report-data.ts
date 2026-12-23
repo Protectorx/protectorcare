@@ -43,6 +43,8 @@ export function shiftHours(start: string | null, end: string | null): number {
 }
 
 export interface ReportScope {
+  /** The organisation: its timezone decides which day a timestamp (an incident, a note) falls on. */
+  tenantId: string;
   clientId: string;
   carePlanId: string | null;
   from: string;
@@ -50,8 +52,17 @@ export interface ReportScope {
 }
 
 export async function loadReportEvidence(scope: ReportScope, client: Client = dbUntyped): Promise<ReportEvidence> {
-  const { clientId, carePlanId, from, to } = scope;
-  const dayAfter = addDays(to, 1);
+  const { tenantId, clientId, carePlanId, from, to } = scope;
+  const t = orThrow(await client.from("tenants").select("timezone").eq("id", tenantId).maybeSingle(), "the organisation's timezone");
+  const timeZone: string = (t as { timezone?: string } | null)?.timezone || "Australia/Sydney";
+  const fmt = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+  /** The organisation-local date of a timestamp; a bare date stays as it is. */
+  const localDate = (v: unknown): string => {
+    const x = String(v ?? "");
+    if (!x.includes("T") && !x.includes(" ")) return x.slice(0, 10);
+    const d = new Date(x);
+    return Number.isNaN(d.getTime()) ? x.slice(0, 10) : fmt.format(d);
+  };
 
   const cl = orThrow(await client.from("clients").select("id, name").eq("id", clientId).maybeSingle(), "the participant");
   if (!cl) throw new Error("That participant could not be found.");
@@ -93,24 +104,27 @@ export async function loadReportEvidence(scope: ReportScope, client: Client = db
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const notes: any[] = [];
   for (const ids of chunks(goalRows.map((g) => String(g.id)), ID_CHUNK)) {
+    // A day either side in UTC, then each note is kept by its organisation-local date.
     notes.push(...await allRows((a, b) => client.from("client_notes")
       .select("id, related_goal_id, content, created_at, is_demo_data")
-      .in("related_goal_id", ids).gte("created_at", `${from}T00:00:00`).lt("created_at", `${dayAfter}T00:00:00`)
+      .in("related_goal_id", ids).gte("created_at", `${addDays(from, -1)}T00:00:00Z`).lt("created_at", `${addDays(to, 2)}T00:00:00Z`)
       .order("created_at", { ascending: false }).order("id").range(a, b), "the goal notes"));
   }
   const goals = goalRows.map((g) => ({
     id: String(g.id), text: String(g.goal_text ?? ""), status: g.status ?? null, targetDate: g.target_date ?? null,
     progressNotes: g.progress_notes ?? null,
     notes: notes.filter((n) => String(n.related_goal_id) === String(g.id) && n.is_demo_data !== true)
-      .sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))
-      .map((n) => ({ date: String(n.created_at).slice(0, 10), content: String(n.content ?? "") })),
+      .map((n) => ({ at: Date.parse(String(n.created_at)), date: localDate(n.created_at), content: String(n.content ?? "") }))
+      .filter((n) => n.date >= from && n.date <= to)
+      .sort((x, y) => y.at - x.at)
+      .map(({ date, content }) => ({ date, content })),
   }));
 
   const inc = await allRows((a, b) => client.from("incidents")
     .select("id, occurred_at, created_at, incident_type, severity, is_demo_data")
     .eq("client_id", clientId).order("id").range(a, b), "the participant's incidents");
   const incidents = inc.filter((i) => i.is_demo_data !== true).map((i) => ({
-    date: String(i.occurred_at ?? i.created_at ?? "").slice(0, 10), type: i.incident_type ?? null, severity: i.severity ?? null,
+    date: localDate(i.occurred_at ?? i.created_at), type: i.incident_type ?? null, severity: i.severity ?? null,
   })).filter((i) => i.date >= from && i.date <= to);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -123,7 +137,7 @@ export async function loadReportEvidence(scope: ReportScope, client: Client = db
   }
   const budgets = budgetRows.map((r) => ({
     category: String(r.category_name ?? "Funding"), allocated: Number(r.allocated_amount ?? 0),
-    used: Number(r.spent_amount ?? 0) + Number(r.committed_amount ?? 0),
+    spent: Number(r.spent_amount ?? 0), committed: Number(r.committed_amount ?? 0),
   }));
 
   const contacts = (await allRows((a, b) => client.from("client_contacts")

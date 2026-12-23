@@ -14,11 +14,13 @@
 --   F  finalise_provider_report: refuses an empty report, a recommendation without its justification or expected
 --      outcome, and an NDIA-requested report with no request reference; a final report cannot be saved or deleted
 --   D  delete_provider_report: a draft goes, with an audit row
---   B  bill_provider_report: only a final, unbilled report of an NDIS client of the caller's organisation; NF2F only
---      on an item the catalogue marks non-face-to-face or on an _NF line; REPW only for an NDIA-requested report on
---      an _RR line; hourly items only; minutes 1..1440; dated in or after the report's period and not in the future;
---      the claim is a draft at the price limit (or the price given), quantity in hours to 2 decimals, priced at the
---      provider's location; once per report; a server-only audit row
+--   B  bill_provider_report: only a final, unbilled report of an NDIS client of a verified NDIS provider (the claim
+--      registration gate); NF2F only on an item the catalogue marks non-face-to-face or on an _NF line; REPW only for
+--      an NDIA-requested report on an _RR line; hourly items only; minutes 1..1440; dated between the day the report
+--      was first saved and the day it was finalised, in the organisation's own dates; the claim is a draft at the price
+--      limit where the PROVIDER is (a remote participant does not raise it; the organisation's only site does), or a
+--      lower price given (never above the limit), quantity in hours to 2 decimals; once per report, and again only
+--      after its draft claim is deleted; a server-only audit row
 --   A  a signed-in user cannot write a look-alike provider_report_* audit row; the helper functions are not callable
 --      by clients and no new function is callable by anon
 
@@ -60,10 +62,10 @@ declare
   v_ca uuid; v_ca2 uuid; v_cb uuid; v_cag uuid; v_pa uuid; v_pa2 uuid; v_pb uuid;
   v_r1 uuid; v_r2 uuid; v_r3 uuid; v_r4 uuid; v_r5 uuid; v_rag uuid; v_rb uuid;
   v_claim uuid; v_got text; v_n int; v_s text; v_row record; v_by uuid;
-  v_save text; v_recs text;
+  v_save text; v_recs text; v_today date;
   fails text := '';
 begin
-  insert into public.tenants (name, slug, plan) values ('PRR A', 'prr-a-' || substr(md5(random()::text), 1, 8), 'business') returning id into v_ta;
+  insert into public.tenants (name, slug, plan, timezone) values ('PRR A', 'prr-a-' || substr(md5(random()::text), 1, 8), 'business', 'Australia/Sydney') returning id into v_ta;
   insert into public.tenants (name, slug, plan) values ('PRR B', 'prr-b-' || substr(md5(random()::text), 1, 8), 'business') returning id into v_tb;
   insert into auth.users (id, email, encrypted_password, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, aud, role)
   select u, 'prr-' || substr(md5(random()::text), 1, 10) || '@example.test', crypt('x', gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated', 'authenticated'
@@ -78,7 +80,8 @@ begin
   on conflict do nothing;
   insert into public.employees (tenant_id, full_name, hire_date, user_id) values (v_ta, 'PRR Worker A', current_date - 100, v_wrk);
 
-  insert into public.clients (tenant_id, name, segment, status) values (v_ta, 'PRR Client', 'ndis', 'active') returning id into v_ca;
+  -- The participant lives in Alice Springs (remote): a non-face-to-face claim is still priced where the provider is.
+  insert into public.clients (tenant_id, name, segment, status, city, state, zip_code) values (v_ta, 'PRR Client', 'ndis', 'active', 'Alice Springs', 'NT', '0870') returning id into v_ca;
   insert into public.clients (tenant_id, name, segment, status) values (v_ta, 'PRR Other Client', 'ndis', 'active') returning id into v_ca2;
   insert into public.clients (tenant_id, name, segment, status) values (v_ta, 'PRR Aged Client', 'aged_care', 'active') returning id into v_cag;
   insert into public.clients (tenant_id, name, segment, status) values (v_tb, 'PRR B Client', 'ndis', 'active') returning id into v_cb;
@@ -89,6 +92,8 @@ begin
   insert into public.care_plans (tenant_id, client_id, segment, plan_type, plan_start_date, plan_end_date, total_budget, review_status)
   values (v_tb, v_cb, 'ndis', 'ndis', current_date - 120, current_date + 245, 20000, 'active') returning id into v_pb;
 
+  -- Organisation A's own today (the database's current_date is UTC, a day behind Sydney for half of every day).
+  v_today := (now() at time zone 'Australia/Sydney')::date;
   -- The save call, with the client, plan, title and recommendations to fill in.
   v_save := 'select public.save_provider_report(%s, %L, %s, ''progress'', %L, current_date - 56, current_date, '
          || '''{"supports_delivered": "12 shifts, 30 h", "goals": "Catching the bus with prompting"}''::jsonb, %L::jsonb, %s, %s)::text';
@@ -141,6 +146,10 @@ begin
   fails := fails || coalesce(pg_temp.pr_check('S17 sections not an object', v_got, 'err:22023:sections_invalid'), '[S17 failure (message had a NULL part)]');
   v_got := pg_temp.pr_try('authenticated', v_mgr, 'select public.save_provider_report(null, ' || quote_literal(v_ca) || ', null, ''invoice'', ''Bad type'', current_date - 7, current_date, ''{}''::jsonb, ''[]''::jsonb)::text');
   fails := fails || coalesce(pg_temp.pr_check('S18 unknown report type', v_got, 'err:22023:report_type_invalid'), '[S18 failure (message had a NULL part)]');
+  v_got := pg_temp.pr_try('authenticated', v_mgr, 'select public.save_provider_report(null, ' || quote_literal(v_ca) || ', null, ''progress'', ''Odd key'', current_date - 7, current_date, ''{"hidden": "text no one prints"}''::jsonb, ''[]''::jsonb)::text');
+  fails := fails || coalesce(pg_temp.pr_check('S19 an unknown section', v_got, 'err:22023:sections_invalid'), '[S19 failure (message had a NULL part)]');
+  v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.save_provider_report(null, %L, null, ''progress'', ''Future'', %L::date - 7, %L::date + 1, ''{}''::jsonb, ''[]''::jsonb)::text', v_ca, v_today, v_today));
+  fails := fails || coalesce(pg_temp.pr_check('S20 a period ending after the organisation''s today', v_got, 'err:22023:period_invalid'), '[S20 failure (message had a NULL part)]');
 
   -- R: reads
   v_got := pg_temp.pr_try('authenticated', v_mgr, 'select count(*)::text from public.provider_reports');
@@ -191,6 +200,13 @@ begin
   v_r4 := nullif(substr(v_got, 4), '')::uuid;
   v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.finalise_provider_report(%L)::text', v_r4));
   fails := fails || coalesce(pg_temp.pr_check('F10 an NDIA-requested report needs its reference', v_got, 'err:22023:ndia_request_ref_required'), '[F10 failure (message had a NULL part)]');
+  -- An auditor who is also a manager can do none of it.
+  v_got := pg_temp.pr_try('authenticated', v_audm, format('select public.finalise_provider_report(%L)::text', v_r3));
+  fails := fails || coalesce(pg_temp.pr_check('F11 auditor-manager finalises', v_got, 'err:42501:not_authorised'), '[F11 failure (message had a NULL part)]');
+  v_got := pg_temp.pr_try('authenticated', v_audm, format('select public.delete_provider_report(%L)::text', v_r3));
+  fails := fails || coalesce(pg_temp.pr_check('F12 auditor-manager deletes', v_got, 'err:42501:not_authorised'), '[F12 failure (message had a NULL part)]');
+  v_got := pg_temp.pr_try('authenticated', v_audm, format('select public.bill_provider_report(%L, ''01_011_0107_1_1'', 60, ''non_face_to_face'')::text', v_r1));
+  fails := fails || coalesce(pg_temp.pr_check('F13 auditor-manager bills', v_got, 'err:42501:not_authorised'), '[F13 failure (message had a NULL part)]');
 
   -- D: delete a draft
   v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.delete_provider_report(%L)::text', v_r3));
@@ -216,16 +232,27 @@ begin
   fails := fails || coalesce(pg_temp.pr_check('B7 zero minutes', v_got, 'err:22023:minutes_invalid'), '[B7 failure (message had a NULL part)]');
   v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.bill_provider_report(%L, ''01_011_0107_1_1'', 1441, ''non_face_to_face'')::text', v_r1));
   fails := fails || coalesce(pg_temp.pr_check('B8 more than a day', v_got, 'err:22023:minutes_invalid'), '[B8 failure (message had a NULL part)]');
-  v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.bill_provider_report(%L, ''01_011_0107_1_1'', 60, ''non_face_to_face'', current_date + 1)::text', v_r1));
-  fails := fails || coalesce(pg_temp.pr_check('B9 a future date', v_got, 'err:22023:claim_date_invalid'), '[B9 failure (message had a NULL part)]');
-  v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.bill_provider_report(%L, ''01_011_0107_1_1'', 60, ''non_face_to_face'', current_date - 57)::text', v_r1));
-  fails := fails || coalesce(pg_temp.pr_check('B10 a date before the report''s period', v_got, 'err:22023:claim_date_invalid'), '[B10 failure (message had a NULL part)]');
+  v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.bill_provider_report(%L, ''01_011_0107_1_1'', 60, ''non_face_to_face'', %L::date + 1)::text', v_r1, v_today));
+  fails := fails || coalesce(pg_temp.pr_check('B9 a date after the report was finalised', v_got, 'err:22023:claim_date_invalid'), '[B9 failure (message had a NULL part)]');
+  v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.bill_provider_report(%L, ''01_011_0107_1_1'', 60, ''non_face_to_face'', %L::date - 1)::text', v_r1, v_today));
+  fails := fails || coalesce(pg_temp.pr_check('B10 a date before the report was first saved', v_got, 'err:22023:claim_date_invalid'), '[B10 failure (message had a NULL part)]');
+  v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.bill_provider_report(%L, ''01_011_0107_1_1'', 60, ''non_face_to_face'', null, 73.59)::text', v_r1));
+  fails := fails || coalesce(pg_temp.pr_check('B10b a price above the limit', v_got, 'err:22023:unit_price_above_limit'), '[B10b failure (message had a NULL part)]');
   v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.bill_provider_report(%L, ''15_055_0128_1_3_RR'', 60, ''ndia_requested'')::text', v_r1));
   fails := fails || coalesce(pg_temp.pr_check('B11 REPW on a report the NDIA did not request', v_got, 'err:22023:report_not_ndia_requested'), '[B11 failure (message had a NULL part)]');
   v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.bill_provider_report(%L, ''01_011_0107_1_1'', 60, ''phone'')::text', v_r1));
   fails := fails || coalesce(pg_temp.pr_check('B12 an unknown kind', v_got, 'err:22023:kind_invalid'), '[B12 failure (message had a NULL part)]');
 
-  -- B13: NF2F on a core item the catalogue marks non-face-to-face: 90 minutes at the national limit (no site recorded)
+  -- B12b: an organisation that is not a verified NDIS provider cannot claim (the claim registration gate)
+  v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.bill_provider_report(%L, ''01_011_0107_1_1'', 90, ''non_face_to_face'')::text', v_r1));
+  fails := fails || coalesce(pg_temp.pr_check('B12b an unverified provider', v_got, 'err:42501:'), '[B12b failure (message had a NULL part)]');
+  if exists (select 1 from public.provider_reports where id = v_r1 and claim_id is not null) then
+    fails := fails || coalesce('[B12c a refused claim left the report billed] ', '[B12c failure (message had a NULL part)]');
+  end if;
+  insert into public.tenant_registrations (tenant_id, program, status, verified_at) values (v_ta, 'ndis', 'registered', now());
+
+  -- B13: NF2F on a core item the catalogue marks non-face-to-face: 90 minutes at the national limit. The participant is
+  -- remote, but the organisation has no site recorded, so the claim is national (where the provider is), not remote.
   v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.bill_provider_report(%L, ''01_011_0107_1_1'', 90, ''non_face_to_face'')::text', v_r1));
   fails := fails || coalesce(pg_temp.pr_check('B13 bill 90 minutes NF2F', v_got, 'ok:'), '[B13 failure (message had a NULL part)]');
   v_claim := nullif(substr(v_got, 4), '')::uuid;
@@ -235,8 +262,8 @@ begin
   if v_row.tenant_id is distinct from v_ta or v_row.client_id is distinct from v_ca or v_row.support_item_number is distinct from '01_011_0107_1_1'
      or v_row.claim_type is distinct from 'NF2F' or v_row.delivery_mode is distinct from 'non_face_to_face'
      or v_row.quantity is distinct from 1.5 or v_row.hours is distinct from 1.5 or v_row.unit_price is distinct from 73.58
-     or v_row.total is distinct from 110.37 or v_row.status is distinct from 'draft' or v_row.claim_date is distinct from current_date
-     or v_row.supports_delivered_from is distinct from current_date or v_row.supports_delivered_to is distinct from current_date
+     or v_row.total is distinct from 110.37 or v_row.status is distinct from 'draft' or v_row.claim_date is distinct from v_today
+     or v_row.supports_delivered_from is distinct from v_today or v_row.supports_delivered_to is distinct from v_today
      or coalesce(v_row.notes, '') not like 'Report writing: Progress report (90 minutes, provider report %' then
     fails := fails || coalesce('[B14 claim ' || coalesce(row_to_json(v_row)::text, 'missing') || '] ', '[B14 failure (message had a NULL part)]');
   end if;
@@ -248,22 +275,32 @@ begin
   if v_n is distinct from 1 then fails := fails || coalesce('[B16 bill audit rows ' || v_n || '] ', '[B16 failure (message had a NULL part)]'); end if;
   v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.bill_provider_report(%L, ''01_011_0107_1_1'', 30, ''non_face_to_face'')::text', v_r1));
   fails := fails || coalesce(pg_temp.pr_check('B17 a report is billed once', v_got, 'err:22023:report_already_billed'), '[B17 failure (message had a NULL part)]');
+  -- B17b: the draft claim is deleted (wrong item): the time can be claimed again, and the report points at the new claim
+  delete from public.ndis_claims where id = v_claim;
+  v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.bill_provider_report(%L, ''01_011_0107_1_1'', 60, ''non_face_to_face'')::text', v_r1));
+  fails := fails || coalesce(pg_temp.pr_check('B17b re-bill after the draft claim was deleted', v_got, 'ok:'), '[B17b failure (message had a NULL part)]');
+  select claim_id, writing_minutes into v_row from public.provider_reports where id = v_r1;
+  if v_row.claim_id is distinct from nullif(substr(v_got, 4), '')::uuid or v_row.writing_minutes is distinct from 60 then
+    fails := fails || coalesce('[B17c re-billed link ' || coalesce(row_to_json(v_row)::text, 'missing') || '] ', '[B17c failure (message had a NULL part)]');
+  end if;
 
   -- B18: REPW on an NDIA-requested report, on the discipline's NDIA Requested Reports line, at a price given below the limit
   v_got := pg_temp.pr_try('authenticated', v_adm, format('select public.finalise_provider_report(%L)::text', v_r2));
   fails := fails || coalesce(pg_temp.pr_check('B18 finalise the NDIA-requested report', v_got, 'ok:'), '[B18 failure (message had a NULL part)]');
   v_got := pg_temp.pr_try('authenticated', v_adm, format('select public.bill_provider_report(%L, ''01_011_0107_1_1'', 60, ''ndia_requested'')::text', v_r2));
   fails := fails || coalesce(pg_temp.pr_check('B19 REPW on an ordinary item', v_got, 'err:22023:item_not_ndia_requested_report'), '[B19 failure (message had a NULL part)]');
-  v_got := pg_temp.pr_try('authenticated', v_adm, format('select public.bill_provider_report(%L, ''15_055_0128_1_3_RR'', 45, ''ndia_requested'', current_date - 1, 150)::text', v_r2));
+  v_got := pg_temp.pr_try('authenticated', v_adm, format('select public.bill_provider_report(%L, ''15_055_0128_1_3_RR'', 45, ''ndia_requested'', %L::date, 150)::text', v_r2, v_today));
   fails := fails || coalesce(pg_temp.pr_check('B20 bill 45 minutes REPW', v_got, 'ok:'), '[B20 failure (message had a NULL part)]');
   v_claim := nullif(substr(v_got, 4), '')::uuid;
   select c.claim_type, c.quantity, c.unit_price, c.total, c.claim_date, c.delivery_mode into v_row from public.ndis_claims c where c.id = v_claim;
   if v_row.claim_type is distinct from 'REPW' or v_row.quantity is distinct from 0.75 or v_row.unit_price is distinct from 150
-     or v_row.total is distinct from 112.50 or v_row.claim_date is distinct from current_date - 1 or v_row.delivery_mode is distinct from 'non_face_to_face' then
+     or v_row.total is distinct from 112.50 or v_row.claim_date is distinct from v_today or v_row.delivery_mode is distinct from 'non_face_to_face' then
     fails := fails || coalesce('[B21 REPW claim ' || coalesce(row_to_json(v_row)::text, 'missing') || '] ', '[B21 failure (message had a NULL part)]');
   end if;
 
-  -- B22: NF2F on a therapy discipline's own non-face-to-face line
+  -- B22: NF2F on a therapy discipline's own non-face-to-face line. The organisation's only site is in Halls Creek (very
+  -- remote), so that is where the claim is priced.
+  insert into public.locations (tenant_id, name, suburb, state, postcode, is_active) values (v_ta, 'PRR Halls Creek office', 'Halls Creek', 'WA', '6770', true);
   v_got := pg_temp.pr_try('authenticated', v_mgr, format(v_save, 'null', v_ca, 'null', 'OT report', '[]', 'false', 'null'));
   v_r5 := nullif(substr(v_got, 4), '')::uuid;
   v_got := pg_temp.pr_try('authenticated', v_mgr, format('select public.finalise_provider_report(%L)::text', v_r5));
@@ -271,7 +308,7 @@ begin
   fails := fails || coalesce(pg_temp.pr_check('B22 NF2F on an _NF line', v_got, 'ok:'), '[B22 failure (message had a NULL part)]');
   v_claim := nullif(substr(v_got, 4), '')::uuid;
   select c.claim_type, c.quantity, c.unit_price, c.total into v_row from public.ndis_claims c where c.id = v_claim;
-  if v_row.claim_type is distinct from 'NF2F' or v_row.quantity is distinct from 0.33 or v_row.unit_price is distinct from 193.99 or v_row.total is distinct from 64.02 then
+  if v_row.claim_type is distinct from 'NF2F' or v_row.quantity is distinct from 0.33 or v_row.unit_price is distinct from 290.99 or v_row.total is distinct from 96.03 then
     fails := fails || coalesce('[B23 _NF claim ' || coalesce(row_to_json(v_row)::text, 'missing') || '] ', '[B23 failure (message had a NULL part)]');
   end if;
 
@@ -288,7 +325,7 @@ begin
 
   -- A: audit look-alikes, helpers and anon
   v_got := pg_temp.pr_try('authenticated', v_mgr, format('insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id) values (%L, %L, ''provider_report_billed'', ''provider_report'', %L) returning id::text', v_ta, v_mgr, v_r4));
-  fails := fails || coalesce(pg_temp.pr_check('A1 a look-alike billing audit row', v_got, 'err:'), '[A1 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.pr_check('A1 a look-alike billing audit row', v_got, 'err:42501:'), '[A1 failure (message had a NULL part)]');
   v_got := pg_temp.pr_try('authenticated', v_mgr, 'select public._provider_report_actor()::text');
   fails := fails || coalesce(pg_temp.pr_check('A2 the actor helper is not callable', v_got, 'err:42501:'), '[A2 failure (message had a NULL part)]');
   v_got := pg_temp.pr_try('authenticated', v_mgr, 'select public._provider_report_recommendations_ok(''[]''::jsonb)::text');
