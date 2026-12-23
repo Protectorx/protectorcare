@@ -78,26 +78,19 @@ declare
 begin
   -- Only staff (or the server itself, with no signed-in user) write a row on a child's early childhood team, whatever
   -- path the write takes. A worker's login cannot give a row a discipline, a qualification or the key worker role, nor
-  -- re-point, re-open or otherwise edit a row that has one; the one change it may make to such a row is ending it
-  -- (is_active to false, which SEC1 restricts in turn). This holds with or without SEC1.
+  -- change, end or delete a row that has one. This holds with or without SEC1, which limits every client_assignments
+  -- write to staff; rows with no discipline are SEC1's alone.
   if auth.uid() is not null and not public.is_tenant_staff(auth.uid()) then
-    v_team_new := new.discipline is not null or new.qualification is not null or new.is_key_worker
-                  or new.key_worker_since is not null;
-    if tg_op = 'INSERT' then
-      v_team_old := false;
-    else
-      v_team_old := old.discipline is not null or old.qualification is not null or old.is_key_worker
-                    or old.key_worker_since is not null;
-    end if;
-    if (v_team_old or v_team_new) and not (
-         tg_op = 'UPDATE' and old.is_active and not new.is_active
-         and new.tenant_id = old.tenant_id and new.client_id = old.client_id and new.employee_id = old.employee_id
-         and new.discipline is not distinct from old.discipline
-         and new.qualification is not distinct from old.qualification
-         and new.is_key_worker = old.is_key_worker
-         and new.key_worker_since is not distinct from old.key_worker_since) then
+    v_team_new := tg_op <> 'DELETE' and (new.discipline is not null or new.qualification is not null
+                                         or new.is_key_worker or new.key_worker_since is not null);
+    v_team_old := tg_op <> 'INSERT' and (old.discipline is not null or old.qualification is not null
+                                         or old.is_key_worker or old.key_worker_since is not null);
+    if v_team_old or v_team_new then
       raise exception 'ec_not_staff: only a manager or administrator can change the child''s team' using errcode = '42501';
     end if;
+  end if;
+  if tg_op = 'DELETE' then
+    return old;
   end if;
   -- An ended assignment leaves the early childhood team: no key worker role, no discipline, no qualification. Adding
   -- the person again starts afresh.
@@ -144,7 +137,7 @@ end $$;
 
 drop trigger if exists trg_client_assignment_key_worker on public.client_assignments;
 create trigger trg_client_assignment_key_worker
-  before insert or update on public.client_assignments
+  before insert or update or delete on public.client_assignments
   for each row execute function public.tg_client_assignment_key_worker();
 
 -- ===================================================================================================================
@@ -306,9 +299,10 @@ begin
   end loop;
 end $$;
 
--- A final report is a record: nothing changes or removes it, or its contributions, directly (not the service role, not a
--- later function). The one way such rows go is a cascade from deleting the child, the goal or the employee (trigger
--- depth above 1); the report keeps its collated snapshot, so what was signed off still reads the same.
+-- A final report is a record: nothing changes or deletes it, or its contributions (not the service role, not a later
+-- function). Deleting a goal or an employee may still cascade to a final report's contribution rows, because the report
+-- keeps its collated snapshot, so what was signed off reads the same. Deleting the child is refused while it has a final
+-- report: only a cascade from removing the whole organisation (its row already gone) passes.
 create or replace function public.tg_ec_final_report_locked()
 returns trigger
 language plpgsql
@@ -318,13 +312,13 @@ as $$
 declare
   v_report uuid;
 begin
-  if pg_trigger_depth() > 1 then
-    return coalesce(new, old);
-  end if;
   if tg_table_name = 'ec_team_reports' then
-    if old.status = 'final' then
+    if old.status = 'final'
+       and (tg_op = 'UPDATE' or exists (select 1 from public.tenants t where t.id = old.tenant_id)) then
       raise exception 'ec_report_final: a final report cannot be changed or deleted' using errcode = '22023';
     end if;
+  elsif tg_op = 'DELETE' and pg_trigger_depth() > 1 then
+    return old;
   else
     v_report := case when tg_op = 'INSERT' then new.report_id else old.report_id end;
     if exists (select 1 from public.ec_team_reports r where r.id = v_report and r.status = 'final')
@@ -371,6 +365,7 @@ declare
   v_id uuid;
   v_qual text := nullif(btrim(coalesce(p_qualification, '')), '');
   v_kw boolean := coalesce(p_key_worker, false);
+  v_emp_active boolean;
 begin
   if v_uid is null or v_tenant is null then
     raise exception 'ec_not_found: not signed in to an organisation' using errcode = '42501';
@@ -382,9 +377,17 @@ begin
                   where c.id = p_client_id and c.tenant_id = v_tenant and c.deleted_at is null) then
     raise exception 'ec_not_found: client not found' using errcode = '22023';
   end if;
-  if not exists (select 1 from public.employees e
-                  where e.id = p_employee_id and e.tenant_id = v_tenant and e.is_active and e.deleted_at is null) then
+  select e.is_active into v_emp_active from public.employees e
+   where e.id = p_employee_id and e.tenant_id = v_tenant and e.deleted_at is null;
+  if v_emp_active is null then
     raise exception 'ec_not_found: worker not found' using errcode = '22023';
+  end if;
+  -- Someone whose employee record is inactive can only be taken off the team or stop being key worker, so the office
+  -- can always clear a key worker who has left; nobody inactive is added, given a new discipline or named.
+  if not v_emp_active and (v_kw or (p_discipline is not null and p_discipline is distinct from (
+        select ca.discipline from public.client_assignments ca
+         where ca.client_id = p_client_id and ca.employee_id = p_employee_id and ca.tenant_id = v_tenant and ca.is_active))) then
+    raise exception 'ec_worker_inactive: this person''s employee record is inactive; they can only be taken off the team' using errcode = '22023';
   end if;
   if p_discipline is not null and not (p_discipline = any (public._ec_disciplines())) then
     raise exception 'ec_bad_discipline: unknown discipline %', p_discipline using errcode = '22023';
@@ -408,7 +411,7 @@ begin
   -- Update first, insert only when there is no assignment yet: an INSERT ... ON CONFLICT would run the insert
   -- trigger on the proposed row, re-checking the age of a key worker named before the child turned 9.
   update public.client_assignments
-     set is_active = true,
+     set is_active = case when p_discipline is null then is_active else true end,
          discipline = p_discipline,
          qualification = case when p_discipline is null then null else v_qual end,
          is_key_worker = v_kw,
@@ -728,8 +731,9 @@ begin
   if v_summary = '' or not exists (select 1 from public.ec_report_contributions where report_id = r.id) then
     raise exception 'ec_report_empty: add the summary and at least one team contribution first' using errcode = '22023';
   end if;
-  if p_services_started is not null and p_services_started > r.period_end then
-    raise exception 'ec_bad_period: services cannot start after the report period ends' using errcode = '22023';
+  if p_services_started is not null and (p_services_started > r.period_end
+     or p_services_started < (select c.date_of_birth from public.clients c where c.id = r.client_id)) then
+    raise exception 'ec_bad_period: services must start between the child''s birth and the end of the report period' using errcode = '22023';
   end if;
 
   update public.ec_team_reports

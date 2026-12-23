@@ -164,6 +164,7 @@ export function ecError(message: string | null | undefined): string {
   const m = message ?? "";
   const known: Array<[RegExp, string]> = [
     [/ec_not_staff/, "Only a manager or administrator can change the child's team."],
+    [/ec_worker_inactive/, "This person's employee record is inactive: they can only be taken off the team or stop being key worker."],
     [/ec_not_lead/, "Only the child's key worker, a manager or an administrator can do this."],
     [/ec_not_team_member/, "You are not on this child's early childhood team."],
     [/ec_no_discipline/, "Your discipline is not recorded on this child's team. Ask the office to add it."],
@@ -175,6 +176,7 @@ export function ecError(message: string | null | undefined): string {
     [/ec_bad_discipline/, "Choose a discipline from the list."],
     [/ec_report_final/, "This report is final and can no longer be changed."],
     [/ec_report_empty/, "Add the key worker's summary and at least one team contribution before finalising."],
+    [/ec_bad_period: services/, "Services must start between the child's birth and the end of the report period."],
     [/ec_bad_period/, "The report period must start on or before its end and cover at most a year."],
     [/ec_goal_not_found/, "That goal is not one of this child's goals."],
     [/ec_owner_not_on_team/, "The person responsible must be on the child's team."],

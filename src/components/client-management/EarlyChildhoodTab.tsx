@@ -5,6 +5,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { dbUntyped } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -36,13 +37,19 @@ export default function EarlyChildhoodTab() {
     },
     enabled: !!tenantId,
   });
+  // Older children stay listed while they have a team or any team report, so the office can still finish, view and
+  // print them.
   const { data: withTeam = [] } = useQuery({
     queryKey: ["ec_children_with_team", tenantId],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("client_assignments").select("client_id").eq("is_active", true).not("discipline", "is", null);
-      if (error) throw new Error(`Couldn't load early childhood teams: ${error.message}`);
-      return ((data ?? []) as Array<{ client_id: string }>).map((r) => r.client_id);
+      const [team, reports] = await Promise.all([
+        supabase.from("client_assignments").select("client_id").eq("is_active", true).not("discipline", "is", null),
+        dbUntyped.from("ec_team_reports").select("client_id"),
+      ]);
+      if (team.error) throw new Error(`Couldn't load early childhood teams: ${team.error.message}`);
+      if (reports.error) throw new Error(`Couldn't load team reports: ${reports.error.message}`);
+      return [...((team.data ?? []) as Array<{ client_id: string }>), ...((reports.data ?? []) as Array<{ client_id: string }>)]
+        .map((r) => r.client_id);
     },
     enabled: !!tenantId,
   });
@@ -61,7 +68,7 @@ export default function EarlyChildhoodTab() {
       <div>
         <h2 className="text-lg font-semibold">Early childhood teams</h2>
         <p className="text-sm text-muted-foreground">
-          NDIS participants younger than {EC_AGE_LIMIT}, and older children who still have a team. Put the child's therapists on
+          NDIS participants younger than {EC_AGE_LIMIT}, and older children who still have a team or a team report. Put the child's therapists on
           one team, name the key worker the family chose, split each goal across the disciplines, and collate one team report.
         </p>
       </div>

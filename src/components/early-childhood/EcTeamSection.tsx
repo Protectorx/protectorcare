@@ -132,6 +132,11 @@ function MemberEditor({ ws, member }: { ws: EcWorkspace; member: EcTeamMember })
       {member.is_key_worker && (
         <Button size="sm" variant="ghost" disabled={save.isPending} onClick={() => send(false)}>Stop being key worker</Button>
       )}
+      {member.employee_active === false && (
+        <span className="w-full text-xs text-muted-foreground">
+          No longer an active employee: they can only be taken off the team or stop being key worker.
+        </span>
+      )}
     </div>
   );
 }
