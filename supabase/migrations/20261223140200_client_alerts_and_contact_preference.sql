@@ -1,0 +1,388 @@
+-- Client alerts shown to workers, and a per-client contact-channel preference.
+--
+-- What a worker must know before they walk in is recorded (allergies, conditions, the standing clinical needs,
+-- authorised restrictive practices, a behaviour support plan) but the worker app never showed any of it: the shift
+-- screens carried only the client's age, disability and language. This adds:
+--
+-- * public.client_alerts: "need to know" flags staff write by hand (a falls risk, a dog at the property, a trigger to
+--   avoid, a key-safe code to ask the office for). Each has a level (critical / warning / info), an optional date
+--   window, and show_to_workers: an alert staff keep to themselves is never shown to a worker, here or in the app.
+--   Staff (manager, company_admin, platform_admin) write; a viewer, an auditor and a worker do not.
+--   Readers: staff, office readers (viewer / auditor, as on the clinical tables), the client's coordinator, and a
+--   worker rostered to the client (is_my_client, the seam the clinical tables use) for the shown alerts only.
+--
+-- * public._client_alert_items(client, date, for_worker): one list, most serious first, built from the client's
+--   current allergies (severe or anaphylaxis = critical, any other = warning), the hand-written alerts, authorised
+--   restrictive practices still within review, a behaviour support plan, current conditions, the clinical profile's
+--   communication / mobility / dietary needs, and the contact preference. Internal: callable only from the definer
+--   functions below.
+--
+-- * public.client_alert_summary(client, date): the same list for a signed-in member of the client's organisation who
+--   may read it (staff, office reader, coordinator: every alert; a rostered worker: the shown ones). Anyone else is
+--   refused. Used by the roster's shift panel, the client record and the worker portal.
+--
+-- * worker_mobile_get_shift now returns 'alerts' (the worker's list for that shift's date) and the client's
+--   contact preference, so the check-in and on-shift screens show them. Otherwise unchanged (the body below is the
+--   20260927170000 one with the two additions; it stays VOLATILE, as worker_mobile_volatility_guard requires).
+--
+-- * clients.contact_channel_preference ('phone' | 'sms' | 'email' | 'written'; null = none stated) and
+--   clients.contact_preference_note. The rule, in public.contact_channel_allowed: with a preference, contact only
+--   by that channel, and 'written' (no calls or texts) allows email. public.client_contact_withheld(tenant,
+--   channel, address) says when a message to an address of one of the organisation's clients goes against that
+--   client's preference; send-sms and the email service refuse such a message (see the PR for the call sites).
+--   Account emails (portal invites, password resets) and statements a client asks for are not notices and are not
+--   withheld.
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- 1. Contact preference on the client
+-- ---------------------------------------------------------------------------------------------------------------
+alter table public.clients
+  add column if not exists contact_channel_preference text,
+  add column if not exists contact_preference_note text;
+
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'clients_contact_channel_preference_ck') then
+    alter table public.clients add constraint clients_contact_channel_preference_ck
+      check (contact_channel_preference is null or contact_channel_preference in ('phone', 'sms', 'email', 'written'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'clients_contact_preference_note_len_ck') then
+    alter table public.clients add constraint clients_contact_preference_note_len_ck
+      check (contact_preference_note is null or length(contact_preference_note) <= 500);
+  end if;
+end $$;
+
+comment on column public.clients.contact_channel_preference is
+  'How the client wants to be contacted: phone, sms, email or written (no calls or texts; email or post). Null when none is stated. Messages to the client honour it (contact_channel_allowed, client_contact_withheld).';
+comment on column public.clients.contact_preference_note is
+  'Free text that qualifies the preference, e.g. "after 10 am", "through their sister". Shown with it.';
+
+create or replace function public.contact_channel_allowed(_preference text, _channel text)
+returns boolean
+language sql immutable
+set search_path to 'pg_catalog'
+as $$
+  select _preference is null
+      or _preference = _channel
+      or (_preference = 'written' and _channel = 'email');
+$$;
+revoke all on function public.contact_channel_allowed(text, text) from public, anon;
+grant execute on function public.contact_channel_allowed(text, text) to authenticated, service_role;
+comment on function public.contact_channel_allowed(text, text) is
+  'True when contact by _channel (phone, sms, email) honours a client''s _preference: no preference, the preferred channel itself, or email for a written-only preference.';
+
+-- The preference of a live client of the organisation whose phone (sms) or email (email) is _address and whose
+-- preference does not allow that channel; null when the message may go. SECURITY INVOKER: a signed-in caller sees
+-- only the clients its own policies let it read; the services that send call it as service_role.
+create or replace function public.client_contact_withheld(_tenant_id uuid, _channel text, _address text)
+returns text
+language sql stable
+set search_path to 'public', 'pg_catalog'
+as $$
+  select c.contact_channel_preference
+    from public.clients c
+   where c.tenant_id = _tenant_id
+     and c.deleted_at is null
+     and c.contact_channel_preference is not null
+     and not public.contact_channel_allowed(c.contact_channel_preference, _channel)
+     and case _channel
+           when 'email' then nullif(lower(btrim(_address)), '') is not null
+                         and lower(btrim(c.email)) = lower(btrim(_address))
+           when 'sms' then public.normalize_au_phone(_address) is not null
+                       and public.normalize_au_phone(c.phone) = public.normalize_au_phone(_address)
+           else false
+         end
+   order by c.created_at, c.id
+   limit 1;
+$$;
+revoke all on function public.client_contact_withheld(uuid, text, text) from public, anon;
+grant execute on function public.client_contact_withheld(uuid, text, text) to authenticated, service_role;
+comment on function public.client_contact_withheld(uuid, text, text) is
+  'The contact preference that withholds a message by _channel (sms, email) to _address, when _address is the phone or email of a live client of _tenant_id whose preference does not allow that channel; null otherwise. Security invoker.';
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- 2. Hand-written client alerts
+-- ---------------------------------------------------------------------------------------------------------------
+create table if not exists public.client_alerts (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  client_id uuid not null references public.clients(id) on delete cascade,
+  category text not null default 'risk',
+  level text not null default 'warning',
+  title text not null,
+  detail text,
+  show_to_workers boolean not null default true,
+  starts_on date,
+  ends_on date,
+  ended_at timestamptz,
+  created_by uuid default auth.uid(),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint client_alerts_category_ck check (category in ('risk', 'behaviour', 'medical', 'safety', 'home', 'communication', 'other')),
+  constraint client_alerts_level_ck check (level in ('critical', 'warning', 'info')),
+  constraint client_alerts_title_ck check (length(btrim(title)) between 1 and 120),
+  constraint client_alerts_detail_ck check (detail is null or length(detail) <= 2000),
+  constraint client_alerts_window_ck check (starts_on is null or ends_on is null or ends_on >= starts_on)
+);
+
+create index if not exists client_alerts_client_idx on public.client_alerts (client_id) where ended_at is null;
+create index if not exists client_alerts_tenant_idx on public.client_alerts (tenant_id);
+
+comment on table public.client_alerts is
+  'Need-to-know flags staff record for a client (risks, behaviours, safety, home access). Shown on the worker''s shift when show_to_workers; written by staff only.';
+
+alter table public.client_alerts enable row level security;
+
+drop policy if exists client_alerts_read on public.client_alerts;
+create policy client_alerts_read on public.client_alerts for select to authenticated
+  using (tenant_id = public.get_user_tenant_id(auth.uid())
+         and (public.is_tenant_staff(auth.uid())
+              or (select public._worker_scope_exempt())
+              or public._is_client_coordinator(client_id)
+              or (show_to_workers and public.is_my_client(client_id))));
+
+drop policy if exists client_alerts_write on public.client_alerts;
+create policy client_alerts_write on public.client_alerts for all to authenticated
+  using (tenant_id = public.get_user_tenant_id(auth.uid()) and public.is_tenant_staff(auth.uid()))
+  with check (tenant_id = public.get_user_tenant_id(auth.uid()) and public.is_tenant_staff(auth.uid()));
+
+-- the client named is the organisation's own, and the author is the caller
+drop policy if exists same_tenant_refs_insert on public.client_alerts;
+create policy same_tenant_refs_insert on public.client_alerts as restrictive for insert to authenticated
+  with check (public.ref_in_tenant('clients'::regclass, client_id, tenant_id)
+              and created_by is not distinct from auth.uid());
+drop policy if exists same_tenant_refs_update on public.client_alerts;
+create policy same_tenant_refs_update on public.client_alerts as restrictive for update to authenticated
+  with check (public.ref_in_tenant('clients'::regclass, client_id, tenant_id));
+
+drop policy if exists auditor_no_insert on public.client_alerts;
+create policy auditor_no_insert on public.client_alerts as restrictive for insert to authenticated
+  with check (not public.current_user_is_auditor());
+drop policy if exists auditor_no_update on public.client_alerts;
+create policy auditor_no_update on public.client_alerts as restrictive for update to authenticated
+  using (not public.current_user_is_auditor());
+drop policy if exists auditor_no_delete on public.client_alerts;
+create policy auditor_no_delete on public.client_alerts as restrictive for delete to authenticated
+  using (not public.current_user_is_auditor());
+
+drop policy if exists office_reader_no_insert on public.client_alerts;
+create policy office_reader_no_insert on public.client_alerts as restrictive for insert to authenticated
+  with check (not (select public._worker_scope_office_reader()));
+drop policy if exists office_reader_no_update on public.client_alerts;
+create policy office_reader_no_update on public.client_alerts as restrictive for update to authenticated
+  using (true) with check (not (select public._worker_scope_office_reader()));
+drop policy if exists office_reader_no_delete on public.client_alerts;
+create policy office_reader_no_delete on public.client_alerts as restrictive for delete to authenticated
+  using (not (select public._worker_scope_office_reader()));
+
+drop trigger if exists trg_client_alerts_updated_at on public.client_alerts;
+create trigger trg_client_alerts_updated_at before update on public.client_alerts
+  for each row execute function public.set_updated_at();
+drop trigger if exists trg_auditor_read_only on public.client_alerts;
+create trigger trg_auditor_read_only before insert or update or delete or truncate on public.client_alerts
+  for each statement execute function public.tg_block_auditor_writes();
+-- the author is pinned once written
+drop trigger if exists trg_person_refs_guard on public.client_alerts;
+create trigger trg_person_refs_guard before update of created_by on public.client_alerts
+  for each row execute function public.tg_person_refs_guard('tenant_id', 'created_by:pinned');
+
+revoke all on public.client_alerts from anon;
+grant select, insert, update, delete on public.client_alerts to authenticated;
+grant all on public.client_alerts to service_role;
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- 3. The list a worker (or staff) sees
+-- ---------------------------------------------------------------------------------------------------------------
+-- Items: {kind, level, label, title, detail}. kind is allergy | alert | practice | plan | condition | need | contact.
+-- Order: critical, warning, info; within a level, hand-written alerts, allergies, restrictive practices, the plan,
+-- conditions, needs, contact; then by title.
+create or replace function public._client_alert_items(_client_id uuid, _on date, _for_worker boolean)
+returns jsonb
+language sql stable
+set search_path to 'public', 'pg_catalog'
+as $$
+  with c as (
+    select id, tenant_id, contact_channel_preference as pref, nullif(btrim(contact_preference_note), '') as pref_note
+      from public.clients where id = _client_id
+  ), items as (
+    select x.level, 0 as ord, x.title, jsonb_build_object(
+             'kind', 'alert', 'level', x.level,
+             'label', case x.category when 'risk' then 'Risk' when 'behaviour' then 'Behaviour' when 'medical' then 'Medical'
+                                      when 'safety' then 'Safety' when 'home' then 'Home access'
+                                      when 'communication' then 'Communication' else 'Note' end,
+             'title', btrim(x.title), 'detail', nullif(btrim(x.detail), '')) as item
+      from public.client_alerts x join c on x.client_id = c.id and x.tenant_id = c.tenant_id
+     where x.ended_at is null
+       and (x.starts_on is null or x.starts_on <= _on)
+       and (x.ends_on is null or x.ends_on >= _on)
+       and (not coalesce(_for_worker, true) or x.show_to_workers)
+    union all
+    select case when a.severity in ('severe', 'anaphylaxis') then 'critical' else 'warning' end, 1, a.allergen,
+           jsonb_build_object(
+             'kind', 'allergy', 'level', case when a.severity in ('severe', 'anaphylaxis') then 'critical' else 'warning' end,
+             'label', 'Allergy', 'title', btrim(a.allergen),
+             'detail', nullif(concat_ws(' · ', case when a.severity <> 'unknown' then initcap(a.severity) end,
+                                        nullif(btrim(a.reaction), ''), nullif(btrim(a.notes), '')), ''))
+      from public.client_allergies a join c on a.client_id = c.id and a.tenant_id = c.tenant_id
+     where a.ended_at is null
+    union all
+    select 'warning', 2, r.practice_type, jsonb_build_object(
+             'kind', 'practice', 'level', 'warning', 'label', 'Restrictive practice',
+             'title', initcap(replace(btrim(r.practice_type), '_', ' ')),
+             'detail', concat_ws(' ', nullif(btrim(r.description), ''),
+                                 'Use it only as the behaviour support plan sets out.'))
+      from public.restrictive_practice_authorisations r join c on r.client_id = c.id and r.tenant_id = c.tenant_id
+     where r.status = 'authorised' and (r.review_date is null or r.review_date >= _on)
+    union all
+    select 'info', 3, 'Behaviour support plan', jsonb_build_object(
+             'kind', 'plan', 'level', 'info', 'label', 'Behaviour support',
+             'title', 'Behaviour support plan in place',
+             'detail', concat_ws(' ', 'Read it before you start.',
+                                 'Practitioner: ' || nullif(btrim(b.practitioner_name), '') || '.'))
+      from (select bp.practitioner_name from public.behaviour_support_plans bp join c on bp.client_id = c.id and bp.tenant_id = c.tenant_id
+             order by bp.created_at desc limit 1) b
+    union all
+    select 'info', 4, k.condition, jsonb_build_object(
+             'kind', 'condition', 'level', 'info', 'label', 'Condition',
+             'title', btrim(k.condition) || case k.status when 'suspected' then ' (suspected)'
+                                                         when 'in_remission' then ' (in remission)' else '' end,
+             'detail', nullif(btrim(k.management_notes), ''))
+      from public.client_conditions k join c on k.client_id = c.id and k.tenant_id = c.tenant_id
+     where k.resolved_at is null and k.status <> 'resolved'
+    union all
+    select 'info', 5, n.title, jsonb_build_object('kind', 'need', 'level', 'info', 'label', n.title, 'title', n.title, 'detail', n.detail)
+      from public.client_clinical_profile p join c on p.client_id = c.id and p.tenant_id = c.tenant_id
+     cross join lateral (values ('Communication', nullif(btrim(p.communication_needs), '')),
+                                ('Mobility', nullif(btrim(p.mobility_needs), '')),
+                                ('Diet', nullif(btrim(p.dietary_requirements), ''))) as n(title, detail)
+     where n.detail is not null
+    union all
+    select 'info', 6, 'Contact', jsonb_build_object(
+             'kind', 'contact', 'level', 'info', 'label', 'Contact',
+             'title', case c.pref when 'phone' then 'Prefers phone calls'
+                                  when 'sms' then 'Prefers text messages'
+                                  when 'email' then 'Prefers email'
+                                  when 'written' then 'Written contact only: no phone calls or texts' end,
+             'detail', c.pref_note)
+      from c where c.pref is not null
+  )
+  select coalesce(jsonb_agg(item order by case level when 'critical' then 0 when 'warning' then 1 else 2 end, ord, lower(title)),
+                  '[]'::jsonb)
+    from items;
+$$;
+revoke all on function public._client_alert_items(uuid, date, boolean) from public, anon, authenticated;
+comment on function public._client_alert_items(uuid, date, boolean) is
+  'The alerts for a client on a date, most serious first. With _for_worker, alerts staff keep to themselves are left out. Internal: no access check, so not executable by any API role; called by client_alert_summary and worker_mobile_get_shift.';
+
+create or replace function public.client_alert_summary(_client_id uuid, _on date default null)
+returns jsonb
+language plpgsql stable security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+declare
+  v_client record;
+  v_full boolean;
+begin
+  select id, tenant_id, contact_channel_preference, contact_preference_note into v_client
+    from public.clients where id = _client_id and deleted_at is null;
+  if v_client.id is null or v_client.tenant_id is distinct from public.get_user_tenant_id(auth.uid()) then
+    raise exception 'client not found' using errcode = '42501';
+  end if;
+  v_full := public.is_tenant_staff(auth.uid())
+         or public._worker_scope_office_reader()
+         or public._is_client_coordinator(_client_id);
+  if not v_full and not public.is_my_client(_client_id) then
+    raise exception 'client not found' using errcode = '42501';
+  end if;
+  return jsonb_build_object(
+    'alerts', public._client_alert_items(_client_id,
+                coalesce(_on, (now() at time zone public.tenant_tz(v_client.tenant_id))::date), not v_full),
+    'contact_preference', v_client.contact_channel_preference,
+    'contact_preference_note', nullif(btrim(v_client.contact_preference_note), ''));
+end;
+$$;
+revoke all on function public.client_alert_summary(uuid, date) from public, anon;
+grant execute on function public.client_alert_summary(uuid, date) to authenticated, service_role;
+comment on function public.client_alert_summary(uuid, date) is
+  'A client''s alerts (most serious first) and contact preference, for a signed-in member of its organisation: staff, office readers and its coordinators get every alert; a worker rostered to the client gets the ones shown to workers; anyone else is refused.';
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- 4. The worker app's shift: alerts and the contact preference (otherwise the 20260927170000 body)
+-- ---------------------------------------------------------------------------------------------------------------
+create or replace function public.worker_mobile_get_shift(_session_token text, _shift_id uuid)
+returns jsonb language plpgsql security definer set search_path to 'public', 'pg_catalog' as $$
+declare _session record; s record; c record; v_plan uuid; v_tasks jsonb; v_meds jsonb; v_coord text; v_att record;
+begin
+  select * into _session from public.worker_mobile_validate_session(_session_token) limit 1;
+  if _session.session_id is null then raise exception 'Invalid or expired session'; end if;
+
+  select * into s from public.client_shifts
+   where id = _shift_id and tenant_id = _session.tenant_id and employee_id = _session.employee_id;
+  if s.id is null then raise exception 'Shift not found for this worker'; end if;
+  select * into c from public.clients where id = s.client_id;
+
+  -- Rostered supports: the shift's care plan, else the client's current active plan.
+  v_plan := coalesce(s.care_plan_id, (
+    select cp.id from public.care_plans cp
+     where cp.client_id = s.client_id and coalesce(cp.review_status, 'active') = 'active' and coalesce(cp.status, 'active') = 'active'
+       and (cp.plan_end_date is null or cp.plan_end_date >= s.shift_date)
+     order by cp.plan_start_date desc nulls last limit 1));
+  select coalesce(jsonb_agg(label order by ord), '[]'::jsonb) into v_tasks from (
+    select distinct on (lower(label)) label, ord from (
+      select coalesce(nullif(btrim(sp.description), ''), sp.support_category) as label, sp.created_at as ord
+        from public.care_plan_supports sp
+       where sp.care_plan_id = v_plan and coalesce(sp.review_status, 'active') = 'active'
+    ) x where label is not null order by lower(label), ord
+  ) t;
+  if jsonb_array_length(v_tasks) = 0 and coalesce(nullif(btrim(s.service_type), ''), nullif(btrim(s.title), '')) is not null then
+    v_tasks := jsonb_build_array(coalesce(nullif(btrim(s.service_type), ''), btrim(s.title)));
+  end if;
+
+  select coalesce(jsonb_agg(concat_ws(' ', m.medication_name, nullif(btrim(m.dosage), '')) || coalesce(' (' || nullif(btrim(m.frequency), '') || ')', '')
+                            order by m.medication_name), '[]'::jsonb) into v_meds
+    from public.medications m
+   where m.client_id = s.client_id and coalesce(m.is_active, true) and not coalesce(m.is_prn, false)
+     and (m.end_date is null or m.end_date >= s.shift_date) and (m.start_date is null or m.start_date <= s.shift_date);
+
+  select p.full_name into v_coord
+    from public.coordinator_assignments ca join public.profiles p on p.id = ca.user_id
+   where ca.client_id = s.client_id and ca.is_active order by ca.created_at limit 1;
+
+  select check_in, check_out into v_att from public.client_attendance
+   where shift_id = s.id and employee_id = _session.employee_id order by check_in desc limit 1;
+
+  return jsonb_build_object(
+    'id', s.id, 'shift_date', s.shift_date, 'start_time', s.start_time, 'end_time', s.end_time, 'status', s.status,
+    'service', coalesce(nullif(btrim(s.service_type), ''), nullif(btrim(s.title), '')),
+    'funding_tag', public._shift_funding_tag(coalesce(s.segment, c.segment), s.ndis_support_item_number, c.support_level),
+    'ref', public._shift_ref(s.id),
+    'checked_in_at', v_att.check_in, 'checked_out_at', v_att.check_out,
+    'client', jsonb_build_object(
+      'name', c.name,
+      'first', coalesce(nullif(btrim(c.preferred_name), ''), split_part(btrim(coalesce(c.name, '')), ' ', 1)),
+      'address', nullif(concat_ws(', ', nullif(btrim(c.address), ''), nullif(btrim(c.city), '')), ''),
+      'address_short', nullif(btrim(c.address), ''),
+      'lat', c.latitude, 'lng', c.longitude, 'radius_m', coalesce(c.geofence_radius_meters, 100),
+      'about', nullif(concat_ws(' · ',
+                 case when c.date_of_birth is not null then extract(year from age(s.shift_date, c.date_of_birth))::int::text end,
+                 nullif(btrim(c.primary_disability), ''),
+                 case when coalesce(c.segment, 'ndis') = 'ndis' and c.ndis_number_mask is not null then 'NDIS ' || c.ndis_number_mask end,
+                 case when c.segment = 'aged_care' and nullif(btrim(c.support_level), '') is not null then btrim(c.support_level) end), ''),
+      'about_detail', nullif(concat_ws(' ',
+                 case when nullif(btrim(c.primary_language), '') is not null and lower(btrim(c.primary_language)) <> 'english'
+                      then 'Speaks ' || btrim(c.primary_language) || ' first' || case when c.requires_interpreter then ' — interpreter required.' else '.' end end,
+                 nullif(btrim(c.cultural_considerations), ''),
+                 nullif(btrim(c.notes), '')), ''),
+      'contact_preference', c.contact_channel_preference,
+      'contact_preference_note', nullif(btrim(c.contact_preference_note), '')),
+    'alerts', case when c.id is null or c.tenant_id is distinct from s.tenant_id then '[]'::jsonb
+                   else public._client_alert_items(c.id, s.shift_date, true) end,
+    'tasks', v_tasks,
+    'medications', v_meds,
+    'km_rate', public.ato_km_rate(s.shift_date),
+    'schads_level', coalesce(s.schads_level, (select schads_level from public.employees where id = _session.employee_id)),
+    'coordinator', v_coord
+  );
+end; $$;
+revoke all on function public.worker_mobile_get_shift(text, uuid) from public;
+grant execute on function public.worker_mobile_get_shift(text, uuid) to anon, authenticated;
