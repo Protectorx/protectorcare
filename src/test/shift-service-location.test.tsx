@@ -172,7 +172,8 @@ describe("shift form: where the support happens", () => {
     expect(update.notes).toBe("new notes");
     expect(update).not.toHaveProperty("service_postcode");
     expect(update).not.toHaveProperty("service_location_reason");
-    // At home, the region is not even looked up.
+    // At home, the region is not even looked up (waited past the check's 300 ms settle time).
+    await new Promise((r) => setTimeout(r, 450));
     expect(rpc.mock.calls.filter((c) => c[0] === "ndis_shift_location_check")).toHaveLength(0);
   });
 
