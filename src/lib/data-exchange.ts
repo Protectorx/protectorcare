@@ -1,5 +1,6 @@
 import { orgToday } from "@/lib/org-date";
 import { supabase } from "@/integrations/supabase/client";
+import { EXPORT_MAX_ROWS, fetchAllById, type AllRows } from "@/lib/paged-query";
 
 export type ExportFormat = "csv" | "xlsx" | "json" | "xml";
 
@@ -120,32 +121,37 @@ export async function exportData(
   mod: ExchangeModule,
   tenantId: string,
   format: ExportFormat
-): Promise<{ content: string; filename: string; mimeType: string }> {
-  const { data, error } = await supabase
-    .from(mod.table as any)
-    .select(mod.selectColumns || "*")
-    .eq("tenant_id", tenantId)
-    .limit(10000);
-
-  if (error) throw new Error(`Export failed: ${error.message}`);
-  const rows = (data || []) as unknown as Record<string, unknown>[];
+): Promise<{ content: string; filename: string; mimeType: string; rows: number; truncated: boolean }> {
+  // A page at a time by id (the data API returns at most PAGE_ROWS), up to the export limit (SEC4). It used to ask
+  // for 10,000 in one go and got the first 1,000 without a word.
+  let all: AllRows<Record<string, unknown> & { id: string }>;
+  try {
+    all = await fetchAllById<Record<string, unknown> & { id: string }>(
+      () => supabase.from(mod.table as any).select(mod.selectColumns || "*").eq("tenant_id", tenantId),
+      { max: EXPORT_MAX_ROWS, overMax: "truncate" },
+    );
+  } catch (e) {
+    throw new Error(`Export failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const rows = all.rows;
+  const extra = { rows: rows.length, truncated: all.truncated };
 
   const ts = orgToday();
   const base = `${mod.id}_${ts}`;
 
   switch (format) {
     case "csv":
-      return { content: toCsv(rows, mod.columns), filename: `${base}.csv`, mimeType: "text/csv" };
+      return { content: toCsv(rows, mod.columns), filename: `${base}.csv`, mimeType: "text/csv", ...extra };
     case "json":
-      return { content: toJson(rows, mod.columns), filename: `${base}.json`, mimeType: "application/json" };
+      return { content: toJson(rows, mod.columns), filename: `${base}.json`, mimeType: "application/json", ...extra };
     case "xml":
-      return { content: toXml(rows, mod.columns, mod.id), filename: `${base}.xml`, mimeType: "application/xml" };
+      return { content: toXml(rows, mod.columns, mod.id), filename: `${base}.xml`, mimeType: "application/xml", ...extra };
     case "xlsx": {
       // Generate a simple CSV with .xlsx-compatible TSV for basic Excel compat
       // For full xlsx we'd need a library — this gives tab-separated for Excel
       const header = mod.columns.join("\t");
       const body = rows.map((r) => mod.columns.map((c) => r[c] ?? "").join("\t")).join("\n");
-      return { content: header + "\n" + body, filename: `${base}.xls`, mimeType: "application/vnd.ms-excel" };
+      return { content: header + "\n" + body, filename: `${base}.xls`, mimeType: "application/vnd.ms-excel", ...extra };
     }
     default:
       throw new Error(`Unsupported format: ${format}`);

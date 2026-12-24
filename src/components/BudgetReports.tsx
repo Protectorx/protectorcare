@@ -6,6 +6,7 @@
 // (plan_start_date / plan_end_date for the period). Nothing here writes money. All shaping lives in
 // src/lib/budget-report-data.ts (unit-tested); this file is queries + presentation.
 import { useMemo, useState } from "react";
+import { fetchAllById, REPORT_MAX_ROWS } from "@/lib/paged-query";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -110,15 +111,18 @@ export default function BudgetReports() {
   const ledgerQ = useQuery<LedgerRow[]>({
     queryKey: ["budget_report_ledger", tenant?.id, bucketIds],
     queryFn: async () => {
-      const { data, error } = await supabase.from("budget_ledger")
-        .select("funding_bucket_id, entry_type, amount, created_at")
+      // every entry, a page at a time by id (the data API returns at most 1,000 a request, so the old .limit(10000)
+      // got 1,000 and the burn-down ended short); over REPORT_MAX_ROWS it refuses rather than draw a wrong line (SEC4).
+      // Then in time order, as the burn-down walks them.
+      const { rows } = await fetchAllById<LedgerRow & { id: string }>(() => supabase.from("budget_ledger")
+        .select("id, funding_bucket_id, entry_type, amount, created_at")
         .eq("tenant_id", tenant!.id)
         .in("funding_bucket_id", bucketIds)
-        .in("entry_type", ["commit", "debit"])
-        .order("created_at", { ascending: true })
-        .limit(10000);
-      if (error) throw error;
-      return (data || []) as LedgerRow[];
+        .in("entry_type", ["commit", "debit"]), {
+        max: REPORT_MAX_ROWS,
+        hint: "this budget has more ledger entries than the report can read in the browser; contact support",
+      });
+      return rows.sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.id < b.id ? -1 : 1));
     },
     enabled: !!tenant && bucketIds.length > 0,
   });
@@ -178,6 +182,11 @@ export default function BudgetReports() {
           onPlanCreated={refreshBuckets}
           onShowAll={() => setSelectedClient("all")}
         />
+      ) : ledgerQ.isError ? (
+        // not an empty ledger: a burn-down drawn without it would show nothing spent (SEC4)
+        <Card><CardContent className="py-8 text-sm text-muted-foreground" role="alert" data-testid="ledger-error">
+          Could not load the budget ledger: {(ledgerQ.error as Error).message}
+        </CardContent></Card>
       ) : (
         <>
           {/* KPI row — Modernist: 2px top rule, uppercase kicker, accent only when attention is needed */}

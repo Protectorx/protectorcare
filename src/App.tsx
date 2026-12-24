@@ -1,4 +1,5 @@
 import { lazy, Suspense } from "react";
+import { retryUnlessTooManyRows } from "@/lib/paged-query";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -258,7 +259,8 @@ const queryClient = new QueryClient({
     queries: {
       staleTime: 30_000,
       gcTime: 5 * 60_000,
-      retry: 1,
+      // once, except a refusal for too many rows (SEC4), which would only read every page again
+      retry: retryUnlessTooManyRows,
       refetchOnWindowFocus: false,
     },
   },

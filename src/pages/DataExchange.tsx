@@ -4,6 +4,7 @@ import { AIDataAssistants } from "@/components/admin/AIDataAssistants";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTenantModules } from "@/hooks/use-tenant-modules";
 import { EXCHANGE_MODULES, type ExchangeModule, type ExportFormat, exportData, triggerDownload, parseImportFile, importData } from "@/lib/data-exchange";
+import { EXPORT_MAX_ROWS } from "@/lib/paged-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -53,9 +54,15 @@ export default function DataExchange() {
     }
     setExporting(true);
     try {
-      const { content, filename, mimeType } = await exportData(mod, tenant.id, format);
+      const { content, filename, mimeType, rows, truncated } = await exportData(mod, tenant.id, format);
       triggerDownload(content, filename, mimeType);
-      toast.success(`Exported ${mod.label} as ${format.toUpperCase()}`);
+      if (truncated) {
+        toast.warning(`Exported the first ${rows.toLocaleString("en-AU")} ${mod.label} records`, {
+          description: `One export holds at most ${EXPORT_MAX_ROWS.toLocaleString("en-AU")} records. Ask us for a full copy of your data if you need more.`,
+        });
+      } else {
+        toast.success(`Exported ${rows.toLocaleString("en-AU")} ${mod.label} records as ${format.toUpperCase()}`);
+      }
     } catch (e: any) {
       toast.error(e.message);
     } finally {

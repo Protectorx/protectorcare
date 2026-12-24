@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { fetchAllById, fetchAllRows, LIST_MAX_ROWS, REPORT_MAX_ROWS } from "@/lib/paged-query";
+import { RowCapNotice } from "@/components/RowCapNotice";
 import { Plus, Loader2, Clock, Download, Trash2, FileText } from "lucide-react";
 import { generateInvoicesFromTimesheets } from "@/lib/automations/timesheets-finance";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -49,16 +51,30 @@ export default function Timesheets() {
     defaultValues: { isBillable: false, date: format(new Date(), "yyyy-MM-dd") },
   });
 
-  const { data: entries = [], isLoading } = useQuery({
-    queryKey: ["timesheets"],
-    queryFn: async () => {
-      const { data, error } = await supabase
+  const { data: listed, isLoading } = useQuery({
+    queryKey: ["timesheets", "list"],
+    queryFn: () =>
+      // the newest LIST_MAX_ROWS, a page at a time: the data API returns at most 1,000 rows a request (SEC4)
+      fetchAllRows<any>((from, to) => supabase
         .from("timesheets")
         .select("*, projects(name), tasks(title), employees(full_name)")
-        .order("date", { ascending: false });
-      if (error) throw error;
-      return data ?? [];
-    },
+        .eq("tenant_id", tenant!.id)
+        .order("date", { ascending: false })
+        .order("id")
+        .range(from, to), { max: LIST_MAX_ROWS, overMax: "truncate" }),
+    enabled: !!tenant,
+  });
+  const entries = listed?.rows ?? [];
+
+  // Every billable entry not yet invoiced, whatever the list shows: invoicing must not leave older time behind.
+  const { data: openBillable = [] } = useQuery({
+    queryKey: ["timesheets", "open-billable"],
+    queryFn: async () => (await fetchAllById<{ id: string; hours: number }>(() => supabase
+      .from("timesheets")
+      .select("id, hours")
+      .eq("tenant_id", tenant!.id)
+      .eq("is_billable", true)
+      .eq("invoiced", false), { max: REPORT_MAX_ROWS, hint: "invoice the time in smaller batches" })).rows,
     enabled: !!tenant,
   });
 
@@ -139,7 +155,6 @@ export default function Timesheets() {
     },
   ];
 
-  const openBillable = entries.filter((e: any) => e.is_billable && !e.invoiced);
   const openBillableHours = openBillable.reduce((sum: number, e: any) => sum + Number(e.hours || 0), 0);
 
   const runInvoicing = async () => {
@@ -163,8 +178,12 @@ export default function Timesheets() {
           duration: 15000,
         });
       }
-      if (res.created.length === 0 && res.failed.length === 0) toast.info("No billable time left to invoice");
-      if (res.failed.length === 0) { setRateOpen(false); setBillRate(""); }
+      if (res.remaining > 0) {
+        // a run invoices at most ENTRIES_PER_RUN entries (SEC4); the rest wait for the next one
+        toast.info(`${res.remaining.toLocaleString("en-AU")} more billable entr${res.remaining === 1 ? "y" : "ies"} to invoice: choose Invoice Billable again`, { duration: 15000 });
+      }
+      if (res.created.length === 0 && res.failed.length === 0 && res.remaining === 0) toast.info("No billable time left to invoice");
+      if (res.failed.length === 0 && res.remaining === 0) { setRateOpen(false); setBillRate(""); }
     } catch (e: any) {
       toast.error(e?.message ?? "Failed to generate invoices");
     } finally {
@@ -187,8 +206,7 @@ export default function Timesheets() {
         actions={<>
           <Button variant="outline" size="sm" disabled={openBillableHours === 0 || invoicing}
             onClick={() => {
-              const open = entries.filter((e: any) => e.is_billable && !e.invoiced);
-              if (open.length === 0) { toast.info("No billable time left to invoice"); return; }
+              if (openBillable.length === 0) { toast.info("No billable time left to invoice"); return; }
               setRateOpen(true);
             }}>
             <FileText className="mr-2 h-4 w-4" /> {invoicing ? "Invoicing…" : "Invoice Billable"}
@@ -216,6 +234,13 @@ export default function Timesheets() {
           <p className="text-2xl font-bold">{entries.length}</p>
         </div>
       </div>
+
+      {listed?.truncated && (
+        <RowCapNotice>
+          Showing the newest {LIST_MAX_ROWS.toLocaleString("en-AU")} entries only. The totals and the export cover
+          these; invoicing covers every billable entry not yet invoiced.
+        </RowCapNotice>
+      )}
 
       {isLoading ? (
         <div className="flex justify-center py-12"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>

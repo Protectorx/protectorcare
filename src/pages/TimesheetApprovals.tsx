@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { RowCapNotice } from "@/components/RowCapNotice";
+import { fetchAllRows, LIST_MAX_ROWS } from "@/lib/paged-query";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
@@ -27,18 +29,18 @@ export default function TimesheetApprovals() {
   const [rejecting, setRejecting] = useState<Row | null>(null);
   const [note, setNote] = useState("");
 
-  const { data: pending = [], isLoading, error: pendingError, refetch, isFetching } = useQuery({
+  const { data: listed, isLoading, error: pendingError, refetch, isFetching } = useQuery({
     queryKey: ["timesheet_approvals", tenant?.id],
     meta: { errorInline: true },
-    queryFn: async (): Promise<Row[]> => {
-      const { data, error } = await dbUntyped.from("worker_timesheets")
+    queryFn: () =>
+      // the oldest LIST_MAX_ROWS first, a page at a time: the data API returns at most 1,000 rows a request (SEC4)
+      fetchAllRows<Row>((from, to) => dbUntyped.from("worker_timesheets")
         .select("id, employee_id, week_start, total_hours, line_count, submitted_at, status")
-        .eq("status", "submitted").order("submitted_at", { ascending: true });
-      if (error) throw error;
-      return (data ?? []) as Row[];
-    },
+        .eq("tenant_id", tenant!.id)
+        .eq("status", "submitted").order("submitted_at", { ascending: true }).order("id").range(from, to), { max: LIST_MAX_ROWS, overMax: "truncate" }),
     enabled: !!tenant,
   });
+  const pending = useMemo(() => listed?.rows ?? [], [listed]);
 
   const empIds = useMemo(() => Array.from(new Set(pending.map((p) => p.employee_id))), [pending]);
   const { data: empMap = {} } = useQuery({
@@ -92,7 +94,10 @@ export default function TimesheetApprovals() {
       />
       {pendingError ? (
         <QueryError what="submitted timesheets" error={pendingError} onRetry={() => void refetch()} retrying={isFetching} />
-      ) : isLoading ? <Loading /> : (
+      ) : isLoading ? <Loading /> : (<>
+        {listed?.truncated && (
+          <RowCapNotice>Showing the {LIST_MAX_ROWS.toLocaleString("en-AU")} longest-waiting timesheets only; the rest appear as these are decided.</RowCapNotice>
+        )}
         <DesignTable cols={["Worker", "Shift", "Hours", "SCHADS", ""]} empty={pending.length === 0 ? <TableEmpty>Nothing awaiting approval.</TableEmpty> : null}>
           {pending.map((r) => {
             const flags = flagsByWeek[r.week_start];
@@ -113,7 +118,7 @@ export default function TimesheetApprovals() {
             );
           })}
         </DesignTable>
-      )}
+      </>)}
 
       {tenant?.id && <ManualTimesheetReview tenantId={tenant.id} />}
 

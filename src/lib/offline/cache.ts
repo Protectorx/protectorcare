@@ -1,8 +1,13 @@
 import { orgDateOf, orgToday } from "@/lib/org-date";
 import type { CachedAttendance, CachedShift, CacheMeta } from "./db";
+import { fetchAllRows } from "@/lib/paged-query";
+
 import { supabase } from "@/integrations/supabase/client";
 import { asSession, getSignedInUserId } from "./owner";
 import { cacheRefreshIdentity, readOwnCache, writeOwnCache } from "./own-data";
+
+/** The most rows one offline cache keeps of a table. */
+const OFFLINE_MAX_ROWS = 20_000;
 
 /*
  * The offline read caches (task #12 H2: they hold one user's rows at a time, see own-data.ts). Each refresh
@@ -86,12 +91,14 @@ export async function cacheClients(tenantId: string) {
   try {
     const who = await cacheRefreshIdentity();
     if (!who) return;
-    const { data, error } = await supabase
+    // every client, a page at a time (the data API returns at most 1,000 rows a request; SEC4)
+    const { rows: data } = await fetchAllRows<any>((from, to) => supabase
       .from("clients")
       .select("id, tenant_id, name, email, phone, address, status")
       .order("name")
-      .setHeader(AUTH, asSession(who.token)[AUTH]);
-    if (error || !data) return;
+      .order("id")
+      .range(from, to)
+      .setHeader(AUTH, asSession(who.token)[AUTH]), { max: OFFLINE_MAX_ROWS, overMax: "truncate" });
     await writeOwnCache(who.uid, async (c) => {
       // the list replaces what was cached: a client the user may no longer read (an assignment ended, or the
       // narrower clients_select of 20261224204700) leaves the device at the next refresh
@@ -197,15 +204,18 @@ export async function prefetchDailyShifts(employeeId?: string) {
     if (!who) return;
     const today = orgToday();
     const next7 = orgDateOf(Date.now() + 7 * 86400000);
-    let q = supabase
-      .from("client_shifts")
-      .select("*, employees(full_name), clients(name)")
-      .gte("shift_date", today)
-      .lte("shift_date", next7)
-      .order("shift_date");
-    if (employeeId) q = q.eq("employee_id", employeeId);
-    const { data, error } = await q.setHeader(AUTH, asSession(who.token)[AUTH]);
-    if (error || !data) return;
+    // a page at a time (the data API returns at most 1,000 rows a request; SEC4)
+    const { rows: data } = await fetchAllRows<any>((from, to) => {
+      let q = supabase
+        .from("client_shifts")
+        .select("*, employees(full_name), clients(name)")
+        .gte("shift_date", today)
+        .lte("shift_date", next7)
+        .order("shift_date")
+        .order("id");
+      if (employeeId) q = q.eq("employee_id", employeeId);
+      return q.range(from, to).setHeader(AUTH, asSession(who.token)[AUTH]);
+    }, { max: OFFLINE_MAX_ROWS, overMax: "truncate" });
     const mapped = (data as ShiftWithNames[]).map(toCachedShift);
     await writeOwnCache(who.uid, (c) => c.shifts.bulkPut(mapped));
   } catch { /* keep the stale cache */ }

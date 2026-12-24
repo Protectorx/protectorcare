@@ -1,5 +1,7 @@
 import { orgToday } from "@/lib/org-date";
 import { useState } from "react";
+import { RowCapNotice } from "@/components/RowCapNotice";
+import { fetchAllRows, LIST_MAX_ROWS } from "@/lib/paged-query";
 import { Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -110,18 +112,19 @@ export default function IncidentsTab() {
     },
   });
 
-  const { data: incidents, isLoading } = useQuery({
-    queryKey: ["incidents", filterSeverity, filterStatus, triageOnly],
-    queryFn: async () => {
-      let q = dbUntyped.from("incidents").select("*, clients(name), employees!incidents_assigned_to_fkey(full_name)").order("created_at", { ascending: false });
-      if (filterSeverity !== "all") q = q.eq("severity", filterSeverity);
-      if (filterStatus !== "all") q = q.eq("status", filterStatus);
-      if (triageOnly) q = q.eq("triage_status", "needs_triage");
-      const { data, error } = await q;
-      if (error) throw error;
-      return data || [];
-    },
+  const { data: listed, isLoading } = useQuery({
+    queryKey: ["incidents", "list", filterSeverity, filterStatus, triageOnly],
+    queryFn: () =>
+      // the newest LIST_MAX_ROWS, a page at a time: the data API returns at most 1,000 rows a request (SEC4)
+      fetchAllRows<any>((from, to) => {
+        let q = dbUntyped.from("incidents").select("*, clients(name), employees!incidents_assigned_to_fkey(full_name)").order("created_at", { ascending: false }).order("id");
+        if (filterSeverity !== "all") q = q.eq("severity", filterSeverity);
+        if (filterStatus !== "all") q = q.eq("status", filterStatus);
+        if (triageOnly) q = q.eq("triage_status", "needs_triage");
+        return q.range(from, to);
+      }, { max: LIST_MAX_ROWS, overMax: "truncate" }),
   });
+  const incidents = listed?.rows;
 
   const createMut = useMutation({
     mutationFn: async () => {
@@ -396,6 +399,9 @@ export default function IncidentsTab() {
         </p>
       )}
 
+      {listed?.truncated && (
+        <RowCapNotice>Showing the newest {LIST_MAX_ROWS.toLocaleString("en-AU")} incidents only: filter by severity or status to see older ones.</RowCapNotice>
+      )}
       {isLoading ? (
         <p className="text-muted-foreground text-sm">Loading…</p>
       ) : !incidents?.length ? (

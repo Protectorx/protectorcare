@@ -10,6 +10,10 @@ import { supabase } from "@/integrations/supabase/client";
  * the limit never blocked anyone (gap NEW-shared-23).
  *
  * Blocks when:   the function answered 429, or answered 2xx with `allowed: false`.
+ * Except:        a 429 that is the API's own request limit (`{ code: "over_request_rate_limit" }`, SEC4) and not the
+ *                function's verdict: that limit counts every anonymous request from the network together, so
+ *                someone else on a shared network could otherwise block this form; the sign-in endpoint has a
+ *                request limit of its own on the server, so letting the form through loses nothing.
  * Allows when:   the function said allowed, or no verdict could be had at all: a network failure, the
  *                function missing (404), crashing (5xx), the gateway refusing the call (401) or any other
  *                non-429 error. That fail-open is deliberate: this check only throttles the browser's own
@@ -22,10 +26,24 @@ export async function checkRateLimit(action: string, identifier?: string): Promi
     const { data, error } = await supabase.functions.invoke("rate-limit", {
       body: { action, identifier: identifier || "anonymous" },
     });
-    if (error) return !isRateLimitRefusal(error); // a 429 blocks; any other failure fails open
+    if (error) {
+      if (!isRateLimitRefusal(error)) return true; // not a 429: fail open
+      return await isRequestLimitRefusal(error); // the API's request limit fails open; the function's 429 blocks
+    }
     return (data as { allowed?: unknown } | null)?.allowed !== false;
   } catch {
     return true; // fail open
+  }
+}
+
+/** True when a 429 is the API's own request limit (SEC4, backend/src/throttle.rs), read from its JSON body. */
+async function isRequestLimitRefusal(error: unknown): Promise<boolean> {
+  try {
+    const res = (error as { context?: Response }).context;
+    const body = await res?.clone().json();
+    return (body as { code?: unknown } | null)?.code === "over_request_rate_limit";
+  } catch {
+    return false;
   }
 }
 

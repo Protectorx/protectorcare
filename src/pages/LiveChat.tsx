@@ -1,4 +1,10 @@
 import { useState, useEffect, useRef } from "react";
+import { RowCapNotice } from "@/components/RowCapNotice";
+
+/** The chat sessions listed (the latest). */
+const CHAT_SESSIONS_SHOWN = 200;
+/** The messages of a chat shown (the latest). */
+const CHAT_MESSAGES_SHOWN = 500;
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -42,8 +48,9 @@ export default function LiveChat() {
   const { data: sessions = [], isLoading } = useQuery({
     queryKey: ["chat_sessions", tenantId],
     queryFn: async () => {
+      // the latest sessions only: this list is read again every 15 seconds (SEC4: it read every session there was)
       const { data, error } = await dbUntyped.from("chat_sessions")
-        .select("*").order("started_at", { ascending: false });
+        .select("*").eq("tenant_id", tenantId!).order("started_at", { ascending: false }).limit(CHAT_SESSIONS_SHOWN);
       if (error) throw error;
       return data ?? [];
     },
@@ -51,22 +58,41 @@ export default function LiveChat() {
     refetchInterval: 15_000,
   });
 
+  // The latest CHAT_MESSAGES_SHOWN, in one request every 5 seconds (one more is asked for, to know whether there are
+  // older ones), shown oldest first (SEC4: the data API returns at most 1,000 rows a request).
   const { data: messages = [] } = useQuery({
     queryKey: ["chat_messages", selectedSessionId],
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("chat_messages")
-        .select("*").eq("session_id", selectedSessionId!).order("created_at", { ascending: true });
+        .select("*").eq("session_id", selectedSessionId!)
+        .order("created_at", { ascending: false }).order("id", { ascending: false })
+        .limit(CHAT_MESSAGES_SHOWN + 1);
       if (error) throw error;
-      return data ?? [];
+      return (data ?? []).reverse();
     },
     enabled: !!selectedSessionId,
     refetchInterval: 5_000,
   });
+  const olderMessages = messages.length > CHAT_MESSAGES_SHOWN;
+  const shownMessages = olderMessages ? messages.slice(-CHAT_MESSAGES_SHOWN) : messages;
 
-  const selectedSession: any = sessions.find((s: any) => s.id === selectedSessionId);
+  // A session the list does not hold (a ?session= link to an older chat) is read on its own.
+  const listedSession = sessions.find((s: any) => s.id === selectedSessionId);
+  const { data: linkedSession } = useQuery({
+    queryKey: ["chat_sessions", tenantId, "one", selectedSessionId],
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("chat_sessions").select("*").eq("id", selectedSessionId!).maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+    enabled: !!selectedSessionId && !isLoading && !listedSession,
+  });
+  const selectedSession: any = listedSession ?? linkedSession;
 
   // Laya (Suggest mode only; nothing when the tenant has Laya off for Live Chat). Grouped per chat.
-  const laya = useLayaDecisions("chat_sessions", sessions.map((s: { id: string }) => s.id), "context_id");
+  // the listed sessions, and a linked one the list does not hold (its Laya panel too)
+  const layaIds = [...sessions.map((s: { id: string }) => s.id), ...(linkedSession && !listedSession ? [linkedSession.id as string] : [])];
+  const laya = useLayaDecisions("chat_sessions", layaIds, "context_id");
   const layaBySession = new Map<string, LayaDecision[]>();
   for (const d of laya.data ?? []) {
     if (!d.context_id) continue;
@@ -234,7 +260,10 @@ export default function LiveChat() {
                   <p className="text-center text-sm text-muted-foreground py-8">No messages yet</p>
                 ) : (
                   <div className="space-y-3">
-                    {messages.map((m: any) => (
+                    {olderMessages && (
+                      <RowCapNotice>Showing the latest {CHAT_MESSAGES_SHOWN.toLocaleString("en-AU")} messages of this chat only.</RowCapNotice>
+                    )}
+                    {shownMessages.map((m: any) => (
                       <div key={m.id} className={cn("flex gap-2", m.sender_type === "staff" ? "justify-end" : "justify-start")}>
                         {m.sender_type !== "staff" && (
                           <div className="h-7 w-7 rounded-full bg-muted flex items-center justify-center shrink-0 mt-0.5">

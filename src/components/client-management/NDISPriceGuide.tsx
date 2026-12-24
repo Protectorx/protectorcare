@@ -1,4 +1,6 @@
 import { useState, useRef } from "react";
+import { RowCapNotice } from "@/components/RowCapNotice";
+import { fetchAllRows } from "@/lib/paged-query";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -15,6 +17,9 @@ import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
 import { Plus, Search, BookOpen, Trash2, RefreshCw, Upload } from "lucide-react";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
+
+/** The most price guide rows the page reads (every catalogue version together, about 1,000 items each). */
+const PRICE_GUIDE_MAX = 20_000;
 
 export default function NDISPriceGuide() {
   const { tenant } = useAuth();
@@ -34,17 +39,19 @@ export default function NDISPriceGuide() {
     effective_to: "",
   });
 
-  const { data: items = [], isLoading } = useQuery({
-    queryKey: ["ndis-price-guide"],
-    queryFn: async () => {
-      const { data, error } = await dbUntyped.from("ndis_price_guide")
+  // its own key under "ndis-price-guide" (the claims and bookings pickers share the prefix, not the shape)
+  const { data: listed, isLoading } = useQuery({
+    queryKey: ["ndis-price-guide", "all"],
+    queryFn: () =>
+      // every catalogue version is about 1,000 items: read them a page at a time (SEC4)
+      fetchAllRows<any>((from, to) => dbUntyped.from("ndis_price_guide")
         .select("*")
-        .order("support_item_number");
-      if (error) throw error;
-      return data || [];
-    },
+        .order("support_item_number")
+        .order("id")
+        .range(from, to), { max: PRICE_GUIDE_MAX, overMax: "truncate" }),
     enabled: !!tenant,
   });
+  const items = listed?.rows ?? [];
 
   const createMut = useMutation({
     mutationFn: async () => {
@@ -192,6 +199,9 @@ export default function NDISPriceGuide() {
         </div>
       </div>
 
+      {listed?.truncated && (
+        <RowCapNotice>Showing the first {PRICE_GUIDE_MAX.toLocaleString("en-AU")} items by support item number only.</RowCapNotice>
+      )}
       {filtered.length === 0 ? (
         <EmptyState icon={BookOpen} title="No price guide items" description="Sync from NDIA or upload the NDIS Support Catalogue CSV to populate pricing." />
       ) : (
