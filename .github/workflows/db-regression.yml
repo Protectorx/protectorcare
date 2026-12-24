@@ -125,6 +125,7 @@ jobs:
             claiming_gates_regression.sql \
             ndis_claim_deadline_regression.sql \
             ndis_claims_mark_exported_regression.sql \
+            ndis_claims_export_once_regression.sql \
             ndis_remoteness_regression.sql \
             ndis_catalogue_dec_2026_regression.sql \
             ndis_unregistered_pricing_regression.sql \

@@ -211,6 +211,9 @@ describe("registration groups by organisation (Protector & Care)", () => {
 describe("NDIA bulk file and the registration cap stamped on the claim", () => {
   const guide = new Map([["04_104_0125_6_1", { priceNational: 73.58, priceRemote: 103.01, priceVeryRemote: 110.37, unit: "H" }],
                          ["01_801_0138_1_1", { priceNational: 73.58, priceRemote: 103.01, priceVeryRemote: 110.37, unit: "H" }]]);
+  // The rows are for supports delivered in January 2027 (the registration caps start on 1 Jan 2027), checked as of a
+  // day after that: supports can only be claimed once delivered.
+  const AFTER_DELIVERY = { today: "2027-02-01" };
   const row = (o: Partial<NdisClaimRow> = {}): NdisClaimRow => ({
     registrationNumber: "4050001234", ndisNumber: "430000001", supportsDeliveredFrom: "04/01/2027",
     supportsDeliveredTo: "04/01/2027", supportNumber: "04_104_0125_6_1", claimReference: "CLM-1", quantity: 1,
@@ -218,22 +221,22 @@ describe("NDIA bulk file and the registration cap stamped on the claim", () => {
   });
 
   it("refuses a row above the unregistered cap even though the price guide allows it", () => {
-    const r = validateClaimRow(row({ capBasis: "unregistered", capAtClaim: 58.86 }), guide);
+    const r = validateClaimRow(row({ capBasis: "unregistered", capAtClaim: 58.86 }), guide, 0, AFTER_DELIVERY);
     expect(r.valid).toBe(false);
     expect(r.errors.map((e) => e.message).join(" ")).toMatch(/exceeds the limit of 58\.86 for 04_104_0125_6_1 for a provider not registered for registration group 0125/);
-    expect(validateClaimRow(row({ capBasis: "unregistered", capAtClaim: 58.86, unitPrice: 58.86 }), guide).valid).toBe(true);
+    expect(validateClaimRow(row({ capBasis: "unregistered", capAtClaim: 58.86, unitPrice: 58.86 }), guide, 0, AFTER_DELIVERY).valid).toBe(true);
   });
 
   it("refuses a registered-only item for an organisation without the group, at any price", () => {
-    const r = validateClaimRow(row({ supportNumber: "01_801_0138_1_1", unitPrice: 10, capBasis: "registered_only", capAtClaim: 73.58 }), guide);
+    const r = validateClaimRow(row({ supportNumber: "01_801_0138_1_1", unitPrice: 10, capBasis: "registered_only", capAtClaim: 73.58 }), guide, 0, AFTER_DELIVERY);
     expect(r.valid).toBe(false);
     expect(r.errors[0].message).toMatch(/registration group 0138/);
   });
 
   it("leaves registered, exempt and older claims to the price guide", () => {
-    expect(validateClaimRow(row({ capBasis: "registered", capAtClaim: 73.58 }), guide).valid).toBe(true);
-    expect(validateClaimRow(row({ capBasis: "not_differentiated", capAtClaim: 73.58 }), guide).valid).toBe(true);
-    expect(validateClaimRow(row(), guide).valid).toBe(true);
+    expect(validateClaimRow(row({ capBasis: "registered", capAtClaim: 73.58 }), guide, 0, AFTER_DELIVERY).valid).toBe(true);
+    expect(validateClaimRow(row({ capBasis: "not_differentiated", capAtClaim: 73.58 }), guide, 0, AFTER_DELIVERY).valid).toBe(true);
+    expect(validateClaimRow(row(), guide, 0, AFTER_DELIVERY).valid).toBe(true);
   });
 
   it("the bulk row carries the stamped cap and basis from the claim", () => {
@@ -242,7 +245,7 @@ describe("NDIA bulk file and the registration cap stamped on the claim", () => {
                                { registrationNumber: "4050001234", abn: "", ndisNumber: "430000001", claimReference: "CLM-1" });
     expect(b.capAtClaim).toBe(58.86);
     expect(b.capBasis).toBe("unregistered");
-    expect(validateClaimRow(b, guide).valid).toBe(false);
+    expect(validateClaimRow(b, guide, 0, AFTER_DELIVERY).valid).toBe(false);
   });
 });
 
