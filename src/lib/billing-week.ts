@@ -212,6 +212,8 @@ export const BILL_REFUSAL_REASONS: Record<string, string> = {
   no_engagement_for_service_date: "no care plan covers the shift date",
   ambiguous_engagement: "more than one care plan covers the shift date",
   care_plan_not_for_client: "the shift is linked to another participant's care plan",
+  care_plan_not_covering_date: "the care plan chosen for the shift no longer covers its date (choose another on the shift)",
+  care_plan_wrong_programme: "the care plan chosen for the shift is of another kind (choose another on the shift)",
 };
 
 /** Why a shift was not invoiced: the server's blocker sentence when there is one, else a short reason. */

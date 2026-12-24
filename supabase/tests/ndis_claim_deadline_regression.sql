@@ -157,8 +157,10 @@ begin
   values (v_t, v_pa, v_plan_a, v_today - 20, '13:00', '14:00', 'completed', 60, 'ndis', v_item) returning id into s_ndia;
   insert into public.client_shifts (tenant_id, client_id, care_plan_id, shift_date, start_time, end_time, status, unit_price, segment, ndis_support_item_number)
   values (v_t, v_pa, v_plan_a, v_today - 27, '13:00', '14:00', 'completed', 60, 'ndis', v_item) returning id into s_missing;
-  insert into public.client_shifts (tenant_id, client_id, care_plan_id, shift_date, start_time, end_time, status, unit_price, segment)
-  values (v_t, v_pa, v_plan_a, v_today - 30, '15:00', '16:00', 'completed', 60, 'aged_care') returning id into s_aged;
+  -- An aged-care shift (no plan: plan A is an NDIS plan, and a shift's plan must be of its own programme,
+  -- 20261224102600_shift_care_plan_binding.sql).
+  insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status, unit_price, segment)
+  values (v_t, v_pa, v_today - 30, '15:00', '16:00', 'completed', 60, 'aged_care') returning id into s_aged;
   insert into public.client_shifts (tenant_id, client_id, care_plan_id, shift_date, start_time, end_time, status, unit_price, segment, ndis_support_item_number)
   values (v_t, v_pa, v_plan_a, v_today - 5, '15:00', '16:00', 'scheduled', 60, 'ndis', v_item) returning id into s_sched;
   insert into public.client_shifts (tenant_id, client_id, care_plan_id, shift_date, start_time, end_time, status, unit_price, segment, ndis_support_item_number)
