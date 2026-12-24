@@ -17,7 +17,7 @@ const OWNER_STATUS = "[owner_user_id+status]";
  */
 export async function enqueueWrite(params: {
   table: string;
-  action: "insert" | "update";
+  action: "insert" | "update" | "rpc";
   payload: QueuedPayload;
   tempId: string;
   dependsOn?: string;
@@ -206,12 +206,35 @@ export async function retryFailedItem(tempId: string): Promise<boolean> {
 
 /** Device-wide on purpose (see the note at the top). */
 export async function hasShiftPendingCompletion(shiftId: string): Promise<boolean> {
-  const items = await offlineDb.syncQueue
+  // A queued complete_shift call (SEC9) that will still be sent, or a direct completed write queued before that change on
+  // this device. A call the server kept refusing (out of retries, or held for manual action) no longer counts, so the
+  // worker can complete the shift again online and see why.
+  const stillSending = (i: { status: string; retries: number; max_retries: number }) =>
+    i.status === "pending" || i.status === "syncing" || (i.status === "failed" && i.retries < i.max_retries);
+  const calls = await offlineDb.syncQueue
+    .where("table")
+    .equals("complete_shift")
+    .and(item => item.action === "rpc" && item.payload?.p_shift_id === shiftId && stillSending(item))
+    .toArray();
+  // A call waiting on a form that will never be sent (refused past its retries, in conflict, held for manual action)
+  // will never run either: it does not block completing the shift again.
+  let rpc = 0;
+  for (const call of calls) {
+    const dep = call.depends_on ? await offlineDb.syncQueue.where("temp_id").equals(call.depends_on).first() : undefined;
+    if (!dep || dep.status === "synced" || stillSending(dep)) rpc += 1;
+  }
+  const legacy = await offlineDb.syncQueue
     .where("table")
     .equals("client_shifts")
     .and(item => item.status !== "synced" && item.payload?.id === shiftId && item.payload?.status === "completed")
     .count();
-  return items > 0;
+  return rpc + legacy > 0;
+}
+
+/** True once the queued write with this temporary id has reached the server. */
+export async function queuedWriteSynced(tempId: string): Promise<boolean> {
+  const item = await offlineDb.syncQueue.where("temp_id").equals(tempId).first();
+  return item?.status === "synced";
 }
 
 export async function resolveServerId(tempId: string): Promise<string | undefined> {
