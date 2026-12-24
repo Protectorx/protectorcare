@@ -11,6 +11,7 @@ import { GlobalControlWizard } from "@/components/admin/GlobalControlWizard";
 import { DeletionRecoveryBanner } from "@/components/admin/DeletionRecoveryBanner";
 import { DemoModeBanner } from "@/components/DemoModeBanner";
 import { BetaIntegrationsBanner } from "@/components/BetaIntegrationsBanner";
+import { TermsUpdateNotice } from "@/components/TermsUpdateNotice";
 import { WorkerInvitationsBanner } from "@/components/entities/WorkerInvitationsBanner";
 import { usePresence } from "@/hooks/use-presence";
 import { useAuth } from "@/contexts/AuthContext";
@@ -69,6 +70,7 @@ export function AppLayout({ children }: AppLayoutProps) {
             )}
             <DeletionRecoveryBanner />
             <DemoModeBanner />
+            <TermsUpdateNotice />
             <BetaIntegrationsBanner />
             <WorkerInvitationsBanner />
             {staleCacheWarning && !isOnline && (

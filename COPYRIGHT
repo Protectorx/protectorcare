@@ -1,0 +1,12 @@
+Copyright (c) 2026 Protector & Care Advocacy Services Pty Ltd (ABN 67 679 017 488).
+All rights reserved.
+
+This repository and everything in it (source code, database migrations, tests, documentation, designs and other
+material) is proprietary and confidential. No licence is granted to anyone to copy, modify, distribute, sublicense,
+publish or use any part of it, except as Protector & Care Advocacy Services Pty Ltd agrees in writing.
+
+Third-party packages used by this software (listed in package.json, package-lock.json, backend/Cargo.toml and
+backend/Cargo.lock) remain under their own licences.
+
+The ProtectorCare terms of service (/terms) and the website terms (/terms-and-conditions) set out what users of the
+service and the website may and may not do.

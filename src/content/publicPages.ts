@@ -213,12 +213,38 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
       { heading: "How we protect it", body: ["Your data is encrypted, access-controlled, and stored on Australian infrastructure. You can request access to, or correction of, your information at any time."] },
     ],
   },
+  // DRAFT (board task LEG1, 24 Dec 2026): the "Using this website" and "Copying, scraping and automated access"
+  // sections are written for the owner's lawyer to check before they take effect.
   "terms-and-conditions": {
     title: "Terms and conditions",
-    description: "The terms that apply to using Protector & Care services.",
+    description: "The terms that apply to using Protector & Care services and this website, including copying and automated access.",
     eyebrow: "Legal",
     intro: "These terms govern your use of our services and website.",
-    sections: [{ heading: "Service agreements", body: ["Specific terms for plan management and coordination are set out in your individual service agreement, which you sign digitally before we begin."] }],
+    sections: [
+      { heading: "Service agreements", body: ["Specific terms for plan management and coordination are set out in your individual service agreement, which you sign digitally before we begin."] },
+      {
+        heading: "Using this website",
+        body: [
+          "The content of this website, including its text, guides, graphics, logos, page design and software, belongs to Protector & Care Advocacy Services Pty Ltd (ABN 67 679 017 488) or its licensors and is protected by copyright. You may view it, and print or save a copy of a page for your own personal, non-commercial use.",
+          "The ProtectorCare software has its own terms of service, which apply when you sign up for or use it.",
+        ],
+      },
+      {
+        heading: "Copying, scraping and automated access",
+        body: ["Unless we have agreed in writing, you must not:"],
+        bullets: [
+          "copy, republish, sell or distribute our content, other than for your own personal use as described above;",
+          "scrape, crawl, harvest or data-mine this website with bots, scripts or other automated tools, or use its content to train a machine-learning model (search engines may index the pages our robots.txt file allows);",
+          "reverse engineer, decompile or disassemble the website's software, except to the extent a law that cannot be excluded by agreement expressly allows it;",
+          "frame or mirror the website, or remove any copyright or other notice from our content; or",
+          "get around or interfere with any security or technical measure on the website, or overload it.",
+        ],
+      },
+      {
+        heading: "Questions",
+        body: ["To ask for permission to use our content, or about these terms, contact us at legal@prtcas.com.au."],
+      },
+    ],
   },
   complaints: {
     title: "Complaints",
