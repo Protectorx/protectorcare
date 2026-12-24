@@ -1,4 +1,4 @@
-// SEC4: exports, the QFR and timesheet invoicing read past the data API's 1,000-row cap, a page at a time; an export
+// SEC4: exports, the QFR and the Timesheets screen read past the data API's 1,000-row cap, a page at a time; an export
 // stops at its limit and says so; a list over its limit says so.
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -167,72 +167,87 @@ describe("budget reports", () => {
 });
 
 describe("timesheet invoicing", () => {
-  it("reads a run's thousands of entries in batches, every one of them", async () => {
-    tables.timesheets = ids("t", 2500).map((id) => ({ id, hours: 1, is_billable: true, invoiced: true }));
-    const res = await generateInvoicesFromTimesheets("t-1", "u-1", ids("t", 2500), 90);
-    // the run's 2,000 were all read (each already invoiced, so none is billed again); 500 wait for the next run
-    expect([res.skippedAlreadyInvoiced, res.remaining]).toEqual([ENTRIES_PER_RUN, 2500 - ENTRIES_PER_RUN]);
-    const reads = requests.timesheets;
-    expect(reads.every((r) => (r.inCount ?? 0) <= 200 && r.returned <= 200)).toBe(true);
-    expect(reads.length).toBe(ENTRIES_PER_RUN / 200);
+  // SEC18: the invoices and their marks are made by one server-side transaction (public.invoice_timesheet_entries,
+  // pinned by supabase/tests/timesheet_invoice_transaction_regression.sql); these pin what the browser sends and
+  // what it does with the answer.
+  const created = [
+    { id: "inv-1", invoice_number: "TS-0001", project_name: "Alpha", hours: "4.00", total: "320.00", entries: 3 },
+    { id: "inv-2", invoice_number: "TS-0002", project_name: "Time without a project", hours: "0.50", total: "40.00", entries: 1 },
+  ];
+  const invoiceCalls = () => vi.mocked(dbRpc).mock.calls.filter(([fn]) => fn === "invoice_timesheet_entries");
+  beforeEach(() => vi.mocked(dbRpc).mockClear());
+
+  it("sends a run's entries to the server function in one call, at most ENTRIES_PER_RUN in id order, and says how many are left", async () => {
+    vi.mocked(dbRpc).mockResolvedValue({ data: { created: [] }, error: null } as never);
+    const given = [...ids("t", 2500)].reverse();
+    const res = await generateInvoicesFromTimesheets("t-1", "u-1", [...given, given[0], ""], 92.5);
+    // the rate as entered, cents and all
+    expect(invoiceCalls()).toEqual([["invoice_timesheet_entries", { _entry_ids: ids("t", ENTRIES_PER_RUN), _hourly_rate: 92.5 }]]);
+    expect(res.remaining).toBe(2500 - ENTRIES_PER_RUN);
+    // nothing is read, inserted or marked from the browser
+    expect([requests.timesheets, requests.invoices]).toEqual([undefined, undefined]);
   });
 
-  it("bills a project's long backlog one invoice of at most 200 entries a run, each marked in one request", async () => {
-    tables.timesheets = ids("t", 450).map((id) => ({ id, project_id: "p1", hours: 1, is_billable: true, invoiced: false }));
-    const openIds = () => tables.timesheets.filter((t) => !t.invoiced).map((t) => String(t.id));
-    const runs = [];
-    for (let i = 0; i < 3; i++) runs.push(await generateInvoicesFromTimesheets("t-1", "u-1", openIds(), 100));
-    expect(runs.map((r) => [r.created.length, r.failed.length, r.remaining])).toEqual([[1, 0, 250], [1, 0, 50], [1, 0, 0]]);
-    expect(runs.map((r) => [r.created[0].projectName, r.created[0].hours, r.created[0].total])).toEqual([
-      ["Time without a project", 200, 20000],
-      ["Time without a project", 200, 20000],
-      ["Time without a project", 50, 5000],
-    ]);
-    // every entry billed once, and marked
-    expect(tables.timesheets.every((t) => t.invoiced === true)).toBe(true);
-    expect(tables.invoices.reduce((s, i) => s + Number(i.total), 0)).toBe(45000);
-    // each invoice keyed to the project's first open entry at the time
-    expect(tables.invoices.map((i) => i.source_id)).toEqual(["t00000", "t00200", "t00400"]);
-    // the marks: one request per invoice, at most 200 ids each
-    const marks = requests.timesheets.filter((r) => r.write === "update");
-    expect(marks.map((m) => m.inCount)).toEqual([200, 200, 50]);
+  it("reports each invoice the server created, with its audit entry (the database queues the workflow event)", async () => {
+    const { logAuditAction } = await import("@/lib/audit-log");
+    vi.mocked(logAuditAction).mockClear();
+    vi.mocked(dbRpc).mockResolvedValue({ data: { created }, error: null } as never);
+    const res = await generateInvoicesFromTimesheets("t-1", "u-1", ids("t", 4), 80);
+    expect(res).toEqual({
+      created: [
+        { id: "inv-1", invoice_number: "TS-0001", projectName: "Alpha", hours: 4, total: 320 },
+        { id: "inv-2", invoice_number: "TS-0002", projectName: "Time without a project", hours: 0.5, total: 40 },
+      ],
+      remaining: 0,
+    });
+    expect(vi.mocked(logAuditAction).mock.calls.map((c) => [c[3], c[4], (c[6] as Row).entries])).toEqual([["invoice", "inv-1", 3], ["invoice", "inv-2", 1]]);
   });
 
-  it("does not bill entries again whose invoice exists but whose marking failed (de-duplicated by first entry)", async () => {
-    // an earlier run created the invoice for t00000..t00199 and then failed to mark them
-    tables.timesheets = ids("t", 450).map((id) => ({ id, project_id: "p1", hours: 1, is_billable: true, invoiced: false }));
-    tables.invoices = [{ id: "inv-0", source_type: "timesheet", source_id: "t00000", total: 20000 }];
-    const res = await generateInvoicesFromTimesheets("t-1", "u-1", ids("t", 450), 100);
-    expect(res.created).toEqual([]);
-    expect(res.failed[0].error).toMatch(/idx_invoices_source_dedup/);
-    // nothing else billed, nothing marked
-    expect(tables.invoices).toHaveLength(1);
-    expect(tables.timesheets.some((t) => t.invoiced)).toBe(false);
+  it("throws the server's refusal, and reports nothing as created", async () => {
+    const { logAuditAction } = await import("@/lib/audit-log");
+    vi.mocked(logAuditAction).mockClear();
+    vi.mocked(dbRpc).mockResolvedValue({ data: null, error: { message: "1 of the entries are already invoiced (another run may have billed them); refresh and try again. Nothing was invoiced." } } as never);
+    await expect(generateInvoicesFromTimesheets("t-1", "u-1", ids("t", 3), 80)).rejects.toThrow(/^Timesheet invoicing failed: 1 of the entries are already invoiced/);
+    expect(logAuditAction).not.toHaveBeenCalled();
   });
 
-  it("marks only entries not yet invoiced, and reports an invoice whose entries another run got to first", async () => {
-    tables.timesheets = ids("t", 3).map((id) => ({ id, project_id: "p1", hours: 1, is_billable: true, invoiced: false }));
-    // between reading and marking, another run invoices one of them
-    beforeAnswer = (t) => { if (t === "invoices") tables.timesheets[1].invoiced = true; };
-    const res = await generateInvoicesFromTimesheets("t-1", "u-1", ids("t", 3), 100);
-    expect(res.created).toEqual([]);
-    expect(res.failed[0].error).toMatch(/could not all be marked invoiced/);
+  it("calls nothing for an empty list", async () => {
+    const res = await generateInvoicesFromTimesheets("t-1", "u-1", [], 80);
+    expect([res, invoiceCalls().length]).toEqual([{ created: [], remaining: 0 }, 0]);
   });
 
-  it("looks at most ENTRIES_PER_RUN entries a run and says how many are left", async () => {
-    // 21 projects of 100 entries each
-    const n = ENTRIES_PER_RUN + 100;
-    tables.timesheets = ids("t", n).map((id, i) => ({ id, project_id: `p${Math.floor(i / 100)}`, projects: { name: `P${Math.floor(i / 100)}` }, hours: 1, is_billable: true, invoiced: false }));
-    const res = await generateInvoicesFromTimesheets("t-1", "u-1", ids("t", n), 100);
-    expect(res.remaining).toBe(100);
-    expect(res.created).toHaveLength(ENTRIES_PER_RUN / 100);
-    expect(tables.timesheets.filter((t) => t.invoiced).length).toBe(ENTRIES_PER_RUN);
-    // the next run, given the entries still open (as the screen reads them again), takes the rest
-    const open = tables.timesheets.filter((t) => !t.invoiced).map((t) => String(t.id));
-    const again = await generateInvoicesFromTimesheets("t-1", "u-1", open, 100);
-    expect([again.remaining, again.skippedAlreadyInvoiced, again.created.length]).toEqual([0, 0, 1]);
-    expect(tables.timesheets.every((t) => t.invoiced === true)).toBe(true);
+  it("the timesheet_approved automation calls it, and fails on a refusal or a part left for later", async () => {
+    await import("@/lib/automation-registrations");
+    const { getAutomationsForEvent } = await import("@/lib/automation-registry");
+    const [auto] = getAutomationsForEvent("timesheet_approved").filter((a) => a.key === "timesheets_to_invoice");
+    vi.mocked(dbRpc).mockResolvedValue({ data: { created }, error: null } as never);
+    await auto.handler("t-1", "u-1", { entry_ids: ids("t", 2), hourly_rate: 80 });
+    expect(invoiceCalls().at(-1)).toEqual(["invoice_timesheet_entries", { _entry_ids: ids("t", 2), _hourly_rate: 80 }]);
+    vi.mocked(dbRpc).mockResolvedValue({ data: null, error: { message: "Only a manager or admin of the organisation can invoice its timesheets." } } as never);
+    await expect(auto.handler("t-1", "u-1", { entry_ids: ids("t", 2), hourly_rate: 80 })).rejects.toThrow(/Only a manager or admin/);
+    vi.mocked(dbRpc).mockResolvedValue({ data: { created: [] }, error: null } as never);
+    await expect(auto.handler("t-1", "u-1", { entry_ids: ids("t", ENTRIES_PER_RUN + 1), hourly_rate: 80 })).rejects.toThrow(/left 1 entries for a later run/);
   });
+
+  it("the screen shows a refused run's reason and reads the open entries again", async () => {
+    const { toast } = await import("sonner");
+    vi.mocked(toast.error).mockClear();
+    tables.timesheets = [{ id: "t00000", tenant_id: "t-1", date: "2026-12-01", hours: 2, description: "x", is_billable: true, invoiced: false }];
+    vi.mocked(dbRpc).mockResolvedValue({ data: null, error: { message: "1 of the entries are already invoiced (another run may have billed them); refresh and try again. Nothing was invoiced." } } as never);
+    show(<Timesheets />);
+    const invoice = await screen.findByRole("button", { name: /Invoice Billable/ }, { timeout: 10_000 });
+    await waitFor(() => expect(invoice).toBeEnabled());
+    fireEvent.click(invoice);
+    fireEvent.change(await screen.findByLabelText(/Hourly rate to bill/), { target: { value: "80" } });
+    const readsBefore = requests.timesheets.length;
+    fireEvent.click(screen.getByRole("button", { name: /Create invoices/ }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(String(vi.mocked(toast.error).mock.calls[0][0])).toMatch(/Timesheet invoicing failed: 1 of the entries are already invoiced/);
+    expect(invoiceCalls().at(-1)).toEqual(["invoice_timesheet_entries", { _entry_ids: ["t00000"], _hourly_rate: 80 }]);
+    await waitFor(() => expect(requests.timesheets.length).toBeGreaterThan(readsBefore));
+    // the dialog stays open, with the rate, for a retry after the refresh
+    expect(screen.getByLabelText(/Hourly rate to bill/)).toHaveValue(80);
+  }, 30_000);
 
   it("offers every open billable entry, also those older than the list shows, and the list says it is cut", async () => {
     // LIST_MAX_ROWS + 1 entries: the oldest is the only billable one not yet invoiced
