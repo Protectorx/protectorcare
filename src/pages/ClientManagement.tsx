@@ -37,6 +37,7 @@ import CarePlanUpload from "@/components/client-management/CarePlanUpload";
 import ClientReviewQueue from "@/components/client-management/ClientReviewQueue";
 import ServiceAgreementsRegister from "@/components/client-management/ServiceAgreementsRegister";
 import PlanReviewsTab from "@/components/client-management/PlanReviewsTab";
+import ProviderReportsTab from "@/components/client-management/ProviderReportsTab";
 import NoteQualityReview from "@/components/client-management/NoteQualityReview";
 import RestrictivePracticeTab from "@/components/client-management/RestrictivePracticeTab";
 import RiskAssessmentsTab from "@/components/client-management/RiskAssessmentsTab";
@@ -110,6 +111,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "coordinators", label: "Coordinators", icon: Users2 },
       { id: "review_queue", label: "AI Review Queue", icon: Sparkles },
       { id: "plan_reviews", label: "Plan Reviews", icon: CalendarClock },
+      { id: "ndia_reports", label: "NDIA Reports", icon: FileText, ndisOnly: true },
       { id: "incidents", label: "Incidents", icon: AlertTriangle },
       { id: "forms", label: "Forms", icon: ClipboardList },
       { id: "restrictive_practices", label: "Restrictive Practices", icon: Shield },
@@ -264,6 +266,7 @@ export default function ClientManagement() {
       case "coordinators": return <CoordinatorAssignmentsBoard />;
       case "review_queue": return <ClientReviewQueue />;
       case "plan_reviews": return <PlanReviewsTab />;
+      case "ndia_reports": return <ProviderReportsTab />;
       case "note_review": return <NoteQualityReview />;
       case "hcp_upload": return <HcpPriceUploader />;
       case "contacts": return <ClientContactsTab />;
