@@ -9,6 +9,7 @@ import { NDIS_NUMBER_RE } from "./ndis-number";
 import { isValidAbn, normalizeAbn } from "./abn";
 import { decimalToHHMM } from "@/lib/rates-engine";
 import { REGION_LABEL, parseRegion, priceForRegion, type NdisRegion } from "./ndis-remoteness";
+import { localIsoDate } from "./claim-deadline";
 
 export type { NdisRegion } from "./ndis-remoteness";
 
@@ -71,6 +72,14 @@ export interface NdisClaimRow {
   // provider may claim ('registered_only'). Rows built by hand leave these out.
   capAtClaim?: number | null;
   capBasis?: string | null;
+  // Whether the claim was already sent: "pending" while it awaits its outcome (payment_status 'pending', or an
+  // 'exported' event on record), "outcome" once one is recorded. Such a claim is not put in another file: the NDIA
+  // could pay it twice. `resend` lets a "pending" claim go again, for a file that was never lodged; it is sent to the
+  // server on that claim's own row with `lastExportedAt` (the export the user saw), and the server
+  // (mark_ndis_claims_exported) refuses it if the claim was sent again since.
+  alreadyExported?: "pending" | "outcome" | null;
+  lastExportedAt?: string | null;
+  resend?: boolean;
 }
 
 // Price-guide entry for a support item (loaded from ndis_price_guide, current-effective).
@@ -122,6 +131,7 @@ export function validateClaimRow(
   row: NdisClaimRow,
   priceGuide: PriceGuideMap,
   index = 0,
+  opts: { today?: string } = {},
 ): RowValidationResult {
   const errors: RowError[] = [];
   const req = (v: unknown, field: string) => {
@@ -159,6 +169,26 @@ export function validateClaimRow(
   if (!to) errors.push({ field: "SupportsDeliveredTo", message: "SupportsDeliveredTo must be DD/MM/YYYY" });
   if (from && to && from.getTime() > to.getTime()) {
     errors.push({ field: "SupportsDeliveredTo", message: "SupportsDeliveredTo must be on/after SupportsDeliveredFrom" });
+  }
+  // A support can only be claimed once it has been delivered (NDIS Pricing Arrangements and Price Limits; the NDIA's
+  // guide to getting paid). This checks the browser's own date; the server checks again against the organisation's,
+  // so a row this shows as valid on a day boundary can still be refused when it is marked.
+  const todayIso = opts.today ?? localIsoDate();
+  const today = parseDdMmYyyy(isoToDdMmYyyy(todayIso));
+  const lastDay = to ?? from;
+  if (today && lastDay && lastDay.getTime() > today.getTime()) {
+    errors.push({
+      field: to ? "SupportsDeliveredTo" : "SupportsDeliveredFrom",
+      message: `Supports run to ${to ? row.supportsDeliveredTo : row.supportsDeliveredFrom}, after today: a support can only be claimed once it has been delivered`,
+    });
+  }
+
+  // Sent once: a claim already in a bulk claim file is not put in another (the NDIA could pay it twice).
+  if (row.alreadyExported === "outcome") {
+    errors.push({ field: "ClaimReference", message: "Already sent, and its payment outcome is recorded: it is not sent again. Make a new claim to correct it" });
+  } else if (row.alreadyExported === "pending" && !row.resend) {
+    const sent = row.lastExportedAt ? ` (sent ${isoToDdMmYyyy(row.lastExportedAt)})` : "";
+    errors.push({ field: "ClaimReference", message: `Already in a bulk claim file${sent} and awaiting its outcome: it is left out so the NDIA is not claimed twice` });
   }
 
   // ClaimReference required (uniqueness enforced at DB layer).
@@ -248,6 +278,8 @@ export interface ClaimRecordForBulk {
   pricing_region?: string | null;
   price_cap_at_claim?: number | string | null;
   price_cap_basis?: string | null;
+  /** Set when the claim was put in a file: 'pending' until its outcome, then 'paid', 'partial' or 'rejected'. */
+  payment_status?: string | null;
 }
 
 /**
@@ -257,7 +289,7 @@ export interface ClaimRecordForBulk {
  */
 export function bulkRowFromClaim(
   c: ClaimRecordForBulk,
-  ctx: { registrationNumber: string; abn: string; ndisNumber: string; claimReference: string },
+  ctx: { registrationNumber: string; abn: string; ndisNumber: string; claimReference: string; lastExportedAt?: string | null },
 ): NdisClaimRow & { _claimId: string } {
   return {
     _claimId: c.id,
@@ -280,17 +312,20 @@ export function bulkRowFromClaim(
     region: parseRegion(c.pricing_region) ?? "national",
     capAtClaim: c.price_cap_at_claim == null ? null : Number(c.price_cap_at_claim),
     capBasis: c.price_cap_basis ?? null,
+    alreadyExported: c.payment_status && c.payment_status !== "pending" ? "outcome"
+      : c.payment_status === "pending" || ctx.lastExportedAt ? "pending" : null,
+    lastExportedAt: ctx.lastExportedAt ?? null,
   };
 }
 
 /** Validate a batch; enforces the 5000-row cap. Returns per-row results. */
-export function validateBatch(rows: NdisClaimRow[], priceGuide: PriceGuideMap): {
+export function validateBatch(rows: NdisClaimRow[], priceGuide: PriceGuideMap, opts: { today?: string } = {}): {
   results: RowValidationResult[];
   validCount: number;
   invalidCount: number;
   overRowLimit: boolean;
 } {
-  const results = rows.map((r, i) => validateClaimRow(r, priceGuide, i));
+  const results = rows.map((r, i) => validateClaimRow(r, priceGuide, i, opts));
   const validCount = results.filter((r) => r.valid).length;
   return {
     results,
