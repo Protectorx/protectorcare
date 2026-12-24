@@ -8,7 +8,7 @@
 export interface SendSmsInvoke {
   ok: boolean;
   status: number;
-  data: { success?: boolean; skipped?: boolean; reason?: string; status?: string; sid?: string; replayed?: boolean; error?: string } | null;
+  data: { success?: boolean; skipped?: boolean; reason?: string; preference?: string; status?: string; sid?: string; replayed?: boolean; error?: string } | null;
   error: string | null;
 }
 
@@ -22,6 +22,10 @@ export function smsOutcome(r: SendSmsInvoke): GraceSmsOutcome {
     return { status: "sent", detail: `twilio ${d.status ?? "accepted"}${d.replayed ? " (replayed)" : ""}${d.sid ? ` ${d.sid}` : ""}` };
   }
   if (r.ok && d.skipped && d.reason === "suppressed") return { status: "suppressed", detail: "number opted out (STOP)" };
+  // The number is a client's who asked not to be texted (contact preference): final, not worth retrying.
+  if (r.ok && d.skipped && d.reason === "contact_preference") {
+    return { status: "suppressed", detail: `client asked not to be texted (prefers ${d.preference ?? "another channel"})` };
+  }
   const code = d.error ?? "";
   const detail = r.error ?? (code || `send-sms HTTP ${r.status}`);
   if (PERMANENT.has(code) || r.status === 409) return { status: "failed", detail };

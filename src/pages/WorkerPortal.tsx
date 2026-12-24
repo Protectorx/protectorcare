@@ -46,6 +46,7 @@ import WorkerDocumentsTab from "@/components/worker/WorkerDocumentsTab";
 import WorkerShiftOffersTab from "@/components/worker/WorkerShiftOffersTab";
 import ShiftCompletionWizard from "@/components/compliance/ShiftCompletionWizard";
 import PreShiftComplianceDialog from "@/components/compliance/PreShiftComplianceDialog";
+import { ClientAlertsPanel } from "@/components/clients/ClientAlertsPanel";
 import MessagingCenter from "@/components/MessagingCenter";
 import MessagingLauncher from "@/components/MessagingLauncher";
 import { checkGeofence, logGeofenceViolation } from "@/lib/geofence-engine";
@@ -1095,6 +1096,7 @@ export default function WorkerPortal() {
                 📍 {openRecord.check_in_lat.toFixed(4)}, {openRecord.check_in_lng?.toFixed(4)}
               </p>
             )}
+            <ClientAlertsPanel clientId={openRecord.client_id} title="Know before you start" />
           </CardContent>
         </Card>
       )}

@@ -22,6 +22,7 @@ import {
   validateRequired, hasErrors, reportFieldErrors, reportSaveError, reportSaveSuccess,
   fieldA11y, errorId, type FieldErrors,
 } from "@/lib/form-feedback";
+import { ClientAlertsCard } from "@/components/client-management/ClientAlertsCard";
 
 /**
  * The clinical baseline: what someone attending this person needs to know.
@@ -267,6 +268,8 @@ export default function ClinicalTab() {
               </CardContent>
             </Card>
           )}
+
+          <ClientAlertsCard clientId={clientId} tenantId={tenantId} canEdit={canEdit} />
 
           <Card>
             <CardHeader className="pb-3 flex-row items-center justify-between space-y-0">

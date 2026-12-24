@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,7 +8,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { sendCommunication } from "@/lib/communication-service";
 import { toast } from "@/hooks/use-toast";
-import { Loader2, Send } from "lucide-react";
+import { AlertTriangle, Loader2, Send } from "lucide-react";
+import { dbUntyped } from "@/integrations/supabase/db";
+import { preferenceLabel, preferenceWarning } from "@/lib/contact-preference";
 
 // "none" sends the typed message as a plain staff email (server template `staff-message`). The
 // invoice notification needs invoice details this dialog does not collect, so it is sent by the
@@ -32,6 +35,20 @@ export function SendEmailDialog({ open, onOpenChange, entityType, entityId, defa
   const [body, setBody] = useState("");
   const [template, setTemplate] = useState("none");
   const [sending, setSending] = useState(false);
+
+  // A message linked to a client honours the client's contact preference; the email service refuses it too.
+  const linkedClient = useQuery({
+    queryKey: ["client-contact-preference", entityId],
+    enabled: open && entityType === "client" && !!entityId,
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("clients")
+        .select("name, contact_channel_preference, contact_preference_note").eq("id", entityId).maybeSingle();
+      if (error) throw new Error(error.message);
+      return data as { name: string | null; contact_channel_preference: string | null; contact_preference_note: string | null } | null;
+    },
+  });
+  const pref = linkedClient.data?.contact_channel_preference ?? null;
+  const prefWarning = preferenceWarning(pref, "email", linkedClient.data?.name);
 
   const handleSend = async () => {
     if (!to || !subject || (template === "none" && !body.trim())) {
@@ -103,6 +120,16 @@ export function SendEmailDialog({ open, onOpenChange, entityType, entityId, defa
             <Label>Message</Label>
             <Textarea placeholder="Email body..." value={body} onChange={(e) => setBody(e.target.value)} rows={5} />
           </div>
+          {pref && (
+            <div role={prefWarning ? "alert" : undefined}
+              className={prefWarning ? "flex gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-2.5 text-sm" : "text-xs text-muted-foreground"}>
+              {prefWarning && <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0 text-destructive" />}
+              <span>
+                {prefWarning ?? `Prefers: ${preferenceLabel(pref)}.`}
+                {linkedClient.data?.contact_preference_note && <> ({linkedClient.data.contact_preference_note})</>}
+              </span>
+            </div>
+          )}
           {entityType && (
             <p className="text-xs text-muted-foreground">
               Linked to: <span className="font-medium">{entityType}</span>
@@ -112,7 +139,7 @@ export function SendEmailDialog({ open, onOpenChange, entityType, entityId, defa
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button onClick={handleSend} disabled={sending}>
+          <Button onClick={handleSend} disabled={sending || !!prefWarning}>
             {sending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Send className="h-4 w-4 mr-2" />}
             Queue email
           </Button>
