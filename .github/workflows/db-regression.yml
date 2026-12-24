@@ -154,6 +154,7 @@ jobs:
             missed_checkin_sick_call_regression.sql \
             shift_completion_rpc_regression.sql \
             care_plan_intake_regression.sql \
+            early_childhood_key_worker_regression.sql \
             service_agreement_register_regression.sql \
             plan_reviews_regression.sql \
             provider_reports_regression.sql \

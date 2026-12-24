@@ -27,7 +27,7 @@ import {
   CalendarDays, Clock, MapPin, LogIn, LogOut, Shield, CheckCircle2,
   User, AlertTriangle, FileText, Heart, Award, ChevronRight, Wallet, Download,
   Lock, Send, Timer, Users, MessageSquare, Ticket, CalendarOff, Plane, Receipt, Megaphone, LifeBuoy,
-  Loader2,
+  Loader2, Baby,
 } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
 import { enqueueWrite } from "@/lib/offline/sync-queue";
@@ -46,6 +46,8 @@ import WorkerPayslipsTab from "@/components/worker/WorkerPayslipsTab";
 import WorkerExpensesTab from "@/components/worker/WorkerExpensesTab";
 import WorkerDocumentsTab from "@/components/worker/WorkerDocumentsTab";
 import WorkerShiftOffersTab from "@/components/worker/WorkerShiftOffersTab";
+import WorkerKeyWorkerTab from "@/components/worker/WorkerKeyWorkerTab";
+import { ecApi } from "@/lib/early-childhood";
 import ShiftCompletionWizard from "@/components/compliance/ShiftCompletionWizard";
 import PreShiftComplianceDialog from "@/components/compliance/PreShiftComplianceDialog";
 import { ClientAlertsPanel } from "@/components/clients/ClientAlertsPanel";
@@ -770,6 +772,9 @@ export default function WorkerPortal() {
   const qc = useQueryClient();
   // ?tab= deep links (e.g. a helpdesk reply notification → /worker?tab=tickets).
   const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get("tab") || "today");
+  // R06: the Early childhood tab shows only for a therapist on a child's early childhood team (or a deep link to it).
+  const { data: ecChildren } = useQuery({ queryKey: ["ec_my_children"], queryFn: () => ecApi.myChildren(), enabled: !!tenantId });
+  const showEarlyChildhood = (ecChildren?.length ?? 0) > 0 || tab === "key_worker";
   const [completionShiftId, setCompletionShiftId] = useState<string | null>(null);
   const [preShiftDialog, setPreShiftDialog] = useState<{ open: boolean; shift: any } | null>(null);
   // Support coordinators reach their Coordination workspace from here; a coordinator with no
@@ -1176,6 +1181,11 @@ export default function WorkerPortal() {
           <TabsTrigger value="skills" className="gap-1.5 text-xs">
             <Award className="h-3.5 w-3.5" /> My Skills
           </TabsTrigger>
+          {showEarlyChildhood && (
+            <TabsTrigger value="key_worker" className="gap-1.5 text-xs">
+              <Baby className="h-3.5 w-3.5" /> Early childhood
+            </TabsTrigger>
+          )}
           <TabsTrigger value="referrals" className="gap-1.5 text-xs">
             <Users className="h-3.5 w-3.5" /> Referrals
           </TabsTrigger>
@@ -1440,6 +1450,10 @@ export default function WorkerPortal() {
           <RequiresOnline label="Shift offers"><WorkerShiftOffersTab employeeId={currentEmployee?.id} /></RequiresOnline>
         </TabsContent>
 
+        {/* Early childhood teams (R06) */}
+        <TabsContent value="key_worker">
+          <WorkerKeyWorkerTab />
+        </TabsContent>
         {/* Referrals Tab */}
         <TabsContent value="referrals">
           <WorkerReferralsTab tenantId={tenantId} userId={user?.id} />
