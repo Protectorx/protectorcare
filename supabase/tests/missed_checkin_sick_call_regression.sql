@@ -25,6 +25,11 @@
 --      reset; a rejection made while it was vacant stands
 --   X  a sick call cancels open swap requests on the shift and tells the other worker
 --   E  a sick call on a shift that has ended cannot be approved, and the sweep closes it
+-- The organisations' clocks are pinned (Q30): each tenant's timezone is the whole-hour zone in which it is now midday
+-- (A: 12:00-12:59, or 15:00-15:59 where that zone would be within two hours of UTC; B: three hours earlier or later).
+-- The fixtures are built from the local date and time ("yesterday 09:00", "20 minutes ago", "the same day"), so they
+-- mean the same whatever hour the suite runs. Run with a real Sydney tenant, this suite failed before 09:00 Sydney
+-- time: s5 and s9, "yesterday 09:00", were then inside the sweep's 24-hour look-back and rightly alerted.
 -- Also in M and L: approved and confirmed shifts are alerted too; a check-in recorded without its shift (the Attendance
 -- tab) counts, before the alert and after it, but only within that shift's check-in window (a split shift's morning
 -- check-in does not cover the afternoon); a check-in that was on time but recorded after the alert says so.
@@ -98,12 +103,20 @@ do $$
 declare
   tA uuid := gen_random_uuid(); tB uuid := gen_random_uuid(); k text; v_tok text; v_tok_client uuid;
   nA timestamp; nB timestamp; old timestamptz := now() - interval '3 days';
+  -- the pinned clocks (see the header): offsets from UTC in hours, and the Etc zones for them (Etc/GMT-10 is UTC+10)
+  h int := extract(hour from now() at time zone 'UTC')::int;
+  oA int := 12 - h;
+  oB int;
 begin
+  if abs(oA) < 2 then oA := oA + 3; end if;          -- keep A's clock well away from UTC, for the timezone checks
+  oB := case when oA >= -9 then oA - 3 else oA + 3 end;
   set local session_replication_role = replica;
   insert into mc_ids values ('tA', tA), ('tB', tB);
   insert into public.tenants (id, name, slug, timezone) values
-    (tA, 'MC Care', 'mc-a-' || substr(md5(random()::text), 1, 10), 'Australia/Sydney'),
-    (tB, 'MC West', 'mc-b-' || substr(md5(random()::text), 1, 10), 'Australia/Perth');
+    (tA, 'MC Care', 'mc-a-' || substr(md5(random()::text), 1, 10),
+     'Etc/GMT' || case when oA > 0 then '-' || oA when oA < 0 then '+' || -oA else '' end),
+    (tB, 'MC West', 'mc-b-' || substr(md5(random()::text), 1, 10),
+     'Etc/GMT' || case when oB > 0 then '-' || oB when oB < 0 then '+' || -oB else '' end);
   foreach k in array array['mgrA', 'admA', 'mgrB', 'w1', 'w2', 'w3', 'viewA'] loop
     insert into mc_ids values (k, gen_random_uuid());
     insert into auth.users (id, aud, role, email, created_at, updated_at)
@@ -142,10 +155,13 @@ begin
   perform pg_temp.mc_shift('m7', tA, pg_temp.mc('e5'), nA - interval '40 minutes', 10, old, 'cancelled');
   perform pg_temp.mc_shift('m8', tA, pg_temp.mc('e5'), nA - interval '25 minutes', 120, old);
   perform pg_temp.mc_shift('m9', tA, pg_temp.mc('e6'), nA - interval '20 minutes', 120, old);
-  -- The organisation's timezone, both ways. m1 starts 20 minutes ago in Sydney: read as UTC it would still be ~11 hours
-  -- away, so it is alerted only if read in Sydney time. mTZ starts at the wall-clock time of 18 hours ago in UTC: read
-  -- in Sydney time that was more than a day ago (too old to alert); read as UTC it would be alerted.
-  perform pg_temp.mc_shift('mTZ', tA, pg_temp.mc('e3'), (now() at time zone 'UTC') - interval '18 hours', 60, old);
+  -- The organisation's timezone, both ways. mTZ starts at a UTC wall-clock time that the sweep alerts if it reads the
+  -- shift as UTC but not if it reads it in A's time (at least two hours from UTC): with A ahead of UTC, so long ago in
+  -- A's time that it is past the 24-hour look-back; with A behind UTC, still to come in A's time. m1, 20 minutes ago in
+  -- A's time, is alerted only when read in A's time if A is ahead of UTC (read as UTC it would not have started).
+  perform pg_temp.mc_shift('mTZ', tA, pg_temp.mc('e3'),
+    (now() at time zone 'UTC') - case when oA > 0 then interval '24 hours' - oA * interval '30 minutes'
+                                      else (-oA) * interval '30 minutes' end, 60, old);
   perform pg_temp.mc_shift('mB', tB, pg_temp.mc('eB'), nB - interval '60 minutes', 120, old);
   perform pg_temp.mc_shift('m10', tA, pg_temp.mc('e7'), nA - interval '20 minutes', 120, old, 'approved');
   perform pg_temp.mc_shift('m11', tA, pg_temp.mc('e8'), nA - interval '20 minutes', 120, old, 'confirmed');
