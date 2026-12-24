@@ -35,10 +35,18 @@ const wrap = (ui: ReactNode) => render(
 beforeEach(() => { state.rpc = {}; state.calls = []; toastFns.success.mockReset(); toastFns.error.mockReset(); });
 
 describe("the feed link", () => {
-  it("is the calendar-feed path with the token, over https only", () => {
-    const url = calendarFeedUrl(TOKEN, "https://x.supabase.co/");
-    expect(url).toBe(`https://x.supabase.co/functions/v1/calendar-feed/${TOKEN}.ics`);
+  it("is built on the app's own host, from VITE_APP_URL, never the database's", () => {
+    vi.stubEnv("VITE_APP_URL", "https://app.protectorcare.com.au/");
+    vi.stubEnv("VITE_SUPABASE_URL", "https://abcdefgh.supabase.co");
+    try {
+      expect(calendarFeedUrl(TOKEN)).toBe(`https://app.protectorcare.com.au/calendar/${TOKEN}.ics`);
+      expect(calendarFeedUrl(TOKEN)).not.toMatch(/supabase/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(calendarFeedUrl(TOKEN, "https://app.prtcas.com.au")).toBe(`https://app.prtcas.com.au/calendar/${TOKEN}.ics`);
   });
+
 
   it("never wipes a shift's link the form did not load, and clears one the office emptied", () => {
     expect(telehealthPatch({ id: "s" }, "")).toEqual({});
@@ -103,7 +111,7 @@ describe("the calendar link card", () => {
     expect(await screen.findByText("No calendar link yet.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Make a calendar link" }));
     const link = (await screen.findByLabelText("Calendar link")) as HTMLInputElement;
-    expect(link.value).toMatch(new RegExp(`/functions/v1/calendar-feed/${TOKEN}\\.ics$`));
+    expect(link.value).toMatch(new RegExp(`/calendar/${TOKEN}\\.ics$`));
     expect(screen.queryByRole("link", { name: /Google|Apple|Outlook/ })).toBeNull(); // no webcal: links, https only
     expect(state.calls.find((c) => c.fn === "create_calendar_feed")?.args).toEqual({ p_kind: "worker", p_subject: "e1" });
   });

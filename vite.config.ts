@@ -96,7 +96,9 @@ export default defineConfig(({ mode, command }) => {
           // With the Rust API served on this same origin (backend/README.md), a tab opened at one of its addresses
           // (a link to a stored file, made by storage or by a function) must reach the API: the navigation
           // fallback would otherwise answer it with the app's index.html.
-          navigateFallbackDenylist: [/^\/~oauth/, /^\/(auth|rest|functions|storage)\/v1\//],
+          // A calendar feed link (/calendar/<token>.ics, rewritten to the feed function in vercel.json) must reach the
+          // feed, not the app, when opened in a browser that has the app installed (P11B).
+          navigateFallbackDenylist: [/^\/~oauth/, /^\/(auth|rest|functions|storage)\/v1\//, /^\/calendar\//],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
