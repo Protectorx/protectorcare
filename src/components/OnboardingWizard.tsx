@@ -342,9 +342,9 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
 
               {regStatus === "registered" && (
                 <div className="space-y-2">
-                  <Label>{program === "ndis" ? "NDIS registration number" : "Approved provider number"}</Label>
+                  <Label>{program === "ndis" ? "NDIS registration number" : "Provider registration number (Aged Care Quality and Safety Commission)"}</Label>
                   <Input value={regNumber} onChange={(e) => setRegNumber(e.target.value)}
-                    placeholder={program === "ndis" ? "e.g. 4050012345" : "Approved provider number"} autoFocus
+                    placeholder={program === "ndis" ? "e.g. 4050012345" : "Provider registration number"} autoFocus
                     aria-invalid={ndisNumberProblem ? true : undefined} />
                   {ndisNumberProblem && regNumber.trim() !== "" && (
                     <p className="text-xs text-destructive">{ndisNumberProblem}</p>

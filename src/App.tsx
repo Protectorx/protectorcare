@@ -67,6 +67,7 @@ const PortalSpeakUp = lazy(() => import("./pages/mobile/portal/SpeakUp"));
 const PortalForms = lazy(() => import("./pages/mobile/portal/Forms"));
 const PortalDocuments = lazy(() => import("./pages/mobile/portal/Documents"));
 const PortalAgreement = lazy(() => import("./pages/mobile/portal/Agreement"));
+const PortalRights = lazy(() => import("./pages/mobile/portal/Rights"));
 const PortalStatement = lazy(() => import("./pages/mobile/portal/Statement"));
 const PortalHelp = lazy(() => import("./pages/mobile/portal/Help"));
 const PortalCoordHome = lazy(() => import("./pages/mobile/portal/CoordHome"));
@@ -488,6 +489,8 @@ const App = () => (
                     <Route path="/m/f/docs" element={<LP><PortalDocuments /></LP>} />
                     <Route path="/m/p/agreement" element={<LP><PortalAgreement /></LP>} />
                     <Route path="/m/f/agreement" element={<LP><PortalAgreement /></LP>} />
+                    <Route path="/m/p/rights" element={<LP><PortalRights /></LP>} />
+                    <Route path="/m/f/rights" element={<LP><PortalRights /></LP>} />
                     <Route path="/m/p/statement/:month" element={<LP><PortalStatement /></LP>} />
                     <Route path="/m/f/statement/:month" element={<LP><PortalStatement /></LP>} />
                     <Route path="/m/p" element={<LP><PortalClientHome /></LP>} />

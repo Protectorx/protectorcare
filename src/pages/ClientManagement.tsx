@@ -9,7 +9,7 @@ import { dbRpc } from "@/integrations/supabase/db";
 import { Phone, PhoneOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { ChevronDown, Users, FileText, Clock, CalendarDays, CalendarClock, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Award, Users2, Settings, DollarSign, MessageSquare, FileWarning, Sparkles, Upload, ShieldCheck, ShieldAlert, Stethoscope, GitPullRequestArrow, FileSignature, ClipboardList } from "lucide-react";
+import { ChevronDown, Users, FileText, Clock, CalendarDays, CalendarClock, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Award, Users2, Settings, DollarSign, MessageSquare, FileWarning, Sparkles, Upload, ShieldCheck, ShieldAlert, Stethoscope, GitPullRequestArrow, FileSignature, ClipboardList, ScrollText } from "lucide-react";
 import { cn } from "@/lib/utils";
 import ClientsTab from "@/components/client-management/ClientsTab";
 import NotesTab from "@/components/client-management/NotesTab";
@@ -21,6 +21,7 @@ import CarePlansTab from "@/components/client-management/CarePlansTab";
 import CoordinatorAssignmentsBoard from "@/components/coordination/CoordinatorAssignmentsBoard";
 import ClientContactsTab from "@/components/client-management/ClientContactsTab";
 import ConsentTab from "@/components/client-management/ConsentTab";
+import AgedCareRightsTab from "@/components/client-management/AgedCareRightsTab";
 import ClinicalTab from "@/components/client-management/ClinicalTab";
 import ClinicalBookingsTab from "@/components/client-management/ClinicalBookingsTab";
 import ChangeRequestsTab from "@/components/client-management/ChangeRequestsTab";
@@ -136,6 +137,8 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "budget_reports", label: "Budget Reports", icon: DollarSign },
       { id: "contacts", label: "Contacts", icon: Contact },
       { id: "consent", label: "Consent", icon: ShieldCheck },
+      // Aged Care Act 2024: a copy of the Statement of Rights, explained, before or when services start.
+      { id: "aged_care_rights", label: "Statement of Rights", icon: ScrollText, agedCareOnly: true },
       { id: "checklists", label: "Checklists", icon: Shield },
       { id: "pm_sc_providers", label: "PM/SC Providers", icon: Contact },
       { id: "participant_services", label: "Participant PM/SC", icon: Users2 },
@@ -265,6 +268,7 @@ export default function ClientManagement() {
       case "hcp_upload": return <HcpPriceUploader />;
       case "contacts": return <ClientContactsTab />;
       case "consent": return <ConsentTab />;
+      case "aged_care_rights": return <AgedCareRightsTab />;
       case "clinical": return <ClinicalTab />;
       case "risk_assessments": return <RiskAssessmentsTab />;
       case "clinical_bookings": return <ClinicalBookingsTab segment={legacySegment} />;
