@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
@@ -119,7 +120,7 @@ const emptyCapForm = {
 function PriceCapsSection({ canWrite }: { canWrite: boolean }) {
   const { tenant, user } = useAuth();
   const qc = useQueryClient();
-  const today = new Date().toISOString().split("T")[0];
+  const today = orgToday();
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState({ ...emptyCapForm });
@@ -422,7 +423,7 @@ const emptyRateForm = {
 function ContributionsSection({ canWrite }: { canWrite: boolean }) {
   const { tenant, user } = useAuth();
   const qc = useQueryClient();
-  const today = new Date().toISOString().split("T")[0];
+  const today = orgToday();
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState({ ...emptyRateForm });

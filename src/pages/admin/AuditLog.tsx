@@ -1,5 +1,6 @@
 // Audit log — Desktop design → PRTCAS platform admin only. Immutable, hash-chained audit entries for
 // any tenant, with a chain verification on demand (verify_audit_chain walks the hashes).
+import { orgDateOf, orgToday } from "@/lib/org-date";
 import { useEffect, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -28,8 +29,8 @@ export default function AuditLog() {
   const [tenant, setTenant] = useState("");
   useEffect(() => { if (!tenant && tenantId) setTenant(tenantId); }, [tenant, tenantId]);
   const { data: tenants = [] } = usePrtcasTenantList();
-  const today = new Date().toISOString().slice(0, 10);
-  const [from, setFrom] = useState(new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10));
+  const today = orgToday();
+  const [from, setFrom] = useState(orgDateOf(Date.now() - 30 * 86400000));
   const [to, setTo] = useState(today);
   const slug = (tenants.find((t) => t.id === tenant)?.name ?? "tenant").toLowerCase().replace(/[^a-z0-9]+/g, "-");
 

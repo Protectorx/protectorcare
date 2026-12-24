@@ -1,3 +1,4 @@
+import { orgDateOf } from "@/lib/org-date";
 import { supabase } from "@/integrations/supabase/client";
 import { logAuditAction } from "@/lib/audit-log";
 import { dispatchNotification } from "@/lib/notification-dispatcher";
@@ -51,7 +52,7 @@ export async function onIncidentLogged(
       activity_type: "task",
       summary: `Follow up on incident: ${incident.title}`,
       created_by: userId,
-      due_date: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().split("T")[0],
+      due_date: orgDateOf(Date.now() + 24 * 60 * 60 * 1000),
     });
 
     // 5. Audit

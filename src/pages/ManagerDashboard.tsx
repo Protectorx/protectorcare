@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -38,7 +39,7 @@ export default function ManagerDashboard() {
         .select("id, shift_date, start_time, end_time, status, compliance_status, sync_status, employees(full_name), clients(name)")
         .eq("tenant_id", tenantId)
         .not("compliance_status", "eq", "completed")
-        .lt("shift_date", new Date().toISOString().split("T")[0])
+        .lt("shift_date", orgToday())
         .order("shift_date", { ascending: false })
         .limit(50);
       if (workerFilter) q = q.ilike("employees.full_name", `%${workerFilter}%`);

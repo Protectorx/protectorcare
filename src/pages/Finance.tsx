@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Plus, Loader2, DollarSign, FileText, AlertTriangle, CheckCircle, Receipt, Download, ArrowRight, Trash2, CreditCard, Send, Settings2, Package, Landmark, Ban, ShieldAlert, SplitSquareHorizontal, ClipboardList, Link2 } from "lucide-react";
@@ -263,7 +264,7 @@ export default function Finance() {
             );
             const blob = new Blob([result.csv], { type: "text/csv" });
             const url = URL.createObjectURL(blob);
-            const a = document.createElement("a"); a.href = url; a.download = `xero-invoices-${new Date().toISOString().split("T")[0]}.csv`; a.click(); URL.revokeObjectURL(url);
+            const a = document.createElement("a"); a.href = url; a.download = `xero-invoices-${orgToday()}.csv`; a.click(); URL.revokeObjectURL(url);
             toast.success(`Xero CSV: ${result.invoicesExported} invoice(s), ${result.lineCount} line(s)${result.invoicesSkipped ? `, ${result.invoicesSkipped} skipped` : ""}`);
             if (result.invoicesSkipped > 0 || result.warnings.length > 1) toast.warning(result.warnings[0], { duration: 8000 });
           }}><Download className="h-4 w-4 mr-1" /> Export to Xero</Button>

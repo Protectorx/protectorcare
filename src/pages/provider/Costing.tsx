@@ -2,6 +2,7 @@
 // bill against its SCHADS staff cost, and the invoice it is billed on. Shifts accumulate on their
 // participant's weekly invoice; once the week closes a provider manager can issue it here
 // (approve_shift_invoices), or the weekly finalisation issues it; billing runs pick it up.
+import { orgToday } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Helmet } from "react-helmet-async";
@@ -48,7 +49,7 @@ export default function Costing() {
     queryKey: ["provider_costing_funding", tenantId],
     enabled: !!tenantId && fundingOn,
     queryFn: async () => {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = orgToday();
       const [risk, current] = await Promise.all([
         dbRpc<FundingRisk[]>("funding_periods_at_risk", { _on: null }),
         dbUntyped.from("funding_periods").select("care_plan_id").eq("tenant_id", tenantId!).lte("period_start", today).gte("period_end", today).limit(2000),

@@ -1,3 +1,4 @@
+import { orgDaysFromToday, orgToday } from "@/lib/org-date";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -15,7 +16,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "sonner";
 import { Plus, Users, Mail, ShieldCheck, CalendarDays, Clock, FileText, MessageSquare, Receipt, KeyRound, Loader2, Send, AlertTriangle } from "lucide-react";
-import { format, addDays } from "date-fns";
+import { format } from "date-fns";
 import FamilyVerificationForm from "./FamilyVerificationForm";
 import LegalNomineeControl from "./LegalNomineeControl";
 import type { LegalNominee } from "@/lib/legal-nominee";
@@ -104,8 +105,8 @@ export default function FamilyPortalTab() {
   });
 
   // Upcoming shifts (next 7 days)
-  const todayStr = new Date().toISOString().split("T")[0];
-  const nextWeekStr = addDays(new Date(), 7).toISOString().split("T")[0];
+  const todayStr = orgToday();
+  const nextWeekStr = orgDaysFromToday(7);
 
   const { data: upcomingShifts = [] } = useQuery({
     queryKey: ["family-upcoming-shifts", selectedClient],

@@ -1,6 +1,7 @@
 // Support Coordinator workspace sections — Desktop design → Support Coordinator: RFS inbox, goals,
 // report builder, agreements & consents, onboarding board. Reads and writes go only through the
 // engagement-scoped RPCs in use-sc-workspace.
+import { orgToday } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { format } from "date-fns";
@@ -28,7 +29,7 @@ import { toFundingBucket, useEntityParticipantBudget, useEntityParticipantDetail
 import { ParticipantPicker, type PickerParticipant } from "./ParticipantPicker";
 
 const day = (iso: string | null) => (iso ? format(new Date(`${iso.slice(0, 10)}T00:00:00`), "d MMM yyyy") : null);
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => orgToday();
 const SECTION_LABEL = "mb-2 text-[11px] uppercase tracking-[0.12em] text-muted-foreground";
 
 function Loading() {

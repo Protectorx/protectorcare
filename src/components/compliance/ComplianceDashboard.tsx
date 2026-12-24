@@ -1,3 +1,4 @@
+import { orgDaysFromToday } from "@/lib/org-date";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -58,14 +59,13 @@ export default function ComplianceDashboard() {
   const { data: overdueShifts = [] } = useQuery({
     queryKey: ["overdue_shifts", tenantId],
     queryFn: async () => {
-      const yesterday = new Date();
-      yesterday.setDate(yesterday.getDate() - 1);
+      const yesterday = orgDaysFromToday(-1);
       const { data, error } = await supabase
         .from("client_shifts")
         .select("*, employees!inner(full_name, is_active), clients(name)")
         .eq("compliance_status", "pending")
         .eq("employees.is_active", true) // F-021: exclude inactive workers
-        .lt("shift_date", yesterday.toISOString().split("T")[0])
+        .lt("shift_date", yesterday)
         .in("status", ["approved", "scheduled"])
         .order("shift_date", { ascending: false })
         .limit(20);

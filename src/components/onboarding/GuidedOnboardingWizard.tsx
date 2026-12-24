@@ -1,3 +1,4 @@
+import { orgDateOf, orgToday } from "@/lib/org-date";
 import { useState, useEffect } from "react";
 import { Building2, ArrowRight, ArrowLeft, Loader2, Check, Users, FileText, DollarSign, UserPlus, Calendar, Play, SkipForward } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -58,7 +59,7 @@ export function GuidedOnboardingWizard({ onComplete }: GuidedOnboardingWizardPro
   const [workerPhone, setWorkerPhone] = useState("");
 
   // Step 6 - Shift
-  const [shiftDate, setShiftDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [shiftDate, setShiftDate] = useState(() => orgToday());
   const [shiftStart, setShiftStart] = useState("09:00");
   const [shiftEnd, setShiftEnd] = useState("17:00");
 
@@ -196,8 +197,8 @@ export function GuidedOnboardingWizard({ onComplete }: GuidedOnboardingWizardPro
         client_id: createdClientId,
         plan_type: planType,
         ndis_number: ndisNumber || null,
-        plan_start_date: new Date().toISOString().split("T")[0],
-        plan_end_date: new Date(Date.now() + 365 * 86400000).toISOString().split("T")[0],
+        plan_start_date: orgToday(),
+        plan_end_date: orgDateOf(Date.now() + 365 * 86400000),
         status: "active",
         // Audit fix: was "hcp", a segment string nothing else uses — every segment-scoped
         // funding-bucket lookup ('aged_care' everywhere else) silently missed forever.

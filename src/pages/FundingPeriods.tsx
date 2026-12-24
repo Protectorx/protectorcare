@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -251,7 +252,7 @@ export default function FundingPeriods() {
                 </thead>
                 <tbody>
                   {data.periods.map((p: any) => {
-                    const ended = p.period_end < new Date().toISOString().slice(0, 10);
+                    const ended = p.period_end < orgToday();
                     return (
                       <tr key={p.id} className="border-b last:border-0">
                         <td className="py-1.5">{label(p.client_id)}</td>

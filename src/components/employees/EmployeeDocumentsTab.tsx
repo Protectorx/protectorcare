@@ -2,6 +2,7 @@
 // uploaded from the phone. A worker's upload is "Awaiting check" until a manager opens it and ticks it
 // off (verify_document_compliance). Opening goes through print-document, which signs the stored file
 // and logs the access. A load error is shown as an error, never as "no documents".
+import { orgToday } from "@/lib/org-date";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, Loader2, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
@@ -101,7 +102,7 @@ export function EmployeeDocumentsTab({ employeeId }: { employeeId: string }) {
             <TableBody>
               {docs.data!.rows.map((d) => {
                 const scan = d.file_path ? docs.data!.scans.get(scanKey(d.file_bucket, d.file_path)) : undefined;
-                const expired = !!d.expiry_date && d.expiry_date < new Date().toISOString().slice(0, 10);
+                const expired = !!d.expiry_date && d.expiry_date < orgToday();
                 return (
                   <TableRow key={d.id}>
                     <TableCell className="font-medium">{d.document_name}{d.source === "worker_mobile" && <span className="block text-xs text-muted-foreground">Uploaded by the worker · {fmt(d.created_at)}</span>}</TableCell>

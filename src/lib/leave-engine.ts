@@ -1,3 +1,4 @@
+import { localYmd } from "@/lib/org-date";
 // SCHADS / NES leave accrual engine. Pure functions — given a worker's hire date, employment
 // type and their approved leave, compute accrued / taken / remaining balances for each leave type.
 //
@@ -74,7 +75,7 @@ export function businessDaysBetween(startISO: string, endISO: string, holidays: 
   last.setHours(0, 0, 0, 0);
   while (cur <= last) {
     const dow = cur.getDay(); // 0 Sun .. 6 Sat
-    const iso = cur.toISOString().split("T")[0];
+    const iso = localYmd(cur);
     if (dow !== 0 && dow !== 6 && !holidaySet.has(iso)) count++;
     cur.setDate(cur.getDate() + 1);
   }
@@ -168,7 +169,7 @@ export function computeFdvBalance(hireDateISO: string | null | undefined, leaves
   } else {
     windowStart = new Date(asOf.getFullYear(), 0, 1);
   }
-  const windowStartISO = windowStart.toISOString().split("T")[0];
+  const windowStartISO = localYmd(windowStart);
   let takenDays = 0;
   for (const l of leaves) {
     if ((l.status ?? "approved") !== "approved") continue;

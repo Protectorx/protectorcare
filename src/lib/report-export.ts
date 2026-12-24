@@ -1,12 +1,13 @@
 // Report export helpers — CSV, XLSX (SheetJS, already a dependency) and print-to-PDF.
 // Used by the Report Builder and anywhere a row set needs downloading.
+import { orgToday } from "@/lib/org-date";
 import * as XLSX from "xlsx";
 
 export type ExportFormat = "csv" | "xlsx" | "pdf";
 
 type Row = Record<string, unknown>;
 
-const stamp = () => new Date().toISOString().slice(0, 10);
+const stamp = () => orgToday();
 
 function download(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);

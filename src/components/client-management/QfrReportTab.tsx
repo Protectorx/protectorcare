@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { dbUntyped } from "@/integrations/supabase/db";
@@ -23,7 +24,7 @@ export function QfrReportTab() {
   const tenantId = tenant?.id;
   const isAdmin = hasRole("company_admin") || hasRole("platform_admin") || hasRole("manager");
   const qc = useQueryClient();
-  const quarters = useMemo(() => recentQuarters(new Date().toISOString().split("T")[0], 6), []);
+  const quarters = useMemo(() => recentQuarters(orgToday(), 6), []);
   // Default to the most recent COMPLETED quarter (index 1).
   const [quarterKey, setQuarterKey] = useState(quarters[1]?.key ?? quarters[0].key);
   const quarter = quarters.find((q) => q.key === quarterKey) ?? quarters[0];

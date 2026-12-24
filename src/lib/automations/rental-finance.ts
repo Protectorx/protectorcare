@@ -1,3 +1,4 @@
+import { orgDateOf, orgToday } from "@/lib/org-date";
 import { supabase } from "@/integrations/supabase/client";
 import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
@@ -13,7 +14,7 @@ export async function onRentalReturned(
   rental: { id: string; order_number: string; start_date: string; end_date: string | null; daily_rate: number; partner_id?: string | null }
 ) {
   try {
-    const end = rental.end_date || new Date().toISOString().split("T")[0];
+    const end = rental.end_date || orgToday();
     const days = Math.max(1, Math.ceil((new Date(end).getTime() - new Date(rental.start_date).getTime()) / 86400000));
     const total = Math.round(days * rental.daily_rate * 100) / 100;
 
@@ -34,7 +35,7 @@ export async function onRentalReturned(
         subtotal: total,
         tax_amount: 0,
         total,
-        due_date: new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0],
+        due_date: orgDateOf(Date.now() + 30 * 86400000),
         created_by: userId,
         source_type: "rental_order" as any,
         source_id: rental.id,

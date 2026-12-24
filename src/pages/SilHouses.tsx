@@ -5,6 +5,7 @@
 // activate their own version), and each block's resident shares must sum to 1
 // across CURRENT residents. All of that is enforced in the database
 // (phase D1); this surface makes the lifecycle visible and drivable.
+import { orgToday } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -44,9 +45,9 @@ export default function SilHousesPage() {
   const [addrForm, setAddrForm] = useState({ address: "", suburb: "", postcode: "" });
   const [houseForm, setHouseForm] = useState({ name: "", address: "", suburb: "", postcode: "", capacity: "3", sda_enrolled: false, high_intensity: false });
   const [resOpen, setResOpen] = useState(false);
-  const [resForm, setResForm] = useState({ client_id: "", room: "", move_in_date: new Date().toISOString().slice(0, 10), tenancy_reference: "", related_party_declared: false });
+  const [resForm, setResForm] = useState({ client_id: "", room: "", move_in_date: orgToday(), tenancy_reference: "", related_party_declared: false });
   const [verOpen, setVerOpen] = useState(false);
-  const [verForm, setVerForm] = useState({ effective_from: new Date().toISOString().slice(0, 10), copy_from: "none", notes: "" });
+  const [verForm, setVerForm] = useState({ effective_from: orgToday(), copy_from: "none", notes: "" });
   const [blockOpen, setBlockOpen] = useState(false);
   const [blockForm, setBlockForm] = useState({ day_of_week: "1", start_time: "07:00", end_time: "15:00", coverage_type: "active_day", worker_count: "1", ratio_label: "" });
   const [shares, setShares] = useState<Record<string, string>>({});
@@ -179,7 +180,7 @@ export default function SilHousesPage() {
 
   const moveOut = useMutation({
     mutationFn: async (id: string) => {
-      await dbUntyped.from("sil_residencies").update({ move_out_date: new Date().toISOString().slice(0, 10) }).eq("id", id);
+      await dbUntyped.from("sil_residencies").update({ move_out_date: orgToday() }).eq("id", id);
     },
     onSuccess: () => { invalidate(["sil_residencies"]); toast.success("Move-out recorded"); },
     onError: (e: Error) => toast.error(e.message),

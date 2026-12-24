@@ -1,5 +1,6 @@
 // Bulk edit: the shifts ticked on the calendar or list. Each action runs per shift with the same
 // checks as doing it one by one, and the result lists what was done and why anything was not.
+import { orgToday } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Loader2, UserPlus, Tag as TagIcon, X } from "lucide-react";
@@ -42,7 +43,7 @@ export function BulkEditBar({ shifts, onClear }: { shifts: ScheduleShift[]; onCl
       return data ?? [];
     },
   });
-  const today = new Date().toISOString().slice(0, 10);
+  const today = orgToday();
   const items = useQuery<BillingItem[]>({
     queryKey: ["shift-billing-items", cfg.billing.table, tenantId, today],
     enabled: mode === "billing" && !!segment && !!tenantId,

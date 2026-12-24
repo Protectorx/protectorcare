@@ -1,6 +1,7 @@
 // Data access for the NDIS bulk claim flow: load the current-effective price
 // guide, the provider profile (RegistrationNumber + ABN), and log every claim
 // state transition to ndis_claim_events. Keeps NDISClaimsManager thin.
+import { orgToday } from "@/lib/org-date";
 import { supabase } from "@/integrations/supabase/client";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import type { PriceGuideMap } from "@/lib/ndis-bulk-claim";
@@ -12,7 +13,7 @@ import { normalizeRegistrationNumber } from "@/lib/ndis-bulk-claim";
  *  support_item_number. Caps come from here (versioned, effective-dated) — never
  *  hardcoded. */
 export async function loadCurrentPriceGuide(): Promise<PriceGuideMap> {
-  const today = new Date().toISOString().split("T")[0];
+  const today = orgToday();
   const { data, error } = await dbUntyped
     .from("ndis_price_guide")
     .select("support_item_number, unit, price_national, price_remote, price_very_remote, effective_from, effective_to")

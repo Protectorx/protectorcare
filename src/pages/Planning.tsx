@@ -1,3 +1,4 @@
+import { orgDaysFromToday, orgToday } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -52,12 +53,8 @@ export default function Planning() {
   const [range, setRange] = useState<"today" | "week" | "all">("week");
   const [view, setView] = useState<"grid" | "capacity" | "list">("grid");
 
-  const today = new Date().toISOString().split("T")[0];
-  const weekEnd = useMemo(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 7);
-    return d.toISOString().split("T")[0];
-  }, []);
+  const today = orgToday();
+  const weekEnd = useMemo(() => orgDaysFromToday(7), []);
 
   const { data: shifts = [], isLoading, isError } = useQuery({
     queryKey: ["roster_shifts", tenantId, range, today],

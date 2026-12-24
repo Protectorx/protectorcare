@@ -5,6 +5,7 @@
 //   NDIA-managed  → lanes, and the provider's PRODA bulk-claim status
 //   aged care     → "Statements": itemised service charges, and the provider's issued Support at Home monthly
 //                   statements (with the participant contribution invoice), from mportal_sah_statements
+import { orgToday } from "@/lib/org-date";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Link, Navigate } from "react-router-dom";
@@ -24,7 +25,7 @@ export default function ClientBudget() {
   const home = usePortalHome();
   // The provider's issued Support at Home statements (program manual ch. 17), each with the HTML exactly as issued.
   const sahStatements = usePortalSahStatements(allowed && q.data?.funding === "aged_care");
-  const today = home.data?.today ?? new Date().toISOString().slice(0, 10);
+  const today = home.data?.today ?? orgToday();
   const [busyMonth, setBusyMonth] = useState<string | null>(null);
   const coordFirst = firstName(ctx.coordinator?.split(",")[0]) || "your coordinator";
   const provider = ctx.brand?.provider_name ?? "your provider";

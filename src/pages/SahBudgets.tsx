@@ -24,6 +24,10 @@ const sb = supabase as unknown as {
   rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { message: string } | null }>;
 };
 
+// Q10: left as it was on purpose. In Australia this gives the day BEFORE the quarter starts (a local-midnight Date read
+// through toISOString), and that value is stored as the SaH buckets' effective_from, which provisioning matches exactly.
+// Correcting it here would make "Provision this quarter" reset a client's budget mid-quarter, so it needs a data fix-up
+// first (a follow-up for the owner).
 function currentQuarterStart(): string {
   const now = new Date();
   const qStartMonth = Math.floor(now.getMonth() / 3) * 3;

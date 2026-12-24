@@ -7,6 +7,7 @@
 // screening trigger on assignment, the roster-time cost estimate (2h
 // min-engagement floor, broken-shift detection), and — if the clinic cancels —
 // the G1 two-rule-set cancellation flow.
+import { orgToday } from "@/lib/org-date";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
@@ -62,7 +63,7 @@ export default function ClinicalBookingsTab({ segment }: { segment?: string } = 
   const [form, setForm] = useState({
     client_id: "", clinic_name: "", practitioner: "", discipline: "physio",
     clinic_address: "", booking_url: "",
-    date: new Date().toISOString().slice(0, 10), start: "10:00", duration: "60",
+    date: orgToday(), start: "10:00", duration: "60",
     funding_item: "", escort: true, travel_lead: "30", return_travel: "30",
   });
 

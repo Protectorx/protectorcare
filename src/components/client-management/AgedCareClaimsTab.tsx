@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
@@ -129,7 +130,7 @@ export function AgedCareClaimsTab() {
   const { canClaim: canClaimAged } = useCanClaimDirectly("aged_care");
   const isAdmin = hasRole("company_admin") || hasRole("platform_admin") || hasRole("manager");
   const qc = useQueryClient();
-  const today = new Date().toISOString().split("T")[0];
+  const today = orgToday();
 
   const [busy, setBusy] = useState(false);
   const [statusFilter, setStatusFilter] = useState<string>("all");

@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -97,7 +98,7 @@ export default function HcpPriceUploader() {
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [extracting, setExtracting] = useState(false);
-  const [defaultFrom, setDefaultFrom] = useState(() => new Date().toISOString().slice(0, 10));
+  const [defaultFrom, setDefaultFrom] = useState(() => orgToday());
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [rejectionNotes, setRejectionNotes] = useState("");
 

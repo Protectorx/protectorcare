@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -67,7 +68,7 @@ export default function NDISClaimsManager() {
   const [bulkBusy, setBulkBusy] = useState(false);
   // The organisation's NDIS registration number and ABN the open bulk file was built with (for its notices).
   const [bulkProvider, setBulkProvider] = useState<{ registrationNumber: string; abn: string } | null>(null);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = orgToday();
   // Claim deadlines count from the local date (the UTC date is still yesterday on an Australian morning).
   const deadlineToday = localIsoDate();
   const orgWindowDays = useOrgClaimWindowDays();
@@ -429,7 +430,7 @@ export default function NDISClaimsManager() {
       const a = document.createElement("a");
       a.href = url;
       // NDIA rejects filenames over 20 characters — "bpr-YYYYMMDD.csv" is 16.
-      a.download = `bpr-${new Date().toISOString().split("T")[0].replace(/-/g, "")}.csv`;
+      a.download = `bpr-${orgToday().replace(/-/g, "")}.csv`;
       a.click();
       URL.revokeObjectURL(url);
       if (refused.length > 0) {

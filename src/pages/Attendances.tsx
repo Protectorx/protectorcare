@@ -1,3 +1,4 @@
+import { orgDateOf, orgToday } from "@/lib/org-date";
 import { useState } from "react";
 import { Plus, Loader2, Clock, Download, LogIn, LogOut } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -57,8 +58,9 @@ export default function Attendances() {
 
   if (isLoading) return <div className="flex items-center justify-center h-64"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
 
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const todayAttendances = attendances.filter((a: any) => (a as any).check_in?.slice(0, 10) === todayStr);
+  const todayStr = orgToday();
+  // check_in is a timestamp (returned in UTC): its date where the organisation is, not its UTC date
+  const todayAttendances = attendances.filter((a: any) => !!(a as any).check_in && orgDateOf((a as any).check_in) === todayStr);
   const openCheckins = attendances.filter((a: any) => !(a as any).check_out);
   const totalHours = attendances.reduce((s: number, a: any) => s + ((a as any).worked_hours || 0), 0);
 

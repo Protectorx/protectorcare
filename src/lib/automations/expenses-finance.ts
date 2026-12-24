@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { supabase } from "@/integrations/supabase/client";
 import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
@@ -44,7 +45,7 @@ export async function onExpenseApproved(
         total: expense.amount,
         status: "draft",
         invoice_type: "vendor_bill",
-        due_date: new Date().toISOString().split("T")[0],
+        due_date: orgToday(),
         created_by: userId,
         source_type: "expense",
         source_id: expense.id,

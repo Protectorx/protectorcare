@@ -2,6 +2,7 @@
 // debit the participant's Coordination funding bucket, draft the NDIS 0106 claim, and
 // mark the entry billed. Human-in-the-loop: entries stay 'draft' until a coordinator
 // approves here.
+import { orgDateOf, orgToday } from "@/lib/org-date";
 import { supabase } from "@/integrations/supabase/client";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { logAuditAction } from "@/lib/audit-log";
@@ -35,7 +36,7 @@ export async function approveCoordinationBilling(
     tenant_id: tenantId,
     invoice_number: invoiceNumber,
     subtotal: total, tax_amount: 0, total,
-    due_date: new Date(Date.now() + 14 * 86400000).toISOString().split("T")[0],
+    due_date: orgDateOf(Date.now() + 14 * 86400000),
     created_by: userId,
     source_type: "coordination", source_id: entry.id,
     notes: `Support Coordination (0106): ${entry.duration_minutes} min.`,
@@ -47,7 +48,7 @@ export async function approveCoordinationBilling(
     tenant_id: tenantId, invoice_id: invoice.id,
     description: `NDIS ${entry.support_item_number}: Support Coordination (${entry.duration_minutes} min)`,
     quantity: hours, unit_price: Number(entry.unit_price) || 0, tax_rate: 0,
-    service_date: new Date().toISOString().slice(0, 10), sort_order: 1,
+    service_date: orgToday(), sort_order: 1,
   });
 
   // Debit the Coordination funding bucket (Stage E: coordination category).
@@ -64,7 +65,7 @@ export async function approveCoordinationBilling(
       tenant_id: tenantId, client_id: entry.client_id,
       support_item_number: entry.support_item_number,
       quantity: hours, unit_price: Number(entry.unit_price) || 0, total,
-      claim_date: new Date().toISOString().slice(0, 10),
+      claim_date: orgToday(),
       status: "draft", invoice_id: invoice.id,
       notes: "Auto-generated from approved coordination time.",
     });

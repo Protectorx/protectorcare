@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import type { FormConfig } from "@/components/public/IntakeForm";
 
 // Careers — the public listing reads live Recruitment positions (owner decision 1 Oct; it used to be a
@@ -131,7 +132,7 @@ export function recruitmentError(message: string | undefined | null): string {
 /** Is the position on the public page? Mirrors _careers_listed (the organisation check aside). */
 export function isListedPublicly(
   p: { is_published: boolean; status?: string | null; closes_at?: string | null; deleted_at?: string | null },
-  today: string = new Date().toISOString().slice(0, 10),
+  today: string = orgToday(),
 ): boolean {
   if (!p.is_published || p.deleted_at) return false;
   if ((p.status ?? "open") !== "open") return false;
