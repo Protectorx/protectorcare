@@ -119,6 +119,8 @@ select 'anon_definer', x from unnest(array[
   'worker_mobile_submit_form',   -- see worker_mobile_get_forms
   'worker_mobile_submit_onboarding',
   'worker_mobile_submit_tax_declaration',
+  -- Q08 (20261224102400): submits the session's own worker's week; validates the PIN session first.
+  'worker_mobile_submit_timesheet',
   'worker_mobile_swap_colleagues',
   'worker_mobile_swap_return_options',
   'worker_mobile_update_contact',

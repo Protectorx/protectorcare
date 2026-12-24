@@ -605,7 +605,7 @@ begin
       'shift_authorization_reset',           -- _reset_shift_legs, tg_client_shift_authorization_scope
       'shift_swap_cancelled',                -- worker_mobile_cancel_swap
       'shift_swap_requested',                -- worker_mobile_request_swap
-      'timesheet_submitted',                 -- submit_timesheet
+      'timesheet_submitted',                 -- _submit_timesheet_for (submit_timesheet, worker_mobile_submit_timesheet)
       'voluntary_super_changed',             -- set_my_voluntary_super, worker_mobile_set_voluntary_super__pre_br1
       'weekly_invoice_disputed',             -- dispute_weekly_invoice
       'weekly_invoice_line_corrected',       -- correct_weekly_invoice_line
