@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { CalendarFeedCard } from "@/components/calendar/CalendarFeedCard";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -474,6 +475,8 @@ export default function ClientsTab({ segment }: { segment?: string }) {
               <Button onClick={() => save.mutate()} disabled={!form.name || save.isPending} className="w-full">
                 {save.isPending ? "Saving…" : editId ? "Update" : "Create"}
               </Button>
+              {/* P11: the office can see and stop the participant's and family's calendar links */}
+              {editId && <CalendarFeedCard kind="client" subjectId={editId} manage />}
             </div>
           </DialogContent>
         </Dialog>

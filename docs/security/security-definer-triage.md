@@ -908,6 +908,14 @@ and non-definer function bodies (a definer helper called from invoker code keeps
   can't work one of their own rostered shifts. It validates the session and that the shift is the session's worker's,
   and `_record_shift_absence` checks again under the shift's row lock; pinned by
   `supabase/tests/missed_checkin_sick_call_regression.sql` (S8-S11, S16).
+  Added since: `worker_mobile_get_telehealth` (P11, 24 Dec 2026, migration `20261224152500`): read-only. It
+  validates the PIN session and returns the telehealth link of one shift only when that shift is the session's
+  worker's, in the session's organisation, booked and not ended more than 12 hours ago; any other shift gives null.
+  Not anon, but noted here because it is served without a login: `calendar_feed_ics` (same migration) is the service
+  role's only, called by the `calendar-feed` edge function and the Rust route with a feed token from the URL path.
+  Accepted risk while the edge function serves feeds: Supabase's own function logs may record request paths, so
+  whoever can read those logs could read a live token. The Rust route redacts the token (`loggable_path`); until the
+  cut-over, a link that may have leaked is stopped with `revoke_calendar_feed` (or by its maker making a new one).
   The TypeScript list it replaces held 7 worker RPCs (3 of them closed below), `has_role` and `get_user_tenant_id`;
   on a database built from the migrations anon can execute none of those five.
 

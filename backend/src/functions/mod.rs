@@ -3,6 +3,7 @@
 //! been ported yet answers 404.
 
 mod auto_reorder;
+mod calendar_feed;
 mod compliance_business_profile;
 mod compliance_identity;
 mod compliance_verify_email;
@@ -75,6 +76,8 @@ pub fn router() -> Router<AppState> {
             get(reports::security_scan).post(reports::security_scan),
         )
         .route("/sitemap-xml", get(reports::sitemap_xml))
+        // public: a private calendar feed, opened only by the token in its path (P11)
+        .route("/calendar-feed/{token}", get(calendar_feed::handle))
         // public: the national price limits only (no organisation's data), served from memory
         .route("/ndis-price-catalogue", get(price_catalogue::handle))
         .route("/generate-payslip", post(payslips::generate))

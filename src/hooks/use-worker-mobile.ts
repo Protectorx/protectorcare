@@ -215,6 +215,16 @@ export function useShift(shiftId: string | undefined) {
   });
 }
 
+/** The telehealth link of one of the session worker's own shifts, or null (P11; the office sets it). */
+export function useShiftTelehealth(shiftId: string | undefined) {
+  const token = useToken();
+  return useQuery({
+    queryKey: ["wm-telehealth", token, shiftId],
+    enabled: !!token && !!shiftId,
+    queryFn: () => call<string | null>("worker_mobile_get_telehealth", { _session_token: token, _shift_id: shiftId }),
+  });
+}
+
 export interface RecentAccept { shift_id: string; shift_date: string; start_time: string | null; end_time: string | null; client_name: string | null; service: string | null }
 
 export function useRecentAccepts() {

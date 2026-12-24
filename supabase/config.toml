@@ -8,6 +8,8 @@ project_id = "vdvjthiuabourrnhmgjr"
     verify_jwt = false
   [functions.sitemap-xml]
     verify_jwt = false
+  [functions.calendar-feed]
+    verify_jwt = false
   [functions.family-portal-chat]
     verify_jwt = false
   [functions.compliance-doc-download]

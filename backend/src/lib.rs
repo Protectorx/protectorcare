@@ -356,10 +356,34 @@ pub fn app(state: AppState) -> axum::Router {
         .layer(axum::middleware::from_fn_with_state(state.clone(), throttle::layer))
         .with_state(state)
         .layer(cors)
-        // The path only, never the query: links to files and the bounce endpoint carry a secret there.
+        // The path only, never the query: links to files and the bounce endpoint carry a secret there. A calendar
+        // feed carries its token in the path, so that part is redacted (loggable_path).
         .layer(
             tower_http::trace::TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
-                tracing::debug_span!("request", method = %request.method(), path = request.uri().path())
+                tracing::debug_span!("request", method = %request.method(), path = %loggable_path(request.uri().path()))
             }),
         )
+}
+
+/// A request path safe to log: a calendar feed's token (`/functions/v1/calendar-feed/<token>`) is replaced.
+pub(crate) fn loggable_path(path: &str) -> std::borrow::Cow<'_, str> {
+    const FEED: &str = "/calendar-feed/";
+    match path.find(FEED) {
+        Some(i) => format!("{}{}<token>", &path[..i], FEED).into(),
+        None => path.into(),
+    }
+}
+
+#[cfg(test)]
+mod loggable_path_tests {
+    use super::loggable_path;
+
+    #[test]
+    fn a_calendar_feed_token_never_reaches_the_log() {
+        assert_eq!(
+            loggable_path("/functions/v1/calendar-feed/pcf_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.ics"),
+            "/functions/v1/calendar-feed/<token>"
+        );
+        assert_eq!(loggable_path("/rest/v1/clients"), "/rest/v1/clients");
+    }
 }

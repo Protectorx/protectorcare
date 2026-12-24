@@ -103,6 +103,7 @@ select 'anon_definer', x from unnest(array[
   'worker_mobile_get_unavailability',
   'worker_mobile_get_upcoming',
   'worker_mobile_get_work_board',
+  'worker_mobile_get_telehealth',   -- P11: the link of one of the session worker's own shifts, read-only
   'worker_mobile_invite_preview',
   'worker_mobile_kb_acknowledge',
   'worker_mobile_kb_library',

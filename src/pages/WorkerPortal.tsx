@@ -1,6 +1,8 @@
 import { orgToday } from "@/lib/org-date";
 import { useState, useMemo, useEffect } from "react";
 import { ClientRiskSummary } from "@/components/worker/ClientRiskSummary";
+import { CalendarFeedCard } from "@/components/calendar/CalendarFeedCard";
+import { isTelehealthUrl, telehealthHost } from "@/lib/calendar-feed";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { insertMutation, updateMutation, migrateMutation } from "@/lib/migrate-mutation";
@@ -1232,6 +1234,11 @@ export default function WorkerPortal() {
                         )}
                         {s.notes && <p className="text-xs text-muted-foreground">{s.notes}</p>}
                         {s.client_id && <ClientRiskSummary clientId={s.client_id} clientName={s.clients?.name || "the client"} />}
+                        {isTelehealthUrl(s.telehealth_url) && (
+                          <a href={s.telehealth_url} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-primary underline">
+                            Join video call ({telehealthHost(s.telehealth_url)})
+                          </a>
+                        )}
                       </div>
                       <div className="flex gap-2">
                         {!openRecord && (s.status === "approved" || s.status === "scheduled") && (
@@ -1288,7 +1295,12 @@ export default function WorkerPortal() {
                         {s.client_id && <ClientRiskSummary clientId={s.client_id} clientName={s.clients?.name || "the client"} />}
                       </TableCell>
                       <TableCell>{segmentBadge(s.clients?.segment || "ndis")}</TableCell>
-                      <TableCell className="text-sm">{s.start_time} – {s.end_time}</TableCell>
+                      <TableCell className="text-sm">
+                        {s.start_time} – {s.end_time}
+                        {isTelehealthUrl(s.telehealth_url) && (
+                          <a href={s.telehealth_url} target="_blank" rel="noopener noreferrer" className="ml-2 text-xs text-primary underline" title={telehealthHost(s.telehealth_url)}>Video call</a>
+                        )}
+                      </TableCell>
                       <TableCell><Badge variant="secondary">{s.status}</Badge></TableCell>
                     </TableRow>
                   ))}
@@ -1418,6 +1430,7 @@ export default function WorkerPortal() {
           <div className="space-y-4">
             <WorkerProfileTab employee={currentEmployee} tenantId={tenantId} userId={user?.id} />
             {currentEmployee && <WorkerTaxCard defaultName={currentEmployee.full_name} />}
+            {currentEmployee && <CalendarFeedCard kind="worker" subjectId={currentEmployee.id} />}
           </div>
         </TabsContent>
 

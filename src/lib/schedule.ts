@@ -12,6 +12,8 @@ export const PERIOD_LABEL: Record<SchedulePeriod, string> = { day: "Daily", week
 
 export interface ScheduleShift {
   id: string;
+  /** P11: the video-call link, set by the office. */
+  telehealth_url?: string | null;
   client_id: string;
   employee_id: string | null;
   shift_date: string;
