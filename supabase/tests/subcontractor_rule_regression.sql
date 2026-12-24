@@ -15,7 +15,7 @@ declare
   v_owner uuid; v_owner2 uuid; v_reg_admin uuid; v_mgr uuid; v_ref uuid; v_cli_user uuid; v_plain_admin uuid;
   v_e uuid; v_e2 uuid; v_e3 uuid; v_e4 uuid; v_pm uuid; v_sc uuid; v_ws uuid; v_prov uuid; v_prov2 uuid;
   v_c1 uuid; v_mirror uuid; v_tr uuid; v_ends timestamptz; v_cl uuid[] := '{}'; v_cid uuid; v_plain_client uuid;
-  v_n int; v_s text; v_j jsonb; i int; r record;
+  v_n int; v_s text; v_j jsonb; i int; r record; v_claims text;
   v_x uuid; v_wk uuid; v_wk2 uuid; v_leg_owner uuid; v_e5 uuid; v_leg uuid; v_ws2 uuid; v_sh uuid; v_tenants int; v_w2 uuid; v_wx uuid;
   v_cody uuid; v_sh5 uuid; v_sam uuid; v_sam_emp uuid; v_sh6 uuid; v_run uuid; v_prtcas_emp uuid; v_claim uuid; v_inv uuid; v_rem uuid; v_cli2 uuid; v_th uuid; v_fam uuid; v_asg uuid; v_cp uuid; v_goal uuid; v_sup uuid; v_prov4 uuid;
   fails text := '';
@@ -125,6 +125,14 @@ begin
   insert into public.employees (tenant_id, full_name, email, user_id, subcontractor_entity_id, is_active)
   values (v_p, 'Wendy Worker', 'wendy@example.test', v_wk, v_e, true) returning id into v_w2;
   insert into public.employees (tenant_id, full_name, subcontractor_entity_id, is_active) values (v_p, 'Other Worker', v_e4, true) returning id into v_wx;
+  -- From 1 January 2027 a platform worker needs a current clearance for NDIS supports (20261223235300). These workers
+  -- hold one, so the rules tested here are the subcontractor ones whatever the date.
+  -- PRTCAS's manager records them (record_screening_verification); the session is put back as it was.
+  v_claims := current_setting('request.jwt.claims', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  perform public.record_screening_verification(v_w2, 'cleared', '1-BR1-WEN', null, current_date + 1800);
+  perform public.record_screening_verification(v_wx, 'cleared', '1-BR1-OTH', null, current_date + 1800);
+  perform set_config('request.jwt.claims', v_claims, true);
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, subcontractor_entity_id)
   values (v_p, v_c1, v_w2, current_date + 3, '09:00', '11:00', v_e) returning id into v_sh;
   begin
@@ -374,7 +382,11 @@ begin
   perform public.record_onboarding_review(v_e5, 'approve', null);
   perform set_config('role', 'postgres', true); reset role;
   select provider_id into v_prov from public.business_entities where id = v_e5;
-  insert into public.employees (tenant_id, full_name, user_id, subcontractor_entity_id, is_active) values (v_p, 'Cody Coordinator', v_wk2, v_e5, true);
+  insert into public.employees (tenant_id, full_name, user_id, subcontractor_entity_id, is_active) values (v_p, 'Cody Coordinator', v_wk2, v_e5, true) returning id into v_cody;
+  v_claims := current_setting('request.jwt.claims', true);   -- a current clearance, recorded by PRTCAS (see S5)
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  perform public.record_screening_verification(v_cody, 'cleared', '1-BR1-COD', null, current_date + 1800);
+  perform set_config('request.jwt.claims', v_claims, true);
   insert into public.coordinator_designations (tenant_id, user_id) values (v_p, v_plain_admin) on conflict do nothing;   -- (not a space worker: unaffected)
   for i in 1..5 loop
     insert into public.clients (tenant_id, name, segment, status) values (v_p, 'Onboarded ' || i, 'ndis', 'active') returning id into v_cid;
