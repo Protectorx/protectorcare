@@ -3,7 +3,7 @@ import { TrendingUp, FileDown, DollarSign, ShoppingCart, Briefcase, CalendarIcon
 import { KpiCard } from "@/components/KpiCard";
 import { MetricKpiCard, MetricValue } from "@/components/dashboard/MetricValue";
 import { formatMetric, formatPercent } from "@/lib/metric-format";
-import { ReportBuilder, type ReportConfig } from "@/components/ReportBuilder";
+import { ReportBuilder, isCareTable, type ReportConfig } from "@/components/ReportBuilder";
 import { NdiaMarketPanel } from "@/components/NdiaMarketPanel";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -388,6 +388,7 @@ function SavedReportsTab({ tenantId, onRun }: { tenantId?: string; onRun: (cfg: 
     enabled: !!tenantId,
   });
   const scheduleByReport = new Map(schedules.map((s) => [s.report_definition_id, s]));
+  const scheduleForIsCare = isCareTable((reports as any[]).find((r) => r.id === scheduleFor?.id)?.query_config?.table);
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
@@ -402,11 +403,11 @@ function SavedReportsTab({ tenantId, onRun }: { tenantId?: string; onRun: (cfg: 
       const emails = recipients.split(/[,\s]+/).map((e) => e.trim()).filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
       if (emails.length === 0) throw new Error("Enter at least one valid recipient email");
       const existing = scheduleByReport.get(scheduleFor.id);
-      if (existing) {
-        await dbUntyped.from("report_schedules").update({ frequency, recipients: emails }).eq("id", existing.id);
-      } else {
-        await dbUntyped.from("report_schedules").insert({ tenant_id: tenantId, report_definition_id: scheduleFor.id, frequency, recipients: emails });
-      }
+      // PostgREST reports a refusal (a care report to someone who is not staff, a policy) as `error`, not a throw.
+      const { error } = existing
+        ? await dbUntyped.from("report_schedules").update({ frequency, recipients: emails }).eq("id", existing.id)
+        : await dbUntyped.from("report_schedules").insert({ tenant_id: tenantId, report_definition_id: scheduleFor.id, frequency, recipients: emails });
+      if (error) throw new Error(error.message);
     },
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["report_schedules"] }); setScheduleFor(null); setRecipients(""); toast({ title: "Scheduled", description: "Report will be emailed on the chosen cadence." }); },
     onError: (e: any) => toast({ title: "Couldn't schedule", description: e.message, variant: "destructive" }),
@@ -481,6 +482,11 @@ function SavedReportsTab({ tenantId, onRun }: { tenantId?: string; onRun: (cfg: 
               <Label>Recipients</Label>
               <Input value={recipients} onChange={(e) => setRecipients(e.target.value)} placeholder="alice@org.au, bob@org.au" />
               <p className="text-xs text-muted-foreground">Comma-separated emails. The report result is emailed on the cadence (top 100 rows inline).</p>
+              {scheduleForIsCare && (
+                <p className="text-xs text-muted-foreground" data-testid="care-schedule-note">
+                  This is a care report: it can only be sent to staff of your organisation (managers and administrators, by their login email). It runs the report as it is now, with your access, and stops if you are no longer staff or the report is deleted. The email says only how many rows the report has; nobody's details are emailed.
+                </p>
+              )}
             </div>
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setScheduleFor(null)}>Cancel</Button>
