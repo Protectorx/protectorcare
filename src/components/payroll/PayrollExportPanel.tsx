@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTenantSettings } from "@/hooks/use-tenant-settings";
 import { Button } from "@/components/ui/button";
@@ -218,7 +219,16 @@ export default function PayrollExportPanel() {
                     return (
                       <TableRow key={r.worker.employeeId}>
                         <TableCell>{name}{r.worker.isCasual && <Badge variant="outline" className="ml-2">casual</Badge>}</TableCell>
-                        <TableCell>{r.worker.payrollId || <span className="text-destructive">missing</span>}</TableCell>
+                        <TableCell>
+                          {/* Set and changed on the worker's profile (P13); opens in a new tab so this export stays loaded. */}
+                          {r.worker.payrollId?.trim() ? (
+                            <Link to={`/hr/employees/${r.worker.employeeId}`} target="_blank" rel="noreferrer" className="underline"
+                              aria-label={`${r.worker.payrollId.trim()}: change the payroll ID of ${r.worker.fullName}`}>{r.worker.payrollId.trim()}</Link>
+                          ) : (
+                            <Link to={`/hr/employees/${r.worker.employeeId}`} target="_blank" rel="noreferrer" className="text-destructive underline"
+                              aria-label={`missing: set it (payroll ID of ${r.worker.fullName})`}>missing: set it</Link>
+                          )}
+                        </TableCell>
                         <TableCell className="text-right">
                           {unitsText(r.workedHours)}
                           {r.topUp > 0 && <span className="block text-xs text-muted-foreground">+{unitsText(r.topUp)} min. engagement</span>}

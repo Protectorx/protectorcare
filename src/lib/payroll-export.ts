@@ -41,6 +41,7 @@ import {
 } from "@/lib/schads-engine";
 import { RATES } from "@/lib/rates-engine";
 import { csvCell } from "@/lib/csv";
+import { FORMULA_START } from "@/lib/payroll-id";
 
 // ─── Categories ────────────────────────────────────────────────────────────────────────────────────
 
@@ -546,7 +547,6 @@ export function unitsText(n: number): string {
   return String(Math.round(n * 100) / 100);
 }
 
-const FORMULA_START = /^[=+\-@]/;
 
 function itemFor(mapping: PayItemMapping, category: PayCategory, isCasual: boolean): string {
   const ref = mapping[category];
