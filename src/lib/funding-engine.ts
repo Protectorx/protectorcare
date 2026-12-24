@@ -33,7 +33,8 @@ export async function checkFunding(
     query = query.eq("category_code", categoryCode);
   }
 
-  const { data: buckets } = await query;
+  // Oldest first, as the server debits (bill_completed_shift).
+  const { data: buckets } = await query.order("created_at");
 
   if (!buckets?.length) {
     return {

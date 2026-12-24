@@ -14,7 +14,7 @@ import { registerFlags } from "@/lib/register-findings";
 
 export const SCHEDULE_SHIFT_COLUMNS =
   "id, client_id, employee_id, shift_date, start_time, end_time, status, compliance_status, segment, ndis_support_item_number, " +
-  "service_type, unit_price, title, notes, is_locked, shift_pay_locked, is_sleepover, is_broken_shift, schads_level, " +
+  "service_type, unit_price, title, notes, is_locked, shift_pay_locked, is_sleepover, is_broken_shift, schads_level, care_plan_id, " +
   "authorization_status, coordinator_authorized_at, provider_authorized_at, " +
   "clients:client_id(name, segment, latitude, longitude), employees:employee_id(full_name)";
 

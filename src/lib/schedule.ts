@@ -30,6 +30,8 @@ export interface ScheduleShift {
   is_sleepover: boolean | null;
   is_broken_shift: boolean | null;
   schads_level: number | null;
+  /** The plan the shift bills, when one was chosen (several plans cover its date). */
+  care_plan_id?: string | null;
   /** 'pending' | 'authorized' | 'rejected' — a subcontractor shift's coordinator + PRTCAS authorisation, and its legs. */
   authorization_status?: string | null;
   coordinator_authorized_at?: string | null;
