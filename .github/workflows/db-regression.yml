@@ -120,6 +120,7 @@ jobs:
             client_risk_assessments_regression.sql \
             worker_risk_assessments_regression.sql \
             client_observations_regression.sql \
+            waitlist_and_coordination_risks_regression.sql \
             change_request_regression.sql \
             claiming_gates_regression.sql \
             ndis_claim_deadline_regression.sql \

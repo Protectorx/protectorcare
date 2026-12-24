@@ -9,7 +9,7 @@ import { dbRpc } from "@/integrations/supabase/db";
 import { Phone, PhoneOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { ChevronDown, Users, FileText, Clock, CalendarDays, CalendarClock, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Award, Users2, Settings, DollarSign, MessageSquare, FileWarning, Sparkles, Upload, ShieldCheck, ShieldAlert, Stethoscope, GitPullRequestArrow, FileSignature, ClipboardList, ScrollText, Activity } from "lucide-react";
+import { ChevronDown, Users, FileText, Clock, CalendarDays, CalendarClock, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Award, Users2, Settings, DollarSign, MessageSquare, FileWarning, Sparkles, Upload, ShieldCheck, ShieldAlert, Stethoscope, GitPullRequestArrow, FileSignature, ClipboardList, ScrollText, Activity, ListOrdered, Siren } from "lucide-react";
 import { cn } from "@/lib/utils";
 import ClientsTab from "@/components/client-management/ClientsTab";
 import NotesTab from "@/components/client-management/NotesTab";
@@ -42,6 +42,8 @@ import NoteQualityReview from "@/components/client-management/NoteQualityReview"
 import RestrictivePracticeTab from "@/components/client-management/RestrictivePracticeTab";
 import RiskAssessmentsTab from "@/components/client-management/RiskAssessmentsTab";
 import ObservationsTab from "@/components/client-management/ObservationsTab";
+import WaitlistTab from "@/components/client-management/WaitlistTab";
+import CoordinationRisksTab from "@/components/client-management/CoordinationRisksTab";
 import { CareMinutesTab } from "@/components/client-management/CareMinutesTab";
 import { AnaccFundingTab } from "@/components/client-management/AnaccFundingTab";
 import SahPriceGuideTab from "@/components/client-management/SahPriceGuideTab";
@@ -105,9 +107,11 @@ const NAV_GROUPS: NavGroup[] = [
     icon: Heart,
     items: [
       { id: "clients", label: "Clients", icon: Users },
+      { id: "waitlist", label: "Waitlist", icon: ListOrdered },
       { id: "clinical", label: "Clinical Record", icon: Stethoscope },
       { id: "risk_assessments", label: "Risk Assessments", icon: ShieldAlert },
       { id: "observations", label: "Observations", icon: Activity },
+      { id: "crisis_register", label: "Crisis Register", icon: Siren },
       { id: "clinical_bookings", label: "Clinic Bookings", icon: CalendarClock },
       { id: "change_requests", label: "Change Requests", icon: GitPullRequestArrow },
       { id: "care_plans", label: "Care Plans", icon: Heart },
@@ -279,6 +283,8 @@ export default function ClientManagement() {
       case "clinical": return <ClinicalTab />;
       case "risk_assessments": return <RiskAssessmentsTab />;
       case "observations": return <ObservationsTab />;
+      case "waitlist": return <WaitlistTab />;
+      case "crisis_register": return <CoordinationRisksTab />;
       case "clinical_bookings": return <ClinicalBookingsTab segment={legacySegment} />;
       case "change_requests": return <ChangeRequestsTab />;
       case "incidents": return <IncidentsTab />;
