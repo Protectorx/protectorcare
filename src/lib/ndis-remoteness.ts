@@ -143,6 +143,7 @@ export function regionReasonRequired(d: PricingRegionDetail | null | undefined, 
 const LOCATION_WORDS: Record<string, string> = {
   participant: "the participant's address",
   claim: "the location entered on the claim",
+  shift: "the service location on the shift",
   worker_site: "the worker's site",
   shift_site: "the shift's site",
   participant_site: "the participant's servicing site",
