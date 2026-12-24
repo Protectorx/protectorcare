@@ -51,6 +51,8 @@ export function platformScreeningLabel(r: Pick<PlatformWorkerRow, "screening_sta
 export interface BroadcastResult {
   offered: number;
   held_back?: number;
+  /** C18: workers with a banning order in force. */
+  held_back_banned?: number;
 }
 
 /** The staff message after a broadcast: how many were offered, and how many the clearance rule held back and why. */
@@ -62,5 +64,7 @@ export function broadcastResultMessage(d: BroadcastResult | null | undefined): {
     text += ` ${heldBack} not offered: from ${PLATFORM_CLEARANCE_FROM.label} a worker providing NDIS supports through the`
       + " Protector & Care platform needs a current NDIS worker screening clearance (an application in process is not enough).";
   }
-  return { text, heldBack };
+  const banned = d?.held_back_banned ?? 0;
+  if (banned > 0) text += ` ${banned} not offered: a banning order is in force against ${banned === 1 ? "them" : "each of them"}.`;
+  return { text, heldBack: heldBack + banned };
 }

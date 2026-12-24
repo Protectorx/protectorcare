@@ -823,7 +823,7 @@ end $$;
 -- DO blocks; keep them in step): each must apply, and give back exactly the function the migration produced.
 do $$
 declare
-  r record; d text; n int; d0 text;
+  r record; d text; n int; d0 text; later boolean;
   b constant text := 'public.broadcast_shift_offer(uuid,uuid[],text,timestamp with time zone)';
   rf constant text := 'public._roster_flags(uuid,date)';
   p2 constant text := E'    -- the platform clearance rule (20261223235300): a worker it holds back is not offered the shift\n'
@@ -831,9 +831,15 @@ declare
   g_old constant text := 'public.worker_compliance_gap(w.employee_id, w.shift_date)';
   g_new constant text := 'coalesce(public.worker_compliance_gap(w.employee_id, w.shift_date), public._platform_shift_gap(w.id))';
 begin
-  -- broadcast_shift_offer, unpatched, stored with CRLF
+  -- broadcast_shift_offer, unpatched, stored with CRLF. A later migration's in-place patch of this function
+  -- (20261224112800, banning orders) is undone first, so the body is the one this migration patched, and redone after.
   d0 := pg_get_functiondef(b::regprocedure);
-  d := replace(d0, 'v_expires timestamptz; v_held int := 0;', 'v_expires timestamptz;');
+  later := position('v_banned int := 0;' in d0) > 0;
+  d := replace(d0, E'    -- a banning order in force (20261224112800): not offered\n'
+                   || E'    if public._banning_order_gap(e, s.shift_date) is not null then v_banned := v_banned + 1; continue; end if;\n', '');
+  d := replace(d, 'v_expires timestamptz; v_banned int := 0;', 'v_expires timestamptz;');
+  d := replace(d, 'jsonb_build_object(''held_back_banned'', v_banned, ''offered'', v_n, ', 'jsonb_build_object(''offered'', v_n, ');
+  d := replace(d, 'v_expires timestamptz; v_held int := 0;', 'v_expires timestamptz;');
   d := replace(d, p2, '');
   d := replace(d, 'jsonb_build_object(''offered'', v_n, ''expires_at'', v_expires, ''held_back'', v_held)',
                   'jsonb_build_object(''offered'', v_n, ''expires_at'', v_expires)');
@@ -862,6 +868,16 @@ begin
     end if;
     execute replace(d, r.old, r.new);
   end loop;
+  if later then   -- 20261224112800's patch again, as that migration applies it
+    d := replace(pg_get_functiondef(b::regprocedure), E'\r\n', E'\n');
+    d := replace(d, 'v_expires timestamptz;', 'v_expires timestamptz; v_banned int := 0;');
+    d := replace(d, E'    continue when not exists (select 1 from public.employees emp where emp.id = e and emp.tenant_id = v_tenant);\n',
+                    E'    continue when not exists (select 1 from public.employees emp where emp.id = e and emp.tenant_id = v_tenant);\n'
+                    || E'    -- a banning order in force (20261224112800): not offered\n'
+                    || E'    if public._banning_order_gap(e, s.shift_date) is not null then v_banned := v_banned + 1; continue; end if;\n');
+    d := replace(d, 'jsonb_build_object(''offered'', v_n, ', 'jsonb_build_object(''held_back_banned'', v_banned, ''offered'', v_n, ');
+    execute d;
+  end if;
   insert into pw_res values ('P2');
   if pg_get_functiondef(b::regprocedure) is distinct from d0 then
     insert into pw_fail values ('[P2 the patched CRLF copy of broadcast_shift_offer differs from the migration''s result]');

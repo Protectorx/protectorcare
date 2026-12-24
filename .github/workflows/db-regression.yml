@@ -134,6 +134,7 @@ jobs:
             screening_gate_regression.sql \
             platform_worker_clearance_regression.sql \
             register_checks_regression.sql \
+            platform_banning_orders_regression.sql \
             incident_clocks_regression.sql \
             rp_bsp_regression.sql \
             sil_domain_regression.sql \
