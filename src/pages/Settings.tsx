@@ -26,6 +26,7 @@ import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { isValidAbn } from "@/lib/form-feedback";
 import { toast } from "sonner";
 import { toStorageRef } from "@/lib/storage-refs";
+import { passwordProblem } from "@/lib/password-schema";
 import { useSubscriptionPlans } from "@/hooks/use-subscription-plans";
 import { planDisplay } from "@/lib/plan-display";
 import { QueryError } from "@/components/QueryError";
@@ -160,8 +161,8 @@ export default function SettingsPage() {
 
   const handleChangePassword = async () => {
     if (newPassword !== confirmPassword) { toast.error("Passwords don't match"); return; }
-    if (newPassword.length < 8) { toast.error("Password must be at least 8 characters"); return; }
-    if (!/[A-Z]/.test(newPassword) || !/[0-9]/.test(newPassword)) { toast.error("Password must contain at least one uppercase letter and one number"); return; }
+    const problem = passwordProblem(newPassword);
+    if (problem) { toast.error(problem); return; }
     setChangingPw(true);
     const { error } = await supabase.auth.updateUser({ password: newPassword });
     setChangingPw(false);

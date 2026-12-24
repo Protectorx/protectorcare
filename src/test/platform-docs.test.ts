@@ -386,7 +386,7 @@ describe("platform docs — the checks catch real faults (temporary tree)", () =
         [/shared\/bad\.md:\d+: GAP-999 is not in _gaps\.md/, "unknown gap"],
         [/shared\/bad\.md:\d+: GAP-999 is cited but missing from the front matter gaps/, "gap not in front matter"],
         [/shared\/bad\.md:\d+: NEW-shared-9 is not in _gaps\.md or a folder README/, "unknown new gap"],
-        [/shared\/bad\.md:49: "They get an email" \(they-get-an-email\) may appear only inside a Not available callout/, "forbidden, on its own line"],
+        [/shared\/bad\.md:50: "They get an email" \(they-get-an-email\) may appear only inside a Not available callout/, "forbidden, on its own line"],
         [/shared\/README\.md: does not link bad\.md/, "index"],
         [/prtcas-operator\/README\.md: missing/, "folder README"],
         [/prtcas-operator\/op\.md:\d+: .*\/settings\?tab=security is not a PRTCAS-only or platform_admin page/, "operator routes"],
@@ -490,8 +490,10 @@ describe("parser — the worked example (_example.md)", () => {
     expect(errors).toEqual([]);
     expect(guides[0].errors).toEqual([
       { message: "Passwords don't match", meaning: "The two boxes hold different text.", fix: "Type the same new password in both boxes." },
-      { message: "Password must be at least 8 characters", meaning: "The new password is shorter than 8 characters.", fix: "Choose a longer password." },
-      { message: "Password must contain at least one uppercase letter and one number", meaning: "The new password has no capital letter, or no digit.", fix: "Add at least one capital letter and one number." },
+      { message: "Password must be at least 10 characters", meaning: "The new password is shorter than 10 characters.", fix: "Choose a longer password." },
+      { message: "Password must contain at least one lower-case letter", meaning: "The new password has no small letter.", fix: "Add at least one small letter." },
+      { message: "Password must contain at least one upper-case letter", meaning: "The new password has no capital letter.", fix: "Add at least one capital letter." },
+      { message: "Password must contain at least one number", meaning: "The new password has no digit.", fix: "Add at least one number." },
     ]);
     for (const e of guides[0].errors) expect(guides[0].checks.some((c: { text: string }) => e.message.includes(c.text)), e.message).toBe(true);
   });
@@ -511,7 +513,8 @@ describe("parser — the worked example (_example.md)", () => {
     expect(P.forbiddenHits(examplePage(plainQuote), forbidden).map((h: { id: string }) => h.id)).toEqual(["they-get-an-email"]);
     const inSteps = EXAMPLE.replace("4. Click **Update Password**.", `4. Click **Update Password**. ${promise}`);
     expect(P.forbiddenHits(examplePage(inSteps), forbidden).map((h: { id: string }) => h.id)).toEqual(["they-get-an-email"]);
-    const inEvidence = EXAMPLE.replace('`"if (newPassword.length < 8)"`', '`"if (newPassword.length < 8)"` ; `README.md` · `"Email invites"`');
+    const inEvidence = EXAMPLE.replace('`"const problem = passwordProblem(newPassword);"`', '`"const problem = passwordProblem(newPassword);"` ; `README.md` · `"Email invites"`');
+    expect(inEvidence).not.toBe(EXAMPLE);
     expect(P.forbiddenHits(examplePage(inEvidence), forbidden)).toEqual([]);
   });
 
