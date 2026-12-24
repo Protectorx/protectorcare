@@ -4,7 +4,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
-import { passwordSchema } from "@/lib/password-schema";
+import { passwordSchema, PASSWORD_PLACEHOLDER, PASSWORD_RULE } from "@/lib/password-schema";
 import { getSignupRedirectUrl } from "@/lib/auth-config";
 import { planCodeSchema } from "@/lib/plan-schemas";
 import { readSignupPrefill } from "@/lib/subcontractor-eligibility";
@@ -188,10 +188,8 @@ export default function Signup() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="password">Password</Label>
-              <Input id="password" type="password" placeholder="At least 8 characters" {...register("password")} />
-              <p className="text-xs text-muted-foreground">
-                Must be at least 8 characters, include 1 uppercase letter and 1 number.
-              </p>
+              <Input id="password" type="password" placeholder={PASSWORD_PLACEHOLDER} aria-describedby="password-rule" {...register("password")} />
+              <p id="password-rule" className="text-xs text-muted-foreground">{PASSWORD_RULE}</p>
               {errors.password && <p className="text-sm text-destructive">{errors.password.message}</p>}
             </div>
             <div className="flex items-start gap-2 pt-2">

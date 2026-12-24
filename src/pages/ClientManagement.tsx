@@ -333,7 +333,7 @@ export default function ClientManagement() {
         actions={<>
           <CarePlanUpload segment={legacySegment} />
           <Select value={segment} onValueChange={(v) => handleSegmentChange(v as Segment)}>
-            <SelectTrigger className="w-[220px]">
+            <SelectTrigger className="w-[220px] max-w-full" aria-label="Care programme">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

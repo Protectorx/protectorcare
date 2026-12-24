@@ -4,7 +4,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
@@ -275,26 +274,49 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
 
           {step === 3 && (
             <div className="space-y-4">
-              <div className="space-y-2">
-                {CAPABILITY_OPTIONS.map((opt) => {
+              {/* One choice (a free workspace has one care segment): a radio group of cards, each card a single
+                  control named by its title. The mark is drawn, not a second button inside the card. */}
+              <div className="space-y-2" role="radiogroup" aria-label="Care segment">
+                {CAPABILITY_OPTIONS.map((opt, idx) => {
                   const Icon = opt.icon;
                   const checked = selectedCaps.includes(opt.id);
+                  // One Tab stop for the group (the chosen card, or the first); the arrow keys move the choice.
+                  const tabStop = checked || (idx === 0 && !CAPABILITY_OPTIONS.some((o) => selectedCaps.includes(o.id)));
+                  const domId = `care-segment-${opt.id.replace(/\W/g, "-")}`;
                   return (
                     <button
                       key={opt.id}
                       type="button"
+                      role="radio"
+                      aria-checked={checked}
+                      aria-labelledby={`${domId}-title`}
+                      aria-describedby={`${domId}-desc`}
+                      tabIndex={tabStop ? 0 : -1}
                       onClick={() => toggleCap(opt.id)}
+                      onKeyDown={(e) => {
+                        const n = CAPABILITY_OPTIONS.length;
+                        const next = e.key === "ArrowDown" || e.key === "ArrowRight" ? (idx + 1) % n
+                          : e.key === "ArrowUp" || e.key === "ArrowLeft" ? (idx - 1 + n) % n
+                          : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
+                        if (next < 0) return;
+                        e.preventDefault();
+                        toggleCap(CAPABILITY_OPTIONS[next].id);
+                        const radios = e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="radio"]');
+                        radios?.[next]?.focus();
+                      }}
                       className={`w-full text-left flex items-start gap-3 rounded-lg border p-3 transition-colors ${
                         checked
                           ? "border-primary bg-primary/5"
                           : "border-border hover:bg-muted/40"
                       }`}
                     >
-                      <Checkbox checked={checked} className="mt-0.5" tabIndex={-1} />
-                      <Icon className="h-4 w-4 text-primary mt-0.5 shrink-0" />
+                      <span aria-hidden="true" className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${checked ? "border-primary" : "border-muted-foreground/50"}`}>
+                        {checked && <span className="h-2 w-2 rounded-full bg-primary" />}
+                      </span>
+                      <Icon className="h-4 w-4 text-primary mt-0.5 shrink-0" aria-hidden="true" />
                       <div className="min-w-0">
-                        <div className="text-sm font-medium">{opt.title}</div>
-                        <div className="text-xs text-muted-foreground">{opt.desc}</div>
+                        <div id={`${domId}-title`} className="text-sm font-medium">{opt.title}</div>
+                        <div id={`${domId}-desc`} className="text-xs text-muted-foreground">{opt.desc}</div>
                       </div>
                     </button>
                   );
