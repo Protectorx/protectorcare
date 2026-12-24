@@ -4,7 +4,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
-import { passwordSchema } from "@/lib/password-schema";
+import { passwordSchema, PASSWORD_RULE_TEXT } from "@/lib/password-schema";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -137,11 +137,11 @@ export default function ResetPassword() {
               <Input
                 id="password"
                 type="password"
-                placeholder="At least 8 characters"
+                placeholder="At least 12 characters"
                 {...register("password")}
               />
               <p className="text-xs text-muted-foreground">
-                Must be at least 8 characters, include 1 uppercase letter and 1 number.
+                {PASSWORD_RULE_TEXT}
               </p>
               {errors.password && (
                 <p className="text-sm text-destructive">{errors.password.message}</p>

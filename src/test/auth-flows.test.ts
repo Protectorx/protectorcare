@@ -46,24 +46,28 @@ describe("Auth flow validation", () => {
 });
 
 describe("Password validation rules", () => {
-  it("rejects passwords shorter than 8 characters", () => {
-    const isValidPassword = (pw: string) => pw.length >= 8;
-    expect(isValidPassword("short")).toBe(false);
-    expect(isValidPassword("1234567")).toBe(false);
+  it("rejects passwords shorter than 12 characters", async () => {
+    const { passwordSchema } = await import("@/lib/password-schema");
+    expect(passwordSchema.safeParse("Sh0rt!pass").success).toBe(false);
+    expect(passwordSchema.safeParse("Abcdefgh1!x").success).toBe(false);
   });
 
-  it("accepts passwords of 8+ characters", () => {
-    const isValidPassword = (pw: string) => pw.length >= 8;
-    expect(isValidPassword("longpassword")).toBe(true);
-    expect(isValidPassword("12345678")).toBe(true);
+  it("accepts 12+ characters with lower, upper, digit and symbol", async () => {
+    const { passwordSchema } = await import("@/lib/password-schema");
+    expect(passwordSchema.safeParse("Correct-Horse9").success).toBe(true);
+    expect(passwordSchema.safeParse("abcDEF123!@#").success).toBe(true);
   });
 
-  it("validates complexity requirements", () => {
-    const hasComplexity = (pw: string) =>
-      /[a-z]/.test(pw) && /[A-Z]/.test(pw) && /\d/.test(pw);
-    expect(hasComplexity("Passw0rd")).toBe(true);
-    expect(hasComplexity("password")).toBe(false);
-    expect(hasComplexity("PASSWORD")).toBe(false);
-    expect(hasComplexity("12345678")).toBe(false);
+  it("requires every character class", async () => {
+    const { passwordSchema } = await import("@/lib/password-schema");
+    expect(passwordSchema.safeParse("correct-horse9").success).toBe(false); // no uppercase
+    expect(passwordSchema.safeParse("CORRECT-HORSE9").success).toBe(false); // no lowercase
+    expect(passwordSchema.safeParse("Correct-Horse!").success).toBe(false); // no digit
+    expect(passwordSchema.safeParse("CorrectHorse99").success).toBe(false); // no symbol
+  });
+
+  it("rejects passwords over bcrypt's 72-byte limit", async () => {
+    const { passwordSchema } = await import("@/lib/password-schema");
+    expect(passwordSchema.safeParse("Aa1!" + "x".repeat(70)).success).toBe(false);
   });
 });

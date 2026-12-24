@@ -144,8 +144,8 @@ project_id = "vdvjthiuabourrnhmgjr"
 
 # Auth policy pinned in code (was dashboard-only/unversioned — ISO A.8.5, audit item 44).
 [auth]
-  minimum_password_length = 10
-  password_requirements = "lower_upper_letters_digits"
+  minimum_password_length = 12
+  password_requirements = "lower_upper_letters_digits_symbols"
 
 # TOTP MFA enrolment is enabled here. MFA is optional (users opt in under Settings → Security); app-level
 # step-up (user enabled MFA, or the tenant mfa_policy; no role is forced) lives in src/lib/mfa.ts + ProtectedRoute.
