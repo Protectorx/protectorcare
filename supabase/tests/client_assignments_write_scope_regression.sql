@@ -493,8 +493,6 @@ begin
        -- writes only after is_tenant_staff(auth.uid()), with the client and the employee checked in the caller's
        -- organisation and the row stamped with it
        'set_ec_team_member(uuid,uuid,text,text,boolean)',
-       -- the BEFORE trigger on the table: no write of its own; validates or clears NEW, refuses team fields from non-staff
-       'tg_client_assignment_key_worker()',
        -- read only: the caller's own assignment's discipline, or whether it is key worker
        '_ec_member_discipline(uuid)',
        '_ec_is_key_worker(uuid)',
