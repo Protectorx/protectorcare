@@ -148,6 +148,15 @@ begin
   -- HAND EDIT (20261224093200_shift_completion_rpc, SEC9): the shift is completed, and a worker's login can no longer add
   -- attendance to a completed shift (trg_attendance_completed_shift_lock), so the extra record is written as the
   -- manager. It still has no approved overrun, so H3-H5 test the same pay cap.
+  -- H1b: since 20261224151000 a worker cannot insert a closed record at all (they check in, then out, at the server's
+  -- times); the server-clock stamp refuses it before the completed-shift lock is reached.
+  begin
+    insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+    values (v_t, v_c, v_e1, v_s1, (v_d + time '09:30') at time zone v_tz, (v_d + time '12:00') at time zone v_tz, 2.5);
+    fails := fails || coalesce('[H1b a worker inserted a closed attendance record] ', '[payroll_lock_regression.sql:H1b failure (message had a NULL part)]');
+  exception when others then
+    if sqlerrm is distinct from 'check_out_separately' then fails := fails || coalesce('[H1b unexpected: ' || sqlerrm || '] ', '[payroll_lock_regression.sql:H1b failure (message had a NULL part)]'); end if;
+  end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   begin
     insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)

@@ -1951,8 +1951,13 @@ begin
   values (v_ta, c_a, 'XT Core A', 10000, 0, 0, 'ndis', true) returning id into fb_a;
   insert into public.funding_buckets (tenant_id, client_id, category_name, allocated_amount, spent_amount, committed_amount, segment, is_active)
   values (v_tb, c_b, 'XT Core B', 10000, 0, 0, 'ndis', true) returning id into fb_b;
+  -- sh_a sits around the current time in the tenant's zone: since 20261224151000 a worker's own check-in is the
+  -- server's time, which must fall in the shift's check-in window, so a shift fixed at a clock time would make the
+  -- N13 check-in probe depend on the hour the suite runs.
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
-  values (v_ta, c_a, e_a, current_date, '13:00', '15:00', 'scheduled') returning id into sh_a;
+  values (v_ta, c_a, e_a, ((now() - interval '1 hour') at time zone public.tenant_tz(v_ta))::date,
+          ((now() - interval '1 hour') at time zone public.tenant_tz(v_ta))::time, ((now() + interval '1 hour') at time zone public.tenant_tz(v_ta))::time,
+          'scheduled') returning id into sh_a;
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
   values (v_tb, c_b, e_b, current_date, '09:00', '11:00', 'scheduled') returning id into sh_b;
   insert into public.care_plans (tenant_id, client_id, plan_type, segment, status) values (v_ta, c_a, 'ndis', 'ndis', 'active') returning id into cp_a;
@@ -2221,6 +2226,9 @@ begin
   perform pg_temp.xt_check('N12 manager_a spends funding on its own invoice (funding-engine spendFunding)',
     pg_temp.xt_try('authenticated', v_mgr, format($q$insert into public.budget_ledger (tenant_id, client_id, funding_bucket_id, entry_type, amount, source_type, source_id, invoice_id, idempotency_key, description, created_by)
       values (%L, %L, %L, 'debit', 20, 'invoice', %L, %L, %L, 'Invoice debit (invoice)', %L)$q$, v_ta, c_a, fb_a, inv_a, inv_a, 'debit:invoice:' || inv_a, v_mgr)), 'rows:1');
+  -- The fixture builder's client_attendance row for worker_a is an open record (check_in now, no check-out). Since
+  -- 20261224151000 nobody checks in while another of their own records is open, so it is closed first (as the owner).
+  update public.client_attendance set check_out = check_in where employee_id = e_a and check_out is null;
   perform pg_temp.xt_check('N13 manager_a records attendance on its own shift (AttendanceTab)',
     pg_temp.xt_try('authenticated', v_mgr, format($q$insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in) values (%L, %L, %L, %L, %L::timestamptz)$q$, v_ta, c_a, e_a, sh_a, v_ci_a)), 'rows:1');
   perform pg_temp.xt_check('N13 worker_a checks in to its own shift (WorkerPortal)',
