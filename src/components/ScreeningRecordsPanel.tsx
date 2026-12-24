@@ -23,6 +23,7 @@ import { BadgeCheck } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { segmentOf } from "@/lib/segment-config";
+import PlatformClearancePanel from "@/components/PlatformClearancePanel";
 
 const STATES = [
   { value: "cleared", label: "Cleared", tone: "secondary" },
@@ -130,6 +131,7 @@ export default function ScreeningRecordsPanel({ segment }: { segment?: string } 
   };
 
   return (
+    <>
     <Card>
       <CardHeader className="pb-2">
         <CardTitle className="text-base flex items-center justify-between">
@@ -196,5 +198,8 @@ export default function ScreeningRecordsPanel({ segment }: { segment?: string } 
         </DialogContent>
       </Dialog>
     </Card>
+    {/* NDIS digital platform condition from 1 Jan 2027 (group 0137): who it holds back. */}
+    {seg === "ndis" && <PlatformClearancePanel />}
+    </>
   );
 }
