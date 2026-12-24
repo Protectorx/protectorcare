@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { Plus, Pencil, Trash2, UserPlus, Printer, KeyRound, Loader2, Receipt, UserCog } from "lucide-react";
 import { insertMutation, updateMutation, softDeleteMutation } from "@/lib/migrate-mutation";
@@ -29,6 +30,7 @@ import { dbUntyped } from "@/integrations/supabase/db";
 import { getClientPii } from "@/lib/client-pii";
 import { Checkbox } from "@/components/ui/checkbox";
 import { segmentOf, terminologyFor, type Segment } from "@/lib/segment-config";
+import { CONTACT_PREFERENCES, preferenceLabel } from "@/lib/contact-preference";
 
 interface ClientForm {
   name: string;
@@ -57,6 +59,9 @@ interface ClientForm {
   support_coordinator_email: string;
   support_coordinator_phone: string;
   is_complex: boolean;
+  /** "" = no preference stated; otherwise phone | sms | email | written (clients.contact_channel_preference). */
+  contact_channel_preference: string;
+  contact_preference_note: string;
 }
 
 const emptyForm: ClientForm = {
@@ -66,6 +71,7 @@ const emptyForm: ClientForm = {
   plan_manager_name: "", plan_manager_email: "", plan_manager_phone: "",
   support_coordinator_name: "", support_coordinator_email: "", support_coordinator_phone: "",
   is_complex: false,
+  contact_channel_preference: "", contact_preference_note: "",
 };
 
 export default function ClientsTab({ segment }: { segment?: string }) {
@@ -125,6 +131,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
           "support_coordination_level, plan_management_type, " +
           "plan_manager_name, plan_manager_email, plan_manager_phone, " +
           "support_coordinator_name, support_coordinator_email, support_coordinator_phone, " +
+          "contact_channel_preference, contact_preference_note, " +
           "source_participant_id, location_id, created_at, updated_at, deleted_at"
         )
         .eq("tenant_id", tenantId!)
@@ -190,6 +197,8 @@ export default function ClientsTab({ segment }: { segment?: string }) {
         support_coordinator_email: v.support_coordinator_email || null,
         support_coordinator_phone: v.support_coordinator_phone || null,
         is_complex: !!form.is_complex,
+        contact_channel_preference: form.contact_channel_preference || null,
+        contact_preference_note: form.contact_preference_note.trim() || null,
         updated_at: new Date().toISOString(),
       };
       if (editId) {
@@ -288,6 +297,8 @@ export default function ClientsTab({ segment }: { segment?: string }) {
       support_coordinator_email: c.support_coordinator_email || "",
       support_coordinator_phone: c.support_coordinator_phone || "",
       is_complex: !!c.is_complex,
+      contact_channel_preference: c.contact_channel_preference || "",
+      contact_preference_note: c.contact_preference_note || "",
     });
     setOpen(true);
   };
@@ -346,6 +357,27 @@ export default function ClientsTab({ segment }: { segment?: string }) {
                 <div>
                   <Input placeholder="Phone (e.g. 0412 345 678)" value={form.phone} onChange={e => set("phone", e.target.value)} {...fieldA11y(errors, "phone", "client-phone")} />
                   {errors.phone && <p id={errorId("client-phone")} className="text-xs text-destructive mt-1">{errors.phone}</p>}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label htmlFor="client-contact-pref" className="text-xs">Preferred contact</Label>
+                  <Select value={form.contact_channel_preference || "none"} onValueChange={v => set("contact_channel_preference", v === "none" ? "" : v)}>
+                    <SelectTrigger id="client-contact-pref"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">No preference stated</SelectItem>
+                      {CONTACT_PREFERENCES.map(p => <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  {form.contact_channel_preference && (
+                    <p className="text-xs text-muted-foreground mt-1">
+                      {CONTACT_PREFERENCES.find(p => p.value === form.contact_channel_preference)?.hint} Texts and emails from the system follow this.
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <Label htmlFor="client-contact-note" className="text-xs">Contact note (optional)</Label>
+                  <Input id="client-contact-note" maxLength={500} placeholder="e.g. after 10 am, or through their sister" value={form.contact_preference_note} onChange={e => set("contact_preference_note", e.target.value)} />
                 </div>
               </div>
               <Input placeholder="Address" value={form.address} onChange={e => set("address", e.target.value)} />
@@ -481,6 +513,11 @@ export default function ClientsTab({ segment }: { segment?: string }) {
                 <TableCell className="text-sm hidden md:table-cell">
                   {c.email && <div>{c.email}</div>}
                   {c.phone && <div className="text-muted-foreground">{c.phone}</div>}
+                  {c.contact_channel_preference && (
+                    <Badge variant="outline" className="mt-1 text-[10px]" title={c.contact_preference_note || undefined}>
+                      Prefers: {preferenceLabel(c.contact_channel_preference)}
+                    </Badge>
+                  )}
                 </TableCell>
                 <TableCell className="text-sm text-muted-foreground hidden lg:table-cell">{getAssignedWorkers(c.id) || "—"}</TableCell>
                 <TableCell><Badge variant={c.status === "active" ? "default" : "secondary"}>{c.status}</Badge></TableCell>

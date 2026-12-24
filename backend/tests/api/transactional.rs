@@ -475,6 +475,74 @@ async fn an_invoice_notice_carries_the_senders_own_business_details() {
     );
 }
 
+#[tokio::test]
+async fn a_client_who_asked_not_to_be_emailed_is_not_emailed() {
+    let w = world().await;
+    let manager = w.staff(&["manager"]).await;
+    let other = w.staff(&["manager"]).await;
+    let client = |tenant: Uuid, email: String, preference: Option<&'static str>| {
+        let admin = w.admin.clone();
+        async move {
+            sqlx::query(
+                "insert into public.clients (tenant_id, name, email, contact_channel_preference) values ($1, 'Pat Client', $2, $3)",
+            )
+            .bind(tenant)
+            .bind(email)
+            .bind(preference)
+            .execute(&admin)
+            .await
+            .unwrap();
+        }
+    };
+    let texts_only = address();
+    client(manager.tenant, texts_only.clone(), Some("sms")).await;
+    let written = address();
+    client(manager.tenant, written.clone(), Some("written")).await;
+    // another organisation's client with the same address, who wants phone calls only
+    let shared = address();
+    client(other.tenant, shared.clone(), Some("phone")).await;
+    client(manager.tenant, shared.clone(), None).await;
+
+    let withheld = json!({ "success": false, "queued": false, "reason": "contact_preference", "preference": "sms" });
+    // an invoice notice to the SMS-only client: not queued
+    let (status, _, out) = w
+        .send(
+            Some(&manager.token),
+            json!({ "templateName": "invoice-notification", "recipientEmail": texts_only, "templateData": { "invoiceNumber": "INV-7" } }),
+        )
+        .await;
+    assert_eq!((status, out), (StatusCode::OK, withheld.clone()));
+    // nor a plain staff message, whatever the address's case
+    let (status, _, out) = w
+        .send(
+            Some(&manager.token),
+            json!({ "templateName": "staff-message", "recipientEmail": texts_only.to_uppercase(), "templateData": { "body": "Hello" } }),
+        )
+        .await;
+    assert_eq!((status, out), (StatusCode::OK, withheld));
+    assert!(w.queued(&texts_only).await.is_empty() && w.queued(&texts_only.to_uppercase()).await.is_empty());
+
+    // written-only allows email
+    let (status, _, out) = w
+        .send(
+            Some(&manager.token),
+            json!({ "templateName": "staff-message", "recipientEmail": written, "templateData": { "body": "Hello" } }),
+        )
+        .await;
+    assert_eq!((status, &out["queued"]), (StatusCode::OK, &json!(true)), "{out}");
+    assert_eq!(w.queued(&written).await.len(), 1);
+
+    // another organisation's client does not decide for this one
+    let (status, _, out) = w
+        .send(
+            Some(&manager.token),
+            json!({ "templateName": "staff-message", "recipientEmail": shared, "templateData": { "body": "Hello" } }),
+        )
+        .await;
+    assert_eq!((status, &out["queued"]), (StatusCode::OK, &json!(true)), "{out}");
+    assert_eq!(w.queued(&shared).await.len(), 1);
+}
+
 // ---- what happens to a message ------------------------------------------------------------------------------------
 
 #[tokio::test]
