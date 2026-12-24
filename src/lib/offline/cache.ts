@@ -1,3 +1,4 @@
+import { orgDateOf, orgToday } from "@/lib/org-date";
 import type { CachedAttendance, CachedShift, CacheMeta } from "./db";
 import { supabase } from "@/integrations/supabase/client";
 import { asSession, getSignedInUserId } from "./owner";
@@ -191,8 +192,8 @@ export async function prefetchDailyShifts(employeeId?: string) {
   try {
     const who = await cacheRefreshIdentity();
     if (!who) return;
-    const today = new Date().toISOString().split("T")[0];
-    const next7 = new Date(Date.now() + 7 * 86400000).toISOString().split("T")[0];
+    const today = orgToday();
+    const next7 = orgDateOf(Date.now() + 7 * 86400000);
     let q = supabase
       .from("client_shifts")
       .select("*, employees(full_name), clients(name)")

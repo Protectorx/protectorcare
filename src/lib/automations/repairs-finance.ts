@@ -1,3 +1,4 @@
+import { orgDateOf } from "@/lib/org-date";
 import { supabase } from "@/integrations/supabase/client";
 import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
@@ -32,7 +33,7 @@ export async function onRepairCompleted(
         subtotal: repair.quotation_amount,
         tax_amount: 0,
         total: repair.quotation_amount,
-        due_date: new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0],
+        due_date: orgDateOf(Date.now() + 30 * 86400000),
         created_by: userId,
         source_type: "repair_order" as any,
         source_id: repair.id,

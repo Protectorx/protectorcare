@@ -1,3 +1,4 @@
+import { orgDateOf } from "@/lib/org-date";
 import { supabase } from "@/integrations/supabase/client";
 import { dbRpc } from "@/integrations/supabase/db";
 import { logAuditAction } from "@/lib/audit-log";
@@ -69,7 +70,7 @@ export async function generateInvoicesFromTimesheets(
           tax_amount: 0,
           total,
           status: "draft",
-          due_date: new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0],
+          due_date: orgDateOf(Date.now() + 30 * 86400000),
           created_by: userId,
           source_type: "timesheet",
           source_id: anchor,

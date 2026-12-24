@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { QueryError } from "@/components/QueryError";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -79,7 +80,7 @@ export default function SubcontractorReviewDialog({ entityId, open, onOpenChange
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = orgToday();
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

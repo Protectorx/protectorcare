@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { supabase } from "@/integrations/supabase/client";
 import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
@@ -26,7 +27,7 @@ export async function onFleetCostRecorded(
       description: `Fleet ${cost.costType}: ${cost.vehicleName}${cost.description ? " - " + cost.description : ""}`,
       amount: cost.amount,
       category: "travel" as const,
-      expense_date: cost.date || new Date().toISOString().split("T")[0],
+      expense_date: cost.date || orgToday(),
       created_by: userId,
     })
     .select("id")

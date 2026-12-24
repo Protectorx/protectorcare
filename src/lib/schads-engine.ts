@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { supabase } from "@/integrations/supabase/client";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { orThrow } from "@/lib/db-result";
@@ -181,7 +182,7 @@ export async function getSchadsRate(
       .eq("classification_level", level)
       .eq("pay_point", payPoint)
       .eq("is_active", true)
-      .lte("effective_from", new Date().toISOString().split("T")[0]);
+      .lte("effective_from", orgToday());
     if (stream) q = q.eq("stream", stream);
     if (opts?.employmentType) q = q.eq("employment_type", opts.employmentType);
     // A failed read is not "no rate": callers route a missing rate to review, which would hide an outage.

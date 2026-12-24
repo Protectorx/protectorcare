@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { supabase } from "@/integrations/supabase/client";
 import { logAuditAction } from "@/lib/audit-log";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
@@ -182,7 +183,7 @@ export async function importEmployees(
         phone: row.phone || null,
         department: row.department || null,
         position: row.position || null,
-        hire_date: row.hire_date || new Date().toISOString().split("T")[0],
+        hire_date: row.hire_date || orgToday(),
         schads_level: row.schads_level ? parseInt(row.schads_level) : null,
       });
 

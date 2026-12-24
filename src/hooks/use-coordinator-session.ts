@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useEffect, useRef, useCallback, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -42,7 +43,7 @@ async function createDraftCoordinationEntry(
     ) => Promise<{ data: unknown }>)("ndis_price_cap", {
       _item_number: COORD_ITEM,
       _geography: "national",
-      _service_date: new Date().toISOString().slice(0, 10),
+      _service_date: orgToday(),
     });
     unitPrice = Number(cap) || 0;
   } catch { /* leave unpriced — surfaced for review */ }

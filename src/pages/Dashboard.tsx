@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { Shield, Users, Clock, AlertTriangle, CalendarDays, TrendingUp, Loader2, BarChart3, FileText, ArrowUpRight, DollarSign, ShieldAlert, Zap, Bot, Receipt, ShieldCheck } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -65,7 +66,7 @@ function BudgetComplianceWidgets({ tenantId, isDemo }: { tenantId?: string; isDe
   const { data: expiredCerts } = useQuery({
     queryKey: ["dashboard_expired_certs", tenantId],
     queryFn: async () => {
-      const today = new Date().toISOString().split("T")[0];
+      const today = orgToday();
       const { count, error } = await supabase
         .from("carer_skills")
         .select("id", { count: "exact", head: true })
@@ -195,7 +196,7 @@ export default function Dashboard() {
   const tenantId = tenant?.id;
 
   // Shifts today
-  const today = new Date().toISOString().split("T")[0];
+  const today = orgToday();
   const { data: shiftsToday = [], isLoading: shiftsLoading } = useQuery({
     queryKey: ["dashboard_shifts_today", tenantId, today],
     queryFn: async () => {

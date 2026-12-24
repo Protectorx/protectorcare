@@ -1,6 +1,7 @@
 // Worker design → "Coordinator approvals": Approvals / Approved tabs. Pending: completed visits to
 // sign off (with what billing already did by funding route), extra service requests (approve → the
 // shift is created and offered to the best match; decline with a note), invoice queries, leave.
+import { orgToday } from "@/lib/org-date";
 import { useState } from "react";
 import { toast } from "sonner";
 import { mcall, useCoordApprovals, useCoordHome, usePortalAction } from "@/hooks/use-mobile-portal";
@@ -13,7 +14,7 @@ const tab = (on: boolean): React.CSSProperties => ({ padding: "10px 14px", minHe
 export default function CoordApprovals() {
   const q = useCoordApprovals();
   const home = useCoordHome();
-  const today = home.data?.today ?? new Date().toISOString().slice(0, 10);
+  const today = home.data?.today ?? orgToday();
   const [view, setView] = useState<"pending" | "done">("pending");
   const [declining, setDeclining] = useState<string | null>(null);
   const [reason, setReason] = useState("");

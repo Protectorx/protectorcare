@@ -6,6 +6,7 @@
 //                    then a worker is matched automatically)
 //   · detail update / more hours → mportal_request_change (the care team reviews it)
 // and both lists show where each request is up to.
+import { orgToday } from "@/lib/org-date";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -84,7 +85,7 @@ export function PortalRequestPanel() {
   }
 
   const h = homeQ.data;
-  const today = h?.today ?? new Date().toISOString().slice(0, 10);
+  const today = h?.today ?? orgToday();
   const tomorrow = addDay(today, 1);
   const services = h?.services ?? [];
   const who = ctx!.role === "family" ? `${ctx!.client?.first_name ?? "their"}’s` : "your";

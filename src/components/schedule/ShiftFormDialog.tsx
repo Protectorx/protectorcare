@@ -8,6 +8,7 @@
 // NDIS shifts also say where the support happens (pre-filled with the participant's address): claims
 // made from the shift are priced national / remote / very remote there, and a place that prices above
 // the participant's address needs a reason (20261223232400_shift_service_location.sql).
+import { orgToday } from "@/lib/org-date";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -210,7 +211,7 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
   });
 
   // Billing pick list — from the segment's OWN price table (ndis_price_guide / sah_price_guide).
-  const today = new Date().toISOString().slice(0, 10);
+  const today = orgToday();
   const { data: billingItems = [] } = useQuery<BillingItem[]>({
     queryKey: ["shift-billing-items", billingSource.table, tenantId, today],
     queryFn: async () => {

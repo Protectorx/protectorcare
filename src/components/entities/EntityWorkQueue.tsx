@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { dbRpc } from "@/integrations/supabase/db";
@@ -60,7 +61,7 @@ export default function EntityWorkQueue({
     },
   });
 
-  const asOf = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const asOf = useMemo(() => orgToday(), []);
 
   const cohort = useMemo(
     () =>

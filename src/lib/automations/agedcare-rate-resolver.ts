@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { dbUntyped } from "@/integrations/supabase/db";
 
 // Single source of truth for the aged-care hourly rate used by the finance + service-record
@@ -21,7 +22,7 @@ export async function resolveAgedCareRate(opts: {
   serviceType?: string | null;
   hcpLevel?: string | number | null;
 }): Promise<AgedCareRate | null> {
-  const today = new Date().toISOString().split("T")[0];
+  const today = orgToday();
 
   // 1) Support at Home (current program) — match the shift's service_type to a loaded SaH service.
   if (opts.serviceType) {

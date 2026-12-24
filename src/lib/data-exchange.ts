@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { supabase } from "@/integrations/supabase/client";
 
 export type ExportFormat = "csv" | "xlsx" | "json" | "xml";
@@ -129,7 +130,7 @@ export async function exportData(
   if (error) throw new Error(`Export failed: ${error.message}`);
   const rows = (data || []) as unknown as Record<string, unknown>[];
 
-  const ts = new Date().toISOString().slice(0, 10);
+  const ts = orgToday();
   const base = `${mod.id}_${ts}`;
 
   switch (format) {

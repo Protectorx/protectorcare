@@ -1,5 +1,6 @@
 // Sidebar badges for the Support Coordinator workspace (Desktop design: RFS inbox, Job board approvals,
 // Plan & budgets). Shares query keys with the sections, so the badge and the page read one fetch.
+import { orgToday } from "@/lib/org-date";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { dbRpc } from "@/integrations/supabase/db";
@@ -45,7 +46,7 @@ export function useEntitySectionBadges(hasSC: boolean): Partial<Record<EntitySec
       rfs: badge(c.newRequests),
       "job-board": badge(c.jobs),
       approvals: badge(c.requests + c.shifts),
-      budgets: badge(participantsWithAlerts(caseload.data ?? [], new Date().toISOString().slice(0, 10))),
+      budgets: badge(participantsWithAlerts(caseload.data ?? [], orgToday())),
     };
   }, [hasSC, rfs.data, portal.data, jobs.data, shifts.data, caseload.data]);
 }

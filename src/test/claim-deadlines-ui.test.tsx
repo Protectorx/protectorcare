@@ -55,6 +55,7 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.f
 import ClaimDeadlinesPanel from "@/components/finance/ClaimDeadlinesPanel";
 import { ClaimDeadlinesCard } from "@/components/dashboard/ClaimDeadlinesCard";
 import NDISClaimsManager from "@/components/client-management/NDISClaimsManager";
+import { setOrgTimeZone } from "@/lib/org-date";
 
 function row(over: Partial<AgeingRow>): AgeingRow {
   return {
@@ -319,5 +320,26 @@ describe("NDIS Claims: lodge-by deadlines", () => {
     await waitFor(() => expect(screen.getByTestId("claim-form-deadline").textContent)
       .toContain("past your organisation's own 30-day claim window"));
     expect(screen.getByTestId("claim-form-deadline").textContent).not.toContain("Claim and Payment Enquiry");
+  });
+});
+
+describe("NDIS Claims: a new claim's service dates (Q10)", () => {
+  // 00:54 on 24 Dec 2026 in Sydney, when the UTC date is still 23 Dec
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-23T13:54:00Z"));
+    setOrgTimeZone("Australia/Sydney");
+  });
+  afterEach(() => { vi.useRealTimers(); setOrgTimeZone("UTC"); });
+
+  it("default to the organisation's today, not the UTC date", async () => {
+    tables.ndis_claims = { data: [], error: null };
+    tables.ndis_claim_ageing = { data: [], error: null };
+    show(<NDISClaimsManager />);
+    fireEvent.click(await screen.findByRole("button", { name: /New Claim/ }));
+    const from = (await screen.findByText("Service from *")).parentElement!.querySelector("input") as HTMLInputElement;
+    const to = screen.getByText("Service to *").parentElement!.querySelector("input") as HTMLInputElement;
+    expect(from.value).toBe("2026-12-24");
+    expect(to.value).toBe("2026-12-24");
   });
 });

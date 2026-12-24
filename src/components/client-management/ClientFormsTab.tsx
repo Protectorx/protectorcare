@@ -3,6 +3,7 @@
 // came back. Forms are built and published in /forms (FormBuilder). Every write goes through a checked
 // database function (form_submit, form_send_request, form_cancel_request); the tables themselves are
 // read-only to the app (20261223120500_forms_capture_answers).
+import { orgDaysFromToday } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -303,9 +304,8 @@ function FillDialog({ client, forms, onClose, onSaved }: {
   const shifts = useQuery({
     queryKey: ["form-shifts", client.id],
     queryFn: async () => {
-      const today = new Date();
-      const from = new Date(today.getTime() - 30 * 86400000).toISOString().slice(0, 10);
-      const to = new Date(today.getTime() + 7 * 86400000).toISOString().slice(0, 10);
+      const from = orgDaysFromToday(-30);
+      const to = orgDaysFromToday(7);
       const { data, error } = await supabase.from("client_shifts").select("id, shift_date, start_time, service_type")
         .eq("client_id", client.id).gte("shift_date", from).lte("shift_date", to).order("shift_date", { ascending: false }).limit(60);
       if (error) throw error;

@@ -2,6 +2,7 @@
 // active providers, how concentrated payments are (top 10 share) and how much of plans is used. The provider
 // downloads the files from dataresearch.ndis.gov.au and chooses them here; they are read in the browser and the
 // summary is kept in this browser for the organisation. Nothing is sent to the server.
+import { orgDateOf } from "@/lib/org-date";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, FileUp, Trash2 } from "lucide-react";
@@ -87,7 +88,7 @@ export function NdiaMarketPanel() {
     enabled: !!tenantId,
     staleTime: 10 * 60_000,
     queryFn: async () => {
-      const since = new Date(Date.now() - 180 * 86_400_000).toISOString().slice(0, 10);
+      const since = orgDateOf(Date.now() - 180 * 86_400_000);
       const [c, s] = await Promise.all([
         dbUntyped.from("clients").select("state").eq("tenant_id", tenantId).is("deleted_at", null).limit(2000),
         dbUntyped.from("client_shifts").select("ndis_support_item_number").eq("tenant_id", tenantId).gte("shift_date", since).limit(2000),

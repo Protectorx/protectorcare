@@ -1,6 +1,7 @@
 // Intake pipeline — Desktop design → Provider → "Intake pipeline": referrals through to active
 // service. Columns follow each client's records; dragging a card (or the arrows) records a manual
 // override, which is audited and flagged on the card.
+import { orgToday } from "@/lib/org-date";
 import { useMemo, useState, type DragEvent } from "react";
 import { Helmet } from "react-helmet-async";
 import { Loader2 } from "lucide-react";
@@ -11,7 +12,7 @@ import { useIntakePipeline, useMoveIntakeStage } from "@/hooks/use-provider-work
 import { INTAKE_STAGES, moveWarning, pipelineCard, pipelineColumns, type IntakeStage, type PipelineRow } from "@/lib/provider-workspace";
 import { cn } from "@/lib/utils";
 
-const todayIso = () => new Date().toISOString().slice(0, 10);
+const todayIso = () => orgToday();
 
 export default function IntakePipeline() {
   const { isReadOnly } = useAuth();

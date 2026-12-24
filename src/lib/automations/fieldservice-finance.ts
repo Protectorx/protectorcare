@@ -1,3 +1,4 @@
+import { orgDateOf } from "@/lib/org-date";
 import { supabase } from "@/integrations/supabase/client";
 import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
@@ -33,7 +34,7 @@ export async function onFieldTaskCompleted(
         subtotal: amount,
         tax_amount: 0,
         total: amount,
-        due_date: new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0],
+        due_date: orgDateOf(Date.now() + 30 * 86400000),
         created_by: userId,
         source_type: "field_task" as any,
         source_id: task.id,

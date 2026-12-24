@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
@@ -22,7 +23,7 @@ const STATUS: Record<string, { label: string; variant: "default" | "secondary" |
 };
 type Leave = { id: string; type: string; status: string; start_date: string; end_date: string; reason: string | null };
 const fmt = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-const today = () => new Date().toISOString().split("T")[0];
+const today = () => orgToday();
 
 /** Worker leave: request→approve + balances. FDV (10-day NES) is always shown, for every employee. */
 export default function WorkerLeaveTab({ employee, employeeId }: { employee?: any; employeeId?: string }) {

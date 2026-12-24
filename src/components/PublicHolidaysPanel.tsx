@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
@@ -46,7 +47,7 @@ export default function PublicHolidaysPanel() {
   const [newDate, setNewDate] = useState("");
   const [newName, setNewName] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
-  const todayISO = new Date().toISOString().split("T")[0];
+  const todayISO = orgToday();
 
   const viewingOwnState = jur === ownJur && ownJur !== "NATIONAL";
   // Organisation-level editing (own state only). Platform admins may undo their own organisation's

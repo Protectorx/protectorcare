@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useState } from "react";
 import { TrendingUp, FileDown, DollarSign, ShoppingCart, Briefcase, CalendarIcon, Wrench } from "lucide-react";
 import { KpiCard } from "@/components/KpiCard";
@@ -149,7 +150,7 @@ export default function Reporting() {
   })();
 
   const handleExport = (label: string, data: Record<string, unknown>[]) => {
-    downloadCSV(data, `${label}-${new Date().toISOString().slice(0, 10)}`);
+    downloadCSV(data, `${label}-${orgToday()}`);
     toast({ title: "Exported", description: `${label} data downloaded as CSV.` });
   };
 

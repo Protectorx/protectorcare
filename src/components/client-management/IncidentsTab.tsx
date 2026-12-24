@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -178,7 +179,7 @@ export default function IncidentsTab() {
   const updateStatus = useMutation({
     mutationFn: async ({ id, status, extra }: { id: string; status: string; extra?: Record<string, any> }) => {
       const updates: any = { status, updated_at: new Date().toISOString(), ...extra };
-      if (status === "resolved" || status === "closed") updates.resolution_date = new Date().toISOString().split("T")[0];
+      if (status === "resolved" || status === "closed") updates.resolution_date = orgToday();
       await updateMutation("incidents", id, updates, { tenantId: tenantId!, userId: user?.id });
     },
     onSuccess: (_, vars) => {

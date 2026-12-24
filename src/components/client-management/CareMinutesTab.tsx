@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -36,7 +37,7 @@ export function CareMinutesTab() {
   const tenantId = tenant?.id;
   const isAdmin = hasRole("company_admin") || hasRole("platform_admin") || hasRole("manager");
   const qc = useQueryClient();
-  const today = new Date().toISOString().split("T")[0];
+  const today = orgToday();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ client_id: "", entry_date: today, rn_minutes: "", en_minutes: "", pcw_minutes: "" });
   const [targetOpen, setTargetOpen] = useState(false);
