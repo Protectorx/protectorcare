@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { useCheckIn, useShift } from "@/hooks/use-worker-mobile";
+import { ClientRisksCard } from "@/components/mobile/ClientRisksCard";
 import { distanceLabel, metresBetween, t12 } from "@/lib/worker-shift";
 import { LoadError } from "@/components/mobile/ds";
 import { ShiftAlerts } from "@/components/mobile/ShiftAlerts";
@@ -123,6 +124,8 @@ export default function CheckIn() {
           <span className={`tag ${inside && (here || !fenced) ? "tag-accent" : "tag-outline"}`}>{geoTag}</span>
         </div>
         <div style={{ fontSize: 13, color: "var(--color-neutral-700)", marginTop: 6, lineHeight: 1.5 }}>{geoBody}</div>
+        {/* read the client's risks and controls before going in */}
+        <ClientRisksCard shiftId={shift.id} first={c.first} stage="before" />
         <div style={{ marginTop: "auto", paddingTop: 16, paddingBottom: "env(safe-area-inset-bottom)" }}>
           <button className="btn btn-primary btn-block" onClick={doCheckIn}
             disabled={!inside || (fenced && !here) || needsRead || checkIn.isPending} style={{ minHeight: 52 }}>

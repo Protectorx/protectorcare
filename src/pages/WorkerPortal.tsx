@@ -1,5 +1,6 @@
 import { orgToday } from "@/lib/org-date";
 import { useState, useMemo, useEffect } from "react";
+import { ClientRiskSummary } from "@/components/worker/ClientRiskSummary";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { insertMutation, updateMutation, migrateMutation } from "@/lib/migrate-mutation";
@@ -1220,6 +1221,7 @@ export default function WorkerPortal() {
                           <SlaCountdown shiftDate={s.shift_date} endTime={s.end_time} />
                         )}
                         {s.notes && <p className="text-xs text-muted-foreground">{s.notes}</p>}
+                        {s.client_id && <ClientRiskSummary clientId={s.client_id} clientName={s.clients?.name || "the client"} />}
                       </div>
                       <div className="flex gap-2">
                         {!openRecord && (s.status === "approved" || s.status === "scheduled") && (
@@ -1271,7 +1273,10 @@ export default function WorkerPortal() {
                   {upcomingShifts.map((s: any) => (
                     <TableRow key={s.id}>
                       <TableCell className="font-medium">{formatShiftDate(s.shift_date)}</TableCell>
-                      <TableCell>{s.clients?.name || "—"}</TableCell>
+                      <TableCell>
+                        {s.clients?.name || "—"}
+                        {s.client_id && <ClientRiskSummary clientId={s.client_id} clientName={s.clients?.name || "the client"} />}
+                      </TableCell>
                       <TableCell>{segmentBadge(s.clients?.segment || "ndis")}</TableCell>
                       <TableCell className="text-sm">{s.start_time} – {s.end_time}</TableCell>
                       <TableCell><Badge variant="secondary">{s.status}</Badge></TableCell>
