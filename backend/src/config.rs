@@ -37,8 +37,15 @@ pub struct Config {
     pub turnstile_verify_url: String,
     /// The request header in which the hosting layer reports the visitor's address (for example
     /// `cf-connecting-ip` or `x-forwarded-for`). Set it only when every request really passes through that layer:
-    /// anyone else could put any address in it. Unset: the address of the connection itself is used.
+    /// anyone else could put any address in it. `None` (`CLIENT_IP_HEADER=direct`, or unset outside production):
+    /// the address of the connection itself is used. Production refuses to start with it unset, since behind a
+    /// proxy every visitor would share the proxy's address, and so one allowance under every limit.
     pub client_ip_header: Option<String>,
+    /// How fast one network and one signed-in user may call the API (`throttle`). `REQUEST_LIMITS=off` turns them
+    /// off; `REQUEST_LIMITS_SCALE` (a positive number, default 1) scales every limit, and
+    /// `REQUEST_LIMITS_<CLASS>=<burst>/<per minute>` sets one class (for example `REQUEST_LIMITS_USER_NETWORK`).
+    /// `None`: no limit.
+    pub request_limits: Option<crate::throttle::Limits>,
     /// Amazon SES credentials for outgoing email. Unset: nothing is sent, and queued email waits.
     pub ses_access_key_id: Option<String>,
     pub ses_secret_access_key: Option<String>,
@@ -94,6 +101,7 @@ pub const ENVIRONMENTS: [&str; 5] = ["production", "staging", "preview", "develo
 
 impl Config {
     pub fn from_env() -> Result<Self> {
+        check_request_limit_names(std::env::vars_os().filter_map(|(k, _)| k.into_string().ok()))?;
         Self::from_vars(|name| std::env::var(name).ok())
     }
 
@@ -192,15 +200,42 @@ impl Config {
             reqwest::Url::parse(&turnstile_verify_url).is_ok_and(|u| matches!(u.scheme(), "https" | "http")),
             "TURNSTILE_VERIFY_URL must be an http(s) address"
         );
-        let client_ip_header = var("CLIENT_IP_HEADER")
+        // `direct`: visitors connect to this service itself, so a connection's own address is the visitor's
+        let client_ip_setting = var("CLIENT_IP_HEADER")
             .filter(|h| !h.is_empty())
             .map(|h| h.to_ascii_lowercase());
+        let client_ip_header = client_ip_setting.clone().filter(|h| h != "direct");
         if let Some(name) = &client_ip_header {
             anyhow::ensure!(
                 axum::http::HeaderName::from_bytes(name.as_bytes()).is_ok(),
                 "CLIENT_IP_HEADER must be a header name"
             );
         }
+
+        let request_limits = match var("REQUEST_LIMITS").map(|v| v.to_ascii_lowercase()).as_deref() {
+            Some("off") => None,
+            None | Some("") | Some("on") => {
+                let scale = match var("REQUEST_LIMITS_SCALE").filter(|v| !v.is_empty()) {
+                    None => 1.0,
+                    Some(v) => v
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|f| f.is_finite() && *f > 0.0 && *f <= 1000.0)
+                        .context("REQUEST_LIMITS_SCALE must be a number above 0 and at most 1000")?,
+                };
+                let mut limits = crate::throttle::Limits::scaled(scale);
+                for class in crate::throttle::Class::ALL {
+                    let name = format!("REQUEST_LIMITS_{}", class.as_str().to_ascii_uppercase());
+                    if let Some(v) = var(&name).filter(|v| !v.is_empty()) {
+                        *limits.rate_mut(class) = parse_rate(&v).with_context(|| {
+                            format!("{name} must be <burst>/<per minute>, two whole numbers from 1 to 1000000")
+                        })?;
+                    }
+                }
+                Some(limits)
+            }
+            Some(_) => anyhow::bail!("REQUEST_LIMITS must be on or off"),
+        };
 
         let ses_access_key_id = var("SES_AWS_ACCESS_KEY_ID").filter(|k| !k.is_empty());
         let ses_secret_access_key = var("SES_AWS_SECRET_ACCESS_KEY").filter(|k| !k.is_empty());
@@ -376,6 +411,11 @@ impl Config {
             "ENVIRONMENT must be one of {}",
             ENVIRONMENTS.join(", ")
         );
+        anyhow::ensure!(
+            environment != "production" || client_ip_setting.is_some(),
+            "CLIENT_IP_HEADER must be set in production: the header in which the hosting layer reports the \
+             visitor's address (for example cf-connecting-ip), or `direct` when visitors connect to this service itself"
+        );
         let allow_demo_seed = match var("ALLOW_DEMO_SEED").as_deref().map(str::trim) {
             None | Some("" | "false") => false,
             Some("true") => true,
@@ -399,6 +439,7 @@ impl Config {
             turnstile_secret: var("TURNSTILE_SECRET_KEY").filter(|k| !k.is_empty()),
             turnstile_verify_url,
             client_ip_header,
+            request_limits,
             ses_access_key_id,
             ses_secret_access_key,
             ses_region,
@@ -444,6 +485,31 @@ impl Config {
     }
 }
 
+/// Refuses a `REQUEST_LIMITS...` setting that is not one of them (a misspelt class would otherwise be ignored).
+fn check_request_limit_names(names: impl Iterator<Item = String>) -> Result<()> {
+    let classes = crate::throttle::Class::ALL.map(|c| format!("REQUEST_LIMITS_{}", c.as_str().to_ascii_uppercase()));
+    let known = |n: &str| n == "REQUEST_LIMITS" || n == "REQUEST_LIMITS_SCALE" || classes.iter().any(|c| c == n);
+    let mut unknown: Vec<String> = names.filter(|n| n.starts_with("REQUEST_LIMITS") && !known(n)).collect();
+    unknown.sort();
+    anyhow::ensure!(
+        unknown.is_empty(),
+        "unknown request limit settings: {}; the settings are REQUEST_LIMITS, REQUEST_LIMITS_SCALE and {}",
+        unknown.join(", "),
+        classes.join(", ")
+    );
+    Ok(())
+}
+
+/// `<burst>/<per minute>`, each a whole number from 1 to 1,000,000.
+fn parse_rate(v: &str) -> Option<crate::throttle::Rate> {
+    let (burst, per_minute) = v.split_once('/')?;
+    let n = |s: &str| s.trim().parse::<u32>().ok().filter(|n| (1..=1_000_000).contains(n));
+    Some(crate::throttle::Rate {
+        burst: n(burst)?,
+        per_minute: n(per_minute)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -455,6 +521,7 @@ mod tests {
             ("DATABASE_URL", "postgres://a"),
             ("AUTH_DATABASE_URL", "postgres://b"),
             ("JWT_SECRET", SECRET),
+            ("CLIENT_IP_HEADER", "direct"),
         ];
         for (name, value) in overrides {
             vars.retain(|(n, _)| n != name);
@@ -515,6 +582,104 @@ mod tests {
             ("CLIENT_IP_HEADER", "bad header"),
         ] {
             assert!(config(&[bad]).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_request_limits_settings() {
+        use crate::throttle::{Class, Limits, Rate};
+        // on by default, at the defaults
+        assert_eq!(config(&[]).unwrap().request_limits, Some(Limits::default()));
+        assert_eq!(
+            config(&[("REQUEST_LIMITS", "ON")]).unwrap().request_limits,
+            Some(Limits::default())
+        );
+        assert_eq!(config(&[("REQUEST_LIMITS", "off")]).unwrap().request_limits, None);
+        assert_eq!(
+            config(&[("REQUEST_LIMITS_SCALE", "2")]).unwrap().request_limits,
+            Some(Limits::scaled(2.0))
+        );
+        // one class set on its own, after the scale
+        let c = config(&[
+            ("REQUEST_LIMITS_SCALE", "2"),
+            ("REQUEST_LIMITS_USER_NETWORK", "6000/9000"),
+        ])
+        .unwrap();
+        let mut want = Limits::scaled(2.0);
+        *want.rate_mut(Class::UserNetwork) = Rate {
+            burst: 6000,
+            per_minute: 9000,
+        };
+        assert_eq!(c.request_limits, Some(want));
+        // every class has its setting
+        for class in Class::ALL {
+            let name = format!("REQUEST_LIMITS_{}", class.as_str().to_ascii_uppercase());
+            let c = config(&[(name.as_str(), "7/8")]).unwrap();
+            let mut l = c.request_limits.unwrap();
+            assert_eq!(
+                *l.rate_mut(class),
+                Rate {
+                    burst: 7,
+                    per_minute: 8
+                },
+                "{name}"
+            );
+        }
+        for bad in [
+            ("REQUEST_LIMITS", "yes"),
+            ("REQUEST_LIMITS_SCALE", "0"),
+            ("REQUEST_LIMITS_SCALE", "-1"),
+            ("REQUEST_LIMITS_SCALE", "1001"),
+            ("REQUEST_LIMITS_SCALE", "NaN"),
+            ("REQUEST_LIMITS_SIGN_IN", "30"),
+            ("REQUEST_LIMITS_SIGN_IN", "0/30"),
+            ("REQUEST_LIMITS_SIGN_IN", "30/0"),
+            ("REQUEST_LIMITS_ANON", "a/b"),
+            ("REQUEST_LIMITS_ANON", "1000001/1"),
+        ] {
+            assert!(config(&[bad]).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_misspelt_request_limit_setting_is_refused() {
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>().into_iter();
+        assert!(
+            check_request_limit_names(names(&[
+                "PATH",
+                "REQUEST_LIMITS",
+                "REQUEST_LIMITS_SCALE",
+                "REQUEST_LIMITS_SIGN_OUT",
+                "REQUEST_LIMITS_USER_NETWORK"
+            ]))
+            .is_ok()
+        );
+        let e = check_request_limit_names(names(&["REQUEST_LIMITS_USERNETWORK", "REQUEST_LIMIT_ANON"])).unwrap_err();
+        assert!(e.to_string().contains("REQUEST_LIMITS_USERNETWORK"), "{e}");
+        // REQUEST_LIMIT_ANON (no S) is not one of ours to judge
+        assert!(!e.to_string().contains("REQUEST_LIMIT_ANON"), "{e}");
+        assert!(check_request_limit_names(names(&["REQUEST_LIMITSX"])).is_err());
+    }
+
+    #[test]
+    fn production_must_say_where_the_visitor_s_address_comes_from() {
+        // unset in production: refused, since behind a proxy every visitor would share one allowance
+        assert!(config(&[("CLIENT_IP_HEADER", "")]).is_err());
+        assert!(config(&[("CLIENT_IP_HEADER", ""), ("ENVIRONMENT", "production")]).is_err());
+        // `direct`: the connection's own address
+        let c = config(&[("CLIENT_IP_HEADER", "Direct")]).unwrap();
+        assert_eq!(c.client_ip_header, None);
+        assert_eq!(
+            config(&[("CLIENT_IP_HEADER", "x-forwarded-for")])
+                .unwrap()
+                .client_ip_header
+                .as_deref(),
+            Some("x-forwarded-for")
+        );
+        // outside production unset is fine
+        for env in ["staging", "preview", "development", "test"] {
+            let c = config(&[("CLIENT_IP_HEADER", ""), ("ENVIRONMENT", env)]).unwrap();
+            assert_eq!(c.client_ip_header, None, "{env}");
         }
     }
 

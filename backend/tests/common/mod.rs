@@ -50,6 +50,8 @@ pub fn config() -> Config {
         turnstile_secret: None,
         turnstile_verify_url: protectorcare_api::config::DEFAULT_TURNSTILE_VERIFY_URL.into(),
         client_ip_header: None,
+        // off in tests: the tests that pin the limits turn them on with their own numbers
+        request_limits: None,
         ses_access_key_id: None,
         ses_secret_access_key: None,
         ses_region: "ap-southeast-2".into(),

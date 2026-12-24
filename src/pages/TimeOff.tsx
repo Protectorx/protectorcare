@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { RowCapNotice } from "@/components/RowCapNotice";
+import { fetchAllRows, LIST_MAX_ROWS } from "@/lib/paged-query";
 import { Plus, Loader2, CalendarDays, Download } from "lucide-react";
 import { onLeaveApproved } from "@/lib/automations/timeoff-attendance";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -59,11 +61,14 @@ export default function TimeOff() {
     enabled: !!tenant,
   });
 
-  const { data: leaves = [], isLoading } = useQuery({
-    queryKey: ["leave_requests"],
-    queryFn: async () => { const { data, error } = await supabase.from("leave_requests").select("*, employees(full_name)").eq("tenant_id", tenant!.id).order("created_at", { ascending: false }); if (error) throw error; return data || []; },
+  // its own key under "leave_requests" (HR's short list shares the prefix, not the shape); the newest LIST_MAX_ROWS,
+  // a page at a time (SEC4)
+  const { data: listed, isLoading } = useQuery({
+    queryKey: ["leave_requests", "list"],
+    queryFn: () => fetchAllRows<any>((from, to) => supabase.from("leave_requests").select("*, employees(full_name)").eq("tenant_id", tenant!.id).order("created_at", { ascending: false }).order("id").range(from, to), { max: LIST_MAX_ROWS, overMax: "truncate" }),
     enabled: !!tenant,
   });
+  const leaves = listed?.rows ?? [];
 
   const createMut = useMutation({
     mutationFn: async (d: LeaveForm) => {
@@ -185,6 +190,9 @@ export default function TimeOff() {
         </DialogContent>
       </Dialog>
 
+      {listed?.truncated && (
+        <RowCapNotice>Showing the newest {LIST_MAX_ROWS.toLocaleString("en-AU")} leave requests only; the export covers these.</RowCapNotice>
+      )}
       {leaves.length === 0 ? (
         <EmptyState icon={CalendarDays} title="No leave requests" description="Create leave requests for your team." actionLabel="New Request" onAction={() => setIsOpen(true)} />
       ) : (

@@ -265,10 +265,22 @@ export default class FakeDexie {
     await fn({ table: (name: string) => this.table(name) });
   }
 
+  /** The read-write transactions, one after another: IndexedDB runs overlapping read-write transactions in turn, so
+   *  one never sees another's half-done work (the app never nests them). Read-only ones run at once. */
+  private rwQueue: Promise<unknown> = Promise.resolve();
+
   async transaction(mode: string, ...args: unknown[]) {
     const fn = args[args.length - 1] as () => unknown;
-    fakeHooks.onTransaction?.(mode);
-    return fn();
+    if (mode !== "rw" && mode !== "readwrite") {
+      fakeHooks.onTransaction?.(mode);
+      return fn();
+    }
+    const run = this.rwQueue.then(() => {
+      fakeHooks.onTransaction?.(mode);
+      return fn();
+    });
+    this.rwQueue = run.catch(() => undefined);
+    return run;
   }
 
   /** Drop every row (a fresh device). */

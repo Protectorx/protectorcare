@@ -1060,9 +1060,10 @@ async fn list(
     Path(bucket): Path<String>,
     Json(body): Json<ListRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    Store::of(&state).ok_or(not_set_up())?;
-    // Nothing in the app lists files signed out, and a listing is the costliest thing here to ask for.
+    // Nothing in the app lists files signed out, and a listing is the costliest thing here to ask for. Who is asking
+    // first: an anonymous caller is refused the same whether or not storage is set up.
     caller.require_signed_in()?;
+    Store::of(&state).ok_or(not_set_up())?;
     if !plain_bucket(&bucket) {
         return Err(not_found());
     }
