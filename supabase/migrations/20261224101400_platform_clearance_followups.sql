@@ -15,9 +15,10 @@
 -- 2. An organisation under the platform's umbrella counts unless its own NDIS registration is verified. Before, an
 --    organisation that declared itself 'registered' (which its own admin can do, unverified) dropped out of the rule
 --    while still claiming through Protector & Care.
--- 3. A support is aged care only when both its client and the shift say so. Either alone could be edited to get an
---    NDIS participant's support past the rule (the shift's segment by staff, the client's by any member of the
---    organisation), and billing follows the shift's. A booking whose client or segment changes is checked again.
+-- 3. A live booking whose client or segment changes is screened again (the screening trigger also fires on those
+--    columns). Whether a support is aged care stays as in 20261223235300 (_support_is_ndis: the client or the shift
+--    says so): many aged care clients' shifts still carry the default segment 'ndis', so requiring both would refuse
+--    real aged care work. Re-tightening it, after fixing the writers that leave 'ndis' on aged care shifts, is C17C.
 
 -- ── 2. umbrella organisations ─────────────────────────────────────────────────────────────────────────────────────
 -- The 20261223235300 body; only the umbrella clause changes.
@@ -45,21 +46,6 @@ comment on function public._works_through_platform(uuid) is
   'True for a worker who provides NDIS supports through the Protector & Care digital platform: a subcontractor''s worker '
   '(space, provider-linked, or own organisation; not exited), a worker of an organisation under the platform''s umbrella '
   'whose own NDIS registration is not verified, or a worker platform staff marked (employees.platform_worker).';
-
--- ── 3. aged care only when both say so ────────────────────────────────────────────────────────────────────────────
--- _segment is the shift's own segment (NULL where there is no shift: then the client's decides).
-create or replace function public._support_is_ndis(_client uuid, _segment text)
-returns boolean language sql stable security definer set search_path to 'public', 'pg_catalog' as $$
-  with aged(v) as (values ('aged_care'), ('agedcare'), ('aged-care'), ('aged care'), ('hcp'), ('sah'),
-                          ('support_at_home'), ('support-at-home'), ('support at home'))
-  select not (
-    exists (select 1 from public.clients c where c.id = _client and lower(btrim(c.segment)) in (select v from aged))
-    and (_segment is null or lower(btrim(_segment)) in (select v from aged)));
-$$;
-revoke all on function public._support_is_ndis(uuid, text) from public, anon, authenticated;
-comment on function public._support_is_ndis(uuid, text) is
-  'True unless both the client''s segment and the shift''s own segment (when given) are aged care spellings. Either '
-  'alone can be edited, so neither alone takes a support out of the platform clearance rule.';
 
 -- ── 1. supports recorded after the fact ───────────────────────────────────────────────────────────────────────────
 -- The platform rule for a support already delivered on _on, by the clearance in force that day: the screening

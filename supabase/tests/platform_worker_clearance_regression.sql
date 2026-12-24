@@ -33,9 +33,9 @@
 --       refused after it, refused once the recorded clearance expired, refused before a later clearance when
 --       something contrary was on record by then, allowed before a late-entered one with nothing on record;
 --       a check-in row does not stand in for it; an approved timesheet follows the day, a live check-in today's
---       record; an umbrella organisation counts unless its registration is verified; aged care only when both the
---       client and the shift say so (T5, T15-T15c), and a booking moved to an NDIS client or re-marked is screened
---       again (T20-T21)
+--       record; an umbrella organisation counts unless its registration is verified; aged care when the client or
+--       the shift says so (T15-T15c, unchanged from C17), and a booking moved to an NDIS client or re-marked NDIS is
+--       screened again (T20-T21)
 --   R   platform_worker_clearance: each organisation's staff see their platform workers and who is not ready; O sees
 --       none; workers and anon are refused
 --   P   the migration's in-place patches apply to functions stored with CRLF line endings (as in production)
@@ -331,32 +331,32 @@ begin
     insert into pw_fail values (coalesce('[T15 an aged care client under another spelling was refused: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:T15 failure (message had a NULL part)]'));
   end;
   insert into pw_res values ('T15');
-  -- C17B: aged care only when both the client and the shift say so. A shift marked aged care for an NDIS participant
-  -- is still an NDIS support (T15b), and so is an aged care client's shift that says NDIS (T15c).
+  -- Aged care when the client or the shift says so (20261223235300; re-tightening it is C17C): a shift marked aged
+  -- care for an NDIS participant (T15b), and an aged care client's shift that still carries the default 'ndis' (T15c),
+  -- are not refused.
   begin
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, segment)
-    values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_marked_ip'), date '2027-01-07', '13:00', '14:00', 'scheduled', 'aged_care');
-    insert into pw_fail values ('[T15b a shift marked aged care got an NDIS participant''s support past the rule]');
+    values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_marked_ip'), date '2027-01-07', '13:00', '14:00', 'scheduled', 'aged_care')
+    returning id into v_shift;
+    insert into pw_ids values ('s_ndis_marked_aged', v_shift);
   exception when others then
-    if sqlstate <> '23514' or sqlerrm not like '%needs a current NDIS worker screening clearance%' then
-      insert into pw_fail values (coalesce('[T15b refused for another reason: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:T15b failure (message had a NULL part)]'));
-    end if;
+    insert into pw_fail values (coalesce('[T15b a shift marked aged care was refused: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:T15b failure (message had a NULL part)]'));
   end;
   insert into pw_res values ('T15b');
   begin
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, segment)
-    values (pg_temp.id('tp'), pg_temp.id('c_aged'), pg_temp.id('e_marked_ip'), date '2027-01-07', '15:00', '16:00', 'scheduled', 'ndis');
-    insert into pw_fail values ('[T15c an NDIS shift was taken out of the rule by its client''s segment alone]');
+    values (pg_temp.id('tp'), pg_temp.id('c_aged'), pg_temp.id('e_marked_ip'), date '2027-01-07', '15:00', '16:00', 'scheduled', 'ndis')
+    returning id into v_shift;
+    insert into pw_ids values ('s_aged_default_ndis', v_shift);
   exception when others then
-    if sqlstate <> '23514' or sqlerrm not like '%needs a current NDIS worker screening clearance%' then
-      insert into pw_fail values (coalesce('[T15c refused for another reason: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:T15c failure (message had a NULL part)]'));
-    end if;
+    insert into pw_fail values (coalesce('[T15c an aged care client''s shift with the default segment was refused: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:T15c failure (message had a NULL part)]'));
   end;
   insert into pw_res values ('T15c');
-  -- A live booking moved to an NDIS client, or re-marked NDIS, is screened again.
+  -- C17B: a live booking moved to an NDIS participant, or re-marked NDIS, so that neither says aged care any more, is
+  -- screened again.
   begin
-    update public.client_shifts set client_id = pg_temp.id('c_p2') where id = pg_temp.id('s_aged');
-    insert into pw_fail values ('[T20 an aged care booking was moved to an NDIS participant for a worker in process]');
+    update public.client_shifts set client_id = pg_temp.id('c_p2') where id = pg_temp.id('s_aged_default_ndis');
+    insert into pw_fail values ('[T20 a booking was moved to an NDIS participant for a worker in process]');
   exception when others then
     if sqlstate <> '23514' or sqlerrm not like '%needs a current NDIS worker screening clearance%' then
       insert into pw_fail values (coalesce('[T20 refused for another reason: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:T20 failure (message had a NULL part)]'));
@@ -364,8 +364,8 @@ begin
   end;
   insert into pw_res values ('T20');
   begin
-    update public.client_shifts set segment = 'ndis' where id = pg_temp.id('s_aged');
-    insert into pw_fail values ('[T21 an aged care booking was re-marked NDIS for a worker in process]');
+    update public.client_shifts set segment = 'ndis' where id = pg_temp.id('s_ndis_marked_aged');
+    insert into pw_fail values ('[T21 an NDIS participant''s booking was re-marked NDIS for a worker in process]');
   exception when others then
     if sqlstate <> '23514' or sqlerrm not like '%needs a current NDIS worker screening clearance%' then
       insert into pw_fail values (coalesce('[T21 refused for another reason: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:T21 failure (message had a NULL part)]'));
