@@ -380,7 +380,7 @@ export default function ComplianceDocs() {
 
         <footer className="border-t bg-card mt-12">
           <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 text-center text-xs text-muted-foreground">
-            © {new Date().getFullYear()} ProtectorCare. All rights reserved.
+            © {new Date().getFullYear()} Protector &amp; Care Advocacy Services Pty Ltd (ProtectorCare). All rights reserved.
             <span className="mx-2">·</span>
             <Link to="/terms" className="hover:text-foreground">Terms</Link>
             <span className="mx-2">·</span>

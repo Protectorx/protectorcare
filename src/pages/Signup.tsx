@@ -17,8 +17,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Loader2, Boxes, CheckCircle } from "lucide-react";
 import { TurnstileWidget, type TurnstileHandle } from "@/components/security/TurnstileWidget";
 import { captchaSatisfied } from "@/lib/turnstile";
+import { TERMS_VERSION } from "@/lib/terms";
 
-const TERMS_VERSION = "v1";
 const PRIVACY_VERSION = "v1";
 
 const signupSchema = z.object({
