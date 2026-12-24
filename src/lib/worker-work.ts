@@ -45,6 +45,38 @@ export function statusTag(st: Status): [string, string] {
   }
 }
 
+// ── timesheet week: what the worker can do with it ───────────────────────────────────────────────
+export type WeekSubmitState =
+  | { kind: "submit" | "resubmit"; text: string }
+  | { kind: "submitted" | "approved" | "blocked"; text: string };
+/** What a worker can do with a week (worker_mobile_submit_timesheet refuses the same cases): the week's
+ *  timesheet status ("open" when there is none); whether the worker is a subcontractor's (their employer pays
+ *  them); whether the week is over (`today` on or after the next Monday); entries still on the phone waiting
+ *  to sync; a manual entry still waiting for a manager; and whether the week has anything to submit. */
+export function weekSubmitState(
+  week: { status: string; review_note: string | null; space_worker?: boolean; entries: Array<{ kind: string; status: string }> },
+  queued: number,
+  weekStart: string,
+  today: string,
+): WeekSubmitState {
+  if (week.space_worker) return { kind: "blocked", text: "Your employer pays you directly, so your timesheets are not submitted here." };
+  if (week.status === "approved") return { kind: "approved", text: "Approved. This week is locked." };
+  if (week.status === "submitted") return { kind: "submitted", text: "Submitted. Waiting for your manager to approve it." };
+  const nextMonday = format(addDays(day(weekStart), 7), "yyyy-MM-dd");
+  if (today < nextMonday) return { kind: "blocked", text: `You can submit this week once it is over, from ${format(day(nextMonday), "EEE d MMM")}.` };
+  if (queued > 0) return { kind: "blocked", text: "Some entries are still on your phone. Connect to the internet so they sync, then submit." };
+  if (week.entries.some((e) => e.kind === "manual" && e.status === "pending")) {
+    return { kind: "blocked", text: "A manual entry is waiting for your manager. You can submit this week once it has been reviewed." };
+  }
+  if (!week.entries.some((e) => e.kind === "check_in" || e.status === "approved")) {
+    return { kind: "blocked", text: "There is nothing to submit for this week." };
+  }
+  if (week.status === "rejected") {
+    return { kind: "resubmit", text: `Returned by your manager${week.review_note ? `: ${week.review_note}` : ""}. Check your entries, then submit again.` };
+  }
+  return { kind: "submit", text: "When the week's entries are right, send them to your manager for approval." };
+}
+
 // ── pay slips ────────────────────────────────────────────────────────────────────────────────────
 interface ShiftLine { dayType?: string; hours?: number; total?: number; amount?: number; overtime?: number; kind?: string; breakdown?: string; annual_leave_hours?: number }
 export interface PayslipDetail {

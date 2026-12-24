@@ -210,6 +210,7 @@ jobs:
             schads_pay_parity_regression.sql \
             worker_payroll_id_regression.sql \
             timesheet_weeks_tenant_time_regression.sql \
+            worker_mobile_submit_timesheet_regression.sql \
             payroll_lock_regression.sql \
             clinical_holiday_writes_regression.sql \
             client_assignments_write_scope_regression.sql \
