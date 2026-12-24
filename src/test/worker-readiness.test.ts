@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateAnnualTax, calculatePAYGTax, calculateWithholding, studyLoanRepayment, type TaxDeclaration } from "@/lib/payg-tax";
+import { calculateWithholding, scheduleOneWithholding, studyLoanComponent, studyLoanRepayment, type TaxDeclaration } from "@/lib/payg-tax";
 import { applySalarySacrifice } from "@/lib/payroll-engine";
 import {
   canSubmit, emptyTaxForm, outstanding, readinessError, taxFormArgs, taxFormProblems, taxSummary, tfnValid,
@@ -52,21 +52,20 @@ describe("TFN declaration form", () => {
 });
 
 describe("withholding from the TFN declaration", () => {
-  it("keeps the old resident calculation when there's no declaration, and flags it", () => {
+  it("uses the resident scale with the tax-free threshold when there's no declaration, and flags it", () => {
     const w = calculateWithholding(1500, 26, null, asOf);
-    expect(w.tax).toBe(calculatePAYGTax(1500, 26));
+    expect(w.tax).toBe(scheduleOneWithholding(1500, "fortnightly", 2));
     expect(w.warning).toBe("no TFN declaration on file");
   });
-  it("resident with the threshold matches the resident calculator", () => {
+  it("resident with the threshold: ATO Schedule 1, scale 2 (from 1 July 2026)", () => {
     const w = calculateWithholding(1500, 26, decl(), asOf);
-    expect(w.tax).toBe(calculatePAYGTax(1500, 26));
+    expect(w.tax).toBe(scheduleOneWithholding(1500, "fortnightly", 2));
     expect(w.warning).toBeNull();
   });
-  it("no threshold taxes from the first dollar", () => {
+  it("no threshold taxes from the first dollar (scale 1)", () => {
     const w = calculateWithholding(500, 26, decl({ claims_tax_free_threshold: false }), asOf);
-    const annual = 500 * 26;
-    expect(w.tax).toBeCloseTo((calculateAnnualTax(annual + 18_200) + annual * 0.02) / 26, 2);
-    expect(w.tax).toBeGreaterThan(calculatePAYGTax(500, 26));
+    expect(w.tax).toBe(scheduleOneWithholding(500, "fortnightly", 1));
+    expect(w.tax).toBeGreaterThan(scheduleOneWithholding(500, "fortnightly", 2));
   });
   it("no TFN quoted withholds 47% (resident) / 45% (foreign)", () => {
     expect(calculateWithholding(1000, 26, decl({ tfn_status: "not_provided" }), asOf).tax).toBe(470);
@@ -74,7 +73,7 @@ describe("withholding from the TFN declaration", () => {
   });
   it("a TFN applied for gets 28 days", () => {
     const applied = decl({ tfn_status: "applied", declared_at: "2026-09-01T00:00:00Z" });
-    expect(calculateWithholding(1000, 26, applied, new Date("2026-09-20T00:00:00Z")).tax).toBe(calculatePAYGTax(1000, 26));
+    expect(calculateWithholding(1000, 26, applied, new Date("2026-09-20T00:00:00Z")).tax).toBe(scheduleOneWithholding(1000, "fortnightly", 2));
     const late = calculateWithholding(1000, 26, applied, new Date("2026-10-15T00:00:00Z"));
     expect(late.tax).toBe(470);
     expect(late.warning).toMatch(/more than 28 days/);
@@ -91,17 +90,18 @@ describe("withholding from the TFN declaration", () => {
     expect(calculateWithholding(1000, 26, decl({ residency: "foreign", claims_tax_free_threshold: false }), asOf).tax).toBe(300);
     expect(calculateWithholding(1000, 26, decl({ residency: "working_holiday", claims_tax_free_threshold: false }), asOf).tax).toBe(150);
   });
-  it("adds study loan repayments above $67,000 a year", () => {
+  it("adds the study loan component above its threshold (ATO Schedule 8; the 2025-26 annual repayment rates kept for earlier pay)", () => {
     expect(studyLoanRepayment(60_000)).toBe(0);
     expect(studyLoanRepayment(77_000)).toBe(1_500);
     expect(studyLoanRepayment(135_000)).toBe(8_700 + 1_700);
     const low = calculateWithholding(1000, 26, decl({ has_study_loan: true }), asOf);
-    expect(low.tax).toBe(calculatePAYGTax(1000, 26));
+    expect(low.tax).toBe(scheduleOneWithholding(1000, "fortnightly", 2));
     const high = calculateWithholding(3500, 26, decl({ has_study_loan: true }), asOf);
-    expect(high.tax).toBeCloseTo(calculatePAYGTax(3500, 26) + Math.round((studyLoanRepayment(91_000) / 26) * 100) / 100, 2);
+    expect(high.tax).toBe(scheduleOneWithholding(3500, "fortnightly", 2) + studyLoanComponent(3500, "fortnightly", true));
+    expect(studyLoanComponent(3500, "fortnightly", true)).toBeGreaterThan(0);
   });
   it("payroll applies the declaration after salary sacrifice", () => {
-    const r = applySalarySacrifice(2000, 10, 0.12, 26, decl({ tfn_status: "not_provided" }));
+    const r = applySalarySacrifice(2000, 10, 0.12, 26, decl({ tfn_status: "not_provided" }), 0, asOf);
     expect(r.taxable).toBe(1800);
     expect(r.tax).toBe(846);
     expect(r.taxWarning).toBe("worker declined to quote a TFN");
