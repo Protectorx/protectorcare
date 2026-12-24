@@ -93,6 +93,9 @@ export async function cacheClients(tenantId: string) {
       .setHeader(AUTH, asSession(who.token)[AUTH]);
     if (error || !data) return;
     await writeOwnCache(who.uid, async (c) => {
+      // the list replaces what was cached: a client the user may no longer read (an assignment ended, or the
+      // narrower clients_select of 20261224204700) leaves the device at the next refresh
+      await c.clients.clear();
       await c.clients.bulkPut(data);
       await c.cacheMeta.put(meta("clients", data.length));
     });

@@ -188,6 +188,16 @@ describe("read caches hold the signed-in user's rows only", () => {
     expect(mentions(await rawCacheRows(), "B-ONLY")).toBe(false);
   });
 
+  it("a refresh replaces the cached clients: one the user may no longer read leaves the device", async () => {
+    signInAs(A);
+    await refreshAllCaches(T);
+    expect((await readOwnCache("clients", A)).map((c) => c.name).sort()).toEqual(["A-ONLY client", "Shared client"]);
+    // the server now shows A only their own client (an assignment ended, or the narrower read rule)
+    serveRows("clients", (as) => (as === A ? [{ id: "c-a", name: "A-ONLY client", status: "active", tenant_id: T }] : []));
+    await refreshAllCaches(T);
+    expect((await readOwnCache("clients", A)).map((c) => c.name)).toEqual(["A-ONLY client"]);
+    expect(mentions(await rawCacheRows(), "Shared client")).toBe(false);
+  });
   it("a sign-out reported only by the auth event (session lost, another tab) empties them too", async () => {
     signInAs(A);
     await refreshAllCaches(T);

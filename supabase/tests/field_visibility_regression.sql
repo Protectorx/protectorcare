@@ -41,6 +41,10 @@ begin
   values (v_tenant, 'FV Participant', 'ndis', 'active',
           'aboriginal', 'Australia', 'full_pension', 'Observes Ramadan')
   returning id into v_client;
+  -- since 20261224204700 a worker reads only a client they care for: the support worker is assigned to this one
+  insert into public.employees (tenant_id, full_name, user_id, is_active) values (v_tenant, 'FV Worker', v_worker, true);
+  insert into public.client_assignments (tenant_id, client_id, employee_id, is_active)
+  select v_tenant, v_client, e.id, true from public.employees e where e.user_id = v_worker;
 
   -- ---- F1: the column grant is genuinely gone ----------------------------
   if exists (select 1 from information_schema.column_privileges
