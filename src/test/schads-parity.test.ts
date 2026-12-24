@@ -50,6 +50,8 @@ const CALC: CalcInput[] = [
   { name: "weekday day shift", rate: FTPT, worked: 7.5, dayType: "weekday", start: "09:00:00", end: "17:00:00" },
   { name: "weekday into evening with overtime", rate: FTPT, worked: 8, dayType: "weekday", start: "14:00:00", end: "22:00:00" },
   { name: "saturday overnight", rate: FTPT, worked: 8, dayType: "saturday", start: "22:00:00", end: "06:00:00" },
+  { name: "public holiday overnight (no loadings)", rate: FTPT, worked: 8, dayType: "public_holiday", start: "22:00:00", end: "06:00:00" },
+  { name: "saturday ending at midnight (no loadings)", rate: FTPT, worked: 8, dayType: "saturday", start: "16:00:00", end: "00:00:00" },
   { name: "sunday short shift (minimum engagement)", rate: FTPT, worked: 1.5, dayType: "sunday", start: "10:00:00", end: "11:30:00" },
   { name: "public holiday long shift (OT ladder)", rate: FTPT, worked: 12, dayType: "public_holiday", start: "08:00:00", end: "20:00:00" },
   { name: "casual on a permanent row (additive 25%)", rate: FTPT, worked: 5, dayType: "weekday", start: "18:00:00", end: "23:00:00", casual: true },

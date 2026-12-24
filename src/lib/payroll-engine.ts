@@ -14,6 +14,7 @@ import { calculateWithholding, type TaxDeclaration } from "@/lib/payg-tax";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { addKmToPayroll } from "@/lib/km-reimbursement";
 import { orThrow, writeOrThrow } from "@/lib/db-result";
+import { localMidnightMs } from "@/lib/payroll-export";
 
 // Australian Superannuation Guarantee rate.
 // FY2025-26 onwards: 12.0% (legislated final step of the SG schedule).
@@ -102,21 +103,44 @@ export async function generateSchadsPayrollRun(
   // embed `client_shifts:shift_id(...)` consumes the FK into the embedded
   // object and does NOT return the scalar. Without it, every sleepover-bands
   // lookup keyed by att.shift_id missed and active hours silently never paid.
+  // The period is the organisation's own days: from local midnight on periodStart to local midnight after
+  // periodEnd. Bare date strings were read by the database as UTC midnight, so for an Australian tenant a
+  // shift before 10:00/11:00 on the first day fell into the previous period and the last day's evening
+  // shifts were left out. A failed read would price every shift in the browser's timezone and drop state
+  // holidays, so it stops the run.
+  const tenantRow = orThrow(await supabase.from("tenants").select("timezone").eq("id", tenantId).maybeSingle(),
+    "the organisation's timezone");
+  const periodTz = (tenantRow as { timezone?: string } | null)?.timezone || "Australia/Sydney";
+  const dayAfterPeriod = new Date(Date.parse(periodEnd) + 86400000).toISOString().slice(0, 10);
+  // Never pay attendance an earlier run already covered. Runs record the instants they covered (covered_from /
+  // covered_to, since 20261223204100); a run made before that covered up to period_end 23:59:59 UTC, which in
+  // Australia is the next Monday 10:00/11:00, so the first run after the change starts there, not at midnight.
+  const earlierRuns = orThrow(await dbUntyped.from("payroll_runs")
+    .select("period_end, covered_to")
+    .eq("tenant_id", tenantId)
+    .lt("period_end", periodStart)
+    .gte("period_end", new Date(Date.parse(periodStart) - 7 * 86400000).toISOString().slice(0, 10)),
+    "the earlier pay runs");
+  const coveredUntilMs = Math.max(0, ...((earlierRuns ?? []) as Array<{ period_end: string; covered_to: string | null }>)
+    .map((r) => (r.covered_to ? Date.parse(r.covered_to) : Date.parse(`${r.period_end}T23:59:59Z`) + 1000)));
+  const periodFromMs = Math.max(localMidnightMs(periodStart, periodTz), coveredUntilMs);
+  const periodFromIso = new Date(periodFromMs).toISOString();
+  const periodToIso = new Date(localMidnightMs(dayAfterPeriod, periodTz)).toISOString();
   const [hrRowsRaw, careRowsRaw] = await Promise.all([
     fetchAllRows((from, to) => supabase
       .from("attendances")
       .select(`*, ${empSelect}`)
       .eq("tenant_id", tenantId)
-      .gte("check_in", periodStart)
-      .lte("check_in", periodEnd + "T23:59:59")
+      .gte("check_in", periodFromIso)
+      .lt("check_in", periodToIso)
       .not("check_out", "is", null)
       .order("check_in").range(from, to)),
     fetchAllRows((from, to) => supabase
       .from("client_attendance")
       .select(`employee_id, shift_id, check_in, check_out, worked_hours, is_demo_data, client_shifts:shift_id(is_sleepover, is_broken_shift), ${empSelect}`)
       .eq("tenant_id", tenantId)
-      .gte("check_in", periodStart)
-      .lte("check_in", periodEnd + "T23:59:59")
+      .gte("check_in", periodFromIso)
+      .lt("check_in", periodToIso)
       .not("check_out", "is", null)
       .not("is_demo_data", "is", true) // never pay demo/seeded attendance
       .order("check_in").range(from, to)),
@@ -171,6 +195,30 @@ export async function generateSchadsPayrollRun(
   // Monday activity is weekday-night, not Sunday) — the same banding the
   // claims side uses, so what we pay and what we claim can never diverge.
   const sleepoverBandsByShift = new Map<string, Map<string, SleepoverActiveBands>>();
+  // Only a sleepover shift's EARLIEST PAYABLE attendance record pays it (checked out, with worked hours, not demo
+  // data: the rows a run pays), looked up across all time: a night split over two records that fall in different
+  // pay periods is not paid in both runs. Paged and in chunks of shift ids, so no record is silently cut off.
+  const sleepoverFirstCheckIn = new Map<string, number>();
+  for (let i = 0; i < sleepoverShiftIds.length; i += 200) {
+    const part = sleepoverShiftIds.slice(i, i + 200);
+    let firstRows: Array<{ shift_id: string; check_in: string; check_out: string | null; worked_hours: number | null; is_demo_data: boolean | null }>;
+    try {
+      firstRows = await fetchAllRows((from, to) => dbUntyped
+        .from("client_attendance")
+        .select("id, shift_id, check_in, check_out, worked_hours, is_demo_data")
+        .eq("tenant_id", tenantId)
+        .in("shift_id", part)
+        .order("check_in").order("id").range(from, to));
+    } catch (e) {
+      throw new Error(`Couldn't read the sleepover shifts' attendance: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    for (const r of firstRows) {
+      if (r.check_out == null || !(Number(r.worked_hours) > 0) || r.is_demo_data === true) continue;
+      const t = Date.parse(r.check_in);
+      const cur = sleepoverFirstCheckIn.get(String(r.shift_id));
+      if (Number.isFinite(t) && (cur === undefined || t < cur)) sleepoverFirstCheckIn.set(String(r.shift_id), t);
+    }
+  }
   if (sleepoverShiftIds.length > 0) {
     // A failed read must not pay an active sleepover night as the allowance alone.
     const spRows = orThrow(await dbUntyped
@@ -191,10 +239,6 @@ export async function generateSchadsPayrollRun(
   // derived from the tenant timezone; unknown falls back to nationally-observed holidays only.
   // The range extends one day past the period: the last night's sleepover activity crosses
   // midnight into a date whose holiday status still prices this run.
-  // A failed read would price every shift in the browser's timezone and drop state holidays.
-  const tenantRow = orThrow(await supabase.from("tenants").select("timezone").eq("id", tenantId).maybeSingle(),
-    "the organisation's timezone");
-  const dayAfterPeriod = new Date(Date.parse(periodEnd) + 86400000).toISOString().slice(0, 10);
   const holidays = await fetchHolidayDates(
     jurisdictionFromTimezone((tenantRow as { timezone?: string } | null)?.timezone),
     periodStart, dayAfterPeriod,
@@ -442,14 +486,33 @@ export async function generateSchadsPayrollRun(
     // excess into OT, capped by the daily-OT already booked so we never
     // double-count.
     const hoursByWeek: Record<string, number> = {};
+    // Daily overtime already booked per ISO week: the weekly test only adds what that did not already pay.
+    const otByWeek: Record<string, { first: number; after: number }> = {};
+    // A sleepover is paid once per night (SCHADS cl. 25.7(d): the allowance is "for each night"), and its
+    // active time comes from the shift's device-logged periods, not from the attendance record. A second
+    // attendance record for the same sleepover shift (a worker who clocked out and back in overnight) must not
+    // pay the allowance and the active time again.
+    const sleepoverShiftsPaid = new Set<string>();
+    const duplicateSleepovers: Array<{ shift_id: string; check_in: string; hours: number }> = [];
 
     for (const att of emp.records) {
       const hours = Number(att.worked_hours || 0);
       if (hours <= 0) continue;
-      shiftCount++;
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const isSleepoverAtt = !!(att as any)._sleepover;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const sleepoverShiftId = isSleepoverAtt ? String((att as any).shift_id ?? "") : "";
+      const firstMs = sleepoverShiftId ? sleepoverFirstCheckIn.get(sleepoverShiftId) : undefined;
+      if (sleepoverShiftId && ((firstMs !== undefined && Date.parse(String(att.check_in)) !== firstMs)
+          || sleepoverShiftsPaid.has(sleepoverShiftId))) {
+        // Kept out of `shifts` (every row there prints on the payslip); recorded for the run's reviewers.
+        duplicateSleepovers.push({ shift_id: sleepoverShiftId, check_in: String(att.check_in), hours });
+        continue;
+      }
+      if (sleepoverShiftId) sleepoverShiftsPaid.add(sleepoverShiftId);
+      shiftCount++;
+
       const sleepoverBandsByDate = isSleepoverAtt
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         ? (sleepoverBandsByShift.get(String((att as any).shift_id ?? "")) ?? new Map<string, SleepoverActiveBands>())
@@ -500,6 +563,12 @@ export async function generateSchadsPayrollRun(
           totalGross += result.totalPay;
           totalNormal += result.normalHours;
           totalOT += result.overtimeHours;
+          if (!sleepoverBandsByDate && result.overtimeHours > 0) {
+            const wk = isoWeekKey(checkInDate);
+            const w = (otByWeek[wk] ??= { first: 0, after: 0 });
+            w.first += Math.min(result.overtimeHours, 2);
+            w.after += Math.max(0, result.overtimeHours - 2);
+          }
           shiftBreakdowns.push({
             date: checkInDate,
             hours: sleepoverBandsByDate ? Math.round(sleepoverTotalHours * 100) / 100 : hours,
@@ -547,29 +616,25 @@ export async function generateSchadsPayrollRun(
       }
     }
 
-    // ── Weekly OT correction (SCHADS 38h span) ──────────────────────
-    // Sum weekly excess hours; compare to OT already booked daily.
-    // Top-up only — never reduce — so we err on the side of the worker.
-    // Excess hours are paid at base_first_2h_multiplier (1.5x) of the
-    // employee's default rate; a more precise model would use the
-    // average effective rate of the OT hours.
-    let weeklyExcessHours = 0;
-    for (const w of Object.values(hoursByWeek)) {
-      weeklyExcessHours += Math.max(0, w - 38);
-    }
-    if (weeklyExcessHours > totalOT && emp.schadsLevel > 0) {
-      // Pull the rate again (cheap; cached server-side).
+    // ── Weekly OT (SCHADS 38h) ───────────────────────────────────────
+    // Hours over 38 in a week that daily overtime did not already pay are overtime too. They are already in
+    // totalGross at the rate of their day, so only the overtime PREMIUM is added (SCHADS cl. 28.1: overtime is
+    // paid at time and a half, then double time, in place of the ordinary rate, not on top of it). Worked out
+    // per ISO week, never netted across the pay period. See weeklyOvertimeTopUp.
+    if (emp.schadsLevel > 0 && Object.values(hoursByWeek).some((h) => h > 38)) {
       const rate = await getSchadsRate(tenantId, emp.schadsLevel, emp.schadsPayPoint, { stream: emp.stream, employmentType: emp.employmentType });
       if (rate) {
-        const missingOT = weeklyExcessHours - totalOT;
-        const topup = missingOT * rate.base_hourly_rate * rate.overtime_first_2h_multiplier;
-        totalGross += topup;
-        totalOT += missingOT;
-        shiftBreakdowns.push({
-          adjustment: "weekly_38h_ot_topup",
-          missing_ot_hours: missingOT,
-          topup_amount: Math.round(topup * 100) / 100,
-        });
+        for (const w of weeklyOvertimeTopUp(hoursByWeek, otByWeek, rate, emp.isCasual)) {
+          totalGross += w.amount;
+          totalOT += w.missing;
+          shiftBreakdowns.push({
+            adjustment: "weekly_38h_ot_topup",
+            week: w.week,
+            missing_ot_hours: w.missing,
+            ...(w.retiered > 0 ? { retiered_ot_hours: w.retiered } : {}),
+            topup_amount: w.amount,
+          });
+        }
       }
     }
 
@@ -644,6 +709,7 @@ export async function generateSchadsPayrollRun(
         taxRate: pay.taxable > 0 ? Math.round((tax / pay.taxable) * 10000) / 10000 : 0,
         shifts: shiftBreakdowns,
         ...(payNeedsReview.length ? { pay_needs_review: payNeedsReview } : {}),
+        ...(duplicateSleepovers.length ? { duplicate_sleepover_records: duplicateSleepovers } : {}),
       },
       payNeedsReview,
     });
@@ -683,6 +749,8 @@ export async function generateSchadsPayrollRun(
       run_number: runNumber,
       period_start: periodStart,
       period_end: periodEnd,
+      covered_from: periodFromIso,
+      covered_to: periodToIso,
       status: "draft",
       total_gross: totals.gross,
       total_tax: totals.tax,
@@ -961,6 +1029,54 @@ function isoWeekKey(ymd: string): string {
   return `${date.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
 }
 
+
+/**
+ * The weekly overtime top-up for an ISO week (SCHADS cl. 28.1, award consolidated to 1 Dec 2026): after it,
+ *   - every hour over 38 in the week is paid as overtime, and
+ *   - all but the first 2 of them are paid at double time (one overtime ladder for the week, cl. 28.1(b)),
+ * counting the daily overtime the shifts already paid (`otByWeek`: hours in its first-2-hours tier and after).
+ *   - Hours over 38 that daily overtime did not pay get the premium up to the overtime rate: what is left of
+ *     the week's first 2 overtime hours at overtime_first_2h_multiplier, the rest at
+ *     overtime_after_2h_multiplier, less the ordinary rate already paid (base, plus the additive casual loading
+ *     on a permanent rate row). The old rule added the full 150% on top, paying those hours 250% in all.
+ *   - Where several shifts each paid their own first 2 overtime hours at time and a half, the week can have more
+ *     time-and-a-half hours than its ladder allows: the excess (`retiered`) gets the difference up to double time.
+ * Daily overtime is never reduced, so the week is paid the higher of the per-shift and the per-week ladder.
+ *
+ * Assumes the extra hours were paid at the ordinary weekday rate. Hours that fell on a weekend or public
+ * holiday were already paid at least the overtime rate, so the premium added for them is more than the
+ * award requires, never less.
+ */
+export function weeklyOvertimeTopUp(
+  hoursByWeek: Record<string, number>,
+  otByWeek: Record<string, { first: number; after: number }>,
+  rate: SchadsRate,
+  isCasual: boolean,
+  weeklyOrdinaryHours = 38,
+  casualLoading = 0.25,
+): Array<{ week: string; missing: number; retiered: number; amount: number }> {
+  const cc = isCasual && rate.employment_type !== "casual" ? casualLoading : 0;
+  const prem1 = Math.max(0, rate.overtime_first_2h_multiplier - (1 + cc));
+  const prem2 = Math.max(0, rate.overtime_after_2h_multiplier - (1 + cc));
+  const upgrade = Math.max(0, rate.overtime_after_2h_multiplier - rate.overtime_first_2h_multiplier);
+  const r6 = (v: number) => Math.round(v * 1e6) / 1e6;
+  const out: Array<{ week: string; missing: number; retiered: number; amount: number }> = [];
+  for (const [week, hours] of Object.entries(hoursByWeek).sort(([a], [b]) => a.localeCompare(b))) {
+    const excess = Math.max(0, hours - weeklyOrdinaryHours);
+    const f1 = otByWeek[week]?.first ?? 0;
+    const f2 = otByWeek[week]?.after ?? 0;
+    // Hours over 38 not yet paid as overtime: what is left of the week's first 2 overtime hours, then the rest.
+    const missing = r6(Math.max(0, excess - f1 - f2));
+    const first = r6(Math.min(missing, Math.max(0, Math.min(excess, 2) - f1)));
+    const after = r6(missing - first);
+    // Time-and-a-half hours beyond the week's first 2: raised to double time.
+    const retiered = r6(Math.max(0, Math.max(0, excess - 2) - f2 - after));
+    if (!(missing > 0) && !(retiered > 0)) continue;
+    const amount = Math.round(rate.base_hourly_rate * (first * prem1 + after * prem2 + retiered * upgrade) * 100) / 100;
+    out.push({ week, missing: Math.round(missing * 100) / 100, retiered: Math.round(retiered * 100) / 100, amount });
+  }
+  return out;
+}
 
 /** Voluntary salary-sacrifice choices offered to workers (percent of gross pay). */
 export const SALARY_SACRIFICE_OPTIONS = [0, 5, 10, 20] as const;
