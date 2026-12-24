@@ -358,7 +358,7 @@ export default function Payroll() {
                                 {e.employeeName}
                                 {e.payNeedsReview.length > 0 && (
                                   <span className="block text-[11px] text-warning-emphasis">
-                                    {e.payNeedsReview.reduce((s, x) => s + x.hours, 0).toFixed(1)}h not priced — {e.payNeedsReview[0].reason === "no_schads_level" ? "no SCHADS classification" : "no award rate"}
+                                    {e.payNeedsReview.reduce((s, x) => s + x.hours, 0).toFixed(1)}h not priced — {e.payNeedsReview.some((x) => x.reason === "clock_times_undecided") ? "clock times to decide on the shift's alert" : e.payNeedsReview[0].reason === "no_schads_level" ? "no SCHADS classification" : "no award rate"}
                                   </span>
                                 )}
                                 {typeof e.breakdownJson?.tax_warning === "string" && (
@@ -563,7 +563,7 @@ export default function Payroll() {
                           <p className="font-medium">{unpricedEntries.length} worker(s) have hours that could not be priced</p>
                           <p className="text-xs text-muted-foreground">
                             {unpricedEntries.map((e: any) => `${e.employees?.full_name || "worker"} (${e.breakdown_json.pay_needs_review.reduce((s: number, x: any) => s + Number(x.hours || 0), 0).toFixed(1)}h)`).join(", ")}.
-                            {" "}No rate was guessed. Set their SCHADS classification (or add the award rate), then discard this draft and generate the run again. It can't be approved until then.
+                            {" "}No rate was guessed. Set their SCHADS classification (or add the award rate), or decide the clock times on the shift's "Clock time differs" alert, then discard this draft and generate the run again. It can't be approved until then.
                           </p>
                         </div>
                       </div>

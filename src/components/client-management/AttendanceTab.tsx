@@ -16,7 +16,7 @@ import { ownQueuedWrites, readOwnCache, writeOwnCache } from "@/lib/offline/own-
 import { processSyncQueue } from "@/lib/offline/sync-engine";
 import { SyncStatusBadge } from "@/components/OfflineIndicator";
 import type { CachedAttendance, SyncQueueItem } from "@/lib/offline/db";
-import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 
 type ClientOption = { id: string; name: string };
 type EmployeeOption = { id: string; full_name: string; user_id?: string | null };
@@ -168,24 +168,11 @@ export default function AttendanceTab() {
       await writeOwnCache(uid, (c) => c.attendance.update(recordId, payload));
       if (navigator.onLine) setTimeout(() => processSyncQueue(), 300);
 
-      // Also create/update employee attendance record so hours feed into payroll
-      if (navigator.onLine && workedHours && workedHours > 0 && tenantId) {
-        const employee = employees.find((e) => e.id === record?.employee_id);
-        if (employee) {
-          try {
-            await insertMutation("attendances", {
-              tenant_id: tenantId,
-              employee_id: record!.employee_id,
-              check_in: record!.check_in,
-              check_out: new Date().toISOString(),
-              worked_hours: workedHours,
-              notes: `Client attendance: ${clientName(record!.client_id)}`,
-            });
-          } catch (err) {
-            console.error("Failed to sync client attendance to employee attendance:", err);
-          }
-        }
-      }
+      // NOTE: this used to ALSO insert a mirror row into `attendances` "so hours feed into payroll". The pay run reads
+      // both tables and drops an HR row only when its check-in matches the care row's to the instant, and the care row's
+      // check-in is the server's (SEC7a), or the device's once a manager decides them (SEC7A2), so the mirror could be
+      // paid as well. client_attendance is already a payroll source; the worker portal dropped the same mirror for the
+      // same reason. Do not reintroduce it; see src/test/payroll-attendance-dedupe.test.ts.
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["client_attendance"] });

@@ -415,6 +415,10 @@ begin
     insert into pw_fail values (coalesce('[T9 an aged care check-in was refused: ' || sqlerrm || ']', '[platform_worker_clearance_regression.sql:263 failure (message had a NULL part)]'));
   end;
   insert into pw_res values ('T9');
+  -- T9's check-in is closed again: since 20261225014700 a worker has one open record at a time, and T17 below checks
+  -- the same worker in
+  update public.client_attendance set check_out = check_in + interval '1 hour'
+   where employee_id = pg_temp.id('e_marked_ip') and check_out is null;
   begin
     insert into public.client_attendance (tenant_id, client_id, employee_id, check_in)
     values (pg_temp.id('tp'), pg_temp.id('c_p'), pg_temp.id('e_marked_ok'), timestamptz '2027-01-08 13:00+11');

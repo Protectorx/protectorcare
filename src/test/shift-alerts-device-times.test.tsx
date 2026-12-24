@@ -56,6 +56,16 @@ describe("the clock-time alert", () => {
     expect(screen.queryByRole("button", { name: "Use the device's times" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Use the server's times" })).toBeNull();
   });
+  it("offers no plain Resolve on a clock alert, which would leave the pay held unseen (SEC7A2)", async () => {
+    await renderIt();
+    await screen.findByRole("button", { name: "Use the device's times" });
+    expect(screen.queryByRole("button", { name: /^Resolve/ })).toBeNull();
+  });
+  it("still offers Resolve on other alerts", async () => {
+    h.alerts = [alert("missed_checkin")];
+    await renderIt();
+    expect(await screen.findByRole("button", { name: /^Resolve/ })).toBeTruthy();
+  });
   it("is not offered on another kind of alert", async () => {
     h.alerts = [alert("missed_checkin")];
     await renderIt();

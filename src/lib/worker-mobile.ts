@@ -85,6 +85,10 @@ export function checkInMessage(r: CheckInResult): string | null {
 export function workerMobileError(e: unknown): string {
   const msg = e instanceof Error ? e.message : typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e ?? "");
   if (msg.startsWith("compliance_blocked:")) return `You can't start shifts right now: ${msg.slice("compliance_blocked:".length)}. Contact your coordinator.`;
+  // SEC7A2: one open record at a time (but for a group activity's); the server names the open shift.
+  if (msg.startsWith("checked_in_elsewhere:")) {
+    return `You're still checked in to another shift (${msg.slice("checked_in_elsewhere:".length)}). Clock out of it first, or ask the office to close it.`;
+  }
   if (msg === "location_required") return "Turn on location to check in — this client's visits are checked against their address.";
   if (msg.startsWith("outside_geofence:")) {
     const [, dist, radius] = msg.split(":");

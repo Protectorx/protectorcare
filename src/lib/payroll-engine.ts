@@ -141,7 +141,7 @@ export async function generateSchadsPayrollRun(
       .order("check_in").range(from, to)),
     fetchAllRows((from, to) => supabase
       .from("client_attendance")
-      .select(`employee_id, shift_id, check_in, check_out, worked_hours, is_demo_data, client_shifts:shift_id(is_sleepover, is_broken_shift), ${empSelect}`)
+      .select(`employee_id, shift_id, check_in, check_out, worked_hours, recorded_hours, clock_times_held, is_demo_data, client_shifts:shift_id(is_sleepover, is_broken_shift), ${empSelect}`)
       .eq("tenant_id", tenantId)
       .gte("check_in", periodFromIso)
       .lt("check_in", periodToIso)
@@ -528,6 +528,20 @@ export async function generateSchadsPayrollRun(
     const duplicateSleepovers: Array<{ shift_id: string; check_in: string; hours: number }> = [];
 
     for (const att of emp.records) {
+      // SEC7A2: a record held for its clock times (a check-in or check-out that reached the server more than 10
+      // minutes from the device's time) is not paid until a manager decides its times on the shift's clock alert.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      if ((att as any).clock_times_held === true) {
+        payNeedsReview.push({
+          date: localParts(att.check_in).date,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          hours: Number((att as any).recorded_hours || 0),
+          reason: "clock_times_undecided",
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          shift_id: ((att as any).shift_id as string | null) ?? null,
+        });
+        continue;
+      }
       const hours = Number(att.worked_hours || 0);
       if (hours <= 0) continue;
 

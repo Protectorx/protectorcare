@@ -22,6 +22,10 @@
 -- tenant B does not land. And 886 and 893 (an upsert and an update moving A's record to tenant B's employee), worker_a's
 -- letter changed from y to q: nobody may move their own record to or from their own employee record, which the trigger refuses before the
 -- tie is checked; the staff personas still show the tie's own letter. No other persona's letter changed.
+-- HAND EDIT (20261225014700_attendance_clock_hold): the client_attendance fixture row a2 (¤297¤) is written checked out
+-- (13:00). A worker has one open record at a time (a unique index), and the insert probes' row (¤1018¤) is for the same
+-- employee, so with a2 open the staff personas' 881 K0 and 890 K3 inserts were refused 'u' instead of writing. No
+-- letter changed.
 --
 -- HAND EDIT (20261207100000_childcare_schema_removed; the generator is not in the repository): the childcare segment's
 -- tables are gone, so their fixture rows, their probes (274 of them: 4245 probes = 67920 runs remain; the coverage
@@ -2039,7 +2043,7 @@ insert into mx_row values
   ('public.client_assignments', 'a2', array['id', 'tenant_id', 'client_id', 'employee_id']::text[], array['¤294¤', '¤5¤', '¤23¤', '¤80¤']::text[], false),
   ('public.client_assignments', 'b', array['id', 'tenant_id', 'client_id', 'employee_id']::text[], array['¤295¤', '¤10¤', '¤25¤', '¤83¤']::text[], false),
   ('public.client_attendance', 'a', array['id', 'tenant_id', 'client_id', 'employee_id', 'shift_id', 'check_in']::text[], array['¤296¤', '¤5¤', '¤21¤', '¤77¤', '¤106¤', '((current_date + time ''12:00'') at time zone ''Australia/Sydney'')']::text[], false),
-  ('public.client_attendance', 'a2', array['id', 'tenant_id', 'client_id', 'employee_id', 'shift_id', 'check_in']::text[], array['¤297¤', '¤5¤', '¤23¤', '¤80¤', '¤109¤', '((current_date + time ''12:00'') at time zone ''Australia/Sydney'')']::text[], false),
+  ('public.client_attendance', 'a2', array['id', 'tenant_id', 'client_id', 'employee_id', 'shift_id', 'check_in', 'check_out']::text[], array['¤297¤', '¤5¤', '¤23¤', '¤80¤', '¤109¤', '((current_date + time ''12:00'') at time zone ''Australia/Sydney'')', '((current_date + time ''13:00'') at time zone ''Australia/Sydney'')']::text[], false),
   ('public.client_attendance', 'b', array['id', 'tenant_id', 'client_id', 'employee_id', 'shift_id', 'check_in']::text[], array['¤298¤', '¤10¤', '¤25¤', '¤83¤', '¤111¤', '((current_date + time ''12:00'') at time zone ''Australia/Sydney'')']::text[], false),
   ('public.client_clinical_conflicts', 'a', array['id', 'tenant_id', 'client_id', 'field_path', 'proposed_document_id']::text[], array['¤299¤', '¤5¤', '¤21¤', '''mx-5ba1843df6''::text', '¤288¤']::text[], false),
   ('public.client_clinical_conflicts', 'a2', array['id', 'tenant_id', 'client_id', 'field_path', 'proposed_document_id']::text[], array['¤300¤', '¤5¤', '¤23¤', '''mx-99d83f7843''::text', '¤290¤']::text[], false),
