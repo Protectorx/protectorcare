@@ -31,6 +31,16 @@ export function usePortalContext() {
 
 export const usePortalHome = () => useQuery({ queryKey: ["mp-home", useUid()], queryFn: () => mcall<PortalHome>("mportal_home"), refetchInterval: 30_000 });
 
+// The provider's issued Support at Home monthly statements (program manual ch. 17), newest first; each is opened
+// through mportal_sah_statement_html, the HTML exactly as issued.
+export interface SahPortalStatement {
+  id: string; period_month: string; is_final: boolean; contribution_total: number | string; adjustments_total: number | string;
+  invoice_number: string | null; invoice_total: number | string | null; invoice_type?: string | null; invoice_status: string | null; invoice_due: string | null;
+}
+export const usePortalSahStatements = (enabled: boolean) => useQuery({
+  queryKey: ["mp-sah-statements", useUid()], queryFn: () => mcall<SahPortalStatement[]>("mportal_sah_statements"), enabled,
+});
+
 export interface CareNote { id: string; created_at: string; date: string | null; start: string | null; end: string | null; checked_in_at: string | null; checked_out_at: string | null; service: string | null; worker: string | null; text: string }
 export const usePortalNotes = () => useQuery({ queryKey: ["mp-notes", useUid()], queryFn: () => mcall<CareNote[]>("mportal_notes") });
 
