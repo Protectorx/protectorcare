@@ -45,7 +45,7 @@ describe("register check rules", () => {
 
 const form = (over: Partial<CheckForm> = {}): CheckForm => ({
   searched_name: "Olly Other", checked_on: "2026-12-20", result: "no_record", action_types: [], infringements_checked: true,
-  details: "", next_check_due: "2027-03-20", ...over,
+  details: "", next_check_due: "2027-03-20", register: "ndis_act", in_force: true, ...over,
 });
 describe("the form mirrors the database", () => {
   it("accepts a complete check and refuses what the database refuses", () => {
@@ -133,8 +133,43 @@ describe("register checks panel", () => {
     await waitFor(() => expect(rpc).toHaveBeenCalled());
     expect(rpc).toHaveBeenCalledWith("record_register_check", {
       _subject_kind: "worker", _subject_id: "e1", _searched_name: "Wendy Worker", _checked_on: "2026-12-23", _result: "no_record",
-      _next_check_due: "2027-03-23", _action_types: [], _infringements_checked: false, _details: null, _supersedes: null,
+      _next_check_due: "2027-03-23", _action_types: [], _infringements_checked: false, _details: null, _supersedes: null, _register: "ndis_act", _banning_order_in_force: null,
     });
+  });
+  it("C18: a worker with an aged care banning order in force ranks with a record found", async () => {
+    roles.add("manager");
+    tables.employees = [{ id: "e1", full_name: "Abe Aged" }, { id: "e2", full_name: "Zed Clean" }];
+    tables.register_checks = [
+      check({ id: "c1", employee_id: "e1", next_check_due: "2027-06-01" }),
+      check({ id: "c2", employee_id: "e1", register: "aged_care_act_2024", result: "record_found", action_types: ["banning_order"], details: "Banned", banning_order_in_force: true }),
+      check({ id: "c3", employee_id: "e2", next_check_due: "2027-06-01" }),
+    ];
+    at();
+    await waitFor(() => expect(screen.getByText("Abe Aged")).toBeTruthy());
+    const items = screen.getAllByRole("listitem").map((li) => li.textContent ?? "");
+    expect(items[0]).toMatch(/Abe Aged.*Record found.*Aged Care Act 2024: banning order in force/);
+  });
+  it("C18: records an aged care banning order in force, with only the banning order to choose", async () => {
+    roles.add("company_admin");
+    tables.employees = [{ id: "e1", full_name: "Wendy Worker" }];
+    at();
+    await waitFor(() => expect(screen.getByText("Wendy Worker")).toBeTruthy());
+    expect(screen.getByText("Aged Care Act 2024: not checked")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Record a register check for Wendy Worker" }));
+    fireEvent.click(screen.getByLabelText(/Aged Care Act 2024: aged care Register of banning orders/));
+    expect(screen.getByText("Open the aged care Register of banning orders")).toBeTruthy();
+    expect(screen.queryByLabelText("The infringement notice list was checked too")).toBeNull();
+    fireEvent.click(screen.getByLabelText("A record was found"));
+    expect(screen.queryByLabelText("Compliance notice")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Banning order"));
+    expect((screen.getByLabelText("The banning order is in force") as HTMLButtonElement).getAttribute("data-state")).toBe("checked");
+    fireEvent.change(screen.getByLabelText("What was found"), { target: { value: "Banned from 1 Nov 2026" } });
+    fireEvent.click(screen.getByRole("button", { name: /Save check/ }));
+    await waitFor(() => expect(rpc).toHaveBeenCalled());
+    expect(rpc).toHaveBeenCalledWith("record_register_check", expect.objectContaining({
+      _register: "aged_care_act_2024", _result: "record_found", _action_types: ["banning_order"], _infringements_checked: false,
+      _banning_order_in_force: true,
+    }));
   });
   it("never pre-ticks the infringement list, and never sends details hidden by choosing No record", async () => {
     roles.add("company_admin");

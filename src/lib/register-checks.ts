@@ -36,6 +36,9 @@ export interface RegisterCheck {
   action_types: string[];
   infringements_checked: boolean;
   details: string | null;
+  /** C18: which register (NDIS Act, or the aged care banning orders under the 2024 or 2018 Act). */
+  register?: "ndis_act" | "aged_care_act_2024" | "acqsc_act_2018";
+  banning_order_in_force?: boolean | null;
   next_check_due: string;
   supersedes: string | null;
   recorded_at: string;
@@ -81,6 +84,10 @@ export interface CheckForm {
   infringements_checked: boolean;
   details: string;
   next_check_due: string;
+  /** C18: the register searched; for an aged care register only a banning order can be found. */
+  register: "ndis_act" | "aged_care_act_2024" | "acqsc_act_2018";
+  /** C18: when a banning order was found, whether it is in force (the default). */
+  in_force: boolean;
 }
 
 /** The database's rules, checked first so staff get a plain message. */
@@ -94,6 +101,8 @@ export function validateCheckForm(f: CheckForm, today: string): string | null {
   if (f.result === "record_found" && f.action_types.length === 0) return "Choose the kind of action you found.";
   if (f.result === "record_found" && !f.details.trim()) return "Say what you found (the order, its date and any conditions).";
   if (f.result === "no_record" && f.action_types.length > 0) return "Clear the action types when nothing was found.";
+  if (f.register !== "ndis_act" && f.action_types.some((t) => t !== "banning_order")) return "The aged care register lists banning orders only.";
+  if (f.register !== "ndis_act" && f.infringements_checked) return "The infringement notice list is the NDIS Commission's.";
   if (f.details.length > 2000) return "Keep the details under 2,000 characters.";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f.next_check_due)) return "Choose when to check again.";
   if (f.next_check_due <= f.checked_on) return "The next check must be after this one.";

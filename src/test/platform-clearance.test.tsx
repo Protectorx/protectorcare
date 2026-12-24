@@ -34,6 +34,9 @@ describe("platform clearance rule", () => {
     expect(m.text).toBe("Offer sent to 0 workers. 3 not offered: from 1 January 2027 a worker providing NDIS supports through the"
       + " Protector & Care platform needs a current NDIS worker screening clearance (an application in process is not enough).");
     expect(broadcastResultMessage(null).text).toBe("Offer sent to 0 workers.");
+    // C18: banned workers are held back too, and said so
+    expect(broadcastResultMessage({ offered: 1, held_back: 0, held_back_banned: 1 })).toEqual({
+      text: "Offer sent to 1 worker. 1 not offered: a banning order is in force against them.", heldBack: 1 });
   });
   it("the broadcast dialog shows that message, and the migration returns held_back", () => {
     const dialog = readFileSync(join(process.cwd(), "src/components/schedule/BroadcastDialog.tsx"), "utf8");

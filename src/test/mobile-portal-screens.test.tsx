@@ -7,6 +7,8 @@ import type { PortalContext } from "@/lib/mobile-portal";
 
 let ctx: PortalContext;
 vi.mock("@/components/mobile/PortalLayout", () => ({ usePortal: () => ctx }));
+// The banning order line on a visit card (C18) has its own tests (platform-banning-orders.test.tsx).
+vi.mock("@/components/WorkerBanningChecks", () => ({ default: ({ shiftId }: { shiftId: string }) => <span data-testid="banning">{shiftId}</span> }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { email: "sarah@example.test" }, tenantId: "t1", signOut: vi.fn() }) }));
 
 const today = "2026-08-12";
@@ -65,6 +67,8 @@ describe("participant screens", () => {
     expect(screen.getByText("Plan at a glance")).toBeTruthy();
     expect(screen.getAllByText("Cancel visit").length).toBe(2);
     expect(screen.queryByText(/AI/)).toBeNull();
+    // C18: the banning order results are shown with the worker on the visits
+    expect(screen.getAllByTestId("banning").length).toBeGreaterThan(0);
   });
   it("budget: invoice to approve", () => {
     budgetNow = budget; sahNow = [];
