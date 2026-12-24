@@ -180,14 +180,21 @@ ${inv.notes ? `<div class="section"><div class="section-title">Notes</div><p sty
   return { html: wrap(`Invoice ${inv.invoice_number}`, brand, body), title: `Invoice ${inv.invoice_number}` };
 }
 
-async function carePlanHtml(db: any, id: string, tenantId: string, brand: DocBrand) {
+// Q23: whether the caller may read a participant (clients_select's rule, public._can_read_client), asked with the
+// caller's own token. A record of a participant they may not read prints without the participant: no name, no
+// details, no numbers, no note; the participant's own profile is not printed at all.
+type MayReadClient = (clientId: string | null | undefined) => Promise<boolean>;
+const NO_PII = { ndis_number: null, aged_care_number: null };
+
+async function carePlanHtml(db: any, id: string, tenantId: string, brand: DocBrand, mayRead: MayReadClient) {
   const { data: plan, error } = await db.from("care_plans")
     .select("*, clients(name, date_of_birth, segment, address, city, state, phone, email), care_plan_goals(*), care_plan_supports(*)")
     .eq("id", id).eq("tenant_id", tenantId).single();
   if (error || !plan) throw new Error("Care plan not found or access denied");
 
-  const c = plan.clients || {};
-  const pii = await clientPii(db, plan.client_id); // ndis_number decrypted at render
+  const shown = await mayRead(plan.client_id);
+  const c = shown ? (plan.clients || {}) : {};
+  const pii = shown ? await clientPii(db, plan.client_id) : NO_PII; // ndis_number decrypted at render
   const goals = plan.care_plan_goals || [];
   const supports = plan.care_plan_supports || [];
   const totalBudget = supports.reduce((s: number, x: any) => s + Number(x.allocated_amount || 0), 0);
@@ -236,14 +243,15 @@ async function carePlanHtml(db: any, id: string, tenantId: string, brand: DocBra
   return { html: wrap(`NDIS Care Plan — ${c.name ?? ""}`, brand, body), title: `Care Plan — ${c.name ?? ""}` };
 }
 
-async function incidentHtml(db: any, id: string, tenantId: string, brand: DocBrand) {
+async function incidentHtml(db: any, id: string, tenantId: string, brand: DocBrand, mayRead: MayReadClient) {
   const { data: inc, error } = await db.from("incidents")
     .select("*, clients(name, date_of_birth)")
     .eq("id", id).eq("tenant_id", tenantId).single();
   if (error || !inc) throw new Error("Incident not found or access denied");
 
-  const c = inc.clients || {};
-  const pii = await clientPii(db, inc.client_id); // ndis_number decrypted at render
+  const shown = await mayRead(inc.client_id);
+  const c = shown ? (inc.clients || {}) : {};
+  const pii = shown ? await clientPii(db, inc.client_id) : NO_PII; // ndis_number decrypted at render
   const sevCss = (inc.severity === "high" || inc.severity === "critical") ? "s-red" : inc.severity === "medium" ? "s-yellow" : "s-green";
   const stCss = inc.status === "resolved" ? "s-green" : "s-yellow";
   const isCritical = inc.severity === "high" || inc.severity === "critical";
@@ -276,20 +284,23 @@ ${inc.resolution_notes ? `<div class="section"><div class="section-title">Resolu
   return { html: wrap(`Incident Report — ${c.name ?? "Unknown"}`, brand, body), title: `Incident Report` };
 }
 
-async function shiftReportHtml(db: any, id: string, tenantId: string, brand: DocBrand) {
+async function shiftReportHtml(db: any, id: string, tenantId: string, brand: DocBrand, mayRead: MayReadClient) {
   const { data: shift, error } = await db.from("client_shifts")
     .select("*, clients(name), employees(full_name, position, schads_level)")
     .eq("id", id).eq("tenant_id", tenantId).single();
   if (error || !shift) throw new Error("Shift not found or access denied");
-  const pii = await clientPii(db, shift.client_id); // ndis_number decrypted at render
+  const shown = await mayRead(shift.client_id);
+  const pii = shown ? await clientPii(db, shift.client_id) : NO_PII; // ndis_number decrypted at render
 
   const [{ data: steps }, { data: att }, { data: note }] = await Promise.all([
     db.from("shift_completion_steps").select("*").eq("shift_id", id).order("step_number"),
     db.from("client_attendance").select("*").eq("shift_id", id).maybeSingle(),
-    db.from("client_notes").select("content").eq("tenant_id", tenantId).eq("client_id", shift.client_id).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    shown
+      ? db.from("client_notes").select("content").eq("tenant_id", tenantId).eq("client_id", shift.client_id).order("created_at", { ascending: false }).limit(1).maybeSingle()
+      : Promise.resolve({ data: null }),
   ]);
 
-  const c = shift.clients || {};
+  const c = shown ? (shift.clients || {}) : {};
   const emp = shift.employees || {};
   const stCss = shift.status === "completed" ? "s-green" : shift.status === "in_progress" ? "s-blue" : "s-yellow";
 
@@ -536,12 +547,25 @@ serveWithSentry("print-document", async (req: Request) => {
       | { html: string; title: string }
       | { url: string; title: string };
 
+    // Q23: asked as the caller; an error withholds the participant rather than showing them
+    const mayReadClient: MayReadClient = async (clientId) => {
+      if (!clientId) return false;
+      const { data: may, error: mayErr } = await anon.rpc("_can_read_client", { _client_id: clientId });
+      if (mayErr) log.warn("_can_read_client failed: participant withheld", { msg: mayErr.message });
+      return !mayErr && may === true;
+    };
+
     switch (type) {
       case "invoice":         result = await invoiceHtml(db, id, profile.tenant_id, brand); break;
-      case "care_plan":       result = await carePlanHtml(db, id, profile.tenant_id, brand); break;
-      case "incident_report": result = await incidentHtml(db, id, profile.tenant_id, brand); break;
-      case "shift_report":    result = await shiftReportHtml(db, id, profile.tenant_id, brand); break;
-      case "client_profile":  result = await clientProfileHtml(db, id, profile.tenant_id, brand); break;
+      case "care_plan":       result = await carePlanHtml(db, id, profile.tenant_id, brand, mayReadClient); break;
+      case "incident_report": result = await incidentHtml(db, id, profile.tenant_id, brand, mayReadClient); break;
+      case "shift_report":    result = await shiftReportHtml(db, id, profile.tenant_id, brand, mayReadClient); break;
+      case "client_profile":
+        if (!(await mayReadClient(id))) {
+          return json(404, { error: "not_found", detail: "That record could not be found, or you do not have access to it." });
+        }
+        result = await clientProfileHtml(db, id, profile.tenant_id, brand);
+        break;
       case "client_document":
       case "document_compliance":
         result = await storedDocumentUrl(db, type, id, profile.tenant_id, user.id,

@@ -194,9 +194,10 @@ begin
     perform pg_temp.vr_expect('K ' || who || ' adds a client',
       pg_temp.vr_try(pg_temp.vr(who), format('insert into public.clients (tenant_id, name) values (%L, %L)', t, 'New Client')),
       case who when 'viewer' then 'err:42501' else 'rows:1' end);
+    -- (since 20261224204700 clients_update needs staff, so the viewer's update reaches no row rather than failing)
     perform pg_temp.vr_expect('K ' || who || ' renames the client',
       pg_temp.vr_try(pg_temp.vr(who), format('update public.clients set name = %L where id = %L', 'Val C.', c)),
-      case who when 'viewer' then 'err:42501' else 'rows:1' end);
+      case who when 'viewer' then 'rows:0' else 'rows:1' end);
     perform pg_temp.vr_expect('K ' || who || ' records an allergy through upsert_client_allergy',
       pg_temp.vr_try(pg_temp.vr(who), format('select public.upsert_client_allergy(%L, %L)', c, 'Peanuts')),
       case who when 'viewer' then 'err:42501' else 'rows:1' end);

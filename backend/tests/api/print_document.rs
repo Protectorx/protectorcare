@@ -747,7 +747,8 @@ async fn a_support_worker_prints_only_what_the_policies_show_them_and_never_a_fu
     let o = w.org("Australia/Sydney").await;
     let token = &o.worker.token;
 
-    // the schema lets every member of the organisation read invoices, care plans and client profiles
+    // the schema lets every member of the organisation read invoices and care plans, and a support worker the
+    // profile of a participant they care for (here, one they have a shift with)
     for (kind, id) in [
         ("invoice", o.invoice),
         ("care_plan", o.care_plan),
@@ -1272,6 +1273,14 @@ async fn a_participant_the_organisation_removed_is_still_named_on_their_records(
     let (_, out) = w.print(&o.worker.token, "incident_report", o.incident_mine).await;
     let html = out["html"].as_str().unwrap();
     assert!(html.contains("Sam Participant") && html.contains(NDIS_MASK) && !html.contains(NDIS));
+    // a support worker who never cared for them prints the care plan (care plans are the organisation's) without
+    // the participant: they could not read the participant before the removal either (clients_select, Q23)
+    let stranger = w.person(Some(o.tenant), &["employee"]).await;
+    w.employee(o.tenant, Some(stranger.id), "Sally Stranger").await;
+    let (status, out) = w.print(&stranger.token, "care_plan", o.care_plan).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(out["title"], "Care Plan — ");
+    assert!(!out["html"].as_str().unwrap().contains("Sam Participant"));
     // the removed participant's own profile is not printed: no screen lists them any more
     assert_eq!(
         w.print(&o.manager.token, "client_profile", o.client).await,

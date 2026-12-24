@@ -15,15 +15,21 @@
 //! - Each record and its related rows are read under the row-level policies: staff (`manager`, `company_admin`,
 //!   `platform_admin`) and other members of the organisation read invoices, care plans, client profiles and client
 //!   documents; a support worker (a member with an employee record) only the incidents they reported or are
-//!   assigned to, their own shifts (with their own attendance) and their own compliance rows. The policies narrow
-//!   only members with an employee record: one without (a `viewer`) reads every incident, shift and compliance row.
+//!   assigned to, their own shifts (with their own attendance) and their own compliance rows, and (since Q23,
+//!   `clients_select`) only the participants they care for: a record of another participant prints without the
+//!   participant block. Staff, office readers and auditors read every participant, a coordinator their own. The
+//!   other policies narrow only members with an employee record: one without (a `viewer`) reads every incident,
+//!   shift and compliance row.
 //!   A shift report printed by someone the `employees` policies show no worker's record (auditors, members without
 //!   an employee record) says "Unassigned". A record the caller cannot read is 404 `not_found`, as one that does
 //!   not exist.
 //! - A participant the organisation has removed (`clients.deleted_at`) is hidden by `clients_select` from everyone;
 //!   their care plans, incidents and shifts still name them, as the edge function's pages did: for a record the
-//!   caller can read, that participant is read as the service, in the organisation alone. A removed participant's
-//!   own profile is 404 `not_found` (no screen lists them).
+//!   caller can read, and only when the caller could read that participant were they not removed
+//!   (`_can_read_client`), the participant is read as the service, in the organisation alone. A coordinator's
+//!   link ends with the removal (`_is_client_coordinator` counts live clients only), so a coordinator who is not
+//!   staff prints such a record without them. A removed participant's own profile is 404 `not_found` (no screen
+//!   lists them).
 //! - NDIS and aged-care numbers are decrypted by `decrypt_client_pii`, as the caller: it decrypts only for staff of
 //!   the participant's organisation and records the decryption against the person. Anyone else gets the masked
 //!   number the rest of the app shows (`ndis_number_mask`, `•••• 456`).
@@ -161,8 +167,8 @@ macro_rules! shift_participant {
 }
 
 /// A participant the organisation has removed (`clients.deleted_at`), for a record of theirs the caller can read:
-/// what the page shows of them, their id and their masked numbers. Read as the service, in the organisation alone:
-/// `clients_select` shows every member every participant of the organisation who has not been removed, so this
+/// what the page shows of them, their id and their masked numbers. Read as the service, in the organisation alone,
+/// and only after `_can_read_client` (as the caller) says the caller could read them were they not removed, so this
 /// passes over the removal and nothing else.
 macro_rules! removed_participant {
     ($json:expr) => {
@@ -513,7 +519,8 @@ async fn brand(tx: &mut Transaction<'_, Postgres>, who: &Who) -> Result<Brand, s
 
 /// A record, read as the caller (`None` if they cannot read it). A participant the organisation has removed is
 /// hidden from everyone by `clients_select`; the record still names them, as it did on the edge function's page,
-/// so they are read as the service (`removed_participant!`) and the caller's role is given back.
+/// so, when `_can_read_client` (as the caller) allows it, they are read as the service (`removed_participant!`) and
+/// the caller's role is given back.
 async fn record(
     tx: &mut Transaction<'_, Postgres>,
     caller: &Caller,
@@ -553,6 +560,16 @@ async fn record(
         printed,
     };
     if let (None, Some(of_client), Some(removed)) = (record.client, record.of_client, removed) {
+        // only someone who could read this participant were they not removed (staff, office readers, auditors, a
+        // worker who cared for them; not their coordinator, whose link ends with the removal); anyone else prints
+        // the record without them
+        let may_read: bool = sqlx::query_scalar("select public._can_read_client($1)")
+            .bind(of_client)
+            .fetch_one(&mut **tx)
+            .await?;
+        if !may_read {
+            return Ok(Some(record));
+        }
         as_service(tx).await?;
         let found: Option<(Value, Uuid, Option<String>, Option<String>)> = sqlx::query_as(removed)
             .bind(of_client)
