@@ -211,10 +211,8 @@ registerAutomation({
     const { generateInvoicesFromTimesheets, ENTRIES_PER_RUN } = await import("@/lib/automations/timesheets-finance");
     const entryIds = (payload.entry_ids || []) as string[];
     // No invented rate: without an explicit hourly_rate on the event there is nothing to bill at.
+    // all or nothing on the server (SEC18): a refusal throws, with nothing invoiced
     const res = await generateInvoicesFromTimesheets(tenantId, userId, entryIds, Number(payload.hourly_rate));
-    if (res.failed.length > 0) {
-      throw new Error(`Timesheet invoicing failed for ${res.failed.map((f) => `${f.projectName} (${f.error})`).join("; ")}`);
-    }
     if (res.remaining > 0) {
       // a run invoices at most ENTRIES_PER_RUN entries: say so rather than report the rest as done (SEC4)
       throw new Error(`Timesheet invoicing left ${res.remaining} entries for a later run (at most ${ENTRIES_PER_RUN} a run)`);

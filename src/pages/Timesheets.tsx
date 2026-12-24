@@ -163,30 +163,27 @@ export default function Timesheets() {
     if (!(rate > 0)) { toast.error("Enter the hourly rate to bill"); return; }
     setInvoicing(true);
     try {
+      // one server-side transaction (SEC18): either every invoice is created with its entries marked, or it throws
+      // with the reason and nothing was invoiced
       const res = await generateInvoicesFromTimesheets(tenant.id, user.id, openBillable.map((e: any) => e.id), rate);
-      queryClient.invalidateQueries({ queryKey: ["timesheets"] });
-      queryClient.invalidateQueries({ queryKey: ["invoices"] });
       if (res.created.length > 0) {
         toast.success(`${res.created.length} invoice(s) created from billable time`, {
           description: res.created.map((c) => `${c.invoice_number}: ${c.projectName} (${c.hours}h)`).join(", "),
           action: { label: "View", onClick: () => (window.location.href = "/finance") },
         });
       }
-      if (res.failed.length > 0) {
-        toast.error(`${res.failed.length} invoice(s) were NOT created`, {
-          description: res.failed.map((f) => `${f.projectName}: ${f.error}`).join("; "),
-          duration: 15000,
-        });
-      }
       if (res.remaining > 0) {
         // a run invoices at most ENTRIES_PER_RUN entries (SEC4); the rest wait for the next one
         toast.info(`${res.remaining.toLocaleString("en-AU")} more billable entr${res.remaining === 1 ? "y" : "ies"} to invoice: choose Invoice Billable again`, { duration: 15000 });
       }
-      if (res.created.length === 0 && res.failed.length === 0 && res.remaining === 0) toast.info("No billable time left to invoice");
-      if (res.failed.length === 0 && res.remaining === 0) { setRateOpen(false); setBillRate(""); }
+      if (res.created.length === 0 && res.remaining === 0) toast.info("No billable time left to invoice");
+      if (res.remaining === 0) { setRateOpen(false); setBillRate(""); }
     } catch (e: any) {
-      toast.error(e?.message ?? "Failed to generate invoices");
+      toast.error(e?.message ?? "Failed to generate invoices", { duration: 15000 });
     } finally {
+      // read the entries again either way: a refusal may mean another run billed some of them
+      queryClient.invalidateQueries({ queryKey: ["timesheets"] });
+      queryClient.invalidateQueries({ queryKey: ["invoices"] });
       setInvoicing(false);
     }
   };

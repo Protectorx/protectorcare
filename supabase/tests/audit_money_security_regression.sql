@@ -452,7 +452,7 @@ begin
   where p.pronamespace = 'public'::regnamespace
     and p.proname in ('bill_my_completed_shift', 'bill_selected_shifts', 'confirm_sales_order', 'receive_purchase_order',
                       'invoice_ndis_claims', 'release_contractor_faults', 'load_sah_classification_budget',
-                      'request_pm_invoice_review', 'tg_keep_last_company_admin')
+                      'request_pm_invoice_review', 'tg_keep_last_company_admin', 'invoice_timesheet_entries')
     and (p.provolatile <> 'v' or not p.prosecdef or not exists (select 1 from unnest(p.proconfig) c where c like 'search_path=%'));
   if v_t is not null then fails := fails || coalesce('[V1 not volatile/definer/search_path: ' || v_t || '] ', '[audit_money_security_regression.sql:457 failure (message had a NULL part)]'); end if;
 

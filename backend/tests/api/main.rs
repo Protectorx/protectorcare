@@ -58,6 +58,7 @@ files!(
     submit_form,
     super_batch,
     throttle,
+    timesheet_invoices,
     transactional,
     trial_plan,
     webhooks,
