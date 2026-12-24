@@ -60,6 +60,9 @@ const ok = <T,>(data: T) => ({ data, isLoading: false, isError: false, refetch: 
 const actions: Record<string, { mutate: ReturnType<typeof vi.fn>; isPending: boolean }> = {};
 const markRead = { mutate: vi.fn() };
 let plan: unknown;
+// P11's calendar link card and video-call list fetch on their own (tested in calendar-feed.test.tsx); stubbed here
+vi.mock("@/components/calendar/TelehealthLinks", () => ({ TelehealthLinks: () => null }));
+vi.mock("@/components/calendar/CalendarFeedCard", () => ({ CalendarFeedCard: () => null }));
 vi.mock("@/hooks/use-mobile-portal", () => ({
   usePortalHome: () => ok({ today: "2026-08-12" }),
   usePortalPlan: () => ok(plan),

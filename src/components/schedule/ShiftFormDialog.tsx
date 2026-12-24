@@ -9,6 +9,7 @@
 // made from the shift are priced national / remote / very remote there, and a place that prices above
 // the participant's address needs a reason (20261223232400_shift_service_location.sql).
 import { orgToday } from "@/lib/org-date";
+import { isTelehealthUrl, telehealthPatch } from "@/lib/calendar-feed";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -65,6 +66,7 @@ const emptyForm = (i?: ShiftFormInitial, s?: ScheduleShift | null) => ({
   start_time: hhmm(s?.start_time, "09:00"),
   end_time: hhmm(s?.end_time, "17:00"),
   notes: s?.notes ?? "",
+  telehealth_url: s?.telehealth_url ?? "",
   // The chosen billing item id — an NDIS support item number OR a Support at Home service code,
   // depending on the client's segment. Mapped to the right client_shifts column at submit.
   billing_item_id: s ? (shiftBillingCode(s) ?? "") : "",
@@ -327,6 +329,7 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
         await insertMutation("client_shifts", {
           id: shiftId, tenant_id: tenantId!, client_id: form.client_id, employee_id: employeeId,
           shift_date: form.shift_date, start_time: form.start_time, end_time: form.end_time, notes: form.notes,
+          telehealth_url: form.telehealth_url.trim() || null,
           is_sleepover: form.is_sleepover, is_broken_shift: form.is_broken_shift,
           // Where the support happens (NDIS). At the participant's address nothing is sent at all,
           // so creating shifts keeps working even before the columns exist.
@@ -352,6 +355,7 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
       const s = shift!;
       const update: Record<string, unknown> = {
         employee_id: employeeId, notes: form.notes, is_sleepover: form.is_sleepover, is_broken_shift: form.is_broken_shift,
+        ...telehealthPatch(s, form.telehealth_url),
         updated_at: new Date().toISOString(),
         ...(timeLocked ? {} : { shift_date: form.shift_date, start_time: form.start_time, end_time: form.end_time }),
         // Only when the scheduler changed it, so an unrelated edit never rewrites the location.
@@ -402,6 +406,7 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
   const missing = !form.client_id ? `Choose the ${cfg.t.person}.` : !form.employee_id ? "Choose a worker, or Vacant to offer it later."
     : !form.shift_date ? "Pick the date."
     : form.start_time && form.start_time === form.end_time ? "Start and end time can't be the same."
+    : form.telehealth_url.trim() && !isTelehealthUrl(form.telehealth_url.trim()) ? "The telehealth link must be an https:// web address."
     : locationProblem ?? planBlocks;
   // The database checks a double-booking only when something is booked: a new shift, or a change of
   // worker, day, hours or billing item. An edit that books nothing (notes, flags) on a shift that already
@@ -488,6 +493,11 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
           </div>
           {timeLocked && <p className="text-xs text-muted-foreground">{timeLocked}</p>}
           <Input placeholder="Notes (optional)" value={form.notes} onChange={(e) => set("notes", e.target.value)} />
+          <Input type="url" inputMode="url" aria-label="Telehealth link" placeholder="Telehealth link, https://... (optional)"
+                 value={form.telehealth_url} onChange={(e) => set("telehealth_url", e.target.value)} />
+          {form.telehealth_url.trim() && !isTelehealthUrl(form.telehealth_url.trim()) && (
+            <p className="text-xs text-destructive">A telehealth link must be an https:// web address.</p>
+          )}
           {!!form.client_id && !!form.shift_date && plans.isSuccess && (
             planCandidates.length > 1 || (form.care_plan_id && !planCandidates.some((p) => p.id === form.care_plan_id)) ? (
               <div>

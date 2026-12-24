@@ -8,6 +8,7 @@
 // min-engagement floor, broken-shift detection), and — if the clinic cancels —
 // the G1 two-rule-set cancellation flow.
 import { orgToday } from "@/lib/org-date";
+import { appointmentTelehealthApi, isTelehealthUrl, telehealthHost } from "@/lib/calendar-feed";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
@@ -62,7 +63,7 @@ export default function ClinicalBookingsTab({ segment }: { segment?: string } = 
   const [cancellingShiftId, setCancellingShiftId] = useState<string | null>(null);
   const [form, setForm] = useState({
     client_id: "", clinic_name: "", practitioner: "", discipline: "physio",
-    clinic_address: "", booking_url: "",
+    clinic_address: "", booking_url: "", telehealth_url: "",
     date: orgToday(), start: "10:00", duration: "60",
     funding_item: "", escort: true, travel_lead: "30", return_travel: "30",
   });
@@ -94,12 +95,37 @@ export default function ClinicalBookingsTab({ segment }: { segment?: string } = 
     enabled: !!tenant,
   });
 
+  // P11: video links are kept apart from the appointment (every login of the organisation reads appointments); the
+  // office reads and sets them through two server functions. Anyone else gets none.
+  const apptIds = appts.map((a) => a.id);
+  const { data: links = {} } = useQuery({
+    queryKey: ["clinical-appointment-links", apptIds],
+    queryFn: () => appointmentTelehealthApi.forAppointments(apptIds).catch(() => ({} as Record<string, string>)),
+    enabled: apptIds.length > 0,
+  });
+  const setLink = useMutation({
+    mutationFn: async ({ id, current }: { id: string; current: string }) => {
+      const next = window.prompt("Video call link (https://). Leave it empty to remove the link.", current);
+      if (next === null) return false;
+      if (next.trim() && !isTelehealthUrl(next.trim())) throw new Error("The telehealth link must be an https:// web address.");
+      await appointmentTelehealthApi.set(id, next.trim() || null);
+      return true;
+    },
+    onSuccess: (changed) => {
+      if (!changed) return;
+      qc.invalidateQueries({ queryKey: ["clinical-appointment-links"] });
+      toast.success("Video call link saved.");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
   const create = useMutation({
     mutationFn: async (handOff: boolean) => {
       if (!form.client_id || !form.clinic_name) throw new Error(`${t.personTitle} and clinic are required`);
+      if (form.telehealth_url.trim() && !isTelehealthUrl(form.telehealth_url.trim())) throw new Error("The telehealth link must be an https:// web address.");
       const start = new Date(`${form.date}T${form.start}:00`);
       const end = new Date(start.getTime() + Math.max(15, Number(form.duration) || 60) * 60000);
-      const { error } = await dbUntyped.from("clinical_appointments").insert({
+      const { data: made, error } = await dbUntyped.from("clinical_appointments").insert({
         tenant_id: tenant!.id, client_id: form.client_id,
         clinic_name: form.clinic_name.trim(), practitioner: form.practitioner || null,
         discipline: form.discipline || null, clinic_address: form.clinic_address || null,
@@ -112,8 +138,15 @@ export default function ClinicalBookingsTab({ segment }: { segment?: string } = 
         travel_lead_minutes: Math.max(0, Number(form.travel_lead) || 30),
         return_travel_minutes: Math.max(0, Number(form.return_travel) || 30),
         created_by: user?.id ?? null,
-      });
+      }).select("id").single();
       if (error) throw new Error(error.message);
+      if (form.telehealth_url.trim()) {
+        try {
+          await appointmentTelehealthApi.set((made as { id: string }).id, form.telehealth_url.trim());
+        } catch (e) {
+          toast.warning(`Saved, but the video call link wasn't: ${(e as Error).message}`);
+        }
+      }
       if (handOff && form.booking_url) window.open(form.booking_url, "_blank", "noopener");
       return handOff;
     },
@@ -245,6 +278,17 @@ export default function ClinicalBookingsTab({ segment }: { segment?: string } = 
               {!a.funded && a.state === "confirmed" && <Badge variant="outline">unfunded</Badge>}
               {a.escort_shift_id && <Badge variant="outline">escort shift</Badge>}
               <span className="ml-auto flex gap-1.5">
+                {isTelehealthUrl(links[a.id]) && (
+                  <Button asChild size="sm" variant="outline" className="h-7 text-xs">
+                    <a href={links[a.id]} target="_blank" rel="noopener noreferrer" title={telehealthHost(links[a.id])}>
+                      <ExternalLink className="h-3 w-3 mr-1" /> Video call
+                    </a>
+                  </Button>
+                )}
+                <Button size="sm" variant="ghost" className="h-7 text-xs" disabled={setLink.isPending}
+                        onClick={() => setLink.mutate({ id: a.id, current: links[a.id] ?? "" })}>
+                  {links[a.id] ? "Change video link" : "Add video link"}
+                </Button>
                 {a.booking_url && a.state === "handed_off" && (
                   <Button size="sm" variant="ghost" className="h-7 text-xs" asChild>
                     <a href={a.booking_url} target="_blank" rel="noopener noreferrer"><ExternalLink className="h-3 w-3 mr-1" /> Clinic page</a>
@@ -302,6 +346,7 @@ export default function ClinicalBookingsTab({ segment }: { segment?: string } = 
             <div className="grid grid-cols-2 gap-3">
               <div><Label>Address</Label><Input value={form.clinic_address} onChange={(e) => setForm((p) => ({ ...p, clinic_address: e.target.value }))} /></div>
               <div><Label>Clinic booking URL</Label><Input value={form.booking_url} onChange={(e) => setForm((p) => ({ ...p, booking_url: e.target.value }))} placeholder="https://…" /></div>
+              <div><Label>Telehealth link (if it is a video appointment)</Label><Input type="url" aria-label="Telehealth link" value={form.telehealth_url} onChange={(e) => setForm((p) => ({ ...p, telehealth_url: e.target.value }))} placeholder="https://…" /></div>
             </div>
             <div>
               <Label>Funding line (therapy item)</Label>

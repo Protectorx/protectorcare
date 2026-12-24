@@ -3,6 +3,7 @@
 // upcoming visits with the notice-window cancellation, the request board, plan at a glance, and for
 // family the wellbeing summary, and a card for forms the provider sent. Family with care-updates-only consent see
 // no money and change nothing.
+import { TelehealthLinks } from "@/components/calendar/TelehealthLinks";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
@@ -47,6 +48,7 @@ export default function ClientHome() {
     <div data-screen-label={family ? "Family home" : "Participant home"}>
       <div style={dateKicker}>{family ? `${clientFirst}’s care · ` : ""}{longDate(h.today)}</div>
       <div style={{ ...h1, marginTop: 4 }}>Hi, {firstName(ctx.name) || "there"}</div>
+      <TelehealthLinks />
 
       {openForms > 0 && (
         <Link to={family ? "/m/f/forms" : "/m/p/forms"} className="card" style={{ display: "block", marginTop: 14, padding: 14, textDecoration: "none", color: "inherit" }}>

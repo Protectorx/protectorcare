@@ -117,6 +117,9 @@ let statement: unknown;
 let statementFail = false;
 const printHtml = vi.fn();
 vi.mock("@/lib/print-html", () => ({ printHtml: (...a: unknown[]) => printHtml(...a) }));
+// P11's calendar link card and video-call list fetch on their own (tested in calendar-feed.test.tsx); stubbed here
+vi.mock("@/components/calendar/TelehealthLinks", () => ({ TelehealthLinks: () => null }));
+vi.mock("@/components/calendar/CalendarFeedCard", () => ({ CalendarFeedCard: () => null }));
 vi.mock("@/hooks/use-mobile-portal", () => ({
   usePortalDocuments: () => (docsFail ? fail() : ok(docs)),
   usePortalAgreement: () => ok(agreement),

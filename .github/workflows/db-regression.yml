@@ -154,6 +154,7 @@ jobs:
             payslip_complete_regression.sql \
             fix_first_hardening_regression.sql \
             roster_flags_regression.sql \
+            calendar_feeds_regression.sql \
             missed_checkin_sick_call_regression.sql \
             postgrest_embed_ambiguity_regression.sql \
             shift_completion_rpc_regression.sql \
