@@ -16,8 +16,9 @@
 --   T  as the owner (past RLS) an approved version's content, status and hazards cannot change and it cannot be
 --      deleted or truncated; a version cannot be inserted approved or for another organisation's client; deleting
 --      the client still removes its assessments when staff or the server deletes it (a one-version series and a
---      superseded-and-archived one) or the server deletes the organisation, not when a worker does; deleting a login
---      that approved one still works
+--      superseded-and-archived one) or the server deletes the organisation; a worker cannot delete a client (since
+--      20261223204000 only staff may), and the cascade run as a worker past that policy is refused by this table's
+--      guard; deleting a login that approved one still works
 --   V  versions: an approved version is not edited; a review copies it into a draft (asked twice, the same draft);
 --      approving the draft supersedes the old version, which keeps its hazards; the worker then sees only the new one
 --   E  bad input is refused: no hazards, a review date past the interval or not after today, a risk after controls
@@ -440,11 +441,14 @@ begin
   end if;
   perform pg_temp.ra_expect('T client three has a current assessment',
     (select count(*)::text from public.client_risk_assessments where client_id = c3 and status = 'approved'), '1');
-  -- the control: a worker may delete a client of the organisation that has none (the clients policies allow it)
-  perform pg_temp.ra_expect('T control: worker one deletes a client with no risk assessment',
-    pg_temp.ra_try(pg_temp.ra('w1'), format('delete from public.clients where id = %L', pg_temp.ra('c6'))), 'rows:1');
-  perform pg_temp.ra_expect('T worker one deletes client three, erasing its approved assessment',
-    pg_temp.ra_try(pg_temp.ra('w1'), format('delete from public.clients where id = %L', c3)), 'err:42501');
+  -- since 20261223204000 only staff hard-delete a client, so a worker's delete reaches no row; the guard is pinned by
+  -- running the cascade as the owner (past the clients policy) with worker one's identity
+  perform pg_temp.ra_expect('T worker one deletes a client with no risk assessment (the clients policy: staff only)',
+    pg_temp.ra_try(pg_temp.ra('w1'), format('delete from public.clients where id = %L', pg_temp.ra('c6'))), 'rows:0');
+  perform pg_temp.ra_expect('T control: as worker one past the clients policy, a client with no assessment goes',
+    pg_temp.ra_owner(format('do $x$ begin perform set_config(''request.jwt.claims'', json_build_object(''sub'', %L, ''role'', ''authenticated'')::text, true); delete from public.clients where id = %L; end $x$', pg_temp.ra('w1'), pg_temp.ra('c6'))), 'rows:0');
+  perform pg_temp.ra_expect('T as worker one past the clients policy, deleting client three is refused (its approved assessment)',
+    pg_temp.ra_owner(format('do $x$ begin perform set_config(''request.jwt.claims'', json_build_object(''sub'', %L, ''role'', ''authenticated'')::text, true); delete from public.clients where id = %L; end $x$', pg_temp.ra('w1'), c3)), 'err:42501');
   perform pg_temp.ra_expect('T the manager deletes client three',
     pg_temp.ra_try(pg_temp.ra('mgr'), format('delete from public.clients where id = %L', c3)), 'rows:1');
   perform pg_temp.ra_expect('T the server deletes client three',
@@ -466,8 +470,8 @@ begin
     pg_temp.ra_owner(format('delete from auth.users where id = %L', pg_temp.ra('apr'))), 'rows:1');
   perform pg_temp.ra_expect('T the manager deletes client four (two linked versions)',
     pg_temp.ra_try(pg_temp.ra('mgr'), format('delete from public.clients where id = %L', pg_temp.ra('c4'))), 'rows:1');
-  perform pg_temp.ra_expect('T worker one deletes client four',
-    pg_temp.ra_try(pg_temp.ra('w1'), format('delete from public.clients where id = %L', pg_temp.ra('c4'))), 'err:42501');
+  perform pg_temp.ra_expect('T as worker one past the clients policy, deleting client four is refused',
+    pg_temp.ra_owner(format('do $x$ begin perform set_config(''request.jwt.claims'', json_build_object(''sub'', %L, ''role'', ''authenticated'')::text, true); delete from public.clients where id = %L; end $x$', pg_temp.ra('w1'), pg_temp.ra('c4'))), 'err:42501');
 
   -- the server deletes a whole organisation that holds an approved assessment
   v := pg_temp.ra_do(pg_temp.ra('mgrc'), pg_temp.ra_save(null, pg_temp.ra('cc'), pg_temp.ra_hazards()));
