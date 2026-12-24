@@ -1,7 +1,18 @@
 /**
- * Australian PAYG Tax Calculator — FY2025-26 Tax Tables
- * Based on ATO marginal tax rates for residents.
- * Annualises the gross pay to determine bracket, then de-annualises.
+ * Australian PAYG withholding.
+ *
+ * From 1 July 2026 (by the date the pay is worked out): the ATO's statements of formulas, each published
+ * 17 June 2026 for payments from 1 July 2026 (read 2026-12-24):
+ *   - Schedule 1, amounts to be withheld:
+ *     https://www.ato.gov.au/tax-rates-and-codes/payg-withholding-schedule-1-statement-of-formulas-for-calculating-amounts-to-be-withheld
+ *   - Schedule 8, study and training support loans components:
+ *     https://www.ato.gov.au/tax-rates-and-codes/schedule-8-statement-of-formulas-for-calculating-study-and-training-support-loans-components
+ *   - Schedule 15, working holiday makers:
+ *     https://www.ato.gov.au/tax-rates-and-codes/schedule-15-tax-table-for-working-holiday-makers
+ * See calculateWithholding and scheduleOneWithholding below.
+ *
+ * Before 1 July 2026: the FY2025-26 calculation kept as it was (calculatePAYGTax and the annualised variants),
+ * which annualises the gross pay to find the bracket and divides back.
  *
  * Bracket boundaries use inclusive lower bounds matching the previous bracket's
  * upper limit so that `(income - bracket.min) * rate` never produces negative
@@ -106,11 +117,18 @@ export interface TaxDeclaration {
 }
 export interface Withholding {
   tax: number;
+  /** Which tables were applied, recorded on the pay run entry ("ATO_SCHEDULES_2026-27" or "PAYG_FY2025-26"). */
+  method: string;
   /** Plain words for the pay run and pay slip ("resident · tax-free threshold · study loan"). */
   basis: string;
   /** Set when payroll should look at this worker's tax before paying (not a pay block). */
   warning: string | null;
+  /** Set when the app's own tables may be out of date for the pay date: a note for the whole run, not the worker. */
+  tablesNotice?: string | null;
 }
+
+/** The run-level notice when a pay date is past the last income year whose schedules are in the app. */
+export const STALE_TABLES_NOTICE = "the ATO's 2027-28 withholding schedules are not in the app yet: the 2026-27 schedules were used";
 
 /** ATO: a TFN applied for has 28 days before the no-TFN rate applies. */
 export const TFN_APPLIED_GRACE_DAYS = 28;
@@ -141,14 +159,28 @@ export function studyLoanRepayment(annualIncome: number): number {
   return 8_700 + (annualIncome - 125_000) * 0.17;
 }
 
-export function calculateWithholding(grossPay: number, periodsPerYear: number, decl: TaxDeclaration | null, asOf: Date = new Date()): Withholding {
+/**
+ * The amount to withhold from one pay, from the worker's TFN declaration.
+ * @param asOf when the pay is worked out (in practice the pay date): from 1 July 2026 the ATO's 2026-27
+ *             schedules apply, before it the FY2025-26 calculation.
+ * @param opts.ytdGross a working holiday maker's payments from this employer earlier in the income year
+ *             (Schedule 15 sets their rate by it; 0 when not given).
+ */
+export function calculateWithholding(grossPay: number, periodsPerYear: number, decl: TaxDeclaration | null, asOf: Date = new Date(),
+  opts: { ytdGross?: number } = {}): Withholding {
+  if (asOf.getTime() >= Date.parse(`${FY2026_START}T00:00:00+10:00`)) return withholding2026(grossPay, periodsPerYear, decl, asOf, opts.ytdGross ?? 0);
+  return withholding2025(grossPay, periodsPerYear, decl, asOf);
+}
+
+/** FY2025-26 (pay worked out before 1 July 2026): kept as it was. */
+function withholding2025(grossPay: number, periodsPerYear: number, decl: TaxDeclaration | null, asOf: Date): Withholding {
   const r2 = (n: number) => Math.round(n * 100) / 100;
   if (!decl) {
     // No declaration on file: withhold as before (resident, threshold) and say so. Whether to move
     // these workers to the no-TFN rate is an owner decision — it would change every existing worker.
-    return { tax: calculatePAYGTax(grossPay, periodsPerYear), basis: "no TFN declaration on file — resident rates with the tax-free threshold assumed", warning: "no TFN declaration on file" };
+    return { tax: calculatePAYGTax(grossPay, periodsPerYear), basis: "no TFN declaration on file — resident rates with the tax-free threshold assumed", warning: "no TFN declaration on file", method: M2025 };
   }
-  if (grossPay <= 0) return { tax: 0, basis: basisOf(decl), warning: null };
+  if (grossPay <= 0) return { tax: 0, basis: basisOf(decl), warning: null, method: M2025 };
 
   const appliedDays = (asOf.getTime() - new Date(decl.tfn_applied_at ?? decl.declared_at).getTime()) / 86_400_000;
   const noTfn = decl.tfn_status === "not_provided" || (decl.tfn_status === "applied" && appliedDays > TFN_APPLIED_GRACE_DAYS);
@@ -157,6 +189,7 @@ export function calculateWithholding(grossPay: number, periodsPerYear: number, d
       tax: r2(grossPay * NO_TFN_RATE[decl.residency]),
       basis: `no TFN quoted — ${Math.round(NO_TFN_RATE[decl.residency] * 100)}% flat`,
       warning: decl.tfn_status === "applied" ? `TFN applied for more than ${TFN_APPLIED_GRACE_DAYS} days ago and still not provided` : "worker declined to quote a TFN",
+      method: M2025,
     };
   }
 
@@ -172,8 +205,111 @@ export function calculateWithholding(grossPay: number, periodsPerYear: number, d
 
   function withLoan(periodTax: number): Withholding {
     const loan = decl!.has_study_loan ? r2(studyLoanRepayment(annual) / periodsPerYear) : 0;
-    return { tax: r2(periodTax + loan), basis: basisOf(decl!), warning: null };
+    return { tax: r2(periodTax + loan), basis: basisOf(decl!), warning: null, method: M2025 };
   }
+}
+
+// ── From 1 July 2026: the ATO's statements of formulas (2026-27) ──────────────────────────────────────
+// Weekly formulas y = a*x - b, where x is the weekly earnings in whole dollars plus 99 cents; each band applies
+// while x is less than its limit. Fortnightly, monthly and quarterly pay go through the weekly equivalent and
+// back, rounding where the schedule says. Coefficients: Schedule 1 (scales 1-3; scale 4 is the no-TFN rate),
+// Schedule 8 (the study and training support loans component), Schedule 15 (working holiday makers).
+
+const FY2026_START = "2026-07-01";
+/** The schedules here are for 2026-27. From this date the ATO's 2027-28 schedules apply, and the pay run is warned. */
+const FY2027_START = "2027-07-01";
+const M2025 = "PAYG_FY2025-26";
+const M2026 = "ATO_SCHEDULES_2026-27";
+type Band = readonly [limit: number, a: number, b: number];
+/** Schedule 1, scale 1: the tax-free threshold not claimed. */
+const S1_SCALE1: readonly Band[] = [[188, 0.15, 0.15], [371, 0.2084, 11.0185], [515, 0.179, 0.1066], [932, 0.3227, 74.1674],
+  [2246, 0.32, 71.6508], [3303, 0.39, 228.8816], [Infinity, 0.47, 493.1893]];
+/** Schedule 1, scale 2: the tax-free threshold claimed (nil below $362 a week). */
+const S1_SCALE2: readonly Band[] = [[362, 0, 0], [538, 0.15, 54.3462], [673, 0.25, 108.2135], [721, 0.17, 54.3473], [865, 0.179, 60.8377],
+  [1282, 0.3227, 185.1935], [2596, 0.32, 181.7319], [3653, 0.39, 363.4627], [Infinity, 0.47, 655.7704]];
+/** Schedule 1, scale 3: foreign residents. */
+const S1_SCALE3: readonly Band[] = [[2596, 0.3, 0.3], [3653, 0.37, 181.7308], [Infinity, 0.45, 474.0385]];
+/** Schedule 8 component: the tax-free threshold claimed, or a foreign resident. */
+const S8_TFT: readonly Band[] = [[1337, 0, 0], [2494, 0.15, 200.5615], [3577, 0.17, 250.4527], [Infinity, 0.1, 0]];
+/** Schedule 8 component: the tax-free threshold not claimed. */
+const S8_NO_TFT: readonly Band[] = [[987, 0, 0], [2144, 0.15, 148.0615], [2727, 0.17, 190.9527], [Infinity, 0.1, 0]];
+/** Schedule 1, scale 4 (no TFN): a flat rate on the earnings, cents ignored in both. */
+const NO_TFN_2026: Record<Residency, number> = { resident: 0.47, foreign: 0.45, working_holiday: 0.45 };
+
+export type PayFrequency = "weekly" | "fortnightly" | "monthly" | "quarterly";
+export function payFrequency(periodsPerYear: number): PayFrequency | null {
+  return periodsPerYear === 52 ? "weekly" : periodsPerYear === 26 ? "fortnightly" : periodsPerYear === 12 ? "monthly" : periodsPerYear === 4 ? "quarterly" : null;
+}
+/** To the nearest dollar, 50 cents up, straight from the unrounded value (the schedules' rule). */
+const nearestDollar = (v: number) => Math.floor(v + 0.5 + 1e-9);
+
+/** The weekly equivalent of a period's earnings, as x: whole dollars plus 99 cents (Schedule 1). */
+export function weeklyEarnings(earnings: number, f: PayFrequency): number {
+  const cents = Math.round(earnings * 100);
+  const weeklyCents = f === "weekly" ? cents
+    : f === "fortnightly" ? cents / 2
+      : f === "monthly" ? ((cents % 100 === 33 ? cents + 1 : cents) * 3) / 13
+        : cents / 13;
+  return Math.floor(weeklyCents / 100) + 0.99;
+}
+function weeklyAmount(x: number, bands: readonly Band[]): number {
+  const [, a, b] = bands.find(([limit]) => x < limit) ?? bands[bands.length - 1];
+  return Math.max(0, nearestDollar(a * x - b));
+}
+function periodAmount(weekly: number, f: PayFrequency): number {
+  return f === "weekly" ? weekly : f === "fortnightly" ? weekly * 2 : f === "monthly" ? nearestDollar((weekly * 13) / 3) : weekly * 13;
+}
+/** Schedule 1: the amount to withhold from one pay (whole dollars), before tax offsets and Medicare levy adjustments. */
+export function scheduleOneWithholding(earnings: number, f: PayFrequency, scale: 1 | 2 | 3): number {
+  if (!(earnings > 0)) return 0;
+  return periodAmount(weeklyAmount(weeklyEarnings(earnings, f), scale === 1 ? S1_SCALE1 : scale === 2 ? S1_SCALE2 : S1_SCALE3), f);
+}
+/** Schedule 8: the study and training support loans component of one pay (whole dollars). */
+export function studyLoanComponent(earnings: number, f: PayFrequency, taxFreeThresholdOrForeign: boolean): number {
+  if (!(earnings > 0)) return 0;
+  return periodAmount(weeklyAmount(weeklyEarnings(earnings, f), taxFreeThresholdOrForeign ? S8_TFT : S8_NO_TFT), f);
+}
+/** Schedule 15: a working holiday maker's withholding, by this employer's payments to them earlier in the income
+ *  year (assumes an employer registered for the working holiday maker rates). */
+export function workingHolidayWithholding(earnings: number, ytdBefore: number, tfnProvided: boolean): number {
+  const x = Math.floor(Math.max(0, earnings));
+  const ytd = Math.floor(Math.max(0, ytdBefore)); // the schedule's columns are in whole dollars
+  const a = !tfnProvided ? 0.45 : ytd < 45001 ? 0.15 : ytd <= 135000 ? 0.3 : ytd <= 190000 ? 0.37 : 0.45;
+  // At the top rate (and with no TFN) cents are ignored in the result; otherwise the nearest dollar.
+  return a === 0.45 ? Math.floor(a * x + 1e-9) : nearestDollar(a * x);
+}
+
+function withholding2026(grossPay: number, periodsPerYear: number, decl: TaxDeclaration | null, asOf: Date, ytdGross: number): Withholding {
+  const w = withholding2026Core(grossPay, periodsPerYear, decl, asOf, ytdGross);
+  if (asOf.getTime() < Date.parse(`${FY2027_START}T00:00:00+10:00`)) return w;
+  return { ...w, tablesNotice: STALE_TABLES_NOTICE };
+}
+
+function withholding2026Core(grossPay: number, periodsPerYear: number, decl: TaxDeclaration | null, asOf: Date, ytdGross: number): Omit<Withholding, "method"> & { method: string } {
+  const f = payFrequency(periodsPerYear);
+  if (!f) throw new Error(`PAYG withholding: pay frequency of ${periodsPerYear} pays a year is not in the ATO schedules (weekly, fortnightly, monthly or quarterly)`);
+  if (!decl) {
+    return { tax: scheduleOneWithholding(grossPay, f, 2), basis: "no TFN declaration on file — resident rates with the tax-free threshold assumed", warning: "no TFN declaration on file", method: M2026 };
+  }
+  if (!(grossPay > 0)) return { tax: 0, basis: basisOf(decl), warning: null, method: M2026 };
+  const appliedDays = (asOf.getTime() - new Date(decl.tfn_applied_at ?? decl.declared_at).getTime()) / 86_400_000;
+  const noTfn = decl.tfn_status === "not_provided" || (decl.tfn_status === "applied" && appliedDays > TFN_APPLIED_GRACE_DAYS);
+  if (noTfn) {
+    const rate = NO_TFN_2026[decl.residency];
+    return {
+      tax: decl.residency === "working_holiday" ? workingHolidayWithholding(grossPay, ytdGross, false) : Math.floor(Math.floor(grossPay) * rate + 1e-9),
+      basis: `no TFN quoted — ${Math.round(rate * 100)}% flat`,
+      warning: decl.tfn_status === "applied" ? `TFN applied for more than ${TFN_APPLIED_GRACE_DAYS} days ago and still not provided` : "worker declined to quote a TFN",
+      method: M2026,
+    };
+  }
+  if (decl.residency === "working_holiday") {
+    // Working holiday makers cannot have a study and training support loan debt (Schedule 15).
+    return { tax: workingHolidayWithholding(grossPay, ytdGross, true), basis: basisOf(decl), warning: null, method: M2026 };
+  }
+  const scale = decl.residency === "foreign" ? 3 : decl.claims_tax_free_threshold ? 2 : 1;
+  const loan = decl.has_study_loan ? studyLoanComponent(grossPay, f, decl.residency === "foreign" || decl.claims_tax_free_threshold) : 0;
+  return { tax: scheduleOneWithholding(grossPay, f, scale) + loan, basis: basisOf(decl), warning: null, method: M2026 };
 }
 
 function basisOf(d: TaxDeclaration): string {
