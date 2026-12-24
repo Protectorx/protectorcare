@@ -20,6 +20,8 @@
 --       office is told how many shifts to reassign; a swap onto them gives the reason; lifting an order is told; a
 --       backdated order does not withdraw offers while a later clean check stands; auditors, ended coordinator
 --       assignments and revoked family access are refused the display
+--   Q   (Q22) a record that is not a banning order in force (a compliance notice, an order no longer in force) only
+--       warns: the worker is still rostered
 --   K   the new predicate is closed to client roles; record_register_check is closed to anon
 
 \set ON_ERROR_STOP on
@@ -91,7 +93,7 @@ begin
   end loop;
   insert into public.user_roles (user_id, role) values (pg_temp.id('admin'), 'company_admin'), (pg_temp.id('mgr'), 'manager');
   foreach k in array array['w_clean', 'w_ndis', 'w_aged', 'w_old', 'w_lapsed', 'w_lifted', 'w_offer', 'w_due',
-                            'w_recheck', 'w_today', 'w_upcoming', 'w_backdated', 'w_corrected']
+                            'w_recheck', 'w_today', 'w_upcoming', 'w_backdated', 'w_corrected', 'w_notice']
   loop
     insert into bo_ids values (k, gen_random_uuid());
   end loop;
@@ -108,7 +110,8 @@ begin
     (pg_temp.id('w_today'), t, 'Tom Today', true),
     (pg_temp.id('w_upcoming'), t, 'Uma Upcoming', true),
     (pg_temp.id('w_backdated'), t, 'Bea Backdated', true),
-    (pg_temp.id('w_corrected'), t, 'Cy Corrected', true);
+    (pg_temp.id('w_corrected'), t, 'Cy Corrected', true),
+    (pg_temp.id('w_notice'), t, 'Nan Noticed', true);
   insert into bo_ids values ('c', gen_random_uuid()), ('s_open', gen_random_uuid());
   insert into public.clients (id, tenant_id, name, segment, status) values (pg_temp.id('c'), t, 'Pat Participant', 'ndis', 'active');
   insert into public.client_shifts (id, tenant_id, client_id, shift_date, start_time, end_time, status)
@@ -455,6 +458,18 @@ begin
   execute 'set constraints public.client_shift_worker_no_overlap immediate';
   alter table public.client_shifts enable trigger trg_client_shifts_completion_date;
   execute 'set constraints public.client_shift_worker_no_overlap deferred';
+  -- B14 (Q22) a record that is not a banning order in force only warns: a worker with a compliance notice, or with a
+  -- banning order no longer in force, is still rostered (owner, 24 December 2026)
+  perform pg_temp.expect('B14 a compliance notice found', pg_temp.bo('admin', pg_temp.chk('w_notice', 'ndis_act', 'record_found', '{compliance_notice}')), 'ok:');
+  begin
+    insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+    values (pg_temp.id('t'), pg_temp.id('c'), pg_temp.id('w_notice'), current_date + 4, '09:00', '10:00', 'scheduled');
+    insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+    values (pg_temp.id('t'), pg_temp.id('c'), pg_temp.id('w_lapsed'), current_date + 4, '11:00', '12:00', 'scheduled');
+  exception when others then
+    insert into bo_fail values (coalesce('[B14b a worker whose record does not block was refused: ' || sqlerrm || ']', '[B14b]'));
+  end;
+  insert into bo_res values ('B14b');
   -- B9 a swap onto a banned worker gives the reason
   insert into bo_res values ('B9');
   v := public._swap_blocker(pg_temp.id('w_ndis'), pg_temp.id('s_open'), null);
@@ -505,7 +520,7 @@ begin
     fails := fails || coalesce(r.msg || ' ', '[platform_banning_orders_regression.sql: failure (message had a NULL part)]');
   end loop;
   select count(*) into n from bo_res;
-  if n < 73 then
+  if n < 75 then
     fails := fails || coalesce('[only ' || n || ' probes ran]', '[platform_banning_orders_regression.sql: probe count (message had a NULL part)]');
   end if;
   if fails is distinct from '' then
