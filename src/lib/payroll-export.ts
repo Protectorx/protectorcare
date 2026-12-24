@@ -24,7 +24,8 @@
 //   - a sleepover shift with more than one attendance row pays one allowance and its logged active
 //     time once (the pay run prices each row, so a second row would pay the night twice);
 //   - hours over 38 in a Monday-to-Sunday week that were not already daily overtime are exported per
-//     week as "weekly overtime top-up" units (the pay run nets the excess across the whole pay period);
+//     week as "weekly overtime top-up" units, the first 2 hours and the rest apart (the pay run does the same
+//     since P14);
 //   - sleepover active time is banded in the organisation's timezone and counted in real elapsed time
 //     (the pay run uses the browser's clock and clock times, which is wrong from another state and on
 //     the nights the clocks change);
@@ -55,6 +56,7 @@ export type PayCategory =
   | "overtime_first_2h"
   | "overtime_after_2h"
   | "weekly_overtime_topup"
+  | "weekly_overtime_topup_after_2h"
   | "sleepover_allowance"
   | "broken_shift_1_break"
   | "broken_shift_2_breaks";
@@ -83,18 +85,21 @@ export const PAY_CATEGORIES: Record<PayCategory, PayCategoryInfo> = {
   public_holiday: { label: "Public holiday hours", group: "penalty", unit: "hours",
     paysAs: "the public holiday rate (SCHADS 250% permanent)", defaultItem: "Public Holiday" },
   evening_loading: { label: "Evening loading hours (18:00-24:00)", group: "loading", unit: "hours",
-    paysAs: "the evening loading only, on top of the hours line (12.5% of the base rate)",
+    paysAs: "the evening loading only, on top of the hours line (12.5% of the base rate); Monday to Friday only",
     defaultItem: "Afternoon Shift Loading" },
   night_loading: { label: "Night loading hours (00:00-06:00)", group: "loading", unit: "hours",
-    paysAs: "the night loading only, on top of the hours line (15% of the base rate)",
+    paysAs: "the night loading only, on top of the hours line (15% of the base rate); Monday to Friday only",
     defaultItem: "Night Shift Loading" },
   overtime_first_2h: { label: "Overtime, first 2 hours", group: "overtime", unit: "hours",
     paysAs: "the overtime rate for the first two hours (150%)", defaultItem: "Overtime 1.5x" },
   overtime_after_2h: { label: "Overtime, after 2 hours", group: "overtime", unit: "hours",
     paysAs: "the overtime rate after two hours (200%)", defaultItem: "Overtime 2.0x" },
   weekly_overtime_topup: { label: "Weekly overtime top-up (over 38h)", group: "overtime", unit: "hours",
-    paysAs: "only the overtime premium: these hours are already in the hours lines above. (ProtectorCare's own pay run currently adds 150% of the base rate for them.)",
+    paysAs: "only the overtime premium for the first 2 hours over 38 in the week (50% of the base rate): these hours are already in the hours lines above",
     defaultItem: "Weekly Overtime Top-up" },
+  weekly_overtime_topup_after_2h: { label: "Weekly overtime top-up (over 38h, after 2 hours)", group: "overtime", unit: "hours",
+    paysAs: "only the overtime premium after the first 2 hours over 38 in the week (100% of the base rate): these hours are already in the hours lines above",
+    defaultItem: "Weekly Overtime Top-up 2.0x" },
   sleepover_allowance: { label: "Sleepover allowance", group: "allowance", unit: "each",
     paysAs: "one sleepover allowance per unit", defaultItem: "Sleepover Allowance" },
   broken_shift_1_break: { label: "Broken shift allowance (1 unpaid break)", group: "allowance", unit: "each",
@@ -148,6 +153,9 @@ export interface CategoriseContext {
   holidays: string[];
   /** Closed and open sleepover active periods by shift id. Open periods are ignored. */
   sleepoverPeriodsByShift: Map<string, Array<{ start_ts: string; end_ts: string | null }>>;
+  /** The earliest attendance check-in of each sleepover shift, across all time: only that record pays the
+   *  sleepover, so a night split over two pay periods is not paid in both (the pay run does the same). */
+  sleepoverFirstCheckIn?: Map<string, string>;
   /** SCHADS disability minimum engagement in hours (default from the rates engine). */
   minEngagementHours?: number;
   /** Ordinary hours per engagement before overtime (the pay run uses 7.6). */
@@ -189,6 +197,27 @@ export function makeLocalParts(timeZone: string): (iso: string) => { date: strin
     const hour = g("hour") === "24" ? "00" : g("hour");
     return { date: `${g("year")}-${g("month")}-${g("day")}`, time: `${hour}:${g("minute")}` };
   };
+}
+
+/**
+ * The instant (epoch ms) a tenant-local date begins: midnight on `ymd` in `timeZone`. Two passes of the
+ * offset, so a date whose offset differs from the instant used to guess it (a daylight-saving change in
+ * between) still lands exactly on local midnight. Australian clocks change at 02:00/03:00, never at midnight.
+ */
+export function localMidnightMs(ymd: string, timeZone: string): number {
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+  });
+  const offset = (ms: number) => {
+    const p = fmt.formatToParts(new Date(ms));
+    const g = (t: string) => Number(p.find((x) => x.type === t)?.value ?? "0");
+    const hour = g("hour") === 24 ? 0 : g("hour");
+    return Date.UTC(g("year"), g("month") - 1, g("day"), hour, g("minute"), g("second")) - Math.floor(ms / 1000) * 1000;
+  };
+  const [y, m, d] = ymd.split("-").map(Number);
+  const wall = Date.UTC(y, (m ?? 1) - 1, d ?? 1);
+  return wall - offset(wall - offset(wall));
 }
 
 /**
@@ -298,13 +327,15 @@ export function categoriseWorker(worker: ExportWorker, ctx: CategoriseContext): 
   };
 
   // Weekly overtime is tested per Monday-to-Sunday week of the tenant-local date, as the pay run
-  // groups it (not per timesheet: the database's timesheet weeks start at midnight UTC).
-  const weeks = new Map<string, { hours: number; dailyOt: number; lastDate: string }>();
+  // groups it (not per timesheet: a timesheet's week may start on any weekday).
+  const weeks = new Map<string, { hours: number; f1: number; f2: number; firstByDate: Map<string, number>; lastDate: string }>();
   const touchWeek = (date: string, hours: number, ot: number) => {
     const k = isoWeekKey(date);
-    const w = weeks.get(k) ?? { hours: 0, dailyOt: 0, lastDate: "" };
+    const w = weeks.get(k) ?? { hours: 0, f1: 0, f2: 0, firstByDate: new Map<string, number>(), lastDate: "" };
     w.hours += hours;
-    w.dailyOt += ot;
+    w.f1 += Math.min(ot, 2);
+    w.f2 += Math.max(0, ot - 2);
+    if (ot > 0) w.firstByDate.set(date, (w.firstByDate.get(date) ?? 0) + Math.min(ot, 2));
     if (date > w.lastDate) w.lastDate = date;
     weeks.set(k, w);
   };
@@ -328,6 +359,12 @@ export function categoriseWorker(worker: ExportWorker, ctx: CategoriseContext): 
 
       if (att.isSleepover) {
         const sid = att.shiftId ?? "";
+        const first = sid ? ctx.sleepoverFirstCheckIn?.get(sid) : undefined;
+        if (sid && first && Date.parse(first) !== Date.parse(att.checkIn)) {
+          warnings.push(`${worker.fullName}: sleepover shift on ${inLocal.date} is paid from its first attendance record, ` +
+            "which is not this one; this record is left out.");
+          continue;
+        }
         if (sid && sleepoverShiftsSeen.has(sid)) {
           warnings.push(`${worker.fullName}: sleepover shift on ${inLocal.date} has more than one attendance record; ` +
             "its allowance and active time are exported once.");
@@ -338,9 +375,13 @@ export function categoriseWorker(worker: ExportWorker, ctx: CategoriseContext): 
         const bandsByDate = sleepoverBandsByDateInZone(sid ? (ctx.sleepoverPeriodsByShift.get(sid) ?? []) : [], ctx.timeZone);
         for (const [date, b] of [...bandsByDate.entries()].sort(([a], [c]) => a.localeCompare(c))) {
           if (!(b.totalHours > 0)) continue;
-          add(date, DAY_TYPE_CATEGORY[getDayType(date, ctx.holidays)], b.totalHours);
-          add(date, "evening_loading", b.eveningHours);
-          add(date, "night_loading", b.nightHours);
+          const dateCat = DAY_TYPE_CATEGORY[getDayType(date, ctx.holidays)];
+          add(date, dateCat, b.totalHours);
+          // Weekend and public holiday rates replace the shift loadings (SCHADS cl. 26.2, 34.2).
+          if (dateCat === "ordinary") {
+            add(date, "evening_loading", b.eveningHours);
+            add(date, "night_loading", b.nightHours);
+          }
           workedTotal += b.totalHours;
           touchWeek(date, b.totalHours, 0);
         }
@@ -360,8 +401,12 @@ export function categoriseWorker(worker: ExportWorker, ctx: CategoriseContext): 
       const topUp = minEng > 0 && hours < minEng ? minEng - hours : 0;
 
       add(date, dayCat, normal + topUp);
-      add(date, "evening_loading", eveningHours * normalRatio);
-      add(date, "night_loading", nightHours * normalRatio);
+      // Weekend and public holiday rates replace the shift loadings (SCHADS cl. 26.2, 34.2), except on a
+      // Saturday or Sunday shift that crosses midnight, as calculateSchadsPay prices it.
+      if (dayCat === "ordinary" || ((dayCat === "saturday" || dayCat === "sunday") && outLocal.time > "00:00" && outLocal.time <= inLocal.time)) {
+        add(date, "evening_loading", eveningHours * normalRatio);
+        add(date, "night_loading", nightHours * normalRatio);
+      }
       add(date, "overtime_first_2h", Math.min(ot, 2));
       add(date, "overtime_after_2h", Math.max(0, ot - 2));
 
@@ -385,13 +430,31 @@ export function categoriseWorker(worker: ExportWorker, ctx: CategoriseContext): 
     if (tier === 2) add(date, "broken_shift_2_breaks", 1);
   }
 
+  // The pay run's weeklyOvertimeTopUp, per ISO week: every hour over 38 is overtime and all but the week's first
+  // 2 of them are double time, counting the daily overtime already exported. Hours over 38 not yet overtime go
+  // to the weekly top-up lines (first-2-hours premium, then after-2-hours premium); time-and-a-half hours beyond
+  // the week's first 2 (several shifts each paying their own first 2) move to double time, latest day first.
+  const r6 = (v: number) => Math.round(v * 1e6) / 1e6;
   for (const w of weeks.values()) {
+    if (!w.lastDate) continue;
     const excess = Math.max(0, w.hours - weekly);
-    const topup = excess - w.dailyOt;
-    if (topup > 0 && w.lastDate) add(w.lastDate, "weekly_overtime_topup", topup);
+    const missing = r6(Math.max(0, excess - w.f1 - w.f2));
+    const first = r6(Math.min(missing, Math.max(0, Math.min(excess, 2) - w.f1)));
+    const after = r6(missing - first);
+    add(w.lastDate, "weekly_overtime_topup", first);
+    add(w.lastDate, "weekly_overtime_topup_after_2h", after);
+    let retiered = r6(Math.max(0, Math.max(0, excess - 2) - w.f2 - after));
+    for (const [date, units] of [...w.firstByDate.entries()].sort(([a], [b]) => b.localeCompare(a))) {
+      if (!(retiered > 0)) break;
+      const move = Math.min(units, retiered);
+      const line = acc.get(`${date}|overtime_first_2h`);
+      if (line) line.units = r6(line.units - move);
+      add(date, "overtime_after_2h", move);
+      retiered = r6(retiered - move);
+    }
   }
 
-  const lines = [...acc.values()].sort((a, b) =>
+  const lines = [...acc.values()].filter((l) => l.units > 1e-9).sort((a, b) =>
     a.date.localeCompare(b.date) || PAY_CATEGORY_ORDER.indexOf(a.category) - PAY_CATEGORY_ORDER.indexOf(b.category));
   return { lines, warnings, workedHours: workedTotal, minEngagementTopUpHours: topUpTotal };
 }

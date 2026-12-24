@@ -352,10 +352,9 @@ describe("sleepover pay per calendar date — the pay side of the anchor-day fix
     ]);
     const r = calculateSleepoverPayByDate(LEVEL_2_1_RATE, byDate, (d) => getDayType(d, []));
     const expected =
-      1.0 * 30.58 * 2.0 +           // Sunday hour
+      1.0 * 30.58 * 2.0 +           // Sunday hour (no evening loading: the Sunday rate replaces it, cl. 26.2)
       0.5 * 30.58 * 1.0 +           // Monday half-hour (weekday — the fix)
-      1.0 * 30.58 * 0.15 +          // evening loading on the pre-midnight hour
-      0.5 * 30.58 * 0.30 +          // night loading on the post-midnight piece
+      0.5 * 30.58 * 0.30 +          // night loading on the post-midnight piece (a weekday)
       58.71;                        // one allowance
     expect(r.totalPay).toBeCloseTo(expected, 2);
     // The pre-fix (anchor-day) figure priced the Monday piece at Sunday ×2.0.
@@ -372,10 +371,8 @@ describe("sleepover pay per calendar date — the pay side of the anchor-day fix
       (d) => (d === "2026-09-07" ? "public_holiday" : getDayType(d, [])),
     );
     const expected =
-      1.0 * 30.58 * 2.0 +           // Sunday hour (evening band)
-      1.0 * 30.58 * 2.5 +           // public-holiday hour after midnight (night band)
-      1.0 * 30.58 * 0.15 +          // evening loading pre-midnight
-      1.0 * 30.58 * 0.30 +          // night loading post-midnight
+      1.0 * 30.58 * 2.0 +           // Sunday hour (evening band; the Sunday rate replaces the loading, cl. 26.2)
+      1.0 * 30.58 * 2.5 +           // public-holiday hour after midnight (night band; cl. 34.2 replaces it too)
       58.71;
     expect(r.totalPay).toBeCloseTo(expected, 2);
   });
