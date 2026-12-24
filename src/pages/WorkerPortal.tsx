@@ -929,7 +929,7 @@ export default function WorkerPortal() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["worker_attendance"] });
       logAuditAction(tenantId, user?.id, "check_in", "client_attendance");
-      toast.success(navigator.onLine ? "Checked in ✓" : "Check-in queued offline");
+      toast.success(navigator.onLine ? "Checked in ✓" : "Check-in queued offline. The time recorded is when it reaches the server; if that is late, your manager checks the time on this device before the shift is paid.");
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -960,7 +960,7 @@ export default function WorkerPortal() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["worker_attendance"] });
       qc.invalidateQueries({ queryKey: ["attendances"] });
-      toast.success(navigator.onLine ? "Checked out" : "Check-out queued offline");
+      toast.success(navigator.onLine ? "Checked out" : "Check-out queued offline. The time recorded is when it reaches the server; if that is late, your manager checks the time on this device before the shift is paid.");
     },
     onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
   });

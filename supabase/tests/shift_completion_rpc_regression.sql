@@ -419,13 +419,22 @@ begin
   select b.starts_at into v_t from public._shift_bounds(pg_temp.sc('fakeclient')) b;
   v := pg_temp.sc_as(w1, format('insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours) values (%L, %L, %L, %L, %L, %L, 3) returning id',
                                 tA, pg_temp.sc('c_none'), pg_temp.sc('e1'), pg_temp.sc('fakeclient'), v_t, v_t + interval '3 hours'));
-  fails := fails || coalesce(pg_temp.sc_re('E1a (setup) the worker writes it', v, '^ok:[0-9a-f-]{36}$'), '[shift_completion_rpc_regression.sql E1a failure (message had a NULL part)]');
+  -- HAND EDIT (20261224151000_attendance_server_clock, SEC7a): a worker can no longer write a closed record (they check
+  -- in, then out, at the server's times), so E1a pins that refusal and the record is written as the owner, for E1.
+  fails := fails || coalesce(pg_temp.sc_re('E1a a worker cannot write a closed record', v, '^err:check_out_separately'), '[shift_completion_rpc_regression.sql E1a failure (message had a NULL part)]');
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+  values (tA, pg_temp.sc('c_none'), pg_temp.sc('e1'), pg_temp.sc('fakeclient'), v_t, v_t + interval '3 hours', 3);
   v := pg_temp.sc_as(w1, format('select public.complete_shift(%L)::text', pg_temp.sc('fakeclient')));
   fails := fails || coalesce(pg_temp.sc_re('E1 a record at another client linked to my shift is not evidence', v, '^err:completion_needs_evidence'), '[shift_completion_rpc_regression.sql E1 failure (message had a NULL part)]');
   v := pg_temp.sc_as(w1, format('insert into public.client_attendance (tenant_id, client_id, employee_id, check_in, check_out, worked_hours) values (%L, %L, %L, now() - interval %L, now() - interval %L, 9) returning id',
                                 tA, pg_temp.sc('c_relink'), pg_temp.sc('e1'), '7 days', '7 days -9 hours'));
-  v := pg_temp.sc_as(w1, format('update public.client_attendance set shift_id = %L where id = %L returning id', pg_temp.sc('relink'), substr(v, 4)));
-  fails := fails || coalesce(pg_temp.sc_re('E2a (setup) the worker re-links it', v, '^ok:[0-9a-f-]{36}$'), '[shift_completion_rpc_regression.sql E2a failure (message had a NULL part)]');
+  -- HAND EDIT (20261224151000, SEC7a): nor a record with no shift, nor move their own record to another shift, so E2a pins
+  -- the refusal and the owner writes the week-old record and re-links it, for E2.
+  fails := fails || coalesce(pg_temp.sc_re('E2a a worker cannot write a closed record with no shift', v, '^err:shift_required'), '[shift_completion_rpc_regression.sql E2a failure (message had a NULL part)]');
+  insert into public.client_attendance (tenant_id, client_id, employee_id, check_in, check_out, worked_hours)
+  values (tA, pg_temp.sc('c_relink'), pg_temp.sc('e1'), now() - interval '7 days', now() - interval '7 days -9 hours', 9);
+  update public.client_attendance set shift_id = pg_temp.sc('relink')
+   where employee_id = pg_temp.sc('e1') and client_id = pg_temp.sc('c_relink') and shift_id is null;
   v := pg_temp.sc_as(w1, format('select public.complete_shift(%L)::text', pg_temp.sc('relink')));
   fails := fails || coalesce(pg_temp.sc_re('E2 a week-old record re-linked to the shift is not evidence', v, '^err:completion_needs_evidence'), '[shift_completion_rpc_regression.sql E2 failure (message had a NULL part)]');
   v := pg_temp.sc_as(w1, format('select public.complete_shift(%L)::text', pg_temp.sc('zero')));
@@ -445,23 +454,31 @@ begin
 
   -- ===================================================================== L: attendance on a completed shift is frozen for workers
   v := pg_temp.sc_as(w1, format('update public.client_attendance set check_out = check_out + interval %L where shift_id = %L returning id', '2 hours', pg_temp.sc('att')));
-  fails := fails || coalesce(pg_temp.sc_re('L1 a worker cannot stretch the attendance of a completed shift', v, '^err:attendance_shift_completed'), '[shift_completion_rpc_regression.sql L1 failure (message had a NULL part)]');
+  -- HAND EDIT (20261224151000, SEC7a): a worker's change to their own record's times or shift is now kept (the
+  -- server's values put back) rather than refused, so L1, L2 and L8 accept either answer, and L1b and L8b pin that
+  -- nothing landed.
+  fails := fails || coalesce(pg_temp.sc_re('L1 a worker cannot stretch the attendance of a completed shift', v, '^(err:attendance_shift_completed|ok:[0-9a-f-]{36})$'), '[shift_completion_rpc_regression.sql L1 failure (message had a NULL part)]');
   v := pg_temp.sc_as(w1, format('update public.client_attendance set shift_id = %L where shift_id = %L returning id', pg_temp.sc('none'), pg_temp.sc('att')));
-  fails := fails || coalesce(pg_temp.sc_re('L2 nor move it to another shift', v, '^err:attendance_shift_completed'), '[shift_completion_rpc_regression.sql L2 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.sc_re('L2 nor move it to another shift', v, '^(err:attendance_shift_completed|ok:[0-9a-f-]{36})$'), '[shift_completion_rpc_regression.sql L2 failure (message had a NULL part)]');
   select b.starts_at into v_t from public._shift_bounds(pg_temp.sc('att')) b;
   v := pg_temp.sc_as(w1, format('insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours) values (%L, %L, %L, %L, %L, %L, 1) returning id',
                                 tA, pg_temp.sc('c_att'), pg_temp.sc('e1'), pg_temp.sc('att'), v_t, v_t + interval '1 hour'));
-  fails := fails || coalesce(pg_temp.sc_re('L3 nor add a record to it', v, '^err:attendance_shift_completed'), '[shift_completion_rpc_regression.sql L3 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.sc_re('L3 nor add a record to it', v, '^err:(attendance_shift_completed|check_out_separately)'), '[shift_completion_rpc_regression.sql L3 failure (message had a NULL part)]');
   v := pg_temp.sc_as(w1, format('delete from public.client_attendance where shift_id = %L returning id', pg_temp.sc('att')));
   fails := fails || coalesce(pg_temp.sc_re('L4 nor delete it', v, '^(err:|ok:$)'), '[shift_completion_rpc_regression.sql L4 failure (message had a NULL part)]');
   select count(*)::text || '/' || sum(worked_hours)::text into v from public.client_attendance where shift_id = pg_temp.sc('att');
   fails := fails || coalesce(pg_temp.sc_eq('L5 the attendance is unchanged', v, '1/1.50'), '[shift_completion_rpc_regression.sql L5 failure (message had a NULL part)]');
+  select count(*) into v_n from public.client_attendance a, public._shift_bounds(pg_temp.sc('att')) b
+   where a.shift_id = pg_temp.sc('att') and a.check_out = b.starts_at + interval '100 minutes';
+  fails := fails || coalesce(pg_temp.sc_eq('L1b the worker''s stretch and move did not land', v_n::text, '1'), '[shift_completion_rpc_regression.sql L1b failure (message had a NULL part)]');
   v := pg_temp.sc_as(mgrA, format('update public.client_attendance set check_out = check_out - interval %L where shift_id = %L returning id', '1 minute', pg_temp.sc('att')));
   fails := fails || coalesce(pg_temp.sc_re('L6 staff still can', v, '^ok:[0-9a-f-]{36}$'), '[shift_completion_rpc_regression.sql L6 failure (message had a NULL part)]');
   v := pg_temp.sc_as(w1, format('update public.client_attendance set check_out = check_in + interval %L, worked_hours = 2 where shift_id = %L and check_out is null returning id', '2 hours', pg_temp.sc('strand')));
   fails := fails || coalesce(pg_temp.sc_re('L7 a worker can still clock out of a record left open on a completed shift', v, '^ok:[0-9a-f-]{36}$'), '[shift_completion_rpc_regression.sql L7 failure (message had a NULL part)]');
   v := pg_temp.sc_as(w1, format('update public.client_attendance set check_out = check_out + interval %L where shift_id = %L returning id', '1 hour', pg_temp.sc('strand')));
-  fails := fails || coalesce(pg_temp.sc_re('L8 but not then stretch it', v, '^err:attendance_shift_completed'), '[shift_completion_rpc_regression.sql L8 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.sc_re('L8 but not then stretch it', v, '^(err:attendance_shift_completed|ok:[0-9a-f-]{36})$'), '[shift_completion_rpc_regression.sql L8 failure (message had a NULL part)]');
+  select count(*) into v_n from public.client_attendance where shift_id = pg_temp.sc('strand') and check_out = now();
+  fails := fails || coalesce(pg_temp.sc_eq('L8b the stretch did not land (the check-out is the server''s, at the clock-out)', v_n::text, '1'), '[shift_completion_rpc_regression.sql L8b failure (message had a NULL part)]');
 
   -- ===================================================================== B: billing follows the evidence
   select b.hours::text into v from public._shift_billable_amount(pg_temp.sc('att')) b;

@@ -376,6 +376,33 @@ describe("replay failures are kept, not lost", () => {
     expect([item.status, item.last_error]).toEqual(["failed", "refused update"]);
   });
 
+  it("a check-out waits while its check-in is not synced, instead of updating no row (SEC7a)", async () => {
+    signInAs(A);
+    await enqueueWrite({ table: "client_attendance", action: "insert", tempId: "att-1", tenantId: T, userId: A,
+      payload: { id: "att-1", tenant_id: T, client_id: "client-1", shift_id: "shift-1", check_in: "2026-12-24T09:00:00Z" } });
+    await enqueueWrite({ table: "client_attendance", action: "update", tempId: "att-1-out", tenantId: T, userId: A,
+      payload: { id: "att-1", check_out: "2026-12-24T11:00:00Z" } });
+    refuseRowsWhere("client_attendance", (r) => r.id === "att-1");
+    await processSyncQueue();
+    const byTemp = async () => Object.fromEntries((await offlineDb.syncQueue.toArray()).map((i) => [i.temp_id, i.status]));
+    expect(await byTemp()).toEqual({ "att-1": "failed", "att-1-out": "pending" });
+    expect(sent().filter((r) => r.table === "client_attendance").map((r) => r.kind)).toEqual(["insert"]);
+    // once the check-in goes through, the check-out follows
+    refuseRowsWhere("client_attendance", null);
+    await processSyncQueue();
+    await processSyncQueue();
+    expect(await byTemp()).toEqual({ "att-1": "synced", "att-1-out": "synced" });
+    expect(sent().filter((r) => r.table === "client_attendance").map((r) => r.kind)).toEqual(["insert", "insert", "update"]);
+  });
+
+  it("an update of a row not queued here is sent as before", async () => {
+    signInAs(A);
+    await enqueueWrite({ table: "client_attendance", action: "update", tempId: "att-2-out", tenantId: T, userId: A,
+      payload: { id: "att-on-server", check_out: "2026-12-24T11:00:00Z" } });
+    await processSyncQueue();
+    expect((await offlineDb.syncQueue.toArray())[0].status).toBe("synced");
+  });
+
   it("a failed last-write-wins merge stays queued as failed", async () => {
     signInAs(A);
     await enqueueWrite({ table: "client_notes", action: "update", tempId: "a-merge", tenantId: T, userId: A, payload: { id: "note-1", content: "x" } });

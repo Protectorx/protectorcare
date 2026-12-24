@@ -4111,8 +4111,10 @@ begin
      or pg_temp.tl_covers(s_r2) is distinct from pg_temp.tl_both('50.00', 'H', v_item) then
     fails := fails || coalesce('[R2 fixture: the pre-authorisations ($50 shown for the 30-minute visit): ' || coalesce(j::text, '-') || '] ', '[R2 (failed; its message had a NULL)] ');
   end if;
-  -- the worker checks in to each through the app (his own login, RLS), as WorkerPortal writes it: the legs stay
-  perform pg_temp.tl_as(v_wk);
+  -- the worker checks in to each as WorkerPortal writes it: the legs stay. These visits are on other days, and since
+  -- 20261224151000 a worker's own API write takes the server's time, so the rows are written as the owner with the
+  -- worker still the caller (auth.uid(), which the reset and its audit row read).
+  perform pg_temp.tl_as(v_wk); perform set_config('role', 'postgres', true);
   insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_in_lat, check_in_lng)
   select v_t, v_patr4, v_e_r4s, x.s, (x.d + time '19:00') at time zone 'UTC', -33.790, 150.990
     from (values (s_r2, d4), (s_r2b, d4 + 1), (s_r3, d4 + 2)) x(s, d);
@@ -4123,8 +4125,8 @@ begin
     fails := fails || coalesce('[R2 the worker''s own check-in (WorkerPortal) undid a pre-authorisation] ', '[R2 (failed; its message had a NULL)] ');
   end if;
   -- R2: his check-out of the 30-minute visit at 59 minutes ($98); R2b: of the 2 h visit at 1 h 45 ($175), as
-  -- WorkerPortal's checkOut sends it (check_out, location, worked_hours)
-  perform pg_temp.tl_as(v_wk);
+  -- WorkerPortal's checkOut sends it (check_out, location, worked_hours); as the owner with the worker the caller (above)
+  perform pg_temp.tl_as(v_wk); perform set_config('role', 'postgres', true);
   update public.client_attendance
      set check_out = check_in + interval '59 minutes', check_out_lat = -33.790, check_out_lng = 150.990, worked_hours = 0.98
    where shift_id = s_r2 and check_out is null;
