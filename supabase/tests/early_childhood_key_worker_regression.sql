@@ -24,6 +24,10 @@
 --   V  reads: the workspace and the RLS policies admit staff, office readers (a viewer and an auditor) and the child's
 --      team members of the organisation only, not a family portal login; the workspace marks a member whose employee
 --      record is inactive; nobody writes the tables directly; the helpers and every RPC are closed to anon
+--   B  (R06B) no answer depends on what the caller may not see: another organisation's client gives the same error to a
+--      key worker write whatever its segment or birth date (the trigger runs as the writer); a worker off the team gets
+--      the same refusal for an existing child, report or goal as for a made-up one; the workspace lists the whole
+--      assignment list to staff only, and only the early childhood team to everyone else
 --   A  the audit actions are server-only
 
 \set ON_ERROR_STOP on
@@ -409,7 +413,8 @@ begin
   v := pg_temp.ek_as(mgrA, format('select public.save_ec_report_contribution(%L, %L, %L, null, null, null)', v_rep, g1, 'x'));
   fails := fails || coalesce(pg_temp.ek_re('R6c a manager with no place on the team cannot', v, '^err:ec_not_team_member'), '[early_childhood_key_worker_regression.sql R6c failure (message had a NULL part)]');
   v := pg_temp.ek_as(wB, format('select public.save_ec_report_contribution(%L, %L, %L, null, null, null)', v_rep, g1, 'x'));
-  fails := fails || coalesce(pg_temp.ek_re('R6d another organisation cannot', v, '^err:ec_not_found'), '[early_childhood_key_worker_regression.sql R6d failure (message had a NULL part)]');
+  -- (R06B: refused as not on the team, the answer a worker off the team gets for any report, real or not)
+  fails := fails || coalesce(pg_temp.ek_re('R6d another organisation cannot', v, '^err:ec_not_team_member'), '[early_childhood_key_worker_regression.sql R6d failure (message had a NULL part)]');
   v := pg_temp.ek_as(wGone, format('select public.save_ec_report_contribution(%L, %L, %L, null, null, null)', v_rep, g1, 'x'));
   fails := fails || coalesce(pg_temp.ek_re('R6e a team member whose employee record is inactive cannot', v, '^err:ec_not_team_member'), '[early_childhood_key_worker_regression.sql R6e failure (message had a NULL part)]');
   v := pg_temp.ek_as(wOT, format('select public.save_ec_report_contribution(%L, %L, %L, null, null, null)', v_rep, pg_temp.ek('gOther'), 'x'));
@@ -481,7 +486,7 @@ begin
   fails := fails || coalesce(pg_temp.ek_eq('V1 the key worker''s workspace',
     concat_ws('/', v_j->>'can_lead', v_j->>'can_manage_team', v_j->>'my_discipline', v_j->>'eligible', v_j->>'age',
               jsonb_array_length(v_j->'goals')::text, jsonb_array_length(v_j->'reports')::text, jsonb_array_length(v_j->'team')::text),
-    'true/false/speech_pathology/true/4/2/1/5'), '[early_childhood_key_worker_regression.sql V1 failure (message had a NULL part)]');
+    'true/false/speech_pathology/true/4/2/1/4'), '[early_childhood_key_worker_regression.sql V1 failure (message had a NULL part)]');
   fails := fails || coalesce(pg_temp.ek_eq('V1b an inactive member is marked',
     (select string_agg((x->>'name') || ':' || (x->>'employee_active'), ',' order by x->>'name') from jsonb_array_elements(v_j->'team') x
       where (x->>'employee_active')::boolean is false), 'Therapist eGone:false'), '[early_childhood_key_worker_regression.sql V1b failure (message had a NULL part)]');
@@ -544,6 +549,85 @@ begin
                        '_ec_member_discipline', '_ec_is_key_worker', '_ec_can_read', '_ec_collate', '_ec_goal_client')
      and has_function_privilege('anon', p.oid, 'execute');
   fails := fails || coalesce(pg_temp.ek_eq('V8 none is anon-executable', coalesce(v, '-'), '-'), '[early_childhood_key_worker_regression.sql V8 failure (message had a NULL part)]');
+
+  -- ===================================================================== B: (R06B) nothing told to who may not see it
+  perform set_config('session_replication_role', 'replica', true);
+  insert into ek_ids values ('kidBAged', gen_random_uuid()), ('kidBNoDob', gen_random_uuid());
+  insert into public.clients (id, tenant_id, name, segment, date_of_birth) values
+    (pg_temp.ek('kidBAged'), pg_temp.ek('tB'), 'West Aged', 'aged_care', current_date - 30000),
+    (pg_temp.ek('kidBNoDob'), pg_temp.ek('tB'), 'West No Date', 'ndis', null);
+  perform set_config('session_replication_role', 'origin', true);
+  select string_agg(pg_temp.ek_as(mgrA, format(
+           'insert into public.client_assignments (tenant_id, client_id, employee_id, is_key_worker, discipline, qualification) values (%L, %L, %L, true, %L, %L) returning id',
+           pg_temp.ek('tB'), pg_temp.ek(k), pg_temp.ek('eB'), 'psychology', 'Psychologist')), ' | ' order by k) into v
+    from unnest(array['kidB', 'kidBAged', 'kidBNoDob']) k;
+  fails := fails || coalesce(pg_temp.ek_eq('B1 another organisation''s client gives one answer to a key worker write, whatever it is',
+    v, 'err:ec_not_found: client not found | err:ec_not_found: client not found | err:ec_not_found: client not found'), '[early_childhood_key_worker_regression.sql B1 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.ek_eq('B1b the key worker trigger runs as the writer',
+    (select (not prosecdef)::text from pg_proc where oid = 'public.tg_client_assignment_key_worker()'::regprocedure), 'true'), '[early_childhood_key_worker_regression.sql B1b failure (message had a NULL part)]');
+  select string_agg(r || ':' || coalesce((select bool_or(t->>'employee_id' = pg_temp.ek('eSW')::text)::text
+                                            from jsonb_array_elements((substr(pg_temp.ek_as(pg_temp.ek(r), format('select public.ec_child_workspace(%L)::text', kid)), 4)::jsonb)->'team') t), '-'),
+                    ',' order by r) into v
+    from unnest(array['mgrA', 'viewA', 'wKW']) r;
+  fails := fails || coalesce(pg_temp.ek_eq('B2 the workspace shows a support worker off the team to staff only', v, 'mgrA:true,viewA:false,wKW:false'), '[early_childhood_key_worker_regression.sql B2 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.ek_eq('B3 a worker off the team: the same refusal for an existing child as a made-up one',
+    pg_temp.ek_as(wX, format('select public.ec_child_workspace(%L)::text', kid)),
+    pg_temp.ek_as(wX, format('select public.ec_child_workspace(%L)::text', gen_random_uuid()))), '[early_childhood_key_worker_regression.sql B3 failure (message had a NULL part)]');
+  select string_agg(pg_temp.ek_as(wX, format('select public.open_ec_team_report(%L, current_date - 30, current_date, %L)::text', c, 'Probe')), ' | ' order by ord) into v
+    from unnest(array[kid, pg_temp.ek('kidAged'), gen_random_uuid()]) with ordinality u(c, ord);
+  fails := fails || coalesce(pg_temp.ek_re('B3b and for a report on an NDIS child, a non-NDIS client and a made-up one',
+    v, '^(err:ec_not_lead[^|]*)( \| \1){2}$'), '[early_childhood_key_worker_regression.sql B3b failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.ek_eq('B3c and for a goal that exists and one that does not',
+    pg_temp.ek_as(wX, format('select public.save_ec_goal_part(null, %L, %L, null, %L, null, null)::text', g1, 'physiotherapy', 'Probe')),
+    pg_temp.ek_as(wX, format('select public.save_ec_goal_part(null, %L, %L, null, %L, null, null)::text', gen_random_uuid(), 'physiotherapy', 'Probe'))), '[early_childhood_key_worker_regression.sql B3c failure (message had a NULL part)]');
+
+  select id::text into v from public.ec_team_reports where client_id = kid order by created_at limit 1;
+  fails := fails || coalesce(pg_temp.ek_eq('B3d and for a report that exists and one that does not: contribute, finalise, delete',
+    concat_ws(' | ',
+      pg_temp.ek_as(wX, format('select public.save_ec_report_contribution(%L, null, %L, null, null, null)::text', v, 'Probe')),
+      pg_temp.ek_as(wX, format('select public.finalise_ec_team_report(%L, %L, null, null, null)::text', v, 'Probe')),
+      pg_temp.ek_as(wX, format('select public.delete_ec_team_report(%L)::text', v))),
+    concat_ws(' | ',
+      pg_temp.ek_as(wX, format('select public.save_ec_report_contribution(%L, null, %L, null, null, null)::text', gen_random_uuid(), 'Probe')),
+      pg_temp.ek_as(wX, format('select public.finalise_ec_team_report(%L, %L, null, null, null)::text', gen_random_uuid(), 'Probe')),
+      pg_temp.ek_as(wX, format('select public.delete_ec_team_report(%L)::text', gen_random_uuid())))), '[early_childhood_key_worker_regression.sql B3d failure (message had a NULL part)]');
+
+  -- the same, for a caller who is on a team and a key worker, about another child: so a role check that looked at the
+  -- caller instead of the child would show (review round 2)
+  perform set_config('session_replication_role', 'replica', true);
+  insert into ek_ids values ('gKid2', gen_random_uuid()), ('repKid2', gen_random_uuid());
+  insert into public.care_plan_goals (id, tenant_id, care_plan_id, goal_text, status, review_status, created_at)
+  select pg_temp.ek('gKid2'), tA, cp.id, 'Kid Two goal', 'active', 'active', now() - interval '1 day'
+    from public.care_plans cp where cp.client_id = pg_temp.ek('kid2') limit 1;
+  insert into public.ec_team_reports (id, tenant_id, client_id, title, period_start, period_end, created_by)
+  values (pg_temp.ek('repKid2'), tA, pg_temp.ek('kid2'), 'Kid Two report', current_date - 30, current_date, mgrA);
+  perform set_config('session_replication_role', 'origin', true);
+  fails := fails || coalesce(pg_temp.ek_eq('B3e the key worker of one child: another child''s workspace, report and goal answer as made-up ones',
+    concat_ws(' | ',
+      pg_temp.ek_as(wKW, format('select public.ec_child_workspace(%L)::text', pg_temp.ek('kid2'))),
+      pg_temp.ek_as(wKW, format('select public.open_ec_team_report(%L, current_date - 30, current_date, %L)::text', pg_temp.ek('kid2'), 'Probe')),
+      pg_temp.ek_as(wKW, format('select public.save_ec_goal_part(null, %L, %L, null, %L, null, null)::text', pg_temp.ek('gKid2'), 'physiotherapy', 'Probe')),
+      pg_temp.ek_as(wKW, format('select public.save_ec_report_contribution(%L, null, %L, null, null, null)::text', pg_temp.ek('repKid2'), 'Probe')),
+      pg_temp.ek_as(wKW, format('select public.finalise_ec_team_report(%L, %L, null, null, null)::text', pg_temp.ek('repKid2'), 'Probe')),
+      pg_temp.ek_as(wKW, format('select public.delete_ec_team_report(%L)::text', pg_temp.ek('repKid2')))),
+    concat_ws(' | ',
+      pg_temp.ek_as(wKW, format('select public.ec_child_workspace(%L)::text', gen_random_uuid())),
+      pg_temp.ek_as(wKW, format('select public.open_ec_team_report(%L, current_date - 30, current_date, %L)::text', gen_random_uuid(), 'Probe')),
+      pg_temp.ek_as(wKW, format('select public.save_ec_goal_part(null, %L, %L, null, %L, null, null)::text', gen_random_uuid(), 'physiotherapy', 'Probe')),
+      pg_temp.ek_as(wKW, format('select public.save_ec_report_contribution(%L, null, %L, null, null, null)::text', gen_random_uuid(), 'Probe')),
+      pg_temp.ek_as(wKW, format('select public.finalise_ec_team_report(%L, %L, null, null, null)::text', gen_random_uuid(), 'Probe')),
+      pg_temp.ek_as(wKW, format('select public.delete_ec_team_report(%L)::text', gen_random_uuid())))), '[early_childhood_key_worker_regression.sql B3e failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.ek_eq('B3f a viewer: a report that exists answers as a made-up one (contribute, finalise, delete)',
+    concat_ws(' | ',
+      pg_temp.ek_as(viewA, format('select public.save_ec_report_contribution(%L, null, %L, null, null, null)::text', pg_temp.ek('repKid2'), 'Probe')),
+      pg_temp.ek_as(viewA, format('select public.finalise_ec_team_report(%L, %L, null, null, null)::text', pg_temp.ek('repKid2'), 'Probe')),
+      pg_temp.ek_as(viewA, format('select public.delete_ec_team_report(%L)::text', pg_temp.ek('repKid2')))),
+    concat_ws(' | ',
+      pg_temp.ek_as(viewA, format('select public.save_ec_report_contribution(%L, null, %L, null, null, null)::text', gen_random_uuid(), 'Probe')),
+      pg_temp.ek_as(viewA, format('select public.finalise_ec_team_report(%L, %L, null, null, null)::text', gen_random_uuid(), 'Probe')),
+      pg_temp.ek_as(viewA, format('select public.delete_ec_team_report(%L)::text', gen_random_uuid())))), '[early_childhood_key_worker_regression.sql B3f failure (message had a NULL part)]');
+  select count(*) into v_n from public.ec_team_reports where id = pg_temp.ek('repKid2');
+  fails := fails || coalesce(pg_temp.ek_eq('B3g and the report is untouched', v_n::text, '1'), '[early_childhood_key_worker_regression.sql B3g failure (message had a NULL part)]');
 
   -- ===================================================================== A: audit actions are server-only
   select string_agg(a, ',' order by a) into v
