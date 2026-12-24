@@ -5,8 +5,11 @@
 --   G  the guard: a worker's login (and any non-staff login) cannot write a shift as completed, move it back out of
 --      completed, set compliance_status to completed, or write completed_at or completion_evidence, on insert or
 --      update; other edits a worker may make still pass (compliance_status 'error', notes); staff still complete
---      directly, and the server records what that rested on (attendance, else none) and clears it on un-completing;
---      a server function writing as its owner passes
+--      directly, and the server records what that rested on (attendance, else a signed form, else none), never the
+--      value a staff login gives (Q33: not on completing, not on inserting a completed shift, not later; a form counts
+--      only when it is the shift's worker's and signed; it is read for the shift as written, and again when a later write
+--      moves the shift to another worker or time), and clears it on un-completing; a server function writing as its owner
+--      passes
 --   C  complete_shift: the shift's worker or staff of its organisation only; refuses a shift with no evidence, an
 --      open attendance, another worker's shift, another organisation's, a cancelled or unassigned one, a future one,
 --      a completion form that is not this shift's or not this worker's; accepts a closed attendance on the shift, the
@@ -226,6 +229,41 @@ begin
          (pg_temp.sc('rec_other'), tA, pg_temp.sc('otherform'), pg_temp.sc('e2'), pg_temp.sc('c_otherform'), 'completed', now(), now(), 'W. Two'),
          (gen_random_uuid(), tA, pg_temp.sc('unsigned'), pg_temp.sc('e1'), pg_temp.sc('c_unsigned'), 'completed', now(), now(), '  '),
          (gen_random_uuid(), tA, pg_temp.sc('steal2'), pg_temp.sc('e1'), pg_temp.sc('c_steal2'), 'completed', now(), now(), 'W. One');
+  -- Q33: shifts staff complete directly while saying what they rested on
+  perform pg_temp.sc_shift('q_none', tA, pg_temp.sc('e1'), interval '-4 hours', 120);
+  perform pg_temp.sc_shift('q_att', tA, pg_temp.sc('e1'), interval '-4 hours', 120);
+  perform pg_temp.sc_shift('q_form', tA, pg_temp.sc('e1'), interval '-4 hours', 120);
+  perform pg_temp.sc_att(pg_temp.sc('q_att'), true, interval '5 minutes', 100);
+  insert into public.shift_compliance_records (id, tenant_id, shift_id, employee_id, client_id, status, started_at, completed_at, worker_signature)
+  values (gen_random_uuid(), tA, pg_temp.sc('q_form'), pg_temp.sc('e1'), pg_temp.sc('c_q_form'), 'completed', now(), now(), 'W. One');
+  -- (review round 1) another worker's form, an unsigned one, attendance a completing write moves off, attendance a later
+  -- write moves off, and a form only, completed by a server write
+  perform pg_temp.sc_shift('q_otherform', tA, pg_temp.sc('e1'), interval '-4 hours', 120);
+  perform pg_temp.sc_shift('q_unsigned', tA, pg_temp.sc('e1'), interval '-4 hours', 120);
+  perform pg_temp.sc_shift('q_move', tA, pg_temp.sc('e1'), interval '-4 hours', 120);
+  perform pg_temp.sc_shift('q_after', tA, pg_temp.sc('e1'), interval '-4 hours', 120);
+  perform pg_temp.sc_shift('q_server', tA, pg_temp.sc('e1'), interval '-4 hours', 120);
+  perform pg_temp.sc_att(pg_temp.sc('q_move'), true, interval '5 minutes', 100);
+  perform pg_temp.sc_att(pg_temp.sc('q_after'), true, interval '5 minutes', 100);
+  insert into public.shift_compliance_records (id, tenant_id, shift_id, employee_id, client_id, status, started_at, completed_at, worker_signature)
+  values (gen_random_uuid(), tA, pg_temp.sc('q_otherform'), pg_temp.sc('e2'), pg_temp.sc('c_q_otherform'), 'completed', now(), now(), 'W. Two'),
+         (gen_random_uuid(), tA, pg_temp.sc('q_unsigned'), pg_temp.sc('e1'), pg_temp.sc('c_q_unsigned'), 'completed', now(), now(), '  '),
+         (gen_random_uuid(), tA, pg_temp.sc('q_server'), pg_temp.sc('e1'), pg_temp.sc('c_q_server'), 'completed', now(), now(), 'W. One');
+  -- (review round 2) a completed shift moved to another client or time; attendance at another client; a draft form;
+  -- an upsert
+  perform pg_temp.sc_shift('q_times', tA, pg_temp.sc('e1'), interval '-60 hours', 120);
+  perform pg_temp.sc_shift('q_client', tA, pg_temp.sc('e1'), interval '-66 hours', 120);
+  perform pg_temp.sc_shift('q_otherclient', tA, pg_temp.sc('e1'), interval '-6 hours', 120);
+  perform pg_temp.sc_shift('q_draftform', tA, pg_temp.sc('e1'), interval '-6 hours', 120);
+  perform pg_temp.sc_shift('q_upsert', tA, pg_temp.sc('e1'), interval '-6 hours', 120);
+  perform pg_temp.sc_att(pg_temp.sc('q_times'), true, interval '5 minutes', 100);
+  perform pg_temp.sc_att(pg_temp.sc('q_client'), true, interval '5 minutes', 100);
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+  select tA, pg_temp.sc('c_q_none'), pg_temp.sc('e1'), pg_temp.sc('q_otherclient'), b.starts_at + interval '5 minutes',
+         b.starts_at + interval '95 minutes', 1.5
+    from public._shift_bounds(pg_temp.sc('q_otherclient')) b;
+  insert into public.shift_compliance_records (id, tenant_id, shift_id, employee_id, client_id, status, started_at, completed_at, worker_signature)
+  values (gen_random_uuid(), tA, pg_temp.sc('q_draftform'), pg_temp.sc('e1'), pg_temp.sc('c_q_draftform'), 'draft', now(), null, 'W. One');
   set local session_replication_role = origin;
 end $$;
 
@@ -271,6 +309,48 @@ begin
   update public.client_shifts set status = 'completed' where id = pg_temp.sc('office');
   select completion_evidence into v from public.client_shifts where id = pg_temp.sc('office');
   fails := fails || coalesce(pg_temp.sc_eq('G12 a server write (as the owner) passes and is recorded', v, 'none'), '[shift_completion_rpc_regression.sql G12 failure (message had a NULL part)]');
+  -- Q33: what staff say a completion rested on is not taken: the server reads it from the records
+  v := pg_temp.sc_as(mgrA, format('update public.client_shifts set status = %L, completion_evidence = %L where id = %L returning completion_evidence', 'completed', 'attendance', pg_temp.sc('q_none')));
+  fails := fails || coalesce(pg_temp.sc_eq('G13 staff saying attendance on a shift without any: recorded as none', v, 'ok:none'), '[shift_completion_rpc_regression.sql G13 failure (message had a NULL part)]');
+  v := pg_temp.sc_as(mgrA, format('update public.client_shifts set status = %L, completion_evidence = %L where id = %L returning completion_evidence', 'completed', 'none', pg_temp.sc('q_att')));
+  fails := fails || coalesce(pg_temp.sc_eq('G14 saying none on a shift with attendance: recorded as attendance', v, 'ok:attendance'), '[shift_completion_rpc_regression.sql G14 failure (message had a NULL part)]');
+  v := pg_temp.sc_as(mgrA, format('update public.client_shifts set status = %L, completion_evidence = %L where id = %L returning completion_evidence', 'completed', 'attendance', pg_temp.sc('q_form')));
+  fails := fails || coalesce(pg_temp.sc_eq('G15 a signed form and no attendance: recorded as the form', v, 'ok:compliance_record'), '[shift_completion_rpc_regression.sql G15 failure (message had a NULL part)]');
+  v := pg_temp.sc_as(mgrA, format('update public.client_shifts set completion_evidence = %L where id = %L returning completion_evidence', 'attendance', pg_temp.sc('q_none')));
+  fails := fails || coalesce(pg_temp.sc_eq('G16 nor changed later on a completed shift', v, 'ok:none'), '[shift_completion_rpc_regression.sql G16 failure (message had a NULL part)]');
+  v := pg_temp.sc_as(mgrA, format('insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, completion_evidence) values (%L, %L, %L, current_date - 1, %L, %L, %L, %L) returning completion_evidence',
+                                  tA, pg_temp.sc('c_q_none'), pg_temp.sc('e1'), '09:00', '10:00', 'completed', 'attendance'));
+  fails := fails || coalesce(pg_temp.sc_eq('G17 nor on a shift inserted as completed', v, 'ok:none'), '[shift_completion_rpc_regression.sql G17 failure (message had a NULL part)]');
+  -- (review round 1) the form must be the shift's worker's and signed; the reading is of the shift as written
+  select string_agg(pg_temp.sc_as(mgrA, format('update public.client_shifts set status = %L, completion_evidence = %L where id = %L returning completion_evidence', 'completed', 'compliance_record', pg_temp.sc(k))), ',' order by k) into v
+    from unnest(array['q_otherform', 'q_unsigned']) k;
+  fails := fails || coalesce(pg_temp.sc_eq('G18 another worker''s form, or an unsigned one, is not the form', v, 'ok:none,ok:none'), '[shift_completion_rpc_regression.sql G18 failure (message had a NULL part)]');
+  v := pg_temp.sc_as(mgrA, format('update public.client_shifts set status = %L, shift_date = shift_date - 2 where id = %L returning completion_evidence', 'completed', pg_temp.sc('q_move')));
+  fails := fails || coalesce(pg_temp.sc_eq('G19 completing while moving the shift off its attendance: read for the shift as written', v, 'ok:none'), '[shift_completion_rpc_regression.sql G19 failure (message had a NULL part)]');
+  v := pg_temp.sc_as(mgrA, format('update public.client_shifts set status = %L where id = %L returning completion_evidence', 'completed', pg_temp.sc('q_after')));
+  v := v || '/' || pg_temp.sc_as(mgrA, format('update public.client_shifts set employee_id = %L where id = %L returning completion_evidence', pg_temp.sc('e2'), pg_temp.sc('q_after')));
+  v := v || '/' || pg_temp.sc_as(mgrA, format('update public.client_shifts set employee_id = %L, shift_date = shift_date where id = %L returning completion_evidence', pg_temp.sc('e1'), pg_temp.sc('q_after')));
+  v := v || '/' || pg_temp.sc_as(mgrA, format('update public.client_shifts set shift_date = shift_date - 3 where id = %L returning completion_evidence', pg_temp.sc('q_after')));
+  fails := fails || coalesce(pg_temp.sc_eq('G20 moving a completed shift to another worker or day reads it again',
+    v, 'ok:attendance/ok:none/ok:attendance/ok:none'), '[shift_completion_rpc_regression.sql G20 failure (message had a NULL part)]');
+  update public.client_shifts set status = 'completed' where id = pg_temp.sc('q_server');
+  select completion_evidence into v from public.client_shifts where id = pg_temp.sc('q_server');
+  fails := fails || coalesce(pg_temp.sc_eq('G21 a server write that says nothing, on a shift with only a signed form: the form', v, 'compliance_record'), '[shift_completion_rpc_regression.sql G21 failure (message had a NULL part)]');
+  -- (review round 2)
+  v := pg_temp.sc_as(mgrA, format('update public.client_shifts set status = %L where id = %L returning completion_evidence', 'completed', pg_temp.sc('q_times')));
+  v := v || '/' || pg_temp.sc_as(mgrA, format('update public.client_shifts set start_time = start_time - interval %L, end_time = end_time - interval %L where id = %L returning completion_evidence', '4 hours', '4 hours', pg_temp.sc('q_times')));
+  v := v || '/' || pg_temp.sc_as(mgrA, format('update public.client_shifts set start_time = start_time + interval %L, end_time = end_time + interval %L where id = %L returning completion_evidence', '4 hours', '4 hours', pg_temp.sc('q_times')));
+  v := v || '/' || pg_temp.sc_as(mgrA, format('update public.client_shifts set end_time = end_time where id = %L returning completion_evidence', pg_temp.sc('q_times')));
+  fails := fails || coalesce(pg_temp.sc_eq('G22 moving a completed shift''s times reads it again', v, 'ok:attendance/ok:none/ok:attendance/ok:attendance'), '[shift_completion_rpc_regression.sql G22 failure (message had a NULL part)]');
+  v := pg_temp.sc_as(mgrA, format('update public.client_shifts set status = %L where id = %L returning completion_evidence', 'completed', pg_temp.sc('q_client')));
+  v := v || '/' || pg_temp.sc_as(mgrA, format('update public.client_shifts set client_id = %L where id = %L returning completion_evidence', pg_temp.sc('c_q_none'), pg_temp.sc('q_client')));
+  fails := fails || coalesce(pg_temp.sc_eq('G23 and moving it to another client', v, 'ok:attendance/ok:none'), '[shift_completion_rpc_regression.sql G23 failure (message had a NULL part)]');
+  select string_agg(pg_temp.sc_as(mgrA, format('update public.client_shifts set status = %L where id = %L returning completion_evidence', 'completed', pg_temp.sc(k))), ',' order by k) into v
+    from unnest(array['q_draftform', 'q_otherclient']) k;
+  fails := fails || coalesce(pg_temp.sc_eq('G24 attendance at another client, or a draft form, is not evidence', v, 'ok:none,ok:none'), '[shift_completion_rpc_regression.sql G24 failure (message had a NULL part)]');
+  v := pg_temp.sc_as(mgrA, format('insert into public.client_shifts (id, tenant_id, client_id, employee_id, shift_date, start_time, end_time, status) select id, tenant_id, client_id, employee_id, shift_date, start_time, end_time, status from public.client_shifts where id = %L on conflict (id) do update set status = %L, completion_evidence = %L returning completion_evidence',
+                                  pg_temp.sc('q_upsert'), 'completed', 'attendance'));
+  fails := fails || coalesce(pg_temp.sc_eq('G25 nor through an upsert', v, 'ok:none'), '[shift_completion_rpc_regression.sql G25 failure (message had a NULL part)]');
 
   -- ===================================================================== C: complete_shift
   v := pg_temp.sc_as(w1, format('select public.complete_shift(%L)::text', pg_temp.sc('none')));
