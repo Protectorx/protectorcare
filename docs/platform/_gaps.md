@@ -20,7 +20,7 @@ Ids GAP-097 to GAP-099 are not used.
 
 | ID | Gap | Doc rule | Type |
 |---|---|---|---|
-| GAP-001 | Settings → Team "Invite" sends nothing ("Email invites aren't enabled yet"). Self sign-up always creates a **new** organisation. There is no in-app way to add a new office login to an existing organisation. | Never promise staff invites. Explain what works: role changes for existing logins, and worker app invites. Say how to get a new office login per owner decision D1. | decide/fix |
+| GAP-001 | Fixed by Q05: Settings → Team "Invite" makes an invitation link the admin sends (no email is sent for them); the invitee signs up or in with that address and joins the organisation with the role. | Explain the link: it works once, for 14 days, for a login with the invited address. | fixed |
 | GAP-002 | Guide `invite-team-member` says "They get an email…". Guide `add-employee` points to it. | Fixed by WP2. | fix |
 | GAP-003 | Guide `enable-module` says App Store is in the sidebar. It is in the footer menu. | Fixed by WP2. | fix |
 | GAP-004 | IP allow-lists are not built, but the module description and the Apps & modules Enterprise card advertise them. | "Not available" callout only. | fix |

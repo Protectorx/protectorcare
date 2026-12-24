@@ -8,6 +8,7 @@ import { MODULE_REGISTRY } from "@/lib/modules";
 import { Button } from "@/components/ui/button";
 import { Link } from "react-router-dom";
 import { landingRouteForRoles } from "@/pages/Login";
+import { pendingInvitation } from "@/lib/staff-invitations";
 
 interface ProtectedRouteProps {
   children: ReactNode;
@@ -157,6 +158,10 @@ export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedR
   // user on a platform page (e.g. /app-store) with no workspace. `user` is
   // guaranteed non-null at this point (handled by the !user guard above).
   if (user && !tenant) {
+    // Someone who opened a staff invitation link before signing up or in goes back to it, to join that
+    // organisation, rather than setting up a new workspace (the link is remembered in this browser).
+    const invitation = pendingInvitation();
+    if (invitation) return <Navigate to={`/join-team/${invitation}`} replace />;
     return <OnboardingWizard onComplete={() => window.location.reload()} />;
   }
 

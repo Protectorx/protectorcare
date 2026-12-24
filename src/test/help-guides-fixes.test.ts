@@ -36,15 +36,17 @@ describe("help guides: claims that are false must not come back", () => {
     }
   });
 
-  it("invite-team-member says plainly that Settings → Team sends nothing, and gives the routes that work", () => {
+  it("invite-team-member walks through the invitation link (no email is sent), and the routes for existing logins", () => {
     const g = byId("invite-team-member");
-    expect(g.version).toBeGreaterThanOrEqual(2);
-    expect(g.title).toBe("Give a colleague access (what works today)");
-    expect(g.lead).toBe("Invite on Settings → Team doesn't send an email yet — nothing reaches them.");
+    expect(g.version).toBeGreaterThanOrEqual(3);
+    expect(g.title).toBe("Invite a colleague to your organisation");
+    expect(g.lead).toBe("Settings → Team gives you an invitation link to send: no email is sent for you.");
     const t = textOf(g);
+    expect(t).toContain("copy the link");
+    expect(t).toContain("accept and join");
     expect(t).toContain("add role...");
     expect(t).toContain("invite to mobile");
-    expect(t).toContain("contact protectorcare support");
+    expect(t).not.toContain("contact protectorcare support");
   });
 
   it("enable-module goes through the Settings menu at the bottom of the sidebar", () => {
@@ -106,7 +108,7 @@ describe("help guides: claims that are false must not come back", () => {
   it("every guide this package changed has a raised version", () => {
     const MIN: Record<string, number> = {
       "turn-on-mfa": 3, "turn-off-mfa": 3, "update-my-details": 2, "change-password": 2, "notification-preferences": 2, "dark-mode": 2,
-      "invite-team-member": 2, "enable-module": 2, "add-prices": 2, "create-client": 2, "create-shift": 3, "cancel-shift": 2, "remove-client": 2,
+      "invite-team-member": 3, "enable-module": 2, "add-prices": 2, "create-client": 2, "create-shift": 3, "cancel-shift": 2, "remove-client": 2,
       "add-employee": 2, "approve-timesheets": 2, "log-helpdesk-request": 2, "mobile-request-leave": 2, "mobile-expense-claim": 2, "mobile-my-details": 2,
     };
     for (const [id, v] of Object.entries(MIN)) expect(byId(id).version, id).toBeGreaterThanOrEqual(v);
