@@ -2,11 +2,16 @@
 // 2 progress note (dictation in the worker's own language, translated to English; draft from the
 // entries), 3 wellbeing & incidents, 4 medication, travel & submit. A note that already covers
 // wellbeing jumps from 2 to 4 with those answers filled in. The draft stays on the phone until it
-// is submitted.
+// is submitted. Step 3 also asks for the client's active observation charts (P03); those are recorded
+// (worker_mobile_record_observations) just before the shift is completed.
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Loader2 } from "lucide-react";
-import { useCompleteShift, useShift, useTranslateNote } from "@/hooks/use-worker-mobile";
+import { useCompleteShift, useObservationChart, useRecordObservations, useShift, useTranslateNote } from "@/hooks/use-worker-mobile";
+import { toast } from "sonner";
+import { ObservationFields } from "@/components/mobile/ObservationFields";
+import { breachLabel, observationsToSend, unrecordedSummary } from "@/lib/observations";
+import { workerMobileError } from "@/lib/worker-mobile";
 import { useDictation } from "@/hooks/use-dictation";
 import {
   cantSubmit, clearShiftDraft, composeDraft, loadShiftDraft, prefillFromNote, prefillSummary, saveShiftDraft, toCompletePayload,
@@ -56,6 +61,10 @@ export default function CompleteShift() {
   const navigate = useNavigate();
   const { data: shift, isLoading, isError, refetch, isFetching } = useShift(id);
   const complete = useCompleteShift();
+  const { data: chart, isLoading: chartLoading } = useObservationChart(id);
+  const recordObs = useRecordObservations();
+  // why the observations were not recorded; the worker can fix them or complete the shift without them
+  const [obsError, setObsError] = useState<string | null>(null);
   const [d, setD] = useState<ShiftDraft | null>(null);
   const [wiz, setWiz] = useState(1);
   const [drafting, setDrafting] = useState(false);
@@ -103,14 +112,33 @@ export default function CompleteShift() {
   const next = () => {
     if (wiz === 2 && d.note.trim()) {
       const r = prefillFromNote(d.note, d);
-      if (r) { setD((p) => p && ({ ...p, ...r.patch })); setWiz(r.skip ? 4 : 3); return; }
+      // a note that covers wellbeing skips step 3, unless the client has observation charts to fill in
+      if (r) { setD((p) => p && ({ ...p, ...r.patch })); setWiz(r.skip && !chartLoading && !chart?.charts.length ? 4 : 3); return; }
     }
     setWiz((w) => Math.min(4, w + 1));
   };
   const back = () => (wiz === 1 ? navigate(`/m/shift/${shift.id}/on`) : setWiz((w) => w - 1));
 
-  const submit = () => {
+  const submit = async (withoutObservations = false) => {
+    // the observations first: a refused value stops here, before the shift is closed, unless the worker chooses
+    // to complete the shift without them
+    const obs = withoutObservations ? { payload: [], problem: null } : observationsToSend(chart?.charts, d.obs ?? {});
+    if (obs.problem) { setObsError(obs.problem); toast.error(obs.problem); return; }
+    if (obs.payload.length) {
+      try {
+        const r = await recordObs.mutateAsync({ shiftId: shift.id, observations: obs.payload });
+        const out = Object.values(r?.breaches ?? {}).flat();
+        if (out.length) toast.warning(`Outside ${first}’s usual range: ${out.map(breachLabel).join(", ")}. The office has been told.`);
+      } catch (e) {
+        const msg = workerMobileError(e);
+        setObsError(msg); toast.error(msg); return;
+      }
+    }
+    setObsError(null);
     const payload = toCompletePayload(d);
+    // completing without the observations: what was entered goes into the progress note, so it is not lost
+    const unrecorded = withoutObservations ? unrecordedSummary(chart?.charts, d.obs ?? {}) : null;
+    if (unrecorded) payload._note = `${payload._note}\n\n${unrecorded}`;
     const withOriginal = d.translated && d.heard ? `${payload._note}\n\nOriginal (${d.heardLang}): ${d.heard}` : payload._note;
     const incident = payload._incident && d.incTranslated && d.incHeard
       ? { ...payload._incident, description: `${payload._incident.description}\n\nOriginal (${d.heardLang}): ${d.incHeard}` } : payload._incident;
@@ -214,6 +242,7 @@ export default function CompleteShift() {
                 )}
               </>
             )}
+            {chart && <ObservationFields chart={chart} obs={d.obs ?? {}} onChange={(kind, v) => setD((p) => p && ({ ...p, obs: { ...(p.obs ?? {}), [kind]: v } }))} />}
           </>
         )}
 
@@ -239,6 +268,16 @@ export default function CompleteShift() {
               <span style={{ color: "var(--color-neutral-700)" }}>Claim @ ${rate.toFixed(2)}/km</span>
               <span style={{ fontFamily: "var(--font-heading)", fontWeight: 700 }}>${(kmNum * rate).toFixed(2)}</span>
             </div>
+            {obsError && (
+              <div role="alert" style={{ border: "2px solid var(--color-accent)", padding: "12px 14px", marginTop: 14 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: "var(--color-accent-700)" }}>The observations were not recorded</div>
+                <div style={{ fontSize: 12, color: "var(--color-neutral-700)", marginTop: 2 }}>{obsError}</div>
+                <div style={{ display: "flex", gap: 10, marginTop: 10, flexWrap: "wrap" }}>
+                  <button className="btn btn-secondary" onClick={() => { setObsError(null); setWiz(3); }} style={{ minHeight: 44 }}>Fix observations</button>
+                  <button className="btn btn-ghost" onClick={() => submit(true)} disabled={cantSubmit(d) || complete.isPending || recordObs.isPending} style={{ minHeight: 44 }}>Complete without them</button>
+                </div>
+              </div>
+            )}
             {missed > 0 && (
               <div style={{ border: "2px solid var(--color-accent)", padding: "12px 14px", marginTop: 14 }}>
                 <div style={{ fontSize: 12, fontWeight: 700, color: "var(--color-accent-700)" }}>{missed} rostered support{missed === 1 ? "" : "s"} not completed</div>
@@ -260,7 +299,7 @@ export default function CompleteShift() {
         <button className="btn btn-ghost" onClick={back} style={{ minHeight: 48, minWidth: 88 }}>{wiz === 1 ? "Cancel" : "Back"}</button>
         {wiz < 4
           ? <button className="btn btn-primary" onClick={next} style={{ flex: 1, minHeight: 48 }}>Next</button>
-          : <button className="btn btn-primary" onClick={submit} disabled={cantSubmit(d) || complete.isPending} style={{ flex: 1, minHeight: 48 }}>{complete.isPending ? "Submitting…" : "Submit & check out"}</button>}
+          : <button className="btn btn-primary" onClick={() => submit()} disabled={cantSubmit(d) || complete.isPending || recordObs.isPending} style={{ flex: 1, minHeight: 48 }}>{complete.isPending || recordObs.isPending ? "Submitting…" : "Submit & check out"}</button>}
       </div>
     </div>
   );

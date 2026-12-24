@@ -129,6 +129,36 @@ export function useCompleteShift() {
   });
 }
 
+/** P03 observation charts: what the phone asks for on this shift, and the last reading of each. */
+export interface ObservationChart {
+  charts: import("@/lib/observations").ObservationKind[];
+  last: Partial<Record<import("@/lib/observations").ObservationKind, Record<string, unknown> & { observed_at: string; this_shift: boolean }>>;
+}
+
+export function useObservationChart(shiftId: string | undefined) {
+  const token = useToken();
+  return useQuery({
+    queryKey: ["wm-observation-chart", shiftId, token],
+    enabled: !!token && !!shiftId,
+    queryFn: async () => (await call<ObservationChart>("worker_mobile_observation_chart", { _session_token: token, _shift_id: shiftId })) ?? { charts: [], last: {} },
+  });
+}
+
+export interface RecordObservationsResult { recorded: number; breaches: Record<string, string[]> }
+
+/** Records the shift's observations; the wizard calls it just before completing the shift. */
+export function useRecordObservations() {
+  const token = useToken();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { shiftId: string; observations: Record<string, unknown>[] }) =>
+      call<RecordObservationsResult>("worker_mobile_record_observations", {
+        _session_token: token, _shift_id: v.shiftId, _observations: v.observations,
+      }),
+    onSuccess: (_r, v) => qc.invalidateQueries({ queryKey: ["wm-observation-chart", v.shiftId] }),
+  });
+}
+
 export interface TodayShift {
   id: string; shift_date: string; start_time: string | null; end_time: string | null; notes: string | null; status: string | null;
   client_id: string | null; client_name: string | null; client_address: string | null; service: string | null; funding_tag: string | null;

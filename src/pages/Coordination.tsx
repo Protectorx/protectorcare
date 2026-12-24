@@ -15,6 +15,7 @@ import GoalsTracker from "@/components/client-management/GoalsTracker";
 import CarePlanSupportsEditor from "@/components/client-management/CarePlanSupportsEditor";
 import EMARTab from "@/components/client-management/EMARTab";
 import RiskAssessmentsTab from "@/components/client-management/RiskAssessmentsTab";
+import ObservationsTab from "@/components/client-management/ObservationsTab";
 import { useCaseload, useClientOverview, useClientTimeline, useCoordinationAccess } from "@/hooks/use-coordination";
 import { useUrlTab } from "@/hooks/use-url-tab";
 import {
@@ -157,7 +158,7 @@ function CaseloadItem({ r, active, onOpen }: { r: CaseloadRow; active: boolean; 
   );
 }
 
-const RECORD_TABS = ["plan", "goals", "meds", "risks", "timeline", "funding"];
+const RECORD_TABS = ["plan", "goals", "meds", "risks", "observations", "timeline", "funding"];
 
 function ClientRecord({ row, onBack }: { row: CaseloadRow; onBack: () => void }) {
   const { data: overview, error, refetch, isFetching, isLoading } = useClientOverview(row.client_id);
@@ -207,6 +208,7 @@ function ClientRecord({ row, onBack }: { row: CaseloadRow; onBack: () => void })
           <TabsTrigger value="goals">Goals &amp; supports</TabsTrigger>
           <TabsTrigger value="meds">Medication chart</TabsTrigger>
           <TabsTrigger value="risks">Risk assessments</TabsTrigger>
+          <TabsTrigger value="observations">Observations</TabsTrigger>
           <TabsTrigger value="timeline">Notes &amp; timeline</TabsTrigger>
           <TabsTrigger value="funding">Funding</TabsTrigger>
         </TabsList>
@@ -233,6 +235,9 @@ function ClientRecord({ row, onBack }: { row: CaseloadRow; onBack: () => void })
         </TabsContent>
         <TabsContent value="risks" className="mt-4">
           <RiskAssessmentsTab key={row.client_id} clientId={row.client_id} />
+        </TabsContent>
+        <TabsContent value="observations" className="mt-4">
+          <ObservationsTab key={row.client_id} clientId={row.client_id} />
         </TabsContent>
         <TabsContent value="timeline" className="mt-4">
           <Timeline clientId={row.client_id} />
