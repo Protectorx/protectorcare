@@ -3480,6 +3480,11 @@ begin
   if pg_temp.tl_legs(s_p4b) is distinct from 'pending|false|false' or pg_temp.tl_resets(s_p4b, 'attendance') is distinct from 1 then
     fails := fails || coalesce('[P4b hours written on an open row counted as its check-out: ' || pg_temp.tl_legs(s_p4b) || '] ', '[P4b (failed; its message had a NULL)] ');
   end if;
+  -- P4b's row is left open above; since 20261225014700 a worker has one open record at a time, so it is closed here,
+  -- with triggers off (nothing the probes after this count changes), before the same worker checks in to P5.
+  set local session_replication_role = replica;
+  update public.client_attendance set check_out = check_in + interval '2 hours' where id = v_att;
+  set local session_replication_role = origin;
 
   -- ---- P5: a second check-in on a pre-authorised visit: its check-out makes the visit bill 4 h: both legs cleared ---
   s_p5 := pg_temp.tl_shift(v_t, v_alice, v_pa, v_e_space, v_ent, w2 - 24, '19:00', '21:00', v_item);
@@ -3918,25 +3923,29 @@ begin
      or (select count(*) from public.shift_authorized_amounts where shift_id in (s_r1_late, s_r1_on, s_r1_early) and total = 200.00 and unit = 'H') is distinct from 6::bigint then
     fails := fails || coalesce('[R1 fixture: the pre-authorisations: ' || coalesce(j::text, '-') || ' / ' || coalesce(j2::text, '-') || ' / ' || coalesce(j3::text, '-') || '] ', '[R1 (failed; its message had a NULL)] ');
   end if;
-  -- the worker checks in to each (worker_mobile_check_in): an open row, the visit in progress, the legs kept
+  -- the worker checks in to each (worker_mobile_check_in): an open row, the visit in progress, the legs kept. Since
+  -- 20261225014700 a worker has one open record at a time, so each visit is checked in and clocked out before the next
+  -- (pg_temp.tl_r1_in); the time on site is set on the open row: 140 minutes (20 late), 120 (on time), 90 (early);
+  -- now() is the transaction's, so the hours are exact.
+  create or replace function pg_temp.tl_r1_in(_tok text, _s uuid, _mins int, _mgr uuid, _adm uuid) returns text language plpgsql as $r1$
+  declare j jsonb;
   begin
-    j := public.worker_mobile_check_in(v_tok, s_r1_late, -33.790, 150.990);
-    j2 := public.worker_mobile_check_in(v_tok, s_r1_on, -33.790, 150.990);
-    j3 := public.worker_mobile_check_in(v_tok, s_r1_early, -33.790, 150.990);
-  exception when others then
-    fails := fails || coalesce('[R1 fixture: a mobile check-in was refused: ' || sqlerrm || '] ', '[R1 (failed; its message had a NULL)] ');
-  end;
-  if j->>'ok' is distinct from 'true' or j2->>'ok' is distinct from 'true' or j3->>'ok' is distinct from 'true'
-     or (select count(*) from public.client_shifts where id in (s_r1_late, s_r1_on, s_r1_early) and status = 'in_progress'
-           and authorization_status = 'authorized' and coordinator_authorized_by = v_mgr and provider_authorized_by = v_adm) is distinct from 3::bigint
-     or exists (select 1 from public.audit_logs where entity_id in (s_r1_late, s_r1_on, s_r1_early) and action = 'shift_authorization_reset') then
-    fails := fails || coalesce('[R1 a mobile check-in undid a pre-authorisation: ' || coalesce(j::text, '-') || ' / ' || coalesce(j2::text, '-') || ' / ' || coalesce(j3::text, '-') || '] ', '[R1 (failed; its message had a NULL)] ');
-  end if;
-  -- time on site: 140 minutes (20 late), 120 (on time), 90 (early); now() is the transaction's, so the hours are exact
-  update public.client_attendance set check_in = now() - interval '140 minutes' where shift_id = s_r1_late and check_out is null;
-  update public.client_attendance set check_in = now() - interval '120 minutes' where shift_id = s_r1_on and check_out is null;
-  update public.client_attendance set check_in = now() - interval '90 minutes' where shift_id = s_r1_early and check_out is null;
+    begin
+      j := public.worker_mobile_check_in(_tok, _s, -33.790, 150.990);
+    exception when others then
+      return '[R1 fixture: a mobile check-in was refused: ' || sqlerrm || '] ';
+    end;
+    if j->>'ok' is distinct from 'true'
+       or (select count(*) from public.client_shifts where id = _s and status = 'in_progress'
+             and authorization_status = 'authorized' and coordinator_authorized_by = _mgr and provider_authorized_by = _adm) is distinct from 1::bigint
+       or exists (select 1 from public.audit_logs where entity_id = _s and action = 'shift_authorization_reset') then
+      return '[R1 a mobile check-in undid a pre-authorisation: ' || coalesce(j::text, '-') || '] ';
+    end if;
+    update public.client_attendance set check_in = now() - make_interval(mins => _mins) where shift_id = _s and check_out is null;
+    return '';
+  end $r1$;
   -- on time and early: the clock-out keeps both legs and its billing call bills what the visit took, at most the $200 shown
+  fails := fails || coalesce(pg_temp.tl_r1_in(v_tok, s_r1_on, 120, v_mgr, v_adm), '[R1 (failed; its message had a NULL)] ');
   begin
     v_num := public.worker_mobile_clock_out(v_tok, s_r1_on, -33.790, 150.990, 'tl on time');
   exception when others then
@@ -3947,6 +3956,7 @@ begin
           where li.shift_id = s_r1_on and i.deleted_at is null) is distinct from 200.00 then
     fails := fails || coalesce('[R1 an on-time mobile check-out did not keep the legs and bill the $200 shown: ' || coalesce(v_num::text, '-') || ' / ' || pg_temp.tl_legs(s_r1_on) || '] ', '[R1 (failed; its message had a NULL)] ');
   end if;
+  fails := fails || coalesce(pg_temp.tl_r1_in(v_tok, s_r1_early, 90, v_mgr, v_adm), '[R1 (failed; its message had a NULL)] ');
   begin
     v_num := public.worker_mobile_clock_out(v_tok, s_r1_early, -33.790, 150.990, 'tl early');
   exception when others then
@@ -3959,6 +3969,7 @@ begin
     fails := fails || coalesce('[R1 an early mobile check-out did not keep the legs and bill the $150 it took: ' || coalesce(v_num::text, '-') || ' / ' || pg_temp.tl_legs(s_r1_early) || '] ', '[R1 (failed; its message had a NULL)] ');
   end if;
   -- 20 minutes late (2.33 h on a 2 h roster, inside the roster guard's 30 minutes): both legs cleared, nothing billed
+  fails := fails || coalesce(pg_temp.tl_r1_in(v_tok, s_r1_late, 140, v_mgr, v_adm), '[R1 (failed; its message had a NULL)] ');
   begin
     v_num := public.worker_mobile_clock_out(v_tok, s_r1_late, -33.790, 150.990, 'tl late');
   exception when others then
@@ -4114,25 +4125,37 @@ begin
   -- the worker checks in to each as WorkerPortal writes it: the legs stay. These visits are on other days, and since
   -- 20261224151000 a worker's own API write takes the server's time, so the rows are written as the owner with the
   -- worker still the caller (auth.uid(), which the reset and its audit row read).
-  perform pg_temp.tl_as(v_wk); perform set_config('role', 'postgres', true);
-  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_in_lat, check_in_lng)
-  select v_t, v_patr4, v_e_r4s, x.s, (x.d + time '19:00') at time zone 'UTC', -33.790, 150.990
-    from (values (s_r2, d4), (s_r2b, d4 + 1), (s_r3, d4 + 2)) x(s, d);
-  perform pg_temp.tl_su();
-  if (select count(*) from public.client_shifts where id in (s_r2, s_r2b, s_r3) and authorization_status = 'authorized'
-        and coordinator_authorized_at is not null and provider_authorized_at is not null) is distinct from 3::bigint
-     or (select count(*) from public.client_attendance where shift_id in (s_r2, s_r2b, s_r3) and check_out is null) is distinct from 3::bigint then
-    fails := fails || coalesce('[R2 the worker''s own check-in (WorkerPortal) undid a pre-authorisation] ', '[R2 (failed; its message had a NULL)] ');
-  end if;
+  -- (Since 20261225014700 a worker has one open record at a time, so each visit is checked in, checked for its
+  -- sign-offs, and checked out before the next: the pins are the same.)
   -- R2: his check-out of the 30-minute visit at 59 minutes ($98); R2b: of the 2 h visit at 1 h 45 ($175), as
   -- WorkerPortal's checkOut sends it (check_out, location, worked_hours); as the owner with the worker the caller (above)
   perform pg_temp.tl_as(v_wk); perform set_config('role', 'postgres', true);
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_in_lat, check_in_lng)
+  values (v_t, v_patr4, v_e_r4s, s_r2, (d4 + time '19:00') at time zone 'UTC', -33.790, 150.990);
+  if (select count(*) from public.client_shifts where id = s_r2 and authorization_status = 'authorized'
+        and coordinator_authorized_at is not null and provider_authorized_at is not null) is distinct from 1::bigint then
+    fails := fails || coalesce('[R2 the worker''s own check-in (WorkerPortal) undid a pre-authorisation (R2)] ', '[R2 (failed; its message had a NULL)] ');
+  end if;
   update public.client_attendance
      set check_out = check_in + interval '59 minutes', check_out_lat = -33.790, check_out_lng = 150.990, worked_hours = 0.98
    where shift_id = s_r2 and check_out is null;
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_in_lat, check_in_lng)
+  values (v_t, v_patr4, v_e_r4s, s_r2b, ((d4 + 1) + time '19:00') at time zone 'UTC', -33.790, 150.990);
+  if (select count(*) from public.client_shifts where id = s_r2b and authorization_status = 'authorized'
+        and coordinator_authorized_at is not null and provider_authorized_at is not null) is distinct from 1::bigint then
+    fails := fails || coalesce('[R2 the worker''s own check-in (WorkerPortal) undid a pre-authorisation (R2b)] ', '[R2 (failed; its message had a NULL)] ');
+  end if;
   update public.client_attendance
      set check_out = check_in + interval '105 minutes', check_out_lat = -33.790, check_out_lng = 150.990, worked_hours = 1.75
    where shift_id = s_r2b and check_out is null;
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_in_lat, check_in_lng)
+  values (v_t, v_patr4, v_e_r4s, s_r3, ((d4 + 2) + time '19:00') at time zone 'UTC', -33.790, 150.990);
+  if (select count(*) from public.client_shifts where id = s_r3 and authorization_status = 'authorized'
+        and coordinator_authorized_at is not null and provider_authorized_at is not null) is distinct from 1::bigint
+     or (select count(*) from public.client_attendance where shift_id = s_r3 and check_out is null) is distinct from 1::bigint then
+    fails := fails || coalesce('[R2 the worker''s own check-in (WorkerPortal) undid a pre-authorisation (R3)] ', '[R2 (failed; its message had a NULL)] ');
+  end if;
+  perform pg_temp.tl_su();
   -- R3: one of the two signers (mgr) closes his open row on the 2 h visit through RLS at 2.5 h ($250)
   perform pg_temp.tl_as(v_mgr);
   update public.client_attendance set check_out = check_in + interval '150 minutes', worked_hours = 2.5

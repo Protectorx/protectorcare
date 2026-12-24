@@ -208,9 +208,10 @@ begin
     (pg_temp.ob('s_c5'), t, pg_temp.ob('c5'), pg_temp.ob('e1'), v_today, '06:00', '07:00', 'scheduled'),
     (pg_temp.ob('s2'), t, pg_temp.ob('c2'), pg_temp.ob('e2'), v_today, '09:00', '11:00', 'scheduled'),
     (pg_temp.ob('sb'), tb, pg_temp.ob('cb'), pg_temp.ob('eb'), v_today, '09:00', '11:00', 'scheduled');
-  -- checked in to every shift but s1b
-  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in)
-  select s.tenant_id, s.client_id, s.employee_id, s.id, now() - interval '1 hour'
+  -- checked in to every shift but s1b (each record closed: since 20261225014700 a worker has one open record at a
+  -- time, and recording an observation needs only a check-in on the shift)
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out)
+  select s.tenant_id, s.client_id, s.employee_id, s.id, now() - interval '1 hour', now() - interval '1 minute'
     from public.client_shifts s where s.id in (pg_temp.ob('s1'), pg_temp.ob('s1c'), pg_temp.ob('s1old'), pg_temp.ob('s2'), pg_temp.ob('sb'),
                                                pg_temp.ob('s1y'), pg_temp.ob('s1sick'), pg_temp.ob('s1appr'), pg_temp.ob('s1lock'), pg_temp.ob('s_c5'));
   update public.client_shifts set is_locked = true where id = pg_temp.ob('s1lock');

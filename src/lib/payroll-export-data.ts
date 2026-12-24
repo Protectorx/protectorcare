@@ -43,6 +43,8 @@ export interface PayrollExportData {
   notApproved: Array<{ employeeName: string; weekStart: string; status: string }>;
   /** Closed attendance in the period that no timesheet covers (not in the file). */
   noTimesheet: Array<{ employeeName: string; records: number; hours: number }>;
+  /** Approved weeks with attendance held for its clock times, a manager not having decided them yet: left out of the file. */
+  heldClockTimes: Array<{ employeeName: string; weekStart: string; records: number }>;
   /** Workers with an approved timesheet who are not paid through this payroll. */
   excluded: Array<{ employeeName: string; reason: string }>;
   /** Pay ProtectorCare tracks that the file does not carry, for anyone in the organisation. */
@@ -114,7 +116,7 @@ export async function loadPayrollExportData(
   const windowEnd = addDays(lastWeekStart > periodEnd ? lastWeekStart : periodEnd, 7);
   // One day either side, to see a local Monday-to-Sunday week that a timesheet boundary splits.
   const att = await allRows((from, to) => client.from("client_attendance")
-    .select("id, employee_id, shift_id, check_in, check_out, worked_hours, is_demo_data, client_shifts:shift_id(is_sleepover, is_broken_shift)")
+    .select("id, employee_id, shift_id, check_in, check_out, worked_hours, clock_times_held, is_demo_data, client_shifts:shift_id(is_sleepover, is_broken_shift)")
     .eq("tenant_id", tenantId)
     .gte("check_in", `${addDays(periodStart, -1)}T00:00:00Z`)
     .lt("check_in", `${addDays(windowEnd, 1)}T00:00:00Z`)
@@ -182,6 +184,7 @@ export async function loadPayrollExportData(
 
   // Approved weeks, checked against what was approved, then the payable rows.
   const mismatches: WeekMismatch[] = [];
+  const heldClockTimes: PayrollExportData["heldClockTimes"] = [];
   const splitWeeks: PayrollExportData["splitWeeks"] = [];
   const local = makeLocalParts(timeZone);
   const workers: ExportWorker[] = [];
@@ -211,7 +214,7 @@ export async function loadPayrollExportData(
     const approved = (sheetsByEmp.get(id) ?? []).filter((s) => s.status === "approved")
       .sort((a, b) => a.weekStart.localeCompare(b.weekStart));
     const weeks = approved.map((s) => ({ timesheetId: s.id, weekStart: s.weekStart, attendance: [] as ExportWorker["weeks"][number]["attendance"] }));
-    const found = approved.map(() => ({ records: 0, hours: 0 }));
+    const found = approved.map(() => ({ records: 0, hours: 0, held: 0 }));
     for (const a of att) {
       if (String(a.employee_id) !== id) continue;
       const s = sheetFor(a);
@@ -220,6 +223,7 @@ export async function loadPayrollExportData(
       // What the database counted for the week: every row, open or demo included.
       found[wi].records += 1;
       found[wi].hours += Number(a.worked_hours ?? 0);
+      if (a.clock_times_held === true) found[wi].held += 1;
       if (a.check_out == null || a.is_demo_data === true) continue; // not payable
       const isSleepover = !!a.client_shifts?.is_sleepover;
       if (isSleepover && a.shift_id) sleepoverShiftIds.add(String(a.shift_id));
@@ -233,6 +237,11 @@ export async function loadPayrollExportData(
       });
     }
     const keep = approved.map((s, wi) => {
+      // SEC7A2: a week with a record held for its clock times is not paid until a manager decides them.
+      if (found[wi].held > 0) {
+        heldClockTimes.push({ employeeName: e.full_name, weekStart: s.weekStart, records: found[wi].held });
+        return false;
+      }
       if (found[wi].records !== s.lineCount || Math.abs(found[wi].hours - s.totalHours) > 0.005) {
         mismatches.push({ employeeName: e.full_name, weekStart: s.weekStart, approvedHours: r2(s.totalHours),
           approvedRecords: s.lineCount, foundHours: r2(found[wi].hours), foundRecords: found[wi].records });
@@ -331,5 +340,5 @@ export async function loadPayrollExportData(
   for (const [id, total] of kmByEmp) if (total > 0) notInFile.travel.push({ employeeName: nameOf(id), km: Math.round(total * 10) / 10 });
 
   splitWeeks.sort((a, b) => a.employeeName.localeCompare(b.employeeName) || a.weekOf.localeCompare(b.weekOf));
-  return { workers, ctx: { timeZone, holidays, sleepoverPeriodsByShift, sleepoverFirstCheckIn }, mismatches, splitWeeks, notApproved, noTimesheet, excluded, notInFile };
+  return { workers, ctx: { timeZone, holidays, sleepoverPeriodsByShift, sleepoverFirstCheckIn }, mismatches, splitWeeks, notApproved, noTimesheet, heldClockTimes, excluded, notInFile };
 }

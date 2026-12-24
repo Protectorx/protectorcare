@@ -310,8 +310,9 @@ begin
   fails := fails || coalesce(pg_temp.mc_re('L2 says how late', v_r.resolution_notes, '^Checked in late at [0-9]{2}:[0-9]{2}, 20 minutes after the rostered start\.$'), '[missed_checkin_sick_call_regression.sql L2 failure (message had a NULL part)]');
   select count(*) into v_n from public.missed_checkin_log where shift_id = pg_temp.mc('m1') and checked_in_at is not null;
   fails := fails || coalesce(pg_temp.mc_eq('L3 logged', v_n::text, '1'), '[missed_checkin_sick_call_regression.sql L3 failure (message had a NULL part)]');
-  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in)
-  values (tA, pg_temp.mc('c_m1'), e1, pg_temp.mc('m1'), now());
+  -- a second check-in on the shift (written closed: since 20261225014700 a worker has one open record at a time)
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out)
+  values (tA, pg_temp.mc('c_m1'), e1, pg_temp.mc('m1'), now(), now());
   select count(*) into v_n from public.notifications
    where user_id = mgrA and title = 'Late check-in' and link like '%' || pg_temp.mc('m1') || '%';
   fails := fails || coalesce(pg_temp.mc_eq('L4 managers told once', v_n::text, '1'), '[missed_checkin_sick_call_regression.sql L4 failure (message had a NULL part)]');

@@ -258,7 +258,11 @@ begin
   -- before its check-out
   update public.client_attendance set check_in = v_now - interval '1 hour' where id = v_a;
   update public.client_attendance set overrun_approved_at = now(), overrun_approved_by = v_mgr where id = v_j;
+  -- (locked with triggers off: since 20261225014700 a held record cannot be locked, but one locked while still open,
+  -- before its check-out held it, can be)
+  set local session_replication_role = replica;
   update public.client_attendance set is_locked = true where id = v_c2;
+  set local session_replication_role = origin;
   insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours, device_check_in)
   values (v_t, v_ck, v_memp, v_sk, v_now - interval '5 hours 30 minutes', v_now - interval '5 hours', 0.5, v_now - interval '6 hours') returning id into v_k;
 

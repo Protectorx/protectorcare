@@ -28,8 +28,14 @@ function fakeClient(tables: Tables, opts: { failOn?: string; rpcHolidays?: strin
     const filters: Array<(r: Row) => boolean> = [];
     let range: [number, number] | null = null;
     let embed = false;
+    let picked: string[] | null = null;
     const q = {
-      select(cols: string) { embed = /client_shifts:shift_id/.test(cols); return q; },
+      // Only the columns asked for come back, as from PostgREST (a column the loader forgets to select is missing).
+      select(cols: string) {
+        embed = /client_shifts:shift_id/.test(cols);
+        picked = cols.trim() === "*" ? null : cols.replace(/client_shifts:shift_id\([^)]*\)/, "").split(",").map((c) => c.trim()).filter(Boolean);
+        return q;
+      },
       eq(c: string, v: unknown) { filters.push((r) => r[c] === v); return q; },
       in(c: string, vs: unknown[]) { filters.push((r) => vs.includes(r[c])); return q; },
       gte(c: string, v: string) { filters.push((r) => cmp(r[c], v) >= 0); return q; },
@@ -45,6 +51,10 @@ function fakeClient(tables: Tables, opts: { failOn?: string; rpcHolidays?: strin
       if (opts.failOn === table) return { data: null, error: { message: "permission denied" } };
       let rows = (tables[table] ?? []).filter((r) => filters.every((f) => f(r)));
       if (embed) rows = rows.map((r) => ({ ...r, client_shifts: (tables.client_shifts ?? []).find((s) => s.id === r.shift_id) ?? null }));
+      if (picked) {
+        const keep = embed ? [...picked, "client_shifts"] : picked;
+        rows = rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => keep.includes(k))));
+      }
       if (range) rows = rows.slice(range[0], range[1] + 1);
       return { data: single ? rows[0] ?? null : rows, error: null };
     };
@@ -167,6 +177,23 @@ describe("loadPayrollExportData", () => {
     expect(d.mismatches).toEqual([{ employeeName: "Jo Casual", weekStart: "2026-07-06",
       approvedHours: 6, approvedRecords: 2, foundHours: 8, foundRecords: 3 }]);
     expect(d.workers.map((w) => w.fullName)).toEqual(["Alex Citizen"]);
+  });
+
+  it("leaves out, and reports, an approved week with a record held for its clock times (SEC7A2)", async () => {
+    const t = base();
+    // a7 held: the database counts it at 0 h; the week was approved with it at 0 h, so nothing else differs
+    const a7 = t.client_attendance.find((r) => r.id === "a7") as Row;
+    a7.clock_times_held = true;
+    a7.worked_hours = 0;
+    (t.worker_timesheets.find((r) => r.employee_id === "e2") as Row).total_hours = 0;
+    const d = await load(t);
+    expect(d.heldClockTimes).toEqual([{ employeeName: "Jo Casual", weekStart: "2026-07-06", records: 1 }]);
+    expect(d.mismatches).toEqual([]);
+    expect(d.workers.map((w) => w.fullName)).toEqual(["Alex Citizen"]);
+  });
+
+  it("a week with nothing held is not reported as held", async () => {
+    expect((await load()).heldClockTimes).toEqual([]);
   });
 
   it("leaves out a week approved at its rostered hours (an Ops Inbox trim) instead of paying the attendance", async () => {

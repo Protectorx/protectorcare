@@ -359,6 +359,10 @@ function Notices({ data, warnings, linesAfterPeriod, periodEnd }: {
       `in ${m.approvedRecords} record(s), but its attendance now holds ${unitsText(m.foundHours)}h in ${m.foundRecords} ` +
       "(changed after approval, or approved at the rostered hours). Pay that week by hand, or have staff correct its attendance to match what was approved and export again.");
   }
+  for (const h of data.heldClockTimes ?? []) {
+    items.push(`${h.employeeName}: the week of ${auDate(h.weekStart)} is NOT in the file. ${h.records} of its attendance record(s) reached the server ` +
+      "more than 10 minutes from the device's time, so their pay is held until a manager decides the times on the shift's \"Clock time differs\" alert. Export again after that.");
+  }
   for (const w of data.splitWeeks) {
     items.push(`${w.employeeName}: the week of Monday ${auDate(w.weekOf)} also has ${unitsText(w.hoursElsewhere)}h on another timesheet, ` +
       "so the check for overtime over 38 hours in that week only sees this file's hours. Check that week's overtime by hand.");

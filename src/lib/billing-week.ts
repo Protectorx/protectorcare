@@ -214,6 +214,8 @@ export const BILL_REFUSAL_REASONS: Record<string, string> = {
   care_plan_not_for_client: "the shift is linked to another participant's care plan",
   care_plan_not_covering_date: "the care plan chosen for the shift no longer covers its date (choose another on the shift)",
   care_plan_wrong_programme: "the care plan chosen for the shift is of another kind (choose another on the shift)",
+  // SEC7A2: an attendance record held because its clock times differ from the device's; deciding them bills the shift.
+  clock_times_undecided: "a check-in or check-out reached the server more than 10 minutes from the device's time: decide the times on the shift's \"Clock time differs\" alert",
 };
 
 /** Why a shift was not invoiced: the server's blocker sentence when there is one, else a short reason. */

@@ -82,7 +82,10 @@ export default function TimesheetApprovals() {
       toast.success(v.approve ? "Approved — ready for the next pay run." : "Timesheet rejected — returned to the worker.");
       setRejecting(null); setNote("");
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(e.message === "clock_times_undecided"
+      // SEC7A2: a record in the week reached the server late; its pay is held until its times are decided.
+      ? "A check-in or check-out in this week differs from the worker's device by more than 10 minutes. Decide its times on the shift's \"Clock time differs\" alert (Shift alerts) first, then approve."
+      : e.message),
   });
 
   return (

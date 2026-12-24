@@ -214,7 +214,8 @@ export default function ShiftAlertsManager({ onShowShift, readOnly = false }: {
                           {sickByShift.get(a.shift_id)?.status === "offered" ? "Offer to more" : "Approve cover"}
                         </Button>
                       )}
-                      {!readOnly && a.status !== "resolved" && (
+                      {/* A clock alert is settled only by deciding the times above: resolving it would leave the pay held unseen. */}
+                      {!readOnly && a.status !== "resolved" && a.alert_type !== "clock_time_differs" && (
                         <Button
                           size="sm"
                           variant="outline"

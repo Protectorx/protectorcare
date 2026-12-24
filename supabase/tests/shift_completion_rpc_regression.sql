@@ -194,7 +194,6 @@ begin
     from public._shift_bounds(pg_temp.sc('zero')) b;
   perform pg_temp.sc_att(pg_temp.sc('removed'), true, interval '0 minutes', 120);
   perform pg_temp.sc_att(pg_temp.sc('billed'), true, interval '0 minutes', 90);
-  perform pg_temp.sc_att(pg_temp.sc('strand'), true, interval '0 minutes', null);
   -- back-to-back visits to one client: bbA ends as bbB starts; bbB's check-in is 10 minutes early (inside bbA's window)
   perform pg_temp.sc_att(pg_temp.sc('bbA'), false, interval '5 minutes', 170);
   perform pg_temp.sc_att(pg_temp.sc('bbB'), false, interval '-10 minutes', 180);
@@ -473,6 +472,12 @@ begin
   fails := fails || coalesce(pg_temp.sc_eq('L1b the worker''s stretch and move did not land', v_n::text, '1'), '[shift_completion_rpc_regression.sql L1b failure (message had a NULL part)]');
   v := pg_temp.sc_as(mgrA, format('update public.client_attendance set check_out = check_out - interval %L where shift_id = %L returning id', '1 minute', pg_temp.sc('att')));
   fails := fails || coalesce(pg_temp.sc_re('L6 staff still can', v, '^ok:[0-9a-f-]{36}$'), '[shift_completion_rpc_regression.sql L6 failure (message had a NULL part)]');
+  -- (Since 20261225014700 a worker has one open record at a time: the record on 'open', which C2 needed open, is closed,
+  -- and the record left open on 'strand' is written only now, as the owner like the rest of the fixture.)
+  set local session_replication_role = replica;
+  update public.client_attendance set check_out = check_in + interval '1 hour' where shift_id = pg_temp.sc('open') and check_out is null;
+  perform pg_temp.sc_att(pg_temp.sc('strand'), true, interval '0 minutes', null);
+  set local session_replication_role = origin;
   v := pg_temp.sc_as(w1, format('update public.client_attendance set check_out = check_in + interval %L, worked_hours = 2 where shift_id = %L and check_out is null returning id', '2 hours', pg_temp.sc('strand')));
   fails := fails || coalesce(pg_temp.sc_re('L7 a worker can still clock out of a record left open on a completed shift', v, '^ok:[0-9a-f-]{36}$'), '[shift_completion_rpc_regression.sql L7 failure (message had a NULL part)]');
   v := pg_temp.sc_as(w1, format('update public.client_attendance set check_out = check_out + interval %L where shift_id = %L returning id', '1 hour', pg_temp.sc('strand')));

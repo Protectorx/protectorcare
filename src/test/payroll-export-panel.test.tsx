@@ -35,6 +35,7 @@ const data = (): PayrollExportData => ({
   splitWeeks: [{ employeeName: "Alex Citizen", weekOf: "2026-07-13", hoursElsewhere: 4 }],
   notApproved: [{ employeeName: "Jo Casual", weekStart: "2026-07-13", status: "submitted" }],
   noTimesheet: [{ employeeName: "Pat Unsubmitted", records: 1, hours: 3 }],
+  heldClockTimes: [{ employeeName: "Kim Late", weekStart: "2026-07-13", records: 1 }],
   excluded: [],
   notInFile: { cancellationPay: [{ employeeName: "Alex Citizen", shiftDate: "2026-07-08", hours: 2 }], leave: [], travel: [] },
 });
@@ -117,6 +118,8 @@ describe("PayrollExportPanel", () => {
     expect(screen.getByText(/Jo Casual: the week of 13\/07\/2026 is submitted, not approved/)).toBeTruthy();
     expect(screen.getByText(/2h cancelled-shift pay for 08\/07\/2026 is owed and not in the file/)).toBeTruthy();
     expect(screen.getByText(/Pat Unsubmitted: 1 attendance record\(s\), 3h, in this period are on no timesheet/)).toBeTruthy();
+    // SEC7A2: a week with pay held for its clock times is left out, and says why
+    expect(screen.getByText(/Kim Late: the week of .* is NOT in the file\. 1 of its attendance record\(s\) reached the server more than 10 minutes from the device's time/)).toBeTruthy();
   });
 
   const mapAll = () => {

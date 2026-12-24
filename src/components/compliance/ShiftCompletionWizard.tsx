@@ -963,15 +963,19 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
 
       // Fetch actual attendance hours
       let actualWorkedHours: number | null = null;
+      let clockTimesHeld = false;
       if (navigator.onLine && shift) {
-        let att: { worked_hours: number | null; check_in: string | null; check_out: string | null } | null = null;
-        const { data: byShift } = await supabase.from("client_attendance").select("worked_hours, check_in, check_out").eq("shift_id", shiftId).not("check_out", "is", null).order("check_in", { ascending: false }).limit(1).maybeSingle();
+        let att: { worked_hours: number | null; check_in: string | null; check_out: string | null; clock_times_held?: boolean | null } | null = null;
+        const { data: byShift } = await dbUntyped.from("client_attendance").select("worked_hours, check_in, check_out, clock_times_held").eq("shift_id", shiftId).not("check_out", "is", null).order("check_in", { ascending: false }).limit(1).maybeSingle();
         if (byShift) { att = byShift; } else {
           const shiftDay = shift.shift_date;
-          const { data: byMatch } = await supabase.from("client_attendance").select("worked_hours, check_in, check_out").eq("employee_id", shift.employee_id).eq("client_id", shift.client_id).gte("check_in", shiftDay + "T00:00:00").lte("check_in", shiftDay + "T23:59:59").not("check_out", "is", null).order("check_in", { ascending: false }).limit(1).maybeSingle();
+          const { data: byMatch } = await dbUntyped.from("client_attendance").select("worked_hours, check_in, check_out, clock_times_held").eq("employee_id", shift.employee_id).eq("client_id", shift.client_id).gte("check_in", shiftDay + "T00:00:00").lte("check_in", shiftDay + "T23:59:59").not("check_out", "is", null).order("check_in", { ascending: false }).limit(1).maybeSingle();
           att = byMatch;
         }
-        if (att?.worked_hours && att.worked_hours > 0) { actualWorkedHours = att.worked_hours; }
+        // SEC7A2: a record held because its clock times differ from the device's has no hours until a manager decides them.
+        clockTimesHeld = att?.clock_times_held === true;
+        if (clockTimesHeld) { actualWorkedHours = null; }
+        else if (att?.worked_hours && att.worked_hours > 0) { actualWorkedHours = att.worked_hours; }
         else if (att?.check_in && att?.check_out) {
           actualWorkedHours = Math.max(0.5, Math.round((new Date(att.check_out).getTime() - new Date(att.check_in).getTime()) / 3600000 * 100) / 100);
         }
@@ -996,7 +1000,8 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
         try {
           // Everyone — worker or manager — is billed by complete_shift, through the server chain
           // (bill_completed_shift): the shift becomes a line on its participant's weekly invoice.
-          if (shiftSegment === "aged_care") await createAgedCareServiceRecord(tenantId, user.id, shiftPayload);
+          // (Not for a visit whose attendance is held for its clock times: its hours are not known until they are decided.)
+          if (shiftSegment === "aged_care" && !clockTimesHeld) await createAgedCareServiceRecord(tenantId, user.id, shiftPayload);
           const bill = completion.bill ?? null;
           // A visit that wasn't billed is explained in From Shifts' words (refusalText), never as a raw reason code.
           const billToast = completionBillingToast(bill, shift.clients?.name);
