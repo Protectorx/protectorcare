@@ -20,7 +20,7 @@ type Then = (ok: (v: unknown) => unknown, bad?: (e: unknown) => unknown) => Prom
 
 export interface SentRequest {
   as: string | null;
-  kind: "insert" | "update" | "upload" | "select";
+  kind: "insert" | "update" | "upload" | "select" | "rpc";
   table: string;
   rows: Row[];
   match?: Row;
@@ -43,6 +43,7 @@ const state = {
   tokenGen: new Map<string, number>(),
   served: new Map<string, (as: string | null) => Row[]>(),
   signOutError: null as { message: string } | null,
+  rpcResult: new Map<string, unknown>(),
 };
 
 const tokenOf = (uid: string) => `token-${uid}#${state.tokenGen.get(uid) ?? 1}`;
@@ -164,6 +165,32 @@ function selectBuilder(table: string) {
   return builder;
 }
 
+/** A server function call, logged as kind "rpc" with its arguments as the one row; refused as refuseTable(fn, ...). */
+function rpcBuilder(fn: string, args: Row) {
+  let auth: string | undefined;
+  const run = () => {
+    const as = identity(auth);
+    const error = expired(auth) ?? state.refuse.get(fn) ?? null;
+    record({ as, kind: "rpc", table: fn, rows: [{ ...args }], pinned: auth !== undefined });
+    return error ? { data: null, error } : { data: state.rpcResult.get(fn) ?? null, error: null };
+  };
+  const then: Then = (ok, bad) => Promise.resolve(run()).then(ok, bad);
+  const builder = {
+    setHeader: (name: string, value: string) => {
+      if (name.toLowerCase() === "authorization") auth = value;
+      return builder;
+    },
+    then,
+  };
+  return builder;
+}
+
+/** What a server function call returns (default null). */
+export function serveRpc(fn: string, data: unknown) {
+  if (data === undefined) state.rpcResult.delete(fn);
+  else state.rpcResult.set(fn, data);
+}
+
 export const fakeSupabase = {
   auth: {
     getSession: async () => {
@@ -190,7 +217,7 @@ export const fakeSupabase = {
     update: (values: Row) => updateBuilder(table, values),
     select: () => selectBuilder(table),
   }),
-  rpc: async () => ({ data: null, error: null }),
+  rpc: (fn: string, args?: Row) => rpcBuilder(fn, args ?? {}),
   storage: {
     from: (bucket: string) => ({
       upload: async (path: string, _blob: unknown, opts?: { headers?: Record<string, string> }) => {
@@ -271,4 +298,5 @@ export function resetFakeSupabase() {
   state.tokenGen.clear();
   state.served.clear();
   state.signOutError = null;
+  state.rpcResult.clear();
 }

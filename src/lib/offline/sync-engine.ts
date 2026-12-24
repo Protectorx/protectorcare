@@ -260,8 +260,19 @@ async function syncItem(item: SyncQueueItem, token: string): Promise<string | un
       .eq("id", id);
     if (error) throw error;
     return id;
+  } else if (item.action === "rpc") {
+    // A queued server call (SEC9: complete_shift). Only functions on this list run from the queue.
+    if (!QUEUEABLE_RPCS.has(item.table)) throw new Error(`Queued call to ${item.table} is not allowed`);
+    const { error } = await dbUntyped
+      .rpc(item.table, payload)
+      .setHeader(AUTH, asSession(token)[AUTH]);
+    if (error) throw error;
+    return undefined;
   }
 }
+
+/** Server functions a queued item may call. */
+const QUEUEABLE_RPCS = new Set(["complete_shift"]);
 
 const byAttemptsThen = <T>(attempts: (x: T) => number, at: (x: T) => string) => (a: T, b: T) =>
   attempts(a) - attempts(b) || (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0);
