@@ -9,7 +9,7 @@ import { dbRpc } from "@/integrations/supabase/db";
 import { Phone, PhoneOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { ChevronDown, Users, FileText, Clock, CalendarDays, CalendarClock, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Award, Users2, Settings, DollarSign, MessageSquare, FileWarning, Sparkles, Upload, ShieldCheck, ShieldAlert, Stethoscope, GitPullRequestArrow, FileSignature, ClipboardList, ScrollText, Activity, ListOrdered, Siren } from "lucide-react";
+import { ChevronDown, Users, FileText, Clock, CalendarDays, CalendarClock, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Award, Users2, Settings, DollarSign, MessageSquare, FileWarning, Sparkles, Upload, ShieldCheck, ShieldAlert, Stethoscope, GitPullRequestArrow, FileSignature, ClipboardList, ScrollText, Activity, ListOrdered, Siren, Baby } from "lucide-react";
 import { cn } from "@/lib/utils";
 import ClientsTab from "@/components/client-management/ClientsTab";
 import NotesTab from "@/components/client-management/NotesTab";
@@ -38,6 +38,7 @@ import ClientReviewQueue from "@/components/client-management/ClientReviewQueue"
 import ServiceAgreementsRegister from "@/components/client-management/ServiceAgreementsRegister";
 import PlanReviewsTab from "@/components/client-management/PlanReviewsTab";
 import ProviderReportsTab from "@/components/client-management/ProviderReportsTab";
+import EarlyChildhoodTab from "@/components/client-management/EarlyChildhoodTab";
 import NoteQualityReview from "@/components/client-management/NoteQualityReview";
 import RestrictivePracticeTab from "@/components/client-management/RestrictivePracticeTab";
 import RiskAssessmentsTab from "@/components/client-management/RiskAssessmentsTab";
@@ -119,6 +120,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "review_queue", label: "AI Review Queue", icon: Sparkles },
       { id: "plan_reviews", label: "Plan Reviews", icon: CalendarClock },
       { id: "ndia_reports", label: "NDIA Reports", icon: FileText, ndisOnly: true },
+      { id: "early_childhood", label: "Early Childhood", icon: Baby, ndisOnly: true },
       { id: "incidents", label: "Incidents", icon: AlertTriangle },
       { id: "forms", label: "Forms", icon: ClipboardList },
       { id: "restrictive_practices", label: "Restrictive Practices", icon: Shield },
@@ -275,6 +277,7 @@ export default function ClientManagement() {
       case "review_queue": return <ClientReviewQueue />;
       case "plan_reviews": return <PlanReviewsTab />;
       case "ndia_reports": return <ProviderReportsTab />;
+      case "early_childhood": return <EarlyChildhoodTab />;
       case "note_review": return <NoteQualityReview />;
       case "hcp_upload": return <HcpPriceUploader />;
       case "contacts": return <ClientContactsTab />;
