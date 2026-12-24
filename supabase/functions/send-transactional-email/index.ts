@@ -507,6 +507,29 @@ serveWithSentry("send-transactional-email", async (req) => {
     }
   }
 
+  // Contact preference (20261223140200): an organisation's email to one of its own clients who asked to be
+  // contacted by phone or SMS is not sent. Written-only allows email. Fail closed, like the suppression check.
+  if (senderTenantId) {
+    const { data: withheldBy, error: preferenceError } = await supabase.rpc('client_contact_withheld', {
+      _tenant_id: senderTenantId,
+      _channel: 'email',
+      _address: effectiveRecipient,
+    })
+    if (preferenceError) {
+      console.error('Contact preference check failed — refusing to send', { error: preferenceError })
+      return new Response(
+        JSON.stringify({ error: 'Failed to verify the client contact preference' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
+    if (withheldBy) {
+      return new Response(
+        JSON.stringify({ success: false, queued: false, reason: 'contact_preference', preference: withheldBy }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
+  }
+
   // 5. Enqueue the pre-rendered email for async processing by the dispatcher.
   // The dispatcher (process-email-queue) handles sending, retries, and rate-limit backoff.
 

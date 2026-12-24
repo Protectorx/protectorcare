@@ -680,7 +680,7 @@ export function reportSaveError(error: unknown, opts: SaveErrorOptions = {}): st
   const message = describeSaveError(error, opts);
   const id = `save-error-${opts.entity ?? "record"}`;
   toast.error(message, { id });
-  if (import.meta.env?.DEV) console.error("[form-feedback] save failed:", error);
+  if (import.meta.env.DEV) console.error("[form-feedback] save failed:", error);
 
   const e = error as AnyError | null;
   if (e && str(e.name) === "FunctionsHttpError" && !edgeBodyMessage(e).message) {

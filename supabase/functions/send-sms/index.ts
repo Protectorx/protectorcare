@@ -150,6 +150,21 @@ serveWithSentry("send-sms", async (req) => {
       return json(200, { success: false, skipped: true, reason: "suppressed" });
     }
 
+    // ── Contact preference: a text to one of this tenant's clients who asked to be contacted another way
+    //    (phone, email or written only) is not sent. Fail closed, like the opt-out check. ──
+    const { data: withheldBy, error: preferenceErr } = await supabase.rpc("client_contact_withheld", {
+      _tenant_id: tenantId,
+      _channel: "sms",
+      _address: to,
+    });
+    if (preferenceErr) {
+      console.error("send-sms: contact preference check failed — refusing to send", preferenceErr.message);
+      return json(500, { error: "contact_preference_check_failed" });
+    }
+    if (withheldBy) {
+      return json(200, { success: false, skipped: true, reason: "contact_preference", preference: withheldBy });
+    }
+
     // ── Idempotency ─────────────────────────────────────────────────
     // Caller may supply an explicit key; otherwise we derive one from
     // (tenant + recipient + body-hash + UTC day) so a UI double-click

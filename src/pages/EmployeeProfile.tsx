@@ -27,6 +27,7 @@ import { QualificationStatusBadge } from "@/components/employees/QualificationSt
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { EmployeeDocumentsTab } from "@/components/employees/EmployeeDocumentsTab";
 import { QualificationCheck, useQualificationChecks } from "@/components/employees/QualificationCheck";
+import { checkPayrollId, payrollIdSaveError } from "@/lib/payroll-id";
 
 const SCHADS_LEVEL_LABELS: Record<number, string> = {
   1: "Level 1 — Entry-level support worker",
@@ -79,6 +80,8 @@ export default function EmployeeProfile() {
   const [salary, setSalary] = useState<string>("");
   const [schadsLevel, setSchadsLevel] = useState<string>("");
   const [schadsEmploymentType, setSchadsEmploymentType] = useState<string>("");
+  const [payrollId, setPayrollId] = useState("");
+  const payrollCheck = checkPayrollId(payrollId);
 
   // Initialize form when employee loads
   useMemo(() => {
@@ -91,12 +94,18 @@ export default function EmployeeProfile() {
       setSalary(String((employee as any).salary ?? ""));
       setSchadsLevel((employee as any).schads_level ? String((employee as any).schads_level) : "");
       setSchadsEmploymentType((employee as any).schads_employment_type ?? "");
+      setPayrollId((employee as any).external_id ?? "");
     }
   }, [employee]);
 
   const saveOverview = useMutation({
     mutationFn: async () => {
       if (!tenant || !user || !id) throw new Error("Not authenticated");
+      // The payroll export refuses an ID that would break its file, so the same check runs before saving.
+      const saved = String((employee as any)?.external_id ?? "").trim();
+      const pid = checkPayrollId(payrollId);
+      const payrollIdChanged = (pid.value ?? "") !== saved;
+      if (payrollIdChanged && pid.error) throw new Error(pid.error);
       await updateMut("employees", id, {
         full_name: fullName,
         email: email || null,
@@ -106,7 +115,11 @@ export default function EmployeeProfile() {
         salary: salary ? Number(salary) : null,
         schads_level: schadsLevel ? Number(schadsLevel) : null,
         schads_employment_type: schadsEmploymentType || null,
-      } as any, { tenantId: tenant.id, userId: user.id });
+        // Only when changed: an ID saved earlier (e.g. by the data migration import) never blocks other edits.
+        ...(payrollIdChanged ? { external_id: pid.value } : {}),
+      } as any, { tenantId: tenant.id, userId: user.id }).catch((e: any) => {
+        throw new Error(payrollIdSaveError(e?.message ?? String(e), pid.value));
+      });
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["employee", id] });
@@ -203,6 +216,17 @@ export default function EmployeeProfile() {
                       <SelectItem value="casual">Casual</SelectItem>
                     </SelectContent>
                   </Select>
+                </div>
+                <div className="space-y-2 sm:col-span-2">
+                  <Label htmlFor="emp-payroll-id">Payroll ID</Label>
+                  <Input id="emp-payroll-id" value={payrollId} maxLength={60} onChange={(e) => setPayrollId(e.target.value)}
+                    placeholder="Employee external ID (Employment Hero) or Employee Card ID (MYOB)" />
+                  <p className="text-xs text-muted-foreground">
+                    The worker's ID in your payroll system. The payroll export uses it to match their hours; the Xero entry
+                    sheet does not need it.
+                  </p>
+                  {payrollCheck.error && <p className="text-xs text-destructive">{payrollCheck.error}</p>}
+                  {payrollCheck.warning && <p className="text-xs text-warning-emphasis">{payrollCheck.warning}</p>}
                 </div>
               </div>
               <div className="flex justify-end">

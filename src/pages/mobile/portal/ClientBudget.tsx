@@ -3,12 +3,13 @@
 //   self-managed  → funding lanes, invoices to approve or query, statements, recent activity
 //   plan-managed  → lanes as proportions only; "invoices go to your plan manager" — no dollar figures
 //   NDIA-managed  → lanes, and the provider's PRODA bulk-claim status
-//   aged care     → "Statements": itemised service charges, never invoices
+//   aged care     → "Statements": itemised service charges, and the provider's issued Support at Home monthly
+//                   statements (with the participant contribution invoice), from mportal_sah_statements
 import { useState } from "react";
 import { toast } from "sonner";
 import { Link, Navigate } from "react-router-dom";
 import { usePortal } from "@/components/mobile/PortalLayout";
-import { mcall, portalFn, usePortalAction, usePortalBudget, usePortalHome } from "@/hooks/use-mobile-portal";
+import { mcall, portalFn, usePortalAction, usePortalBudget, usePortalHome, usePortalSahStatements } from "@/hooks/use-mobile-portal";
 import { budgetSub, dayLabel, downloadText, firstName, groupNote, money, monthName, monthOnly, paceNote, planGroups, portalError, shortDate, statementCsv, type Funding } from "@/lib/mobile-portal";
 import { Bar, LoadFail, Spinner, caps, h1, muted, ruled, rowBtn, smallBtn, sub } from "./ui";
 import { statementHtml, statementKindLabel, type StatementRow } from "@/lib/portal-plan";
@@ -21,6 +22,8 @@ export default function ClientBudget() {
   const allowed = !family || ctx.scope === "full";
   const q = usePortalBudget(allowed);
   const home = usePortalHome();
+  // The provider's issued Support at Home statements (program manual ch. 17), each with the HTML exactly as issued.
+  const sahStatements = usePortalSahStatements(allowed && q.data?.funding === "aged_care");
   const today = home.data?.today ?? new Date().toISOString().slice(0, 10);
   const [busyMonth, setBusyMonth] = useState<string | null>(null);
   const coordFirst = firstName(ctx.coordinator?.split(",")[0]) || "your coordinator";
@@ -132,7 +135,7 @@ export default function ClientBudget() {
         <>
           {!family && <div className="card" style={{ marginTop: 18, padding: 14 }}>
             <span className="card-kicker">Support at Home</span>
-            <div style={{ fontSize: 13, lineHeight: 1.55, marginTop: 6 }}>{family ? `${ctx.client?.first_name}’s` : "Your"} provider manages the package funding and handles all invoicing — {family ? "no invoices are sent" : "you’ll never receive an invoice"}. Below are the itemised service charges.</div>
+            <div style={{ fontSize: 13, lineHeight: 1.55, marginTop: 6 }}>{family ? `${ctx.client?.first_name}’s` : "Your"} provider manages the package funding. Each month {family ? "they get" : "you get"} a statement of the services, the government’s subsidy and {family ? "their" : "your"} contribution; any contribution is invoiced with it. Clinical care, including personal care from 1 October 2026, has no contribution. Below are this month’s itemised service charges.</div>
           </div>}
           <div style={family ? { ...ruled, marginTop: 14 } : ruled}>
             <div style={{ ...caps, marginBottom: 6 }}>Itemised services · {monthOnly(b.month)}</div>
@@ -150,6 +153,36 @@ export default function ClientBudget() {
             )}
           </div>
         </>
+      )}
+
+      {aged && (
+        <div style={ruled}>
+          <div style={{ ...caps, marginBottom: 6 }}>Support at Home statements</div>
+          {sahStatements.isLoading && <div style={muted}>Loading…</div>}
+          {sahStatements.isError && <div style={muted}>Couldn’t load the statements.</div>}
+          {sahStatements.data && sahStatements.data.length === 0 && <div style={muted}>Your provider hasn’t issued a monthly statement yet.</div>}
+          {(sahStatements.data ?? []).map((st) => (
+            <div key={st.id} style={{ ...rowBtn, cursor: "default" }}>
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>{monthName(st.period_month)} {st.is_final ? "final statement" : "statement"}</div>
+                <div style={{ fontSize: 11, color: "var(--color-neutral-600)", marginTop: 2 }}>
+                  {!st.invoice_number
+                    ? "No contribution to pay"
+                    : st.invoice_type === "credit_note" || Number(st.invoice_total ?? 0) < 0
+                    ? `Credit ${st.invoice_number}: ${money(Math.abs(Number(st.invoice_total ?? 0)))} due to ${family ? "them" : "you"}`
+                    : `Contribution invoice ${st.invoice_number}: ${money(Number(st.invoice_total ?? 0))}${st.invoice_due ? `, due ${shortDate(st.invoice_due)}` : ""}${st.invoice_status === "paid" ? " (paid)" : ""}`}
+                </div>
+              </div>
+              <button type="button" disabled={busyMonth === st.id} style={{ ...smallBtn, marginTop: 0 }}
+                aria-label={`View the ${monthName(st.period_month)} Support at Home ${st.is_final ? "final statement" : "statement"}`}
+                onClick={async () => {
+                  setBusyMonth(st.id);
+                  try { await printHtml(await mcall<string>("mportal_sah_statement_html", { _statement_id: st.id })); }
+                  catch (e) { toast.error(portalError(e)); } finally { setBusyMonth(null); }
+                }}>View / PDF</button>
+            </div>
+          ))}
+        </div>
       )}
 
       {f === "self_managed" && awaiting.map((i) => (

@@ -115,11 +115,24 @@ jobs:
             plan_entitlement_regression.sql \
             registration_workflow_regression.sql \
             consent_regression.sql \
+            aged_care_rights_regression.sql \
             field_visibility_regression.sql \
+            client_risk_assessments_regression.sql \
+            client_observations_regression.sql \
             change_request_regression.sql \
             claiming_gates_regression.sql \
+            ndis_claim_deadline_regression.sql \
+            ndis_claims_mark_exported_regression.sql \
             ndis_remoteness_regression.sql \
+            ndis_catalogue_dec_2026_regression.sql \
+            ndis_unregistered_pricing_regression.sql \
+            sah_contribution_category_regression.sql \
+            shift_service_location_regression.sql \
+            sah_contribution_statements_regression.sql \
+            sah_budget_debit_regression.sql \
             screening_gate_regression.sql \
+            platform_worker_clearance_regression.sql \
+            register_checks_regression.sql \
             incident_clocks_regression.sql \
             rp_bsp_regression.sql \
             sil_domain_regression.sql \
@@ -133,12 +146,16 @@ jobs:
             payslip_complete_regression.sql \
             fix_first_hardening_regression.sql \
             roster_flags_regression.sql \
+            missed_checkin_sick_call_regression.sql \
+            shift_completion_rpc_regression.sql \
             care_plan_intake_regression.sql \
             service_agreement_register_regression.sql \
             plan_reviews_regression.sql \
+            provider_reports_regression.sql \
             billing_runs_regression.sql \
             worker_capacity_regression.sql \
             worker_mobile_design_a1_regression.sql \
+            client_alerts_contact_pref_regression.sql \
             worker_mobile_design_b_regression.sql \
             worker_mobile_design_c_regression.sql \
             worker_mobile_design_a2_regression.sql \
@@ -191,8 +208,11 @@ jobs:
             automations_regression.sql \
             weekly_invoices_regression.sql \
             schads_pay_parity_regression.sql \
+            worker_payroll_id_regression.sql \
+            timesheet_weeks_tenant_time_regression.sql \
             payroll_lock_regression.sql \
             clinical_holiday_writes_regression.sql \
+            client_assignments_write_scope_regression.sql \
             resend_sms_trial_regression.sql \
             honest_ui_regression.sql \
             payroll_tenant_holidays_regression.sql \
@@ -208,6 +228,7 @@ jobs:
             service_agreement_line_amounts_regression.sql \
             subcontractor_owner_routing_regression.sql \
             family_portal_scope_regression.sql \
+            forms_capture_answers_regression.sql \
             demo_data_clear_regression.sql \
             demo_flag_guard_regression.sql \
             legacy_pm_convert_revoked_regression.sql \
@@ -217,6 +238,7 @@ jobs:
             swap_blocker_overlap_regression.sql \
             cross_tenant_function_guards_regression.sql \
             restrictive_auditor_policies_regression.sql \
+            security_catalogue_gate_regression.sql \
             cross_tenant_write_ties_regression.sql \
             storage_audit_ties_regression.sql \
             external_ids_audit_ties_regression.sql \
@@ -235,9 +257,12 @@ jobs:
             leave_attendance_write_scope_regression.sql \
             entity_document_verification_regression.sql \
             close_unused_definer_grants_regression.sql \
+            auditor_logins_buyer_profiles_regression.sql \
             worker_scope_exempt_regression.sql \
             auditor_access_live_regression.sql \
             viewer_read_only_regression.sql \
+            workflow_builders_only_regression.sql \
+            report_care_sources_regression.sql \
             ; do
             echo "Running $t…"
             # Suites end in ROLLBACK, so a DEFERRABLE INITIALLY DEFERRED check never reaches commit. Run the

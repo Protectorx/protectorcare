@@ -144,11 +144,16 @@ begin
   -- ============================================================================================
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_emp, 'role', 'authenticated')::text, true);
-  -- H1: a second closed attendance record on their own 3h shift (each record passes the per-record cap)
+  -- H1: a second closed attendance record on their own 3h shift (each record passes the per-record cap).
+  -- HAND EDIT (20261224093200_shift_completion_rpc, SEC9): the shift is completed, and a worker's login can no longer add
+  -- attendance to a completed shift (trg_attendance_completed_shift_lock), so the extra record is written as the
+  -- manager. It still has no approved overrun, so H3-H5 test the same pay cap.
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   begin
     insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
     values (v_t, v_c, v_e1, v_s1, (v_d + time '09:30') at time zone v_tz, (v_d + time '12:00') at time zone v_tz, 2.5);
   exception when others then fails := fails || coalesce('[H1 setup: worker could not add attendance to own shift: ' || sqlerrm || '] ', '[payroll_lock_regression.sql:151 failure (message had a NULL part)]'); end;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_emp, 'role', 'authenticated')::text, true);
   -- H2: attendance (their own employee id) attached to a colleague's shift
   begin
     insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)

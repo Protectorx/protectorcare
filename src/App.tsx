@@ -50,6 +50,7 @@ const MobileCheckIn = lazy(() => import("./pages/mobile/CheckIn"));
 const MobileOnShift = lazy(() => import("./pages/mobile/OnShift"));
 const MobileCompleteShift = lazy(() => import("./pages/mobile/CompleteShift"));
 const MobileShiftDone = lazy(() => import("./pages/mobile/ShiftDone"));
+const MobileShiftForms = lazy(() => import("./pages/mobile/ShiftForms"));
 // Participant / family / coordinator phone portals (Worker design: consent, ptabs, ftabs, ctabs).
 import { PortalLayout } from "@/components/mobile/PortalLayout";
 import { HelpAssistant } from "@/components/help/HelpAssistant";
@@ -63,8 +64,10 @@ const PortalSettings = lazy(() => import("./pages/mobile/portal/Settings"));
 const PortalPlan = lazy(() => import("./pages/mobile/portal/Plan"));
 const PortalInbox = lazy(() => import("./pages/mobile/portal/Inbox"));
 const PortalSpeakUp = lazy(() => import("./pages/mobile/portal/SpeakUp"));
+const PortalForms = lazy(() => import("./pages/mobile/portal/Forms"));
 const PortalDocuments = lazy(() => import("./pages/mobile/portal/Documents"));
 const PortalAgreement = lazy(() => import("./pages/mobile/portal/Agreement"));
+const PortalRights = lazy(() => import("./pages/mobile/portal/Rights"));
 const PortalStatement = lazy(() => import("./pages/mobile/portal/Statement"));
 const PortalHelp = lazy(() => import("./pages/mobile/portal/Help"));
 const PortalCoordHome = lazy(() => import("./pages/mobile/portal/CoordHome"));
@@ -157,6 +160,8 @@ const ProfileChangeApprovals = lazy(() => import("./pages/ProfileChangeApprovals
 // PRTCAS NDIS public marketing site
 const NdisHome = lazy(() => import("./pages/public/NdisHome"));
 const PublicContentPage = lazy(() => import("./pages/public/ContentPage"));
+const NdisBudgetCalculator = lazy(() => import("./pages/public/NdisBudgetCalculator"));
+const NdisPriceSearch = lazy(() => import("./pages/public/NdisPriceSearch"));
 const PublicReferralPage = lazy(() => import("./pages/public/ReferralPage"));
 const PublicIntakePage = lazy(() => import("./pages/public/IntakePage"));
 const PublicIncidentPage = lazy(() => import("./pages/public/IncidentPage"));
@@ -467,6 +472,7 @@ const App = () => (
                     <Route path="shift/:id/on" element={<LP><MobileOnShift /></LP>} />
                     <Route path="shift/:id/complete" element={<LP><MobileCompleteShift /></LP>} />
                     <Route path="shift/:id/done" element={<LP><MobileShiftDone /></LP>} />
+                    <Route path="shift/:id/forms" element={<LP><MobileShiftForms /></LP>} />
                   </Route>
                   {/* ── Participant / family / coordinator phone portals (Supabase login, not the PIN session) ── */}
                   <Route element={<PortalMfaGate><PortalLayout /></PortalMfaGate>}>
@@ -477,10 +483,14 @@ const App = () => (
                     <Route path="/m/f/plan" element={<LP><PortalPlan /></LP>} />
                     <Route path="/m/p/speak" element={<LP><PortalSpeakUp /></LP>} />
                     <Route path="/m/f/speak" element={<LP><PortalSpeakUp /></LP>} />
+                    <Route path="/m/p/forms" element={<LP><PortalForms /></LP>} />
+                    <Route path="/m/f/forms" element={<LP><PortalForms /></LP>} />
                     <Route path="/m/p/docs" element={<LP><PortalDocuments /></LP>} />
                     <Route path="/m/f/docs" element={<LP><PortalDocuments /></LP>} />
                     <Route path="/m/p/agreement" element={<LP><PortalAgreement /></LP>} />
                     <Route path="/m/f/agreement" element={<LP><PortalAgreement /></LP>} />
+                    <Route path="/m/p/rights" element={<LP><PortalRights /></LP>} />
+                    <Route path="/m/f/rights" element={<LP><PortalRights /></LP>} />
                     <Route path="/m/p/statement/:month" element={<LP><PortalStatement /></LP>} />
                     <Route path="/m/f/statement/:month" element={<LP><PortalStatement /></LP>} />
                     <Route path="/m/p" element={<LP><PortalClientHome /></LP>} />
@@ -516,7 +526,8 @@ const App = () => (
                   <Route path="/ndis/plan-management-types" element={<LP><PublicContentPage slug="ndis/plan-management-types" /></LP>} />
                   <Route path="/ndis/support-categories" element={<LP><PublicContentPage slug="ndis/support-categories" /></LP>} />
                   <Route path="/ndis/reviews-and-reassessments" element={<LP><PublicContentPage slug="ndis/reviews-and-reassessments" /></LP>} />
-                  <Route path="/ndis/plan-budget-calculator" element={<LP><PublicContentPage slug="ndis/plan-budget-calculator" /></LP>} />
+                  <Route path="/ndis/plan-budget-calculator" element={<LP><NdisBudgetCalculator /></LP>} />
+                  <Route path="/ndis/price-search" element={<LP><NdisPriceSearch /></LP>} />
                   <Route path="/knowledge" element={<LP><KnowledgeIndex /></LP>} />
                   <Route path="/knowledge/:slug" element={<LP><KnowledgeArticle /></LP>} />
                   <Route path="/events" element={<LP><PublicEvents /></LP>} />

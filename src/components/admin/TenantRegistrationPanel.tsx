@@ -11,6 +11,15 @@ import { Label } from "@/components/ui/label";
 import { Loader2, ShieldCheck, Building2, AlertTriangle, Clock, Check, X } from "lucide-react";
 import { REGISTRABLE_PROGRAMS, PROGRAM_NUMBER_LABEL, PROGRAM_REGISTRAR, PROGRAM_LABEL } from "@/lib/registration";
 import { logAuditAction } from "@/lib/audit-log";
+import { RegistrationGroupsCard } from "./RegistrationGroupsCard";
+import { RegistrationGroupsAdmin } from "./RegistrationGroupsAdmin";
+import { ndisRegistrationNumberProblem, normalizeRegistrationNumber } from "@/lib/ndis-bulk-claim";
+import { AgedCareRegistrationCategories } from "@/components/admin/AgedCareRegistrationCategories";
+
+/** The number to store: an NDIS one as digits only (the form the NDIA bulk claim file needs), others trimmed. */
+function storedNumber(program: string, number: string): string {
+  return program === "ndis" ? normalizeRegistrationNumber(number) : number.trim();
+}
 
 type Reg = { program: string; status: string; registration_number: string | null; verified_at: string | null; verification_method: string | null; umbrella_name?: string | null };
 
@@ -57,7 +66,7 @@ export function TenantRegistrationPanel() {
   const save = useMutation({
     mutationFn: async ({ program, status, number }: { program: string; status: string; number: string }) => {
       const { error } = await dbRpc("set_tenant_registration", {
-        _program: program, _status: status, _registration_number: status === "registered" ? number.trim() : null,
+        _program: program, _status: status, _registration_number: status === "registered" ? storedNumber(program, number) : null,
       });
       if (error) throw new Error(error.message);
     },
@@ -69,7 +78,7 @@ export function TenantRegistrationPanel() {
         tenant?.id, user?.id,
         v.status === "registered" ? "declared_registered" : "declared_under_umbrella",
         "tenant_registration", undefined, null,
-        { program: v.program, status: v.status, registration_number: v.status === "registered" ? v.number.trim() : null },
+        { program: v.program, status: v.status, registration_number: v.status === "registered" ? storedNumber(v.program, v.number) : null },
       );
       qc.invalidateQueries({ queryKey: ["tenant_registrations"] });
       qc.invalidateQueries({ queryKey: ["claiming_context"] });
@@ -90,6 +99,7 @@ export function TenantRegistrationPanel() {
   return (
     <div className="space-y-4">
     {isPlatform && <PendingVerifications />}
+    {isPlatform && <RegistrationGroupsAdmin />}
     <Card>
       <CardHeader className="pb-3">
         <CardTitle className="text-base font-semibold flex items-center gap-2">
@@ -110,6 +120,9 @@ export function TenantRegistrationPanel() {
           const pending = registered && !verified;
           const draft = drafts[prog.key];
           const editing = !!draft;
+          // An NDIS number the bulk claim file would refuse is refused here, before it can be verified.
+          const numberProblem = draft && draft.status === "registered" && prog.key === "ndis"
+            ? ndisRegistrationNumberProblem(draft.number) : null;
           return (
             <div key={prog.key} className="rounded-md border p-3 space-y-2">
               <div className="flex items-center gap-2 flex-wrap">
@@ -163,11 +176,15 @@ export function TenantRegistrationPanel() {
                       <div className="space-y-1">
                         <Label className="text-xs">{PROGRAM_NUMBER_LABEL[prog.key]} ({PROGRAM_REGISTRAR[prog.key]})</Label>
                         <Input value={draft.number} onChange={(e) => setDrafts((d) => ({ ...d, [prog.key]: { ...draft, number: e.target.value } }))}
-                          placeholder={PROGRAM_NUMBER_LABEL[prog.key]} />
+                          placeholder={PROGRAM_NUMBER_LABEL[prog.key]}
+                          aria-invalid={numberProblem ? true : undefined} />
+                        {numberProblem && draft.number.trim() !== "" && (
+                          <p className="text-xs text-destructive">{numberProblem}</p>
+                        )}
                       </div>
                     )}
                     <div className="flex gap-2">
-                      <Button size="sm" disabled={save.isPending || (draft.status === "registered" && !draft.number.trim())}
+                      <Button size="sm" disabled={save.isPending || (draft.status === "registered" && (!draft.number.trim() || !!numberProblem))}
                         onClick={() => save.mutate({ program: prog.key, status: draft.status, number: draft.number })}>
                         {save.isPending && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />} Save
                       </Button>
@@ -186,6 +203,11 @@ export function TenantRegistrationPanel() {
         })}
       </CardContent>
     </Card>
+    {/* Protector & Care records groups for every organisation in the list above; others see their own. */}
+    {!isPlatform && tenant?.id && regs.some((r) => r.program === "ndis" && r.status === "registered") && (
+      <RegistrationGroupsCard tenantId={tenant.id} canEdit={false} />
+    )}
+    <AgedCareRegistrationCategories registered={regs.some((r) => r.program === "aged_care" && r.status === "registered")} />
     </div>
   );
 }

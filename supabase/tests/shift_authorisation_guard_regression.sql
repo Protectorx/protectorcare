@@ -47,6 +47,20 @@
 \set ON_ERROR_STOP on
 begin;
 
+-- From 1 January 2027 a platform worker needs a current clearance for NDIS supports (20261223235300). This suite's
+-- own platform workers (names starting SAG) hold one, so what it tests holds whatever the date.
+create or replace function pg_temp.clear_platform_workers() returns void language plpgsql as $f$
+declare v_claims text := current_setting('request.jwt.claims', true);
+begin
+  perform set_config('request.jwt.claims', null, true);   -- a fixture write, not a client session
+  insert into public.screening_records (tenant_id, employee_id, state, check_number, expiry_date)
+  select e.tenant_id, e.id, 'cleared', 'FX-' || left(e.id::text, 8), current_date + 1800
+    from public.employees e
+   where e.full_name like 'SAG %' and public._works_through_platform(e.id)
+     and not exists (select 1 from public.screening_records s where s.employee_id = e.id);
+  perform set_config('request.jwt.claims', v_claims, true);
+end $f$;
+
 -- 20261029120000 (round 5, D12): authorize_shift takes the amount the caller was shown (_seen_total), and the app (a
 -- client session) must send it. A faithful app sends what the Shift authorisations card shows: what the shift bills
 -- now (_shift_billable_amount; 0 with no price), read here as postgres whoever is acting.
@@ -139,6 +153,7 @@ begin
   insert into ndis.provider_allocations (provider_id, participant_id, status) values (v_ent_prov, v_a, 'active');
   insert into public.employees (tenant_id, full_name, is_active, provider_id, subcontractor_entity_id)
   values (v_t, 'SAG Space Worker', true, v_ent_prov, v_ent) returning id into v_e_space;
+  perform pg_temp.clear_platform_workers();
 
   -- s1: completed, unauthorised, subcontractor-delivered. s2: the same on the next day, billed below so it carries
   -- the liability.

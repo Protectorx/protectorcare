@@ -1,5 +1,5 @@
 // Golden output of the print-document edge function's own HTML builders, for the Rust port's parity test
-// (src/print_html.rs) and its time-zone test (tests/print_document.rs).
+// (src/print_html.rs) and its time-zone test (tests/api/print_document.rs).
 // usage, from the repo root:
 //   TZ=Australia/Sydney node backend/tests/fixtures/print_document/generate.mjs . backend/tests/fixtures/print_document_golden.json
 // The builders are cut out of supabase/functions/print-document/index.ts (everything between PRINT_CSS and the

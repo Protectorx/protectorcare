@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useWorkerSession } from "@/contexts/WorkerSessionContext";
 import { checkInMessage, getPosition, workerMobileError, type CheckInResult } from "@/lib/worker-mobile";
+import type { ClientAlertItem, ContactPreference } from "@/lib/contact-preference";
 
 // These functions post-date the generated Supabase types. Bound: supabase.rpc uses `this`, and an
 // unbound copy threw on every call, so the roster, offers, alerts and check-in never loaded.
@@ -129,6 +130,36 @@ export function useCompleteShift() {
   });
 }
 
+/** P03 observation charts: what the phone asks for on this shift, and the last reading of each. */
+export interface ObservationChart {
+  charts: import("@/lib/observations").ObservationKind[];
+  last: Partial<Record<import("@/lib/observations").ObservationKind, Record<string, unknown> & { observed_at: string; this_shift: boolean }>>;
+}
+
+export function useObservationChart(shiftId: string | undefined) {
+  const token = useToken();
+  return useQuery({
+    queryKey: ["wm-observation-chart", shiftId, token],
+    enabled: !!token && !!shiftId,
+    queryFn: async () => (await call<ObservationChart>("worker_mobile_observation_chart", { _session_token: token, _shift_id: shiftId })) ?? { charts: [], last: {} },
+  });
+}
+
+export interface RecordObservationsResult { recorded: number; breaches: Record<string, string[]> }
+
+/** Records the shift's observations; the wizard calls it just before completing the shift. */
+export function useRecordObservations() {
+  const token = useToken();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { shiftId: string; observations: Record<string, unknown>[] }) =>
+      call<RecordObservationsResult>("worker_mobile_record_observations", {
+        _session_token: token, _shift_id: v.shiftId, _observations: v.observations,
+      }),
+    onSuccess: (_r, v) => qc.invalidateQueries({ queryKey: ["wm-observation-chart", v.shiftId] }),
+  });
+}
+
 export interface TodayShift {
   id: string; shift_date: string; start_time: string | null; end_time: string | null; notes: string | null; status: string | null;
   client_id: string | null; client_name: string | null; client_address: string | null; service: string | null; funding_tag: string | null;
@@ -149,7 +180,10 @@ export interface ShiftDetail {
   id: string; shift_date: string; start_time: string | null; end_time: string | null; status: string | null;
   service: string | null; funding_tag: string | null; ref: string; checked_in_at: string | null; checked_out_at: string | null;
   client: { name: string | null; first: string | null; address: string | null; address_short: string | null;
-    lat: number | null; lng: number | null; radius_m: number; about: string | null; about_detail: string | null };
+    lat: number | null; lng: number | null; radius_m: number; about: string | null; about_detail: string | null;
+    contact_preference?: ContactPreference | null; contact_preference_note?: string | null };
+  /** Most serious first; only the alerts staff show to workers (20261223140200). */
+  alerts?: ClientAlertItem[];
   tasks: string[]; medications: string[]; km_rate: number; schads_level: number | null; coordinator: string | null;
 }
 
@@ -275,5 +309,31 @@ export function useTranslateNote() {
       return data as { translated_text: string; original_language: string; was_translated: boolean };
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Translation isn’t available right now."),
+  });
+}
+
+// ── forms on a shift (worker_mobile_get_forms / worker_mobile_submit_form) ──
+export interface ShiftFormDef { id: string; title: string; description: string | null; kind: string; fields: unknown }
+export interface ShiftFormDone { id: string; survey_id: string; title: string; submitted_at: string }
+export interface ShiftForms { forms: ShiftFormDef[]; done: ShiftFormDone[] }
+
+/** The organisation's published forms the worker can fill in on this shift, and what they filled on it. */
+export function useShiftForms(shiftId: string | undefined) {
+  const token = useToken();
+  return useQuery({
+    queryKey: ["wm-shift-forms", token, shiftId],
+    enabled: !!token && !!shiftId,
+    queryFn: () => call<ShiftForms>("worker_mobile_get_forms", { _session_token: token, _shift_id: shiftId }),
+  });
+}
+
+/** File a filled-in form against the shift (and so its client). Errors are left to the caller to word. */
+export function useSubmitShiftForm(shiftId: string | undefined) {
+  const token = useToken();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { surveyId: string; answers: Record<string, unknown> }) =>
+      call<{ id: string }>("worker_mobile_submit_form", { _session_token: token, _shift_id: shiftId, _survey_id: v.surveyId, _answers: v.answers }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["wm-shift-forms"] }),
   });
 }

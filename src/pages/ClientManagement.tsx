@@ -9,7 +9,7 @@ import { dbRpc } from "@/integrations/supabase/db";
 import { Phone, PhoneOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { ChevronDown, Users, FileText, Clock, CalendarDays, CalendarClock, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Award, Users2, Settings, DollarSign, MessageSquare, FileWarning, Sparkles, Upload, ShieldCheck, Stethoscope, GitPullRequestArrow, FileSignature } from "lucide-react";
+import { ChevronDown, Users, FileText, Clock, CalendarDays, CalendarClock, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Award, Users2, Settings, DollarSign, MessageSquare, FileWarning, Sparkles, Upload, ShieldCheck, ShieldAlert, Stethoscope, GitPullRequestArrow, FileSignature, ClipboardList, ScrollText, Activity } from "lucide-react";
 import { cn } from "@/lib/utils";
 import ClientsTab from "@/components/client-management/ClientsTab";
 import NotesTab from "@/components/client-management/NotesTab";
@@ -21,9 +21,11 @@ import CarePlansTab from "@/components/client-management/CarePlansTab";
 import CoordinatorAssignmentsBoard from "@/components/coordination/CoordinatorAssignmentsBoard";
 import ClientContactsTab from "@/components/client-management/ClientContactsTab";
 import ConsentTab from "@/components/client-management/ConsentTab";
+import AgedCareRightsTab from "@/components/client-management/AgedCareRightsTab";
 import ClinicalTab from "@/components/client-management/ClinicalTab";
 import ClinicalBookingsTab from "@/components/client-management/ClinicalBookingsTab";
 import ChangeRequestsTab from "@/components/client-management/ChangeRequestsTab";
+import ClientFormsTab from "@/components/client-management/ClientFormsTab";
 import NDISPriceGuide from "@/components/client-management/NDISPriceGuide";
 import NDISServiceBookings from "@/components/client-management/NDISServiceBookings";
 import NDISClaimsManager from "@/components/client-management/NDISClaimsManager";
@@ -35,13 +37,17 @@ import CarePlanUpload from "@/components/client-management/CarePlanUpload";
 import ClientReviewQueue from "@/components/client-management/ClientReviewQueue";
 import ServiceAgreementsRegister from "@/components/client-management/ServiceAgreementsRegister";
 import PlanReviewsTab from "@/components/client-management/PlanReviewsTab";
+import ProviderReportsTab from "@/components/client-management/ProviderReportsTab";
 import NoteQualityReview from "@/components/client-management/NoteQualityReview";
 import RestrictivePracticeTab from "@/components/client-management/RestrictivePracticeTab";
+import RiskAssessmentsTab from "@/components/client-management/RiskAssessmentsTab";
+import ObservationsTab from "@/components/client-management/ObservationsTab";
 import { CareMinutesTab } from "@/components/client-management/CareMinutesTab";
 import { AnaccFundingTab } from "@/components/client-management/AnaccFundingTab";
 import SahPriceGuideTab from "@/components/client-management/SahPriceGuideTab";
 import { RnCoverageTab } from "@/components/client-management/RnCoverageTab";
 import { AgedCareClaimsTab } from "@/components/client-management/AgedCareClaimsTab";
+import SahStatementsTab from "@/components/client-management/SahStatementsTab";
 import { StarRatingsTab } from "@/components/client-management/StarRatingsTab";
 import { QfrReportTab } from "@/components/client-management/QfrReportTab";
 import { DexReportTab } from "@/components/client-management/DexReportTab";
@@ -100,13 +106,17 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: "clients", label: "Clients", icon: Users },
       { id: "clinical", label: "Clinical Record", icon: Stethoscope },
+      { id: "risk_assessments", label: "Risk Assessments", icon: ShieldAlert },
+      { id: "observations", label: "Observations", icon: Activity },
       { id: "clinical_bookings", label: "Clinic Bookings", icon: CalendarClock },
       { id: "change_requests", label: "Change Requests", icon: GitPullRequestArrow },
       { id: "care_plans", label: "Care Plans", icon: Heart },
       { id: "coordinators", label: "Coordinators", icon: Users2 },
       { id: "review_queue", label: "AI Review Queue", icon: Sparkles },
       { id: "plan_reviews", label: "Plan Reviews", icon: CalendarClock },
+      { id: "ndia_reports", label: "NDIA Reports", icon: FileText, ndisOnly: true },
       { id: "incidents", label: "Incidents", icon: AlertTriangle },
+      { id: "forms", label: "Forms", icon: ClipboardList },
       { id: "restrictive_practices", label: "Restrictive Practices", icon: Shield },
       { id: "emar", label: "eMAR", icon: Pill },
       { id: "care_minutes", label: "Care Minutes", icon: Clock, agedCareOnly: true, residentialOnly: true },
@@ -123,6 +133,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "pricing", label: "Price Guide", icon: BookOpen },
       { id: "residential_funding", label: "Residential Funding", icon: DollarSign, agedCareOnly: true, residentialOnly: true },
       { id: "aged_care_claims", label: "SaH Claims", icon: Receipt, agedCareOnly: true },
+      { id: "sah_statements", label: "SaH Statements", icon: FileText, agedCareOnly: true },
       { id: "qfr", label: "QFR (GPMS)", icon: FileText, agedCareOnly: true },
       { id: "dex", label: "DEX Reporting", icon: BarChart3, agedCareOnly: true },
       { id: "hcp_upload", label: "HCP Price Upload", icon: Upload },
@@ -132,6 +143,8 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "budget_reports", label: "Budget Reports", icon: DollarSign },
       { id: "contacts", label: "Contacts", icon: Contact },
       { id: "consent", label: "Consent", icon: ShieldCheck },
+      // Aged Care Act 2024: a copy of the Statement of Rights, explained, before or when services start.
+      { id: "aged_care_rights", label: "Statement of Rights", icon: ScrollText, agedCareOnly: true },
       { id: "checklists", label: "Checklists", icon: Shield },
       { id: "pm_sc_providers", label: "PM/SC Providers", icon: Contact },
       { id: "participant_services", label: "Participant PM/SC", icon: Users2 },
@@ -257,14 +270,19 @@ export default function ClientManagement() {
       case "coordinators": return <CoordinatorAssignmentsBoard />;
       case "review_queue": return <ClientReviewQueue />;
       case "plan_reviews": return <PlanReviewsTab />;
+      case "ndia_reports": return <ProviderReportsTab />;
       case "note_review": return <NoteQualityReview />;
       case "hcp_upload": return <HcpPriceUploader />;
       case "contacts": return <ClientContactsTab />;
       case "consent": return <ConsentTab />;
+      case "aged_care_rights": return <AgedCareRightsTab />;
       case "clinical": return <ClinicalTab />;
+      case "risk_assessments": return <RiskAssessmentsTab />;
+      case "observations": return <ObservationsTab />;
       case "clinical_bookings": return <ClinicalBookingsTab segment={legacySegment} />;
       case "change_requests": return <ChangeRequestsTab />;
       case "incidents": return <IncidentsTab />;
+      case "forms": return <ClientFormsTab />;
       case "restrictive_practices": return <RestrictivePracticeTab segment={legacySegment} />;
       case "emar": return <EMARTab />;
       case "care_minutes": return <CareMinutesTab />;
@@ -275,6 +293,7 @@ export default function ClientManagement() {
       case "pricing": return legacySegment === "ndis" ? <NDISPriceGuide /> : <SahPriceGuideTab />;
       case "residential_funding": return <AnaccFundingTab />;
       case "aged_care_claims": return <AgedCareClaimsTab />;
+      case "sah_statements": return <SahStatementsTab />;
       case "qfr": return <QfrReportTab />;
       case "dex": return <DexReportTab />;
       case "ndis_bookings": return <NDISServiceBookings />;

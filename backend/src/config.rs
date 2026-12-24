@@ -82,6 +82,11 @@ pub struct Config {
     /// Whether `seed-demo-data` may load sample data in production too. One switch for the whole deployment: every
     /// organisation's administrators may then load it into their own organisation.
     pub allow_demo_seed: bool,
+    /// For tests only, and never read from the environment (always `None` here): names that resolve, or are stood
+    /// in for, as a test says, for the jobs that fetch from or post to addresses outside (the rate watch, the
+    /// provider registers, workflow webhooks).
+    #[doc(hidden)]
+    pub test_network: Option<crate::webhooks::TestNetwork>,
 }
 
 /// The values `ENVIRONMENT` may take.
@@ -415,6 +420,7 @@ impl Config {
             preview_api_key,
             environment,
             allow_demo_seed,
+            test_network: None,
         };
         anyhow::ensure!(
             config.job_timeout_seconds <= 24 * 3600,

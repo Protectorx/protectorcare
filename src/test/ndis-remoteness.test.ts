@@ -172,7 +172,7 @@ describe("bulk claim cap by region", () => {
 });
 
 describe("claims manager: saved claims go to the bulk file with their own region", () => {
-  const ctx = { registrationNumber: "4050001234", abn: "12345678901", ndisNumber: "430000001", claimReference: "CLM-1" };
+  const ctx = { registrationNumber: "4050001234", abn: "51824753556", ndisNumber: "430000001", claimReference: "CLM-1" };
   const claim = (pricing_region: string | null, unit_price: number) => ({
     id: "c1", claim_date: "2026-12-01", supports_delivered_from: "2026-12-01", supports_delivered_to: "2026-12-01",
     support_item_number: "01_011_0107_1_1", quantity: 1, hours: 1, unit_price, gst_code: "P2", claim_type: null,

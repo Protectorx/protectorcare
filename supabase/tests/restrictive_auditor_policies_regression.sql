@@ -32,8 +32,8 @@
 --       declared reference and actor, declared not-a-reference and exempt columns) are not; R3d clients cannot call it
 --   R4  the CI helper _tables_missing_auditor_block() lists a table whose auditor_no_* policy is PERMISSIVE even
 --       though the trigger protects it, and a PERMISSIVE NOT current_user_is_auditor() policy under another
---       name; it stops listing the table once the policies are RESTRICTIVE; it reports nothing outside the four
---       auditor-writable tables; clients cannot call it
+--       name; it stops listing the table once the policies are RESTRICTIVE; clients cannot call it (the whole-schema
+--       check, R4e, is security_catalogue_gate_regression.sql W)
 --   R5  client write surface: ai_field_corrections, classification_configs, engagement_classifications,
 --       incident_categories, regulator_rules and subcontractor_requirements carry no client write policy (so
 --       ec_staff_write, cc_admin_write, rr_admin_write and screq_admin are gone) and PUBLIC/anon/authenticated
@@ -603,12 +603,12 @@ begin
     fails := fails || coalesce('[R4d a PERMISSIVE NOT current_user_is_auditor() policy under another name was not reported] ', '[restrictive_auditor_policies_regression.sql:603 failure (message had a NULL part)]');
   end if;
   drop table public.hf_gate_probe2;
-  select string_agg(m.tablename, ', ' order by m.tablename) into v_txt
-    from public._tables_missing_auditor_block() m
-   where m.tablename <> all(array['audit_logs', 'audit_results', 'audit_section_reviews', 'auditor_assignments']);
-  if v_txt is not null then
-    fails := fails || coalesce('[R4e the helper reports ' || v_txt || '] ', '[restrictive_auditor_policies_regression.sql:610 failure (message had a NULL part)]');
-  end if;
+  -- R4e (the helper reports nothing outside the four auditor-writable tables) is security_catalogue_gate_regression.sql
+  -- W now, with its allowlist. Here it ran after the fixture's _attach_auditor_write_block(), which had just put
+  -- trg_auditor_read_only back on every table that had lost it, so it could only see the ten tables that function
+  -- skips (_auditor_write_exempt_tables()) and permissive auditor-block policies. The catalogue gate checks the
+  -- schema before anything is planted; R4a-R4d above still test the helper itself.
+
   if has_function_privilege('authenticated', 'public._tables_missing_auditor_block()', 'execute')
      or has_function_privilege('anon', 'public._tables_missing_auditor_block()', 'execute') then
     fails := fails || coalesce('[R4f the helper is callable by a client role] ', '[restrictive_auditor_policies_regression.sql:614 failure (message had a NULL part)]');

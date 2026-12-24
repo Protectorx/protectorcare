@@ -142,6 +142,7 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let stopping = state.clone();
+    let sweeping = state.clone();
     axum::serve(
         listener,
         // with the address of each connection, which the public forms' rate limits are keyed on
@@ -154,14 +155,16 @@ async fn main() -> anyhow::Result<()> {
         stopping.begin_shutdown();
     })
     .await?;
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(15), dispatching).await;
     // (No waiting for the scanner: a scan cut short when the process ends leaves its file waiting, and it is
     // scanned again after the restart.)
     scanning.abort();
-    // The job runner starts nothing new once told to stop, gives running jobs a few seconds, then asks the
-    // database to stop them, so each ends rolled back and recorded.
-    if let Some(running_jobs) = running_jobs {
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(15), running_jobs).await;
+    // The rest (the dispatcher, the job runner and a sweep of old logos) is waited for together, under one deadline
+    // (15 seconds in all, not each).
+    if !sweeping
+        .background_finished(protectorcare_api::STOP_WAIT, dispatching, running_jobs)
+        .await
+    {
+        tracing::warn!("stopping: background work was still running after 15 seconds and is cut short");
     }
     Ok(())
 }

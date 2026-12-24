@@ -1,7 +1,7 @@
 // The panel a shift card opens: what the shift is, what blocks it, what it costs and earns, and every
 // action the old Shifts / Vacant Shifts tabs offered on a row — each only when it is valid.
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Ban, Check, Megaphone, Pencil, Printer, Shield } from "lucide-react";
+import { AlertTriangle, Ban, Check, Megaphone, Pencil, Printer, Shield, UserX } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -11,7 +11,9 @@ import { approvalBlock, moveBlock, STATUS_LABEL, time12, type ScheduleShift } fr
 import { segmentConfig, segmentOf, shiftBillingCode } from "@/lib/segment-config";
 import { humanise } from "@/lib/display-format";
 import type { OpenAlert } from "@/hooks/use-schedule";
+import { ClientAlertsPanel } from "@/components/clients/ClientAlertsPanel";
 import { cn } from "@/lib/utils";
+import { sickCallLine, type OpenSickCall } from "@/hooks/use-sick-calls";
 
 interface Estimate {
   est_hours: number | null; est_paid_hours: number | null; est_wage: number | null; est_revenue: number | null;
@@ -38,11 +40,17 @@ interface Props {
   onCancel: () => void;
   onPrint: () => void;
   onShowAlerts: () => void;
+  /** The shift's sick call still waiting for cover, if any. */
+  sickCall?: OpenSickCall | null;
+  /** The office records that the worker can't work the shift. */
+  onReportAbsence?: () => void;
+  /** Approve who the released shift is offered to. */
+  onApproveCover?: () => void;
 }
 
 export function ShiftDetailSheet({
   shift: s, onOpenChange, flags, alerts, pendingOffers, canManage, approving, isPrinting,
-  onEdit, onBroadcast, onApprove, onComplete, onCancel, onPrint, onShowAlerts,
+  onEdit, onBroadcast, onApprove, onComplete, onCancel, onPrint, onShowAlerts, sickCall, onReportAbsence, onApproveCover,
 }: Props) {
   const open = !!s;
   const estimate = useQuery({
@@ -110,6 +118,9 @@ export function ShiftDetailSheet({
           {s.notes && (<><dt className="text-muted-foreground">Notes</dt><dd className="whitespace-pre-wrap">{s.notes}</dd></>)}
         </dl>
 
+        {/* What the worker on this shift is shown about the client, and the staff-only alerts too. */}
+        <ClientAlertsPanel clientId={s.client_id} onDate={s.shift_date} />
+
         {flags.length > 0 && (
           <section className="mt-5">
             <h3 className="mb-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">Award checks</h3>
@@ -138,6 +149,18 @@ export function ShiftDetailSheet({
               ))}
             </ul>
             <Button variant="link" className="h-auto px-0 text-xs" onClick={onShowAlerts}>Resolve in Alerts</Button>
+          </section>
+        )}
+
+        {sickCall && (
+          <section className="mt-5 rounded-md border border-warning/40 p-3">
+            <h3 className="mb-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">
+              {sickCall.kind === "sick" ? "Sick call" : "Shift declined"} · {sickCall.status === "offered" ? "offered, awaiting a reply" : "cover not yet approved"}
+            </h3>
+            <p className="text-sm">{sickCallLine(sickCall)}</p>
+            {canManage && onApproveCover && (
+              <Button size="sm" className="mt-2" onClick={onApproveCover}>{sickCall.status === "offered" ? "Offer to more workers" : "Approve cover"}</Button>
+            )}
           </section>
         )}
 
@@ -201,6 +224,12 @@ export function ShiftDetailSheet({
                 {/* Still clickable when blocked: the click says what is missing (a dead button just looks broken). */}
                 <Button size="sm" variant={blocked ? "outline" : "default"} disabled={approving} onClick={onApprove}><Check className="mr-1 h-3.5 w-3.5" />Approve</Button>
               </span>
+            )}
+            {/* scheduled, confirmed and approved are all before delivery (report_shift_absence takes all three) */}
+            {["scheduled", "confirmed", "approved"].includes(s.status) && !completed && !vacant && onReportAbsence && (
+              <Button size="sm" variant="outline" onClick={onReportAbsence} title="The worker called in sick or can't work it: release the shift and choose who to offer it to">
+                <UserX className="mr-1 h-3.5 w-3.5" />Can't attend
+              </Button>
             )}
             {/* Completion records a worker's attendance, so a vacant shift has nothing to complete. */}
             {(s.status === "approved" || s.status === "scheduled") && !completed && !vacant && (

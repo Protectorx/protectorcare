@@ -8,6 +8,8 @@ import { PublicLayout } from "@/components/public/PublicLayout";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Loader2, Clock } from "lucide-react";
 import { isOrganicReferrer, rememberArticle } from "@/lib/public-sales";
+import { GuidePage } from "@/components/public/GuidePage";
+import { guideBySlug } from "@/lib/knowledge-guides";
 
 const SITE = "https://prtcas.com.au";
 
@@ -20,11 +22,19 @@ type Article = {
   article_schema: unknown; faq_schema: unknown; breadcrumb_schema: unknown; local_business_schema: unknown;
 };
 
-/** DB-backed public SEO article at /knowledge/:slug. Reads via the get_public_knowledge_article
- *  definer RPC (safe-column allowlist — no direct anon table access), renders the enriched
- *  content_html, and injects every JSON-LD schema block (Article, FAQ, Breadcrumb, LocalBusiness). */
+/** /knowledge/:slug: one of our own guides (src/content/knowledgeGuides.ts) when the slug is one, otherwise a
+ *  published database article. */
 export default function KnowledgeArticle() {
   const { slug } = useParams<{ slug: string }>();
+  const guide = guideBySlug(slug);
+  if (guide) return <GuidePage guide={guide} />;
+  return <DbArticle slug={slug} />;
+}
+
+/** DB-backed public SEO article. Reads via the get_public_knowledge_article
+ *  definer RPC (safe-column allowlist — no direct anon table access), renders the enriched
+ *  content_html, and injects every JSON-LD schema block (Article, FAQ, Breadcrumb, LocalBusiness). */
+function DbArticle({ slug }: { slug: string | undefined }) {
 
   const { data: article, isLoading, isError, refetch } = useQuery({
     queryKey: ["public_knowledge_article", slug],

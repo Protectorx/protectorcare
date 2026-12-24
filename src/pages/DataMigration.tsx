@@ -25,6 +25,7 @@ import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
 import { insertMutation } from "@/lib/migrate-mutation";
+import { checkPayrollId } from "@/lib/payroll-id";
 import { supabase } from "@/integrations/supabase/client";
 import {
   downloadSample,
@@ -218,6 +219,12 @@ export default function DataMigration() {
         const err = validateField(k, v);
         if (err) errors.push(err);
       });
+      // A worker's payroll ID gets the worker profile's check (the payroll export refuses the same values).
+      if (entityType === "workers" && "external_id" in mapped) {
+        const pid = checkPayrollId(mapped.external_id);
+        if (pid.error) errors.push(`Payroll ID (external_id): ${pid.error}`);
+        mapped.external_id = pid.value ?? "";
+      }
       return { rowIndex: idx + 2, data: mapped, errors, duplicate: null };
     });
 

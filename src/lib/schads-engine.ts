@@ -341,9 +341,22 @@ export function calculateSchadsPay(
   // Loading: apportion to normal hours only (OT has its own rate ladder).
   // If overtime spans into a loading window, that's currently absorbed
   // by the OT multiplier — SCHADS does not stack loadings on OT.
+  // Saturday, Sunday and public holiday rates REPLACE the shift loadings: SCHADS cl. 26.2 (weekend rates are
+  // "in substitution for and not cumulative upon" the cl. 29 shift premiums) and cl. 34.2 (public holiday
+  // rates instead of any shift or weekend rate). Award text consolidated to 1 Dec 2026 (PR814259).
+  // Except a Saturday or Sunday shift that crosses midnight. The engine prices a shift at its START day's rate,
+  // so a Saturday-night shift's Sunday hours (or a Sunday-night shift's hours on a public holiday) are already
+  // below that day's rate (cl. 26.1); taking its loadings away as well would pay it even less. Such a shift
+  // keeps them until the engine prices each day's hours at that day's rate (an owner follow-up). A public
+  // holiday shift never needs them: 250% is the highest rate. Crossing = it has time after midnight: the end
+  // clock time is not after the start (as computeLoadingMinutes reads an overnight shift) and is not 00:00 (a
+  // shift ending at midnight has no hours on the next day).
+  const clockMin = (t: string) => { const [h, m] = t.split(":").map(Number); return (h ?? 0) * 60 + (m ?? 0); };
+  const crossesMidnight = clockMin(endTime) > 0 && clockMin(endTime) <= clockMin(startTime);
+  const loadingsApply = dayType === "weekday" || (crossesMidnight && (dayType === "saturday" || dayType === "sunday"));
   const normalRatio = normalHours > 0 ? normalHours / workedHours : 0;
-  const normalNightHours   = nightHours   * normalRatio;
-  const normalEveningHours = eveningHours * normalRatio;
+  const normalNightHours   = loadingsApply ? nightHours   * normalRatio : 0;
+  const normalEveningHours = loadingsApply ? eveningHours * normalRatio : 0;
   const loadingAmount =
     normalNightHours * baseRate * rate.night_loading +
     normalEveningHours * baseRate * rate.evening_loading;
@@ -556,7 +569,8 @@ export function calculateSleepoverPay(
   const effectiveRate = baseRate * (penaltyMultiplier + casualComponent);
 
   const basePay = bands.totalHours * effectiveRate;
-  const loadingAmount =
+  // Weekend and public holiday rates replace the shift loadings (cl. 26.2, cl. 34.2).
+  const loadingAmount = dayType !== "weekday" ? 0 :
     bands.nightHours * baseRate * rate.night_loading +
     bands.eveningHours * baseRate * rate.evening_loading;
   const allowanceAmount = rate.sleepover_allowance;
@@ -628,9 +642,12 @@ export function calculateSleepoverPayByDate(
     if (first) { anchorType = dayType; anchorMultiplier = multiplier; first = false; }
     const effective = baseRate * (multiplier + casualComponent);
     basePay += bands.totalHours * effective;
-    loadingAmount +=
-      bands.nightHours * baseRate * rate.night_loading +
-      bands.eveningHours * baseRate * rate.evening_loading;
+    // Weekend and public holiday dates take their own rate instead of the shift loadings (cl. 26.2, 34.2).
+    if (dayType === "weekday") {
+      loadingAmount +=
+        bands.nightHours * baseRate * rate.night_loading +
+        bands.eveningHours * baseRate * rate.evening_loading;
+    }
     totalHours += bands.totalHours;
     parts.push(`${date} (${dayType}): ${bands.totalHours.toFixed(2)}h × $${effective.toFixed(2)}`);
   }

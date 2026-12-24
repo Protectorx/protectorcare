@@ -1,6 +1,7 @@
 // Participant / family / coordinator phone portals (Worker design: consent, ptabs, ftabs, ctabs) —
 // the wording and rules, pure so they're tested. Data comes from the mportal_* RPCs.
 import { rangeBare, t12, t12bare } from "@/lib/worker-shift";
+import { formSaveError } from "@/lib/form-schema";
 
 export type PortalRole = "participant" | "family" | "coordinator";
 export type Funding = "self_managed" | "plan_managed" | "ndia_managed" | "aged_care" | "unknown";
@@ -323,8 +324,10 @@ export function portalError(e: unknown): string {
     invalid_month: "Pick a month from the last two years.",
     no_statement_for_month: "There were no completed services that month, so there’s no statement.",
     no_email_on_login: "Your login has no email address to send it to — ask your provider.",
-    participant_only: "Only the participant (or, for an agreement, their recorded legal nominee) can do this.",
+    participant_only: "Only the participant (or, for an agreement or the Statement of Rights, their recorded legal nominee) can do this.",
     confirm_required: "Tick the box to confirm you agree.",
+    not_aged_care: "The Statement of Rights is for aged care clients.",
+    statement_changed: "The Statement of Rights has been updated. Read the new version, then confirm again.",
     name_mismatch: "Type your full legal name exactly as it is on the agreement — not a preferred name.",
     name_required: "Enter the full name.",
     not_signable: "This agreement isn’t waiting for a signature any more.",
@@ -335,6 +338,8 @@ export function portalError(e: unknown): string {
     relationship_too_long: "Keep the relationship short.",
     print_unavailable: "Printing isn’t available on this device — download the statement instead.",
   };
+  // Forms sent through the portal (mportal_form_answer): the answer check's own reasons.
+  if (!map[msg] && /^(answer|answers|form)_/.test(msg)) return formSaveError(msg);
   return map[msg] ?? (msg || "Something went wrong — try again.");
 }
 

@@ -242,6 +242,7 @@ const CORE_PAGES: &[(&str, &str, &str)] = &[
     ("/ndis/plan-management-types", "0.7", "monthly"),
     ("/ndis/support-categories", "0.7", "monthly"),
     ("/ndis/plan-budget-calculator", "0.7", "monthly"),
+    ("/ndis/price-search", "0.7", "monthly"),
     ("/ndis/reviews-and-reassessments", "0.7", "monthly"),
     ("/about-us", "0.6", "monthly"),
     ("/our-team", "0.5", "monthly"),

@@ -56,18 +56,30 @@ function PayeeTag({ payee }: { payee: PmPayee | undefined }) {
 // ── Draft claim dialog ─────────────────────────────────────────────────────────────────────────────
 const blankLine = (): ClaimLineInput => ({
   support_item_number: "", delivered_from: today(), delivered_to: today(), hours: null, quantity: null,
-  unit_price: 0, geography: "national", gst_code: "P2",
+  unit_price: 0, geography: "national", gst_code: "P2", provider_registered: false,
 });
 
-function CapHint({ line }: { line: ClaimLineInput }) {
-  const cap = usePriceCap(line.support_item_number, line.delivered_from, line.geography);
+export function CapHint({ line }: { line: ClaimLineInput }) {
+  const cap = usePriceCap(line.support_item_number, line.delivered_from, line.geography, line.provider_registered);
   if (!line.support_item_number.trim()) return null;
   if (cap.isLoading) return <span className="text-[11px] text-muted-foreground">Checking price limit…</span>;
-  if (cap.data == null) return <span className="text-[11px] text-muted-foreground">No price limit (quotable) or item not in the catalogue for that date.</span>;
-  const over = line.unit_price > Number(cap.data);
+  if (cap.isError) return <span className="text-[11px] text-destructive">Couldn’t check the price limit. The claim is still checked when you draft it.</span>;
+  if (cap.data?.basis === "registered_only") {
+    return (
+      <span className="text-[11px] font-semibold text-sidebar-primary">
+        Only a provider registered with the NDIS Commission for registration group {cap.data.registration_group} can claim this support.
+      </span>
+    );
+  }
+  if (cap.data?.cap == null) return <span className="text-[11px] text-muted-foreground">No price limit (quotable) or item not in the catalogue for that date.</span>;
+  const limit = Number(cap.data.cap);
+  const over = line.unit_price > limit;
+  const unregistered = cap.data.basis === "unregistered";
   return (
     <span className={over ? "text-[11px] font-semibold text-sidebar-primary" : "text-[11px] text-muted-foreground"}>
-      Price limit {aud(Number(cap.data))} {over ? "— this line is over the limit" : "✓"}
+      Price limit {aud(limit)}
+      {unregistered && ` for a provider not registered for group ${cap.data.registration_group} (registered: ${aud(cap.data.registered_cap)})`}
+      {over ? " — this line is over the limit" : " ✓"}
     </span>
   );
 }
@@ -122,6 +134,11 @@ export function DraftClaimDialog({ review, onClose }: { review: PmReview | null;
             {invoiceLines.data!.some((l) => Number(l.tax_rate ?? 0) > 0) && " The provider charged GST on some lines: they start as P1 at the provider’s GST-exclusive rate — check the GST code and price for each."}
           </p>
         ) : null}
+        <p className="text-xs text-muted-foreground">
+          From 1 January 2027 a provider that is not registered with the NDIS Commission for a support’s registration group
+          has lower price limits for some supports. Check the NDIS Provider Register and mark a line “Registered for this
+          support” only when the provider holds that group.
+        </p>
         <div className="max-h-[55vh] space-y-3 overflow-y-auto pr-1">
           {ready && lines.map((l, i) => (
             <div key={i} className="space-y-2 bg-card p-3">
@@ -143,7 +160,7 @@ export function DraftClaimDialog({ review, onClose }: { review: PmReview | null;
                   <Trash2 className="h-4 w-4" />
                 </Button>
               </div>
-              <div className="grid gap-2 sm:grid-cols-5">
+              <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
                 <div className="space-y-1">
                   <Label className="text-xs">Measured in</Label>
                   <Select value={unitMode[i] ?? "hours"} onValueChange={(v) => { setUnitMode((m) => m.map((x, j) => (j === i ? (v as "hours" | "quantity") : x))); set(i, { hours: null, quantity: null }); }}>
@@ -169,6 +186,17 @@ export function DraftClaimDialog({ review, onClose }: { review: PmReview | null;
                       <SelectItem value="national">National</SelectItem>
                       <SelectItem value="remote">Remote</SelectItem>
                       <SelectItem value="very_remote">Very remote</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Provider</Label>
+                  <Select value={l.provider_registered ? "registered" : "unregistered"}
+                    onValueChange={(v) => set(i, { provider_registered: v === "registered" })}>
+                    <SelectTrigger aria-label="Provider registration for this support"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="unregistered">Not registered</SelectItem>
+                      <SelectItem value="registered">Registered for this support</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>

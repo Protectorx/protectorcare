@@ -2,13 +2,15 @@
 // row). Suggestions are ranked by rankCandidates; "Show all workers" offers the rest as an override.
 // The server (broadcast_shift_offer) refuses filled / cancelled / completed / locked shifts and skips
 // duplicates; first accept wins, and leave, double-booking and compliance are re-checked at accept, so
-// an override can't bypass a hard gate.
+// an override can't bypass a hard gate. From 1 January 2027 it also holds back, and counts, platform workers
+// without a current NDIS clearance (an NDIS shift only).
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Send } from "lucide-react";
 import { toast } from "sonner";
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { rankCandidates, type AllocationCandidate } from "@/lib/worker-allocation-engine";
+import { broadcastResultMessage, type BroadcastResult } from "@/lib/platform-clearance";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -59,10 +61,11 @@ export function BroadcastDialog({ shift, tenantId, onClose }: { shift: Broadcast
       if (ids.length === 0) throw new Error("Select at least one worker.");
       const { data, error } = await dbRpc("broadcast_shift_offer", { p_shift_id: shift.id, p_employee_ids: ids, p_note: note.trim() || null, p_expires_at: null });
       if (error) throw new Error(error.message);
-      return data as { offered: number };
+      return data as BroadcastResult;
     },
     onSuccess: (d) => {
-      toast.success(`Offer sent to ${d?.offered ?? 0} worker${d?.offered === 1 ? "" : "s"}.`);
+      const m = broadcastResultMessage(d);
+      if (m.heldBack > 0) toast.warning(m.text); else toast.success(m.text);
       qc.invalidateQueries({ queryKey: ["shift-offers-monitor"] });
       onClose();
     },

@@ -7,12 +7,16 @@
 //   1. A compliance session token (guest flow) — issued by compliance-verify-email
 //      after the buyer proves control of the email via a one-time code.
 //   2. A signed-in Supabase user JWT (logged-in flow) — the catalog page already
-//      carries one, so logged-in users never need a code.
+//      carries one, so logged-in users never need a code. Never an auditor
+//      login (compliance-buyer-claims.ts): create-auditor makes those already
+//      confirmed for any address an administrator types, so their email proves
+//      nothing; an auditor who bought templates uses the emailed code.
 //
 // A body `email` is NEVER used for authorization. Callers MUST treat a null
 // return as 401.
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { buyerEmailFromClaims } from './compliance-buyer-claims.ts';
 
 export async function sha256Hex(input: string): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
@@ -79,12 +83,10 @@ export async function resolveComplianceEmail(
         Deno.env.get('SUPABASE_ANON_KEY')!,
       );
       const { data } = await anon.auth.getClaims(jwt);
-      const claims: any = data?.claims;
-      // The public anon key is itself a valid JWT (role 'anon') — reject it.
-      // Only a genuine signed-in user (role 'authenticated') carries an email.
-      if (claims && claims.role === 'authenticated' && claims.email) {
-        return String(claims.email).trim().toLowerCase();
-      }
+      // Only a genuine signed-in user (role 'authenticated', not the anon key)
+      // with an email, and not an auditor login (asked of the database as the
+      // service, through `admin`).
+      return await buyerEmailFromClaims(admin, data?.claims);
     } catch {
       // not a verifiable user JWT
     }

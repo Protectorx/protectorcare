@@ -6,6 +6,7 @@
 // Source: NDIS Bulk Payment Request template + Pricing Arrangements, ndis.gov.au.
 
 import { NDIS_NUMBER_RE } from "./ndis-number";
+import { isValidAbn, normalizeAbn } from "./abn";
 import { decimalToHHMM } from "@/lib/rates-engine";
 import { REGION_LABEL, parseRegion, priceForRegion, type NdisRegion } from "./ndis-remoteness";
 
@@ -64,6 +65,12 @@ export interface NdisClaimRow {
   // Price region the cap is read for. Claims carry the region the database worked out from where
   // the support was delivered (ndis_claims.pricing_region); a row without one is capped at national.
   region?: NdisRegion;
+  // The cap the database stamped on the claim and why (ndis_claims.price_cap_at_claim /
+  // price_cap_basis). From 1 Jan 2027 it can be lower than the price guide's: a provider not
+  // registered for the support's registration group ('unregistered'), or an item only a registered
+  // provider may claim ('registered_only'). Rows built by hand leave these out.
+  capAtClaim?: number | null;
+  capBasis?: string | null;
 }
 
 // Price-guide entry for a support item (loaded from ndis_price_guide, current-effective).
@@ -121,7 +128,23 @@ export function validateClaimRow(
     if (v == null || String(v).trim() === "") errors.push({ field, message: `${field} is required` });
   };
 
-  req(row.registrationNumber, "RegistrationNumber");
+  const registration = normalizeRegistrationNumber(row.registrationNumber);
+  if (registration === "") {
+    errors.push({
+      field: "RegistrationNumber",
+      message: "RegistrationNumber is required: add your organisation's NDIS registration number under Admin, Registration",
+    });
+  } else if (!REGISTRATION_NUMBER_RE.test(registration)) {
+    errors.push({
+      field: "RegistrationNumber",
+      message: "RegistrationNumber must be your NDIA provider number, 9 or 10 digits starting 405: correct it under Admin, Registration",
+    });
+  }
+
+  // ABN of Support Provider: optional in the file, but a number that is there must be one the ATO could have issued.
+  if (normalizeAbn(row.abn) !== "" && !isValidAbn(row.abn)) {
+    errors.push({ field: "ABN", message: "ABN of Support Provider fails the ATO check: correct it under Settings, Company" });
+  }
 
   // NDISNumber: 9 digits starting 43 — a blank here means the participant's number couldn't be
   // read, which must stop the export rather than ship an empty column.
@@ -185,6 +208,16 @@ export function validateClaimRow(
     }
   }
 
+  // The registration-based cap binds whatever the organisation's price-cap mode is: the file is never
+  // built above it (20261223100000_ndis_unregistered_price_limits.sql).
+  const group = support.split("_")[2] ?? "";
+  if (row.capBasis === "registered_only") {
+    errors.push({ field: "SupportNumber", message: `Only a provider registered with the NDIS Commission for registration group ${group} can claim ${support}, and this organisation is not recorded as registered for it` });
+  } else if (row.capBasis === "unregistered" && row.capAtClaim != null && !Number.isNaN(unitPrice)
+             && Math.round(unitPrice * 100) > Math.round(Number(row.capAtClaim) * 100)) {
+    errors.push({ field: "UnitPrice", message: `UnitPrice ${unitPrice.toFixed(2)} exceeds the limit of ${Number(row.capAtClaim).toFixed(2)} for ${support} for a provider not registered for registration group ${group}` });
+  }
+
   return { index, claimReference: String(row.claimReference || ""), valid: errors.length === 0, errors };
 }
 
@@ -202,6 +235,7 @@ export interface ClaimRecordForBulk {
   claim_date?: string | null;
   supports_delivered_from?: string | null;
   supports_delivered_to?: string | null;
+  /** Stamped on the claim at export, as a record of what was sent; the file always uses the organisation's own. */
   registration_number?: string | null;
   support_item_number?: string | null;
   quantity?: number | string | null;
@@ -212,6 +246,8 @@ export interface ClaimRecordForBulk {
   cancellation_reason?: string | null;
   abn?: string | null;
   pricing_region?: string | null;
+  price_cap_at_claim?: number | string | null;
+  price_cap_basis?: string | null;
 }
 
 /**
@@ -225,7 +261,9 @@ export function bulkRowFromClaim(
 ): NdisClaimRow & { _claimId: string } {
   return {
     _claimId: c.id,
-    registrationNumber: c.registration_number || ctx.registrationNumber,
+    // The organisation's current number and ABN on every row, even when the claim has older ones stamped from an
+    // earlier export: they belong to the organisation, not the claim, and the review dialog shows these values.
+    registrationNumber: ctx.registrationNumber,
     // Blank when unreadable — validateBatch then blocks the row with a clear reason.
     ndisNumber: ctx.ndisNumber,
     supportsDeliveredFrom: isoToDdMmYyyy(c.supports_delivered_from || c.claim_date),
@@ -238,8 +276,10 @@ export function bulkRowFromClaim(
     gstCode: c.gst_code || "P2", // most NDIS supports are GST-free
     claimType: c.claim_type || "",
     cancellationReason: c.cancellation_reason || undefined,
-    abn: c.abn || ctx.abn,
+    abn: ctx.abn,
     region: parseRegion(c.pricing_region) ?? "national",
+    capAtClaim: c.price_cap_at_claim == null ? null : Number(c.price_cap_at_claim),
+    capBasis: c.price_cap_basis ?? null,
   };
 }
 
@@ -267,11 +307,30 @@ function csvCell(v: unknown): string {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
+/** The NDIA provider (organisation) number as the bulk file wants it: digits only, no spaces or dashes. */
+export function normalizeRegistrationNumber(raw: unknown): string {
+  return raw == null ? "" : String(raw).replace(/[\s-]/g, "");
+}
+
+/** An NDIA provider number starts 405 and is all digits: NDIA portal guidance gives 9 digits, published numbers
+ *  show 10, so both lengths are accepted. */
+export const REGISTRATION_NUMBER_RE = /^405\d{6,7}$/;
+
+/** Why a declared NDIS registration number would be refused by the bulk claim file, or null when it is fine.
+ *  Used where the number is entered, so an organisation is never verified with a number its claims cannot use. */
+export function ndisRegistrationNumberProblem(raw: unknown): string | null {
+  const n = normalizeRegistrationNumber(raw);
+  if (n === "") return "Enter your NDIS registration number.";
+  return REGISTRATION_NUMBER_RE.test(n)
+    ? null
+    : "An NDIS registration number is your NDIA provider number: 9 or 10 digits starting 405 (spaces and dashes are fine).";
+}
+
 /** Build the NDIA bulk upload CSV — one row per claim line, exact header order. */
 export function generateBulkCsv(rows: NdisClaimRow[]): string {
   const header = NDIA_BULK_COLUMNS.map(csvCell).join(",");
   const lines = rows.map((r) => [
-    r.registrationNumber,
+    normalizeRegistrationNumber(r.registrationNumber),
     r.ndisNumber,
     r.supportsDeliveredFrom,
     r.supportsDeliveredTo,
@@ -287,7 +346,7 @@ export function generateBulkCsv(rows: NdisClaimRow[]): string {
     r.inKindFundingProgram ?? "",
     r.claimType ?? "",
     r.cancellationReason ?? "",
-    r.abn ?? "",
+    normalizeAbn(r.abn),   // digits only, as the NDIA file expects
   ].map(csvCell).join(","));
   return [header, ...lines].join("\r\n");
 }

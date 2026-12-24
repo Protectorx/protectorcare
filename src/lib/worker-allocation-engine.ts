@@ -1,6 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { haversineDistance } from "@/lib/geofence-engine";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { gateShiftFunding, commitShiftFunding, hoursBetween } from "@/lib/budget-consumption";
 import { logAuditAction } from "@/lib/audit-log";
 import { segmentOf } from "@/lib/segment-config";
@@ -366,32 +366,43 @@ export async function autoAssignShift(
   return { assigned: true, employeeId: best.employeeId, fullName: best.fullName };
 }
 
+/** A sick call: a worker could not work a rostered shift (shift_sick_calls). */
+export type AbsenceKind = "sick" | "declined";
+
+export interface SickCallCoverProposal {
+  /** Replacements within the sick worker's provider, best first: never the sick worker or a worker the client
+   *  excluded. Workers whose stated availability does not cover the shift are kept (isAvailable false). */
+  candidates: AllocationCandidate[];
+  /** The ones to tick for the manager to approve: the top five who are available. */
+  proposedIds: string[];
+}
+
 /**
- * Sick leave auto-replacement flow:
- * 1. Mark original shift as sick
- * 2. Create shift bids for top candidates
- * 3. Return candidates list
+ * Sick-call cover, step 2 of 3 (work board P06).
+ *
+ * 1. The worker reports the call (worker app or worker portal), or the office records it: report_shift_absence /
+ *    worker_mobile_report_absence. That releases the shift, raises a shift alert and tells the managers.
+ * 2. This ranks the replacements and proposes the top five. Umbrella rule: only workers of the sick worker's
+ *    provider (null = the in-house pool), so a subcontractor's shift stays with that subcontractor. It writes
+ *    nothing, and a failed read throws rather than ranking on a partial picture (a provider read as null would
+ *    re-offer the shift to the in-house pool).
+ * 3. The manager approves who to offer it to: approveSickCallCover, which sends the offers through
+ *    broadcast_shift_offer (first to accept wins; leave, double booking and compliance are checked at accept).
  */
 export async function triggerSickLeaveReplacement(
   tenantId: string,
   shiftId: string,
-  sickEmployeeId: string,
-  userId: string,
-  incentiveAmount: number = 20
-): Promise<AllocationCandidate[]> {
-  // Mark shift as sick
-  writeOrThrow(await supabase
-    .from("client_shifts")
-    .update({ status: "sick" as any, updated_at: new Date().toISOString() })
-    .eq("id", shiftId), "mark the shift as a sick call");
-
+  sickEmployeeId: string | null,
+): Promise<SickCallCoverProposal> {
+  // Without the sick worker there is no provider to keep the shift within; ranking the in-house pool instead could
+  // hand a subcontractor's shift to PRTCAS.
+  if (!sickEmployeeId) throw new Error("The worker who called in is no longer on file, so their provider is unknown. Broadcast from the shift instead.");
   const shift = orThrow(await supabase
     .from("client_shifts")
     .select("client_id, shift_date, start_time, end_time, schads_level")
     .eq("id", shiftId)
     .maybeSingle(), "the shift");
-
-  if (!shift) return [];
+  if (!shift) return { candidates: [], proposedIds: [] };
 
   const client = orThrow(await supabase
     .from("clients")
@@ -399,15 +410,11 @@ export async function triggerSickLeaveReplacement(
     .eq("id", shift.client_id)
     .maybeSingle(), "the client's location");
 
-  // Umbrella rule: re-offer the shift only to workers from the SAME provider as the
-  // sick worker (null = in-house PRTCAS pool). A subcontractor's shift stays within
-  // that subcontractor; PRTCAS never silently reassigns it to another provider —
-  // which is what a failed read here (provider read as null) would do.
   const sickWorker = orThrow(await dbUntyped
     .from("employees").select("provider_id").eq("id", sickEmployeeId).maybeSingle(), "the sick worker's provider");
   const providerId = (sickWorker as { provider_id?: string | null } | null)?.provider_id ?? null;
 
-  const candidates = await rankCandidates({
+  const ranked = await rankCandidates({
     tenantId,
     clientId: shift.client_id,
     shiftDate: shift.shift_date,
@@ -421,33 +428,26 @@ export async function triggerSickLeaveReplacement(
     providerId,
   });
 
-  // Create bids for top 5 candidates
-  const topCandidates = candidates.filter(c => !c.isExcluded && c.isAvailable).slice(0, 5);
+  const candidates = ranked.filter((c) => !c.isExcluded && c.employeeId !== sickEmployeeId);
+  const proposedIds = candidates.filter((c) => c.isAvailable).slice(0, 5).map((c) => c.employeeId);
+  return { candidates, proposedIds };
+}
 
-  for (const c of topCandidates) {
-    writeOrThrow(await dbUntyped.from("shift_bids").insert({
-      tenant_id: tenantId,
-      shift_id: shiftId,
-      original_employee_id: sickEmployeeId,
-      bidder_employee_id: c.employeeId,
-      incentive_amount: incentiveAmount,
-      distance_km: c.distanceKm,
-      match_score: c.matchScore,
-      status: "pending",
-    }), "offer the shift to a replacement worker");
-  }
+/** Step 1 from the office or the signed-in worker portal: the shift's worker cannot work it. */
+export async function reportShiftAbsence(shiftId: string, kind: AbsenceKind, reason?: string | null): Promise<{ sick_call_id: string }> {
+  const { data, error } = await dbRpc<{ sick_call_id: string }>("report_shift_absence", {
+    p_shift_id: shiftId, p_kind: kind, p_reason: reason?.trim() || null,
+  });
+  if (error) throw new Error(error.message);
+  return data as { sick_call_id: string };
+}
 
-  // Create alert
-  writeOrThrow(await dbUntyped.from("shift_alerts").insert({
-    tenant_id: tenantId,
-    shift_id: shiftId,
-    employee_id: sickEmployeeId,
-    client_id: shift.client_id,
-    alert_type: "sick_leave",
-    severity: "high",
-    title: "Sick Leave — Replacement Required",
-    description: `Worker called in sick. ${topCandidates.length} replacement candidates notified.`,
-  }), "raise the sick-leave alert");
-
-  return topCandidates;
+/** Step 3: the manager approves the workers to offer the shift to. Can be repeated to offer to more. */
+export async function approveSickCallCover(sickCallId: string, employeeIds: string[], note?: string | null): Promise<{ offered: number }> {
+  if (employeeIds.length === 0) throw new Error("Choose at least one worker to offer the shift to.");
+  const { data, error } = await dbRpc<{ offered: number }>("approve_sick_call_cover", {
+    p_sick_call_id: sickCallId, p_employee_ids: employeeIds, p_note: note?.trim() || null, p_expires_at: null,
+  });
+  if (error) throw new Error(error.message);
+  return data as { offered: number };
 }

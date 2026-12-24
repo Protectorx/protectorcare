@@ -181,8 +181,11 @@ begin
      or not exists (select 1 from pg_constraint where conrelid = 'public.surveys'::regclass and conname = 'surveys_questions_is_array') then
     fails := fails || coalesce('[F2 surveys constraints missing] ', '[honest_ui_regression.sql:182 failure (message had a NULL part)]');
   end if;
+  -- one real field: since 20261223120500 a form can be published only with a definition its answers can be checked
+  -- against (an empty list is refused), and this checks the review gate, not that
   insert into public.surveys (tenant_id, title, questions, generated_by_ai, form_kind)
-  values (v_a, 'AI intake', '[]'::jsonb, true, 'intake') returning id into v_survey;
+  values (v_a, 'AI intake', '[{"key":"full_name","label":"Full name","type":"short_text","required":true}]'::jsonb, true, 'intake')
+  returning id into v_survey;
   v_raised := false;
   begin
     update public.surveys set is_published = true where id = v_survey;

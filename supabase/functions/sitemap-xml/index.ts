@@ -28,6 +28,7 @@ const CORE_PAGES: Array<{ path: string; priority: string; changefreq: string }> 
   { path: "/ndis/plan-management-types", priority: "0.7", changefreq: "monthly" },
   { path: "/ndis/support-categories", priority: "0.7", changefreq: "monthly" },
   { path: "/ndis/plan-budget-calculator", priority: "0.7", changefreq: "monthly" },
+  { path: "/ndis/price-search", priority: "0.7", changefreq: "monthly" },
   { path: "/ndis/reviews-and-reassessments", priority: "0.7", changefreq: "monthly" },
   // Company & participant-facing
   { path: "/about-us", priority: "0.6", changefreq: "monthly" },

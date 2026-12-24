@@ -25,8 +25,11 @@
 //! - The network a demo request is counted under is the one the hosting layer reports (`CLIENT_IP_HEADER`), as
 //!   for every other limit here. The edge function believed whatever `X-Forwarded-For` the request carried.
 //! - There is no service caller. The edge functions that sent invitations, access codes, purchase receipts and
-//!   trial notices with the service's key are not ported; their templates come with them.
+//!   trial notices with the service's key queue their own email in-process once ported (`compliance-verify-email`
+//!   does, for its access codes), with templates this function does not send by name.
 //! - Unsubscribe tokens are left to the email dispatcher, which makes one for any message that has none.
+//! - An organisation's email to one of its own clients whose contact preference rules out email (phone or SMS;
+//!   `public.client_contact_withheld`) is not queued: the answer is `success: false`, `reason: "contact_preference"`.
 //! - A message with the same idempotency key that is still on its way is reported (`replayed`, `queued`) instead
 //!   of being queued again; the edge function only recognised one already sent. The check, the suppression check
 //!   and the queueing are one transaction under a lock on the key, so two requests with one key cannot both
@@ -463,6 +466,22 @@ async fn queue(
         .await?;
         tx.commit().await?;
         return Ok(json!({ "success": false, "reason": "email_suppressed" }));
+    }
+    // An organisation's mail to one of its own clients who asked not to be emailed (a phone or SMS preference) is
+    // not sent. Written-only allows email. The platform's own mail (no organisation) is not a client notice.
+    if let Some(tenant) = tenant {
+        let (withheld_by,): (Option<String>,) =
+            sqlx::query_as("select public.client_contact_withheld($1, 'email', $2)")
+                .bind(tenant)
+                .bind(recipient)
+                .fetch_one(&mut *tx)
+                .await?;
+        if let Some(preference) = withheld_by {
+            return Ok(
+                json!({ "success": false, "queued": false, "reason": "contact_preference",
+                              "preference": preference }),
+            );
+        }
     }
     sqlx::query(
         "insert into public.email_send_log (message_id, template_name, recipient_email, status, idempotency_key) \

@@ -38,11 +38,50 @@ The data our engine already carries per claim line matches the business rules:
 | Service dates | `service_records.service_date` | delivery period |
 | Quantity / unit | `service_records.hours` + item unit | > 0 |
 | Unit price | capped at `sah_price_guide.price_cap` | **≤ the loaded SaH cap** (fail-closed) |
-| Participant contribution | `sah_contribution_rates` | means-tested; clinical care = nil |
+| Participant contribution | `sah_contribution_rates`, at the service date | means-tested; clinical supports (incl. personal care from 1 Oct 2026) = nil |
 | Subsidy claimed | derived | **= total − participant contribution** |
 
 Our `validateSahClaimRow()` enforces the price-cap (fail-closed: no loaded cap → invalid) and the
 `subsidy = total − contribution` identity today.
+
+---
+
+## Contributions follow the service date (C02, verified 23 Dec 2026)
+
+A line's participant contribution is worked out **on the server, at the date the service was delivered**, never at
+the date the claim is built (`_sah_line_quote`, used by `sah_quote_service_records`, `sah_recheck_claims` and
+`sah_reprice_draft_claims`; migration `20261223140100_sah_contribution_category_by_service_date.sql`):
+
+- the tenant's price row and cap in force that day (service code first, then category);
+- the contribution category that day: a price row's official **service type** (`sah_price_guide.service_type`,
+  one of the 14 in `sah_service_types`) decides it through `sah_service_type_categories`; without a type, the row's
+  own category is used;
+- the participant's own means-test class and the tenant's rate for it that day (percent); **Clinical supports are
+  always nil**, whatever rates are loaded;
+- a price with no service type, stored in a category a service type moves into or out of on the service date, is
+  not priced (`service_type_needed`): from 1 Oct 2026 an untyped Independence price may be personal care, and before
+  then an untyped Clinical price may be. Set the service type on every price (the price guide screen lists the
+  untyped ones, and the ones the update typed as personal care from their name, for an administrator to confirm);
+- a line that cannot be priced (no cap, no unit price, unknown category, service type needed, no means-test class, no
+  rate, dates across a change, above the cap, total not quantity x unit price) has **no** contribution (NULL) or fails
+  validation; it is never claimed with a contribution of 0;
+- export happens on the server (`sah_export_validated_claims`): each validated claim is locked and checked again at its
+  service date, passing ones are marked exported and the claim file is built from the figures the server returns;
+  a failing one goes back to draft with its reason.
+
+**Personal care is a Clinical support from 1 October 2026.** Personal care delivered from 1 Oct 2026 carries no
+participant contribution; personal care delivered before then keeps the Independence contribution even when it is
+claimed later. Sources:
+- *Personal care contribution change*, https://www.health.gov.au/support-at-home/personal-care-contributions
+  (page last updated 21 Aug 2026);
+- *Support at Home service list*, publication date 24 Sep 2026,
+  https://www.health.gov.au/resources/publications/support-at-home-service-list (personal care: assistance with
+  self-care and activities of daily living; assistance with the self-administration of medication; continence
+  management (non-clinical)).
+
+The claims screen flags claims **already exported, submitted or paid** whose contribution differs from the rules on
+their service date. They are not changed by the app: correct them with Services Australia (invoice adjustment) and
+refund any participant who paid too much.
 
 ---
 

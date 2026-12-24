@@ -7,6 +7,8 @@ import { Loader2 } from "lucide-react";
 import { useCheckIn, useShift } from "@/hooks/use-worker-mobile";
 import { distanceLabel, metresBetween, t12 } from "@/lib/worker-shift";
 import { LoadError } from "@/components/mobile/ds";
+import { ShiftAlerts } from "@/components/mobile/ShiftAlerts";
+import { criticalAlerts } from "@/lib/contact-preference";
 
 const backBtnStyle: React.CSSProperties = { background: "none", border: 0, cursor: "pointer", color: "var(--color-text)", width: 36, height: 36, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 0 };
 
@@ -43,6 +45,8 @@ export default function CheckIn() {
   const { data: shift, isLoading, isError, refetch, isFetching } = useShift(id);
   const fix = useWatchPosition();
   const checkIn = useCheckIn();
+  // A critical alert (an anaphylaxis risk, a staff "critical" flag) must be read before check-in.
+  const [readAlerts, setReadAlerts] = useState(false);
 
   if (isError) return <LoadError what="this shift" onRetry={() => refetch()} busy={isFetching} />;
   if (isLoading || !shift) {
@@ -81,6 +85,9 @@ export default function CheckIn() {
     : inside && here ? `Location verified against ${c.first ?? "the client"}’s service address. You can check in now.`
     : `Check-in unlocks when you’re within ${radius} m of ${addrShort}. Location is only recorded at check-in and check-out.`;
 
+  const critical = criticalAlerts(shift.alerts);
+  const needsRead = critical.length > 0 && !readAlerts;
+
   const doCheckIn = () => checkIn.mutate(shift.id, {
     onSuccess: (r) => { if (r.ok) navigate(`/m/shift/${shift.id}/on`, { replace: true }); },
   });
@@ -100,6 +107,17 @@ export default function CheckIn() {
         )}
       </div>
       <div style={{ padding: "18px 20px", flex: 1, display: "flex", flexDirection: "column" }}>
+        {(shift.alerts?.length ?? 0) > 0 && (
+          <div style={{ marginBottom: 16 }}>
+            <ShiftAlerts alerts={shift.alerts} first={c.first} />
+            {critical.length > 0 && (
+              <label style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 10, fontSize: 13, minHeight: 44, cursor: "pointer" }}>
+                <input type="checkbox" checked={readAlerts} onChange={(e) => setReadAlerts(e.target.checked)} style={{ width: 22, height: 22, accentColor: "var(--color-accent)" }} />
+                I have read the critical {critical.length === 1 ? "alert" : "alerts"} for {c.first ?? "this client"}
+              </label>
+            )}
+          </div>
+        )}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
           <div style={{ fontFamily: "var(--font-heading)", fontWeight: 700, fontSize: 18 }}>{geoTitle}</div>
           <span className={`tag ${inside && (here || !fenced) ? "tag-accent" : "tag-outline"}`}>{geoTag}</span>
@@ -107,8 +125,8 @@ export default function CheckIn() {
         <div style={{ fontSize: 13, color: "var(--color-neutral-700)", marginTop: 6, lineHeight: 1.5 }}>{geoBody}</div>
         <div style={{ marginTop: "auto", paddingTop: 16, paddingBottom: "env(safe-area-inset-bottom)" }}>
           <button className="btn btn-primary btn-block" onClick={doCheckIn}
-            disabled={!inside || (fenced && !here) || checkIn.isPending} style={{ minHeight: 52 }}>
-            {checkIn.isPending ? "Checking in…" : `Check in — ${t12(shift.start_time)} shift`}
+            disabled={!inside || (fenced && !here) || needsRead || checkIn.isPending} style={{ minHeight: 52 }}>
+            {checkIn.isPending ? "Checking in…" : needsRead ? "Read the critical alerts first" : `Check in — ${t12(shift.start_time)} shift`}
           </button>
         </div>
       </div>

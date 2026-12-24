@@ -3,6 +3,9 @@
 //! been ported yet answers 404.
 
 mod auto_reorder;
+mod compliance_business_profile;
+mod compliance_identity;
+mod compliance_verify_email;
 mod demo_data;
 mod demo_request;
 mod demo_seed;
@@ -15,8 +18,10 @@ mod onboard;
 mod participant_reports;
 mod payslips;
 mod portal_document;
+mod price_catalogue;
 mod price_guide;
 mod print_document;
+mod provider_register;
 mod public_api;
 mod qualification_link;
 mod rate_limit;
@@ -33,6 +38,8 @@ mod worker_invite;
 mod worker_pin_verify;
 mod worker_setup;
 
+pub(crate) use compliance_business_profile::{LogoSweep, sweep_old_logos_between};
+pub(crate) use price_catalogue::Cache as PriceCatalogueCache;
 pub(crate) use rate_limit::RateLimiter;
 pub(crate) use ses_feedback::MAX_CERTIFICATE_FETCHES;
 pub(crate) use submit_form::{MAX_FORM_DOCUMENTS_IN_PROGRESS, MAX_FORMS_BEING_CHECKED, NetworkTurns};
@@ -68,6 +75,8 @@ pub fn router() -> Router<AppState> {
             get(reports::security_scan).post(reports::security_scan),
         )
         .route("/sitemap-xml", get(reports::sitemap_xml))
+        // public: the national price limits only (no organisation's data), served from memory
+        .route("/ndis-price-catalogue", get(price_catalogue::handle))
         .route("/generate-payslip", post(payslips::generate))
         .route("/deliver-payslips", post(payslips::deliver))
         .route("/mportal-statement-resend", post(statement_resend::handle))
@@ -85,6 +94,8 @@ pub fn router() -> Router<AppState> {
         .route("/submit-super-batch", post(super_batch::handle))
         .route("/fetch-ndis-price-guide", post(price_guide::handle))
         .route("/submit-demo-request", post(demo_request::handle))
+        // reads its request itself (at most `SMALL_REQUEST_BYTES`), once the caller has been checked
+        .route("/refresh-provider-register", post(provider_register::handle))
         // The public forms: reads its request itself, within its own limits (a 10 MB document at most).
         .route(
             "/submit-form",
@@ -134,6 +145,13 @@ pub fn router() -> Router<AppState> {
         .route(
             "/worker-mobile-setup/set-pin",
             post(worker_setup::set_pin).fallback(worker_setup::not_found),
+        )
+        // The compliance-template buyers' identity and business details. Each reads its own request (at most
+        // `SMALL_REQUEST_BYTES`; `compliance_business_profile::MAX_BODY_BYTES`): the credential is in the body.
+        .route("/compliance-verify-email", post(compliance_verify_email::handle))
+        .route(
+            "/compliance-business-profile",
+            post(compliance_business_profile::handle),
         )
         .route("/worker-mobile-setup", any(worker_setup::not_found))
         .route("/worker-mobile-setup/{*rest}", any(worker_setup::not_found))

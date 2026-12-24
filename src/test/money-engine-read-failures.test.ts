@@ -149,10 +149,10 @@ describe("worker allocation", () => {
 
   it("does not re-offer a sick call outside the worker's provider when the provider can't be read", async () => {
     const { triggerSickLeaveReplacement } = await import("@/lib/worker-allocation-engine");
-    queue("client_shifts", ok(null), ok({ client_id: "c", shift_date: "2026-10-21", start_time: "09:00", end_time: "13:00", schads_level: 2 }));
+    queue("client_shifts", ok({ client_id: "c", shift_date: "2026-10-21", start_time: "09:00", end_time: "13:00", schads_level: 2 }));
     queue("clients", ok({ latitude: null, longitude: null }));
     queue("employees", fail());
-    await expect(triggerSickLeaveReplacement("t", "shift-1", "emp-sick", "u")).rejects.toThrow(/sick worker's provider/);
-    expect(state.calls.some((c) => c.startsWith("shift_bids."))).toBe(false);
+    await expect(triggerSickLeaveReplacement("t", "shift-1", "emp-sick")).rejects.toThrow(/sick worker's provider/);
+    expect(state.calls.some((c) => c.startsWith("shift_bids.") || c.endsWith(".insert") || c.endsWith(".update"))).toBe(false);
   });
 });

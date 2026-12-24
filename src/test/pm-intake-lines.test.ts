@@ -52,8 +52,8 @@ describe("claim lines from the invoice", () => {
       { line_id: "a", description: null, support_item_number: "04_104_0125_6_1", service_date: "2026-08-12", quantity: 3, unit_price: 67.56, unit: "H" },
       { line_id: "b", description: null, support_item_number: "04_590_0125_6_1", service_date: null, quantity: 6.4, unit_price: 0.99, unit: "E" },
     ], "2026-09-29")).toEqual([
-      { support_item_number: "04_104_0125_6_1", delivered_from: "2026-08-12", delivered_to: "2026-08-12", hours: 3, quantity: null, unit_price: 67.56, geography: "national", gst_code: "P2" },
-      { support_item_number: "04_590_0125_6_1", delivered_from: "2026-09-29", delivered_to: "2026-09-29", hours: null, quantity: 6.4, unit_price: 0.99, geography: "national", gst_code: "P2" },
+      { support_item_number: "04_104_0125_6_1", delivered_from: "2026-08-12", delivered_to: "2026-08-12", hours: 3, quantity: null, unit_price: 67.56, geography: "national", gst_code: "P2", provider_registered: false },
+      { support_item_number: "04_590_0125_6_1", delivered_from: "2026-09-29", delivered_to: "2026-09-29", hours: null, quantity: 6.4, unit_price: 0.99, geography: "national", gst_code: "P2", provider_registered: false },
     ]);
     // A line the provider charged GST on is not claimed as GST-free.
     expect(claimLinesFromInvoice([

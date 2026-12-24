@@ -58,6 +58,8 @@ Confirmed reached **only** via service-role edge functions (`worker-mobile-pin-v
 | `worker_mobile_get_today_shifts` | `Today.tsx:27` |
 | `worker_mobile_get_self` | `Profile.tsx:24` |
 | `worker_mobile_list_qualifications` | `MyQualifications.tsx:35` |
+| `worker_mobile_observation_chart` | `CompleteShift.tsx:64` via `use-worker-mobile.ts:143` (P03 observation charts, migration 20261224000400). Validates the session token; returns the client's active charts and last reading of each only for a shift of the session's worker, checked in, not cancelled, off sick, approved or locked, dated today or yesterday, of a client that is not deleted. Added 2026-12-24. |
+| `worker_mobile_record_observations` | `CompleteShift.tsx:129` via `use-worker-mobile.ts:155`, just before `worker_mobile_complete_shift`. Same session and shift checks; writes only that shift's readings (one per kind, an active chart of the client, timed after check-in), each value range-checked; a changed reading replaces the earlier one, which stays marked entered in error. Added 2026-12-24. |
 | `family_portal_update_health_record` | `ChildcarePortalSection.tsx:179` — ⏳ confirm anon vs JWT (`family_health_update_jwt` migration) before deciding |
 | `list_public_knowledge_articles` | `KnowledgeIndex.tsx` — public SEO hub list feed. Definer; returns ONLY whitelisted public+published columns (slug/title/category/excerpt/hero_alt/reading_time/published_at/seo_title/meta_desc). No PII/tenant internals. Anon-by-design (public marketing content). Added 2026-07-20 (migration 20260720060000). |
 | `get_public_knowledge_article` | `KnowledgeArticle.tsx` — public SEO hub article detail. Definer; safe-column allowlist only; replaced the broad `knowledge_public_read` anon SELECT policy (dropped) so anon never reads the table directly. Added 2026-07-20 (migration 20260720080000). |
@@ -106,7 +108,7 @@ Return `trigger`/`event_trigger`; never RPC-callable. The 10 currently anon-exec
 2. ✅ 2 HIGH logic flaws — `20260718130000_fix_high_definer_flaws.sql` + cross-tenant negative test.
 3. ✅ SELF-FIRE decision (Ozzie: retire `claim_auditor_access`) — `20260718140000_retire_claim_auditor_self_fire.sql` + `AuthContext` change. `claim_client/family` kept (bounded).
 4. ✅ Grant-sweep — `20260718150000_definer_grant_sweep.sql` (EDGE-WRAP 6 · REVOKE-ANON 15 · TRIGGER-LOCK 10). RLS-helper check done: `has_role`/`get_user_tenant_id`/`is_childcare_manager` kept anon (used in `{public}` policies).
-5. ✅ CI gate — `src/test/security-definer-guard.test.ts` + helper `20260718170000_ci_definer_guard_helper.sql`.
+5. ✅ CI gate — `src/test/security-definer-guard.test.ts` + helper `20260718170000_ci_definer_guard_helper.sql`. Since 19 Dec 2026 the same checks run on every pull request as `supabase/tests/security_catalogue_gate_regression.sql`, on the database CI builds from the branch's migrations; that suite holds the allowlists and the TypeScript test reads them from it.
 6. ✅ **HIGH 4** — `demo_requests`/`family_verification_attempts` `WITH CHECK(true)` INSERT. The "intentional public form" premise did not hold for either: `demo_requests` left the anon surface in `20260929070000` (Turnstile-verified submit-demo-request function), and nothing in the app inserts `family_verification_attempts` as a client — the only writer is the service-role client in `supabase/functions/family-verify` (`index.ts:328`, `:482`). The public insert let anon future-date `attempted_at` and lock any IP out of family verification (BYP-4, task #12). `20261029150000_cross_tenant_write_ties.sql` dropped the policy and revoked INSERT from anon and authenticated; family-verify is unaffected. Pinned by `cross_tenant_write_ties_regression` N3 and `restrictive_auditor_policies_regression` R6.
 7. ⬜ **HIGH 5** — `usign_signing_authority`, `worker_mobile_pin_ip_attempts` zero-policy: deny-all by design (service-role only via edge fns), they do NOT silently fail today → **confirm-intended, document**. Optional: add explicit `TO service_role` comment policies for clarity.
 8. ⬜ **MED 6** — move `pgcrypto` out of `public`: **deferred** — needs a search_path dependency audit first (breaks unqualified `crypt()`/`pgp_sym_*` in definer fns like the `*_get_decrypted_private_key` set). Do as its own change.
@@ -233,8 +235,9 @@ tied: the exemptions and the open items are listed below.
 - **Helper surface (E4, V8):** `ref_in_tenant`, `ref_in_tenant_of` and `person_in_tenant_scope` are SECURITY
   DEFINER and executable by `authenticated` and `service_role` only (revoked from PUBLIC and anon). Each raises for
   a relation that is not a parent in the reference map (`_tie_parent_ok`), so none is a tenant-of-any-row oracle.
-  The tie policies are `TO authenticated`. None of the helpers is in `ANON_ALLOWLIST`, and
-  `src/test/security-definer-guard.test.ts` asserts that they never join it and are not anon-executable.
+  The tie policies are `TO authenticated`. None of the helpers is on the anon allowlist (`anon_definer` in
+  `supabase/tests/security_catalogue_gate_regression.sql`), and `src/test/security-definer-guard.test.ts` asserts
+  that they never join it and are not anon-executable.
 - **Gate (BYP-6):** `public.client_write_tie_gaps()` splits each client write policy into its OR-branches and reads
   each branch's dependencies from pg_depend. Rules: G1 row tie, G2 `tenant_id` tie, G3 every reference tied (FK and
   declared, per kind, and a line table's anchor; logins on UPDATE by an enabled guard trigger), G4 every uuid column of a client-writable table
@@ -897,8 +900,14 @@ and non-definer function bodies (a definer helper called from invoker code keeps
   `20261001010000`; return published positions only).
 - Policy helpers `tenant_tz`, `upload_read_allowed` (already allowlisted, phase A4).
 - 61 `worker_mobile_*` RPCs the `/m` worker app calls with the anon key and a PIN session token; each validates the
-  token (directly or through `_worker_mobile_space_guard`). `ANON_ALLOWLIST` in `security-definer-guard.test.ts`
-  lists only 7 of them and must be brought up to the 61 (follow-up once PR 121, which edits the same list, merges).
+  token (directly or through `_worker_mobile_space_guard`). The anon allowlist now holds all 68 (`anon_definer` in
+  `supabase/tests/security_catalogue_gate_regression.sql`, read by `security-definer-guard.test.ts`; 19 Dec 2026).
+  Added since: `worker_mobile_report_absence` (P06, 23 Dec 2026, migration `20261223140000`): the worker says they
+  can't work one of their own rostered shifts. It validates the session and that the shift is the session's worker's,
+  and `_record_shift_absence` checks again under the shift's row lock; pinned by
+  `supabase/tests/missed_checkin_sick_call_regression.sql` (S8-S11, S16).
+  The TypeScript list it replaces held 7 worker RPCs (3 of them closed below), `has_role` and `get_user_tenant_id`;
+  on a database built from the migrations anon can execute none of those five.
 
 **Signed-in use, authenticated kept (~600):** ~530 called from `src/`; 44 RLS / invoker helpers; 6 called by edge
 functions with the caller's JWT (`_caller_delivery_entity`, `auditor_open_worker_document`, `mportal_document_access`,
@@ -921,3 +930,25 @@ it is the expected shape of an RPC API, and each body's guard is what protects i
 
 Pinned by `supabase/tests/close_unused_definer_grants_regression.sql` (P: closed set; X: client calls refused;
 K: public set still anon, feeds still run as anon; E: the user-JWT edge RPCs still authenticated).
+
+## Forms that capture answers (23 Dec 2026, board task P01)
+
+Migration `20261223120500_forms_capture_answers.sql`. Two new tables, `form_responses` and `form_requests`: client
+roles hold SELECT only and there is no insert, update or delete policy, so every write goes through a definer function.
+
+**Anon kept (2), added to `anon_definer`:** `worker_mobile_get_forms` and `worker_mobile_submit_form`, called by the
+`/m` worker app with the anon key and a PIN session token. Each validates the token with
+`worker_mobile_validate_session` first, then accepts only a shift of that session's organisation rostered to that
+session's employee; the response is about the shift's client. Published, live forms of the same organisation only.
+
+**Authenticated only (5):** `form_submit` (staff of the organisation, or a worker for a client they have a care
+relationship with and only their own shift; office readers and auditors refused), `form_send_request` and
+`form_cancel_request` (staff only, auditors refused), `mportal_forms` and `mportal_form_answer` (the participant or
+family login through `_mportal_subject`; only requests addressed to that login).
+
+**Not executable by client roles (10):** `_form_definition_check`, `_form_definition_ok`, `_form_answers_check`,
+`_form_trim`, `_form_worker_shift_current`, `_form_portal_record` (invoker), `_form_snapshot`, `_form_fillable`, `_form_response_record`
+(definer), and the trigger function `tg_surveys_published_definition` (definer only so it can call the definition
+check when a form is published; it reads nothing else).
+
+Pinned by `supabase/tests/forms_capture_answers_regression.sql` (X1 to X4, plus the S, P and M probes).

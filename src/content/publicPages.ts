@@ -1,6 +1,7 @@
 // Content for the PRTCAS NDIS marketing/content pages (§3). Real text only — no baked
-// image text (WCAG §10). Prices are NOT hardcoded here; the /pricing + calculator pages
-// read the live PAPL catalogue. Advocacy is intentionally NOT offered (operating model
+// image text (WCAG §10). Prices are NOT hardcoded here: the NDIS price search and plan
+// budget calculator (src/pages/public/NdisPriceSearch.tsx, NdisBudgetCalculator.tsx) read
+// the live PAPL catalogue. Advocacy is intentionally NOT offered (operating model
 // Decision 9) so there is no advocacy service page.
 
 import type { FormConfig } from "@/components/public/IntakeForm";
@@ -22,22 +23,6 @@ export interface PageContent {
 }
 
 export const PUBLIC_PAGES: Record<string, PageContent> = {
-  "ndis/plan-budget-calculator": {
-    title: "Plan budget calculator",
-    description: "See your NDIS budget utilisation and burn rate.",
-    eyebrow: "NDIS",
-    intro: "Our plan budget calculator helps you see your spend, utilisation and burn rate by category — so you can tell early if funding will last your plan.",
-    sections: [{ heading: "Coming soon", body: ["We're putting the finishing touches on the calculator. In the meantime, our team can walk you through your budget — just get in touch."] }],
-    cta: { label: "Talk to us", to: "/contact" },
-  },
-  "knowledge-hub": {
-    title: "Knowledge Hub",
-    description: "Plain-language guides and articles about the NDIS.",
-    eyebrow: "Help",
-    intro: "Guides and articles to help you understand and make the most of your NDIS plan.",
-    sections: [{ heading: "Coming soon", body: ["We're building our knowledge hub. For now, start with our NDIS guides."] }],
-    cta: { label: "Understanding the NDIS", to: "/ndis" },
-  },
   "about-us": {
     title: "About us",
     description: "Protector & Care Advocacy Services — a registered NDIS provider focused on transparent plan management and coordination.",
@@ -98,8 +83,8 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
     eyebrow: "Services",
     intro: "Self-managing gives you the most flexibility and control. We give you practical tools — including our plan budget calculator — and guidance to stay in control and in budget.",
     sections: [
-      { heading: "Stay in control", bullets: ["Track spend and remaining budget by category", "See your burn rate and whether funding will last the plan", "Keep records ready for your plan review"] },
-      { heading: "Try the calculator", body: ["Our plan budget calculator shows your utilisation and burn rate so you can spot early if a category will run short."] },
+      { heading: "Stay in control", bullets: ["Estimate what your supports will cost against each budget", "Check the current NDIS price limit for any support item", "Keep records ready for your plan review"] },
+      { heading: "Try the calculator", body: ["Our plan budget calculator estimates what your supports will cost against each budget at the current NDIS price limits, so you can spot early if a budget will run short. Our NDIS price search shows the limit for any support item, in national, remote and very remote areas."] },
     ],
     cta: { label: "Open the calculator", to: "/ndis/plan-budget-calculator" },
   },

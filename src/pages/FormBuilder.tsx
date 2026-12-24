@@ -15,6 +15,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Loader2, Sparkles, AlertTriangle, ShieldAlert, Check, Info } from "lucide-react";
 import { validateFormSchema, clinicalFields, type FormSchema } from "@/lib/form-schema";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ResponseDialog } from "@/components/client-management/ClientFormsTab";
+import { respondentName, type ResponseRow } from "@/lib/form-responses";
+import { format } from "date-fns";
 
 const KINDS = ["intake", "assessment", "checklist", "feedback", "survey"] as const;
 
@@ -34,6 +38,7 @@ export default function FormBuilder() {
   const [draft, setDraft] = useState<FormSchema | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [source, setSource] = useState<string>("");
+  const [responsesOf, setResponsesOf] = useState<{ id: string; title: string } | null>(null);
 
   const { data: forms } = useQuery({
     queryKey: ["forms", tenant?.id],
@@ -236,7 +241,12 @@ export default function FormBuilder() {
                       <td className="text-xs text-muted-foreground">
                         {f.generated_by_ai ? (f.ai_source ?? "AI") : "manual"}
                       </td>
-                      <td className="text-right font-mono tabular-nums">{f.response_count ?? 0}</td>
+                      <td className="text-right font-mono tabular-nums">
+                        {(f.response_count ?? 0) > 0
+                          ? <Button size="sm" variant="link" className="h-auto p-0 font-mono" onClick={() => setResponsesOf({ id: f.id, title: f.title })}
+                              aria-label={`${f.response_count} responses to ${f.title}`}>{f.response_count}</Button>
+                          : 0}
+                      </td>
                       <td className="text-right">
                         <Badge variant={f.is_published ? "secondary" : "outline"}>
                           {f.is_published ? "published" : "draft"}
@@ -252,11 +262,58 @@ export default function FormBuilder() {
             <Info className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
             <p className="text-xs text-muted-foreground">
               A generated form cannot be published without a recorded review — the database enforces it,
-              not just this screen.
+              not just this screen. Published forms are filled in from Client Management &gt; Forms, in the
+              worker app during a shift, or sent to a participant or family contact through their app.
             </p>
           </div>
         </CardContent>
       </Card>
+      {responsesOf && <SurveyResponses survey={responsesOf} onClose={() => setResponsesOf(null)} />}
     </div>
+  );
+}
+
+/** Every response to one form, newest first, with the client it is about. */
+function SurveyResponses({ survey, onClose }: { survey: { id: string; title: string }; onClose: () => void }) {
+  const [viewing, setViewing] = useState<ResponseRow | null>(null);
+  const q = useQuery({
+    queryKey: ["survey-responses", survey.id],
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("form_responses")
+        .select("id, survey_id, client_id, shift_id, respondent_kind, submitted_by, employee_id, family_portal_user_id, form_snapshot, answers, submitted_at, client:clients(name)")
+        .eq("survey_id", survey.id).order("submitted_at", { ascending: false }).limit(200);
+      if (error) throw error;
+      return (data ?? []) as Array<ResponseRow & { client: { name: string } | null }>;
+    },
+  });
+  return (
+    <>
+      <Dialog open={!viewing} onOpenChange={(o) => { if (!o) onClose(); }}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader><DialogTitle>Responses: {survey.title}</DialogTitle></DialogHeader>
+          {q.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p>
+            : q.isError ? <p className="text-sm text-destructive">Couldn’t load the responses.</p>
+            : !q.data?.length ? <p className="text-sm text-muted-foreground">No responses yet.</p>
+            : (
+              <table className="w-full text-sm">
+                <thead><tr className="border-b text-xs text-muted-foreground">
+                  <th className="text-left py-1.5">Client</th><th className="text-left">By</th><th className="text-left">When</th><th className="sr-only">View</th>
+                </tr></thead>
+                <tbody>
+                  {q.data.map((r) => (
+                    <tr key={r.id} className="border-b last:border-0">
+                      <td className="py-1.5">{r.client?.name ?? "—"}</td>
+                      <td className="text-xs capitalize">{r.respondent_kind}</td>
+                      <td className="text-xs text-muted-foreground">{format(new Date(r.submitted_at), "d MMM yyyy, h:mm a")}</td>
+                      <td className="text-right"><Button size="sm" variant="ghost" onClick={() => setViewing(r)}>View</Button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+        </DialogContent>
+      </Dialog>
+      <ResponseDialog response={viewing} who={viewing ? respondentName(viewing, {}, []) : ""} onClose={() => setViewing(null)} />
+    </>
   );
 }

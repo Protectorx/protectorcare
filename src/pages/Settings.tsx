@@ -443,6 +443,42 @@ export default function SettingsPage() {
               </CardContent>
             </Card>
 
+            {/* Missed check-in alerts — sweep_missed_checkins() (every five minutes) */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Late and missed check-in alerts</CardTitle>
+                <CardDescription>
+                  When a rostered worker hasn't checked in this many minutes after the shift starts, managers get an alert and the
+                  worker a reminder. When the worker then checks in, the alert closes and records how late they were.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="flex items-center justify-between gap-4">
+                  <Label htmlFor="missed-checkin-alerts">Alert on missed check-ins</Label>
+                  <Switch
+                    id="missed-checkin-alerts"
+                    disabled={!!settingsError || updateSettings.isPending}
+                    checked={settings.missed_checkin_alerts_enabled !== false}
+                    onCheckedChange={(v) => updateSettings.mutate({ missed_checkin_alerts_enabled: v }, { onSuccess: () => toast.success(v ? "Missed check-in alerts on" : "Missed check-in alerts off") })}
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <Input
+                    type="number" min={1} max={240} className="w-28" aria-label="Grace period in minutes"
+                    defaultValue={settings.missed_checkin_grace_minutes ?? 15}
+                    key={`grace-${settings.missed_checkin_grace_minutes ?? 15}`}
+                    disabled={!!settingsError || settings.missed_checkin_alerts_enabled === false}
+                    onBlur={(e) => {
+                      const m = Math.floor(Number(e.target.value));
+                      if (!Number.isFinite(m) || m < 1 || m > 240) { toast.error("Enter between 1 and 240 minutes."); return; }
+                      if (m !== (settings.missed_checkin_grace_minutes ?? 15)) updateSettings.mutate({ missed_checkin_grace_minutes: m }, { onSuccess: () => toast.success(`Alerts after ${m} minutes`) });
+                    }}
+                  />
+                  <span className="text-sm text-muted-foreground">minutes after the start (default 15)</span>
+                </div>
+              </CardContent>
+            </Card>
+
             {/* Field Visibility */}
             <Card>
               <CardHeader>
