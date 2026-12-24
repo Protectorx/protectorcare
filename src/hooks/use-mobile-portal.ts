@@ -72,6 +72,18 @@ export const usePortalForms = (enabled = true) => useQuery({
 
 export const usePortalDocuments = () => useQuery({ queryKey: ["mp-docs", useUid()], queryFn: () => mcall<PortalDocuments>("mportal_documents") });
 export const usePortalAgreement = () => useQuery({ queryKey: ["mp-agreement", useUid()], queryFn: () => mcall<PortalAgreement>("mportal_agreement") });
+/** The aged care Statement of Rights: who may acknowledge it in the app, and what is recorded (mportal_rights). */
+export interface PortalRightsRecord {
+  given_on: string; copy_given: boolean; copy_format: string | null; explained: boolean; explained_how: string | null;
+  acknowledgement: string; received_by: string; received_by_name: string | null; relationship: string | null;
+  source: "staff" | "portal"; statement_version: string;
+}
+export interface PortalRights {
+  allowed: boolean; applies: boolean; version: string; client_name?: string; provider?: string;
+  signer?: { role: "participant" | "nominee"; legal_name?: string; nominee_label?: string } | null;
+  can_acknowledge?: boolean; acknowledged_by_me?: boolean; records?: PortalRightsRecord[];
+}
+export const usePortalRights = () => useQuery({ queryKey: ["mp-rights", useUid()], queryFn: () => mcall<PortalRights>("mportal_rights") });
 export const useFamilyNominations = (enabled = true) => useQuery({ queryKey: ["mp-nominations", useUid()], enabled, queryFn: () => mcall<FamilyNomination[]>("mportal_family_nominations") });
 
 /**

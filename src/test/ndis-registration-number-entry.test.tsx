@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { PROGRAM_NUMBER_LABEL } from "@/lib/registration";
 
 type Res = { data: unknown; error: { message: string } | null };
 let tables: Record<string, Res>;
@@ -52,7 +53,7 @@ async function declare(programLabel: RegExp, number: string) {
   const buttons = await screen.findAllByRole("button", { name: /Declare registration/ });
   const index = programLabel.source.includes("Aged") ? 1 : 0;
   fireEvent.click(buttons[index]);
-  const input = await screen.findByPlaceholderText(programLabel.source.includes("Aged") ? "Approved provider number" : "NDIS registration number");
+  const input = await screen.findByPlaceholderText(PROGRAM_NUMBER_LABEL[programLabel.source.includes("Aged") ? "aged_care" : "ndis"]);
   fireEvent.change(input, { target: { value: number } });
 }
 

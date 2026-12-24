@@ -14,6 +14,7 @@ import { logAuditAction } from "@/lib/audit-log";
 import { RegistrationGroupsCard } from "./RegistrationGroupsCard";
 import { RegistrationGroupsAdmin } from "./RegistrationGroupsAdmin";
 import { ndisRegistrationNumberProblem, normalizeRegistrationNumber } from "@/lib/ndis-bulk-claim";
+import { AgedCareRegistrationCategories } from "@/components/admin/AgedCareRegistrationCategories";
 
 /** The number to store: an NDIS one as digits only (the form the NDIA bulk claim file needs), others trimmed. */
 function storedNumber(program: string, number: string): string {
@@ -206,6 +207,7 @@ export function TenantRegistrationPanel() {
     {!isPlatform && tenant?.id && regs.some((r) => r.program === "ndis" && r.status === "registered") && (
       <RegistrationGroupsCard tenantId={tenant.id} canEdit={false} />
     )}
+    <AgedCareRegistrationCategories registered={regs.some((r) => r.program === "aged_care" && r.status === "registered")} />
     </div>
   );
 }

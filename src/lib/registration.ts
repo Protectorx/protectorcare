@@ -4,7 +4,9 @@ import { dbRpc } from "@/integrations/supabase/db";
 // Programs a provider registers for.
 export const REGISTRABLE_PROGRAMS = [
   { key: "ndis", label: "NDIS", registrar: "NDIS Commission", numberLabel: "NDIS registration number" },
-  { key: "aged_care", label: "Aged Care", registrar: "Dept of Health & Aged Care", numberLabel: "Approved provider number" },
+  // Aged Care Act 2024 (in force 1 Nov 2025): the Aged Care Quality and Safety Commission registers providers; the
+  // old Act's "approved provider" is gone. Categories: src/components/admin/AgedCareRegistrationCategories.tsx.
+  { key: "aged_care", label: "Aged Care", registrar: "Aged Care Quality and Safety Commission", numberLabel: "Provider registration number" },
 ] as const;
 
 export type ProgramKey = (typeof REGISTRABLE_PROGRAMS)[number]["key"];

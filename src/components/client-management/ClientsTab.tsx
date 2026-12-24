@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -79,6 +79,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
   const ft = terminologyFor(formSegment);
   const canDelete = hasRole("platform_admin") || hasRole("company_admin");
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const { print, isPrinting } = usePrintDocument();
   const [open, setOpen] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
@@ -222,6 +223,13 @@ export default function ClientsTab({ segment }: { segment?: string }) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["clients"] });
       reportSaveSuccess("Client", editId ? "updated" : "created");
+      // Aged Care Rules 2025 s 155-15: a copy of the Statement of Rights, explained, before or when services start.
+      if (!editId && formSegment === "aged_care") {
+        toast.info("Give them the Statement of Rights before services start", {
+          description: "Record it on the Statement of Rights tab once it has been given and explained.",
+          action: { label: "Open", onClick: () => navigate("/client-management?tab=aged_care_rights") },
+        });
+      }
       setOpen(false);
       setEditId(null);
       setForm(emptyForm);
