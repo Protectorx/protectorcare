@@ -55,6 +55,7 @@ The health check and CORS preflights are not counted.
 | POST | /functions/v1/family-portal-data | own credential | A family portal login, or the legacy access link token in the body. Limited per contact, with wrong tokens limited per network. |
 | POST | /functions/v1/family-portal-chat | own credential | As family-portal-data. |
 | POST | /functions/v1/family-portal-feedback | own credential | As family-portal-data. |
+| GET | /functions/v1/calendar-feed/{token} | own credential | A private calendar (ICS) feed (P11). The unguessable token in the path is the credential: any token that does not open a feed (unknown, revoked or malformed) gets 404, never which. Limited per network as an anonymous caller; the database also limits each feed, and each network's misses. The token is kept out of request logs (`loggable_path`). |
 | POST | /functions/v1/send-family-access | signed in | |
 | POST | /functions/v1/print-document | signed in | |
 | GET, POST | /functions/v1/preview-transactional-email | own credential | The preview key (`PREVIEW_API_KEY`) as the bearer. Answers 404 when the key is not set. |

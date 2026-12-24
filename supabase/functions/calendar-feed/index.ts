@@ -1,4 +1,5 @@
-// P11: a private calendar feed (ICS) at /functions/v1/calendar-feed/<token>.ics. Calendar apps subscribe to the URL and
+// P11: a private calendar feed (ICS) at /functions/v1/calendar-feed/<token>.ics, reached through the app's own host
+// (vercel.json rewrites /calendar/<token> here; P11B). Calendar apps subscribe to the URL and
 // fetch it without signing in (verify_jwt = false in config.toml), so the token in the path is the only key. All the
 // work is in the database (calendar_feed_ics, service role only): it checks the token's hash, the feed's maker and
 // calendar, and the rate limits, and builds the ICS. This wrapper only passes the token and the caller's network, and
@@ -9,7 +10,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { clientIp } from "../_shared/compliance-identity.ts";
-import { feedAnswer, feedToken, networkBucket } from "./feed.ts";
+import { feedAnswer, feedNetwork, feedToken } from "./feed.ts";
 
 function respond(a: { status: number; headers: Record<string, string>; body: string | null }): Response {
   return new Response(a.body, { status: a.status, headers: a.headers });
@@ -25,7 +26,8 @@ serveWithSentry("calendar-feed", async (req: Request) => {
   const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
     auth: { persistSession: false },
   });
-  const { data, error } = await admin.rpc("calendar_feed_ics", { p_token: token, p_network: networkBucket(clientIp(req)) });
+  const network = feedNetwork(req.headers, clientIp(req), Deno.env.get("CALENDAR_FEED_PROXY_SECRET") || undefined);
+  const { data, error } = await admin.rpc("calendar_feed_ics", { p_token: token, p_network: network });
   // never log the token or the URL: the token is the key to the calendar
   if (error) console.error("calendar-feed: lookup failed", error.code ?? "");
   return respond(feedAnswer(data, Boolean(error), req.method));

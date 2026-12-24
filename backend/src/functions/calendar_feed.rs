@@ -21,7 +21,11 @@ pub(crate) fn feed_token(segment: &str) -> &str {
 
 /// What the database said, as the response the calendar app gets.
 pub(crate) fn answer(result: Option<Value>) -> Response {
-    let status = result.as_ref().and_then(|v| v.get("status")).and_then(Value::as_str).unwrap_or("");
+    let status = result
+        .as_ref()
+        .and_then(|v| v.get("status"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
     match status {
         "ok" => {
             // no body is a failure, never an empty calendar (which would wipe the subscriber's events)
@@ -30,7 +34,10 @@ pub(crate) fn answer(result: Option<Value>) -> Response {
             };
             let mut response = body.to_owned().into_response();
             let headers = response.headers_mut();
-            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/calendar; charset=utf-8"));
+            headers.insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/calendar; charset=utf-8"),
+            );
             headers.insert(
                 header::CONTENT_DISPOSITION,
                 HeaderValue::from_static("inline; filename=\"protectorcare.ics\""),
@@ -42,8 +49,12 @@ pub(crate) fn answer(result: Option<Value>) -> Response {
         }
         "rate_limited" => {
             let mut response = (StatusCode::TOO_MANY_REQUESTS, "Too many requests\n").into_response();
-            response.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("3600"));
-            response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("3600"));
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
             response
         }
         _ => not_found(),
@@ -51,15 +62,25 @@ pub(crate) fn answer(result: Option<Value>) -> Response {
 }
 
 fn unavailable() -> Response {
-    let mut response = (StatusCode::SERVICE_UNAVAILABLE, "Calendar unavailable, try again later\n").into_response();
-    response.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("300"));
-    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    let mut response = (
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Calendar unavailable, try again later\n",
+    )
+        .into_response();
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from_static("300"));
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
 
 fn not_found() -> Response {
     let mut response = (StatusCode::NOT_FOUND, "Not found\n").into_response();
-    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
 
@@ -99,7 +120,9 @@ mod tests {
 
     #[test]
     fn a_feed_is_served_as_a_private_calendar() {
-        let r = answer(Some(json!({ "status": "ok", "body": "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n" })));
+        let r = answer(Some(
+            json!({ "status": "ok", "body": "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n" }),
+        ));
         assert_eq!(r.status(), StatusCode::OK);
         assert_eq!(r.headers()[header::CONTENT_TYPE], "text/calendar; charset=utf-8");
         assert_eq!(r.headers()[header::CACHE_CONTROL], "private, max-age=300");
@@ -107,7 +130,12 @@ mod tests {
 
     #[test]
     fn anything_but_a_feed_is_the_same_not_found() {
-        for v in [Some(json!({ "status": "not_found" })), Some(json!({ "status": "weird" })), Some(json!({})), None] {
+        for v in [
+            Some(json!({ "status": "not_found" })),
+            Some(json!({ "status": "weird" })),
+            Some(json!({})),
+            None,
+        ] {
             let r = answer(v);
             assert_eq!(r.status(), StatusCode::NOT_FOUND);
             assert_eq!(r.headers()[header::CACHE_CONTROL], "no-store");
@@ -124,7 +152,11 @@ mod tests {
 
     #[test]
     fn a_feed_without_a_body_is_unavailable_not_empty() {
-        for v in [json!({ "status": "ok" }), json!({ "status": "ok", "body": null }), json!({ "status": "ok", "body": 7 })] {
+        for v in [
+            json!({ "status": "ok" }),
+            json!({ "status": "ok", "body": null }),
+            json!({ "status": "ok", "body": 7 }),
+        ] {
             let r = answer(Some(v));
             assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
             assert_eq!(r.headers()[header::CACHE_CONTROL], "no-store");

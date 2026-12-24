@@ -22,6 +22,8 @@
 --   T  telehealth links: https only; a worker cannot set one; an appointment's link is in its own table, which no
 --      client role reads (only staff, through two functions); the worker app gives the session worker their own current
 --      shift's link only; the portal lists the coming video calls for the participant and full-access family only
+--   H  (P11B) a staff login with no organisation is refused on every staff path (no fail-open on a null tenant); the
+--      ICS helpers are the server's only (anon and authenticated cannot run them)
 --   A  the audit actions are server-only
 
 \set ON_ERROR_STOP on
@@ -115,19 +117,21 @@ begin
   insert into public.tenants (id, name, slug, timezone) values
     (tA, 'CF Care', 'cf-a-' || substr(md5(random()::text), 1, 10), 'Australia/Sydney'),
     (tB, 'CF West', 'cf-b-' || substr(md5(random()::text), 1, 10), 'Australia/Perth');
-  foreach k in array array['mgrA', 'mgrB', 'viewA', 'w1', 'w2', 'wB', 'pA', 'famFull', 'famCare', 'famX'] loop
+  foreach k in array array['mgrA', 'mgrB', 'viewA', 'w1', 'w2', 'wB', 'pA', 'famFull', 'famCare', 'famX', 'mgrNone'] loop
     insert into cf_ids values (k, gen_random_uuid());
     insert into auth.users (id, aud, role, email, created_at, updated_at)
     values (pg_temp.cf(k), 'authenticated', 'authenticated', k || '-' || pg_temp.cf(k) || '@cf.test', now(), now());
     -- portal logins (participant, family) are tenant-less, as portal set-up leaves them
     insert into public.profiles (id, tenant_id, full_name)
-    values (pg_temp.cf(k), case when k in ('pA', 'famFull', 'famCare', 'famX') then null when k in ('mgrB', 'wB') then tB else tA end, k)
+    values (pg_temp.cf(k), case when k in ('pA', 'famFull', 'famCare', 'famX', 'mgrNone') then null when k in ('mgrB', 'wB') then tB else tA end, k)
     on conflict (id) do update set tenant_id = excluded.tenant_id;
   end loop;
   insert into public.user_roles (user_id, role) values
     (pg_temp.cf('mgrA'), 'manager'), (pg_temp.cf('mgrB'), 'manager'), (pg_temp.cf('viewA'), 'viewer'),
     (pg_temp.cf('w1'), 'employee'), (pg_temp.cf('w2'), 'employee'), (pg_temp.cf('wB'), 'employee'),
-    (pg_temp.cf('pA'), 'client'), (pg_temp.cf('famFull'), 'family'), (pg_temp.cf('famCare'), 'family'), (pg_temp.cf('famX'), 'family');
+    (pg_temp.cf('pA'), 'client'), (pg_temp.cf('famFull'), 'family'), (pg_temp.cf('famCare'), 'family'), (pg_temp.cf('famX'), 'family'),
+    -- (P11B) a manager whose profile has no organisation
+    (pg_temp.cf('mgrNone'), 'manager');
   foreach k in array array['e1', 'e2', 'eB'] loop
     insert into cf_ids values (k, gen_random_uuid());
     insert into public.employees (id, tenant_id, full_name, is_active, user_id)
@@ -490,6 +494,49 @@ begin
   fails := fails || coalesce(pg_temp.cf_eq('M1 a withdrawn family member''s feed is not found, and stopped', v, 'not_found/true'), '[calendar_feeds_regression.sql M1 failure (message had a NULL part)]');
   select count(*) into v_n from public.audit_logs where entity_id = v_id and action = 'calendar_feed_revoked' and new_data->>'reason' = 'access_ended';
   fails := fails || coalesce(pg_temp.cf_eq('M1c the stop is audited', v_n::text, '1'), '[calendar_feeds_regression.sql M1c failure (message had a NULL part)]');
+
+  -- ===================================================================== H: (P11B) no fail-open on a null tenant
+  v := pg_temp.cf_as(pg_temp.cf('mgrNone'), format('select public.set_clinical_appointment_telehealth(%L, %L)::text', pg_temp.cf('appt_ok'), 'https://evil.example.com/j/1'));
+  fails := fails || coalesce(pg_temp.cf_re('H1 a staff login with no organisation cannot set an appointment link', v, '^err:telehealth_link_staff_only'), '[calendar_feeds_regression.sql H1 failure (message had a NULL part)]');
+  v := pg_temp.cf_as(pg_temp.cf('mgrNone'), format('select public.set_clinical_appointment_telehealth(%L, %L)::text', pg_temp.cf('appt_ok'), ''));
+  fails := fails || coalesce(pg_temp.cf_re('H1b nor clear one', v, '^err:telehealth_link_staff_only'), '[calendar_feeds_regression.sql H1b failure (message had a NULL part)]');
+  v := pg_temp.cf_as(pg_temp.cf('mgrNone'), format('select public.clinical_appointment_telehealth_for(array[%L]::uuid[])::text', pg_temp.cf('appt_ok')));
+  fails := fails || coalesce(pg_temp.cf_re('H2 nor read appointment links', v, '^err:telehealth_link_staff_only'), '[calendar_feeds_regression.sql H2 failure (message had a NULL part)]');
+  v := pg_temp.cf_as(pA, format('select (public.create_calendar_feed(%L, %L))->>%L', 'client', cA, 'id'));
+  v_id := substr(v, 4)::uuid;
+  v := pg_temp.cf_as(pg_temp.cf('mgrNone'), format('select public.revoke_calendar_feed(%L)::text', v_id));
+  fails := fails || coalesce(pg_temp.cf_re('H3 nor stop another organisation''s feed', v || '/' || (select (revoked_at is null)::text from public.calendar_feeds where id = v_id),
+    '^err:calendar_feed_not_found.*/true$'), '[calendar_feeds_regression.sql H3 failure (message had a NULL part)]');
+  v := pg_temp.cf_as(pg_temp.cf('mgrNone'), format('select public.calendar_feeds_for(%L, %L)::text', 'client', cA));
+  fails := fails || coalesce(pg_temp.cf_re('H4 nor list a calendar''s links', v, '^err:calendar_feed_not_allowed'), '[calendar_feeds_regression.sql H4 failure (message had a NULL part)]');
+  select string_agg(f || ':' || r, ',' order by f, r) into v
+    from unnest(array['public._ics_text(text)', 'public._ics_line(text, text)', 'public._ics_utc(timestamptz)',
+                      'public._first_name(text, text)', 'public._calendar_feed_uid(uuid, uuid)']) f,
+         unnest(array['anon', 'authenticated']) r
+   where has_function_privilege(r, f, 'execute');
+  fails := fails || coalesce(pg_temp.cf_eq('H5 no client role can run the ICS helpers', coalesce(v, '-'), '-'), '[calendar_feeds_regression.sql H5 failure (message had a NULL part)]');
+  v := pg_temp.cf_as(null, format('select public._ics_line(%L, %L)', 'X', repeat('a', 100)));
+  fails := fails || coalesce(pg_temp.cf_re('H5b anon calling one is refused', v, '^err:permission denied'), '[calendar_feeds_regression.sql H5b failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.cf_eq('H5c the server still can',
+    (has_function_privilege('service_role', 'public._ics_line(text, text)', 'execute')
+     and has_function_privilege('authenticated', 'public._is_telehealth_url(text)', 'execute'))::text, 'true'), '[calendar_feeds_regression.sql H5c failure (message had a NULL part)]');
+
+  declare
+    t0 timestamptz := clock_timestamp();
+    v_long text := repeat('a' || chr(233) || chr(8364) || chr(128512), 10000);  -- 40,000 characters of 1 to 4 octets
+    v_folded text := public._ics_line('LOCATION', v_long);
+    v_ms numeric := extract(epoch from clock_timestamp() - t0) * 1000;
+  begin
+    select max(octet_length(l)) into v_n from regexp_split_to_table(left(v_folded, -2), E'\r\n') l;
+    fails := fails || coalesce(pg_temp.cf_eq('H6 a long multibyte line folds whole: at most 75 octets a line, unfolding gives it back',
+      ((v_n <= 75) and replace(left(v_folded, -2), E'\r\n ', '') = 'LOCATION:' || v_long and right(v_folded, 2) = E'\r\n')::text, 'true'), '[calendar_feeds_regression.sql H6 failure (message had a NULL part)]');
+    fails := fails || coalesce(pg_temp.cf_eq('H6b and in one pass (well under a second; the old fold took seconds)', (v_ms < 1500)::text, 'true'), '[calendar_feeds_regression.sql H6b failure (message had a NULL part)]');
+    select string_agg(octet_length(l)::text, ',' order by ord) into v
+      from regexp_split_to_table(left(public._ics_line('X', repeat('a', 200)), -2), E'\r\n') with ordinality t(l, ord);
+    fails := fails || coalesce(pg_temp.cf_eq('H6c a plain line fills each physical line: 75 octets, then a space and 74', v, '75,75,54'), '[calendar_feeds_regression.sql H6c failure (message had a NULL part)]');
+    fails := fails || coalesce(pg_temp.cf_eq('H6d an empty value and a null name', coalesce(public._ics_line('X', null), '<null>') || '|' || coalesce(public._ics_line(null, 'v'), '<null>'),
+      E'X:\r\n|<null>'), '[calendar_feeds_regression.sql H6d failure (message had a NULL part)]');
+  end;
 
   -- ===================================================================== A: audit
   select count(*) into v_n from public.audit_logs where tenant_id = tA and action in ('calendar_feed_created', 'calendar_feed_revoked');

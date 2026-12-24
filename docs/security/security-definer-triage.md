@@ -916,6 +916,15 @@ and non-definer function bodies (a definer helper called from invoker code keeps
   Accepted risk while the edge function serves feeds: Supabase's own function logs may record request paths, so
   whoever can read those logs could read a live token. The Rust route redacts the token (`loggable_path`); until the
   cut-over, a link that may have leaked is stopped with `revoke_calendar_feed` (or by its maker making a new one).
+  Since P11B (migration `20261224215900`) links are on the app's own host, `/calendar/<token>.ics`, which
+  `vercel.json` rewrites to the edge function, so Vercel's request logs see the path too: the same risk, the same
+  remedy. The same migration made the tenant checks null-safe and took the ICS helpers away from anon and
+  authenticated, and made the line folding linear (a long field no longer costs seconds per fetch). The function counts
+  a caller's misses by Vercel's forwarded address only when the request carries `CALENDAR_FEED_PROXY_SECRET`, since a
+  direct caller can forge the header. Accepted until the owner decides: nothing sends that secret yet (vercel.json can
+  add request headers only through legacy routes, which this vercel.json cannot use; Routing Middleware would need the
+  `@vercel/functions` package), so misses through the proxy share Vercel's addresses. That only turns other misses
+  into 429s; live feeds are looked up first. A Vercel Firewall rate limit on `/calendar/*` is the other remedy.
   The TypeScript list it replaces held 7 worker RPCs (3 of them closed below), `has_role` and `get_user_tenant_id`;
   on a database built from the migrations anon can execute none of those five.
 

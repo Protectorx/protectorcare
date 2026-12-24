@@ -5,15 +5,21 @@
  * time. The server decides who may make or stop a link (create_calendar_feed, revoke_calendar_feed).
  */
 import { dbRpc } from "@/integrations/supabase/db";
+import { getAppUrl } from "@/lib/auth-config";
 
 export type CalendarKind = "worker" | "client";
 
 export type CalendarFeedInfo = { id: string; hint: string; created_at: string; last_used_at: string | null; mine: boolean };
 
-export const CALENDAR_FEED_PATH = "/functions/v1/calendar-feed";
+/**
+ * Feeds are served on the app's own host (VITE_APP_URL, the canonical domain), never the database's: vercel.json
+ * rewrites /calendar/<token> to the calendar-feed function, so a subscribed link survives the move off Supabase
+ * (only the rewrite's target changes).
+ */
+export const CALENDAR_FEED_PATH = "/calendar";
 
 /** The https URL a calendar app subscribes to. */
-export function calendarFeedUrl(token: string, base: string = String(import.meta.env.VITE_SUPABASE_URL ?? "")): string {
+export function calendarFeedUrl(token: string, base: string = getAppUrl()): string {
   return `${base.replace(/\/+$/, "")}${CALENDAR_FEED_PATH}/${encodeURIComponent(token)}.ics`;
 }
 

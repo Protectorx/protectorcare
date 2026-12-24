@@ -25,6 +25,33 @@ export function networkBucket(ip: string): string {
   return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":") + "::/64";
 }
 
+/** Compares two strings in time that does not depend on where they differ. */
+function sameSecret(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/**
+ * The caller's network for the miss limit. Feeds come through the app's Vercel rewrite, so the platform sees Vercel's
+ * address. Vercel sets x-forwarded-for to the real caller (and overwrites any value the caller sent), but anyone calling
+ * this function's own URL directly can send that header too. So it is used only when the request also carries the
+ * proxy secret (CALENDAR_FEED_PROXY_SECRET); otherwise the platform's own address counts, and misses through the proxy
+ * share Vercel's addresses (live feeds are looked up first, so never held). Dormant until the owner chooses how Vercel
+ * sends it: vercel.json can add a request header only through legacy routes, which this vercel.json cannot use, so it
+ * needs Routing Middleware (the @vercel/functions package). A Vercel Firewall rate limit on /calendar/* is the other
+ * way to limit misses per caller.
+ */
+export function feedNetwork(headers: Headers, platformIp: string, proxySecret: string | undefined): string {
+  const given = headers.get("x-calendar-proxy-secret");
+  if (proxySecret && given && sameSecret(given, proxySecret)) {
+    const first = headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+    if (first) return networkBucket(first);
+  }
+  return networkBucket(platformIp);
+}
+
 export type FeedAnswer = { status: number; headers: Record<string, string>; body: string | null };
 
 const NO_STORE = { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" };
