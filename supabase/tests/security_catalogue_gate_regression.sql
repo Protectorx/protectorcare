@@ -105,6 +105,10 @@ select 'anon_definer', x from unnest(array[
   'worker_mobile_kb_acknowledge',
   'worker_mobile_kb_library',
   'worker_mobile_report_absence',   -- P06: the worker's own rostered shift only, re-checked under the row lock
+  -- P03 observation charts (20261224000400): the client's active charts and last readings, and recording the shift's
+  -- readings; both resolve the session's worker and allow only a shift of theirs that they are checked in to today.
+  'worker_mobile_observation_chart',
+  'worker_mobile_record_observations',
   'worker_mobile_request_leave',
   'worker_mobile_request_profile_change',
   'worker_mobile_request_swap',
