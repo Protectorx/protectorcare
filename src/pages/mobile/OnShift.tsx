@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { useShift } from "@/hooks/use-worker-mobile";
+import { ClientRisksCard } from "@/components/mobile/ClientRisksCard";
 import { elapsedLabel, loadShiftDraft, saveShiftDraft, type ShiftDraft } from "@/lib/worker-shift";
 import { LoadError } from "@/components/mobile/ds";
 import { ShiftAlerts } from "@/components/mobile/ShiftAlerts";
@@ -74,6 +75,7 @@ export default function OnShift() {
             <div style={{ fontSize: 13, lineHeight: 1.55, marginTop: 4, color: "var(--color-neutral-800)" }}>{about}{/[.!?]$/.test(about) ? "" : "."}</div>
           </div>
         )}
+        <ClientRisksCard shiftId={shift.id} first={c.first} stage="during" />
         <div style={{ marginTop: "auto", paddingTop: 16, paddingBottom: "env(safe-area-inset-bottom)" }}>
           <button className="btn btn-secondary btn-block" onClick={() => navigate(`/m/shift/${shift.id}/forms`)} style={{ minHeight: 48, marginBottom: 10 }}>Forms</button>
           <button className="btn btn-primary btn-block" onClick={() => navigate(`/m/shift/${shift.id}/complete`)} style={{ minHeight: 52 }}>Complete shift</button>

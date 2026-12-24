@@ -160,6 +160,25 @@ export function useRecordObservations() {
   });
 }
 
+/** Q15: the current approved risk assessments of the shift's client (hazards, controls, ratings). */
+export interface ClientRiskAssessment {
+  id: string; title: string; assessment_type: string; summary: string | null;
+  overall_rating: "low" | "medium" | "high" | "extreme" | null; assessed_on: string; next_review_due: string | null;
+  hazards: { hazard: string; category: string; at_risk: string[]; residual_rating: "low" | "medium" | "high" | "extreme";
+             controls: string | null; responsible: string | null }[];
+}
+
+export function useClientRisks(shiftId: string | undefined) {
+  const token = useToken();
+  return useQuery({
+    queryKey: ["wm-client-risks", shiftId, token],
+    enabled: !!token && !!shiftId,
+    // the card shows its own error; no app-wide toast
+    meta: { errorInline: true },
+    queryFn: async () => (await call<ClientRiskAssessment[]>("worker_mobile_get_client_risks", { _session_token: token, _shift_id: shiftId })) ?? [],
+  });
+}
+
 export interface TodayShift {
   id: string; shift_date: string; start_time: string | null; end_time: string | null; notes: string | null; status: string | null;
   client_id: string | null; client_name: string | null; client_address: string | null; service: string | null; funding_tag: string | null;
