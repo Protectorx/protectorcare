@@ -9,6 +9,8 @@ import { useAuth } from "@/contexts/AuthContext";
 import { fetchEffectiveHolidays } from "@/lib/holidays";
 import type { RosterFlag } from "@/lib/roster";
 import type { ScheduleShift, StaffRowSource } from "@/lib/schedule";
+import { useRegisterFindings } from "@/hooks/use-register-findings";
+import { registerFlags } from "@/lib/register-findings";
 
 export const SCHEDULE_SHIFT_COLUMNS =
   "id, client_id, employee_id, shift_date, start_time, end_time, status, compliance_status, segment, ndis_support_item_number, " +
@@ -48,6 +50,7 @@ export function useSchedule(days: string[], weeks: string[]) {
   const start = days[0];
   const end = days[days.length - 1];
   const on = !!tenantId && !!start;
+  const registerFindings = useRegisterFindings();
 
   const shifts = useQuery({
     // "client_shifts" prefix: the completion wizard and other writers invalidate it.
@@ -171,7 +174,8 @@ export function useSchedule(days: string[], weeks: string[]) {
     queryFn: async () => new Set((await fetchEffectiveHolidays(null, start, end)).map((h) => h.holiday_date)),
   });
 
-  const flagList = flags.flatMap((q) => q.data ?? []);
+  // Q22: a register check that found a record (and does not block) is a warning on the shifts rostered to that worker.
+  const flagList = [...flags.flatMap((q) => q.data ?? []), ...registerFlags(shifts.data ?? [], registerFindings)];
   return {
     shifts, capacity, alerts, offers, holidays, upcomingVacant,
     flags: flagList,

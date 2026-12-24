@@ -37,6 +37,8 @@ import {
   normalizeSegment, segmentOf, segmentConfig, resolveShiftBilling, toBillingItem, shiftBillingCode,
   type Segment, type BillingItem,
 } from "@/lib/segment-config";
+import RegisterFindingNotice from "@/components/schedule/RegisterFindingNotice";
+import { useRegisterFindings } from "@/hooks/use-register-findings";
 
 const VACANT = "__vacant";
 const hhmm = (t: string | null | undefined, d: string) => (t ? t.slice(0, 5) : d);
@@ -86,6 +88,9 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
 
   const viewSegment: Segment | null = normalizeSegment(segment);
   const workerId = form.employee_id && form.employee_id !== VACANT ? form.employee_id : "";
+  // Q22: why a worker with a banning order in force is refused (the database refuses them too), or a warning.
+  const registerFindings = useRegisterFindings();
+  const registerBlocks = !!workerId && (registerFindings.get(workerId) ?? []).some((f) => f.blocks);
   // A priced shift already holds a budget commitment; its billing item is not changed here (the
   // commitment would not follow). Template-generated shifts have none yet — set it here.
   const billingLocked = editing && !!shiftBillingCode(shift!) && Number(shift!.unit_price) > 0;
@@ -400,6 +405,7 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
               {employees.map((e) => <SelectItem key={e.id} value={e.id}>{e.full_name}</SelectItem>)}
             </SelectContent>
           </Select>
+          {workerId && <RegisterFindingNotice findings={registerFindings.get(workerId) ?? []} />}
 
           <div>
             <Label className="mb-1 block text-xs text-muted-foreground">
@@ -524,9 +530,9 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
             </div>
           )}
           {/* A disabled button swallows hover, so the reason lives on the wrapper. */}
-          <span title={missing ?? (billingBlocked ? "Fix the billing item above." : screeningBlock ?? (clashBlocks ? clash.data : undefined))} className="inline-flex">
+          <span title={missing ?? (billingBlocked ? "Fix the billing item above." : screeningBlock ?? (registerBlocks ? "A banning order is in force against this worker." : (clashBlocks ? clash.data : undefined)))} className="inline-flex">
             <Button className="w-full" onClick={() => save.mutate()}
-              disabled={!!missing || save.isPending || billingBlocked || !!screeningBlock || clashBlocks || (dateMoved && screening.isLoading)}>
+              disabled={!!missing || save.isPending || billingBlocked || !!screeningBlock || registerBlocks || clashBlocks || (dateMoved && screening.isLoading)}>
               {save.isPending ? "Saving…" : editing ? "Save changes" : "Create Shift"}
             </Button>
           </span>
