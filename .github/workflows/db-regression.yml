@@ -122,6 +122,7 @@ jobs:
             client_observations_regression.sql \
             waitlist_and_coordination_risks_regression.sql \
             referral_first_contact_regression.sql \
+            history_cascade_order_regression.sql \
             ndia_claiming_toggle_regression.sql \
             change_request_regression.sql \
             claiming_gates_regression.sql \
