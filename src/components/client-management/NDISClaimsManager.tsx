@@ -35,6 +35,7 @@ import { RATES } from "@/lib/rates-engine";
 import { autoSplitClaimRange } from "@/lib/funding-periods";
 import { deriveGstCode, groupRejections, mapRejection } from "@/lib/claim-rejection-map";
 import ClaimGateSettings from "@/components/client-management/ClaimGateSettings";
+import { NdiaSendingNote } from "@/components/client-management/NdiaSendingNote";
 import { SUPPORT_ITEM_RE, firstLimit, prefillForLimit, registrationLimitNote, type PriceLimit } from "@/lib/ndis-price-limit";
 import { ClaimDeadlineBadge } from "@/components/finance/ClaimDeadlineBadge";
 import { useClaimAgeing, useOrgClaimWindowDays } from "@/hooks/use-claim-ageing";
@@ -648,11 +649,11 @@ export default function NDISClaimsManager() {
           </Button>
           {/* Direct PRODA (B2B) lodgement is not offered: it needs Services Australia software-vendor
               registration, which ProtectorCare does not hold yet, so the submit-proda-claims function
-              can only answer vendor_registration_required. Claims are lodged with the Bulk Claim CSV
-              in the myplace provider portal, and outcomes come back through Import Outcome. */}
-          <span className="text-xs text-muted-foreground self-center max-w-[16rem]" title="Direct PRODA lodgement needs Services Australia software-vendor registration, which is not in place yet.">
-            Lodge via Bulk Claim CSV in myplace — direct PRODA submission isn't available yet.
-          </span>
+              can only answer vendor_registration_required, and it refuses outright while the
+              organisation's "Send claims to NDIA from the app" setting is off (PRODA1). Claims are lodged
+              with the Bulk Claim CSV in the myplace provider portal, and outcomes come back through
+              Import Outcome. */}
+          <NdiaSendingNote />
           <ClaimGateSettings />
         </div>
         <Dialog open={open} onOpenChange={setOpen}>

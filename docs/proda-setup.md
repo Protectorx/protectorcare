@@ -89,6 +89,34 @@ src/
    from the Supabase Edge Function secrets after a successful first
    migration so nobody can accidentally reintroduce single-tenant mode.
 
+## The organisation's switch (PRODA1)
+
+Sending claims to the NDIA from the app is each organisation's choice, and it is off by default:
+
+* **Where:** Settings, Company, "Send claims to NDIA from the app". It is stored in
+  `tenants.ndia_claiming_enabled`.
+* **Who:** only a company admin of the organisation can turn it on or off, through
+  `set_tenant_ndia_claiming(boolean)`. Every change goes to `audit_logs` as
+  `tenant_ndia_claiming_changed`, including changes made with the service role or in the SQL editor.
+* **What it gates:**
+  - `submit-proda-claims` asks `svc_proda_submit_gate(user)` before it reads a credential, decrypts an
+    NDIS number or calls PRODA. It goes on only for a company admin, manager or platform admin of an
+    organisation that has the switch on and a verified NDIS registration (`tenant_can_claim_directly`).
+    Otherwise it answers 401 or 403, with `error` set to one of `unauthenticated`, `no_tenant`,
+    `auditor_read_only`, `not_permitted`, `ndia_claiming_off` or `not_registered`.
+  - While the switch is off, `proda_claim_queue` refuses any new row waiting to be sent, whoever writes
+    it. It also refuses any status change to anything but a finished or abandoned claim's status:
+    `submitted`, `failed`, `error`, `rejected`, `paid` or `cancelled`. A row already queued while the
+    switch was on keeps its other details editable, and may leave the queue. The allowlist lives in the
+    trigger: a new in-flight or outcome status added with live lodgement must be added there.
+* **Limits:** even with the switch on, the function answers `vendor_registration_required` (412)
+  straight after the gate (`LIVE_LODGEMENT_WIRED` in `submit-proda-claims/gate.ts`). It reads no
+  credential, decrypts no NDIS number, calls no PRODA endpoint and writes nothing. Live lodgement needs Services
+  Australia software-vendor registration and the NDIA bulk payment request (task X07). When that is
+  wired, check the gate again at the point of sending.
+* **Not affected by the switch:** `proda-activate-device` and the `proda-refresh-keys` cron. They
+  activate devices and refresh keys with PRODA, and send no claims.
+
 ## Operational runbook
 
 * **First-time setup for a new tenant:** Authorised PRODA contact
