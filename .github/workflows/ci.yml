@@ -93,6 +93,10 @@ jobs:
       - name: Test
         if: steps.tested.outputs.skip != 'true'
         run: npm test
+        env:
+          # Every workflow in docs/platform/_coverage.json must be covered by exactly one page, and every
+          # Related guide id must exist (src/test/platform-docs.test.ts check 10). Without it those are reports.
+          DOCS_COVERAGE_STRICT: "1"
       - name: Build
         if: steps.tested.outputs.skip != 'true'
         run: npm run build

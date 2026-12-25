@@ -102,4 +102,27 @@ describe("searchGuides — error messages", () => {
   it("guides without errors score exactly as before", () => {
     expect(searchGuides("approve timesheet", [PLAIN])[0].score).toBe(3 + 3 + 1); // "approve" and "timesheet" in the title
   });
+
+  it("politeness is not a search word: 'please' doesn't find a guide through its 'Please fix …' message, nor 'thanks' as 'than'", () => {
+    // The incident guide's messages, as the docs quote them (staff-admin/compliance); its summary has "than".
+    const incident = fixture({
+      id: "fixture-incident", title: "Fixture: report an incident", summary: "Fixture summary: more than one step.", keywords: ["incident"],
+      errors: [
+        { message: "No clients yet — add a client first", meaning: "Fixture meaning.", fix: "Fixture fix." },
+        { message: "Please fix the {n} highlighted fields", meaning: "Fixture meaning.", fix: "Fixture fix." },
+      ],
+      checks: [
+        { file: "src/components/client-management/IncidentsTab.tsx", text: 'emptyText="No clients yet — add a client first"' },
+        { file: "src/lib/form-feedback.ts", text: "`Please fix the ${keys.length} highlighted fields`" },
+      ],
+    });
+    for (const c of incident.checks) expect(readFileSync(resolve(ROOT, c.file), "utf8"), c.file).toContain(c.text);
+    // "add" (in "add a client first") and "please" were half of these words: enough to match before.
+    expect(searchGuides("how do I add a vehicle to the fleet please", [incident])).toEqual([]);
+    expect(searchGuides("please help", [incident])).toEqual([]);
+    expect(searchGuides("thanks", [incident])).toEqual([]);
+    expect(searchGuides("thank you", [incident])).toEqual([]);
+    // The message itself, pasted, still finds its guide on its other words.
+    expect(top("Please fix the 3 highlighted fields", [incident])?.guide.id).toBe(incident.id);
+  });
 });

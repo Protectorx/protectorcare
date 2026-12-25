@@ -1,0 +1,26 @@
+{
+  "family-access-request": {
+    "version": 1,
+    "hash": "906b4e7411ab367d"
+  },
+  "firm-change-password": {
+    "version": 1,
+    "hash": "b043966aed3597fb"
+  },
+  "firm-deactivate-member": {
+    "version": 1,
+    "hash": "dc5d2ce0fa5de2e0"
+  },
+  "firm-invite-team-member": {
+    "version": 1,
+    "hash": "7b9bac9895d1e190"
+  },
+  "firm-update-contact-details": {
+    "version": 1,
+    "hash": "f3650e60680ff35d"
+  },
+  "provider-family-request": {
+    "version": 1,
+    "hash": "03e1f39d2e2e877c"
+  }
+}

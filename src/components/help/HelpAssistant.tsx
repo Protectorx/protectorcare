@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ArrowRight, BookOpen, CircleHelp, Headset, Loader2, MessageSquarePlus, Send, Sparkles, ThumbsDown, ThumbsUp } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -11,10 +11,15 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { HELP_LIBRARY_VERSION, type HelpGuide } from "@/lib/help/guides";
-import { guidesFor, redactQuestion, searchGuides, searchScreens } from "@/lib/help/search";
+import { HELP_LIBRARY_VERSION } from "@/lib/help/library";
+import type { HelpGuide, HelpGuideError } from "@/lib/help/guide-types";
+import {
+  errorMessageParts, guideErrorLead, guidesFor, pickerCatalogue, redactQuestion, searchGuides, searchScreens, type HelpErrorLead,
+} from "@/lib/help/search";
 import { helpAssistantVisibleOn } from "@/lib/help/surface";
-import { helpAnswerPersonasFor, helpPersonasFor, type HelpEntityMembership } from "@/lib/help/personas";
+import { helpAnswerPersonasFor, helpPersonasFor } from "@/lib/help/personas";
+import { helpEntityCaps, helpEntitySectionIds, type HelpCapsMembership } from "@/lib/help/help-caps";
+import { usePrtcasOperator } from "@/hooks/use-prtcas-operator";
 import { screensFor, type HelpPersona, type HelpScreen } from "@/lib/help/screens";
 import {
   answerSummary, readHelpAnswerReply, readStoredWrittenAnswer, stepSentence, storedWrittenAnswer, type ShownWrittenAnswer,
@@ -26,7 +31,9 @@ import {
 import {
   handOver, handoverAudience, handoverNobodyText, handoverRefusal, handoverRoute, replyToPerson, type Handover, type HandoverRoute,
 } from "@/lib/help/handover";
-import { helpDescription, helpIntro, helpNoAnswer, helpOffer, replyNotifies, type GuidePickerState } from "@/lib/help/capabilities";
+import {
+  helpDescription, helpIntro, helpNoAnswer, helpOffer, helpStarters, replyNotifies, type GuidePickerState,
+} from "@/lib/help/capabilities";
 import {
   HELP_AI_CLIENT_TIMEOUT_MS, helpAiFailureText, helpAiMissReason, readHelpAiFailure, type HelpAiFailure, type HelpAiLeg,
 } from "@/lib/help/ai-errors";
@@ -46,9 +53,10 @@ type TurnBody =
   | { kind: "written"; question: string; answer: WrittenAnswer; screens: HelpScreen[]; verdict?: boolean | null }
   /**
    * No answer. `aiFailed`: the AI was asked and failed (the note says why, by the server's error code).
-   * `noAnswers`: nothing has been written for this person's pages at all (no guides, no screens).
+   * `noAnswers`: nothing could be answered on these pages when the question was asked — with the words it got
+   * then (helpNoAnswer), kept with the turn so a later change (a retry that worked) never rewrites it.
    */
-  | { kind: "none"; question: string; note?: string; closest?: HelpScreen; aiFailed?: boolean; noAnswers?: boolean }
+  | { kind: "none"; question: string; note?: string; closest?: HelpScreen; aiFailed?: boolean; noAnswers?: { title: string; note: string }; title?: string }
   | { kind: "off_topic"; question: string }
   | { kind: "guide"; guide: HelpGuide; question?: string }
   /** "Can I talk to a person?" — answered by opening the hand-over, never sent to the AI. */
@@ -58,7 +66,14 @@ type Turn = TurnBody & { id: number };
 type PickerCheck = { ok: true; available: boolean } | { ok: false; reason: string };
 type AnsweredTurn = Extract<Turn, { kind: "answer" | "written" }>;
 
-const STARTERS = ["add-prices", "create-client", "turn-on-mfa", "update-my-details", "invite-team-member", "change-password"];
+/** Shorter questions are never sent to the AI: help.ts refuses them (invalid_help_request). */
+const HELP_MIN_QUESTION = 2;
+
+/**
+ * AI failures that say nothing about whether the AI can run here, so they never switch it off for the rest of
+ * the session: an unreadable gateway reply ("unknown"), and a request the server couldn't read.
+ */
+const PASSING_FAILURES: ReadonlySet<string> = new Set(["unknown", "invalid_help_request"]);
 
 /** Organisation admins and managers: the only people whose verdicts the AI learns from (record_ai_extraction_feedback). */
 const LEARNING_WRITERS = ["platform_admin", "company_admin", "manager"];
@@ -74,34 +89,87 @@ const WANTS_PERSON = /\b(talk|speak|chat)\s+(to|with)\s+(a\s+|an\s+)?(real\s+)?(
  */
 export function HelpAssistant() {
   const { user, roles, tenant } = useAuth();
+  // Lookups follow the person, not the auth object: AuthContext hands over a new user object for the same
+  // person (tab refocus, token refresh), and that must never re-run a lookup or reset the open panel.
+  const uid = user?.id ?? null;
   const location = useLocation();
   const onEntity = location.pathname === "/entity" || location.pathname.startsWith("/entity/");
-  const [entities, setEntities] = useState<HelpEntityMembership[]>([]);
+  const onProviderPortal = location.pathname === "/provider-portal" || location.pathname.startsWith("/provider-portal/");
+  const [entities, setEntities] = useState<HelpCapsMembership[]>([]);
   const [entityError, setEntityError] = useState<string | null>(null);
   const [entityAttempt, setEntityAttempt] = useState(0);
+  const [entityChecking, setEntityChecking] = useState(false);
+  // get_my_subcontractor_context: a row only for the people who run a provider's workspace — owners and
+  // admins of a PRTCAS space, or of a legacy workspace with its own tenant (help-caps.ts). Kept with the id of
+  // the login it was asked for; null = not answered yet.
+  const [space, setSpace] = useState<{ uid: string; owner: boolean } | { uid: string; error: string } | null>(null);
+  const [spaceAttempt, setSpaceAttempt] = useState(0);
+  const [spaceChecking, setSpaceChecking] = useState(false);
+  // Presses of "Try again" since the lookup last worked — what "Tried again once" counts (never the session's).
+  const [entityRetries, setEntityRetries] = useState(0);
+  const [spaceRetries, setSpaceRetries] = useState(0);
+  // The person pressed "Try again" on /entity and is still waiting with the sheet open: when that check works,
+  // the panel opens straight away. One-shot — cleared when the check fails, when the sheet is closed, when they
+  // leave /entity, and as soon as the panel has opened.
+  const [openAfterRetry, setOpenAfterRetry] = useState(false);
+
+  useEffect(() => { if (!onEntity) { setOpenAfterRetry(false); setEntityRetries(0); } }, [onEntity]);
+  useEffect(() => { if (!onProviderPortal) setSpaceRetries(0); }, [onProviderPortal]);
 
   // Which firms (plan management / support coordination) the person belongs to decides their /entity screens,
-  // and whether each firm is active decides whether AI answers are offered for it (RA-1).
+  // and whether each firm is active decides whether AI answers are offered for it (RA-1). Their role in each
+  // firm (member_role) decides which owner/admin guides they get, as it decides the workspace's sections.
   useEffect(() => {
-    if (!user || !onEntity) return;
+    if (!uid || !onEntity) return;
     let live = true;
-    setEntityError(null);
-    void Promise.resolve(dbRpc<HelpEntityMembership[]>("get_my_entities")).then(
+    setEntityChecking(true);
+    void Promise.resolve(dbRpc<HelpCapsMembership[]>("get_my_entities")).then(
       (res) => {
         if (!live || !res) return;
-        if (res.error) { setEntityError(res.error.message || "unknown error"); return; }
-        setEntities((res.data ?? []).map((e) => ({ entity_type: e.entity_type, status: e.status ?? null })));
+        setEntityChecking(false);
+        if (res.error) { setOpenAfterRetry(false); setEntityError(res.error.message || "unknown error"); return; }
+        setEntityError(null);
+        setEntityRetries(0);
+        setEntities((res.data ?? []).map((e) => ({ entity_type: e.entity_type, status: e.status ?? null, member_role: e.member_role ?? null })));
       },
-      (e: unknown) => { if (live) setEntityError(e instanceof Error ? e.message : "unknown error"); },
+      (e: unknown) => { if (live) { setEntityChecking(false); setOpenAfterRetry(false); setEntityError(e instanceof Error ? e.message : "unknown error"); } },
     );
     return () => { live = false; };
-  }, [user, onEntity, entityAttempt]);
+  }, [uid, onEntity, entityAttempt]);
+
+  useEffect(() => {
+    if (!uid || !onProviderPortal) return;
+    let live = true;
+    setSpaceChecking(true);
+    void Promise.resolve(dbRpc<unknown>("get_my_subcontractor_context")).then(
+      (res) => {
+        if (!live || !res) return;
+        setSpaceChecking(false);
+        setSpace(res.error ? { uid, error: res.error.message || "unknown error" } : { uid, owner: res.data != null });
+        if (!res.error) setSpaceRetries(0);
+      },
+      (e: unknown) => { if (live) { setSpaceChecking(false); setSpace({ uid, error: e instanceof Error ? e.message : "unknown error" }); } },
+    );
+    return () => { live = false; };
+  }, [uid, onProviderPortal, spaceAttempt]);
 
   if (!user || !helpAssistantVisibleOn(location.pathname)) return null;
   // A failed lookup is an error, never "no assistant here" (TC-07): keep the button and say what went wrong.
+  // The error stays up while "Try again" checks again, so the sheet stays open and says so.
   if (onEntity && entityError) {
-    return <HelpAssistantUnavailable reason={`Couldn't check which organisations you belong to (${entityError}), so the help assistant can't tell which pages are yours.`} onRetry={() => setEntityAttempt((n) => n + 1)} />;
+    return (
+      <HelpAssistantUnavailable reason={`Couldn't check which organisations you belong to (${entityError}), so the help assistant can't tell which pages are yours.`}
+        checking={entityChecking} attempts={entityRetries}
+        onRetry={() => { setOpenAfterRetry(true); setEntityRetries((n) => n + 1); setEntityAttempt((n) => n + 1); }}
+        onDismiss={() => setOpenAfterRetry(false)} />
+    );
   }
+  // The provider workspace lookup decides which guides are this person's. Until its first answer for this login
+  // there is no panel (as on /entity). After that the panel stays; a failure is said inside it, with a retry,
+  // and "Talk to a person" stays on offer — never "nothing has been written".
+  const spaceForMe = space && space.uid === uid ? space : null;
+  if (onProviderPortal && !spaceForMe) return null;
+  const spaceError = onProviderPortal && spaceForMe && "error" in spaceForMe ? spaceForMe.error : null;
   // A rejected or exited firm gives its members nothing to ask as (the server answers persona_required and
   // {to: null}), so it counts for neither the panel nor "Talk to a person" (N2).
   const personas = helpPersonasFor({ pathname: location.pathname, roles, hasTenant: !!tenant, entityTypes: [], entities });
@@ -109,11 +177,23 @@ export function HelpAssistant() {
   if (personas.length === 0) return null;
   // Members of a firm that isn't active keep the panel and "Talk to a person", but get no AI answers (RA-1).
   const answerPersonas = helpAnswerPersonasFor({ pathname: location.pathname, roles, hasTenant: !!tenant, entities });
-  return <HelpAssistantPanel personas={personas} answerPersonas={answerPersonas} />;
+  return (
+    <HelpAssistantPanel personas={personas} answerPersonas={answerPersonas}
+      entities={onEntity ? entities : []}
+      spaceOwner={onProviderPortal && !!spaceForMe && "owner" in spaceForMe && spaceForMe.owner}
+      lookup={spaceError ? { error: spaceError, checking: spaceChecking, retries: spaceRetries,
+        onRetry: () => { setSpaceRetries((n) => n + 1); setSpaceAttempt((n) => n + 1); } } : null}
+      initiallyOpen={openAfterRetry} onInitiallyOpened={() => setOpenAfterRetry(false)} />
+  );
 }
 
-/** The help button when the assistant can't start: opening it says why, with a way to try again. */
-function HelpAssistantUnavailable({ reason, onRetry }: { reason: string; onRetry: () => void }) {
+/**
+ * The help button when the assistant can't start: opening it says why, with a way to try again. While it
+ * checks again the sheet stays open and says so; a second failure is said again (attempt count), not silently.
+ */
+function HelpAssistantUnavailable({ reason, onRetry, onDismiss, checking = false, attempts = 0 }: {
+  reason: string; onRetry: () => void; onDismiss?: () => void; checking?: boolean; attempts?: number;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -122,14 +202,21 @@ function HelpAssistantUnavailable({ reason, onRetry }: { reason: string; onRetry
         aria-label="Open the help assistant" aria-haspopup="dialog" aria-expanded={open} title="Help — how do I…?">
         <CircleHelp className="h-5 w-5" />
       </Button>
-      <Sheet open={open} onOpenChange={setOpen}>
+      <Sheet open={open} onOpenChange={(o) => { setOpen(o); if (!o) onDismiss?.(); }}>
         <SheetContent side="right" className="flex w-full flex-col gap-3 p-4 sm:max-w-md">
           <SheetHeader className="text-left">
             <SheetTitle className="flex items-center gap-2 text-base"><CircleHelp className="h-4 w-4" /> Help assistant</SheetTitle>
             <SheetDescription className="text-xs">The help assistant couldn't start on this page.</SheetDescription>
           </SheetHeader>
-          <p role="alert" className="text-sm text-destructive">{reason}</p>
-          <div><Button type="button" size="sm" variant="outline" onClick={onRetry}>Try again</Button></div>
+          <p role="alert" className="text-sm text-destructive">
+            {reason}{attempts > 0 && !checking ? ` Tried again ${attempts === 1 ? "once" : `${attempts} times`} — it still didn't work.` : ""}
+          </p>
+          {/* Always mounted, so "Checking again…" is announced when it appears. */}
+          <p role="status" className="text-xs text-muted-foreground empty:hidden">{checking ? "Checking again…" : ""}</p>
+          {/* aria-disabled, not disabled: the button keeps keyboard focus while it checks. */}
+          <div>
+            <Button type="button" size="sm" variant="outline" aria-disabled={checking} onClick={() => { if (!checking) onRetry(); }}>Try again</Button>
+          </div>
         </SheetContent>
       </Sheet>
     </>
@@ -155,14 +242,14 @@ function summarise(t: AnsweredTurn): string {
 }
 
 /**
- * A saved conversation back into turns, re-validated against today's screens and guides. `canAnswer` is
- * whether the assistant can answer anything on these pages today: when it can't, every unanswered turn
- * reads as "can't answer questions on this page yet" — never "try asking another way" (UX-R1), which no
+ * A saved conversation back into turns, re-validated against today's screens and guides. `noAnswer`: what an
+ * unanswered question gets when the assistant can answer nothing on these pages today (helpNoAnswer), or null
+ * when it can: then every unanswered turn reads that way — never "try asking another way" (UX-R1), which no
  * wording could make work. `written`: whether written answers are offered now — only then does a stale
  * written answer say to ask again.
  */
 function turnsFromStored(
-  conv: StoredConversation, visible: HelpGuide[], screens: HelpScreen[], canAnswer: boolean, written: boolean,
+  conv: StoredConversation, visible: HelpGuide[], screens: HelpScreen[], noAnswer: { title: string; note: string } | null, written: boolean,
 ): Array<{ body: TurnBody; serverId: string }> {
   const out: Array<{ body: TurnBody; serverId: string }> = [];
   let question = "";
@@ -195,22 +282,34 @@ function turnsFromStored(
       const closest = st.screen_ids.length ? screens.find((s) => s.id === st.screen_ids[0]) : undefined;
       body = { kind: "none", question, note: st.text ?? undefined, ...(closest ? { closest } : {}) };
     }
-    if (body.kind === "none" && !canAnswer) body = { kind: "none", question, noAnswers: true };
+    if (body.kind === "none" && noAnswer) body = { kind: "none", question, noAnswers: noAnswer };
     out.push({ body, serverId: st.id });
   }
   return out;
 }
 
 /**
- * `personas`: who the panel is for (a hand-over is saved under the first). `answerPersonas`: whose screens
- * AI answers may be written from — the same, less any firm that isn't active (helpAnswerPersonasFor).
+ * `personas`: who the panel is for (a hand-over is saved under the first). `answerPersonas`: whose guides
+ * and screens it answers from — the same, less any firm that isn't active (helpAnswerPersonasFor).
+ * `entities`: the person's firm memberships on /entity; `spaceOwner`: get_my_subcontractor_context answered
+ * with a row on /provider-portal. Together they decide the owner/admin guides (help-caps.ts). `lookup`: that
+ * provider lookup failed (said in the panel, with a retry; `retries`: presses since it last worked).
+ * `initiallyOpen`: open as soon as it appears; `onInitiallyOpened` is then told, once, so it isn't reopened.
  */
-function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas: HelpPersona[]; answerPersonas?: HelpPersona[] }) {
+function HelpAssistantPanel({ personas, answerPersonas = personas, entities = [], spaceOwner = false, lookup = null, initiallyOpen = false, onInitiallyOpened }: {
+  personas: HelpPersona[]; answerPersonas?: HelpPersona[];
+  entities?: HelpCapsMembership[]; spaceOwner?: boolean;
+  lookup?: { error: string; checking: boolean; retries?: number; onRetry: () => void } | null;
+  initiallyOpen?: boolean; onInitiallyOpened?: () => void;
+}) {
   const { roles, isReadOnly, tenant } = useAuth();
+  const isPrtcasOperator = usePrtcasOperator();
   const location = useLocation();
   const navigate = useNavigate();
   const { isModuleEnabled, isLoading: modulesLoading, error: modulesError } = useTenantModules();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (initiallyOpen) onInitiallyOpened?.(); }, []);
   const [tab, setTab] = useState<"ask" | "history">("ask");
   const [q, setQ] = useState("");
   const [turns, setTurnsState] = useState<Turn[]>([]);
@@ -240,7 +339,20 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
   const staff = personas.includes("staff_admin") || personas.includes("staff_employee");
   // Cheap (a few dozen modules / guides / screens), so recomputed per render rather than memoised.
   const enabledModules = modulesLoading || modulesError ? null : MODULE_REGISTRY.map((m) => m.id).filter((id) => isModuleEnabled(id));
-  const visible = staff ? guidesFor({ roles, enabledModules, surface: "desktop" }) : [];
+  // The guides this person can follow here: their personas' guides (staff guides by role and module), less
+  // /entity sections they can't open, owner/admin actions they don't hold, and PRTCAS-only guides unless
+  // they are a PRTCAS operator.
+  const caps = helpEntityCaps(entities, { spaceOwner });
+  const filter = {
+    personas: answerPersonas, roles, enabledModules, surface: "desktop" as const,
+    entitySections: helpEntitySectionIds(entities, caps), isPrtcasOperator,
+  };
+  const visible = guidesFor({ ...filter, entityCaps: caps });
+  const visibleIds = visible.map((g) => g.id);
+  // With the provider lookup failed: how many guides it would have opened. Only then does the panel say guides
+  // are hidden — never about guides that don't exist.
+  const hiddenGuides = lookup ? guidesFor({ ...filter, entityCaps: { ...caps, owner: true } }).filter((g) => !visibleIds.includes(g.id)) : [];
+  const hiddenByLookup = hiddenGuides.length;
   const screens = answerPersonas.flatMap((p) => screensFor({ persona: p, roles, enabledModules }));
   // Screens the person would have if their firm were active: what tells "not for you yet" from "nothing written".
   const withheldScreens = personas.filter((p) => !answerPersonas.includes(p))
@@ -251,10 +363,11 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
     : pickerCheck?.ok ? "available" : "unknown";
   const offer = helpOffer({
     guides: visible.length, screens: screens.length, staff, readOnly: isReadOnly, aiModuleOn: !modulesLoading && isModuleEnabled("ai"), picker,
-    answersDown: answersDown?.text ?? null, withheldScreens,
+    // The failed lookup is the reason only when it hides a guide; when it decides nothing, the panel says what is true.
+    answersDown: answersDown?.text ?? null, withheldScreens, lookupFailed: hiddenByLookup > 0,
   });
   const writtenAi = offer.writtenAnswers;
-  const starters = STARTERS.map((id) => visible.find((g) => g.id === id)).filter(Boolean) as HelpGuide[];
+  const starters = helpStarters(answerPersonas, visibleIds).map((id) => visible.find((g) => g.id === id)).filter(Boolean) as HelpGuide[];
   // Where a person's reply will show: only some portals have the notification bell (W4).
   const notifies = personas.some((p) => replyNotifies(p, !!tenant));
 
@@ -361,7 +474,8 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
           body: {
             mode: "help_guide",
             question: redactQuestion(question),
-            catalogue: visible.map((g) => ({ id: g.id, title: g.title, summary: g.summary, keywords: g.keywords })),
+            // The closest HELP_PICKER_CATALOGUE_MAX guides by words, never the whole visible library.
+            catalogue: pickerCatalogue(question, visible).map((g) => ({ id: g.id, title: g.title, summary: g.summary, keywords: g.keywords })),
           },
           timeout: HELP_AI_CLIENT_TIMEOUT_MS,
         });
@@ -378,7 +492,7 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
         logMiss(failure.miss, question, []);
         // Asking again can't fix it: stop offering and calling the picker for this session. An unknown failure
         // (a gateway page) is worded without a retry promise but isn't known to last, so it doesn't count here.
-        if (!failure.retryable && failure.code !== "unknown") setPickerDown(true);
+        if (!failure.retryable && !PASSING_FAILURES.has(failure.code)) setPickerDown(true);
         return;
       }
       const picked = ids.map((id) => visible.find((g) => g.id === id)).filter(Boolean) as HelpGuide[];
@@ -412,7 +526,7 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
         // Asking again can't fix it: no more help_answer calls this session, and no more "answers come from
         // screenshots". An unknown failure (a gateway page) is worded without a retry promise but isn't known
         // to last, so — as for the guide picker — it doesn't count here.
-        if (!failure.retryable && failure.code !== "unknown") setAnswersDown({ text: failure.text, miss: failure.miss });
+        if (!failure.retryable && !PASSING_FAILURES.has(failure.code)) setAnswersDown({ text: failure.text, miss: failure.miss });
         return;
       }
       // Only the structure the server checked is read, and checked again against the browser's own library:
@@ -529,11 +643,23 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
       if (!handover) setComposing(true);
       return;
     }
+    // Too short to search or to send ("?", "a"): the AI would refuse it (help.ts: under 2 characters is an
+    // invalid request). It is never counted as a missing guide and never opens the hand-over on its own; where
+    // something can be answered the person is asked for a few words, elsewhere they get the same honest answer.
+    if (redactQuestion(question).length < HELP_MIN_QUESTION) {
+      reply(offer.canAnswer
+        ? { kind: "none", question, note: "Type a few words about what you're trying to do — for example the name of the page or the button." }
+        : { kind: "none", question, noAnswers: helpNoAnswer(offer) });
+      return;
+    }
     // Nothing to answer from on these pages: say so and offer the person straight away.
     if (!offer.canAnswer) {
-      reply({ kind: "none", question, noAnswers: true });
+      reply({ kind: "none", question, noAnswers: helpNoAnswer(offer) });
       // Written answers that went down this session are counted as that failure was (an outage stays an outage).
-      logMiss(offer.cantAnswer === "answers_down" && answersDown ? answersDown.miss : "no_answer", question, []);
+      // A failed provider lookup is not demand for a guide, so it isn't counted at all.
+      if (offer.cantAnswer !== "lookup_failed") {
+        logMiss(offer.cantAnswer === "answers_down" && answersDown ? answersDown.miss : "no_answer", question, []);
+      }
       if (!isReadOnly && !handover) setComposing(true);
       return;
     }
@@ -569,6 +695,12 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
         return;
       }
     }
+    // A guide hidden only because the provider lookup failed would answer it: say so, and count no missing guide.
+    if (hiddenGuides.length > 0 && searchGuides(question, hiddenGuides, 1).length > 0) {
+      reply({ kind: "none", question, title: "There's a guide for this, but it's hidden right now.",
+        note: "It shows once the check at the top works. Press Try again there, or talk to a person." });
+      return;
+    }
     reply({ kind: "none", question });
     logMiss("no_answer", question, []);
   };
@@ -586,7 +718,7 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
 
   const openConversation = async (id: string) => {
     const conv = await getConversation(id);
-    const restored = turnsFromStored(conv, visible, screens, offer.canAnswer, offer.writtenAnswers);
+    const restored = turnsFromStored(conv, visible, screens, offer.canAnswer ? null : helpNoAnswer(offer), offer.writtenAnswers);
     conversation.current = conv.id;
     serverTurn.current.clear();
     saveFailed.current = false;
@@ -616,8 +748,7 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
   }, [helpParam]);
 
   const description = helpDescription(offer);
-  const intro = helpIntro(offer, visible.map((g) => g.id));
-  const noAnswer = helpNoAnswer(offer);
+  const intro = helpIntro(offer, visibleIds, answerPersonas);
 
   return (
     <>
@@ -654,6 +785,21 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
             </div>
 
             <TabsContent value="ask" className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden">
+              {lookup && (
+                <div className="space-y-1.5 border-b bg-destructive/5 px-4 py-2">
+                  <p role="alert" className="text-xs text-destructive">
+                    Couldn't check whether you run this provider's workspace ({lookup.error}).
+                    {hiddenByLookup > 0 ? ` ${hiddenByLookup === 1 ? "One guide" : `${hiddenByLookup} guides`} for the people who run it ${hiddenByLookup === 1 ? "is" : "are"} hidden until that check works.` : ""}
+                    {(lookup.retries ?? 0) > 0 && !lookup.checking ? ` Tried again ${lookup.retries === 1 ? "once" : `${lookup.retries} times`} — it still didn't work.` : ""}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    {/* aria-disabled, not disabled: the button keeps keyboard focus while it checks (as on /entity). */}
+                    <Button type="button" size="sm" variant="outline" className="h-7 bg-background text-xs" aria-disabled={lookup.checking}
+                      onClick={() => { if (!lookup.checking) lookup.onRetry(); }}>Try again</Button>
+                    <p role="status" className="text-xs text-muted-foreground">{lookup.checking ? "Checking again…" : ""}</p>
+                  </div>
+                </div>
+              )}
               <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3" aria-live="polite">
                 <Bubble side="left">
                   <p>{intro}</p>
@@ -701,12 +847,12 @@ function HelpAssistantPanel({ personas, answerPersonas = personas }: { personas:
                     return (
                       <div key={t.id} className="space-y-2">
                         <Bubble side="left">
-                          <p>{t.noAnswers ? noAnswer.title
+                          <p>{t.title ?? (t.noAnswers ? t.noAnswers.title
                             : t.aiFailed ? "I couldn't get an answer from the AI."
-                            : t.closest ? "I couldn't find a sure answer." : "I don't have a guide for that."}</p>
+                            : t.closest ? "I couldn't find a sure answer." : "I don't have a guide for that.")}</p>
                           <p className="mt-1 text-xs text-muted-foreground">{t.note ?? (t.noAnswers
-                            ? noAnswer.note
-                            : staff
+                            ? t.noAnswers.note
+                            : visible.length > 0
                               ? "Try other words, or browse all guides below."
                               : "Try asking another way, with the words you see on screen.")}</p>
                           {t.aiFailed && t.closest && <p className="mt-1 text-xs text-muted-foreground">This is the closest screen to your question.</p>}
@@ -1045,6 +1191,29 @@ function HandoverThread({ handover, onReply, notifies }: {
   );
 }
 
+/**
+ * A message the app shows when the task goes wrong, what it means and what to do — the guide's own words.
+ * The parts of the message that change (a name, a date) show as "…". A screen reader hears "(a detail)" set
+ * off from the message's own words, and that hint is not selectable, so copying the message gives "…" only.
+ */
+function GuideError({ error, label }: { error: HelpGuideError; label: string }) {
+  return (
+    <>
+      <p>
+        <span className="font-medium">{label}:</span>{" "}“
+        {errorMessageParts(error.message).map((p, i) => ("text" in p
+          ? <span key={i}>{p.text}</span>
+          : <span key={i}><span aria-hidden="true">…</span><span className="sr-only select-none"> (a detail) </span></span>))}”
+      </p>
+      <p><span className="font-medium">It means:</span> {error.meaning}</p>
+      <p><span className="font-medium">What to do:</span> {error.fix}</p>
+    </>
+  );
+}
+
+/** "The message you saw" only when the question is the message word for word; otherwise it is only likely. */
+const leadLabel = (lead: HelpErrorLead) => (lead.verbatim ? "The message you saw" : "If you saw this message");
+
 export function GuideCard({ guide, question, collapsed = false, onNavigate }: {
   guide: HelpGuide; question?: string; collapsed?: boolean; onNavigate?: () => void;
 }) {
@@ -1052,7 +1221,12 @@ export function GuideCard({ guide, question, collapsed = false, onNavigate }: {
   const [vote, setVote] = useState<null | boolean>(null);
   const [saving, setSaving] = useState(false);
   const [voteError, setVoteError] = useState<string | null>(null);
-  const headingId = `help-guide-${guide.id}`;
+  // Unique per card: the same guide can be shown twice in one conversation.
+  const headingId = `help-guide-${guide.id}-${useId().replace(/:/g, "")}`;
+  // The question quotes one of this guide's error messages (all of it, or a piece): lead with what it means
+  // and what to do (search.ts guideErrorLead).
+  const lead = question ? guideErrorLead(question, guide) : null;
+  const otherErrors = (guide.errors ?? []).filter((e) => e !== lead?.error);
 
   const send = async (helpful: boolean) => {
     setSaving(true); setVoteError(null);
@@ -1076,19 +1250,57 @@ export function GuideCard({ guide, question, collapsed = false, onNavigate }: {
       </button>
       {expanded && (
         <div className="space-y-3 border-t px-3 py-2">
+          {lead && (
+            <div role="note" aria-label={leadLabel(lead)} className="space-y-0.5 rounded border border-border bg-muted/50 px-2 py-1.5 text-sm">
+              <GuideError error={lead.error} label={leadLabel(lead)} />
+            </div>
+          )}
           {guide.lead && <p className="rounded bg-muted px-2 py-1.5 text-sm">{guide.lead}</p>}
-          <ol className="list-decimal space-y-1.5 pl-5 text-sm">
-            {guide.steps.map((s, i) => (
-              <li key={i}>
-                {s.text}
-                {s.route && (
-                  <> <Link to={s.route} onClick={onNavigate} className="whitespace-nowrap text-xs font-medium text-primary underline-offset-2 hover:underline">Take me there</Link></>
-                )}
-              </li>
-            ))}
-          </ol>
+          {guide.when && guide.when.length > 0 && (
+            <div role="group" aria-labelledby={`${headingId}-when`} className="text-sm">
+              <p id={`${headingId}-when`} className="font-medium">Before you start</p>
+              <ul className="mt-1 list-disc space-y-1 pl-5">{guide.when.map((w, i) => <li key={i}>{w}</li>)}</ul>
+            </div>
+          )}
+          {guide.kind === "explainer" ? (
+            // An explainer's paragraphs, shown as written — not steps to follow.
+            <div className="space-y-2 text-sm">
+              {guide.steps.map((s, i) => (
+                <p key={i}>
+                  {s.text}
+                  {s.route && (
+                    <> <Link to={s.route} onClick={onNavigate} className="whitespace-nowrap text-xs font-medium text-primary underline-offset-2 hover:underline">Take me there</Link></>
+                  )}
+                </p>
+              ))}
+            </div>
+          ) : (
+            <ol className="list-decimal space-y-1.5 pl-5 text-sm">
+              {guide.steps.map((s, i) => (
+                <li key={i}>
+                  {s.text}
+                  {s.route && (
+                    <> <Link to={s.route} onClick={onNavigate} className="whitespace-nowrap text-xs font-medium text-primary underline-offset-2 hover:underline">Take me there</Link></>
+                  )}
+                </li>
+              ))}
+            </ol>
+          )}
           {guide.notes && guide.notes.length > 0 && (
             <ul className="space-y-1 text-xs text-muted-foreground">{guide.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
+          )}
+          {otherErrors.length > 0 && (
+            <div role="group" aria-labelledby={`${headingId}-errors`} className="space-y-1.5">
+              <p id={`${headingId}-errors`} className="text-xs font-medium">If something goes wrong</p>
+              {/* role="list": Safari drops list semantics from a list without list-style. */}
+              <ul role="list" className="space-y-1.5">
+                {otherErrors.map((e, i) => (
+                  <li key={i} className="space-y-0.5 rounded border border-border bg-muted/50 px-2 py-1.5 text-sm">
+                    <GuideError error={e} label="You see" />
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Button asChild size="sm" variant="outline"><Link to={guide.route} onClick={onNavigate}>Take me there <ArrowRight className="ml-1 h-3.5 w-3.5" /></Link></Button>

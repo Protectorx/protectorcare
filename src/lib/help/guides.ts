@@ -168,24 +168,31 @@ export const HELP_GUIDES: HelpGuide[] = [
     ],
   },
   {
+    // The switches are saved, but nothing that sends notifications or emails reads them (gap NEW-shared-31,
+    // docs/platform/shared/README.md), so this guide must not promise that a switch stops anything.
     id: "notification-preferences",
-    version: 2,
-    title: "Choose which notifications you get",
-    summary: "Switch individual notifications on or off.",
+    version: 3,
+    title: "Notification preferences (what the switches do today)",
+    summary: "Where the notification switches are, and why switching one off doesn't stop it yet.",
     keywords: ["notifications", "alerts", "emails", "notify", "preferences", "stop emails"],
     roles: STAFF,
     personas: ["worker"],
     modules: [],
     surface: "desktop",
     route: "/settings?tab=notifications",
+    lead: "Switching a notification off doesn't stop it yet — your choice is saved, but nothing that sends notifications or emails reads it.",
     steps: [
       { text: OPEN_SETTINGS },
       { text: "Open the Notifications tab.", route: "/settings?tab=notifications" },
-      { text: "In Notification Preferences, use the switches to turn each notification on or off." },
+      { text: "In Notification Preferences, each event has an in-app switch and an email switch. A switch saves your choice as soon as you click it, but whatever you are already sent keeps coming." },
+    ],
+    notes: [
+      "The only notification preference anything reads today is a text-message opt-out for shift-swap requests, and this screen doesn't offer it.",
     ],
     checks: [
       { file: "src/pages/Settings.tsx", text: '<TabsTrigger value="notifications">Notifications</TabsTrigger>' },
       { file: "src/components/NotificationPreferences.tsx", text: "Notification Preferences" },
+      { file: "src/components/NotificationPreferences.tsx", text: 'const CHANNELS = ["in_app", "email"] as const;' },
     ],
   },
   {
@@ -212,15 +219,21 @@ export const HELP_GUIDES: HelpGuide[] = [
 
   // ── Organisation (admins) ────────────────────────────────────────────────────────────────────
   {
+    // Company admins only: the tenants row-level security lets only a company admin update the organisation.
+    // A platform admin without that role sees the Company tab and "Company details updated", but nothing is
+    // saved (gap NEW-staff-admin-setup-42, docs/platform/staff-admin/setup/README.md).
     id: "update-company-details",
-    version: 1,
+    version: 2,
     title: "Update your company details and ABN",
     summary: "Change the company name, legal entity name and ABN printed on payslips.",
     keywords: ["company", "organisation", "business", "abn", "legal name", "details", "edit", "update", "payslip"],
-    roles: ADMINS,
+    roles: ["company_admin"],
     modules: [],
     surface: "desktop",
     route: "/settings?tab=company",
+    when: [
+      "You need the company admin role. A platform admin without it can open the Company tab, but Save changes nothing even though it says \"Company details updated\".",
+    ],
     steps: [
       { text: OPEN_SETTINGS },
       { text: "Open the Company tab.", route: "/settings?tab=company" },
@@ -232,11 +245,14 @@ export const HELP_GUIDES: HelpGuide[] = [
       { file: "src/pages/Settings.tsx", text: "<Label>Company Name</Label>" },
       { file: "src/pages/Settings.tsx", text: "Legal entity name" },
       { file: "src/pages/Settings.tsx", text: '<Label htmlFor="abn">ABN</Label>' },
+      { file: "src/pages/Settings.tsx", text: 'toast.success("Company details updated");' },
     ],
   },
   {
+    // Employees is the hr module's sidebar link: with hr off there is no Employees link and /hr redirects, so
+    // the worker step says so instead of the whole guide being gated on hr (the other steps need no module).
     id: "invite-team-member",
-    version: 2,
+    version: 3,
     title: "Give a colleague access (what works today)",
     summary: "How to give someone a login to your organisation, given that the Invite button on Settings → Team does not send an email.",
     keywords: ["invite", "team", "user", "colleague", "staff", "add user", "login", "access", "member", "add role", "new user", "invite email"],
@@ -248,7 +264,7 @@ export const HELP_GUIDES: HelpGuide[] = [
     steps: [
       { text: "If the person already has a login in your organisation: press Ctrl+K (⌘K on a Mac), choose Admin under Navigation and open the Users & Roles tab.", route: "/admin?tab=users" },
       { text: "In Users & Role Management, find their row and pick a role from Add role... to give them that role." },
-      { text: "If the person is a support worker: open Employees in the left sidebar and click Invite to mobile on their row. That sends them the worker phone app invite. They need an email address on their employee record first." },
+      { text: "If the person is a support worker: in the left sidebar, under Human Resources, open Employees and click Invite to mobile on their row. That sends them the worker phone app invite. They need an email address on their employee record first. Employees is there only when your organisation has the Employees module switched on. If it's missing, a company admin can install it from the App Store; if your plan doesn't include it, the App Store offers an upgrade instead." },
       { text: "If the person is a new office login: there is no in-app way to create one today. Contact ProtectorCare support." },
     ],
     notes: [
@@ -261,6 +277,8 @@ export const HELP_GUIDES: HelpGuide[] = [
       { file: "src/pages/Admin.tsx", text: 'placeholder="Add role..."' },
       { file: "src/components/CommandPalette.tsx", text: 'heading="Navigation"' },
       { file: "src/lib/modules.ts", text: 'name: "Employees"' },
+      { file: "src/components/AppSidebar.tsx", text: '{ key: "hr", label: "Human Resources", categories: ["hr"] }' },
+      { file: "src/App.tsx", text: '<Route path="/hr" element={<ModuleRoute moduleId="hr"' },
       { file: "src/components/employees/WorkerMobileInviteButton.tsx", text: "Invite to mobile" },
       { file: "src/components/employees/WorkerMobileInviteButton.tsx", text: "Add an email to this employee first" },
     ],
@@ -304,7 +322,7 @@ export const HELP_GUIDES: HelpGuide[] = [
   // ── Clients & pricing (managers) ─────────────────────────────────────────────────────────────
   {
     id: "add-prices",
-    version: 2,
+    version: 3,
     title: "Add prices (NDIS price guide items)",
     summary: "Add a support item and its prices so shifts and claims can be billed.",
     keywords: ["price", "prices", "pricing", "rate", "rates", "price guide", "support item", "line item", "ndis", "catalogue", "charge", "cost", "fee"],
@@ -321,7 +339,9 @@ export const HELP_GUIDES: HelpGuide[] = [
       { text: "Click Add Item at the bottom of the form to save it." },
     ],
     notes: [
-      "To load many items at once use Sync from NDIA (the official price list) or Upload CSV / XLSX.",
+      // Sync from NDIA never downloads anything: without a file, fetch-ndis-price-guide always answers
+      // { fallback: true } and the page shows where to get the catalogue (gap NEW-staff-admin-finance-23).
+      "To load many items at once, download the NDIS Support Catalogue CSV from ndis.gov.au/providers/pricing-arrangements and use Upload CSV / XLSX. Sync from NDIA doesn't fetch the price list itself: it only shows where to download that file.",
       "Aged care Home Care Package prices are uploaded under Admin & Billing → HCP Price Upload.",
     ],
     checks: [
@@ -335,6 +355,8 @@ export const HELP_GUIDES: HelpGuide[] = [
       { file: "src/components/client-management/NDISPriceGuide.tsx", text: "<Label>National Price ($)</Label>" },
       { file: "src/components/client-management/NDISPriceGuide.tsx", text: "Sync from NDIA" },
       { file: "src/components/client-management/NDISPriceGuide.tsx", text: "Upload CSV / XLSX" },
+      { file: "src/components/client-management/NDISPriceGuide.tsx", text: "Download the NDIS Support Catalogue CSV from ndis.gov.au/providers/pricing-arrangements" },
+      { file: "supabase/functions/fetch-ndis-price-guide/index.ts", text: "fallback: true," },
     ],
   },
   {
@@ -612,7 +634,7 @@ export const HELP_GUIDES: HelpGuide[] = [
   // ── Worker phone app (/m) ────────────────────────────────────────────────────────────────────
   {
     id: "mobile-change-bank",
-    version: 1,
+    version: 2,
     title: "Change your bank or super details",
     summary: "Send new bank account or super fund details for approval.",
     keywords: ["bank", "account", "bsb", "super", "superannuation", "fund", "pay", "details", "update", "change"],
@@ -625,13 +647,21 @@ export const HELP_GUIDES: HelpGuide[] = [
       { text: "Tap Bank & super.", route: "/m/profile?sec=bank" },
       { text: "Tap Change bank (or Change super), fill in the details and tap Send bank details (or Send super details)." },
     ],
-    notes: ["Changes go to your manager for approval and take effect from the next pay run."],
+    notes: [
+      // review_profile_change queues an approved bank/super change 24 hours ahead, and the
+      // apply-due-profile-changes cron (every 30 minutes) applies it — not the pay run.
+      "An admin at your organisation approves the change. It is used 24 hours after approval: a background job that runs every 30 minutes applies it once the 24 hours are up. Your old details stay on file until then.",
+      "The phone doesn't show when the change takes effect. To cancel an approved change before then, use the Profile tab in the web Worker Portal, or ask an admin.",
+    ],
     checks: [
       { file: "src/components/mobile/MobileLayout.tsx", text: 'label="Profile"' },
       { file: "src/pages/mobile/Profile.tsx", text: '"Bank & super"' },
       { file: "src/pages/mobile/Profile.tsx", text: '"Change bank"' },
       { file: "src/components/mobile/BankSuperForms.tsx", text: '"Send bank details"' },
       { file: "src/components/mobile/BankSuperForms.tsx", text: '"Send super details"' },
+      { file: "supabase/migrations/20261029130000_two_person_identity.sql", text: "v_eff := now() + interval '24 hours';" },
+      { file: "supabase/migrations/20260724010000_module6b_profile_change_review_cooling_off.sql", text: "PERFORM cron.schedule('apply-due-profile-changes', '*/30 * * * *'" },
+      { file: "src/pages/WorkerPortal.tsx", text: 'cr.status === "approved" && cr.effective_at' },
     ],
   },
   {

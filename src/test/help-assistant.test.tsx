@@ -2,8 +2,8 @@
 // steps and "Take me there" links, honest "no guide" answers, AI only when the AI module is on (and
 // only guide ids come back — steps are always the library's), feedback stored via the RPC.
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, useNavigate } from "react-router-dom";
 
 let auth: { user: { id: string } | null; roles: string[]; isReadOnly: boolean; tenant: { id: string } | null };
 let enabled: string[];
@@ -11,7 +11,7 @@ let modulesError: unknown = null;
 const invoke = vi.fn();
 const rpc = vi.fn();
 
-vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => auth }));
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ ...auth, hasRole: (r: string) => auth.roles.includes(r) }) }));
 vi.mock("@/hooks/use-tenant-modules", () => ({
   useTenantModules: () => ({ isModuleEnabled: (id: string) => enabled.includes(id), isLoading: false, error: modulesError }),
 }));
@@ -20,6 +20,7 @@ vi.mock("@/integrations/supabase/db", () => ({ dbRpc: (...a: unknown[]) => rpc(.
 
 import { HelpAssistant } from "@/components/help/HelpAssistant";
 import { HELP_GUIDES } from "@/lib/help/guides";
+import { ALL_GUIDES } from "@/lib/help/library";
 
 const renderAt = (path = "/dashboard") => render(<MemoryRouter initialEntries={[path]}><HelpAssistant /></MemoryRouter>);
 const openPanel = () => fireEvent.click(screen.getByRole("button", { name: "Open the help assistant" }));
@@ -332,8 +333,34 @@ describe("HelpAssistant — the guide picker follows help_status (UX-R6)", () =>
   });
 });
 
-describe("HelpAssistant — personas with nothing to answer from (empty screen library)", () => {
-  it("a worker is told plainly, offered a person first, and never shown admin examples", async () => {
+describe("HelpAssistant — a worker on /worker gets the guides written for workers (docs programme WP1b)", () => {
+  it("guide cards from keyword search, the worker's own examples, never an admin's — and no AI call", async () => {
+    auth = { user: { id: "w1" }, roles: ["employee"], isReadOnly: false, tenant: { id: "t1" } };
+    renderAt("/worker");
+    openPanel();
+    const dialog = screen.getByRole("dialog");
+    expect(description()).toBe("Step-by-step guides for this app.");
+    expect(within(dialog).queryByText(/Nothing has been written|can't answer questions/)).toBeNull();
+    // The worker's own examples (HELP_EXAMPLES.worker), answered by the worker guides (docs WP9).
+    expect(within(dialog).getByText("Ask how to do something — for example “submit my timesheet” or “request leave”.")).toBeTruthy();
+    expect(within(dialog).queryByText(/add prices|turn on MFA/)).toBeNull();
+    // Only guides written for workers: the account guides marked personas: ["worker"] and the generated worker
+    // guides (docs WP9), none of the staff guides.
+    const workerGuides = ALL_GUIDES.filter((g) => g.surface === "desktop" && g.personas?.includes("worker"));
+    expect(workerGuides.length).toBeGreaterThan(0);
+    expect(within(dialog).getByText(`All guides (${workerGuides.length})`)).toBeTruthy();
+    ask("change my password");
+    expect(await screen.findByRole("region", { name: "Change your password" })).toBeTruthy();
+    ask("how do I add prices");
+    expect(await screen.findByText("I don't have a guide for that.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Add prices (NDIS price guide items)" })).toBeNull();
+    expect(screen.getByText("Try other words, or browse all guides below.")).toBeTruthy();
+    // The AI guide picker stays staff-only (owner decision D4): not even help_status is asked.
+    expect(invoke).not.toHaveBeenCalled();
+    await waitFor(() => expect(missCalls().map((c) => c[1]._reason)).toEqual(["no_answer"]));
+  });
+
+  it("an unanswered question can go to a person; no notification bell is promised on /worker (W4)", async () => {
     auth = { user: { id: "w1" }, roles: ["employee"], isReadOnly: false, tenant: { id: "t1" } };
     rpc.mockImplementation(async (fn: string) =>
       fn === "help_conversation_start" ? { data: "conv-w", error: null }
@@ -343,58 +370,88 @@ describe("HelpAssistant — personas with nothing to answer from (empty screen l
       : { data: null, error: null });
     renderAt("/worker");
     openPanel();
-    const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText(/Nothing has been written for these pages yet, so the assistant can't answer questions here/)).toBeTruthy();
-    expect(within(dialog).getByText(/I can't answer questions on this page yet/)).toBeTruthy();
-    expect(within(dialog).queryByText(/add prices|turn on MFA/)).toBeNull();
-    // "Talk to a person" before anything is asked: the question goes in the hand-over itself.
-    fireEvent.click(within(dialog).getByRole("button", { name: /Talk to a person/ }));
-    const send = await screen.findByRole("button", { name: /Send to a person/ });
-    expect((send as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("Your question for the person"), { target: { value: "where do I see my pay slips" } });
-    fireEvent.click(send);
+    // Guides to answer from: a person is offered once something has been asked, not before.
+    expect(screen.queryByRole("button", { name: /Talk to a person/ })).toBeNull();
+    // A question no worker guide answers (pay slips have a worker guide since docs WP9).
+    ask("how do I add prices");
+    fireEvent.click(await screen.findByRole("button", { name: /Talk to a person/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Send to a person/ }));
     expect(await screen.findByText(/Sent to your organisation's admins and managers/)).toBeTruthy();
-    expect(rpc.mock.calls.find((c) => c[0] === "help_conversation_start")?.[1]).toMatchObject({ _persona: "worker", _question: "where do I see my pay slips" });
-    expect(rpc.mock.calls.find((c) => c[0] === "help_conversation_add_turn")?.[1]).toMatchObject({ _kind: "question", _text: "where do I see my pay slips" });
+    expect(rpc.mock.calls.find((c) => c[0] === "help_conversation_start")?.[1]).toMatchObject({ _persona: "worker", _question: "how do I add prices" });
     expect(rpc.mock.calls.find((c) => c[0] === "help_handover")?.[1]).toEqual({ _conversation_id: "conv-w", _message: null });
-    // The worker portal has no notification bell, so none is promised (W4).
     expect(screen.getByText(/A person will reply here and under Your questions/)).toBeTruthy();
     expect(screen.queryByText(/you'll get a notification/)).toBeNull();
     expect(invoke).not.toHaveBeenCalled();
   });
+});
+
+// A firm that isn't active yet (an applicant) has no guides until owner decision D3, and the screen library
+// is empty, so it is the persona with nothing to answer from.
+const applicantEntities = { data: [{ entity_type: "plan_management", status: "onboarding", member_role: "owner" }], error: null };
+
+describe("HelpAssistant — a persona with nothing to answer from (an applicant firm; empty screen library)", () => {
+  it("is told plainly, offered a person first, and never shown admin examples", async () => {
+    auth = { user: { id: "a1" }, roles: [], isReadOnly: false, tenant: null };
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "get_my_entities" ? applicantEntities
+      : fn === "help_conversation_start" ? { data: "conv-a", error: null }
+      : fn === "help_conversation_add_turn" ? { data: { id: "turn-1", seq: 1 }, error: null }
+      : fn === "help_handover_route" ? { data: { to: "protectorcare" }, error: null }
+      : fn === "help_handover" ? { data: { to: "protectorcare", ref: "HD-000007" }, error: null }
+      : { data: null, error: null });
+    renderAt("/entity");
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/Nothing has been written for these pages yet, so the assistant can't answer questions here/)).toBeTruthy();
+    expect(within(dialog).getByText(/I can't answer questions on this page yet/)).toBeTruthy();
+    expect(within(dialog).queryByText(/add prices|turn on MFA|All guides/)).toBeNull();
+    // "Talk to a person" before anything is asked: the question goes in the hand-over itself.
+    fireEvent.click(within(dialog).getByRole("button", { name: /Talk to a person/ }));
+    const send = await screen.findByRole("button", { name: /Send to a person/ });
+    expect((send as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Your question for the person"), { target: { value: "when will my firm be approved" } });
+    fireEvent.click(send);
+    expect(await screen.findByText(/Sent to the ProtectorCare support team/)).toBeTruthy();
+    expect(rpc.mock.calls.find((c) => c[0] === "help_conversation_start")?.[1]).toMatchObject({ _persona: "plan_manager", _question: "when will my firm be approved" });
+    expect(rpc.mock.calls.find((c) => c[0] === "help_conversation_add_turn")?.[1]).toMatchObject({ _kind: "question", _text: "when will my firm be approved" });
+    expect(rpc.mock.calls.find((c) => c[0] === "help_handover")?.[1]).toEqual({ _conversation_id: "conv-a", _message: null });
+    expect(invoke).not.toHaveBeenCalled();
+  });
 
   it("sending again after a failed send doesn't repeat the question as a message", async () => {
-    auth = { user: { id: "w1" }, roles: ["employee"], isReadOnly: false, tenant: { id: "t1" } };
+    auth = { user: { id: "a1" }, roles: [], isReadOnly: false, tenant: null };
     let sends = 0;
     rpc.mockImplementation(async (fn: string) =>
-      fn === "help_conversation_start" ? { data: "conv-w", error: null }
+      fn === "get_my_entities" ? applicantEntities
+      : fn === "help_conversation_start" ? { data: "conv-a", error: null }
       : fn === "help_conversation_add_turn" ? { data: { id: "turn-1", seq: 1 }, error: null }
-      : fn === "help_handover_route" ? { data: { to: "organisation", desk: "helpdesk" }, error: null }
-      : fn === "help_handover" ? (++sends === 1 ? { data: null, error: { message: "fetch failed" } } : { data: { to: "organisation", desk: "helpdesk", ref: "HD-000008" }, error: null })
+      : fn === "help_handover_route" ? { data: { to: "protectorcare" }, error: null }
+      : fn === "help_handover" ? (++sends === 1 ? { data: null, error: { message: "fetch failed" } } : { data: { to: "protectorcare", ref: "HD-000008" }, error: null })
       : { data: null, error: null });
-    renderAt("/worker");
-    openPanel();
+    renderAt("/entity");
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
     fireEvent.click(screen.getByRole("button", { name: /Talk to a person/ }));
-    fireEvent.change(await screen.findByLabelText("Your question for the person"), { target: { value: "where do I see my pay slips" } });
+    fireEvent.change(await screen.findByLabelText("Your question for the person"), { target: { value: "when will my firm be approved" } });
     fireEvent.click(screen.getByRole("button", { name: /Send to a person/ }));
     expect((await screen.findByRole("alert")).textContent).toMatch(/Couldn't send your question/);
     fireEvent.click(screen.getByRole("button", { name: /Send to a person/ }));
-    expect(await screen.findByText(/Sent to your organisation's Helpdesk/)).toBeTruthy();
+    expect(await screen.findByText(/Sent to the ProtectorCare support team/)).toBeTruthy();
     expect(rpc.mock.calls.filter((c) => c[0] === "help_handover").map((c) => c[1])).toEqual([
-      { _conversation_id: "conv-w", _message: null }, { _conversation_id: "conv-w", _message: null },
+      { _conversation_id: "conv-a", _message: null }, { _conversation_id: "conv-a", _message: null },
     ]);
     expect(rpc.mock.calls.filter((c) => c[0] === "help_conversation_add_turn")).toHaveLength(1);
   });
 
   it("asking anyway gets the same honest answer and the hand-over, never 'try asking another way'", async () => {
-    auth = { user: { id: "p1" }, roles: ["provider"], isReadOnly: false, tenant: null };
+    auth = { user: { id: "a1" }, roles: [], isReadOnly: false, tenant: null };
     rpc.mockImplementation(async (fn: string) =>
-      fn === "help_handover_route" ? { data: { to: "protectorcare" }, error: null }
-      : fn === "help_conversation_start" ? { data: "conv-p", error: null }
+      fn === "get_my_entities" ? applicantEntities
+      : fn === "help_handover_route" ? { data: { to: "protectorcare" }, error: null }
+      : fn === "help_conversation_start" ? { data: "conv-a", error: null }
       : fn === "help_conversation_add_turn" ? { data: { id: "turn-1", seq: 1 }, error: null }
       : { data: null, error: null });
-    renderAt("/provider-portal");
-    openPanel();
+    renderAt("/entity");
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
     ask("how do I accept a shift");
     expect(await screen.findByText("I can't answer questions on this page yet.")).toBeTruthy();
     expect(screen.queryByText(/Try asking another way/)).toBeNull();
@@ -431,7 +488,120 @@ describe("HelpAssistant — /entity lookup failure (TC-07)", () => {
     expect((await screen.findByRole("alert")).textContent).toMatch(/Couldn't check which organisations you belong to \(canceling statement due to statement timeout\)/);
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(calls).toBe(2));
-    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    // It worked: the panel opens by itself (the person was asking for help), so there is nothing to press again.
     expect(await screen.findByText(/I can't answer questions on this page yet/)).toBeTruthy();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("while it checks again the sheet stays open and says so; a second failure is said again, not silently", async () => {
+    auth = { user: { id: "pm1" }, roles: [], isReadOnly: false, tenant: null };
+    let calls = 0;
+    let release: (v: unknown) => void = () => {};
+    rpc.mockImplementation(async (fn: string) => {
+      if (fn !== "get_my_entities") return { data: null, error: null };
+      calls++;
+      if (calls === 2) return new Promise((r) => { release = r; });
+      return { data: null, error: { message: "timeout" } };
+    });
+    renderAt("/entity");
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    fireEvent.click(retry);
+    expect(await screen.findByRole("status")).toHaveProperty("textContent", "Checking again…");
+    // The button keeps focus while it checks (aria-disabled, not disabled), and pressing it does nothing.
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(retry);
+    expect(calls).toBe(2);
+    release({ data: null, error: { message: "timeout" } });
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/Tried again once — it still didn't work\.$/));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+});
+
+// "A failed provider lookup where no guide depends on it" ran here on the real library while it had no provider
+// guides. Since docs phase 2 every real provider guide is for the people who run the workspace, so the lookup
+// always decides something here; those tests now run on a library with no provider guides, in
+// help-assistant-provider-lookup.test.tsx.
+
+describe("HelpAssistant — fix round 3: 'open after Try again' is one-shot", () => {
+  let go: (to: string) => void = () => {};
+  function Nav() { const n = useNavigate(); go = n; return null; }
+  const renderNav = (path: string) => render(<MemoryRouter initialEntries={[path]}><Nav /><HelpAssistant /></MemoryRouter>);
+  const OK = { data: [{ entity_type: "plan_management", status: "active" }], error: null };
+  const entitiesRpc = (answers: Array<"fail" | "ok" | "wait">) => {
+    let calls = 0;
+    const releases: Array<(v: unknown) => void> = [];
+    rpc.mockImplementation(async (fn: string) => {
+      if (fn !== "get_my_entities") return { data: null, error: null };
+      const a = answers[Math.min(calls++, answers.length - 1)];
+      if (a === "wait") return new Promise((r) => { releases.push(r); });
+      return a === "fail" ? { data: null, error: { message: "timeout" } } : OK;
+    });
+    return { calls: () => calls, release: (v: unknown) => releases.shift()?.(v) };
+  };
+
+  it("a retry that fails, then closing the sheet: no page later opens the panel by itself", async () => {
+    auth = { user: { id: "pm1" }, roles: ["manager"], isReadOnly: false, tenant: { id: "t1" } };
+    const r = entitiesRpc(["fail", "fail"]);
+    renderNav("/entity");
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/Tried again once/));
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    act(() => go("/dashboard"));
+    expect(await screen.findByRole("button", { name: "Open the help assistant" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(r.calls()).toBe(2);
+  });
+
+  it("a retry that works opens the panel once — closing it and coming back doesn't open it again", async () => {
+    auth = { user: { id: "pm1" }, roles: [], isReadOnly: false, tenant: null };
+    entitiesRpc(["fail", "ok"]);
+    renderNav("/entity");
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    // It worked: the panel opens by itself, at its question box. What it then offers isn't what this checks (an
+    // active plan-management firm has guides since docs phase 2, so it no longer says nothing has been written).
+    expect(await screen.findByLabelText("Your question")).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    act(() => go("/knowledge")); // no assistant on the public hub: the panel unmounts
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Open the help assistant" })).toBeNull());
+    act(() => go("/entity"));
+    expect(await screen.findByRole("button", { name: "Open the help assistant" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("closing the sheet while it checks: when the check works, the panel waits to be opened", async () => {
+    auth = { user: { id: "pm1" }, roles: [], isReadOnly: false, tenant: null };
+    const r = entitiesRpc(["fail", "wait"]);
+    renderNav("/entity");
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(r.calls()).toBe(2));
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await act(async () => { r.release(OK); });
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByRole("button", { name: "Open the help assistant" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("'Tried again' counts only this failure's retries: after a retry worked, a later failure doesn't claim one", async () => {
+    auth = { user: { id: "pm1" }, roles: [], isReadOnly: false, tenant: null };
+    const r = entitiesRpc(["fail", "ok", "fail"]);
+    renderNav("/entity");
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByLabelText("Your question")).toBeTruthy(); // it worked: the panel opened by itself
+    act(() => go("/knowledge"));
+    act(() => go("/entity"));
+    await waitFor(() => expect(r.calls()).toBe(3));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
+    fireEvent.click(await screen.findByRole("button", { name: "Open the help assistant" }));
+    const alert = await screen.findByRole("alert");
+    await waitFor(() => expect(alert.textContent).toMatch(/Couldn't check which organisations you belong to \(timeout\)/));
+    expect(alert.textContent).not.toMatch(/Tried again/);
   });
 });

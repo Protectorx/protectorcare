@@ -1,0 +1,70 @@
+{
+  "answer-worker-support": {
+    "version": 1,
+    "hash": "514dca07417d8333"
+  },
+  "approve-shift": {
+    "version": 1,
+    "hash": "c105c825f9dddca0"
+  },
+  "approve-shift-swap": {
+    "version": 1,
+    "hash": "bd71aa5988e66f5e"
+  },
+  "assign-workers-to-client": {
+    "version": 1,
+    "hash": "b6cdaa4b0126fb3e"
+  },
+  "broadcast-vacant-shift": {
+    "version": 1,
+    "hash": "5249376d0439d71f"
+  },
+  "care-plan-cant-invoice": {
+    "version": 1,
+    "hash": "4df47badd6639312"
+  },
+  "client-documents-share": {
+    "version": 1,
+    "hash": "ae15cf322c6e735c"
+  },
+  "complete-shift-for-worker": {
+    "version": 1,
+    "hash": "1a0a1cd077137bf7"
+  },
+  "create-care-plan": {
+    "version": 1,
+    "hash": "6b5918bb2fc9dfb7"
+  },
+  "invite-client-portal": {
+    "version": 1,
+    "hash": "98d8c7cfd1023f0b"
+  },
+  "move-shift": {
+    "version": 1,
+    "hash": "47026fcd55a4910e"
+  },
+  "org-documents-folders": {
+    "version": 1,
+    "hash": "aa22ea8320f983f6"
+  },
+  "publish-roster-week": {
+    "version": 1,
+    "hash": "0572873f6c3f35bc"
+  },
+  "reply-helpdesk-request": {
+    "version": 1,
+    "hash": "aa31846df0927496"
+  },
+  "resolve-shift-alerts": {
+    "version": 1,
+    "hash": "6d7438a38c2ff629"
+  },
+  "roster-templates": {
+    "version": 1,
+    "hash": "4900a0afdec95d98"
+  },
+  "upload-care-plan": {
+    "version": 1,
+    "hash": "f66a60c54e6d52f6"
+  }
+}

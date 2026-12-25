@@ -1,0 +1,26 @@
+{
+  "end-auditor-access": {
+    "version": 1,
+    "hash": "e242407f1b3bfe1b"
+  },
+  "external-auditor-login": {
+    "version": 1,
+    "hash": "7d9181a8b5387927"
+  },
+  "read-audit-findings": {
+    "version": 1,
+    "hash": "fa67b0583a722123"
+  },
+  "report-incident": {
+    "version": 1,
+    "hash": "57c3f97a0e55b65a"
+  },
+  "reportable-incident-commission": {
+    "version": 1,
+    "hash": "d948fd815280be65"
+  },
+  "triage-incident-programme": {
+    "version": 1,
+    "hash": "45e054761d68f697"
+  }
+}
