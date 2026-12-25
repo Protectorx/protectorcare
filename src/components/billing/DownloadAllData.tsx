@@ -33,7 +33,7 @@ export function exportErrorText(message: string): string {
 /**
  * "Download all your data" and "Download your files" (SEC6): everything the organisation holds, for its
  * administrators, also in the 30-day read-only window after its subscription ends. It decrypts NDIS numbers and
- * bank, super and tax file details, so it needs a session verified with a second factor (aal2): the server refuses
+ * bank and super details (a tax file number stays masked), so it needs a session verified with a second factor (aal2): the server refuses
  * without one, and this offers to verify or to set MFA up.
  */
 export function DownloadAllData({ size = "sm", variant = "outline" }: { size?: ButtonProps["size"]; variant?: ButtonProps["variant"] }) {

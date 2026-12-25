@@ -56,7 +56,8 @@
 --
 --   4. The organisation's own export, for its administrators while open or read-only: tenant_export_tables,
 --      tenant_export_rows (every row of its tables and of the tables that hang off them, page by page, credentials
---      left out, encrypted values decrypted) and tenant_export_files (its stored files, page by page); the app's
+--      left out, encrypted values decrypted but a tax file number's left masked, every decrypting call audited) and
+--      tenant_export_files (its stored files, page by page); the app's
 --      "Download all your data" and "Download your files" zip them.
 --
 -- Renewing at any time before the purge makes the organisation open again (SEC6), and the next run of 1a removes its
@@ -415,28 +416,65 @@ as $$
           and exists (select 1 from ndis.provider_users pu where pu.user_id = _uid));
 $$;
 revoke all on function public._login_has_other_access(uuid) from public, anon, authenticated, service_role;
--- Whether any row still names the login through a foreign key to auth.users, other than its own rows: a table whose
--- primary key is the login (its profile, its settings) and its remaining roles.
+-- Whether any row still names the login, other than its own rows and its remaining roles. Its own rows are the
+-- tables keyed by the login: a table whose single-column primary key is a foreign key to auth.users, or to another
+-- such table (its profile, its MFA settings). Deleting the login deletes those, and with them goes every row that
+-- names them, so a row names the login through a foreign key to auth.users or to one of its own tables (SEC6D: an
+-- enrolment or a print job names the profile, not auth.users). An own table's other keys count too (a profile naming
+-- another login's profile), except on the login's own row; a key of several columns keeps every login.
 -- Most of those keys clear or delete the row when the login goes (created_by, reviewed_by, a coordinator's
--- assignments): deleting the login would change other organisations' records, so such a login is kept.
+-- assignments, an enrolment): deleting the login would change other organisations' records, so such a login is kept.
 create or replace function public._login_still_named(_uid uuid)
 returns boolean
 language plpgsql stable security definer
 set search_path to 'public', 'pg_catalog'
 as $$
-declare r record; v_has boolean;
+declare r record; v_has boolean; v_own oid[]; v_sql text;
 begin
+  with recursive own(rel) as (
+    select 'auth.users'::regclass::oid
+    union
+    -- a table whose primary key is a foreign key to an own table's primary key: its key is the login's id too
+    select con.conrelid from pg_constraint con
+      join own o on o.rel = con.confrelid
+      join pg_index i on i.indrelid = con.conrelid and i.indisprimary and i.indnatts = 1 and i.indkey[0] = con.conkey[1]
+      join pg_index pi on pi.indrelid = con.confrelid and pi.indisprimary and pi.indnatts = 1 and pi.indkey[0] = con.confkey[1]
+     where con.contype = 'f' and array_length(con.conkey, 1) = 1
+  )
+  select array_agg(rel) into v_own from own;
+  -- a key of several columns to one of them is not checked row by row: the login is kept (fails closed)
+  if exists (select 1 from pg_constraint con join pg_class c on c.oid = con.conrelid
+              where con.contype = 'f' and array_length(con.conkey, 1) > 1 and con.confrelid = any (v_own)
+                and c.relnamespace not in ('auth'::regnamespace, 'storage'::regnamespace)) then
+    return true;
+  end if;
   for r in
-    select con.conrelid, a.attname from pg_constraint con
+    select con.conrelid, a.attname, con.confrelid, ra.attname as refcol, pka.attname as pkcol, spk.attname as selfpk
+      from pg_constraint con
       join pg_attribute a on a.attrelid = con.conrelid and a.attnum = con.conkey[1]
+      join pg_attribute ra on ra.attrelid = con.confrelid and ra.attnum = con.confkey[1]
       join pg_class c on c.oid = con.conrelid
-     where con.contype = 'f' and con.confrelid = 'auth.users'::regclass and array_length(con.conkey, 1) = 1
+      join pg_index pi on pi.indrelid = con.confrelid and pi.indisprimary and pi.indnatts = 1
+      join pg_attribute pka on pka.attrelid = con.confrelid and pka.attnum = pi.indkey[0]
+      -- for a key from an own table (a profile naming another profile), that table's primary key: its own row is
+      -- the login's, not a reference
+      left join pg_index si on con.conrelid = any (v_own) and si.indrelid = con.conrelid and si.indisprimary and si.indnatts = 1
+      left join pg_attribute spk on spk.attrelid = con.conrelid and spk.attnum = si.indkey[0]
+     where con.contype = 'f' and array_length(con.conkey, 1) = 1 and con.confrelid = any (v_own)
        and c.relnamespace not in ('auth'::regnamespace, 'storage'::regnamespace)
        and con.conrelid <> 'public.user_roles'::regclass
-       and not exists (select 1 from pg_index i where i.indrelid = con.conrelid and i.indisprimary and i.indnatts = 1
-                         and i.indkey[0] = con.conkey[1])
+       -- the key that makes a table one of the login's own (its primary key) is not a reference
+       and not (con.conrelid = any (v_own) and si.indkey[0] = con.conkey[1])
   loop
-    execute format('select exists (select 1 from %s where %I = $1)', r.conrelid::regclass, r.attname) into v_has using _uid;
+    if r.refcol = r.pkcol then
+      v_sql := format('select exists (select 1 from %s x where x.%I = $1', r.conrelid::regclass, r.attname);
+    else
+      -- a key to another of the own table's columns: match that column's value for the login's row
+      v_sql := format('select exists (select 1 from %s x join %s y on x.%I = y.%I where y.%I = $1',
+                      r.conrelid::regclass, r.confrelid::regclass, r.attname, r.refcol, r.pkcol);
+    end if;
+    if r.selfpk is not null then v_sql := v_sql || format(' and x.%I <> $1', r.selfpk); end if;
+    execute v_sql || ')' into v_has using _uid;
     if v_has then return true; end if;
   end loop;
   return false;
@@ -1017,10 +1055,11 @@ grant execute on function public.record_tenant_purge_files(text, text[], boolean
 -- row of each, page by page, and lists its stored files, page by page (the app zips them). Open or read-only only.
 -- Left out: tables of credentials, sessions and per-login records (other logins' notifications and help chats), and
 -- in every table the columns holding tokens, secrets, passwords, hashes or keys. Encrypted values (a client's NDIS
--- and aged care numbers, a worker's bank, super and tax file details, a firm's bank account) are given decrypted, as
--- the decrypt functions give them to an administrator; messages encrypted in the browser stay encrypted. Each export,
--- and each table it decrypts, is written to the audit log. The caller's session must be verified with a second factor
--- (aal2); an administrator without MFA is asked to set it up first.
+-- and aged care numbers, a worker's bank and super details, a firm's bank account) are given decrypted. A tax file
+-- number is not: its ciphertext never leaves the database and staff see its mask only (20260930030000), so the export
+-- gives tfn_mask (SEC6D). Messages encrypted in the browser stay encrypted. Each export, and every call that decrypts,
+-- is written to the audit log. The caller's session must be verified with a second factor (aal2); an administrator
+-- without MFA is asked to set it up first.
 create or replace function public._tenant_export_caller()
 returns uuid
 language plpgsql stable security definer
@@ -1038,7 +1077,7 @@ begin
   if not public.tenant_read_open(v_t) then
     raise exception 'organisation_closed: the organisation''s read-only period has ended' using errcode = '42501';
   end if;
-  -- The export decrypts NDIS numbers and bank, super and tax file details (owner decision, 26 Dec 2026: "MFA yes"):
+  -- The export decrypts NDIS numbers and bank and super details (owner decision, 26 Dec 2026: "MFA yes"):
   -- never on a session without a second factor. One with MFA set up verifies first; one without sets it up.
   if not public._is_aal2() then
     if exists (select 1 from auth.mfa_factors f where f.user_id = auth.uid() and f.status::text = 'verified') then
@@ -1188,15 +1227,13 @@ begin
               and a.atttypid = 'bytea'::regtype
               -- a credential stays out even encrypted (an api_key_enc, a secret_enc)
               and regexp_replace(a.attname, '_enc$', '') !~* '(^|_)(token|secret|password|passcode|otp|pin)(_|$)|(^|_)hash$|api_key|private_key|signing_key'
+              -- and so does a tax file number, wherever it is kept: its ciphertext never leaves the database and
+              -- staff see the mask only (20260930030000); tfn_mask is exported (SEC6D; the owner may opt in later)
+              and regexp_replace(a.attname, '_enc$', '') !~* '(^|_)(tfn|tax_file(_number)?)(_|$)'
             order by a.attnum loop
     v_extra := v_extra || format(' || jsonb_build_object(%L, public._tenant_export_decrypt(t.%I))',
                                  regexp_replace(r.attname, '_enc$', ''), r.attname);
   end loop;
-  if v_extra <> '' and _after is null then
-    insert into public.audit_logs (tenant_id, user_id, action, entity_type, new_data)
-    values (v_t, auth.uid(), case when v_rel = 'public.clients'::regclass then 'client_pii_decrypt' else 'tenant_data_export_decrypt' end,
-            v_rel::regclass::text, jsonb_build_object('export', true, 'table', v_rel::regclass::text));
-  end if;
   select a.attname, format_type(a.atttypid, a.atttypmod) into v_pk, v_pktype
     from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attnum = i.indkey[0]
    where i.indrelid = v_rel and i.indisprimary and i.indnatts = 1;
@@ -1213,6 +1250,14 @@ begin
      select coalesce(jsonb_agg(j order by c_), ''[]''::jsonb), (array_agg(c_::text order by c_ desc))[1], count(*)::int from page',
     v_key, v_extra, v_rel::regclass, public._tenant_export_scope(v_rel), v_after_cond)
     into v_rows, v_last, v_n using v_t, _after, v_limit, v_hide;
+  -- Every call that decrypts is in the audit log, whatever its cursor: a page that starts at a made-up cursor (a zero
+  -- id, '(0,0)') returns decrypted rows like the first page does (SEC6D).
+  if v_extra <> '' then
+    insert into public.audit_logs (tenant_id, user_id, action, entity_type, new_data)
+    values (v_t, auth.uid(), case when v_rel = 'public.clients'::regclass then 'client_pii_decrypt' else 'tenant_data_export_decrypt' end,
+            v_rel::regclass::text, jsonb_build_object('export', true, 'table', v_rel::regclass::text,
+                                                      'page', case when _after is null then 'first' else 'next' end, 'rows', v_n));
+  end if;
   return jsonb_build_object('rows', v_rows, 'next', case when v_n = v_limit then v_last end);
 end $$;
 revoke all on function public.tenant_export_rows(text, text, integer) from public, anon;
