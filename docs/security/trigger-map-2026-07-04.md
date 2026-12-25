@@ -15,7 +15,6 @@
 | **BLOCKER** | **Duplicate / divergent execution paths for the same business outcome.** Shift completion calls finance automations **directly** inside `ShiftCompletionWizard` while the registry also defines the same chains on `shift_completed`. Deal-won calls `onDealWon` directly **and** registers `deal_won → onDealWon`. | `src/components/compliance/ShiftCompletionWizard.tsx:814-818`; `src/pages/CRM.tsx:182-190`; `src/lib/automation-registrations.ts:33-75,306-319` | If event naming is ever fixed without removing direct calls, **double invoices / double sales orders** become likely. Idempotency keys partially mitigate invoices (`idx_invoices_source_dedup`) but not all chains. |
 | **FLAG** | **`emitEvent` and `triggerWorkflow` swallow failures** (console.error only; no rollback, no user toast, no DLQ). | `src/lib/event-bus.ts:80-82`; `src/lib/workflow-trigger.ts:18-22`; `triggerWorkflow` not awaited in `event-bus.ts:79` | Orphaned state: DB write succeeds, downstream workflow/automation silently skipped. |
 | **FLAG** | **DB agent dispatch fails silently when Vault secrets missing.** | `supabase/migrations/20260414115616_ea1fcf27-8ccc-42da-8f30-a654c8a437f5.sql:56-58` `RAISE WARNING` only | `system_events` rows persist but agents never run; no DLQ entry. |
-| **FLAG** | **Childcare billing trigger fails open** (sign-out never blocked; errors swallowed). | `supabase/migrations/20260427140439_0a23c21a-63d8-48a2-befa-ead0439c2cbc.sql:27-44,62-73` | CCS claims may never enqueue; only `system_events` diagnostic rows. |
 | **FLAG** | **Tenant DELETE CASCADE is unbounded** — `tenants(id) ON DELETE CASCADE` on 100+ child tables deletes entire tenant subgraph in one statement. | Representative: `supabase/migrations/20260308125952_e14d4e49-499f-4b60-b8c7-f7a43429924c.sql:20,38`; pattern repeated across migrations | Single DELETE can lock DB for seconds; no soft-delete guard at FK level. |
 | **FLAG** | **Potential event loop (guarded):** `emitEvent` → `system_events` INSERT → `trigger_agent_on_event` → `agent-trigger` → may INSERT `billing_warning` into `system_events` (`_depth: 4`). Depth guards at 3 in DB + app limit re-trigger. | `src/lib/event-bus.ts:42-46`; `supabase/functions/agent-trigger/index.ts:392-398`; `20260414115616…sql:18-23` | Currently safe; misconfigured depth would recurse. |
 | **FLAG** | **`execute-workflow` webhook failures are logged and skipped** (`continue`); workflow still logged as `success`. | `supabase/functions/execute-workflow/index.ts:242-245,250-255` | External integrations silently miss events. |
@@ -26,7 +25,7 @@
 
 ## 1. Database triggers (Postgres)
 
-Side-effect triggers only. **Mechanical `set_updated_at` / `touch_*_updated_at` triggers** exist on ~40 tables (childcare, SSO, subscription_plans, compliance profiles, etc.) — they only stamp `updated_at` and are omitted row-by-row below.
+Side-effect triggers only. **Mechanical `set_updated_at` / `touch_*_updated_at` triggers** exist on ~40 tables (SSO, subscription_plans, compliance profiles, etc.) — they only stamp `updated_at` and are omitted row-by-row below.
 
 ### 1.1 Auth & onboarding
 
@@ -54,11 +53,9 @@ Side-effect triggers only. **Mechanical `set_updated_at` / `touch_*_updated_at` 
 | `incidents` INSERT/UPDATE OF `severity` BEFORE (`20260405162503…sql:52-55`) | Set `requires_review=true` for high/critical | DB trigger `trg_incident_auto_review` | Sync | N/A (field mutation only) |
 | `incidents` INSERT AFTER (`20260430143043…sql:193-195`) | INSERT `regulatory_notifications` + manager `notifications`; optional `system_events` | DB trigger `trg_route_incident_to_regulator` (`72-189`) | Sync | Incident INSERT rolls back on failure; idempotent via `regulatory_notifications` check (`89-91`) |
 | `incidents` UPDATE (resolution) (`20260405112835…sql:51-55`) | Validate resolution fields | DB trigger `trg_validate_incident_resolution` | Sync | UPDATE rejected if invalid |
-| `client_shifts` INSERT/UPDATE BEFORE (`20260502023241…sql:54-58`) | Regulatory educator qualification check | DB trigger `trg_client_shifts_regulatory_check` | Sync | RAISE EXCEPTION blocks roster |
 | `client_shifts` UPDATE BEFORE (`20260420145911…sql:39-41`) | Block pay-field edits when `shift_pay_locked` | DB trigger `trg_lock_shift_pay` | Sync | RAISE EXCEPTION |
 | `client_shifts` completion date (`20260505144728…sql:37-39`) | Validate completion date rules | DB trigger `trg_client_shifts_completion_date` | Sync | UPDATE rejected |
 | `attendances` INSERT (`20260505144728…sql:70-72`) | Dedupe check | DB trigger `trg_attendances_dedupe` | Sync | INSERT rejected on duplicate |
-| `childcare_attendance` INSERT/UPDATE OF `sign_out_at` (`20260427140439…sql:81-84`) | `net.http_post` → edge fn `enqueue-ccs-claims` | DB trigger `trg_attendance_billing` | **Async** (pg_net) | **Fails open** — sign-out succeeds; logs `billing_trigger_*` events on misconfig/error |
 | PII tables INSERT/UPDATE/DELETE (`20260628000600…sql:104-106`) | INSERT `audit_logs` via `tg_audit_row()` | DB trigger `audit_row_trigger` on clients, care_plans, invoices, payments, employees | Sync (after row) | **Fails open** since `20260628002100` — user write not rolled back |
 
 ### 1.4 Agents, events & platform
@@ -69,10 +66,6 @@ Side-effect triggers only. **Mechanical `set_updated_at` / `touch_*_updated_at` 
 | `tenant_capabilities` INSERT/UPDATE OF `enabled` (`20260628001800…sql:103-105`) | INSERT `rate_update_subscriptions` per care segment | DB trigger `trg_auto_subscribe_rate_sources` | Sync | Capability write rolls back on failure |
 | `demo_requests` INSERT (`20260628001100…sql:65-67`) | Rate-limit enforcement | DB trigger `trg_demo_requests_rate_limit` | Sync | INSERT rejected when over limit |
 | `family_verification_*` INSERT (`20260427092326…sql:58-61`) | Rate-limit enforcement | DB trigger `trg_family_verification_rate_limit` | Sync | INSERT rejected |
-| Childcare tables INSERT/UPDATE (`20260427132731`, `20260427135302`, `20260503062725`) | Capability gate via `enforce_childcare_capability()` | Multiple `*_cap` triggers | Sync | INSERT/UPDATE rejected if capability off |
-| `childcare_centres` INSERT (`20260427142347…sql:43-45`) | Seed NQF quality areas | DB trigger `trg_centres_seed_nqf` | Sync | Centre INSERT rolls back |
-| `childcare_educator_qualifications` INSERT/UPDATE (`20260427142347…sql:178-180`) | Auto-expire qualifications | DB trigger `trg_qual_auto_expire` | Sync | Row mutation in trigger |
-| `childcare_family_ccs_profiles` INSERT/UPDATE OF activity hours (`20260427135302…sql:162-164`) | Set CCS band | DB trigger `trg_ccs_profile_band` | Sync | Row mutation |
 
 ### 1.5 Audit & section review
 
@@ -84,7 +77,7 @@ Side-effect triggers only. **Mechanical `set_updated_at` / `touch_*_updated_at` 
 
 ## 2. Foreign key ON DELETE / ON UPDATE CASCADE
 
-**Pattern:** Nearly every tenant-scoped table references `tenants(id) ON DELETE CASCADE`. Deleting a tenant cascades to clients, employees, invoices, shifts, workflows, agents, childcare entities, etc.
+**Pattern:** Nearly every tenant-scoped table references `tenants(id) ON DELETE CASCADE`. Deleting a tenant cascades to clients, employees, invoices, shifts, workflows, agents, etc.
 
 | Source event | Triggered action | Mechanism | Sync/Async | Failure handling |
 |--------------|------------------|-----------|------------|------------------|
@@ -243,7 +236,6 @@ Each row: **registry trigger_event** → **handler** → **downstream writes**. 
 
 | Source event | Triggered action | File:line | Mechanism | Sync/Async | Failure handling |
 |--------------|------------------|-----------|-----------|------------|------------------|
-| Child sign-out (DB trigger) | `enqueue-ccs-claims` | `20260427140439…sql:49-61` | DB→webhook | Async | Fails open |
 | `dispatchNotification` email channel | `send-transactional-email` | `notification-dispatcher.ts:86-97` | callback→edge | Async | `Promise.allSettled` |
 | `dispatchNotification` SMS channel | `send-sms` | `notification-dispatcher.ts:103-109` | callback→edge | Async | Same |
 | `sendCommunication` | `send-transactional-email` + `emitEvent` | `communication-service.ts:49,69` | callback chain | Mixed | — |
@@ -259,7 +251,6 @@ Each row: **registry trigger_event** → **handler** → **downstream writes**. 
 |--------------|------------------|----------------------|-----------|------------|------------------|
 | Every 2 min | POST `process-email-queue` | `20260703000200…sql:23-43` `*/2 * * * *` | cron→webhook | Async | Silent if vault key empty |
 | Daily 19:00 UTC | POST `check-rate-updates` | `20260628001900…sql:35-48` | cron→webhook | Async | X-Cron-Secret auth |
-| Daily 19:00 UTC | POST `childcare-compliance-daily-checks` | `20260503050536…sql:28-41` | cron→webhook | Async | Warns if vault missing |
 | Hourly | POST `auto-reorder` | `20260503050536…sql:50-63` `0 * * * *` | cron→webhook | Async | — |
 | (Documented, manual setup) | POST `proda-refresh-key` every 6h | `20260427125125…sql:210` comment | cron→webhook | Async | Operator responsibility |
 

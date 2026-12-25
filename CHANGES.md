@@ -34,7 +34,6 @@
 ### All Jun-4-base fixes (kept)
 - Free tier `maxModules` 4 across tests + code + atomic-onboard
 - Professional tier `-1` (unlimited)
-- `submit-ccs-claims` parse error fixed
 - Committed `.env*` files removed; `.gitignore` updated
 - DB migration `20260604120000_max_modules_default_4.sql` aligning column default
 
@@ -61,5 +60,4 @@ Use Claude Code to work through the rest of `OPERATIONAL_READINESS.md` Tier by T
 
 ## Known stubs (revenue-blocking until built)
 
-- `submit-ccs-claims/index.ts` — childcare CCSS B2G is a placeholder; multi-week build
 - `submit-proda-claims/index.ts` — PRODA auth/token layer is real, but the NDIS Bulk Payment Request body mapping is still TODO

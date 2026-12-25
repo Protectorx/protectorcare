@@ -32,13 +32,12 @@ for (const [k, v] of [["--effective-from", effFrom], ["--effective-to", effTo], 
 const outPath = opt("out", `schads_refresh_${effFrom.replace(/-/g, "")}.sql`);
 
 // sheet → {stream (null = derive from label), employment_type, hourly column index}
+// Only these sheets are read: the pay guide's Family Day Care sheets are left out, as no ProtectorCare staff fall under that stream.
 const MAP = {
   "SACS FT-PT": { s: "sacs", e: "full_time_part_time", c: 2 },
   "SACS Casual": { s: "sacs", e: "casual", c: 1 },
   "Crisis Accom FT-PT": { s: "crisis_accommodation", e: "full_time_part_time", c: 2 },
   "Crisis Accom Casual": { s: "crisis_accommodation", e: "casual", c: 1 },
-  "Family Day Care FT-PT": { s: "family_day_care", e: "full_time_part_time", c: 2 },
-  "Family Day Care Casual": { s: "family_day_care", e: "casual", c: 1 },
   "Home Care FT-PT": { s: null, e: "full_time_part_time", c: 2 },
   "Home Care Casual": { s: null, e: "casual", c: 1 },
 };

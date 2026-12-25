@@ -30,7 +30,6 @@ export const PRODA_SERVICE_AUDIENCES = {
   MEDICARE_ONLINE: "https://medicareaustralia.gov.au/MCOL",
   PBS: "https://medicareaustralia.gov.au/PBS",
   AGED_CARE: "https://medicareaustralia.gov.au/AGC",
-  CHILD_CARE: "PRODA.UNATTENDED.B2B",
   E_INVOICING: "https://proda.humanservices.gov.au/relyingparty/EINV",
   DET_TCSI: "https://tcsi.humanservices.gov.au",
 } as const;

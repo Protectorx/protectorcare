@@ -19,7 +19,7 @@ All traffic is TLS (HTTPS/WSS), terminated by Vercel/Supabase. **HSTS** is enfor
   with a key held in Supabase Vault; decrypted only server-side through service-role SECURITY DEFINER
   functions (`decrypt_client_pii`, role-gated). Plaintext is NULLed post-encryption. See
   `docs/PII_CUTOVER_RUNBOOK.md`.
-- **Signing keys** (PRODA / CCSS / USIGN): generated server-side, stored encrypted in Vault, retrieved
+- **Signing keys** (PRODA / USIGN): generated server-side, stored encrypted in Vault, retrieved
   only via service-role RPCs.
 - **Low-entropy secrets** (worker PIN, email OTP): PBKDF2-HMAC-SHA-256, 200k iterations, plus TTL +
   single-use + lockout + per-IP throttle. [CONFIRM hardening: move to random per-record salts — audit

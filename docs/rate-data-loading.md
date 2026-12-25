@@ -27,29 +27,7 @@ Billing reads the per-shift `unit_price` snapshotted from this guide at shift cr
 
 ---
 
-## 2. CCS rates (`childcare_ccs_rate_table`) — national, SQL insert
-
-The table is **national** (no `tenant_id`). Prod holds only `CBC_BELOW_SCHOOL`.
-`enqueue-ccs-claims` now skips (`no_rate_band`) any session type with no rows.
-
-To enable OSHC / FDC / school-age billing — **two steps**:
-
-1. **Load the rows** from the Services Australia CCS schedule
-   (<https://www.servicesaustralia.gov.au/child-care-subsidy>) using
-   `seed-templates/childcare_ccs_rate_table_template.sql` (replace all
-   PLACEHOLDER `0`s; every income bracket is its own row — see the existing 637
-   `CBC_BELOW_SCHOOL` rows for the shape). Service-type codes:
-   `CBC_BELOW_SCHOOL`, `CBC_SCHOOL_AGE`, `OSHC`, `FDC`, `IHC`.
-2. **Map session → service type** in
-   `supabase/functions/enqueue-ccs-claims/index.ts` (`SESSION_TYPE_TO_SERVICE`),
-   then redeploy: `supabase functions deploy enqueue-ccs-claims --project-ref vdvjthiuabourrnhmgjr`.
-
-`enqueue-ccs-claims` already picks the row whose `effective_from` is the latest
-one **on or before** the booking date, so future-dated rates never apply early.
-
----
-
-## 3. Support at Home (SaH) — model + loading
+## 2. Support at Home (SaH) — model + loading
 
 SaH replaced Home Care Packages from **2025-11-01**. HCP was level-based (one
 subsidy per package level); SaH is **service-based**: a national price cap per
@@ -88,7 +66,6 @@ refuses to invoice rather than bill a wrong amount.
 ## Verify what's loaded
 ```sql
 select 'ndis' t, count(*) rows, max(effective_from) latest from ndis_price_guide
-union all select 'ccs', count(*), max(effective_from) from childcare_ccs_rate_table
 union all select 'sah_price', count(*), max(effective_from) from sah_price_guide
 union all select 'sah_contrib', count(*), max(effective_from) from sah_contribution_rates;
 ```
