@@ -15,8 +15,8 @@ import { toast } from "sonner";
 import { insertMutation } from "@/lib/migrate-mutation";
 import { exportRows } from "@/lib/report-export";
 import {
-  OPERATORS, REPORT_MAX_ROWS, REPORT_PAGE, REPORT_SHOW_ROWS, aggregateRows, describeReportError, filterProblem,
-  operatorAllowed, type AggType, type FilterDef,
+  OPERATORS, REPORT_MAX_ROWS, REPORT_PAGE, REPORT_SHOW_ROWS, aggregateProblem, aggregateRows, describeReportError,
+  filterProblem, groupedColumns, operatorAllowed, type AggType, type FilterDef,
 } from "@/lib/report-query";
 
 interface DataSourceConfig {
@@ -339,7 +339,12 @@ export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig 
     const col = columnOf(f.column);
     return col ? filterProblem(col.type, col.label, f) : `${f.column} is not a column of ${source.label}.`;
   });
-  const blocked = filterProblems.some((p) => p !== null);
+  const numericCols = source.columns.filter((c) => c.type === "number");
+  // "none" in the Group By list means no grouping
+  const group = groupBy && groupBy !== "none" ? groupBy : "";
+  // a grouped Sum or Average without its number column does not run (it used to run as a plain list, saying nothing)
+  const aggProblem = aggregateProblem(group, aggType, aggColumn, numericCols.map((c) => c.key));
+  const blocked = filterProblems.some((p) => p !== null) || aggProblem !== null;
 
   const removeFilter = (i: number) => {
     setFilters((prev) => prev.filter((_, idx) => idx !== i));
@@ -347,18 +352,18 @@ export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig 
 
   const cols = selectedCols.length > 0 ? selectedCols : source.columns.map((c) => c.key);
 
-  // "none" in the Group By list means no grouping
-  const group = groupBy && groupBy !== "none" ? groupBy : "";
-  const grouped = !!group && aggType !== "none" && !!aggColumn;
+  // The columns a grouped report reads: the group alone for Count, the group and the number column for Sum or Average.
+  const groupCols = groupedColumns(group, aggType, aggColumn);
+  const grouped = groupCols !== null;
 
   const { data: result, isLoading, error, refetch } = useQuery({
-    queryKey: ["report_builder", source.table, tenantId, cols, filters, group, aggType, aggColumn],
+    queryKey: ["report_builder", source.table, tenantId, cols, filters, group, aggType, groupCols],
     queryFn: async (): Promise<{ rows: Record<string, unknown>[]; total: number; read: number }> => {
       if (!tenantId) return { rows: [], total: 0, read: 0 };
-      // A grouped report reads only the two columns it needs, every matching row a page at a time (ordered by them,
+      // A grouped report reads only the columns it needs, every matching row a page at a time (ordered by them,
       // so a page boundary cannot change the figures), up to REPORT_MAX_ROWS; a plain one shows the first
       // REPORT_SHOW_ROWS. Both ask for the exact number of matching rows, so the screen can say when it shows fewer.
-      const select = grouped ? [...new Set([group, aggColumn])].join(",") : cols.join(",");
+      const select = groupCols ? groupCols.join(",") : cols.join(",");
       const page = (from: number, to: number) => {
         let query = supabase.from(source.table as any).select(select, { count: "exact" }).eq("tenant_id", tenantId);
         for (const f of filters) {
@@ -372,7 +377,7 @@ export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig 
         // Soft-delete filter for applicable tables
         const softDeleteTables = ["invoices", "crm_deals", "employees", "products", "leads"];
         if (softDeleteTables.includes(source.table)) query = query.is("deleted_at", null);
-        if (grouped) query = query.order(group).order(aggColumn);
+        for (const c of groupCols ?? []) query = query.order(c);
         return query.range(from, to);
       };
       if (!grouped) {
@@ -411,7 +416,6 @@ export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig 
     if (format !== "pdf") toast.success(`Report exported as ${format.toUpperCase()}`);
   };
 
-  const numericCols = source.columns.filter((c) => c.type === "number");
   const displayData = aggregatedData || reportData;
 
   return (
@@ -425,7 +429,7 @@ export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="space-y-1.5">
               <Label className="text-xs">Data Source</Label>
-              <Select value={String(sourceIdx)} onValueChange={(v) => { setSourceIdx(Number(v)); setSelectedCols([]); setFilters([]); setGroupBy(""); setExecuted(false); }}>
+              <Select value={String(sourceIdx)} onValueChange={(v) => { setSourceIdx(Number(v)); setSelectedCols([]); setFilters([]); setGroupBy(""); setAggColumn(""); setExecuted(false); }}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
@@ -475,6 +479,7 @@ export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig 
               )}
             </div>
           </div>
+          {aggProblem && <p className="text-xs text-destructive" data-testid="report-aggregate-problem">{aggProblem}</p>}
 
           {source.group === "care" && (
             <p className="text-xs text-muted-foreground" data-testid="care-source-note">
@@ -530,7 +535,8 @@ export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig 
 
           <div className="flex gap-2">
             <Button onClick={() => { setExecuted(true); setTimeout(() => refetch(), 100); }} disabled={blocked}><Play className="h-4 w-4 mr-1" /> Run Report</Button>
-            <Button variant="outline" onClick={() => setSaveOpen(true)}><Save className="h-4 w-4 mr-1" /> Save</Button>
+            {/* a report that cannot run as it stands is not saved either (a scheduled copy would run it differently) */}
+            <Button variant="outline" onClick={() => setSaveOpen(true)} disabled={blocked}><Save className="h-4 w-4 mr-1" /> Save</Button>
             {displayData.length > 0 && (
               <>
                 <Button variant="outline" onClick={() => doExport("csv")}><FileDown className="h-4 w-4 mr-1" /> CSV</Button>

@@ -67,18 +67,38 @@ export const REPORT_MAX_ROWS = 20_000;
 /** The rows a plain (ungrouped) report shows. */
 export const REPORT_SHOW_ROWS = 100;
 
-/** Grouped figures over the rows given: one entry a group, with the count, sum or average of the column. */
+/**
+ * The columns a grouped report reads (and sorts by, so a page boundary cannot change the figures), or null when the
+ * report is not grouped. Count needs only the group: it has no Column picker and counts rows (Q46: it used to need a
+ * column too, so Group By with Count ran as a plain list). Sum and Average need the group and their column.
+ */
+export function groupedColumns(group: string, aggType: AggType, aggColumn: string): string[] | null {
+  if (!group || aggType === "none") return null;
+  if (aggType === "count") return [group];
+  return aggColumn ? [...new Set([group, aggColumn])] : null;
+}
+
+/** Why a grouped Sum or Average cannot run as it stands (no number column chosen), or null. */
+export function aggregateProblem(group: string, aggType: AggType, aggColumn: string, numberColumns: string[]): string | null {
+  if (!group || (aggType !== "sum" && aggType !== "avg")) return null;
+  if (numberColumns.includes(aggColumn)) return null;
+  if (numberColumns.length === 0) return "This data source has no number column to add up or average: use Count.";
+  return aggType === "sum" ? "Choose the column to add up." : "Choose the column to average.";
+}
+
+/** Grouped figures over the rows given: one entry a group, with its number of rows, or the sum or average of the
+ *  column (Count needs no column). */
 export function aggregateRows(
   rows: Record<string, unknown>[],
   groupBy: string,
   aggType: Exclude<AggType, "none">,
-  aggColumn: string,
+  aggColumn = "",
 ): Record<string, string | number>[] {
   const groups = new Map<string, number[]>();
   for (const row of rows) {
     const key = String(row[groupBy] ?? "Unknown");
     const values = groups.get(key) ?? [];
-    values.push(Number(row[aggColumn]) || 0);
+    values.push(aggType === "count" ? 1 : Number(row[aggColumn]) || 0);
     groups.set(key, values);
   }
   return [...groups.entries()].map(([group, values]) => {
