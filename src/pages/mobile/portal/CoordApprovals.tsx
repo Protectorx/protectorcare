@@ -9,6 +9,7 @@ import { dayLabel, money, portalError, requestWhen, routingText } from "@/lib/mo
 import { rangeBare } from "@/lib/worker-shift";
 import { LoadFail, Spinner, caps, h1, muted } from "./ui";
 import WorkerBanningChecks from "@/components/WorkerBanningChecks";
+import WorkerCredentials from "@/components/WorkerCredentials";
 
 const tab = (on: boolean): React.CSSProperties => ({ padding: "10px 14px", minHeight: 42, background: "none", border: 0, borderBottom: `3px solid ${on ? "var(--color-accent)" : "transparent"}`, fontFamily: "var(--font-body)", fontSize: 13, fontWeight: 600, cursor: "pointer", color: on ? "var(--color-accent-700)" : "var(--color-neutral-600)" });
 
@@ -56,7 +57,7 @@ export default function CoordApprovals() {
                   <div className="card-title" style={{ marginTop: 6, fontSize: 16 }}>{r.client} — {r.service}</div>
                   <div className="card-meta" style={{ marginTop: 2 }}>{[`${dayLabel(r.date, today)} ${rangeBare(r.start, r.end)}`, r.worker, r.worked_hours != null ? `${Number(r.worked_hours).toFixed(2)}h` : null, r.km ? `${Number(r.km).toFixed(1)} km` : null, "note filed"].filter(Boolean).join(" · ")}</div>
                   <div style={{ fontSize: 12, lineHeight: 1.55, color: "var(--color-neutral-700)", marginTop: 8 }}>{routingText(r.route, r.invoice, r.claim)}</div>
-                  {r.worker && <WorkerBanningChecks shiftId={r.shift_id} />}
+                  {r.worker && <><WorkerBanningChecks shiftId={r.shift_id} /><WorkerCredentials shiftId={r.shift_id} /></>}
                   <button type="button" className="btn btn-primary" disabled={sign.isPending} onClick={() => sign.mutate({ _note_id: r.note_id, _verdict: "satisfied", _save_to_record: false })} style={{ marginTop: 12, minHeight: 44, width: "100%" }}>Mark satisfied</button>
                 </div>
               ))}

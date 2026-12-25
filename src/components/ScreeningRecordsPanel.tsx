@@ -105,6 +105,8 @@ export default function ScreeningRecordsPanel({ segment }: { segment?: string } 
         _outcome: null,
         _risk_assessed_role: null,
         _notes: form.notes.trim() || null,
+        // which check it was: participants see only an NDIS Worker Screening Database record as confirmed (C19)
+        _source: seg === "aged_care" ? "aged_care_check" : "ndiswsd_portal",
       });
       if (error) throw new Error(error.message);
     },

@@ -145,7 +145,7 @@ export function requestCopy(r: PortalRequest, coordinator: string | null | undef
         body: `Sent to ${coord}${self ? ", your support coordinator" : ""}. You’ll hear back shortly.` };
     case "approved":
       return { tag: "Approved", cls: "tag-outline", title, settled: false,
-        body: `Approved by ${coordFirst} — finding a suitable worker with the right qualifications and availability…` };
+        body: `Approved by ${coordFirst} — finding an available worker who passes the compliance checks…` };
     case "rejected":
       return { tag: "Not approved", cls: "tag-outline", title, settled: true,
         body: r.decision_note ? `${coordFirst}: “${r.decision_note}”` : `${coordFirst} couldn’t approve this one — message them to talk about options.` };
@@ -154,8 +154,8 @@ export function requestCopy(r: PortalRequest, coordinator: string | null | undef
     case "matched":
       return { tag: "Worker matched", cls: "tag-accent", title, settled: true,
         body: r.declines > 0
-          ? `The first worker couldn’t take this one, so it went to the next best match: ${r.worker} (available, with the right qualifications). Awaiting their confirmation.`
-          : `${r.worker} — with the right qualifications and availability (workers on leave or unavailable are excluded) — was matched and offered the shift. Awaiting their confirmation.` };
+          ? `The first worker couldn’t take this one, so it went to the next best match: ${r.worker} (available, and passing the compliance checks). Awaiting their confirmation.`
+          : `${r.worker} — available, and passing the compliance checks (workers on leave or unavailable are excluded) — was matched and offered the shift. Awaiting their confirmation.` };
     default:
       return { tag: "Worker matched", cls: "tag-accent", title, settled: true,
         body: r.declines > 0
