@@ -60,9 +60,9 @@ export async function setOrganisationPlan(org: { id: string; name: string }, pla
 
 /**
  * What a plan change does beyond modules, for the confirmation. Enterprise has no trial end and no Stripe billing.
- * The trial is not changed by a plan change: on any other plan, an organisation whose trial has ended stays behind
- * the trial paywall (and the trial check can move it to Free), and one still in a trial subscribes, when it does, on
- * the plan its trial was set up with, after which the plan follows Stripe.
+ * The trial's dates are not changed by a plan change: on any other plan, an organisation whose trial has ended stays
+ * behind the trial paywall (and the trial check can move it to Free). One still in a trial carries on with the new
+ * plan, since its trial billing row moves with it (Q47); once it subscribes, the plan follows Stripe.
  */
 export function planChangeWarnings(
   org: Pick<PlatformTenantRow, "plan" | "is_platform" | "trial_ends_at">,
@@ -79,7 +79,7 @@ export function planChangeWarnings(
     if (at.getTime() < now.getTime()) {
       out.push(`Their trial ended on ${day} and this does not reopen it: until they subscribe they stay behind the trial paywall, and the next trial check can move them to Free.`);
     } else {
-      out.push(`They are in a trial until ${day}: subscribing then uses the plan their trial was set up with, and from then on the plan follows Stripe.`);
+      out.push(`They are in a trial until ${day}: the trial carries on with this plan, and once they subscribe the plan follows Stripe.`);
     }
   }
   return out;

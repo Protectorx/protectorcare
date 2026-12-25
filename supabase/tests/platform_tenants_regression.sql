@@ -16,13 +16,23 @@
 --   P4  hygiene: security definer with a pinned search_path; authenticated may call the two platform functions, anon
 --       may not; the Stripe helper is callable by neither; the tenants read policy is still own-organisation only;
 --       platform_plan_set is a server-only audit action
+--   P5  (Q47, 20261225171500) the organisation's card-less trial billing rows (platform billing, no Stripe
+--       subscription, trialing; every one of them) move with the plan: plan_code is the new plan (none for free,
+--       Enterprise as enterprise), a scheduled change is cleared, status, cycle and trial end stay; the row Settings
+--       and Apps & modules read then names the new plan; the same plan with a row out of step, or with a change
+--       scheduled, brings the row into step; a lapsed trial's row keeps the plan it trialled; an organisation with
+--       no row gets none; its customer contract rows are untouched; the retired multi_segment code counts as
+--       Business; the audit row records the billing plan before and after; _bring_trial_billing_rows_into_step (the
+--       migration's one-off repair) fixes trial rows out of step, audited per organisation, and leaves lapsed rows,
+--       organisations with a Stripe subscription on record and organisations being deleted alone
 
 \set ON_ERROR_STOP on
 begin;
 
 do $$
 declare
-  v_t uuid; v_tb uuid; v_tc uuid; v_ts uuid; v_tx uuid; v_tp uuid; v_tt uuid; v_tn uuid;
+  v_t uuid; v_tb uuid; v_tc uuid; v_ts uuid; v_tx uuid; v_tp uuid; v_tt uuid; v_tn uuid; v_tq uuid; v_trial_end timestamptz; v_contract uuid;
+  v_tl uuid; v_older uuid; v_lapsed_row uuid; v_rA uuid; v_rB uuid; v_rC uuid; v_rD uuid; v_rE uuid; v_n int;
   v_plat uuid; v_admin uuid; v_mgr uuid; v_aud uuid; v_platq uuid; v_padmin uuid;
   r record; v_row record; v_err text; v_txt text; v_res jsonb; n int; v_total int; v_audits int;
   v_seen uuid[]; v_plans text;
@@ -123,7 +133,7 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_plat, 'role', 'authenticated')::text, true);
   v_res := public.platform_set_tenant_plan(v_tb, 'business');
   perform set_config('role', 'postgres', true); reset role;
-  if v_res is distinct from jsonb_build_object('changed', true, 'old_plan', 'free', 'plan', 'business')
+  if v_res is distinct from jsonb_build_object('changed', true, 'old_plan', 'free', 'plan', 'business', 'billing_rows_updated', 0)
      or (select plan::text from public.tenants where id = v_tb) is distinct from 'business' then
     fails := fails || coalesce('[P3a a platform admin could not set another organisation''s plan: ' || coalesce(v_res::text, '(null)') || '] ', '[P3a failure (message had a NULL part)]');
   end if;
@@ -177,12 +187,155 @@ begin
     fails := fails || coalesce('[P3g set_tenant_plan grants: browser logins may not call it, the service role may] ', '[P3g failure (message had a NULL part)]');
   end if;
 
+  -- ---- P5 the billing row moves with the plan (Q47) ------------------------------------------------------------
+  -- QA Care Co's case: on Enterprise, its card-less trial row on Business with a scheduled change to Starter.
+  insert into public.tenants (name, slug, plan) values ('PT Trial Care', 'ptq-' || substr(md5(random()::text), 1, 8), 'enterprise') returning id into v_tq;
+  v_trial_end := now() + interval '12 days';
+  insert into public.subscriptions (tenant_id, is_platform_billing, plan_code, status, billing_cycle, trial_ends_at, created_at)
+  values (v_tq, true, 'professional', 'trialing', 'monthly', v_trial_end, now() - interval '30 days') returning id into v_older;
+  insert into public.subscriptions (tenant_id, is_platform_billing, plan_code, pending_plan_code, pending_plan_effective_at, status, billing_cycle, trial_ends_at)
+  values (v_tq, true, 'business', 'starter', now() + interval '12 days', 'trialing', 'annual', v_trial_end);
+  -- One of its own customer contracts (same table, not platform billing): never touched.
+  insert into public.subscriptions (tenant_id, is_platform_billing, status) values (v_tq, false, 'trialing') returning id into v_contract;
+  -- And an old lapsed row of its own, next to the trial rows: left on its plan.
+  insert into public.subscriptions (tenant_id, is_platform_billing, plan_code, status, created_at)
+  values (v_tq, true, 'business', 'trial_expired', now() - interval '60 days') returning id into v_lapsed_row;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_plat, 'role', 'authenticated')::text, true);
+  v_res := public.platform_set_tenant_plan(v_tq, 'starter');
+  perform set_config('role', 'postgres', true); reset role;
+  if v_res is distinct from jsonb_build_object('changed', true, 'old_plan', 'enterprise', 'plan', 'starter', 'billing_rows_updated', 2)
+     or (select plan::text from public.tenants where id = v_tq) is distinct from 'starter'
+     or (select count(*) from public.subscriptions s where s.tenant_id = v_tq and s.id <> v_older and s.plan_code = 'starter' and s.pending_plan_code is null
+            and s.pending_plan_effective_at is null and s.status = 'trialing' and s.billing_cycle = 'annual' and s.trial_ends_at = v_trial_end
+            and s.stripe_subscription_id is null) is distinct from 1::bigint
+     or (select plan_code from public.subscriptions where id = v_older) is distinct from 'starter'
+     or (select status from public.subscriptions where id = v_lapsed_row) is distinct from 'trial_expired' then
+    fails := fails || coalesce('[P5a the billing row did not move with the plan: ' || coalesce(v_res::text, '(null)') || '] ', '[P5a failure (message had a NULL part)]');
+  end if;
+  if (select count(*) from public.subscriptions where id = v_contract and not is_platform_billing and plan_code is null
+         and pending_plan_code is null and status = 'trialing') is distinct from 1::bigint
+     or (select plan_code from public.subscriptions where id = v_lapsed_row) is distinct from 'business' then
+    fails := fails || coalesce('[P5g a customer contract row was changed with the plan] ', '[P5g failure (message had a NULL part)]');
+  end if;
+  -- What Settings > Subscription and Apps & modules read: the latest platform billing row (use-plan-switch.ts).
+  if (select s.plan_code from public.subscriptions s where s.tenant_id = v_tq and s.is_platform_billing order by s.created_at desc limit 1)
+       is distinct from (select plan::text from public.tenants where id = v_tq) then
+    fails := fails || coalesce('[P5b the plan the organisation''s own pages read is not its plan] ', '[P5b failure (message had a NULL part)]');
+  end if;
+  if (select count(*) from public.audit_logs a where a.tenant_id = v_tq and a.action = 'platform_plan_set'
+         and a.old_data = jsonb_build_object('plan', 'enterprise', 'billing_plan_code', 'professional, business -> starter')
+         and a.new_data = jsonb_build_object('plan', 'starter', 'billing_plan_code', 'starter')) is distinct from 1::bigint then
+    fails := fails || coalesce('[P5c the audit row does not record the billing plan before and after] ', '[P5c failure (message had a NULL part)]');
+  end if;
+  -- The same plan, with the row out of step (as qa_main was): the row is brought into step.
+  update public.subscriptions set plan_code = 'business' where tenant_id = v_tq and is_platform_billing and id not in (v_older, v_lapsed_row);
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_plat, 'role', 'authenticated')::text, true);
+  v_res := public.platform_set_tenant_plan(v_tq, 'starter');
+  perform set_config('role', 'postgres', true); reset role;
+  if v_res ->> 'changed' is distinct from 'true' or (v_res ->> 'billing_rows_updated')::int is distinct from 1
+     or (select plan_code from public.subscriptions where tenant_id = v_tq and is_platform_billing and id not in (v_older, v_lapsed_row)) is distinct from 'starter'
+     or (select plan::text from public.tenants where id = v_tq) is distinct from 'starter'
+     or (select count(*) from public.audit_logs a where a.tenant_id = v_tq and a.action = 'platform_plan_set'
+            and a.old_data = jsonb_build_object('plan', 'starter', 'billing_plan_code', 'business')
+            and a.new_data = jsonb_build_object('plan', 'starter', 'billing_plan_code', 'starter')) is distinct from 1::bigint then
+    fails := fails || coalesce('[P5d the same plan did not bring an out-of-step row into step: ' || coalesce(v_res::text, '(null)') || '] ', '[P5d failure (message had a NULL part)]');
+  end if;
+  -- The same plan with only a change scheduled: the schedule is cleared.
+  update public.subscriptions set pending_plan_code = 'business' where tenant_id = v_tq and is_platform_billing and id not in (v_older, v_lapsed_row);
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_plat, 'role', 'authenticated')::text, true);
+  v_res := public.platform_set_tenant_plan(v_tq, 'starter');
+  -- Enterprise: stored as enterprise.
+  perform public.platform_set_tenant_plan(v_tq, 'enterprise');
+  perform set_config('role', 'postgres', true); reset role;
+  if (v_res ->> 'billing_rows_updated')::int is distinct from 1
+     or exists (select 1 from public.subscriptions where tenant_id = v_tq and is_platform_billing and pending_plan_code is not null) then
+    fails := fails || coalesce('[P5i a scheduled change on the same plan was not cleared: ' || coalesce(v_res::text, '(null)') || '] ', '[P5i failure (message had a NULL part)]');
+  end if;
+  if (select count(*) from public.subscriptions where tenant_id = v_tq and is_platform_billing and plan_code = 'enterprise') is distinct from 2::bigint
+     or (select plan_code from public.subscriptions where id = v_lapsed_row) is distinct from 'business' then
+    fails := fails || coalesce('[P5j Enterprise is not stored as enterprise] ', '[P5j failure (message had a NULL part)]');
+  end if;
+  -- A lapsed trial: tenants.plan free (expire_trials), its row trial_expired on the plan it trialled. A platform
+  -- admin's change leaves that row's plan, and re-setting free is still a no-op.
+  insert into public.tenants (name, slug, plan) values ('PT Lapsed', 'ptl2-' || substr(md5(random()::text), 1, 8), 'free') returning id into v_tl;
+  insert into public.subscriptions (tenant_id, is_platform_billing, plan_code, status, trial_ends_at)
+  values (v_tl, true, 'business', 'trial_expired', now() - interval '3 days');
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_plat, 'role', 'authenticated')::text, true);
+  v_res := public.platform_set_tenant_plan(v_tl, 'free');
+  perform public.platform_set_tenant_plan(v_tl, 'starter');
+  perform set_config('role', 'postgres', true); reset role;
+  if v_res is distinct from jsonb_build_object('changed', false, 'plan', 'free')
+     or (select plan_code from public.subscriptions where tenant_id = v_tl) is distinct from 'business'
+     or (select plan::text from public.tenants where id = v_tl) is distinct from 'starter' then
+    fails := fails || coalesce('[P5k a lapsed trial''s row did not keep the plan it trialled: ' || coalesce(v_res::text, '(null)') || '] ', '[P5k failure (message had a NULL part)]');
+  end if;
+
+  -- Free: no plan code, as the trial switch stores it; an organisation with no billing row gets none.
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_plat, 'role', 'authenticated')::text, true);
+  v_res := public.platform_set_tenant_plan(v_tq, 'free');
+  perform public.platform_set_tenant_plan(v_tb, 'starter');
+  perform set_config('role', 'postgres', true); reset role;
+  perform set_config('request.jwt.claims', '', true);
+  if (select count(*) from public.subscriptions where tenant_id = v_tq and is_platform_billing and plan_code is null and status = 'trialing') is distinct from 2::bigint
+     or (select plan::text from public.tenants where id = v_tq) is distinct from 'free' then
+    fails := fails || coalesce('[P5e free does not clear the plan code: ' || coalesce(v_res::text, '(null)') || '] ', '[P5e failure (message had a NULL part)]');
+  end if;
+  if exists (select 1 from public.subscriptions where tenant_id = v_tb) then
+    fails := fails || coalesce('[P5f a billing row was added for an organisation that had none] ', '[P5f failure (message had a NULL part)]');
+  end if;
+
+  -- The retired multi_segment code counts as Business: setting Business again changes nothing.
+  insert into public.tenants (name, slug, plan) values ('PT Multi', 'ptm-' || substr(md5(random()::text), 1, 8), 'business') returning id into v_rE;
+  insert into public.subscriptions (tenant_id, is_platform_billing, plan_code, status) values (v_rE, true, 'multi_segment', 'trialing');
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_plat, 'role', 'authenticated')::text, true);
+  v_res := public.platform_set_tenant_plan(v_rE, 'business');
+  perform set_config('role', 'postgres', true); reset role;
+  perform set_config('request.jwt.claims', '', true);
+  if v_res is distinct from jsonb_build_object('changed', false, 'plan', 'business')
+     or (select plan_code from public.subscriptions where tenant_id = v_rE) is distinct from 'multi_segment' then
+    fails := fails || coalesce('[P5l a multi_segment row was treated as out of step with Business: ' || coalesce(v_res::text, '(null)') || '] ', '[P5l failure (message had a NULL part)]');
+  end if;
+
+  -- The migration's one-off repair, run again here on rows made out of step by hand.
+  insert into public.tenants (name, slug, plan) values ('PT Repair A', 'pra-' || substr(md5(random()::text), 1, 8), 'enterprise') returning id into v_rA;
+  insert into public.subscriptions (tenant_id, is_platform_billing, plan_code, pending_plan_code, status) values (v_rA, true, 'business', 'starter', 'trialing');
+  insert into public.tenants (name, slug, plan) values ('PT Repair B', 'prb-' || substr(md5(random()::text), 1, 8), 'free') returning id into v_rB;
+  insert into public.subscriptions (tenant_id, is_platform_billing, plan_code, status) values (v_rB, true, 'business', 'trial_expired');
+  insert into public.tenants (name, slug, plan) values ('PT Repair C', 'prc-' || substr(md5(random()::text), 1, 8), 'starter') returning id into v_rC;
+  insert into public.subscriptions (tenant_id, is_platform_billing, plan_code, status) values (v_rC, true, 'business', 'trialing');
+  insert into public.subscriptions (tenant_id, is_platform_billing, plan_code, status, stripe_subscription_id, created_at)
+  values (v_rC, true, 'business', 'canceled', 'sub_pt_repair_' || substr(md5(random()::text), 1, 8), now() - interval '90 days');
+  insert into public.tenants (name, slug, plan, org_status) values ('PT Repair D', 'prd-' || substr(md5(random()::text), 1, 8), 'starter', 'pending_deletion') returning id into v_rD;
+  insert into public.subscriptions (tenant_id, is_platform_billing, plan_code, status) values (v_rD, true, 'business', 'trialing');
+  v_n := public._bring_trial_billing_rows_into_step();
+  if (select count(*) from public.subscriptions where tenant_id = v_rA and plan_code = 'enterprise' and pending_plan_code is null) is distinct from 1::bigint
+     or (select count(*) from public.audit_logs a where a.tenant_id = v_rA and a.action = 'platform_plan_set' and a.user_id is null
+            and a.old_data = jsonb_build_object('plan', 'enterprise', 'billing_plan_code', 'business -> starter')
+            and a.new_data ->> 'billing_plan_code' = 'enterprise' and a.new_data ? 'repair') is distinct from 1::bigint
+     or v_n is null or v_n < 1 then
+    fails := fails || coalesce(format('[P5m the repair did not bring a trial row into step, audited (%s)] ', v_n), '[P5m failure (message had a NULL part)]');
+  end if;
+  if (select plan_code from public.subscriptions where tenant_id = v_rB) is distinct from 'business'
+     or (select count(*) from public.subscriptions where tenant_id = v_rC and plan_code = 'business') is distinct from 2::bigint
+     or (select plan_code from public.subscriptions where tenant_id = v_rD) is distinct from 'business'
+     or (select plan_code from public.subscriptions where tenant_id = v_rE) is distinct from 'multi_segment'
+     or exists (select 1 from public.audit_logs where tenant_id in (v_rB, v_rC, v_rD, v_rE) and action = 'platform_plan_set' and user_id is null) then
+    fails := fails || coalesce('[P5n the repair touched a lapsed trial, a Stripe-billed organisation, one being deleted, or a multi_segment row] ', '[P5n failure (message had a NULL part)]');
+  end if;
+
   -- ---- P4 hygiene -------------------------------------------------------------------------------------------------
-  for r in select * from (values ('public.platform_list_tenants()'), ('public.platform_set_tenant_plan(uuid,text)'), ('public._tenant_stripe_billed(uuid)')) as t(fn) loop
+  for r in select * from (values ('public.platform_list_tenants()'), ('public.platform_set_tenant_plan(uuid,text)'), ('public._tenant_stripe_billed(uuid)'),
+                                 ('public._bring_trial_billing_rows_into_step()')) as t(fn) loop
     if not exists (select 1 from pg_proc p where p.oid = r.fn::regprocedure and p.prosecdef
                     and exists (select 1 from unnest(p.proconfig) c where c like 'search_path=%'))
        or has_function_privilege('anon', r.fn, 'execute')
-       or has_function_privilege('authenticated', r.fn, 'execute') is distinct from (r.fn <> 'public._tenant_stripe_billed(uuid)') then
+       or has_function_privilege('authenticated', r.fn, 'execute') is distinct from (r.fn not in ('public._tenant_stripe_billed(uuid)', 'public._bring_trial_billing_rows_into_step()')) then
       fails := fails || coalesce('[P4a function hygiene: ' || r.fn || '] ', '[P4a failure (message had a NULL part)]');
     end if;
   end loop;
