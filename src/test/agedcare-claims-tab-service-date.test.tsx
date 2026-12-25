@@ -6,7 +6,9 @@
 // contribution, and an unpriceable line is written with no contribution (null), never 0; (2) validation
 // refuses a draft whose contribution the server says is wrong for its service date and offers the reprice;
 // (3) claims already sent with too high a contribution raise the overcharge warning; (4) export goes through
-// the server, which rechecks under lock, and the file holds only the claims it exported, with its figures.
+// the server, which rechecks under lock, and the file holds only the claims it exported, with its figures;
+// (5) SEC12: a payment outcome line the server refuses is counted as refused, not reconciled; marking claims
+// submitted logs and counts only those the server still held as exported.
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -20,13 +22,18 @@ type Res = { data: unknown; error: { message: string; code?: string } | null };
 let tables: Record<string, unknown[]> = {};
 const inserts: Array<{ table: string; row: Record<string, unknown> }> = [];
 const updates: Array<{ table: string; patch: Record<string, unknown>; ids: string[]; eqs: Record<string, unknown> }> = [];
+// Claim ids whose update the server refuses (SEC12's trigger).
+const refuseUpdate = new Set<string>();
 
 function chain(table: string) {
   let mode: "select" | "insert" | "update" = "select";
   let upd: { table: string; patch: Record<string, unknown>; ids: string[]; eqs: Record<string, unknown> } | null = null;
   const c: Record<string, unknown> = {};
-  for (const m of ["select", "order", "limit", "lte", "or", "single", "maybeSingle"]) c[m] = () => c;
-  c.eq = (col: string, v: unknown) => { if (upd) upd.eqs[col] = v; return c; };
+  const sel: Record<string, unknown> = {};
+  let one = false;
+  for (const m of ["select", "order", "limit", "lte", "or", "single"]) c[m] = () => c;
+  c.maybeSingle = () => { one = true; return c; };
+  c.eq = (col: string, v: unknown) => { if (upd) upd.eqs[col] = v; else sel[col] = v; return c; };
   c.in = (col: string, v: string[]) => { if (upd && col === "id") upd.ids = v; return c; };
   c.insert = (row: Record<string, unknown>) => { mode = "insert"; inserts.push({ table, row }); return c; };
   c.update = (patch: Record<string, unknown>) => { mode = "update"; upd = { table, patch, ids: [], eqs: {} }; updates.push(upd); return c; };
@@ -36,8 +43,11 @@ function chain(table: string) {
       const row = (tables[table] ?? []).find((x) => (x as { id: string }).id === id) as { status?: string } | undefined;
       return row && (upd!.eqs.status === undefined || row.status === upd!.eqs.status);
     }).map((id) => ({ id }));
+    const refused = mode === "update" && refuseUpdate.has(String(upd!.eqs.id));
     const r: Res = mode === "insert" ? { data: { id: `new-${inserts.length}` }, error: null }
+      : refused ? { data: null, error: { message: "claim_status_move: a Support at Home claim cannot go from draft to paid", code: "23514" } }
       : mode === "update" ? { data: moved(), error: null }
+      : one ? { data: (tables[table] ?? []).find((x) => Object.entries(sel).every(([k, v]) => (x as Record<string, unknown>)[k] === v)) ?? null, error: null }
       : { data: tables[table] ?? [], error: null };
     return Promise.resolve(r).then(ok, bad);
   };
@@ -56,7 +66,8 @@ vi.mock("@/components/registration/ClaimingGate", () => ({
   useCanClaimDirectly: () => ({ canClaim: true }),
 }));
 const toastError = vi.fn();
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: (...a: unknown[]) => toastError(...a), info: vi.fn() } }));
+const toastSuccess = vi.fn();
+vi.mock("sonner", () => ({ toast: { success: (...a: unknown[]) => toastSuccess(...a), error: (...a: unknown[]) => toastError(...a), info: vi.fn() } }));
 
 import { AgedCareClaimsTab } from "@/components/client-management/AgedCareClaimsTab";
 
@@ -81,6 +92,8 @@ beforeEach(() => {
   updates.length = 0;
   rpc.mockReset();
   toastError.mockReset();
+  toastSuccess.mockReset();
+  refuseUpdate.clear();
   tables = {
     aged_care_claims: [],
     sah_price_guide: [{ service_code: "SAH-PC", service_name: "Self-care", service_category: "independence", unit: "Hour",
@@ -294,5 +307,45 @@ describe("AgedCareClaimsTab prices at the service date (C02)", () => {
       const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.readAsText(blobs[0]);
     });
     expect(csvText.split("\n")[1]).toBe("SAH-7,AC1,SAH-PC,clinical,01/10/2026,01/10/2026,2,Hour,80,0,160,160");
+  });
+  it("payment outcome import: a line the server refuses is counted as refused, and logs no outcome event (SEC12)", async () => {
+    tables.aged_care_claims = [
+      { id: "k-ok", tenant_id: TENANT, claim_reference: "SAH-OK", status: "exported", total: 140, client_id: CLIENT },
+      { id: "k-no", tenant_id: TENANT, claim_reference: "SAH-NO", status: "draft", total: 70, client_id: CLIENT },
+    ];
+    refuseUpdate.add("k-no");
+    const { container } = renderTab();
+    const input = await waitFor(() => {
+      const el = container.querySelector('input[type="file"]');
+      if (!el) throw new Error("no outcome input yet");
+      return el as HTMLInputElement;
+    });
+    const csv = "claim_reference,payment_status,paid_amount\nSAH-OK,paid,140\nSAH-NO,paid,70\nSAH-GONE,paid,10\n";
+    fireEvent.change(input, { target: { files: [{ name: "outcome.csv", text: async () => csv }] } });
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalled());
+    expect(toastSuccess.mock.calls[0][0]).toBe(
+      "Reconciled 1 outcome(s) · 1 reference(s) not found · 1 refused by the server (the claim is not awaiting an outcome, or the amount paid is missing, below nil or more than the claim)");
+    const outcomeEvents = inserts.filter((i) => i.table === "aged_care_claim_events" && i.row.event_type === "payment_outcome");
+    expect(outcomeEvents.map((e) => e.row.claim_id)).toEqual(["k-ok"]);
+    expect(updates.filter((u) => u.table === "aged_care_claims").map((u) => u.eqs.id)).toEqual(["k-ok", "k-no"]);
+  });
+  it("mark submitted logs and counts only the claims the server still held as exported (SEC12)", async () => {
+    tables.aged_care_claims = [
+      { id: "k-a", tenant_id: TENANT, claim_reference: "SAH-A", status: "exported", total: 70, client_id: CLIENT },
+      { id: "k-b", tenant_id: TENANT, claim_reference: "SAH-B", status: "exported", total: 70, client_id: CLIENT },
+    ];
+    renderTab();
+    const button = await screen.findByRole("button", { name: /Mark submitted \(staged\) \(2\)/ });
+    // Another user moved k-b on before this click: the server's copy changes, the page still shows it as exported.
+    const rows = tables.aged_care_claims as Array<Record<string, unknown>>;
+    tables.aged_care_claims = [rows[0], { ...rows[1], status: "submitted" }];
+    fireEvent.click(button);
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalled());
+    expect(toastSuccess.mock.calls[0][0]).toMatch(/^1 claim\(s\) marked submitted/);
+    const staged = inserts.filter((i) => i.table === "aged_care_claim_events" && i.row.event_type === "submitted_staged");
+    expect(staged.map((e) => e.row.claim_id)).toEqual(["k-a"]);
+    const upd = updates.find((u) => u.table === "aged_care_claims" && u.patch.status === "submitted");
+    expect(upd?.eqs.status).toBe("exported");
+    expect(upd?.patch).not.toHaveProperty("submitted_at");
   });
 });

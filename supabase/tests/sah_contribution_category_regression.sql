@@ -292,6 +292,8 @@ begin
   reset role;
 
   -- ---- claims (written as the platform would have before this change) --------------------------------
+  -- Written as the owner: a signed-in user's claims are priced and moved by the server (20261224215500, SEC12).
+  perform set_config('request.jwt.claims', '{}', true);
   -- c_sent: personal care delivered 1 Oct, sent with the old 7% Independence contribution (no service record).
   insert into public.aged_care_claims (tenant_id, client_id, claim_reference, service_code, service_category, service_date_from, service_date_to,
                                        quantity, unit, unit_price, participant_contribution, subsidy_amount, total, status)
@@ -503,9 +505,12 @@ begin
   if r.status is distinct from 'validated' then
     fails := fails || coalesce(format('[E6 tenant A exported tenant B''s claim: %s] ', to_jsonb(r)), '[sah_contribution_category_regression.sql:504 failure (message had a NULL part)]');
   end if;
-  -- E7: the exported row carries the stored, checked figures (what the claim file is built from).
-  perform set_config('role', 'authenticated', true);
+  -- E7: the exported row carries the stored, checked figures (what the claim file is built from). The claim is put
+  -- back to validated by the owner first (a signed-in user cannot move an exported claim back: SEC12).
+  perform set_config('request.jwt.claims', '{}', true);
   update public.aged_care_claims set status = 'validated', claim_batch_id = null where id = c_e_ok;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
+  perform set_config('role', 'authenticated', true);
   select * into q from public.sah_export_validated_claims(array[c_e_ok]);
   if q.outcome is distinct from 'exported' or q.participant_contribution is distinct from 12.25::numeric
      or q.subsidy_amount is distinct from 57.75::numeric or q.total is distinct from 70::numeric or q.batch_id is null
