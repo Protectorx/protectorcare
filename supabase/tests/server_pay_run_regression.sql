@@ -24,6 +24,9 @@
 --   I  the pay run's inputs (a travel claim's link, a cancellation item's status) cannot be changed by a client, and the
 --      ordinary writes still work
 --   X  another organisation's staff cannot touch the run
+--   E  SEC6's payroll gate (SEC7E): an organisation that may not use payroll now (switched off, not in its plan, or
+--      expired) gets module_not_enabled from every pay-run function (discarding a draft included), and the super
+--      batch's helper no status
 
 \set ON_ERROR_STOP on
 begin;
@@ -56,12 +59,17 @@ declare
   v_emp_u uuid := gen_random_uuid(); v_aud uuid := gen_random_uuid(); v_other uuid := gen_random_uuid();
   v_e1 uuid; v_e0 uuid; v_ea uuid; v_c uuid; v_s uuid; v_tz text; v_d date; v_p0 date; v_p1 date; v_today date; v_plan date;
   v_run uuid; v_run2 uuid; v_run3 uuid; v_run4 uuid; v_run5 uuid; v_jun1 uuid; v_jun2 uuid; v_item uuid; v_item2 uuid; v_km uuid; v_leave uuid; v_batch uuid; v_batch2 uuid; v_batch3 uuid;
-  r jsonb; c jsonb; v_n int; v_txt text; v_err_text text; v_pe uuid;
+  r jsonb; c jsonb; v_n int; v_txt text; v_err_text text; v_pe uuid; v_case int;
   fails text := '';
 begin
   -- ---- fixtures (as the owner) ----------------------------------------------------------------------------------
   insert into public.tenants (name, slug, timezone) values ('SPR', 'spr-' || substr(md5(random()::text), 1, 8), 'Australia/Sydney') returning id into v_t;
   insert into public.tenants (name, slug, timezone) values ('SPR other', 'spr2-' || substr(md5(random()::text), 1, 8), 'Australia/Sydney') returning id into v_t2;
+  -- SEC6 (20261226060300): payroll's data needs the module switched on and in the plan (section E takes it away)
+  update public.tenants set plan = 'enterprise' where id in (v_t, v_t2);
+  insert into public.tenant_modules (tenant_id, module_id, is_enabled)
+  select x.tid, y.mid, true from unnest(array[v_t, v_t2]) as x(tid), unnest(public.plan_default_modules('enterprise')) as y(mid)
+  on conflict (tenant_id, module_id) do update set is_enabled = true;
   v_tz := public.tenant_tz(v_t);
   v_today := (now() at time zone v_tz)::date;
   -- the fortnight that ended the Sunday before last (Monday v_p0 to Sunday v_p1), and the next one after it
@@ -512,6 +520,63 @@ begin
       fails := fails || coalesce(format('[I2 staff changed what the pay run sets (%s): %s] ', v_err_text, v_txt), '[I2 failure (message had a NULL part)]');
     end if;
   end loop;
+
+  -- ==============================================================================================================
+  -- E: SEC6's payroll gate (SEC7E). Payroll switched off; then not in the plan; then the organisation expired (its
+  -- payment failed 15 days ago, past the grace): every pay-run function refuses, and the super batch's helper says
+  -- nothing and locks nothing. Payroll back, they answer again.
+  -- ==============================================================================================================
+  for v_case in 1..3 loop
+    if v_case = 1 then
+      update public.tenant_modules set is_enabled = false where tenant_id = v_t and module_id = 'payroll';
+    elsif v_case = 2 then
+      -- (the plan change switches payroll off through the plan sync: switched back on, it is only not in the plan)
+      update public.tenants set plan = 'business' where id = v_t;
+      update public.tenant_modules set is_enabled = true where tenant_id = v_t and module_id = 'payroll';
+      if not exists (select 1 from public.tenant_modules where tenant_id = v_t and module_id = 'payroll' and is_enabled) then
+        fails := fails || coalesce('[E0 case 2: payroll could not be switched on outside the plan] ', '[E0 failure (message had a NULL part)]');
+      end if;
+    else
+      insert into public.subscriptions (tenant_id, name, status, is_platform_billing, stripe_subscription_id, past_due_since)
+      values (v_t, 'Platform', 'past_due', true, 'sub_spr_e3', now() - interval '15 days');
+    end if;
+    foreach v_txt in array array[
+        format('select public.preview_payroll_run(%L, %L)', v_p0, v_p1),
+        format('select public.generate_payroll_run(%L, %L)', v_p1 + 30, v_p1 + 43),
+        format('select public.approve_payroll_run(%L)', v_run4),
+        format('select public.mark_payroll_run_paid(%L)', v_run4),
+        format('select public.set_payroll_run_notes(%L, %L)', v_run2, 'Paid by bank transfer'),
+        'select public.payroll_approval_policy()',
+        format('select public.discard_payroll_run_draft(%L, %L)', v_jun2, 'payroll is not in use: refused')] loop
+      v_err_text := pg_temp.try_as(v_mgr1, v_txt);
+      -- (SEC7E's own refusal, not SEC6's write trigger's, which also starts module_not_enabled)
+      if v_err_text not like 'module_not_enabled: payroll is not available%' then
+        fails := fails || coalesce(format('[E1 case %s (%s): %s] ', v_case, v_txt, v_err_text), '[E1 failure (message had a NULL part)]');
+      end if;
+    end loop;
+    v_err_text := pg_temp.try_as(v_admin, 'select public.set_payroll_second_approver(true)');
+    if v_err_text not like 'module_not_enabled: payroll is not available%' then
+      fails := fails || coalesce(format('[E2 case %s: the second-approver setting: %s] ', v_case, v_err_text), '[E2 failure (message had a NULL part)]');
+    end if;
+    perform pg_temp.as_login(v_mgr1);
+    v_txt := public.payroll_run_status_for_super_batch(v_run2);
+    perform pg_temp.as_owner();
+    if v_txt is not null then
+      fails := fails || coalesce(format('[E3 case %s: the super batch''s helper said %s] ', v_case, v_txt), '[E3 failure (message had a NULL part)]');
+    end if;
+    -- payroll back
+    delete from public.subscriptions where stripe_subscription_id = 'sub_spr_e3';
+    update public.tenants set plan = 'enterprise' where id = v_t;
+    insert into public.tenant_modules (tenant_id, module_id, is_enabled) values (v_t, 'payroll', true)
+    on conflict (tenant_id, module_id) do update set is_enabled = true;
+  end loop;
+  perform pg_temp.as_login(v_mgr1);
+  v_txt := public.payroll_run_status_for_super_batch(v_run2);
+  perform pg_temp.as_owner();
+  v_err_text := pg_temp.try_as(v_mgr1, 'select public.payroll_approval_policy()');
+  if v_txt is distinct from 'paid' or v_err_text <> '' then
+    fails := fails || coalesce(format('[E4 payroll back, the functions answer: %s, %s] ', v_txt, v_err_text), '[E4 failure (message had a NULL part)]');
+  end if;
 
   -- ==============================================================================================================
   -- G: grants and the audit names

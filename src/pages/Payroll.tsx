@@ -70,10 +70,14 @@ export default function Payroll() {
   const tab = searchParams.get("tab") || "payroll-runs";
   const canCorrect = useCanCorrectPayroll();
   // who approves pay runs: a second person, unless the organisation allows a one-person payroll (an admin's setting)
+  // (refused while the organisation may not use payroll, e.g. in the read-only window after expiry: the line is then
+  // left out, without the app-wide "couldn't load" toast)
   const { data: approvalPolicy } = useQuery({
     queryKey: ["payroll_approval_policy", tenantId],
     queryFn: getPayrollApprovalPolicy,
     enabled: !!tenantId,
+    retry: false,
+    meta: { errorInline: true },
   });
   const [correcting, setCorrecting] = useState<{ entry: PayrollEntryLike; flagId: string | null } | null>(null);
   const [flagging, setFlagging] = useState<PayrollEntryLike | null>(null);

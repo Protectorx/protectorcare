@@ -680,7 +680,9 @@ begin
     'subscriptions.entitlement_access_open_contracts:ALL:r/w, subscriptions.entitlement_access_open_contracts_delete:DELETE:w/-, '
     'user_role_history.entitlement_access_open_delete:DELETE:w/-, user_role_history.entitlement_access_open_read:SELECT:r/-, user_role_history.entitlement_access_open_update:UPDATE:w/w');
   -- Definer functions signed-in logins may call that touch a paid module's tables run past the module gate. Each one
-  -- here was reviewed (SEC6): it checks the module itself (the email campaign functions, get_my_payslips), it writes
+  -- here was reviewed (SEC6): it checks the module itself (the email campaign functions, get_my_payslips, SEC7 part d's
+  -- pay-run functions through _payroll_caller_tenant or their own check, and discard_payroll_run_draft: SEC7E,
+  -- 20261226070700), it writes
   -- and its writes meet the write trigger (payroll, sales, purchase, stock, recruitment, the AI assistant's settings),
   -- it reads a summary or a setting (dashboard_stats, admin_nav_badges, location_rollup, get_income_statement,
   -- verify_payroll_schads, laya_settings_get, create_api_client; invoice_timesheet_entries reads project names for
@@ -699,15 +701,17 @@ begin
           or has_function_privilege('authenticated', p.oid, 'execute') or has_function_privilege('anon', p.oid, 'execute'))
      and p.prosrc ~ ('\m' || g.tbl || '\M');
   perform pg_temp.me_expect('C8 the reviewed definer functions that touch paid modules'' tables', v,
-    'adjust_stock,admin_nav_badges,apply_payroll_adjustments,confirm_sales_order,correct_payroll_entry,'
-    'create_api_client,dashboard_stats,discard_payroll_run_draft,dismiss_payroll_entry_flag,email_campaign_audience,'
-    'email_campaign_delete,email_campaign_list,email_campaign_report,email_campaign_save,email_campaign_schedule,'
-    'email_campaign_send_now,email_campaign_send_test,email_campaign_unschedule,flag_payroll_entry,'
-    'get_income_statement,get_my_payslips,hire_applicant,invoice_timesheet_entries,laya_settings_get,laya_update_settings,location_rollup,'
-    'prtcas_sales_enquiries,prtcas_set_enquiry_status,public_career_position,public_careers,receive_purchase_order,'
-    'recruitment_delete_position,recruitment_save_position,referral_first_contact_report,reject_pending_care_plan,reject_pending_hcp_prices,'
-    'tg_demo_request_to_lead,tg_link_esigned_agreement,tg_payroll_entry_lock,tg_workflow_event,verify_payroll_schads,'
-    'worker_mobile_get_profile,worker_mobile_get_work_board');
+    'adjust_stock,admin_nav_badges,approve_payroll_run,confirm_sales_order,correct_payroll_entry,'
+    'create_api_client,dashboard_stats,discard_payroll_run_draft,dismiss_payroll_entry_flag,'
+    'email_campaign_audience,email_campaign_delete,email_campaign_list,email_campaign_report,email_campaign_save,'
+    'email_campaign_schedule,email_campaign_send_now,email_campaign_send_test,email_campaign_unschedule,'
+    'flag_payroll_entry,generate_payroll_run,get_income_statement,get_my_payslips,hire_applicant,'
+    'invoice_timesheet_entries,laya_settings_get,laya_update_settings,location_rollup,mark_payroll_run_paid,'
+    'payroll_run_status_for_super_batch,prtcas_sales_enquiries,prtcas_set_enquiry_status,public_career_position,'
+    'public_careers,receive_purchase_order,recruitment_delete_position,recruitment_save_position,'
+    'referral_first_contact_report,reject_pending_care_plan,reject_pending_hcp_prices,set_payroll_run_notes,'
+    'tg_demo_request_to_lead,tg_link_esigned_agreement,tg_payroll_entry_lock,tg_workflow_event,'
+    'verify_payroll_schads,worker_mobile_get_profile,worker_mobile_get_work_board');
   -- every table carrying an entitlement policy still plans for a signed-in login: a gate in a subquery on a table
   -- whose own policies read it again makes Postgres refuse the query as recursive (42P17)
   select string_agg(x.t, ',' order by x.t) into v from (
