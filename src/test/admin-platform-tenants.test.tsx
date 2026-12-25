@@ -250,7 +250,7 @@ describe("planChangeWarnings and planErrorMessage", () => {
     const lapsed = { plan: "enterprise" as const, is_platform: false, trial_ends_at: "2026-11-01T00:00:00Z" };
     expect(planChangeWarnings(lapsed, "business", now).join(" ")).toMatch(/trial ended on .* does not reopen it.*move them to Free/);
     expect(planChangeWarnings({ ...lapsed, plan: "starter" }, "business", now).join(" ")).toMatch(/trial ended on/);
-    expect(planChangeWarnings({ ...lapsed, trial_ends_at: "2027-02-01T00:00:00Z" }, "business", now).join(" ")).toMatch(/in a trial until .* the plan follows Stripe/);
+    expect(planChangeWarnings({ ...lapsed, trial_ends_at: "2027-02-01T00:00:00Z" }, "business", now).join(" ")).toMatch(/in a trial until .* the trial carries on with this plan.* the plan follows Stripe/);
     expect(planChangeWarnings({ ...lapsed, is_platform: true }, "business", now)).toEqual([]);
     expect(planChangeWarnings({ ...lapsed, plan: "starter" }, "enterprise", now)).toHaveLength(1);
   });
