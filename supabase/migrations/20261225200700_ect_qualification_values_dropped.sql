@@ -13,12 +13,17 @@
 --     "cache lookup failed for type" until it reconnected; for the trigger, that is every update of
 --     employee_qualifications. Every other function uses the column only in queries on the table, which are replanned.
 -- It stops, changing nothing, if any row (deleted or not) holds one of the three; if any of the seven functions differs
--- from main 310ff4b1 (whole definition, owner, comment, and grants for the four recreated), as recreating it would
--- overwrite the difference; or if it is not run as postgres, which owns the functions. Both tables are locked first so
--- nothing is added between the count and the swap; after 10 seconds waiting for the lock it gives up rather than hold
--- up every qualification read and write. The file commits itself: don't dry-run it inside begin ... rollback.
+-- from main 310ff4b1 (whole definition with line endings made LF, owner, comment, and grants for the four recreated),
+-- as recreating it would
+-- overwrite the difference; or if it is not run as postgres, which owns the functions. Both tables are locked first
+-- so nothing is added between the count and the swap; after 10 seconds waiting for the lock it gives up rather than
+-- hold up every qualification read and write. The file commits itself: don't dry-run it inside begin ... rollback.
 -- child_protection and identifying_children_at_risk stay: they are child safeguarding checks, not childcare.
 -- Past migration files are not edited: they are applied history.
+-- This file was edited once after it merged (ee8b042b), before it had applied on production: there the merged version
+-- stopped at the function check, changing nothing, because production stores three of the seven with CRLF line
+-- endings. Only the check's line-ending step and these comments changed, so a database that applied the merged
+-- version is in the same state as one that applies this one.
 
 begin;
 
@@ -47,7 +52,9 @@ begin
   end if;
 
   -- pg_get_functiondef covers the body, arguments and defaults, result, language, security, settings, volatility,
-  -- strictness, leakproof, parallel, cost and rows (printed with search_path public, pg_catalog, set above).
+  -- strictness, leakproof, parallel, cost and rows (printed with search_path public, pg_catalog, set above). Production
+  -- stores many function bodies with CRLF line endings and a database built from these files has LF, so line endings
+  -- are made LF before comparing; recreating or restating a function stores it with LF, which changes nothing else.
   select string_agg(x.fn, ', ' order by x.fn) into v_differ
     from (values
       ('public.list_employee_qualifications_for_auditor(uuid)', '584acf0c7cb182e69d2417662d464bb5|postgres|', 'authenticated,postgres,service_role'),
@@ -60,7 +67,8 @@ begin
     ) as x(fn, fingerprint, grantees)
     left join pg_proc p on p.oid = to_regprocedure(x.fn)
    where p.oid is null
-      or concat_ws('|', md5(pg_get_functiondef(p.oid)), p.proowner::regrole::text, coalesce(obj_description(p.oid, 'pg_proc'), ''))
+      or concat_ws('|', md5(replace(pg_get_functiondef(p.oid), E'\r\n', E'\n')), p.proowner::regrole::text,
+                coalesce(obj_description(p.oid, 'pg_proc'), ''))
          is distinct from x.fingerprint
       or (x.grantees is not null and x.grantees is distinct from
             (select string_agg(g.name, ',' order by g.name)
