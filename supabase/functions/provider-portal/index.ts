@@ -1,8 +1,16 @@
 // Provider portal data endpoint (NDIS layer). Self-contained (no _shared deps) so it
 // deploys as a single file. A subcontractor/referrer provider logs in with their
-// Supabase JWT and sees ONLY the participants allocated to their provider. The `ndis`
-// schema is unexposed to PostgREST (ADR-001); this verifies the JWT then calls the
-// service-role-only SECURITY DEFINER RPC public.ndis_provider_portal_data(uid).
+// Supabase JWT and sees ONLY their own provider's allocated participants and remittances. The
+// `ndis` schema is unexposed to PostgREST (ADR-001); this verifies the JWT then calls the
+// service-role-only SECURITY DEFINER RPC public.ndis_provider_portal_data(uid), which returns
+// { provider, participants, remittances }.
+//
+// Remittances (F7.2, the provider's payment statements) come from the RPC, scoped to the
+// caller's own provider and without client_id / shift_id (20260804102000). The deployed v16 of
+// this function (2026-07-18) read public.provider_remittances again itself with the service
+// role, client_id included; this version keeps the RPC's narrower answer (EDGE1). A provider is
+// paid by any umbrella organisation that engages it, so its statements are its own across
+// organisations.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
@@ -41,8 +49,9 @@ Deno.serve(async (req) => {
       console.error("[provider-portal] rpc error", error.code);
       return json({ error: "server_error" }, 500);
     }
-    if (!data) return json({ provider: null, participants: [] }, 200);
-    return json(data, 200);
+    // Not a provider login: the same shape, empty, so the page shows its empty states.
+    if (!data) return json({ provider: null, participants: [], remittances: [] }, 200);
+    return json({ ...data, remittances: Array.isArray(data.remittances) ? data.remittances : [] }, 200);
   } catch (e) {
     console.error("[provider-portal] unhandled", (e as Error)?.message);
     return json({ error: "server_error" }, 500);
