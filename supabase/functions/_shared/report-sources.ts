@@ -11,7 +11,8 @@ export const BUSINESS_COLUMNS: Record<string, readonly string[]> = {
   products: ["name", "sku", "category", "price", "stock_qty", "created_at"],
   expenses: ["description", "category", "amount", "status", "expense_date"],
   leads: ["name", "email", "company", "status", "source", "created_at"],
-  tickets: ["ticket_number", "subject", "status", "priority", "created_at"],
+  // the Helpdesk's tickets (Q24; the legacy tickets table had no ticket_number); no free-text subject or description
+  helpdesk_tickets: ["ticket_no", "category", "status", "priority", "channel", "created_at", "resolved_at"],
 };
 
 /** Care sources (20261223182200): staff-only views, run through report_schedule_rows. */
