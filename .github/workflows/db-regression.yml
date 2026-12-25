@@ -270,6 +270,7 @@ jobs:
             platform_operator_claim_regression.sql \
             two_person_identity_regression.sql \
             staff_invitations_regression.sql \
+            platform_tenants_regression.sql \
             shift_authorisation_guard_regression.sql \
             subcontractor_claim_two_legs_regression.sql \
             leave_attendance_write_scope_regression.sql \
