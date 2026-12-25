@@ -7,7 +7,9 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { isServiceRoleAuth } from "../_shared/service-auth.ts";
-import { BUSINESS_COLUMNS, businessSelect, CARE_TABLES, emailRows, normaliseCfg, type ReportCfg } from "../_shared/report-sources.ts";
+import {
+  aggregate, BUSINESS_COLUMNS, BUSINESS_READ_LIMIT, businessSelect, CARE_TABLES, emailRows, groupedCutNote, normaliseCfg, type ReportCfg,
+} from "../_shared/report-sources.ts";
 
 const SENDER_DOMAIN = "notify.prtcas.com.au";
 const corsHeaders = {
@@ -25,21 +27,6 @@ function advance(from: Date, freq: string): string {
   else if (freq === "weekly") d.setUTCDate(d.getUTCDate() + 7);
   else d.setUTCMonth(d.getUTCMonth() + 1);
   return d.toISOString().split("T")[0];
-}
-
-function aggregate(rows: Record<string, unknown>[], cfg: Cfg): Record<string, unknown>[] {
-  if (!cfg.groupBy || !cfg.aggType || cfg.aggType === "none" || !cfg.aggColumn) return rows;
-  const groups: Record<string, number[]> = {};
-  for (const r of rows) {
-    const k = String(r[cfg.groupBy] ?? "Unknown");
-    (groups[k] ??= []).push(Number(r[cfg.aggColumn!]) || 0);
-  }
-  return Object.entries(groups).map(([group, vals]) => {
-    const v = cfg.aggType === "count" ? vals.length
-      : cfg.aggType === "sum" ? vals.reduce((a, b) => a + b, 0)
-      : vals.reduce((a, b) => a + b, 0) / (vals.length || 1);
-    return { group, [cfg.aggType!]: Math.round(v * 100) / 100 };
-  });
 }
 
 serveWithSentry("run-scheduled-reports", async (req) => {
@@ -85,7 +72,7 @@ serveWithSentry("run-scheduled-reports", async (req) => {
       } else if (Object.hasOwn(BUSINESS_COLUMNS, cfg.table)) {
         const sel = businessSelect(cfg);
         if ("problem" in sel) { results.push({ schedule: s.id, skipped: sel.problem }); continue; }
-        let q = admin.from(cfg.table).select(sel.cols.join(",")).eq("tenant_id", tenantId).limit(500);
+        let q = admin.from(cfg.table).select(sel.cols.join(",")).eq("tenant_id", tenantId).limit(BUSINESS_READ_LIMIT);
         for (const f of cfg.filters ?? []) {
           if (!f.value) continue;
           if (f.operator === "eq") q = q.eq(f.column, f.value);
@@ -117,7 +104,9 @@ serveWithSentry("run-scheduled-reports", async (req) => {
         ? `<table style="border-collapse:collapse;font-size:12px"><thead><tr>${headers.map((h) => `<th style="border:1px solid #ddd;padding:6px 8px;background:#f4f4f5;text-align:left">${esc(h)}</th>`).join("")}</tr></thead><tbody>${shown.slice(0, MAX_ROWS_EMAILED).map((r) => `<tr>${headers.map((h) => `<td style="border:1px solid #ddd;padding:6px 8px">${esc(r[h])}</td>`).join("")}</tr>`).join("")}</tbody></table>`
         : "<p>No rows matched this report today.</p>";
       const moreNote = shown && shown.length > MAX_ROWS_EMAILED ? `<p style="color:#666">Showing first ${MAX_ROWS_EMAILED} of ${shown.length} rows — open ${tenantName} for the full export.</p>` : "";
-      const html = `<p>Your scheduled report <strong>${esc(name)}</strong> (${today}):</p>${table}${moreNote}`;
+      const cut = isCare ? null : groupedCutNote(cfg, rows.length);
+      const cutNote = cut ? `<p style="color:#666">${esc(cut)}</p>` : "";
+      const html = `<p>Your scheduled report <strong>${esc(name)}</strong> (${today}):</p>${table}${moreNote}${cutNote}`;
 
       for (const to of sendTo) {
         if (!to) continue;

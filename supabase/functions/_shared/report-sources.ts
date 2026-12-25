@@ -48,8 +48,52 @@ export function businessSelect(raw: ReportCfg): { cols: string[] } | { problem: 
     if (!f.value) continue;
     if (!allowed.includes(f.column) || !OPERATORS.has(f.operator)) return { problem: "filter_not_allowed" };
   }
-  for (const k of [cfg.groupBy, cfg.aggColumn]) if (k && !allowed.includes(k)) return { problem: "column_not_allowed" };
-  return { cols };
+  // the group and every column the report reads to group (a Count reads no column, so a leftover one is not refused)
+  for (const k of [cfg.groupBy, ...(groupColumns(cfg) ?? [])]) if (k && !allowed.includes(k)) return { problem: "column_not_allowed" };
+  // a grouped report also reads what it groups and adds up, whichever columns were chosen to show
+  return { cols: [...new Set([...cols, ...(groupColumns(cfg) ?? [])])] };
+}
+
+/**
+ * The columns a grouped report needs, or null when it is not grouped. Count needs only the group: the builder shows
+ * no Column picker for it and saves no column (Q46: it used to need one, so a scheduled Count went out as rows).
+ * Sum and Average need the group and their column.
+ */
+export function groupColumns(raw: ReportCfg): string[] | null {
+  const { groupBy, aggType, aggColumn } = normaliseCfg(raw);
+  if (!groupBy || !aggType || aggType === "none") return null;
+  if (aggType === "count") return [groupBy];
+  return aggColumn ? [...new Set([groupBy, aggColumn])] : null;
+}
+
+/** A grouped report's figures (one row a group, with its count, sum or average), or the rows as they are. */
+export function aggregate(rows: Record<string, unknown>[], raw: ReportCfg): Record<string, unknown>[] {
+  if (!groupColumns(raw)) return rows;
+  const { groupBy, aggType, aggColumn } = normaliseCfg(raw);
+  // a Map, so a group named "constructor" or "__proto__" is a group like any other, in the order first seen
+  const groups = new Map<string, number[]>();
+  for (const r of rows) {
+    const k = String(r[groupBy!] ?? "Unknown");
+    const vals = groups.get(k) ?? [];
+    vals.push(aggType === "count" ? 1 : Number(r[aggColumn!]) || 0);
+    groups.set(k, vals);
+  }
+  return [...groups.entries()].map(([group, vals]) => {
+    const v = aggType === "count" ? vals.length
+      : aggType === "sum" ? vals.reduce((a, b) => a + b, 0)
+      : vals.reduce((a, b) => a + b, 0) / (vals.length || 1);
+    return { group, [aggType!]: Math.round(v * 100) / 100 };
+  });
+}
+
+/** The most rows the job reads for a business report. */
+export const BUSINESS_READ_LIMIT = 500;
+
+/** For a grouped business report that read as many rows as the job reads: that its figures may not cover every row
+ *  (Q48 is to read them all). Otherwise null. */
+export function groupedCutNote(raw: ReportCfg, read: number): string | null {
+  if (!groupColumns(raw) || read < BUSINESS_READ_LIMIT) return null;
+  return `These figures cover only ${BUSINESS_READ_LIMIT} of the matching rows, the most a scheduled report reads. Run the report in the app for figures over all of them.`;
 }
 
 /**
