@@ -184,6 +184,8 @@ export interface TodayShift {
   client_id: string | null; client_name: string | null; client_address: string | null; service: string | null; funding_tag: string | null;
   client_lat: number | null; client_lng: number | null; radius_m: number | null;
   checked_in_at: string | null; checked_out_at: string | null; worked_hours: number | null; mileage_km: number | null; ref: string;
+  /** Where the support happens when it is not the participant's address (suburb and postcode, #182); the home pin is then null. */
+  service_place?: string | null;
 }
 
 export function useTodayShifts() {
@@ -198,6 +200,8 @@ export function useTodayShifts() {
 export interface ShiftDetail {
   id: string; shift_date: string; start_time: string | null; end_time: string | null; status: string | null;
   service: string | null; funding_tag: string | null; ref: string; checked_in_at: string | null; checked_out_at: string | null;
+  /** Where the support happens when it is not the participant's address (suburb and postcode, #182); client.lat/lng are then null. */
+  service_place?: string | null;
   client: { name: string | null; first: string | null; address: string | null; address_short: string | null;
     lat: number | null; lng: number | null; radius_m: number; about: string | null; about_detail: string | null;
     contact_preference?: ContactPreference | null; contact_preference_note?: string | null };

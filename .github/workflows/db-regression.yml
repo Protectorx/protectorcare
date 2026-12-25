@@ -173,6 +173,7 @@ jobs:
             worker_capacity_regression.sql \
             worker_mobile_design_a1_regression.sql \
             client_alerts_contact_pref_regression.sql \
+            phone_service_location_regression.sql \
             worker_mobile_design_b_regression.sql \
             worker_mobile_design_c_regression.sql \
             worker_mobile_design_a2_regression.sql \
