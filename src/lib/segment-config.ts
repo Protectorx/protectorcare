@@ -65,6 +65,12 @@ export interface SegmentBearer {
  * Order: `segment` → `plan_type` → `fallback`. The fallback mirrors the DB default
  * ('ndis') so an untouched row resolves exactly as the database would file it.
  */
+/** The programme a care plan type files a client and their shifts under: an aged care plan type ('hcp', 'sah', any
+ *  aged care spelling) is aged care; NDIS and private plans are 'ndis', the column default (C17C). */
+export function planTypeSegment(planType: string | null | undefined): Segment {
+  return normalizeSegment(planType) === "aged_care" ? "aged_care" : "ndis";
+}
+
 export function segmentOf(
   input: SegmentBearer | string | null | undefined,
   fallback: Segment = DEFAULT_SEGMENT,
