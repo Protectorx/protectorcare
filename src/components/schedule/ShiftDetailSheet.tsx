@@ -115,6 +115,10 @@ export function ShiftDetailSheet({
             <dt className="text-muted-foreground">Allowances</dt>
             <dd>{[s.is_sleepover && "Sleepover", s.is_broken_shift && "Broken shift"].filter(Boolean).join(" · ")}</dd>
           </>)}
+          {s.service_postcode && (<>
+            <dt className="text-muted-foreground">Where</dt>
+            <dd>{[s.service_locality, s.service_postcode].filter(Boolean).join(" ")} <span className="text-muted-foreground">— not the participant's address{s.service_location_reason ? `: ${s.service_location_reason}` : ""}</span></dd>
+          </>)}
           {s.notes && (<><dt className="text-muted-foreground">Notes</dt><dd className="whitespace-pre-wrap">{s.notes}</dd></>)}
         </dl>
 

@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { dbRpc } from "@/integrations/supabase/db";
@@ -87,7 +88,7 @@ export default function CaseloadUtilisationPanel({ onOpenParticipant }: { onOpen
   });
 
   // asOf is passed explicitly — the engine never reads the clock itself, so it stays pure/testable.
-  const asOf = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const asOf = useMemo(() => orgToday(), []);
 
   const computed = useMemo(
     () =>

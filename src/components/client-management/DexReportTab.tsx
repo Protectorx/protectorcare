@@ -1,7 +1,12 @@
+import { orgToday } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { fetchAllById, REPORT_MAX_ROWS } from "@/lib/paged-query";
+
+/** The advice when a period has more rows than the browser reads (DEX periods are fixed, so no filter helps). */
+const TOO_BIG = "this period has more records than the report can read in the browser; contact support";
 import { useAuth } from "@/contexts/AuthContext";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -25,7 +30,7 @@ export function DexReportTab() {
   const tenantId = tenant?.id;
   const isAdmin = hasRole("company_admin") || hasRole("platform_admin") || hasRole("manager");
   const qc = useQueryClient();
-  const quarters = useMemo(() => recentQuarters(new Date().toISOString().split("T")[0], 6), []);
+  const quarters = useMemo(() => recentQuarters(orgToday(), 6), []);
   const [periodKey, setPeriodKey] = useState(quarters[1]?.key ?? quarters[0].key);
   const period = quarters.find((q) => q.key === periodKey) ?? quarters[0];
 
@@ -33,13 +38,14 @@ export function DexReportTab() {
     queryKey: ["dex_agg", tenantId, periodKey],
     queryFn: async (): Promise<DexSnapshot> => {
       const { start, end } = period;
+      // Every row, a page at a time by id (the data API returns at most 1,000 a request; a DEX report built from the
+      // first 1,000 sessions or clients would be wrong). Over REPORT_MAX_ROWS it refuses (SEC4).
+      const all = <T extends { id: string },>(q: () => any) => fetchAllById<T>(q, { max: REPORT_MAX_ROWS, hint: TOO_BIG }).then((r) => r.rows);
       const [records, clients] = await Promise.all([
-        dbUntyped.from("service_records").select("id, client_id, service_date, service_type, hours").eq("tenant_id", tenantId!).gte("service_date", start).lte("service_date", end),
-        dbUntyped.from("clients").select("id, date_of_birth, city, state, zip_code, primary_disability").eq("tenant_id", tenantId!),
+        all<RawServiceRecord>(() => dbUntyped.from("service_records").select("id, client_id, service_date, service_type, hours").eq("tenant_id", tenantId!).gte("service_date", start).lte("service_date", end)),
+        all<RawDexClient>(() => dbUntyped.from("clients").select("id, date_of_birth, city, state, zip_code, primary_disability").eq("tenant_id", tenantId!)),
       ]);
-      if (records.error) throw records.error;
-      if (clients.error) throw clients.error;
-      return buildDexSnapshot(period, (records.data ?? []) as RawServiceRecord[], (clients.data ?? []) as RawDexClient[]);
+      return buildDexSnapshot(period, records, clients);
     },
     enabled: !!tenantId,
   });

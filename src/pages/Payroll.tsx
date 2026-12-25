@@ -281,6 +281,9 @@ export default function Payroll() {
   const { data: openFlagCounts, error: openFlagCountsError } = useOpenFlagCounts(selectedRunId);
   const { data: pendingAdjustments, error: pendingAdjustmentsError } = usePendingAdjustments(tenantId);
   const taxWarnEntries = runEntries.filter((e: any) => typeof e.breakdown_json?.tax_warning === "string");
+  // Notes about the run rather than a worker's declaration: out-of-date tables, and earlier drafts not counted.
+  const taxTablesNotice = runEntries.map((e: any) => e.breakdown_json?.tax_tables_notice).find((n: unknown) => typeof n === "string") as string | undefined;
+  const taxYtdEntries = runEntries.filter((e: any) => typeof e.breakdown_json?.tax_ytd_note === "string");
   const unpricedEntries = runEntries.filter((e: any) => Array.isArray(e.breakdown_json?.pay_needs_review) && e.breakdown_json.pay_needs_review.length > 0);
   const shiftPayNeedsReview = (shiftPayRecords as ShiftPayRow[]).filter((r) => r.pay_status === "needs_review").length;
 
@@ -305,7 +308,7 @@ export default function Payroll() {
               <div className="space-y-4">
                 <p className="text-sm text-muted-foreground">
                   Calculates wages using SCHADS Award rates with penalties, loadings, and overtime.
-                  Super (12% SG) and PAYG tax (progressive 2025-26 scale) are computed automatically.
+                  Super (12% SG) and PAYG tax (the ATO's withholding schedules for the pay date) are computed automatically.
                 </p>
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
@@ -340,6 +343,11 @@ export default function Payroll() {
                     <p className="text-xs text-warning-emphasis">
                       Dry-run preview — nothing is saved yet; review before creating the run. Paid leave is valued at 8h/day with a flat 17.5% annual-leave loading; casuals excluded. Runs are blocked until the SCHADS award cutover is complete, and the created run still needs approval before anyone is paid.
                     </p>
+                    {dryRunResult.entries.some((e) => typeof e.breakdownJson?.tax_tables_notice === "string") && (
+                      <p className="text-xs text-warning-emphasis" role="status">
+                        Tax tables out of date for this pay date: the ATO's 2027-28 withholding schedules are not in the app yet, so every worker's tax uses the 2026-27 schedules.
+                      </p>
+                    )}
                     <div className="max-h-64 overflow-auto">
                       <table className="w-full text-xs">
                         <thead className="text-muted-foreground"><tr className="text-left"><th className="py-1">Worker</th><th className="text-right">Hrs</th><th className="text-right">Leave</th><th className="text-right">Gross</th><th className="text-right">Tax</th><th className="text-right">Super</th><th className="text-right">Net</th></tr></thead>
@@ -350,11 +358,14 @@ export default function Payroll() {
                                 {e.employeeName}
                                 {e.payNeedsReview.length > 0 && (
                                   <span className="block text-[11px] text-warning-emphasis">
-                                    {e.payNeedsReview.reduce((s, x) => s + x.hours, 0).toFixed(1)}h not priced — {e.payNeedsReview[0].reason === "no_schads_level" ? "no SCHADS classification" : "no award rate"}
+                                    {e.payNeedsReview.reduce((s, x) => s + x.hours, 0).toFixed(1)}h not priced — {e.payNeedsReview.some((x) => x.reason === "clock_times_undecided") ? "clock times to decide on the shift's alert" : e.payNeedsReview[0].reason === "no_schads_level" ? "no SCHADS classification" : "no award rate"}
                                   </span>
                                 )}
                                 {typeof e.breakdownJson?.tax_warning === "string" && (
                                   <span className="block text-[11px] text-warning-emphasis">Tax: {e.breakdownJson.tax_warning as string}</span>
+                                )}
+                                {typeof e.breakdownJson?.tax_ytd_note === "string" && (
+                                  <span className="block text-[11px] text-warning-emphasis">Tax: {e.breakdownJson.tax_ytd_note as string}</span>
                                 )}
                               </td>
                               <td className="text-right tabular-nums">{e.totalHours.toFixed(1)}</td>
@@ -509,6 +520,30 @@ export default function Payroll() {
                         )}
                       </div>
                     </div>
+                    {taxTablesNotice && (
+                      <div className="mt-3 rounded-md border border-warning/30 bg-warning/10 p-3 text-sm flex gap-2" role="status">
+                        <AlertTriangle className="h-4 w-4 text-warning-emphasis shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-medium">Tax tables out of date for this pay date</p>
+                          <p className="text-xs text-muted-foreground">
+                            The ATO's 2027-28 withholding schedules are not in the app yet, so this run used the 2026-27 schedules for every worker.
+                            {" "}Check the tax withheld against the ATO's current tables before approving.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                    {taxYtdEntries.length > 0 && (
+                      <div className="mt-3 rounded-md border border-warning/30 bg-warning/10 p-3 text-sm flex gap-2">
+                        <AlertTriangle className="h-4 w-4 text-warning-emphasis shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-medium">{taxYtdEntries.length} working holiday maker(s) have pay in an earlier draft run</p>
+                          <p className="text-xs text-muted-foreground">
+                            {taxYtdEntries.map((e: any) => e.employees?.full_name || "worker").join(", ")}: an earlier pay run this year is still a draft, so its pay was not counted toward their working holiday maker rate.
+                            {" "}Approve the earlier run first, then generate this run again.
+                          </p>
+                        </div>
+                      </div>
+                    )}
                     {taxWarnEntries.length > 0 && (
                       <div className="mt-3 rounded-md border border-warning/30 bg-warning/10 p-3 text-sm flex gap-2">
                         <AlertTriangle className="h-4 w-4 text-warning-emphasis shrink-0 mt-0.5" />
@@ -528,7 +563,7 @@ export default function Payroll() {
                           <p className="font-medium">{unpricedEntries.length} worker(s) have hours that could not be priced</p>
                           <p className="text-xs text-muted-foreground">
                             {unpricedEntries.map((e: any) => `${e.employees?.full_name || "worker"} (${e.breakdown_json.pay_needs_review.reduce((s: number, x: any) => s + Number(x.hours || 0), 0).toFixed(1)}h)`).join(", ")}.
-                            {" "}No rate was guessed. Set their SCHADS classification (or add the award rate), then discard this draft and generate the run again. It can't be approved until then.
+                            {" "}No rate was guessed. Set their SCHADS classification (or add the award rate), or decide the clock times on the shift's "Clock time differs" alert, then discard this draft and generate the run again. It can't be approved until then.
                           </p>
                         </div>
                       </div>

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useForm } from "react-hook-form";
+import { useForm, type Resolver } from "react-hook-form";
+import { pendingInvitation } from "@/lib/staff-invitations";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
-import { passwordSchema } from "@/lib/password-schema";
+import { passwordSchema, PASSWORD_PLACEHOLDER, PASSWORD_RULE } from "@/lib/password-schema";
 import { getSignupRedirectUrl } from "@/lib/auth-config";
 import { planCodeSchema } from "@/lib/plan-schemas";
 import { readSignupPrefill } from "@/lib/subcontractor-eligibility";
@@ -17,8 +18,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Loader2, Boxes, CheckCircle } from "lucide-react";
 import { TurnstileWidget, type TurnstileHandle } from "@/components/security/TurnstileWidget";
 import { captchaSatisfied } from "@/lib/turnstile";
+import { TERMS_VERSION } from "@/lib/terms";
 
-const TERMS_VERSION = "v1";
 const PRIVACY_VERSION = "v1";
 
 const signupSchema = z.object({
@@ -29,12 +30,17 @@ const signupSchema = z.object({
 });
 
 type SignupFormData = z.infer<typeof signupSchema>;
+// Signing up to accept a staff invitation (Q05): no company name is asked for (the invitee joins the organisation
+// that invited them); the sign-up still needs one, so their own name is sent. If they end up in the new-workspace
+// wizard after all, it is pre-filled with their name, not the inviting organisation's.
+const invitedSignupSchema = signupSchema.extend({ companyName: z.string().optional().default("") });
 
 export default function Signup() {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [searchParams] = useSearchParams();
+  const invited = searchParams.get("invited") === "1" && !!pendingInvitation();
   const [selectedPlan, setSelectedPlan] = useState<string | null>(null);
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
@@ -60,7 +66,7 @@ export default function Signup() {
     handleSubmit,
     formState: { errors },
   } = useForm<SignupFormData>({
-    resolver: zodResolver(signupSchema),
+    resolver: zodResolver(invited ? invitedSignupSchema : signupSchema) as Resolver<SignupFormData>,
     // A registered provider routed from /join (BR-1) keeps the details they already typed.
     defaultValues: (() => {
       const p = readSignupPrefill();
@@ -84,7 +90,7 @@ export default function Signup() {
           email: data.email,
           password: data.password,
           full_name: data.fullName,
-          company_name: data.companyName,
+          company_name: invited ? data.fullName : data.companyName,
           terms_accepted: true,
           terms_version: TERMS_VERSION,
           privacy_version: PRIVACY_VERSION,
@@ -176,11 +182,19 @@ export default function Signup() {
               <Input id="fullName" placeholder="John Doe" {...register("fullName")} />
               {errors.fullName && <p className="text-sm text-destructive">{errors.fullName.message}</p>}
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="companyName">Company name</Label>
-              <Input id="companyName" placeholder="Acme Inc" {...register("companyName")} />
-              {errors.companyName && <p className="text-sm text-destructive">{errors.companyName.message}</p>}
-            </div>
+            {invited ? (
+              <p className="text-xs text-muted-foreground" data-testid="signup-invited">
+                You are signing up to accept an invitation. After you confirm your email, sign in in this browser and you
+                go back to your invitation. If you open the confirmation link somewhere else, open your invitation link
+                again there.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                <Label htmlFor="companyName">Company name</Label>
+                <Input id="companyName" placeholder="Acme Inc" {...register("companyName")} />
+                {errors.companyName && <p className="text-sm text-destructive">{errors.companyName.message}</p>}
+              </div>
+            )}
             <div className="space-y-2">
               <Label htmlFor="email">Work email</Label>
               <Input id="email" type="email" placeholder="you@company.com" {...register("email")} />
@@ -188,10 +202,8 @@ export default function Signup() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="password">Password</Label>
-              <Input id="password" type="password" placeholder="At least 8 characters" {...register("password")} />
-              <p className="text-xs text-muted-foreground">
-                Must be at least 8 characters, include 1 uppercase letter and 1 number.
-              </p>
+              <Input id="password" type="password" placeholder={PASSWORD_PLACEHOLDER} aria-describedby="password-rule" {...register("password")} />
+              <p id="password-rule" className="text-xs text-muted-foreground">{PASSWORD_RULE}</p>
               {errors.password && <p className="text-sm text-destructive">{errors.password.message}</p>}
             </div>
             <div className="flex items-start gap-2 pt-2">

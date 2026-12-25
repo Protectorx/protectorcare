@@ -335,7 +335,7 @@ begin
    where schemaname = 'public' and tablename in ('register_checks', 'register_check_reminders')
      and permissive = 'PERMISSIVE' and cmd in ('INSERT', 'UPDATE', 'DELETE', 'ALL');
   if v_txt is not null then insert into rc_fail values (coalesce('[K2 permissive write policies: ' || v_txt || ']', '[register_checks_regression.sql:272 failure (message had a NULL part)]')); end if;
-  foreach f in array array['public.record_register_check(text,uuid,text,date,text,date,text[],boolean,text,uuid)',
+  foreach f in array array['public.record_register_check(text,uuid,text,date,text,date,text[],boolean,text,uuid,text,boolean)',   -- C18 added the register and in-force arguments
                            'public.remind_register_rechecks()', 'public._register_checks_current()']
   loop
     if has_function_privilege('anon', f, 'EXECUTE') then insert into rc_fail values (coalesce('[K3 anon can run ' || f || ']', '[register_checks_regression.sql:276 failure (message had a NULL part)]')); end if;

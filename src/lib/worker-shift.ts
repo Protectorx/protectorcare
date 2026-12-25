@@ -194,3 +194,11 @@ export function saveShiftDraft(shiftId: string, d: ShiftDraft) {
 export function clearShiftDraft(shiftId: string) {
   try { localStorage.removeItem(DRAFT_KEY(shiftId)); } catch { /* storage unavailable */ }
 }
+
+/**
+ * Where the worker goes for a shift: the place the office recorded when the support happens away from the
+ * participant's address (#182), else the participant's address.
+ */
+export function shiftPlace(homeAddress: string | null | undefined, servicePlace: string | null | undefined): string | null {
+  return servicePlace ? `Support in ${servicePlace}` : homeAddress ?? null;
+}

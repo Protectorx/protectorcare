@@ -4,6 +4,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { resolveRecipient, checkAccessCode, mintAndInvite } from "../_shared/usign-auth.ts";
 import { invokeInternalFunction } from "../_shared/service-auth.ts";
+import { appUrlOrResponse } from "../_shared/app-url.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*", // link-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -48,6 +49,19 @@ export async function handler(req: Request): Promise<Response> {
     }
   }
 
+  // The next signer, if any, is emailed a link into the app (the APP_URL secret; no fallback: board task CFG2).
+  // Looked up before anything is written, so a missing setting records nothing rather than a signature whose
+  // envelope can go no further.
+  const { data: next } = await admin.from("usign_recipients").select("*")
+    .eq("envelope_id", envelope.id).gt("routing_order", recipient.routing_order)
+    .order("routing_order", { ascending: true }).limit(1).maybeSingle();
+  let origin = "";
+  if (next) {
+    const app = appUrlOrResponse(cors);
+    if (app instanceof Response) return app;
+    origin = app;
+  }
+
   // Persist field values.
   for (const f of fields ?? []) {
     if (provided.has(f.id)) {
@@ -66,12 +80,7 @@ export async function handler(req: Request): Promise<Response> {
     status: "signed", signed_at: new Date().toISOString(), signed_ip: ip,
   }).eq("id", recipient.id);
 
-  // Sequential routing → next recipient, else complete.
-  const { data: next } = await admin.from("usign_recipients").select("*")
-    .eq("envelope_id", envelope.id).gt("routing_order", recipient.routing_order)
-    .order("routing_order", { ascending: true }).limit(1).maybeSingle();
-
-  const origin = Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "https://prtcas.com.au";
+  // Sequential routing → next recipient (looked up above), else complete.
   if (next) {
     await admin.from("usign_envelopes").update({ current_routing_order: next.routing_order }).eq("id", envelope.id);
     await mintAndInvite(admin, envelope, next, origin);

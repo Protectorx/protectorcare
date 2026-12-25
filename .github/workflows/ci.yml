@@ -27,7 +27,6 @@ on:
       - "!.github/workflows/docs-stale.yml"
       - "!.github/workflows/large-pr.yml"
       - "!.github/workflows/red-alarm.yml"
-      - "!.github/workflows/security-tests.yml"
       - "!.github/workflows/semgrep.yml"
       # ESLint parses every JS/TS file, wherever it is (a syntax error there fails Lint)
       - "**/*.js"
@@ -49,7 +48,6 @@ on:
       - "!.github/workflows/docs-stale.yml"
       - "!.github/workflows/large-pr.yml"
       - "!.github/workflows/red-alarm.yml"
-      - "!.github/workflows/security-tests.yml"
       - "!.github/workflows/semgrep.yml"
       # ESLint parses every JS/TS file, wherever it is (a syntax error there fails Lint)
       - "**/*.js"
@@ -102,3 +100,5 @@ jobs:
           VITE_SUPABASE_URL: https://dummy.supabase.co
           VITE_SUPABASE_PUBLISHABLE_KEY: dummy-publishable-key
           VITE_SUPABASE_PROJECT_ID: dummy
+          # A production build needs the app's own address and fails without it (scripts/app-url.mjs).
+          VITE_APP_URL: https://app.example.com

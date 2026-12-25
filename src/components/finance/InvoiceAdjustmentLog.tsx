@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { insertMutation } from "@/lib/migrate-mutation";
+import { dbRpc } from "@/integrations/supabase/db";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -50,17 +50,18 @@ export function InvoiceAdjustmentLog({ invoiceId, open, onOpenChange }: Props) {
       const numAmount = parseFloat(amount);
       if (isNaN(numAmount) || numAmount === 0) throw new Error("Invalid amount");
 
-      await insertMutation("invoice_adjustments", {
-        tenant_id: tenant.id,
-        invoice_id: invoiceId,
-        adjustment_type: adjustmentType,
-        amount: numAmount,
-        reason,
-        created_by: user.id,
-      }, { tenantId: tenant.id, userId: user.id });
+      // The type says which way it goes; the server stores the amount positive, keeps a credit within
+      // what is owed and settles the invoice (record_credit_note).
+      const { error } = await dbRpc("record_credit_note", {
+        _invoice_id: invoiceId, _amount: Math.abs(numAmount), _reason: reason, _adjustment_type: adjustmentType,
+      });
+      if (error) throw new Error(error.message);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["invoice_adjustments", invoiceId] });
+      // A credit or debit note can settle or reopen the invoice, so its status and balance change too.
+      queryClient.invalidateQueries({ queryKey: ["invoices"] });
+      queryClient.invalidateQueries({ queryKey: ["invoice_outstanding"] });
       setIsAdding(false);
       setAmount("");
       setReason("");

@@ -8,7 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { X } from "lucide-react";
-import { insertMutation, updateMutation } from "@/lib/migrate-mutation";
+import { insertMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { assignWorker, checkRemoved } from "@/lib/client-assignments";
+import { reportSaveError } from "@/lib/form-feedback";
 
 interface Props {
   open: boolean;
@@ -45,31 +47,51 @@ export default function AssignWorkerDialog({ open, onOpenChange, clientId }: Pro
     enabled: !!clientId,
   });
 
+  // Assigning someone who was removed before re-activates their ended assignment (one row per client and worker).
   const assign = useMutation({
-    mutationFn: async () => {
-      await insertMutation("client_assignments", {
-        tenant_id: tenantId!,
-        client_id: clientId,
-        employee_id: selectedEmployee,
-        assigned_by: user?.id,
-      }, { tenantId: tenantId!, userId: user?.id });
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["client_assignments"] });
-      toast.success("Worker assigned");
+    mutationFn: async () => assignWorker({
+      findExisting: async () => {
+        const { data, error } = await supabase.from("client_assignments").select("id, is_active")
+          .eq("client_id", clientId).eq("employee_id", selectedEmployee).maybeSingle();
+        if (error) throw error;
+        return data;
+      },
+      reactivate: async (id) => {
+        const rows = await migrateMutation<{ id: string }[]>("client_assignments", "update",
+          { is_active: true, assigned_by: user?.id ?? null, updated_at: new Date().toISOString() },
+          { id, select: "id", tenantId: tenantId!, userId: user?.id });
+        return rows?.length ?? 0;
+      },
+      insert: async () => {
+        await insertMutation("client_assignments", {
+          tenant_id: tenantId!,
+          client_id: clientId,
+          employee_id: selectedEmployee,
+          assigned_by: user?.id,
+        }, { tenantId: tenantId!, userId: user?.id });
+      },
+    }),
+    onSuccess: (outcome) => {
+      if (outcome === "already_assigned") toast.info("Worker already assigned");
+      else toast.success(outcome === "reassigned" ? "Worker assigned again" : "Worker assigned");
       setSelectedEmployee("");
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "worker assignment", verb: "save" }),
+    // the list is refreshed whatever happened, so a stale row does not linger after a refusal
+    onSettled: () => qc.invalidateQueries({ queryKey: ["client_assignments"] }),
   });
 
   const unassign = useMutation({
     mutationFn: async (assignmentId: string) => {
-      await updateMutation("client_assignments", assignmentId, { is_active: false }, { tenantId: tenantId!, userId: user?.id });
+      // only an active assignment is ended: 0 rows means it had already ended or the caller may not change it
+      const rows = await migrateMutation<{ id: string }[]>("client_assignments", "update",
+        { is_active: false, updated_at: new Date().toISOString() },
+        { id: assignmentId, match: { is_active: true }, select: "id", tenantId: tenantId!, userId: user?.id });
+      checkRemoved(rows?.length ?? 0);
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["client_assignments"] });
-      toast.success("Worker removed");
-    },
+    onSuccess: () => toast.success("Worker removed"),
+    onError: (e) => reportSaveError(e, { entity: "worker assignment", verb: "remove" }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["client_assignments"] }),
   });
 
   const assignedIds = currentAssignments.map((a: any) => a.employee_id);
@@ -131,8 +153,18 @@ export default function AssignWorkerDialog({ open, onOpenChange, clientId }: Pro
               {currentAssignments.map((a: any) => (
                 <div key={a.id} className="flex items-center justify-between rounded-md border p-2">
                   <span className="text-sm">{(a as any).employees?.full_name}</span>
-                  <Button variant="ghost" size="icon" onClick={() => unassign.mutate(a.id)}>
-                    <X className="h-4 w-4" />
+                  <Button variant="ghost" size="icon" disabled={unassign.isPending}
+                    aria-label={`Remove ${a.employees?.full_name ?? "this worker"} from this client`}
+                    title={`Remove ${a.employees?.full_name ?? "this worker"}`}
+                    onClick={() => {
+                      // R06: ending the assignment also takes them off the child's early childhood team.
+                      const ec = a.is_key_worker
+                        ? " They are the child's key worker: ending this also ends that role and takes them off the early childhood team."
+                        : a.discipline ? " This also takes them off the child's early childhood team." : "";
+                      if (ec && !window.confirm(`Remove ${a.employees?.full_name ?? "this worker"} from this client?${ec}`)) return;
+                      unassign.mutate(a.id);
+                    }}>
+                    <X className="h-4 w-4" aria-hidden />
                   </Button>
                 </div>
               ))}

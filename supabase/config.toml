@@ -8,6 +8,8 @@ project_id = "vdvjthiuabourrnhmgjr"
     verify_jwt = false
   [functions.sitemap-xml]
     verify_jwt = false
+  [functions.calendar-feed]
+    verify_jwt = false
   [functions.family-portal-chat]
     verify_jwt = false
   [functions.compliance-doc-download]
@@ -140,6 +142,10 @@ project_id = "vdvjthiuabourrnhmgjr"
   # usign routes (provision-key, send, verify) require an authed caller. Do not flip this off. The
   # external-signer routes are the separate `usign-public` function (verify_jwt = false).
   [functions.usign]
+    verify_jwt = true
+  # Retired one-off (EDGE1): answers 410 Gone to every request. The gateway still verifies the JWT, so a request
+  # with no token or an invalid one is refused before it (the anon key is a valid JWT and gets the 410).
+  [functions.usign-provision-once]
     verify_jwt = true
 
 # Auth policy pinned in code (was dashboard-only/unversioned — ISO A.8.5, audit item 44).

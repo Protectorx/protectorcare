@@ -16,9 +16,10 @@ import { join } from "node:path";
  * future migration from silently re-opening the anon RPC surface that the
  * remediation (docs/security/security-definer-triage.md) just closed.
  *
- * Runs only when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are present (CI secrets
- * pointing at a *test/staging* project that has the remediation migrations applied).
- * Locally, without secrets, it self-skips — same pattern as cross-tenant-rls.test.ts.
+ * Runs only when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are present (pointing at a
+ * *test/staging* project that has the remediation migrations applied). Without them it
+ * self-skips — same pattern as cross-tenant-rls.test.ts. No CI job sets them since the
+ * test project was retired (docs/security/ci-security-scanning.md).
  *
  * The same checks run on every pull request, on a database built from that branch's own migrations, as
  * supabase/tests/security_catalogue_gate_regression.sql. That suite holds the allowlists; this file reads them from

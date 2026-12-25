@@ -85,7 +85,11 @@ export function checkInMessage(r: CheckInResult): string | null {
 export function workerMobileError(e: unknown): string {
   const msg = e instanceof Error ? e.message : typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e ?? "");
   if (msg.startsWith("compliance_blocked:")) return `You can't start shifts right now: ${msg.slice("compliance_blocked:".length)}. Contact your coordinator.`;
-  if (msg === "location_required") return "Turn on location to check in — this client's visits are checked against their address.";
+  // SEC7A2: one open record at a time (but for a group activity's); the server names the open shift.
+  if (msg.startsWith("checked_in_elsewhere:")) {
+    return `You're still checked in to another shift (${msg.slice("checked_in_elsewhere:".length)}). Clock out of it first, or ask the office to close it.`;
+  }
+  if (msg === "location_required") return "Turn on location to check in — check-in needs your location, and it's recorded with the check-in.";
   if (msg.startsWith("outside_geofence:")) {
     const [, dist, radius] = msg.split(":");
     return `You're ${dist} m from the client's address — check-in works within ${radius} m.`;
@@ -112,6 +116,17 @@ export function workerMobileError(e: unknown): string {
     email_in_use: "that email belongs to another worker",
     onboarding_closed: "onboarding has closed",
     no_account: "This needs a staff login linked to your worker record. Ask your manager to set one up.",
+    manual_entries_pending: "A manual entry for this week is waiting for your manager. You can submit once it has been reviewed.",
+    already_approved: "This week has already been approved.",
+    week_not_finished: "You can submit this week once it is over.",
+    attendance_open: "You're still checked in to a shift this week. Check out first, then submit.",
+    nothing_to_submit: "There is nothing to submit for this week.",
+    week_already_submitted: "That week has already been submitted. Ask your manager to return it if something is missing.",
+    manual_entry_window: "Manual entries can go back 28 days at most. For anything older, ask your manager.",
+    overlapping_entry: "That time overlaps another entry on the same day.",
+    invalid_times: "Check the start and end times (at most 16 hours).",
+    invalid_week: "Choose a week starting on a Monday.",
+    not_available_in_subcontractor_space: "This part of the app is for PRTCAS staff. As a subcontractor's worker, ask your employer.",
     "Invalid or expired session": "Your session has ended — sign in again.",
     "No open attendance to clock out": "You haven't checked in to this shift yet.",
   };

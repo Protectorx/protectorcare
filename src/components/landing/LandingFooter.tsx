@@ -51,7 +51,7 @@ export function LandingFooter() {
           </div>
         </div>
         <div className="mt-10 pt-6 border-t text-center text-xs text-muted-foreground">
-          © {new Date().getFullYear()} ProtectorCare. All rights reserved.
+          © {new Date().getFullYear()} Protector &amp; Care Advocacy Services Pty Ltd (ProtectorCare). All rights reserved.
         </div>
       </div>
     </footer>

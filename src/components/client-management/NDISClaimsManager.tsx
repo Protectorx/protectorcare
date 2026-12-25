@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -21,7 +22,7 @@ import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { getClientsNdis } from "@/lib/client-pii";
 import {
   validateBatch, generateBulkCsv, parsePaymentOutcomes, bulkRowFromClaim, NDIA_BULK_COLUMNS, CLAIM_TYPES,
-  type NdisClaimRow, type RowValidationResult,
+  type NdisClaimRow, type RowValidationResult, type PriceGuideMap,
 } from "@/lib/ndis-bulk-claim";
 import {
   loadCurrentPriceGuide, loadProviderProfile, logClaimEvent, deriveClaimReference, previewClaimPricingRegion,
@@ -34,6 +35,7 @@ import { RATES } from "@/lib/rates-engine";
 import { autoSplitClaimRange } from "@/lib/funding-periods";
 import { deriveGstCode, groupRejections, mapRejection } from "@/lib/claim-rejection-map";
 import ClaimGateSettings from "@/components/client-management/ClaimGateSettings";
+import { NdiaSendingNote } from "@/components/client-management/NdiaSendingNote";
 import { SUPPORT_ITEM_RE, firstLimit, prefillForLimit, registrationLimitNote, type PriceLimit } from "@/lib/ndis-price-limit";
 import { ClaimDeadlineBadge } from "@/components/finance/ClaimDeadlineBadge";
 import { useClaimAgeing, useOrgClaimWindowDays } from "@/hooks/use-claim-ageing";
@@ -67,7 +69,10 @@ export default function NDISClaimsManager() {
   const [bulkBusy, setBulkBusy] = useState(false);
   // The organisation's NDIS registration number and ABN the open bulk file was built with (for its notices).
   const [bulkProvider, setBulkProvider] = useState<{ registrationNumber: string; abn: string } | null>(null);
-  const today = new Date().toISOString().slice(0, 10);
+  // Claims already in a file (awaiting their outcome) are left out unless the user chooses, claim by claim, to send
+  // them again.
+  const [bulkGuide, setBulkGuide] = useState<PriceGuideMap | null>(null);
+  const today = orgToday();
   // Claim deadlines count from the local date (the UTC date is still yesterday on an Australian morning).
   const deadlineToday = localIsoDate();
   const orgWindowDays = useOrgClaimWindowDays();
@@ -357,17 +362,31 @@ export default function NDISClaimsManager() {
         if (vErr) throw new Error(`Couldn't read the NDIS number on claim ${c.claim_reference ?? c.id}: ${vErr.message}`);
         if (v) claimNdis[c.id] = v;
       }
+      // When each draft was last put in a file (the server writes these 'exported' events), so a claim sent before is
+      // shown as such, with the date, even if its payment status was cleared since.
+      const lastExport: Record<string, string> = {};
+      const draftIds = drafts.map((c) => String(c.id));
+      for (let i = 0; i < draftIds.length; i += 150) {
+        const { data: evs, error: evErr } = await dbUntyped.from("ndis_claim_events")
+          .select("claim_id, created_at").eq("event_type", "exported").in("claim_id", draftIds.slice(i, i + 150));
+        if (evErr) throw new Error(`Couldn't read which claims were already sent: ${evErr.message}`);
+        for (const e of (evs ?? []) as Array<{ claim_id: string; created_at: string }>) {
+          if (!lastExport[e.claim_id] || e.created_at > lastExport[e.claim_id]) lastExport[e.claim_id] = e.created_at;
+        }
+      }
       // Each row is checked against the cap for the claim's own price region (bulkRowFromClaim).
       const rows: Array<NdisClaimRow & { _claimId: string }> = drafts.map((c: any) => bulkRowFromClaim(c, {
         registrationNumber: provider.registrationNumber,
         abn: provider.abn,
         ndisNumber: claimNdis[c.id] || ndisByClient[c.client_id] || "",
         claimReference: c.claim_reference || deriveClaimReference(c.id),
+        lastExportedAt: lastExport[c.id] ?? null,
       }));
       const { results } = validateBatch(rows, priceGuide);
       setBulkRows(rows);
       setBulkResults(results);
       setBulkProvider(provider);
+      setBulkGuide(priceGuide);
       setBulkOpen(true);
       // Log a 'validated' event per row (best-effort).
       rows.forEach((r, i) => logClaimEvent(tenant.id, user?.id ?? null, {
@@ -383,6 +402,14 @@ export default function NDISClaimsManager() {
     }
   };
 
+  // Choosing to send one claim again (one already in a file that was never lodged) re-checks the rows.
+  const chooseResend = (index: number, on: boolean) => {
+    if (!bulkGuide) return;
+    const rows = bulkRows.map((r, i) => (i === index && r.alreadyExported === "pending" ? { ...r, resend: on } : r));
+    setBulkRows(rows);
+    setBulkResults(validateBatch(rows, bulkGuide).results);
+  };
+
   // Export the NDIA bulk CSV for VALID rows only; persist claim_reference + mark
   // exported; log an 'exported' event per claim.
   const exportBulkCsv = async () => {
@@ -392,7 +419,7 @@ export default function NDISClaimsManager() {
     if (validRows.length === 0) { toast.error("No valid rows to export"); return; }
     setBulkBusy(true);
     try {
-      // Mark the claims exported FIRST, on the server, in one call (mark_ndis_claims_exported, 20261223233900): it
+      // Mark the claims exported FIRST, on the server, in one call (mark_ndis_claims_exported, 20261224211200): it
       // marks each claim it can and logs its 'exported' event, and reports the ones it refused (the claim gate, for
       // instance a claim priced for a registration group no longer on record, or not a draft of this organisation).
       // The file then holds only the claims the server accepted: a refused claim stays a draft and is not sent.
@@ -410,6 +437,9 @@ export default function NDISClaimsManager() {
           gst_code: r.gstCode,
           claim_type: r.claimType || null,
           abn: r.abn || null,
+          // Only on a claim already in a file that the user chose to send again, naming the export they saw; the
+          // server refuses it otherwise, and if the claim was sent again since.
+          ...(r.alreadyExported === "pending" && r.resend ? { resend: true, resend_of: r.lastExportedAt ?? null } : {}),
         })),
       });
       qc.invalidateQueries({ queryKey: ["ndis-claims"] });
@@ -429,7 +459,7 @@ export default function NDISClaimsManager() {
       const a = document.createElement("a");
       a.href = url;
       // NDIA rejects filenames over 20 characters — "bpr-YYYYMMDD.csv" is 16.
-      a.download = `bpr-${new Date().toISOString().split("T")[0].replace(/-/g, "")}.csv`;
+      a.download = `bpr-${orgToday().replace(/-/g, "")}.csv`;
       a.click();
       URL.revokeObjectURL(url);
       if (refused.length > 0) {
@@ -619,11 +649,11 @@ export default function NDISClaimsManager() {
           </Button>
           {/* Direct PRODA (B2B) lodgement is not offered: it needs Services Australia software-vendor
               registration, which ProtectorCare does not hold yet, so the submit-proda-claims function
-              can only answer vendor_registration_required. Claims are lodged with the Bulk Claim CSV
-              in the myplace provider portal, and outcomes come back through Import Outcome. */}
-          <span className="text-xs text-muted-foreground self-center max-w-[16rem]" title="Direct PRODA lodgement needs Services Australia software-vendor registration, which is not in place yet.">
-            Lodge via Bulk Claim CSV in myplace — direct PRODA submission isn't available yet.
-          </span>
+              can only answer vendor_registration_required, and it refuses outright while the
+              organisation's "Send claims to NDIA from the app" setting is off (PRODA1). Claims are lodged
+              with the Bulk Claim CSV in the myplace provider portal, and outcomes come back through
+              Import Outcome. */}
+          <NdiaSendingNote />
           <ClaimGateSettings />
         </div>
         <Dialog open={open} onOpenChange={setOpen}>
@@ -816,6 +846,15 @@ export default function NDISClaimsManager() {
                     missing ABN details among the reasons it rejects claims.
                   </p>
                 )}
+                {bulkRows.some((r) => r.alreadyExported === "pending") && (
+                  <div className="rounded-md border border-warning/30 bg-warning/10 p-2.5 text-xs space-y-1.5" data-testid="bulk-resend">
+                    <p>
+                      {bulkRows.filter((r) => r.alreadyExported === "pending").length} claim(s) are already in a bulk claim file and
+                      awaiting their outcome, so they are left out: sending them again could claim them from the NDIA twice.
+                      Tick &quot;Send again&quot; on a claim only if the file it went in was never lodged with the NDIA.
+                    </p>
+                  </div>
+                )}
                 <div className="flex items-center gap-3 text-sm">
                   <span className="flex items-center gap-1 text-success"><CheckCircle2 className="h-4 w-4" /> {validCount} valid</span>
                   {invalidCount > 0 && <span className="flex items-center gap-1 text-destructive"><AlertTriangle className="h-4 w-4" /> {invalidCount} with errors</span>}
@@ -846,6 +885,13 @@ export default function NDISClaimsManager() {
                                 <div className="text-xs text-destructive">
                                   {r.errors.map((e, i) => <div key={i}>{e.field}: {e.message}</div>)}
                                 </div>
+                              )}
+                              {row.alreadyExported === "pending" && (
+                                <label className="mt-1 flex items-center gap-1.5 text-xs">
+                                  <Checkbox checked={!!row.resend} onCheckedChange={(v) => chooseResend(r.index, v === true)}
+                                    aria-label={`Send ${row.claimReference} again`} />
+                                  <span>Send again{row.lastExportedAt ? ` (sent ${new Date(row.lastExportedAt).toLocaleString("en-AU")})` : ""}</span>
+                                </label>
                               )}
                             </TableCell>
                           </TableRow>
@@ -907,6 +953,12 @@ export default function NDISClaimsManager() {
                   <TableCell className="text-right font-semibold">${Number(c.total).toFixed(2)}</TableCell>
                   <TableCell>
                     <Badge variant={statusColors[c.status] as any || "secondary"}>{c.status}</Badge>
+                    {c.status === "draft" && c.payment_status === "pending" && (
+                      <Badge variant="outline" className="ml-1" title="In a bulk claim file, awaiting its outcome">exported</Badge>
+                    )}
+                    {c.status === "draft" && c.payment_status && c.payment_status !== "pending" && (
+                      <Badge variant="outline" className="ml-1" title={`Sent; outcome: ${c.payment_status}`}>sent: {String(c.payment_status)}</Badge>
+                    )}
                   </TableCell>
                   <TableCell>
                     {(() => {

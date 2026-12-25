@@ -16,6 +16,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Button } from "@/components/ui/button";
 import { getModulesByCategory, MODULE_REGISTRY, type ModuleCategory } from "@/lib/modules";
 import { useAuth } from "@/contexts/AuthContext";
+import { routeAdmits } from "@/lib/route-roles";
 import { useTenantModules } from "@/hooks/use-tenant-modules";
 import { useComplianceDocsAccess } from "@/hooks/useComplianceDocsAccess";
 import { SegmentSwitcher } from "@/components/SegmentSwitcher";
@@ -398,13 +399,19 @@ export function AppSidebar() {
   // Provider Operations (a tenant's manager): the design's plan-gated provider sidebar.
   const isProviderOps = !devBypass && !isReadOnly && !isWorkerOnly && roles.includes("manager") && !isAdmin && !isPlatformRole && !isEntityMember;
 
+  // A link is shown only when its route admits one of the login's roles (App.tsx's route gates, in route-roles.ts):
+  // otherwise it would send a viewer or a login without a role straight back to their home (Q14). Live auditors
+  // open every route read-only, and the dev bypass sees everything.
+  const opensFor = (route: string) => isReadOnly || devBypass || routeAdmits(route, roles);
+
   // A subcontractor's sidebar is exactly the design's list: its own workspace sections only.
   const fixedLinksFor = (group: GroupKey, lead: boolean) =>
     FIXED_LINKS.filter((l) => l.group === group && !!l.lead === lead)
       .filter((l) => l.show(navCtx))
       .filter((l) => !navCtx.isSubcontractor || l.id.startsWith("sub-"))
       .filter((l) => !l.prtcasOnly || prtcasView)
-      .map((l) => (l.id === "engaged" ? { ...l, route: engagedRoute } : l));
+      .map((l) => (l.id === "engaged" ? { ...l, route: engagedRoute } : l))
+      .filter((l) => opensFor(l.route));
 
   // Groups whose routes are all gated to MANAGER_ROLES. Hide them entirely from
   // non-manager staff (e.g. viewers) so they don't see links that would just
@@ -462,7 +469,8 @@ export function AppSidebar() {
       // Compliance/legal-docs store: registered-provider tenant admins only.
       .filter((m) => m.id !== "compliance-docs" || canSeeComplianceDocs || devBypass)
       .filter((m) => !isWorkerOnly || WORKER_ALLOWED_IDS.has(m.id))
-      .filter((m) => tileMatchesRouteGate(m.id));
+      .filter((m) => tileMatchesRouteGate(m.id))
+      .filter((m) => opensFor(m.route));
     const lead = fixedLinksFor(group.key, true);
     const trail = fixedLinksFor(group.key, false);
     if (lead.length + modules.length + trail.length === 0) return null;
@@ -582,6 +590,7 @@ export function AppSidebar() {
                 {TENANT_QUICK_LINKS
                   .filter((item) => isAdmin || !ADMIN_ONLY_QUICK_LINKS.has(item.id))
                   .filter((item) => tenant?.is_platform || !PLATFORM_ONLY_QUICK_LINKS.has(item.id))
+                  .filter((item) => opensFor(item.route))
                   .map((item) => (
                     <SidebarMenuItem key={item.id}>
                       <SidebarMenuButton asChild>

@@ -1,3 +1,4 @@
+import { orgDaysFromToday, orgToday } from "@/lib/org-date";
 import { supabase } from "@/integrations/supabase/client";
 import { dbUntyped } from "@/integrations/supabase/db";
 
@@ -20,15 +21,14 @@ export async function getExpiringDocuments(
   tenantId: string,
   daysAhead: number = 30
 ): Promise<ExpiringDocument[]> {
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() + daysAhead);
+  const cutoff = orgDaysFromToday(daysAhead);
 
   const { data } = await dbUntyped
     .from("document_compliance")
     .select("*, employees(full_name)")
     .eq("tenant_id", tenantId)
     .eq("status", "valid")
-    .lte("expiry_date", cutoff.toISOString().split("T")[0])
+    .lte("expiry_date", cutoff)
     .order("expiry_date", { ascending: true });
 
   if (!data) return [];
@@ -61,7 +61,7 @@ export async function hasBlockingExpiredDocuments(
   tenantId: string,
   employeeId: string
 ): Promise<{ blocked: boolean; expiredDocs: string[] }> {
-  const todayStr = new Date().toISOString().split("T")[0];
+  const todayStr = orgToday();
 
   const { data } = await dbUntyped
     .from("document_compliance")
@@ -84,7 +84,7 @@ export async function hasBlockingExpiredDocuments(
  * Call periodically (e.g., daily via cron).
  */
 export async function updateExpiredDocuments(tenantId: string) {
-  const todayStr = new Date().toISOString().split("T")[0];
+  const todayStr = orgToday();
 
   await dbUntyped
     .from("document_compliance")

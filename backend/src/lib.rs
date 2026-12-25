@@ -32,6 +32,7 @@ mod statement_email;
 pub mod storage;
 mod storage_path;
 mod templates;
+pub mod throttle;
 mod tracked_email;
 pub mod webhooks;
 mod worker_auth;
@@ -66,6 +67,8 @@ pub struct AppState {
     pub(crate) rest_slots: Arc<Semaphore>,
     pub(crate) rest_slots_anon: Arc<Semaphore>,
     pub(crate) rate_limiter: Arc<functions::RateLimiter>,
+    /// The request limits' buckets (`throttle`).
+    pub(crate) request_limits: Arc<throttle::Throttle>,
     /// The public sitemap as last built, and until when it is served.
     pub(crate) sitemap: Arc<tokio::sync::Mutex<Option<(std::time::Instant, String)>>>,
     /// The public NDIS price list (`ndis-price-catalogue`) as last built, and until when it is served.
@@ -146,6 +149,7 @@ impl AppState {
             rest_slots: Arc::new(Semaphore::new(rest::MAX_IN_FLIGHT_SIGNED_IN)),
             rest_slots_anon: Arc::new(Semaphore::new(rest::MAX_IN_FLIGHT_ANON)),
             rate_limiter: Arc::default(),
+            request_limits: Arc::default(),
             sitemap: Arc::default(),
             price_catalogue: Arc::default(),
             shutting_down: Arc::default(),
@@ -343,15 +347,43 @@ pub fn app(state: AppState) -> axum::Router {
         .expose_headers([
             HeaderName::from_static("content-range"),
             HeaderName::from_static("range-unit"),
+            // when a refused request may be tried again (`throttle`)
+            HeaderName::from_static("retry-after"),
         ]);
     routes::router()
         .fallback(routes::not_found)
+        // inside CORS, so a refusal carries the CORS headers and the browser can read it
+        .layer(axum::middleware::from_fn_with_state(state.clone(), throttle::layer))
         .with_state(state)
         .layer(cors)
-        // The path only, never the query: links to files and the bounce endpoint carry a secret there.
+        // The path only, never the query: links to files and the bounce endpoint carry a secret there. A calendar
+        // feed carries its token in the path, so that part is redacted (loggable_path).
         .layer(
             tower_http::trace::TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
-                tracing::debug_span!("request", method = %request.method(), path = request.uri().path())
+                tracing::debug_span!("request", method = %request.method(), path = %loggable_path(request.uri().path()))
             }),
         )
+}
+
+/// A request path safe to log: a calendar feed's token (`/functions/v1/calendar-feed/<token>`) is replaced.
+pub(crate) fn loggable_path(path: &str) -> std::borrow::Cow<'_, str> {
+    const FEED: &str = "/calendar-feed/";
+    match path.find(FEED) {
+        Some(i) => format!("{}{}<token>", &path[..i], FEED).into(),
+        None => path.into(),
+    }
+}
+
+#[cfg(test)]
+mod loggable_path_tests {
+    use super::loggable_path;
+
+    #[test]
+    fn a_calendar_feed_token_never_reaches_the_log() {
+        assert_eq!(
+            loggable_path("/functions/v1/calendar-feed/pcf_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.ics"),
+            "/functions/v1/calendar-feed/<token>"
+        );
+        assert_eq!(loggable_path("/rest/v1/clients"), "/rest/v1/clients");
+    }
 }

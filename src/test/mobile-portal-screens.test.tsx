@@ -7,6 +7,10 @@ import type { PortalContext } from "@/lib/mobile-portal";
 
 let ctx: PortalContext;
 vi.mock("@/components/mobile/PortalLayout", () => ({ usePortal: () => ctx }));
+// The banning order line on a visit card (C18) has its own tests (platform-banning-orders.test.tsx).
+vi.mock("@/components/WorkerBanningChecks", () => ({ default: ({ shiftId }: { shiftId: string }) => <span data-testid="banning">{shiftId}</span> }));
+// The credentials line (C19) has its own tests (platform-worker-credentials.test.tsx).
+vi.mock("@/components/WorkerCredentials", () => ({ default: ({ shiftId }: { shiftId: string }) => <span data-testid="credentials">{shiftId}</span> }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { email: "sarah@example.test" }, tenantId: "t1", signOut: vi.fn() }) }));
 
 const today = "2026-08-12";
@@ -31,6 +35,9 @@ let budgetNow: unknown = budget;
 let sahNow: unknown[] = [];
 const ok = <T,>(data: T) => ({ data, isLoading: false, isError: false, refetch: vi.fn() });
 const action = { mutate: vi.fn(), isPending: false };
+// P11's calendar link card and video-call list fetch on their own (tested in calendar-feed.test.tsx); stubbed here
+vi.mock("@/components/calendar/TelehealthLinks", () => ({ TelehealthLinks: () => null }));
+vi.mock("@/components/calendar/CalendarFeedCard", () => ({ CalendarFeedCard: () => null }));
 vi.mock("@/hooks/use-mobile-portal", () => ({
   usePortalHome: () => ok(home),
   usePortalNotes: () => ok([{ id: "n1", created_at: "2026-08-08T03:00:00Z", date: "2026-08-08", start: "13:00:00", end: "16:00:00", checked_in_at: null, checked_out_at: null, service: "Daily activities", worker: "Alice Johnson", text: "Practised the bus route." }]),
@@ -65,6 +72,10 @@ describe("participant screens", () => {
     expect(screen.getByText("Plan at a glance")).toBeTruthy();
     expect(screen.getAllByText("Cancel visit").length).toBe(2);
     expect(screen.queryByText(/AI/)).toBeNull();
+    // C18: the banning order results are shown with the worker on the visits
+    expect(screen.getAllByTestId("banning").length).toBeGreaterThan(0);
+    // C19: and the worker's clearance and credentials
+    expect(screen.getAllByTestId("credentials").length).toBe(screen.getAllByTestId("banning").length);
   });
   it("budget: invoice to approve", () => {
     budgetNow = budget; sahNow = [];

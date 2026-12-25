@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { useCheckIn, useShift } from "@/hooks/use-worker-mobile";
+import { ClientRisksCard } from "@/components/mobile/ClientRisksCard";
 import { distanceLabel, metresBetween, t12 } from "@/lib/worker-shift";
 import { LoadError } from "@/components/mobile/ds";
 import { ShiftAlerts } from "@/components/mobile/ShiftAlerts";
@@ -59,7 +60,9 @@ export default function CheckIn() {
   const here = fix && typeof fix === "object" ? fix : null;
   const dist = fenced && here ? metresBetween(here, { lat: c.lat!, lng: c.lng! }) : null;
   const inside = !fenced || (dist != null && dist <= radius);
-  const addrShort = c.address_short ?? c.address ?? "the service address";
+  // The support may happen away from the participant's address (#182): then there is no pin to fence on.
+  const elsewhere = shift.service_place ?? null;
+  const addrShort = elsewhere ?? c.address_short ?? c.address ?? "the service address";
 
   // Worker dot: 75 px on the map = the geofence radius; clamp to the map edges when far away.
   let dot = { left: "78%", top: "18%" };
@@ -73,13 +76,22 @@ export default function CheckIn() {
     dot = { left: "calc(50% + 24px)", top: "calc(50% - 30px)" };
   }
 
-  const geoTitle = !fenced ? "Ready to check in"
+  // Away from the participant's address the location isn't fenced, but it is still required (and recorded).
+  const needsFix = fenced || !!elsewhere;
+  const geoTitle = elsewhere ? (here ? "Ready to check in" : fix === "denied" ? "Turn on location" : fix === "unavailable" ? "Location unavailable" : "Finding your location…")
+    : !fenced ? "Ready to check in"
     : fix === "denied" ? "Turn on location"
     : fix === "unavailable" ? "Location unavailable"
     : !here ? "Finding your location…"
     : inside ? "You’ve arrived" : "Outside service area";
-  const geoTag = !fenced ? "No geofence" : dist == null ? "Locating" : inside ? `Within ${radius} m` : `${distanceLabel(dist)} away`;
-  const geoBody = !fenced
+  const geoTag = elsewhere ? "Support location" : !fenced ? "No geofence" : dist == null ? "Locating" : inside ? `Within ${radius} m` : `${distanceLabel(dist)} away`;
+  const geoBody = elsewhere
+    ? (here || !fix
+      ? `This support happens in ${elsewhere}, not at ${c.first ?? "the client"}’s home address, so location isn’t checked against a pin. It’s recorded at check-in and check-out.`
+      : fix === "denied"
+        ? `This support happens in ${elsewhere}. Check-in needs your location, which is recorded with it. Allow location for this app in your phone’s settings.`
+        : `This support happens in ${elsewhere}. Check-in needs your location, which is recorded with it, and the phone can’t find it right now. Try again outside or by a window.`)
+    : !fenced
     ? "This client has no service-address pin, so location isn’t checked. It’s recorded at check-in and check-out."
     : fix === "denied" ? `Check-in needs your location for ${c.first ?? "the client"}’s service address. Allow location for this app in your phone’s settings.`
     : inside && here ? `Location verified against ${c.first ?? "the client"}’s service address. You can check in now.`
@@ -120,12 +132,14 @@ export default function CheckIn() {
         )}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
           <div style={{ fontFamily: "var(--font-heading)", fontWeight: 700, fontSize: 18 }}>{geoTitle}</div>
-          <span className={`tag ${inside && (here || !fenced) ? "tag-accent" : "tag-outline"}`}>{geoTag}</span>
+          <span className={`tag ${inside && (here || !needsFix) ? "tag-accent" : "tag-outline"}`}>{geoTag}</span>
         </div>
         <div style={{ fontSize: 13, color: "var(--color-neutral-700)", marginTop: 6, lineHeight: 1.5 }}>{geoBody}</div>
+        {/* read the client's risks and controls before going in */}
+        <ClientRisksCard shiftId={shift.id} first={c.first} stage="before" />
         <div style={{ marginTop: "auto", paddingTop: 16, paddingBottom: "env(safe-area-inset-bottom)" }}>
           <button className="btn btn-primary btn-block" onClick={doCheckIn}
-            disabled={!inside || (fenced && !here) || needsRead || checkIn.isPending} style={{ minHeight: 52 }}>
+            disabled={!inside || (needsFix && !here) || needsRead || checkIn.isPending} style={{ minHeight: 52 }}>
             {checkIn.isPending ? "Checking in…" : needsRead ? "Read the critical alerts first" : `Check in — ${t12(shift.start_time)} shift`}
           </button>
         </div>

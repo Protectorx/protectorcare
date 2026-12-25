@@ -8,6 +8,7 @@
 // With no open invoice it falls back to the billing portal.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { getStripe } from "../_shared/stripe.ts";
+import { appUrlOrResponse } from "../_shared/app-url.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -62,7 +63,10 @@ export async function handler(req: Request): Promise<Response> {
     }
   }
 
-  const origin = Deno.env.get("PUBLIC_SITE_ORIGIN") || req.headers.get("origin") || "https://prtcas.com.au";
+  // Stripe returns the admin to the app (the APP_URL secret; no fallback, and not the caller's Origin header:
+  // board task CFG2).
+  const origin = appUrlOrResponse(corsHeaders);
+  if (origin instanceof Response) return origin;
   const session = await getStripe().billingPortal.sessions.create({
     customer: sub.stripe_customer_id as string,
     return_url: `${origin}/settings/subscription`,

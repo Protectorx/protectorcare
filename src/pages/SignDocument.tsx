@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
@@ -105,7 +106,7 @@ export default function SignDocument() {
 
   const buildFieldValue = (f: Field): string => {
     if (f.field_type === "signature" || f.field_type === "initial") return signature ?? "";
-    if (f.field_type === "date") return values[f.id] || new Date().toISOString().slice(0, 10);
+    if (f.field_type === "date") return values[f.id] || orgToday();
     if (f.field_type === "checkbox") return values[f.id] === "true" ? "true" : "";
     return values[f.id] ?? "";
   };
@@ -210,7 +211,7 @@ export default function SignDocument() {
                       style={{ left: `${f.pos_x * 100}%`, top: `${f.pos_y * 100}%`, width: `${f.width * 100}%`, height: `${f.height * 100}%` }}>
                       {(f.field_type === "signature" || f.field_type === "initial") && signature
                         ? <img src={signature} alt="sig" className="max-h-full max-w-full" />
-                        : f.field_type === "date" ? new Date().toISOString().slice(0, 10)
+                        : f.field_type === "date" ? orgToday()
                         : <span className="px-1">{f.field_type}</span>}
                     </div>
                   );

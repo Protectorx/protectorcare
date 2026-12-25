@@ -1,9 +1,10 @@
 // Employee file → Documents: the worker's other documents (document_compliance), including what they
-// uploaded from the phone. A worker's upload is "Awaiting check" until a manager opens it and ticks it
-// off (verify_document_compliance). Opening goes through print-document, which signs the stored file
+// uploaded from the phone. A worker's upload is "Awaiting check" until office staff open it and record how they
+// checked it (verify_document_compliance; participants see a credential as checked only after that, C19). Opening goes through print-document, which signs the stored file
 // and logs the access. A load error is shown as an error, never as "no documents".
+import { orgToday } from "@/lib/org-date";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileText, Loader2, CheckCircle2 } from "lucide-react";
+import { FileText, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { dbUntyped } from "@/integrations/supabase/db";
@@ -14,17 +15,23 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { usePrintDocument } from "@/hooks/use-print-document";
 import { docLabel } from "@/lib/compliance-docs";
+import { CredentialCheckControl } from "@/components/employees/CredentialCheckControl";
+import { credentialCheckError, type StaffCheckMethod } from "@/lib/credentials";
 import { DOCUMENT_COMPLIANCE_BUCKETS, WORKER_DOCUMENT_TYPES } from "../../../supabase/functions/_shared/worker-document";
 import { useLayaDecisions } from "@/hooks/use-laya";
 import { decisionState, latestBySource, pct, type LayaDecision } from "@/lib/laya";
 
 interface DocRow {
   id: string; document_type: string; document_name: string; expiry_date: string | null; issued_date: string | null;
-  file_path: string | null; file_bucket: string | null; status: string | null; source: string | null; verified_at: string | null; created_at: string;
+  file_path: string | null; file_bucket: string | null; status: string | null; source: string | null; verified_at: string | null; verification_method: string | null; created_at: string; updated_at: string;
 }
 interface ScanRow { bucket: string; path: string; scan_status: string }
 const scanKey = (bucket: string | null, path: string) => `${bucket || "compliance-docs"}|${path}`;
 
+const localToday = () => {
+  const n = new Date();
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`;
+};
 const fmt = (d: string | null) => (d ? new Date(d).toLocaleDateString("en-AU", { day: "2-digit", month: "short", year: "numeric" }) : "—");
 const typeLabel = (t: string) => WORKER_DOCUMENT_TYPES.find(([k]) => k === t)?.[1] ?? docLabel(t).replace(/_/g, " ");
 
@@ -50,7 +57,7 @@ export function EmployeeDocumentsTab({ employeeId }: { employeeId: string }) {
     queryKey: ["employee-documents", employeeId],
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("document_compliance")
-        .select("id, document_type, document_name, expiry_date, issued_date, file_path, file_bucket, status, source, verified_at, created_at")
+        .select("id, document_type, document_name, expiry_date, issued_date, file_path, file_bucket, status, source, verified_at, verification_method, created_at, updated_at")
         .eq("employee_id", employeeId).order("created_at", { ascending: false });
       if (error) throw error;
       const rows = (data ?? []) as DocRow[];
@@ -69,12 +76,13 @@ export function EmployeeDocumentsTab({ employeeId }: { employeeId: string }) {
   const laya = useLayaDecisions("document_compliance", docs.data?.rows.map((r) => r.id) ?? []);
   const layaBy = latestBySource(laya.data ?? []);
   const verify = useMutation({
-    mutationFn: async (id: string) => {
-      const { error } = await supabase.rpc("verify_document_compliance" as never, { _document_id: id } as never);
-      if (error) throw new Error(error.message);
+    mutationFn: async (v: { id: string; method: StaffCheckMethod; seen: string }) => {
+      // _seen: the database refuses the check if the document changed after this screen read it
+      const { error } = await supabase.rpc("verify_document_compliance" as never, { _document_id: v.id, _method: v.method, _seen: v.seen } as never);
+      if (error) throw new Error(credentialCheckError(error.message));
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["employee-documents", employeeId] }); qc.invalidateQueries({ queryKey: ["document_compliance"] }); toast.success("Document ticked off"); },
-    onError: (e) => toast.error(`Not ticked off: ${(e as Error).message}`),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["employee-documents", employeeId] }); qc.invalidateQueries({ queryKey: ["document_compliance"] }); toast.success("Marked checked"); },
+    onError: (e) => { qc.invalidateQueries({ queryKey: ["employee-documents", employeeId] }); toast.error(`Not marked checked: ${(e as Error).message}`); },
   });
 
   return (
@@ -101,7 +109,7 @@ export function EmployeeDocumentsTab({ employeeId }: { employeeId: string }) {
             <TableBody>
               {docs.data!.rows.map((d) => {
                 const scan = d.file_path ? docs.data!.scans.get(scanKey(d.file_bucket, d.file_path)) : undefined;
-                const expired = !!d.expiry_date && d.expiry_date < new Date().toISOString().slice(0, 10);
+                const expired = !!d.expiry_date && d.expiry_date < orgToday();
                 return (
                   <TableRow key={d.id}>
                     <TableCell className="font-medium">{d.document_name}{d.source === "worker_mobile" && <span className="block text-xs text-muted-foreground">Uploaded by the worker · {fmt(d.created_at)}</span>}</TableCell>
@@ -118,10 +126,9 @@ export function EmployeeDocumentsTab({ employeeId }: { employeeId: string }) {
                           <FileText className="h-3 w-3 mr-1" /> View
                         </Button>
                       )}
-                      {!d.verified_at && (
-                        <Button variant="outline" size="sm" className="h-7 px-2" disabled={verify.isPending || scan === "infected"} onClick={() => verify.mutate(d.id)}>
-                          <CheckCircle2 className="h-3 w-3 mr-1" /> Tick off
-                        </Button>
+                      {scan !== "infected" && (
+                        <CredentialCheckControl checkedAt={d.verified_at} method={d.verification_method} expired={expired}
+                          pending={verify.isPending} onCheck={(method) => verify.mutate({ id: d.id, method, seen: d.updated_at })} />
                       )}
                     </TableCell>
                   </TableRow>

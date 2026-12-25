@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 import { format } from "date-fns";
 import { useTodayShifts, useUpcomingShifts, useWorkerBrand, type CompleteResult } from "@/hooks/use-worker-mobile";
-import { clock12, hoursLabel, range12, t12 } from "@/lib/worker-shift";
+import { clock12, hoursLabel, range12, shiftPlace, t12 } from "@/lib/worker-shift";
 
 type DoneInfo = CompleteResult & { first: string; client: string | null; service: string | null; checked_out_at: string };
 
@@ -39,7 +39,7 @@ export default function ShiftDone() {
   const nextDay = upcoming.find((s) => s.id !== id && s.shift_date > (today[0]?.shift_date ?? ""));
   const doneToday = today.filter((s) => s.status === "completed" || s.checked_out_at || s.id === id).length;
   const next = laterToday
-    ? { kicker: `Up next · ${t12(laterToday.start_time)}`, tag: laterToday.funding_tag ?? "Today", title: [laterToday.client_name, laterToday.service].filter(Boolean).join(" — "), meta: laterToday.client_address ?? range12(laterToday.start_time, laterToday.end_time) }
+    ? { kicker: `Up next · ${t12(laterToday.start_time)}`, tag: laterToday.funding_tag ?? "Today", title: [laterToday.client_name, laterToday.service].filter(Boolean).join(" — "), meta: shiftPlace(laterToday.client_address, laterToday.service_place) ?? range12(laterToday.start_time, laterToday.end_time) }
     : nextDay
       ? { kicker: `Up next · ${format(new Date(`${nextDay.shift_date}T00:00:00`), "EEE d MMM")}`, tag: nextDay.title ?? "Rostered", title: nextDay.client_name ?? "Shift", meta: [range12(nextDay.start_time, nextDay.end_time), nextDay.suburb].filter(Boolean).join(" · ") }
       : { kicker: "That’s a wrap", tag: "Today", title: "No more shifts today", meta: `${doneToday} shift${doneToday === 1 ? "" : "s"}, ${doneToday} record${doneToday === 1 ? "" : "s"} filed. See you tomorrow.` };

@@ -2,6 +2,7 @@ import { defineConfig, loadEnv, transformWithEsbuild, type Plugin } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import { VitePWA } from "vite-plugin-pwa";
+import { resolveAppUrl } from "./scripts/app-url.mjs";
 
 /**
  * Script files Vite copies into the build without bundling them (the pdf.js worker, imported with `?url`) keep their
@@ -28,11 +29,13 @@ function stripCopiedScriptDebug(): Plugin {
 // https://vitejs.dev/config/
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), "");
-  const vercelUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL;
-  const appUrlFallback =
-    env.VITE_APP_URL ||
-    process.env.VITE_APP_URL ||
-    (vercelUrl ? `https://${vercelUrl}` : "https://prtcas.com.au");
+  // The app's own address, for auth and calendar links. No built-in fallback: a build without it fails
+  // (scripts/app-url.mjs, board task CFG1). loadEnv with no prefix also holds process.env, which wins over .env files.
+  // VERCEL_PROJECT_PRODUCTION_URL is Vercel's own setting, so it is read from the process alone.
+  const appUrl = resolveAppUrl(
+    { VITE_APP_URL: env.VITE_APP_URL, VERCEL_PROJECT_PRODUCTION_URL: process.env.VERCEL_PROJECT_PRODUCTION_URL },
+    { mode, command },
+  );
 
   return {
     server: {
@@ -79,9 +82,9 @@ export default defineConfig(({ mode, command }) => {
         target: "es2022",
       },
     },
-    define: {
-      "import.meta.env.VITE_APP_URL": JSON.stringify(appUrlFallback),
-    },
+    // Left out when the dev server or a development build has none: the app then uses the page's own origin
+    // (src/lib/auth-config.ts).
+    define: appUrl ? { "import.meta.env.VITE_APP_URL": JSON.stringify(appUrl) } : {},
     plugins: [
       react(),
       mode === "production" && stripCopiedScriptDebug(),
@@ -93,7 +96,9 @@ export default defineConfig(({ mode, command }) => {
           // With the Rust API served on this same origin (backend/README.md), a tab opened at one of its addresses
           // (a link to a stored file, made by storage or by a function) must reach the API: the navigation
           // fallback would otherwise answer it with the app's index.html.
-          navigateFallbackDenylist: [/^\/~oauth/, /^\/(auth|rest|functions|storage)\/v1\//],
+          // A calendar feed link (/calendar/<token>.ics, rewritten to the feed function in vercel.json) must reach the
+          // feed, not the app, when opened in a browser that has the app installed (P11B).
+          navigateFallbackDenylist: [/^\/~oauth/, /^\/(auth|rest|functions|storage)\/v1\//, /^\/calendar\//],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

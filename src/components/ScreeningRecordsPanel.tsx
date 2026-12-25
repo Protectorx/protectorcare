@@ -7,6 +7,7 @@
 // Database (NDISWSD). Aged care = a National Police Certificate, with an NDIS
 // Worker Screening clearance accepted in its place. The table, the states and the
 // RPC are unchanged; only the labels name the right register.
+import { orgToday } from "@/lib/org-date";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
@@ -104,6 +105,8 @@ export default function ScreeningRecordsPanel({ segment }: { segment?: string } 
         _outcome: null,
         _risk_assessed_role: null,
         _notes: form.notes.trim() || null,
+        // which check it was: participants see only an NDIS Worker Screening Database record as confirmed (C19)
+        _source: seg === "aged_care" ? "aged_care_check" : "ndiswsd_portal",
       });
       if (error) throw new Error(error.message);
     },
@@ -119,7 +122,7 @@ export default function ScreeningRecordsPanel({ segment }: { segment?: string } 
   const badge = (r: Rec | undefined) => {
     if (!r) return <Badge variant="outline">no record</Badge>;
     const meta = stateMeta(r.state);
-    const expired = r.state === "cleared" && r.expiry_date && r.expiry_date < new Date().toISOString().slice(0, 10);
+    const expired = r.state === "cleared" && r.expiry_date && r.expiry_date < orgToday();
     return (
       <span className="flex items-center gap-2">
         <Badge variant={(expired ? "destructive" : meta?.tone ?? "outline") as "destructive" | "secondary" | "outline"}>

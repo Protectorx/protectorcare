@@ -21,9 +21,10 @@ import { createClient } from "@supabase/supabase-js";
  * function that forgets the tenant guard.
  *
  * Requires SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY + SUPABASE_ANON_KEY
- * in the environment. CI must inject these as repo secrets pointing at
- * a *test* Supabase project — never run this against production. The
- * suite cleans up its scratch tenants in afterAll.
+ * in the environment, pointing at a *test* Supabase project — never run
+ * this against production. No CI job runs it since the test project was
+ * retired (docs/security/ci-security-scanning.md). The suite cleans up
+ * its scratch tenants in afterAll.
  */
 
 const SUPABASE_URL =

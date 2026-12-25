@@ -65,7 +65,11 @@ export async function generateSchadsPayrollRun(
   adjustments?: { applied: number; reclaimed: number; negativeEntries: number } | null;
   adjustmentsError?: string | null;
 }> {
-  const periodsPerYear = config.periodsPerYear ?? 26; // fortnightly default
+  // PAYG withholding needs the pay frequency, from the period itself: a week, a fortnight, a calendar month or a
+  // quarter (anything else is refused; the ATO schedules cover no other).
+  const periodsPerYear = config.periodsPerYear ?? periodsPerYearOf(periodStart, periodEnd);
+  // The pay date the withholding schedules apply by: the period's end (as the pay run treats it; see super below).
+  const payDate = new Date(`${periodEnd}T12:00:00+10:00`);
   const superRate = config.superRate ?? DEFAULT_SUPER_RATE;
 
   // GUARD: never price a real pay run on the provisional (invented) legacy rates. A tenant must be
@@ -137,7 +141,7 @@ export async function generateSchadsPayrollRun(
       .order("check_in").range(from, to)),
     fetchAllRows((from, to) => supabase
       .from("client_attendance")
-      .select(`employee_id, shift_id, check_in, check_out, worked_hours, is_demo_data, client_shifts:shift_id(is_sleepover, is_broken_shift), ${empSelect}`)
+      .select(`employee_id, shift_id, check_in, check_out, worked_hours, recorded_hours, clock_times_held, is_demo_data, client_shifts:shift_id(is_sleepover, is_broken_shift), ${empSelect}`)
       .eq("tenant_id", tenantId)
       .gte("check_in", periodFromIso)
       .lt("check_in", periodToIso)
@@ -457,6 +461,34 @@ export async function generateSchadsPayrollRun(
     if (declErr) throw new Error(`Couldn't read TFN declarations: ${declErr.message}`);
     for (const d of (decls ?? []) as Array<TaxDeclaration & { employee_id: string }>) taxDecl.set(d.employee_id, d);
   }
+  // A working holiday maker's rate depends on what this employer has already paid them in the income year (ATO
+  // Schedule 15): their entries in approved and paid runs ending since 1 July, before this period.
+  // (Approved, processed and paid runs count. An earlier run still a draft does not, and the entry says so, unless
+  // a counted run of theirs overlaps its period: a draft that was replaced, since runs cannot be deleted.)
+  const whmYtd = new Map<string, number>();
+  const whmDraftEarlier = new Set<string>();
+  const whmIds = [...taxDecl.entries()].filter(([, d]) => d.residency === "working_holiday").map(([id]) => id);
+  if (whmIds.length) {
+    const [py, pm] = periodEnd.split("-").map(Number);
+    const fyStart = `${pm >= 7 ? py : py - 1}-07-01`;
+    const prior = await fetchAllRows((from, to) => dbUntyped.from("payroll_entries")
+      .select("employee_id, gross_pay, payroll_runs!inner(status, period_start, period_end)")
+      .eq("tenant_id", tenantId).in("employee_id", whmIds)
+      .in("payroll_runs.status", ["draft", "approved", "processed", "paid"])
+      .gte("payroll_runs.period_end", fyStart).lt("payroll_runs.period_end", periodStart)
+      .order("id").range(from, to));
+    type PriorRow = { employee_id: string; gross_pay: number | null; payroll_runs: { status: string; period_start?: string; period_end?: string } | null };
+    const rows = prior as PriorRow[];
+    const counted = rows.filter((r) => r.payroll_runs?.status !== "draft");
+    for (const r of counted) whmYtd.set(r.employee_id, (whmYtd.get(r.employee_id) ?? 0) + Number(r.gross_pay ?? 0));
+    for (const r of rows) {
+      if (r.payroll_runs?.status !== "draft") continue;
+      const ds = r.payroll_runs.period_start ?? "", de = r.payroll_runs.period_end ?? "";
+      const replaced = counted.some((c) => c.employee_id === r.employee_id && !!c.payroll_runs?.period_start && !!c.payroll_runs?.period_end
+        && c.payroll_runs.period_start <= de && ds <= c.payroll_runs.period_end);
+      if (!replaced) whmDraftEarlier.add(r.employee_id);
+    }
+  }
 
   for (const [, emp] of byEmployee) {
     let totalGross = 0;
@@ -496,6 +528,20 @@ export async function generateSchadsPayrollRun(
     const duplicateSleepovers: Array<{ shift_id: string; check_in: string; hours: number }> = [];
 
     for (const att of emp.records) {
+      // SEC7A2: a record held for its clock times (a check-in or check-out that reached the server more than 10
+      // minutes from the device's time) is not paid until a manager decides its times on the shift's clock alert.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      if ((att as any).clock_times_held === true) {
+        payNeedsReview.push({
+          date: localParts(att.check_in).date,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          hours: Number((att as any).recorded_hours || 0),
+          reason: "clock_times_undecided",
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          shift_id: ((att as any).shift_id as string | null) ?? null,
+        });
+        continue;
+      }
       const hours = Number(att.worked_hours || 0);
       if (hours <= 0) continue;
 
@@ -676,7 +722,11 @@ export async function generateSchadsPayrollRun(
     }
 
     totalGross = Math.round(totalGross * 100) / 100;
-    const pay = applySalarySacrifice(totalGross, sacrificePct.get(emp.employeeId) ?? 0, superRate, periodsPerYear, taxDecl.get(emp.employeeId) ?? null);
+    const pay = applySalarySacrifice(totalGross, sacrificePct.get(emp.employeeId) ?? 0, superRate, periodsPerYear, taxDecl.get(emp.employeeId) ?? null,
+      whmYtd.get(emp.employeeId) ?? 0, payDate);
+    const whmDraftNote = whmDraftEarlier.has(emp.employeeId)
+      ? "an earlier pay run this year is still a draft: its pay is not counted toward this working holiday maker's rate"
+      : null;
     const tax = pay.tax;
     const superAmt = pay.superTotal;
     const net = pay.net;
@@ -696,9 +746,11 @@ export async function generateSchadsPayrollRun(
       breakdownJson: {
         schadsLevel: emp.schadsLevel,
         payPoint: emp.schadsPayPoint,
-        taxMethod: "PAYG_FY2025-26",
+        taxMethod: pay.taxMethod,
         taxBasis: pay.taxBasis,
         ...(pay.taxWarning ? { tax_warning: pay.taxWarning } : {}),
+        ...(pay.taxTablesNotice ? { tax_tables_notice: pay.taxTablesNotice } : {}),
+        ...(whmDraftNote ? { tax_ytd_note: whmDraftNote } : {}),
         periodsPerYear,
         superRate,
         salarySacrificePct: pay.sacrificePct,
@@ -1019,7 +1071,8 @@ export async function processPayrollRun(
  * — used only to group hours into weeks; off-by-one at year boundaries
  * is acceptable for OT aggregation.
  */
-function isoWeekKey(ymd: string): string {
+/** The ISO week of a date ("2026-W28"); the SQL port is _payroll_iso_week (20261225152700). */
+export function isoWeekKey(ymd: string): string {
   const [y, m, d] = ymd.split("-").map(Number);
   const date = new Date(Date.UTC(y, (m ?? 1) - 1, d ?? 1));
   const dayNum = date.getUTCDay() || 7;
@@ -1078,6 +1131,22 @@ export function weeklyOvertimeTopUp(
   return out;
 }
 
+/** The pay frequency (pays a year) of a pay period, as the ATO's withholding schedules need it: 7 days is weekly (52),
+ *  14 days fortnightly (26), a calendar month monthly (12), three calendar months quarterly (4). Any other period is
+ *  refused, because PAYG cannot be worked out for it. */
+export function periodsPerYearOf(periodStart: string, periodEnd: string): number {
+  const days = Math.round((Date.parse(`${periodEnd}T00:00:00Z`) - Date.parse(`${periodStart}T00:00:00Z`)) / 86_400_000) + 1;
+  if (days === 7) return 52;
+  if (days === 14) return 26;
+  const [y, m, d] = periodStart.split("-").map(Number);
+  if (d === 1) {
+    const endOfMonth = (months: number) => new Date(Date.UTC(y, m - 1 + months, 0)).toISOString().slice(0, 10);
+    if (periodEnd === endOfMonth(1)) return 12;
+    if (periodEnd === endOfMonth(3)) return 4;
+  }
+  throw new Error(`PAYG withholding needs a weekly, fortnightly, monthly or quarterly pay period; ${periodStart} to ${periodEnd} is ${days} days.`);
+}
+
 /** Voluntary salary-sacrifice choices offered to workers (percent of gross pay). */
 export const SALARY_SACRIFICE_OPTIONS = [0, 5, 10, 20] as const;
 
@@ -1087,13 +1156,21 @@ export const SALARY_SACRIFICE_OPTIONS = [0, 5, 10, 20] as const;
  * full (pre-sacrifice) gross — employers can't reduce SG because of a sacrifice arrangement.
  * Concessional-cap tracking is the worker's responsibility and isn't enforced here.
  */
-export function applySalarySacrifice(gross: number, pct: number, superRate: number, periodsPerYear: number, decl: TaxDeclaration | null = null) {
+export function applySalarySacrifice(gross: number, pct: number, superRate: number, periodsPerYear: number, decl: TaxDeclaration | null = null,
+  ytdGross = 0, payDate: Date = new Date()) {
   const sacrificePct = (SALARY_SACRIFICE_OPTIONS as readonly number[]).includes(pct) ? pct : 0;
   const r2 = (n: number) => Math.round(n * 100) / 100;
-  const sacrifice = r2(gross * sacrificePct / 100);
-  const taxable = r2(gross - sacrifice);
-  const w = calculateWithholding(taxable, periodsPerYear, decl);
+  // In whole cents, half a cent up (SEC7b): rounding gross * pct / 100 in floating point could round an exact half cent
+  // down, and a cent less taxable pay can cross a weekly-dollar boundary of the ATO schedules (a $2 difference in tax).
+  // The server's SQL (20261225144700) rounds the same way.
+  const grossCents = Math.round(gross * 100);
+  const sacrificeCents = Math.round((grossCents * sacrificePct) / 100);
+  const sacrifice = sacrificeCents / 100;
+  const taxable = (grossCents - sacrificeCents) / 100;
+  const w = calculateWithholding(taxable, periodsPerYear, decl, payDate, { ytdGross });
   const tax = w.tax;
-  const sg = r2(gross * superRate);
-  return { sacrificePct, sacrifice, taxable, tax, sg, superTotal: r2(sg + sacrifice), net: r2(taxable - tax), taxBasis: w.basis, taxWarning: w.warning };
+  // the super guarantee rate to the hundredth of a percent (0.12, 0.115), so the product is a whole number over 10,000
+  const sg = Math.round((grossCents * Math.round(superRate * 10_000)) / 10_000) / 100;
+  return { sacrificePct, sacrifice, taxable, tax, sg, superTotal: r2(sg + sacrifice), net: r2(taxable - tax), taxBasis: w.basis,
+    taxWarning: w.warning as string | null, taxTablesNotice: (w.tablesNotice ?? null) as string | null, taxMethod: w.method };
 }

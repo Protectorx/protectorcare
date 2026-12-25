@@ -9,11 +9,14 @@ import { useAuth } from "@/contexts/AuthContext";
 import { fetchEffectiveHolidays } from "@/lib/holidays";
 import type { RosterFlag } from "@/lib/roster";
 import type { ScheduleShift, StaffRowSource } from "@/lib/schedule";
+import { useRegisterFindings } from "@/hooks/use-register-findings";
+import { registerFlags } from "@/lib/register-findings";
 
 export const SCHEDULE_SHIFT_COLUMNS =
   "id, client_id, employee_id, shift_date, start_time, end_time, status, compliance_status, segment, ndis_support_item_number, " +
-  "service_type, unit_price, title, notes, is_locked, shift_pay_locked, is_sleepover, is_broken_shift, schads_level, " +
-  "authorization_status, coordinator_authorized_at, provider_authorized_at, " +
+  "service_type, unit_price, title, notes, is_locked, shift_pay_locked, is_sleepover, is_broken_shift, schads_level, care_plan_id, " +
+  "service_postcode, service_locality, service_location_reason, " +
+  "authorization_status, coordinator_authorized_at, provider_authorized_at, telehealth_url, " +
   "clients:client_id(name, segment, latitude, longitude), employees:employee_id(full_name)";
 
 export interface OpenAlert { id: string; shift_id: string | null; severity: string; alert_type: string; title: string }
@@ -48,6 +51,7 @@ export function useSchedule(days: string[], weeks: string[]) {
   const start = days[0];
   const end = days[days.length - 1];
   const on = !!tenantId && !!start;
+  const registerFindings = useRegisterFindings();
 
   const shifts = useQuery({
     // "client_shifts" prefix: the completion wizard and other writers invalidate it.
@@ -171,7 +175,8 @@ export function useSchedule(days: string[], weeks: string[]) {
     queryFn: async () => new Set((await fetchEffectiveHolidays(null, start, end)).map((h) => h.holiday_date)),
   });
 
-  const flagList = flags.flatMap((q) => q.data ?? []);
+  // Q22: a register check that found a record (and does not block) is a warning on the shifts rostered to that worker.
+  const flagList = [...flags.flatMap((q) => q.data ?? []), ...registerFlags(shifts.data ?? [], registerFindings)];
   return {
     shifts, capacity, alerts, offers, holidays, upcomingVacant,
     flags: flagList,

@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -71,7 +72,7 @@ export function AnaccFundingTab() {
   // budgets through Services Australia, not AN-ACC.
   const { residentialAgedCare, isLoading: capsLoading } = useTenantCapabilities();
   const qc = useQueryClient();
-  const today = new Date().toISOString().split("T")[0];
+  const today = orgToday();
 
   // AN-ACC price per NWAU and class weights are NATIONAL reference rates (no tenant column) and
   // only platform_admin holds a write policy on them. Offering the editor to tenant admins

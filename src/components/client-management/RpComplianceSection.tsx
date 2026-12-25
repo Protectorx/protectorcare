@@ -3,6 +3,7 @@
 // included), and behaviour support plans with their interim-1-month /
 // comprehensive-6-month statutory clocks. Rows are created by the daily
 // run_rp_monthly_cycle() job; this surface records what humans did about them.
+import { orgToday } from "@/lib/org-date";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
@@ -29,7 +30,7 @@ export default function RpComplianceSection({ practiceTypes }: { practiceTypes: 
   const [useOpen, setUseOpen] = useState(false);
   const [useForm, setUseForm] = useState({ client_id: "", practice_type: practiceTypes[0] ?? "physical", used_at: localNow(), duration_minutes: "", details: "" });
   const [bspOpen, setBspOpen] = useState(false);
-  const [bspForm, setBspForm] = useState({ client_id: "", practitioner_name: "", engaged_on: new Date().toISOString().slice(0, 10) });
+  const [bspForm, setBspForm] = useState({ client_id: "", practitioner_name: "", engaged_on: orgToday() });
   const [submitReport, setSubmitReport] = useState<{ id: string; month: string } | null>(null);
   const [reportRef, setReportRef] = useState("");
 
@@ -155,7 +156,7 @@ export default function RpComplianceSection({ practiceTypes }: { practiceTypes: 
   const dueBadge = (due: string | null, lodged: string | null) => {
     if (lodged) return <Badge variant="outline">lodged {format(new Date(lodged), "dd MMM")}</Badge>;
     if (!due) return null;
-    const overdue = due < new Date().toISOString().slice(0, 10);
+    const overdue = due < orgToday();
     return <Badge variant={overdue ? "destructive" : "secondary"}>due {format(new Date(due), "dd MMM yyyy")}</Badge>;
   };
 

@@ -131,9 +131,34 @@ export async function handler(req: Request): Promise<Response> {
     if (synced && synced.length) {
       let statuses: Record<string, string> = {};
       try { statuses = await adapter.pullStatuses(env, accessToken, conn, (synced as any[]).map((i) => i.external_id)); } catch { statuses = {}; }
+      // What the accounting system says is applied the way the database allows it
+      // (20261224220400_invoices_payments_server.sql): an invoice is paid only by a recorded payment, so
+      // PAID records one for what is still owed here (the paid trigger then settles it); a status never
+      // pulls an issued or paid invoice back; and an invoice with payments is not cancelled.
+      const OPEN = ["sent", "approved", "overdue", "disputed", "hold"];
       for (const inv of synced as any[]) {
         const mapped = statuses[inv.external_id];
-        if (mapped && mapped !== inv.status) { await admin.from("invoices").update({ status: mapped, updated_at: new Date().toISOString() }).eq("id", inv.id); pulled++; }
+        if (!mapped || mapped === inv.status) continue;
+        if (mapped === "paid") {
+          if (!OPEN.includes(inv.status)) continue;
+          const { data: owed, error: owedErr } = await admin.rpc("invoice_outstanding", { _invoice_id: inv.id });
+          if (owedErr || !(Number(owed) > 0)) continue;
+          const { error: payErr } = await admin.from("payments").insert({
+            tenant_id: tenantId, invoice_id: inv.id, amount: Number(owed), method: "other",
+            reference: `Paid in ${adapter.provider}`, paid_at: new Date().toISOString(),
+            idempotency_key: `accounting-paid:${adapter.provider}:${inv.external_id}`,
+          });
+          if (!payErr) pulled++;
+        } else if (mapped === "sent") {
+          if (inv.status !== "draft") continue;
+          await admin.from("invoices").update({ status: "sent", updated_at: new Date().toISOString() }).eq("id", inv.id);
+          pulled++;
+        } else if (mapped === "cancelled") {
+          const { count } = await admin.from("payments").select("id", { count: "exact", head: true }).eq("invoice_id", inv.id);
+          if ((count ?? 0) > 0) continue;
+          await admin.from("invoices").update({ status: "cancelled", updated_at: new Date().toISOString() }).eq("id", inv.id);
+          pulled++;
+        }
       }
     }
 

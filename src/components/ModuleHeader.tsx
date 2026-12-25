@@ -106,7 +106,9 @@ export function ModuleHeader({
           )
         )}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}
+      {/* max-w-full: never wider than the row, so on a phone the actions wrap inside it instead of running off the
+          edge (shrink-0 alone kept the box as wide as all its controls on one line). */}
+      {actions && <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full" data-testid="module-header-actions">{actions}</div>}
     </div>
   );
 }

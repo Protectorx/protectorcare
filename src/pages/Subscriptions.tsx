@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -22,7 +23,7 @@ export default function Subscriptions() {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [generating, setGenerating] = useState(false);
-  const [form, setForm] = useState({ name: "", recurring_interval: "monthly", recurring_amount: "0", start_date: new Date().toISOString().split("T")[0] });
+  const [form, setForm] = useState({ name: "", recurring_interval: "monthly", recurring_amount: "0", start_date: orgToday() });
 
   const { data: subs = [], isLoading } = useQuery({
     queryKey: ["subscriptions", tenantId],

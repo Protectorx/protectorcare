@@ -3,10 +3,13 @@
 // upcoming visits with the notice-window cancellation, the request board, plan at a glance, and for
 // family the wellbeing summary, and a card for forms the provider sent. Family with care-updates-only consent see
 // no money and change nothing.
+import { TelehealthLinks } from "@/components/calendar/TelehealthLinks";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { usePortal } from "@/components/mobile/PortalLayout";
+import WorkerBanningChecks from "@/components/WorkerBanningChecks";
+import WorkerCredentials from "@/components/WorkerCredentials";
 import { usePortalAction, usePortalForms, usePortalHome } from "@/hooks/use-mobile-portal";
 import {
   cancelCopy, canCancelVisit, firstName, groupNote, longDate, money, planGroups, requestColumns, requestCopy,
@@ -45,6 +48,7 @@ export default function ClientHome() {
     <div data-screen-label={family ? "Family home" : "Participant home"}>
       <div style={dateKicker}>{family ? `${clientFirst}’s care · ` : ""}{longDate(h.today)}</div>
       <div style={{ ...h1, marginTop: 4 }}>Hi, {firstName(ctx.name) || "there"}</div>
+      <TelehealthLinks />
 
       {openForms > 0 && (
         <Link to={family ? "/m/f/forms" : "/m/p/forms"} className="card" style={{ display: "block", marginTop: 14, padding: 14, textDecoration: "none", color: "inherit" }}>
@@ -104,6 +108,7 @@ export default function ClientHome() {
                 <div><div style={{ fontSize: 14, fontWeight: 600 }}>{v.service}{v.from_request ? " — extra visit" : ""}</div><div style={{ fontSize: 12, color: "var(--color-neutral-600)", marginTop: 2 }}>{visitWho(v)}</div></div>
                 <div style={{ textAlign: "right", flex: "0 0 auto" }}><div style={{ fontSize: 12, fontWeight: 600 }}>{visitWhen(v, h.today)}</div><span className={`tag ${t.cls}`} style={{ marginTop: 4 }}>{t.tag}</span></div>
               </div>
+              {(v.worker || v.offered_to) && <><WorkerBanningChecks shiftId={v.id} /><WorkerCredentials shiftId={v.id} /></>}
               {full && canCancelVisit(v) && confirming !== v.id && (
                 <button type="button" onClick={() => setConfirming(v.id)} style={smallBtn}>Cancel visit</button>
               )}
@@ -203,6 +208,7 @@ function LeadVisit({ v, today, family, clientFirst, notesShared }: { v: Visit | 
         </div>
       </div>
       <div className="card-meta" style={{ marginTop: 4 }}>{meta}</div>
+      {(v.worker || v.offered_to) && <><WorkerBanningChecks shiftId={v.id} /><WorkerCredentials shiftId={v.id} /></>}
     </div>
   );
 }

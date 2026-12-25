@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
@@ -20,7 +21,7 @@ const kindOf = (bs: LeaveBalance[], k: LeaveBalance["kind"]) => bs.find((b) => b
  */
 export default function LeaveBalances() {
   const { tenant } = useAuth();
-  const today = new Date().toISOString().split("T")[0];
+  const today = orgToday();
 
   const { data: employees = [], isLoading: le } = useQuery({
     queryKey: ["leave_balance_employees", tenant?.id],

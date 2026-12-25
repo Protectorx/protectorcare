@@ -3,6 +3,7 @@
 // from list_employee_documents_for_auditor (live assignment on this tenant only); "View" goes through
 // print-document, which checks the assignment again, logs the open to the audit log and returns a
 // short-lived signed URL. A load error is shown as an error, never as "no documents".
+import { orgToday } from "@/lib/org-date";
 import { useQuery } from "@tanstack/react-query";
 import { FileText, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -42,7 +43,7 @@ export function AuditorEmployeeDocuments({ employeeId }: { employeeId: string })
       ) : (
         <div className="space-y-2">
           {docs.data!.map((d) => {
-            const st = auditorDocumentState(d, new Date().toISOString().slice(0, 10));
+            const st = auditorDocumentState(d, orgToday());
             return (
               <div key={d.id} className="border rounded-md p-3 flex items-center justify-between gap-2">
                 <div className="min-w-0">

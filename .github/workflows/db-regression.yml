@@ -13,9 +13,9 @@ name: DB regression (money, incidents, entitlements)
 #      and rolls it back, so it leaves nothing behind.
 #
 # Needs NO secrets and NO external project — the database is ephemeral and local to the runner, so
-# it never touches production or the RLS test project.
+# it never touches production.
 #
-# ⚠ ADVISORY ONLY: like the RLS security job, branch protection cannot BLOCK a merge on this repo's
+# ⚠ ADVISORY ONLY: like every job here, branch protection cannot BLOCK a merge on this repo's
 #   plan (GitHub Free/private — required-status-checks and rulesets return 403; verified 2026-08-04).
 #   Check this job before merging until the plan allows enforcement. See docs/security/ci-security-scanning.md.
 #
@@ -118,21 +118,37 @@ jobs:
             aged_care_rights_regression.sql \
             field_visibility_regression.sql \
             client_risk_assessments_regression.sql \
+            worker_risk_assessments_regression.sql \
             client_observations_regression.sql \
+            waitlist_and_coordination_risks_regression.sql \
+            referral_first_contact_regression.sql \
+            history_cascade_order_regression.sql \
+            ndia_claiming_toggle_regression.sql \
             change_request_regression.sql \
             claiming_gates_regression.sql \
             ndis_claim_deadline_regression.sql \
             ndis_claims_mark_exported_regression.sql \
+            ndis_claims_export_once_regression.sql \
+            timesheet_invoice_transaction_regression.sql \
+            timesheets_tickets_policies_regression.sql \
             ndis_remoteness_regression.sql \
             ndis_catalogue_dec_2026_regression.sql \
             ndis_unregistered_pricing_regression.sql \
+            invoices_payments_server_regression.sql \
             sah_contribution_category_regression.sql \
             shift_service_location_regression.sql \
             sah_contribution_statements_regression.sql \
             sah_budget_debit_regression.sql \
+            shift_care_plan_binding_regression.sql \
+            sah_claims_server_regression.sql \
+            live_plans_only_regression.sql \
+            sah_transitioned_hcp_regression.sql \
             screening_gate_regression.sql \
             platform_worker_clearance_regression.sql \
+            shift_segment_follows_client_regression.sql \
             register_checks_regression.sql \
+            platform_banning_orders_regression.sql \
+            platform_worker_credentials_regression.sql \
             incident_clocks_regression.sql \
             rp_bsp_regression.sql \
             sil_domain_regression.sql \
@@ -146,16 +162,21 @@ jobs:
             payslip_complete_regression.sql \
             fix_first_hardening_regression.sql \
             roster_flags_regression.sql \
+            calendar_feeds_regression.sql \
             missed_checkin_sick_call_regression.sql \
+            postgrest_embed_ambiguity_regression.sql \
             shift_completion_rpc_regression.sql \
             care_plan_intake_regression.sql \
+            early_childhood_key_worker_regression.sql \
             service_agreement_register_regression.sql \
             plan_reviews_regression.sql \
             provider_reports_regression.sql \
             billing_runs_regression.sql \
+            billing_ops_tenant_today_regression.sql \
             worker_capacity_regression.sql \
             worker_mobile_design_a1_regression.sql \
             client_alerts_contact_pref_regression.sql \
+            phone_service_location_regression.sql \
             worker_mobile_design_b_regression.sql \
             worker_mobile_design_c_regression.sql \
             worker_mobile_design_a2_regression.sql \
@@ -163,6 +184,7 @@ jobs:
             pm_subcontractor_redirect_regression.sql \
             sc_workspace_regression.sql \
             sc_design_regression.sql \
+            coordination_billing_regression.sql \
             pm_workspace_regression.sql \
             pm_design_regression.sql \
             billing_row_guard_regression.sql \
@@ -198,6 +220,7 @@ jobs:
             user_mfa_opt_in_regression.sql \
             tenant_email_domains_regression.sql \
             email_campaign_sending_regression.sql \
+            app_url_setting_regression.sql \
             shift_import_regression.sql \
             public_sales_regression.sql \
             sub_accounting_sync_regression.sql \
@@ -208,11 +231,17 @@ jobs:
             automations_regression.sql \
             weekly_invoices_regression.sql \
             schads_pay_parity_regression.sql \
+            payg_parity_regression.sql \
+            payrun_parity_regression.sql \
             worker_payroll_id_regression.sql \
             timesheet_weeks_tenant_time_regression.sql \
+            worker_mobile_submit_timesheet_regression.sql \
+            attendance_server_clock_regression.sql \
+            attendance_clock_hold_regression.sql \
             payroll_lock_regression.sql \
             clinical_holiday_writes_regression.sql \
             client_assignments_write_scope_regression.sql \
+            client_record_scope_regression.sql \
             resend_sms_trial_regression.sql \
             honest_ui_regression.sql \
             payroll_tenant_holidays_regression.sql \
@@ -252,6 +281,9 @@ jobs:
             helpdesk_chatbot_fixes_regression.sql \
             platform_operator_claim_regression.sql \
             two_person_identity_regression.sql \
+            provider_portal_data_regression.sql \
+            staff_invitations_regression.sql \
+            platform_tenants_regression.sql \
             shift_authorisation_guard_regression.sql \
             subcontractor_claim_two_legs_regression.sql \
             leave_attendance_write_scope_regression.sql \
@@ -260,6 +292,7 @@ jobs:
             auditor_logins_buyer_profiles_regression.sql \
             worker_scope_exempt_regression.sql \
             auditor_access_live_regression.sql \
+            qualification_type_enum_regression.sql \
             viewer_read_only_regression.sql \
             workflow_builders_only_regression.sql \
             report_care_sources_regression.sql \

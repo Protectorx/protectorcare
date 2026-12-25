@@ -3,6 +3,7 @@
 // claimability follows the PAPL short-notice rules with three ATTESTED
 // conditions. The gap (claimable but for the unpaid worker) is shown with its
 // forgone revenue before the operator commits — never absorbed silently.
+import { orgDateOf } from "@/lib/org-date";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
@@ -134,7 +135,7 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
   const { data: pattern } = useQuery({
     queryKey: ["canc-pattern", shift?.client_id],
     queryFn: async () => {
-      const since = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+      const since = orgDateOf(Date.now() - 90 * 86400000);
       const { data, error } = await dbUntyped.from("ndis_claims")
         .select("total").eq("client_id", shift!.client_id).eq("claim_type", "CANC").gte("claim_date", since);
       if (error) throw error;

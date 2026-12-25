@@ -58,9 +58,10 @@ Confirmed reached **only** via service-role edge functions (`worker-mobile-pin-v
 | `worker_mobile_get_today_shifts` | `Today.tsx:27` |
 | `worker_mobile_get_self` | `Profile.tsx:24` |
 | `worker_mobile_list_qualifications` | `MyQualifications.tsx:35` |
+| `worker_mobile_get_client_risks` | `OnShift.tsx:78`, `CheckIn.tsx:128` via `use-worker-mobile.ts:176` (Q15, migration 20261224152600). Validates the session token; returns only the current approved risk assessments (hazards, controls, ratings) of the client of a shift of the session's worker that is not cancelled and dated within the last 30 days or later, of a client that is not deleted. Added 2026-12-24. |
 | `worker_mobile_observation_chart` | `CompleteShift.tsx:64` via `use-worker-mobile.ts:143` (P03 observation charts, migration 20261224000400). Validates the session token; returns the client's active charts and last reading of each only for a shift of the session's worker, checked in, not cancelled, off sick, approved or locked, dated today or yesterday, of a client that is not deleted. Added 2026-12-24. |
 | `worker_mobile_record_observations` | `CompleteShift.tsx:129` via `use-worker-mobile.ts:155`, just before `worker_mobile_complete_shift`. Same session and shift checks; writes only that shift's readings (one per kind, an active chart of the client, timed after check-in), each value range-checked; a changed reading replaces the earlier one, which stays marked entered in error. Added 2026-12-24. |
-| `family_portal_update_health_record` | `ChildcarePortalSection.tsx:179` — ⏳ confirm anon vs JWT (`family_health_update_jwt` migration) before deciding |
+| `worker_mobile_submit_timesheet` | `use-worker-work.ts` (`useSubmitTimesheetWeek`, Work > Timesheets) — refuses a subcontractor's worker (`_worker_mobile_space_guard`), then submits the week of the session's own worker only, after `worker_mobile_validate_session`; the counting body `_submit_timesheet_for` is closed to anon and authenticated. Added 2026-12-24 (migration 20261224102400, Q08). |
 | `list_public_knowledge_articles` | `KnowledgeIndex.tsx` — public SEO hub list feed. Definer; returns ONLY whitelisted public+published columns (slug/title/category/excerpt/hero_alt/reading_time/published_at/seo_title/meta_desc). No PII/tenant internals. Anon-by-design (public marketing content). Added 2026-07-20 (migration 20260720060000). |
 | `get_public_knowledge_article` | `KnowledgeArticle.tsx` — public SEO hub article detail. Definer; safe-column allowlist only; replaced the broad `knowledge_public_read` anon SELECT policy (dropped) so anon never reads the table directly. Added 2026-07-20 (migration 20260720080000). |
 | `knowledge_article_record_view` | `KnowledgeArticle.tsx` — Knowledge Hub view beacon (G12). Definer, VOLATILE, search_path pinned. Counts one view per page load only for a published public article; rate-limited per client IP (1 per article per 30 min, 120 per hour) through `check_rate_limit_window`; writes only the per-day counter in `knowledge_article_views` and bumps `knowledge_articles.views`; returns a boolean, reads back nothing. Added 2026-10-02 (migration 20261002010200). |
@@ -77,10 +78,7 @@ Confirmed reached **only** via service-role edge functions (`worker-mobile-pin-v
 | `set_qualification_document_url` | LOW — authz sound; dead anon grant | — |
 | `get_qualification_document_path` | LOW — authz sound; dead anon grant | — |
 | `list_employee_qualifications` | LOW — tenant-filtered; dead anon grant | — |
-| `is_childcare_manager` | LOW — authz helper | — |
 | `current_user_is_auditor` | LOW — authz helper | — |
-| `can_roster_educator` | LOW | — |
-| `childcare_room_ratio_status` | LOW | — |
 | `auditor_begin_session` | LOW — self-scoped to auth.uid | — |
 | `migration_find_duplicate` | LOW | — |
 | `migration_resolve_client` | LOW | — |
@@ -92,11 +90,11 @@ Confirmed reached **only** via service-role edge functions (`worker-mobile-pin-v
 
 Return `trigger`/`event_trigger`; never RPC-callable. The 10 currently anon-executable are the advisor hits.
 
-`enforce_childcare_capability`, `enforce_invoice_source_integrity`, `process_childcare_attendance_billing`, `auto_expire_educator_qualification`, `ccs_profile_set_band`, `client_shifts_regulatory_check`, `rls_auto_enable`, `seed_nqf_areas_for_centre`, `tenant_plan_sync_modules`, `tg_auto_subscribe_rate_sources` *(10 → revoke)* · `tg_clients_encrypt_pii`, `check_invoice_paid`, `lock_shift_pay_trigger`, `protect_locked_billing_snapshot`, `recompute_funding_bucket_balance`, `auto_flag_incident_review`, `enforce_demo_requests_rate_limit`, `enforce_family_verification_rate_limit`, `handle_new_user`, `route_incident_to_regulator`, `tg_audit_row`, `tg_tenants_seed_default_rates`, `trigger_agent_on_event`, `validate_audit_section_review`, `validate_incident_resolution` *(15 — already tight)*
+`enforce_invoice_source_integrity`, `rls_auto_enable`, `tenant_plan_sync_modules`, `tg_auto_subscribe_rate_sources` *(10 → revoke; the other six have since been dropped)* · `tg_clients_encrypt_pii`, `check_invoice_paid`, `lock_shift_pay_trigger`, `protect_locked_billing_snapshot`, `recompute_funding_bucket_balance`, `auto_flag_incident_review`, `enforce_demo_requests_rate_limit`, `enforce_family_verification_rate_limit`, `handle_new_user`, `route_incident_to_regulator`, `tg_audit_row`, `tg_tenants_seed_default_rates`, `trigger_agent_on_event`, `validate_audit_section_review`, `validate_incident_resolution` *(15 — already tight)*
 
 ## KEEP-VERIFY — already `anon=F`, confirmed/assumed safe (45)
 
-**Secret/key mgmt (9)** service-role only: `_pii_key`, `ccss_get_decrypted_private_key`, `encrypt_client_pii`, `proda_get_decrypted_private_key`, `usign_get_decrypted_private_key`, `ccss_set_private_key`, `proda_set_private_key`, `usign_set_signing_key`, `evaluate_system_health`.
+**Secret/key mgmt (7)** service-role only: `_pii_key`, `encrypt_client_pii`, `proda_get_decrypted_private_key`, `usign_get_decrypted_private_key`, `proda_set_private_key`, `usign_set_signing_key`, `evaluate_system_health`.
 **Cron/service-internal (24):** `calculate_tenant_billing`, `check_billing_limit`, `generate_billing_snapshot`, `agent_record_error`, `archive_old_events`, `atomic_rate_check`, `cleanup_agent_memory`, `complete_manufacturing_order`, `confirm_sales_order`, `delete_email`, `enqueue_email`, `get_usage_summary`, `increment_usage`, `match_user_by_email`, `move_to_dlq`, `process_pending_events`, `prune_error_logs`, `read_email_batch`, `receive_purchase_order`, `seed_default_rates`, `validate_agent_scope`, `check_public_rate_limit`, `worker_mobile_issue_session`, `adjust_stock`.
 **Authenticated user ops — forensic-confirmed guarded (12):** `approve_pending_hcp_prices`, `reject_pending_hcp_prices`, `claim_auditor_access`, `claim_client_access`, `claim_family_access` *(bounded — see decision above)*, `dashboard_stats`, `global_search`, `compute_intake_completeness`, `portal_user_tenant`, `list_employee_qualifications_for_auditor`, `list_tenant_employees_for_auditor`, `worker_mobile_lookup_by_email`. Plus `approve_pending_care_plan`, `reject_pending_care_plan`, `mark_overdue_regulatory_notifications`.
 
@@ -107,7 +105,7 @@ Return `trigger`/`event_trigger`; never RPC-callable. The 10 currently anon-exec
 1. ✅ Triage + forensic (this file).
 2. ✅ 2 HIGH logic flaws — `20260718130000_fix_high_definer_flaws.sql` + cross-tenant negative test.
 3. ✅ SELF-FIRE decision (Ozzie: retire `claim_auditor_access`) — `20260718140000_retire_claim_auditor_self_fire.sql` + `AuthContext` change. `claim_client/family` kept (bounded).
-4. ✅ Grant-sweep — `20260718150000_definer_grant_sweep.sql` (EDGE-WRAP 6 · REVOKE-ANON 15 · TRIGGER-LOCK 10). RLS-helper check done: `has_role`/`get_user_tenant_id`/`is_childcare_manager` kept anon (used in `{public}` policies).
+4. ✅ Grant-sweep — `20260718150000_definer_grant_sweep.sql` (EDGE-WRAP 6 · REVOKE-ANON 15 · TRIGGER-LOCK 10). RLS-helper check done: `has_role`/`get_user_tenant_id` kept anon (used in `{public}` policies).
 5. ✅ CI gate — `src/test/security-definer-guard.test.ts` + helper `20260718170000_ci_definer_guard_helper.sql`. Since 19 Dec 2026 the same checks run on every pull request as `supabase/tests/security_catalogue_gate_regression.sql`, on the database CI builds from the branch's migrations; that suite holds the allowlists and the TypeScript test reads them from it.
 6. ✅ **HIGH 4** — `demo_requests`/`family_verification_attempts` `WITH CHECK(true)` INSERT. The "intentional public form" premise did not hold for either: `demo_requests` left the anon surface in `20260929070000` (Turnstile-verified submit-demo-request function), and nothing in the app inserts `family_verification_attempts` as a client — the only writer is the service-role client in `supabase/functions/family-verify` (`index.ts:328`, `:482`). The public insert let anon future-date `attempted_at` and lock any IP out of family verification (BYP-4, task #12). `20261029150000_cross_tenant_write_ties.sql` dropped the policy and revoked INSERT from anon and authenticated; family-verify is unaffected. Pinned by `cross_tenant_write_ties_regression` N3 and `restrictive_auditor_policies_regression` R6.
 7. ⬜ **HIGH 5** — `usign_signing_authority`, `worker_mobile_pin_ip_attempts` zero-policy: deny-all by design (service-role only via edge fns), they do NOT silently fail today → **confirm-intended, document**. Optional: add explicit `TO service_role` comment policies for clarity.
@@ -190,7 +188,7 @@ tied: the exemptions and the open items are listed below.
   `actor` (a login), `pinned` (set by definer code only: `clients.source_participant_id`,
   `business_entities.own_tenant_id`, the vault secret ids, …), `tenant_col` (a tenant id, e.g.
   `business_entities.referred_by_tenant_id`, which `person_in_tenant_scope` trusts as a link), or why it is not
-  tied: `exempt` (15 columns, each with its proof in the map: external ids such as the Basiq and CCSS ids, the
+  tied: `exempt` (15 columns, each with its proof in the map: external ids such as the Basiq ids, the
   platform provider directory `ndis.providers`, free display handles, `storage.objects.owner`) and `not_ref` (7:
   trace correlation ids, a generated batch key). 450 rows over 234 tables, built from the triage's
   `implicit_consumers.jsonl`, the round-1 fixer's list and a sweep of every remaining uuid column. The generator is
@@ -382,7 +380,6 @@ consent token for B's Basiq user. The attacker needed B's ids from elsewhere: RL
 |---|---|---|---|---|
 | Basiq | `basiq_connections.basiq_user_id`, `.connection_id` | basiq-sync (platform `SERVER_ACCESS`) | any tenant member | `external`; insert and id updates revoked; edge check |
 | Basiq | `profiles.basiq_user_id` | basiq-connect (mints `CLIENT_ACCESS`), basiq-sync (identity check) | any login | `external`; column grant |
-| Basiq | `childcare_parent_dd_authorisations.basiq_user_id`, `.basiq_account_id` | none: stored by record-dd-authorisation from the request | childcare managers | `exempt` (stored only; a debit flow must record them server-side first) |
 | Basiq | `bank_transactions.external_id` | basiq-sync dedupe key | staff | `exempt` (own bank account only; `bank_account_id` is tied) |
 | Stripe | `subscriptions.stripe_customer_id`, `.stripe_subscription_id` | billing/portal, billing/invoices, billing/change-plan, billing/resync, billing-seats; payments-webhook routes by it | refused by `subscriptions_guard_billing` (platform admins by design) | `external`, guarded by that trigger (see Deviations) |
 | Stripe | `subscription_plans.stripe_price_monthly_id`, `.stripe_price_annual_id` | stripe-checkout, billing/change-plan | none (no client policy) | `external`; grant revoked |
@@ -391,7 +388,6 @@ consent token for B's Basiq user. The attacker needed B's ids from elsewhere: RL
 | Xero / MYOB / QuickBooks | `invoices.external_id`, `.external_provider` | accounting/sync pulls statuses with the tenant's own token | staff | `exempt` (the tenant's own books) |
 | PRODA | `proda_token_cache.access_token` | submit-proda-claims | none (no client policy) | `external`; grant revoked |
 | PRODA | `tenant_proda_credentials.org_id`, `.device_name` | proda-activate-device / refresh / submit | company admin (ProdaSetupPanel) | `exempt` (bound to the server-held device key; `private_key_secret_id` is pinned) |
-| CCSS | `tenant_ccss_credentials.client_id`, `.software_id` | ccss-set-key, submit-ccs-claims | staff (ChildcareBilling) | `exempt` (round 2; bound to the server-held key) |
 | SES | `email_send_log.provider_message_id` | ses-sns-events, then `record_email_feedback`, routes bounces to the tenant | none (service-role policy only) | `external`; grant revoked |
 | SES | `tenant_email_domains.domain`, `.mail_from_domain`, `.configuration_set` | tenant-email-domain, process-email-queue (platform AWS account) | none (SELECT only) | `external` |
 | Inbound mail | `pm_intake_mailboxes.local_part`, `platform_inbound_email.domain` | pm-invoice-email-inbound (`pm_email_intake_mailbox`) | none (SELECT only; definer RPCs) | `external` |
@@ -431,7 +427,7 @@ only the signed-in user's own queued rows (round 3, G4 part 1). The RESTRICTIVE 
 `public.audit_server_only_actions()`: 246 action names that only SECURITY DEFINER functions and edge functions (service
 role) write. The list was derived from their `INSERT INTO audit_logs` literals, CASE branches and prefixed values (for
 example `'timesheet_' || v_new`), plus task #5's `user_role_granted` / `user_role_revoked`. Every name a client call site
-in `src/` writes was then removed, so `created`, `updated`, `deleted`, `data_import` and `childcare_rostering_override`
+in `src/` writes was then removed, so `created`, `updated`, `deleted` and `data_import`
 stay client-writable. The merge with #4, #5 and #7 added eight names: #4's `subcontractor_claim_amount_reset`,
 `subcontractor_claim_authorized`, `subcontractor_claim_item_reset`, `subcontractor_claim_leg_recorded`,
 `subcontractor_claim_rejected`, `subcontractor_claim_reopened` and `funder_payment_recorded` (its definer functions),
@@ -738,7 +734,7 @@ them; seeded fuzz, 274,686 cut paths in SQL and 141,868 in TS, 0 differences; `s
   tie names), 876 are seen; the other 40 are refused or rewritten first by another rule for the same value (a BEFORE
   trigger, `clinical_plan_write_*`, a permissive policy), each listed in the header. (Corrected in round 7,
   R6-HEADER-REACH: that check looked only at tables with K3 / K4 / K8 / K9 probes and at three term shapes, so
-  `tenant_ccss_credentials`' ties and the pinned and tenant-column terms were neither seen nor listed. See Round 7.)
+  one since-dropped credentials table's ties and the pinned and tenant-column terms were neither seen nor listed. See Round 7.)
   30 tables still have no persona whose
   base row is written: 20 stop on a one-row-per-parent unique key after RLS has admitted the row, 5 have no client
   insert writer, and 5 are refused by a business trigger, a retired-table policy, a check or an exclusion constraint.
@@ -805,8 +801,8 @@ and `{tenant}/employee-docs/{employee}/` for worker A's own employee, another em
 **Every tie and term the header claims is reached (R6-HEADER-REACH, FIXES7 L3).** New probe kinds K10 / K10U (a column
 a tie pins: the insert tie's `IS NULL`, the update guard's `pinned`) and K11 / K11U (a tenant column the tie holds to
 the row's or the caller's tenant, set to tenant B): `business_entities.own_tenant_id` and `.referred_by_tenant_id`,
-`clients.source_participant_id`, `tenant_ccss_credentials.private_key_secret_id` and
-`tenant_proda_credentials.private_key_secret_id`. Where `business_entities`' own BEFORE trigger refuses the value before
+`clients.source_participant_id` and
+`tenant_proda_credentials.private_key_secret_id` (and a since-dropped credentials table's key column). Where `business_entities`' own BEFORE trigger refuses the value before
 the guard sees it, the update probes use another row of tenant A that the trigger lets through (a plan-management entity
 with no referrer). The reachability check now runs over every covered table and every term shape, and the header
 lists what no probe sees with the reason: insert ties seen on 247 of 253 covered tables, update ties on 229 of 234; of
@@ -819,11 +815,11 @@ catches it:
 - N05: M166 / M168, ai_conversations K3. A `user_id` naming the signup login or the family login lands for A's writers.
 - N10: 22 files probes under `client-docs/` and `compliance/` (M3682-M3706). For example, M3683 is A's staff writing
   B's namespace, and M3682 is B's staff writing A's.
-- X1: M3377, tenant_ccss_credentials K10.
+- X1: M3377, K10 on a since-dropped credentials table.
 - X2: M498 / M500, business_entities K10 / K11.
 - X3: M499 / M501, business_entities K10U / K11U.
 
-X1U is the update-side counterpart of X1 (tenant_ccss_credentials' guard trigger dropped). It is caught by M3378 (K10U).
+X1U is the update-side counterpart of X1 (that table's guard trigger dropped). It is caught by M3378 (K10U).
 
 So are 13 new mutants, each loosening a permissive WITH CHECK:
 - L01 agent_sessions: `user_id` dropped (M136 / M138).
@@ -906,6 +902,23 @@ and non-definer function bodies (a definer helper called from invoker code keeps
   can't work one of their own rostered shifts. It validates the session and that the shift is the session's worker's,
   and `_record_shift_absence` checks again under the shift's row lock; pinned by
   `supabase/tests/missed_checkin_sick_call_regression.sql` (S8-S11, S16).
+  Added since: `worker_mobile_get_telehealth` (P11, 24 Dec 2026, migration `20261224152500`): read-only. It
+  validates the PIN session and returns the telehealth link of one shift only when that shift is the session's
+  worker's, in the session's organisation, booked and not ended more than 12 hours ago; any other shift gives null.
+  Not anon, but noted here because it is served without a login: `calendar_feed_ics` (same migration) is the service
+  role's only, called by the `calendar-feed` edge function and the Rust route with a feed token from the URL path.
+  Accepted risk while the edge function serves feeds: Supabase's own function logs may record request paths, so
+  whoever can read those logs could read a live token. The Rust route redacts the token (`loggable_path`); until the
+  cut-over, a link that may have leaked is stopped with `revoke_calendar_feed` (or by its maker making a new one).
+  Since P11B (migration `20261224215900`) links are on the app's own host, `/calendar/<token>.ics`, which
+  `vercel.json` rewrites to the edge function, so Vercel's request logs see the path too: the same risk, the same
+  remedy. The same migration made the tenant checks null-safe and took the ICS helpers away from anon and
+  authenticated, and made the line folding linear (a long field no longer costs seconds per fetch). The function counts
+  a caller's misses by Vercel's forwarded address only when the request carries `CALENDAR_FEED_PROXY_SECRET`, since a
+  direct caller can forge the header. Accepted until the owner decides: nothing sends that secret yet (vercel.json can
+  add request headers only through legacy routes, which this vercel.json cannot use; Routing Middleware would need the
+  `@vercel/functions` package), so misses through the proxy share Vercel's addresses. That only turns other misses
+  into 429s; live feeds are looked up first. A Vercel Firewall rate limit on `/calendar/*` is the other remedy.
   The TypeScript list it replaces held 7 worker RPCs (3 of them closed below), `has_role` and `get_user_tenant_id`;
   on a database built from the migrations anon can execute none of those five.
 

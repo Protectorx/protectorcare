@@ -70,7 +70,7 @@ begin
   v_j := public.create_billing_run('aged_care_statements', v_d - 7, current_date);
   if (v_j->>'value')::numeric is distinct from 300 then fails := fails || coalesce('[R4 aged run ' || coalesce(v_j::text, 'null') || '] ', '[billing_runs_regression.sql:71 failure (message had a NULL part)]'); end if;
   begin
-    perform public.create_billing_run('self_managed_invoices', v_d, current_date + 1);
+    perform public.create_billing_run('self_managed_invoices', v_d, (now() at time zone public.tenant_tz(v_t))::date + 1);  -- tomorrow where the organisation is (Q09)
     fails := fails || coalesce('[R5 future period] ', '[billing_runs_regression.sql:74 failure (message had a NULL part)]');
   exception when others then if sqlerrm <> 'period_in_future' then fails := fails || coalesce('[R5 unexpected: ' || sqlerrm || '] ', '[billing_runs_regression.sql:75 failure (message had a NULL part)]'); end if; end;
 

@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { fetchAllById, fetchAllRows, LIST_MAX_ROWS, REPORT_MAX_ROWS } from "@/lib/paged-query";
+import { RowCapNotice } from "@/components/RowCapNotice";
 import { Plus, Loader2, Clock, Download, Trash2, FileText } from "lucide-react";
 import { generateInvoicesFromTimesheets } from "@/lib/automations/timesheets-finance";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -49,16 +51,30 @@ export default function Timesheets() {
     defaultValues: { isBillable: false, date: format(new Date(), "yyyy-MM-dd") },
   });
 
-  const { data: entries = [], isLoading } = useQuery({
-    queryKey: ["timesheets"],
-    queryFn: async () => {
-      const { data, error } = await supabase
+  const { data: listed, isLoading } = useQuery({
+    queryKey: ["timesheets", "list"],
+    queryFn: () =>
+      // the newest LIST_MAX_ROWS, a page at a time: the data API returns at most 1,000 rows a request (SEC4)
+      fetchAllRows<any>((from, to) => supabase
         .from("timesheets")
         .select("*, projects(name), tasks(title), employees(full_name)")
-        .order("date", { ascending: false });
-      if (error) throw error;
-      return data ?? [];
-    },
+        .eq("tenant_id", tenant!.id)
+        .order("date", { ascending: false })
+        .order("id")
+        .range(from, to), { max: LIST_MAX_ROWS, overMax: "truncate" }),
+    enabled: !!tenant,
+  });
+  const entries = listed?.rows ?? [];
+
+  // Every billable entry not yet invoiced, whatever the list shows: invoicing must not leave older time behind.
+  const { data: openBillable = [] } = useQuery({
+    queryKey: ["timesheets", "open-billable"],
+    queryFn: async () => (await fetchAllById<{ id: string; hours: number }>(() => supabase
+      .from("timesheets")
+      .select("id, hours")
+      .eq("tenant_id", tenant!.id)
+      .eq("is_billable", true)
+      .eq("invoiced", false), { max: REPORT_MAX_ROWS, hint: "invoice the time in smaller batches" })).rows,
     enabled: !!tenant,
   });
 
@@ -109,14 +125,28 @@ export default function Timesheets() {
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
       if (!tenant || !user) throw new Error("Not authenticated");
-      await migrateMutation("timesheets", "delete", {}, { id, tenantId: tenant.id, userId: user.id });
+      // An invoiced entry cannot be deleted (its invoice holds it; row level security leaves it in place, SEC19). Ask
+      // for exactly the deleted row back: when nothing was deleted the request itself fails (PGRST116), before the
+      // mutation chokepoint records a deletion, and the screen says so rather than report a delete that did not happen.
+      try {
+        await migrateMutation("timesheets", "delete", {}, { id, tenantId: tenant.id, userId: user.id, select: "id", single: true });
+      } catch (e: any) {
+        if (e?.code === "PGRST116") {
+          throw new Error("This entry was not deleted: it is invoiced, or it is already gone. Refresh the list.");
+        }
+        throw e;
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["timesheets"] });
       setDeletingId(null);
       reportSaveSuccess("Timesheet entry", "deleted");
     },
-    onError: (e) => reportSaveError(e, { entity: "timesheet entry", verb: "delete" }),
+    onError: (e) => {
+      // the list may be out of date (the entry invoiced or deleted elsewhere): read it again
+      queryClient.invalidateQueries({ queryKey: ["timesheets"] });
+      reportSaveError(e, { entity: "timesheet entry", verb: "delete" });
+    },
   });
 
   const totalHours = entries.reduce((sum: number, e: any) => sum + Number(e.hours), 0);
@@ -129,17 +159,17 @@ export default function Timesheets() {
     { key: "project", label: "Project", render: (r) => r.projects?.name || "—" },
     { key: "task", label: "Task", render: (r) => r.tasks?.title || "—" },
     { key: "employee", label: "Employee", render: (r) => r.employees?.full_name || "—" },
-    { key: "billable", label: "Billable", render: (r) => r.is_billable ? <Badge className="bg-success/10 text-success">Yes</Badge> : <Badge variant="outline">No</Badge> },
+    { key: "billable", label: "Billable", render: (r) => r.invoiced ? <Badge variant="secondary">Invoiced</Badge> : r.is_billable ? <Badge className="bg-success/10 text-success">Yes</Badge> : <Badge variant="outline">No</Badge> },
     {
-      key: "actions", label: "", render: (r) => (
-        <Button variant="ghost" size="icon" onClick={() => setDeletingId(r.id)}>
+      // an invoiced entry is held by its invoice: it cannot be deleted
+      key: "actions", label: "", render: (r) => r.invoiced ? null : (
+        <Button variant="ghost" size="icon" aria-label="Delete entry" onClick={() => setDeletingId(r.id)}>
           <Trash2 className="h-4 w-4 text-destructive" />
         </Button>
       ),
     },
   ];
 
-  const openBillable = entries.filter((e: any) => e.is_billable && !e.invoiced);
   const openBillableHours = openBillable.reduce((sum: number, e: any) => sum + Number(e.hours || 0), 0);
 
   const runInvoicing = async () => {
@@ -148,33 +178,34 @@ export default function Timesheets() {
     if (!(rate > 0)) { toast.error("Enter the hourly rate to bill"); return; }
     setInvoicing(true);
     try {
+      // one server-side transaction (SEC18): either every invoice is created with its entries marked, or it throws
+      // with the reason and nothing was invoiced
       const res = await generateInvoicesFromTimesheets(tenant.id, user.id, openBillable.map((e: any) => e.id), rate);
-      queryClient.invalidateQueries({ queryKey: ["timesheets"] });
-      queryClient.invalidateQueries({ queryKey: ["invoices"] });
       if (res.created.length > 0) {
         toast.success(`${res.created.length} invoice(s) created from billable time`, {
           description: res.created.map((c) => `${c.invoice_number}: ${c.projectName} (${c.hours}h)`).join(", "),
           action: { label: "View", onClick: () => (window.location.href = "/finance") },
         });
       }
-      if (res.failed.length > 0) {
-        toast.error(`${res.failed.length} invoice(s) were NOT created`, {
-          description: res.failed.map((f) => `${f.projectName}: ${f.error}`).join("; "),
-          duration: 15000,
-        });
+      if (res.remaining > 0) {
+        // a run invoices at most ENTRIES_PER_RUN entries (SEC4); the rest wait for the next one
+        toast.info(`${res.remaining.toLocaleString("en-AU")} more billable entr${res.remaining === 1 ? "y" : "ies"} to invoice: choose Invoice Billable again`, { duration: 15000 });
       }
-      if (res.created.length === 0 && res.failed.length === 0) toast.info("No billable time left to invoice");
-      if (res.failed.length === 0) { setRateOpen(false); setBillRate(""); }
+      if (res.created.length === 0 && res.remaining === 0) toast.info("No billable time left to invoice");
+      if (res.remaining === 0) { setRateOpen(false); setBillRate(""); }
     } catch (e: any) {
-      toast.error(e?.message ?? "Failed to generate invoices");
+      toast.error(e?.message ?? "Failed to generate invoices", { duration: 15000 });
     } finally {
+      // read the entries again either way: a refusal may mean another run billed some of them
+      queryClient.invalidateQueries({ queryKey: ["timesheets"] });
+      queryClient.invalidateQueries({ queryKey: ["invoices"] });
       setInvoicing(false);
     }
   };
 
   const handleExport = () => {
-    const headers = ["Date", "Description", "Hours", "Project", "Employee", "Billable"];
-    const rows = entries.map((e: any) => [e.date, e.description, String(e.hours), e.projects?.name || "", e.employees?.full_name || "", e.is_billable ? "Yes" : "No"]);
+    const headers = ["Date", "Description", "Hours", "Project", "Employee", "Billable", "Invoiced"];
+    const rows = entries.map((e: any) => [e.date, e.description, String(e.hours), e.projects?.name || "", e.employees?.full_name || "", e.is_billable ? "Yes" : "No", e.invoiced ? "Yes" : "No"]);
     exportToCsv("timesheets", headers, rows);
   };
 
@@ -187,8 +218,7 @@ export default function Timesheets() {
         actions={<>
           <Button variant="outline" size="sm" disabled={openBillableHours === 0 || invoicing}
             onClick={() => {
-              const open = entries.filter((e: any) => e.is_billable && !e.invoiced);
-              if (open.length === 0) { toast.info("No billable time left to invoice"); return; }
+              if (openBillable.length === 0) { toast.info("No billable time left to invoice"); return; }
               setRateOpen(true);
             }}>
             <FileText className="mr-2 h-4 w-4" /> {invoicing ? "Invoicing…" : "Invoice Billable"}
@@ -216,6 +246,13 @@ export default function Timesheets() {
           <p className="text-2xl font-bold">{entries.length}</p>
         </div>
       </div>
+
+      {listed?.truncated && (
+        <RowCapNotice>
+          Showing the newest {LIST_MAX_ROWS.toLocaleString("en-AU")} entries only. The totals and the export cover
+          these; invoicing covers every billable entry not yet invoiced.
+        </RowCapNotice>
+      )}
 
       {isLoading ? (
         <div className="flex justify-center py-12"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>

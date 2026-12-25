@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { dbUntyped } from "@/integrations/supabase/db";
@@ -9,6 +10,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner";
 import { Loader2, FileSpreadsheet, Download, Send, Info, AlertCircle } from "lucide-react";
 import { recentQuarters, buildQfrCsv, type QfrSnapshot } from "@/lib/qfr";
+import { fetchAllById, REPORT_MAX_ROWS } from "@/lib/paged-query";
+
+/** The advice when a quarter has more rows than the browser reads (the quarter is fixed, so no filter helps). */
+const TOO_BIG = "this quarter has more records than the report can read in the browser; contact support";
 
 // Quarterly Financial Report (QFR) builder for GPMS. Aggregates the quarter from real data
 // (aged-care claims revenue, expenses, care hours by category, payroll labour cost), snapshots it,
@@ -23,7 +28,7 @@ export function QfrReportTab() {
   const tenantId = tenant?.id;
   const isAdmin = hasRole("company_admin") || hasRole("platform_admin") || hasRole("manager");
   const qc = useQueryClient();
-  const quarters = useMemo(() => recentQuarters(new Date().toISOString().split("T")[0], 6), []);
+  const quarters = useMemo(() => recentQuarters(orgToday(), 6), []);
   // Default to the most recent COMPLETED quarter (index 1).
   const [quarterKey, setQuarterKey] = useState(quarters[1]?.key ?? quarters[0].key);
   const quarter = quarters.find((q) => q.key === quarterKey) ?? quarters[0];
@@ -32,16 +37,16 @@ export function QfrReportTab() {
     queryKey: ["qfr_agg", tenantId, quarterKey],
     queryFn: async (): Promise<QfrSnapshot> => {
       const { start, end } = quarter;
+      // Every row of the quarter, a page at a time by id: the data API returns at most 1,000 rows a request, and a QFR
+      // summed over the first 1,000 claims would under-report (SEC4). Over REPORT_MAX_ROWS it refuses, not guesses.
+      const all = (q: () => any) => fetchAllById<any>(q, { max: REPORT_MAX_ROWS, hint: TOO_BIG })
+        .then(({ rows }) => ({ data: rows }));
       const [claims, expenses, minutes, payroll] = await Promise.all([
-        dbUntyped.from("aged_care_claims").select("total").eq("tenant_id", tenantId!).neq("status", "cancelled").gte("service_date_from", start).lte("service_date_from", end),
-        dbUntyped.from("expenses").select("amount").eq("tenant_id", tenantId!).gte("expense_date", start).lte("expense_date", end),
-        dbUntyped.from("care_minute_entries").select("rn_minutes, en_minutes, pcw_minutes").eq("tenant_id", tenantId!).gte("entry_date", start).lte("entry_date", end),
-        dbUntyped.from("payroll_runs").select("total_gross").eq("tenant_id", tenantId!).gte("period_start", start).lte("period_end", end),
+        all(() => dbUntyped.from("aged_care_claims").select("id, total").eq("tenant_id", tenantId!).neq("status", "cancelled").gte("service_date_from", start).lte("service_date_from", end)),
+        all(() => dbUntyped.from("expenses").select("id, amount").eq("tenant_id", tenantId!).gte("expense_date", start).lte("expense_date", end)),
+        all(() => dbUntyped.from("care_minute_entries").select("id, rn_minutes, en_minutes, pcw_minutes").eq("tenant_id", tenantId!).gte("entry_date", start).lte("entry_date", end)),
+        all(() => dbUntyped.from("payroll_runs").select("id, total_gross").eq("tenant_id", tenantId!).gte("period_start", start).lte("period_end", end)),
       ]);
-      if (claims.error) throw claims.error;
-      if (expenses.error) throw expenses.error;
-      if (minutes.error) throw minutes.error;
-      if (payroll.error) throw payroll.error;
       const sum = (arr: any[] | null, f: string) => (arr ?? []).reduce((s, r) => s + Number(r[f] || 0), 0);
       const rnMin = sum(minutes.data, "rn_minutes"), enMin = sum(minutes.data, "en_minutes"), pcwMin = sum(minutes.data, "pcw_minutes");
       const notes: string[] = [];

@@ -923,6 +923,55 @@ async fn one_event_queues_at_most_twenty_emails() {
 }
 
 #[tokio::test]
+async fn a_client_who_asked_not_to_be_emailed_is_not_emailed_by_a_workflow() {
+    let _turn = TURN.lock().await;
+    let f = flows().await;
+    let client_to = format!("client-{}@example.test", f.tag);
+    let staff_to = format!("staff-{}@example.test", f.tag);
+    // the organisation's client asked for text messages; another organisation's client at the staff address asked
+    // the same, which does not hold back this organisation's mail
+    for (tenant, email) in [(f.tenant, &client_to), (f.other, &staff_to)] {
+        sqlx::query(
+            "insert into public.clients (tenant_id, name, email, contact_channel_preference) values ($1, 'Pat Client', $2, 'sms')",
+        )
+        .bind(tenant)
+        .bind(email)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    }
+    let (wf, _) = f
+        .workflow(
+            "Mail the client",
+            "deal_created",
+            Some(f.author),
+            // the client's address as typed, in another case
+            &[("send_email", json!({ "to": client_to.to_uppercase() })), ("send_email", json!({ "to": staff_to }))],
+        )
+        .await;
+    let event = f.event("deal_created", json!({ "id": Uuid::new_v4() }), None).await;
+    assert_eq!(f.run(QUICK).await.done, 1);
+    let queued: Vec<String> =
+        sqlx::query_scalar("select message->>'to' from pgmq.q_transactional_emails where message->>'message_id' like $1")
+            .bind(format!("workflow-{event}-%"))
+            .fetch_all(&f.admin)
+            .await
+            .unwrap();
+    assert_eq!(queued, vec![staff_to.clone()]);
+    let logs = f.logs(wf, event).await;
+    assert_eq!(logs[0].0, "partial", "{logs:?}");
+    assert!(
+        logs[0].1.as_deref().unwrap().starts_with(
+            "action 1 (send_email): not sent: the recipient is a client who asked to be contacted by text message, not by email"
+        ),
+        "{logs:?}"
+    );
+    // not tried again: the event is finished
+    assert_eq!(f.outbox(event).await.0, "done");
+    f.done().await;
+}
+
+#[tokio::test]
 async fn a_workflow_is_signed_only_with_an_active_endpoint_and_an_author_who_manages_endpoints() {
     let _turn = TURN.lock().await;
     let f = flows().await;

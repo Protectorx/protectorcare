@@ -160,11 +160,32 @@ export function useRecordObservations() {
   });
 }
 
+/** Q15: the current approved risk assessments of the shift's client (hazards, controls, ratings). */
+export interface ClientRiskAssessment {
+  id: string; title: string; assessment_type: string; summary: string | null;
+  overall_rating: "low" | "medium" | "high" | "extreme" | null; assessed_on: string; next_review_due: string | null;
+  hazards: { hazard: string; category: string; at_risk: string[]; residual_rating: "low" | "medium" | "high" | "extreme";
+             controls: string | null; responsible: string | null }[];
+}
+
+export function useClientRisks(shiftId: string | undefined) {
+  const token = useToken();
+  return useQuery({
+    queryKey: ["wm-client-risks", shiftId, token],
+    enabled: !!token && !!shiftId,
+    // the card shows its own error; no app-wide toast
+    meta: { errorInline: true },
+    queryFn: async () => (await call<ClientRiskAssessment[]>("worker_mobile_get_client_risks", { _session_token: token, _shift_id: shiftId })) ?? [],
+  });
+}
+
 export interface TodayShift {
   id: string; shift_date: string; start_time: string | null; end_time: string | null; notes: string | null; status: string | null;
   client_id: string | null; client_name: string | null; client_address: string | null; service: string | null; funding_tag: string | null;
   client_lat: number | null; client_lng: number | null; radius_m: number | null;
   checked_in_at: string | null; checked_out_at: string | null; worked_hours: number | null; mileage_km: number | null; ref: string;
+  /** Where the support happens when it is not the participant's address (suburb and postcode, #182); the home pin is then null. */
+  service_place?: string | null;
 }
 
 export function useTodayShifts() {
@@ -179,6 +200,8 @@ export function useTodayShifts() {
 export interface ShiftDetail {
   id: string; shift_date: string; start_time: string | null; end_time: string | null; status: string | null;
   service: string | null; funding_tag: string | null; ref: string; checked_in_at: string | null; checked_out_at: string | null;
+  /** Where the support happens when it is not the participant's address (suburb and postcode, #182); client.lat/lng are then null. */
+  service_place?: string | null;
   client: { name: string | null; first: string | null; address: string | null; address_short: string | null;
     lat: number | null; lng: number | null; radius_m: number; about: string | null; about_detail: string | null;
     contact_preference?: ContactPreference | null; contact_preference_note?: string | null };
@@ -193,6 +216,16 @@ export function useShift(shiftId: string | undefined) {
     queryKey: ["wm-shift", token, shiftId],
     enabled: !!token && !!shiftId,
     queryFn: () => call<ShiftDetail>("worker_mobile_get_shift", { _session_token: token, _shift_id: shiftId }),
+  });
+}
+
+/** The telehealth link of one of the session worker's own shifts, or null (P11; the office sets it). */
+export function useShiftTelehealth(shiftId: string | undefined) {
+  const token = useToken();
+  return useQuery({
+    queryKey: ["wm-telehealth", token, shiftId],
+    enabled: !!token && !!shiftId,
+    queryFn: () => call<string | null>("worker_mobile_get_telehealth", { _session_token: token, _shift_id: shiftId }),
   });
 }
 

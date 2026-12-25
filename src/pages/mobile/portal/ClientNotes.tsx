@@ -1,4 +1,5 @@
 // Worker design → "Participant care notes" / "Family care notes": each visit's note from the care team.
+import { orgToday } from "@/lib/org-date";
 import { usePortal } from "@/components/mobile/PortalLayout";
 import { usePortalNotes, usePortalHome } from "@/hooks/use-mobile-portal";
 import { dayLabel } from "@/lib/mobile-portal";
@@ -10,7 +11,7 @@ export default function ClientNotes() {
   const family = ctx.role === "family";
   const q = usePortalNotes();
   const home = usePortalHome();
-  const today = home.data?.today ?? new Date().toISOString().slice(0, 10);
+  const today = home.data?.today ?? orgToday();
   return (
     <div data-screen-label={family ? "Family care notes" : "Participant care notes"}>
       <div style={h1}>Care notes</div>

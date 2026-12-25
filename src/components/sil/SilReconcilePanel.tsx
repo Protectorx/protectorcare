@@ -2,6 +2,7 @@
 // service date. Deltas show both sides of the money; absences resolve to IRSS
 // or write-off, never silent redistribution; claims land on the 0138 series
 // through the A2-hardened ndis_claims gates.
+import { orgToday } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { dbUntyped } from "@/integrations/supabase/db";
@@ -45,10 +46,10 @@ const KIND_LABEL: Record<ReconKind, string> = {
 };
 
 const lastMonday = (): string => {
-  const now = new Date();
-  const dow = now.getDay();
+  const today = orgToday();
+  const dow = new Date(`${today}T00:00:00Z`).getUTCDay();
   const back = dow === 0 ? 13 : dow + 6; // most recent COMPLETED Mon–Sun week
-  return addDays(now.toISOString().slice(0, 10), -back);
+  return addDays(today, -back);
 };
 
 export default function SilReconcilePanel({ tenantId, houseId, houseName, userId, residents, clientName }: Props) {

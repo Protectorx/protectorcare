@@ -1,8 +1,9 @@
 # ProtectorCare
 
-> All-in-one care operations platform for Australian NDIS, Aged Care, and Early Learning providers. Compliance-first shift management, rostering, invoicing, payroll, family/auditor portals, and an event-bus-driven automation layer.
+> All-in-one care operations platform for Australian NDIS and Aged Care providers. Compliance-first shift management, rostering, invoicing, payroll, family/auditor portals, and an event-bus-driven automation layer.
 
-Production URL: https://prtcas.com.au
+App: https://app.protectorcare.com.au and https://app.prtcas.com.au (the owner sets which is canonical). The
+marketing site, https://prtcas.com.au, is a separate project: never point the app's links at it.
 
 ## Stack
 
@@ -33,7 +34,7 @@ production. Apply a new migration to production as a single migration, then chec
 | Command            | What it does                                            |
 | ------------------ | ------------------------------------------------------- |
 | `npm run dev`      | Vite dev server (port 8080)                             |
-| `npm run build`    | Production build (`dist/`)                              |
+| `npm run build`    | Production build (`dist/`); needs `VITE_APP_URL` (below) |
 | `npm test`         | Run Vitest once (CI mode)                               |
 | `npm run lint`     | ESLint                                                  |
 | `npm run typecheck`| `tsc --noEmit` against `tsconfig.app.json`              |
@@ -52,8 +53,8 @@ These are infrastructure switches, not code changes — verify each in the Supab
 
 ### URL configuration (Authentication → URL Configuration)
 
-- [ ] Site URL: `https://prtcas.com.au`
-- [ ] Redirect URLs include `https://prtcas.com.au/**`
+- [ ] Site URL: the canonical app domain, `https://app.protectorcare.com.au` or `https://app.prtcas.com.au`
+- [ ] Redirect URLs include `https://app.protectorcare.com.au/**` and `https://app.prtcas.com.au/**` (not the marketing site, `https://prtcas.com.au`)
 
 ### SMTP (Authentication → SMTP)
 
@@ -70,13 +71,29 @@ These are infrastructure switches, not code changes — verify each in the Supab
 - [ ] Point-in-time recovery enabled (Pro plan)
 - [ ] Run `SELECT * FROM v_system_health;` — every column should be healthy (see RUNBOOK.md §3)
 
+### One app address, in four places
+
+The app's address is held in four settings, and all four must be the same canonical origin (`https://app.protectorcare.com.au` or `https://app.prtcas.com.au`, whichever the owner chooses):
+- `VITE_APP_URL` (the browser bundle, on Vercel);
+- `APP_URL` (the edge-function secret);
+- `public.app_url_setting` (the database);
+- `SITE_URL` (the Rust API).
+
+Where `PUBLIC_SITE_ORIGIN` or `ALLOWED_ORIGINS` are set, they must include it. If they differ, the links in one place go to a domain the others do not accept: for example, campaign unsubscribe links whose page is then refused by CORS.
+
+### App address in the database
+
+- [ ] Campaign emails link to the app's `/unsubscribe` page at the address in `public.app_url_setting`. Without it a campaign is refused (when sent or scheduled) with `app_url_not_configured`. Set it once in the SQL editor, to the same origin as `APP_URL`: `insert into public.app_url_setting (app_url) values ('<canonical app origin>') on conflict (singleton) do update set app_url = excluded.app_url, updated_at = now();`
+
 ### Edge-function secrets (`supabase secrets set …`)
 
 | Secret                       | Purpose                                                      |
 | ---------------------------- | ------------------------------------------------------------ |
 | `SENTRY_DSN_EDGE`            | Server-side Sentry. Required for edge-function error capture |
 | `DLQ_CRON_SECRET`            | `X-Cron-Secret` for `dlq-processor` from pg_cron             |
-| `ALLOWED_ORIGINS`            | Comma-separated allowlist for PHI endpoints (family portal)  |
+| `APP_URL`                    | The app's own origin (`https://app.protectorcare.com.au` or `https://app.prtcas.com.au`). Every link a function builds into the app uses it; without it those functions refuse (`app_url_not_configured`). Never the marketing site |
+| `PUBLIC_SITE_ORIGIN`         | CORS allowlist for some functions. Not used for links. Unset: `APP_URL`'s origin where it used to default to the marketing site (compliance downloads and verification, unsubscribe), `*` where it did before |
+| `ALLOWED_ORIGINS`            | Comma-separated allowlist for PHI endpoints (family portal); unset, `APP_URL`'s origin |
 | `ENVIRONMENT`                | Set to `production` to enable seed/preview guards            |
 | `PREVIEW_API_KEY`            | Dedicated key for `preview-transactional-email` (recommended)|
 | `INTERNAL_AGENT_SECRET`      | Reserved for future HMAC-signed inter-function calls         |
@@ -84,7 +101,7 @@ These are infrastructure switches, not code changes — verify each in the Supab
 
 ### Environment (Vercel or whatever hosts the SPA)
 
-- [ ] `VITE_APP_URL=https://prtcas.com.au`
+- [ ] `VITE_APP_URL` = the canonical app domain, `https://app.protectorcare.com.au` or `https://app.prtcas.com.au`, as a bare https origin. Set it on Vercel for both Production and Preview. When it is unset, the build uses `VERCEL_PROJECT_PRODUCTION_URL`, which is the project's shortest production domain, not necessarily the canonical one. A build with neither fails (`scripts/app-url.mjs`). So does one whose address is not a bare https origin, and so does one pointed at the marketing site.
 - [ ] `VITE_SENTRY_DSN=…` + `VITE_SENTRY_ENABLE=true`
 - [ ] `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, `VITE_SUPABASE_PROJECT_ID` from the Supabase project page
 

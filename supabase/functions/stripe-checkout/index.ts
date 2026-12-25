@@ -9,6 +9,7 @@ import { getStripe } from "../_shared/stripe.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { billableQuantity, countBillableSeats } from "../_shared/billing-seats.ts";
 import { ANCHOR_SESSION_TTL_MS, checkoutTrialTerms, subscriptionDataFor } from "../_shared/trial-billing.ts";
+import { appUrlOrResponse } from "../_shared/app-url.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -43,8 +44,10 @@ serveWithSentry("stripe-checkout", async (req) => {
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
   );
   const stripe = getStripe();
-  const origin = Deno.env.get("PUBLIC_SITE_ORIGIN") ||
-    req.headers.get("origin") || "https://prtcas.com.au";
+  // Checkout returns the buyer to the app (the APP_URL secret; no fallback, and not the caller's Origin header:
+  // board task CFG2). Checked before any session is created.
+  const origin = appUrlOrResponse(corsHeaders);
+  if (origin instanceof Response) return origin;
 
   let body: any;
   try { body = await req.json(); } catch { return json({ error: "Invalid JSON" }, 400); }

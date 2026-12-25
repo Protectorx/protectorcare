@@ -22,6 +22,9 @@ import {
   ACTION_TYPES, CHECK_STATE_LABEL, DEFAULT_RECHECK_DAYS, REGISTER, actionTypeLabel, addDays, checkState, currentChecks,
   validateCheckForm, type CheckForm, type CheckState, type RegisterCheck,
 } from "@/lib/register-checks";
+import { BANNING_REGISTERS, registerAct } from "@/lib/banning-orders";
+// The aged care Commission's banning orders page, which links the Register (read 24 December 2026).
+const AGED_CARE_BANNING_REGISTER = "https://www.agedcarequality.gov.au/providers/compliance-enforcement/banning-orders";
 
 interface Subject { kind: "worker" | "provider"; id: string; name: string; self?: boolean }
 
@@ -49,7 +52,7 @@ const order: Record<CheckState, number> = { record_found: 0, overdue: 1, never: 
 // Nothing pre-ticked: ticking the infringement list is the staff member saying they searched it too.
 const blankForm = (name: string, today: string): CheckForm => ({
   searched_name: name, checked_on: today, result: "", action_types: [], infringements_checked: false, details: "",
-  next_check_due: addDays(today, DEFAULT_RECHECK_DAYS),
+  next_check_due: addDays(today, DEFAULT_RECHECK_DAYS), register: "ndis_act", in_force: true,
 });
 
 export default function RegisterChecksPanel() {
@@ -81,7 +84,7 @@ export default function RegisterChecksPanel() {
     queryKey: ["register_checks", tenant?.id],
     enabled: !!tenant,
     queryFn: () => fetchAllPages<RegisterCheck>((f, t) => dbUntyped.from("register_checks")
-      .select("id, subject_kind, employee_id, business_entity_id, searched_name, checked_on, result, action_types, infringements_checked, details, next_check_due, supersedes, recorded_at")
+      .select("id, subject_kind, employee_id, business_entity_id, searched_name, checked_on, result, action_types, infringements_checked, details, next_check_due, supersedes, recorded_at, register, banning_order_in_force")
       .order("checked_on", { ascending: false }).order("id").range(f, t)),
   });
 
@@ -100,8 +103,12 @@ export default function RegisterChecksPanel() {
       ...(providersQ.data ?? []).map((p) => ({ kind: "provider" as const, id: p.id, name: p.trading_name?.trim() || p.legal_name })),
     ];
     return subjects.map((s) => {
-      const latest = currentChecks(bySubject.get(`${s.kind}:${s.id}`) ?? [])[0];
-      return { s, latest, state: checkState(latest, today) };
+      const all = currentChecks(bySubject.get(`${s.kind}:${s.id}`) ?? []);
+      const latest = all.filter((c) => (c.register ?? "ndis_act") === "ndis_act")[0];
+      const aged = BANNING_REGISTERS.filter((r) => r.key !== "ndis_act").map((r) => ({ r, c: all.find((c) => c.register === r.key) }));
+      // An aged care banning order in force ranks with a record found on the NDIS register.
+      const state: CheckState = aged.some((a) => a.c?.banning_order_in_force) ? "record_found" : checkState(latest, today);
+      return { s, latest, aged, state };
     }).sort((a, b) => order[a.state] - order[b.state] || a.s.name.localeCompare(b.s.name));
   }, [workersQ.data, providersQ.data, bySubject, today]);
 
@@ -114,6 +121,8 @@ export default function RegisterChecksPanel() {
         // The details box shows only for a record found; what was typed before switching to "No record" is not sent.
         _infringements_checked: f.infringements_checked, _details: f.result === "record_found" ? f.details.trim() || null : null,
         _supersedes: sup || null,
+        _register: f.register,
+        _banning_order_in_force: f.result === "record_found" && f.action_types.includes("banning_order") ? f.in_force : null,
       });
       if (error) throw new Error(error.message);
     },
@@ -133,7 +142,8 @@ export default function RegisterChecksPanel() {
     record.mutate({ s: subject, f: form, sup: supersedes });
   };
   const set = <K extends keyof CheckForm>(k: K, v: CheckForm[K]) => setForm((p) => ({ ...p, [k]: v }));
-  const subjectChecks = subject ? currentChecks(bySubject.get(`${subject.kind}:${subject.id}`) ?? []) : [];
+  // A correction is of the latest check against the same register.
+  const subjectChecks = subject ? currentChecks(bySubject.get(`${subject.kind}:${subject.id}`) ?? []).filter((c) => (c.register ?? "ndis_act") === form.register) : [];
   const historyRows = history ? [...(bySubject.get(`${history.kind}:${history.id}`) ?? [])].sort((a, b) => b.recorded_at.localeCompare(a.recorded_at)) : [];
   const replaced = new Set((checksQ.data ?? []).map((c) => c.supersedes).filter(Boolean));
   const loading = workersQ.isLoading || providersQ.isLoading || checksQ.isLoading;
@@ -170,12 +180,19 @@ export default function RegisterChecksPanel() {
           : rows.length === 0 ? <p className="text-sm text-muted-foreground">No active workers or providers yet.</p>
           : (
             <ul className="divide-y rounded-md border">
-              {rows.map(({ s, latest, state }) => (
+              {rows.map(({ s, latest, aged, state }) => (
                 <li key={`${s.kind}:${s.id}`} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
                   <span className="font-medium">{s.name}</span>
                   <span className="text-xs text-muted-foreground">{s.kind === "worker" ? "Worker" : "Provider"}</span>
                   <Badge variant="outline" className={tone[state]}>{CHECK_STATE_LABEL[state]}</Badge>
+                  {latest?.banning_order_in_force && <Badge variant="outline" className={tone.record_found}>NDIS Act 2013: banning order in force</Badge>}
                   {latest && <span className="text-xs text-muted-foreground">Checked {formatDate(latest.checked_on)} · next {formatDate(latest.next_check_due)}</span>}
+                  {s.kind === "worker" && aged.map(({ r, c }) => (
+                    <Badge key={r.key} variant="outline"
+                      className={!c ? tone.never : c.banning_order_in_force ? tone.record_found : c.next_check_due < today ? tone.overdue : tone.ok}>
+                      {registerAct(r.key)}: {!c ? "not checked" : c.banning_order_in_force ? "banning order in force" : `checked ${formatDate(c.checked_on)}`}
+                    </Badge>
+                  ))}
                   <span className="ml-auto flex gap-1">
                     {canRecord && !s.self && <Button size="sm" variant="outline" onClick={() => open(s)} aria-label={`Record a register check for ${s.name}`}>Record check</Button>}
                     {canRecord && s.self && <span className="text-xs text-muted-foreground self-center">Another staff member checks you</span>}
@@ -196,7 +213,21 @@ export default function RegisterChecksPanel() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
-            <a href={REGISTER.search} target="_blank" rel="noreferrer" className="text-sm underline inline-flex items-center gap-1">Open the compliance actions search <ExternalLink className="h-3 w-3" /></a>
+            {subject?.kind === "worker" && (
+              <fieldset className="space-y-1">
+                <legend className="text-sm font-medium">Register searched</legend>
+                {BANNING_REGISTERS.map((r) => (
+                  <label key={r.key} className="flex items-center gap-2 text-sm">
+                    <input type="radio" name="rc-register" checked={form.register === r.key}
+                      onChange={() => { setSupersedes(""); setForm((p) => ({ ...p, register: r.key, action_types: r.key === "ndis_act" ? p.action_types : p.action_types.filter((t) => t === "banning_order"), infringements_checked: r.key === "ndis_act" ? p.infringements_checked : false })); }} />
+                    {r.act}: {r.source}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            {form.register === "ndis_act"
+              ? <a href={REGISTER.search} target="_blank" rel="noreferrer" className="text-sm underline inline-flex items-center gap-1">Open the compliance actions search <ExternalLink className="h-3 w-3" /></a>
+              : <a href={AGED_CARE_BANNING_REGISTER} target="_blank" rel="noreferrer" className="text-sm underline inline-flex items-center gap-1">Open the aged care Register of banning orders <ExternalLink className="h-3 w-3" /></a>}
             <div className="space-y-1">
               <Label htmlFor="rc-name">Name searched</Label>
               <Input id="rc-name" value={form.searched_name} maxLength={200} onChange={(e) => set("searched_name", e.target.value)} />
@@ -219,21 +250,29 @@ export default function RegisterChecksPanel() {
             </fieldset>
             {form.result === "record_found" && (
               <div className="space-y-2 rounded-md border p-2">
-                {ACTION_TYPES.map((t) => (
+                {ACTION_TYPES.filter((t) => form.register === "ndis_act" || t.value === "banning_order").map((t) => (
                   <label key={t.value} className="flex items-center gap-2 text-sm">
                     <Checkbox checked={form.action_types.includes(t.value)} aria-label={t.label}
                       onCheckedChange={(v) => set("action_types", v === true ? [...new Set([...form.action_types, t.value])] : form.action_types.filter((x) => x !== t.value))} />
                     {t.label}
                   </label>
                 ))}
+                {form.action_types.includes("banning_order") && (
+                  <label className="flex items-center gap-2 text-sm">
+                    <Checkbox checked={form.in_force} onCheckedChange={(v) => set("in_force", v === true)} aria-label="The banning order is in force" />
+                    The banning order is in force (they will not be offered or rostered)
+                  </label>
+                )}
                 <Textarea aria-label="What was found" rows={3} maxLength={2000} value={form.details} onChange={(e) => set("details", e.target.value)}
                   placeholder="The action, its date, and any conditions or end date shown" />
               </div>
             )}
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={form.infringements_checked} onCheckedChange={(v) => set("infringements_checked", v === true)} aria-label="The infringement notice list was checked too" />
-              The infringement notice list was checked too
-            </label>
+            {form.register === "ndis_act" && (
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox checked={form.infringements_checked} onCheckedChange={(v) => set("infringements_checked", v === true)} aria-label="The infringement notice list was checked too" />
+                The infringement notice list was checked too
+              </label>
+            )}
             <div className="space-y-1">
               <Label htmlFor="rc-next">Check again by</Label>
               <Input id="rc-next" type="date" value={form.next_check_due} onChange={(e) => set("next_check_due", e.target.value)} />
@@ -261,6 +300,8 @@ export default function RegisterChecksPanel() {
               <li key={c.id} className="rounded-md border p-2 text-sm">
                 <div className="flex flex-wrap gap-2 items-center">
                   <span className="font-medium">{formatDate(c.checked_on)}</span>
+                  <span className="text-xs text-muted-foreground">{registerAct(c.register ?? "ndis_act")}</span>
+                  {c.banning_order_in_force != null && <Badge variant="outline" className={c.banning_order_in_force ? tone.record_found : tone.ok}>{c.banning_order_in_force ? "Banning order in force" : "Banning order not in force"}</Badge>}
                   <Badge variant="outline" className={c.result === "record_found" ? tone.record_found : tone.ok}>{c.result === "record_found" ? "Record found" : "No record"}</Badge>
                   {replaced.has(c.id) && <Badge variant="outline" className="text-muted-foreground">Corrected by a later check</Badge>}
                 </div>

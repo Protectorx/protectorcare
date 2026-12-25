@@ -26,7 +26,7 @@ free-text `status` with no CHECK), not a screening state machine.
 ## 2. Incident clocks — PARTIAL (deadline engine good; awareness/final-report/RP/BSP absent)
 
 - **EXISTS, well built:** `regulator_rules` (deadlines as data: ndis 24h P1 / 5 BD P2 verified;
-  aged_care & childcare rows UNVERIFIED), real business-day math over public_holidays (national
+  aged_care rows UNVERIFIED), real business-day math over public_holidays (national
   rows only — state holidays under-count), fail-safe triage (`needs_triage` blocks resolution),
   regression-tested.
 - **Awareness clock: ABSENT (most material).** Clock anchors to `reported_at` (record creation);

@@ -8,6 +8,8 @@
 // NDIS shifts also say where the support happens (pre-filled with the participant's address): claims
 // made from the shift are priced national / remote / very remote there, and a place that prices above
 // the participant's address needs a reason (20261223232400_shift_service_location.sql).
+import { orgToday } from "@/lib/org-date";
+import { isTelehealthUrl, telehealthPatch } from "@/lib/calendar-feed";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -27,6 +29,7 @@ import { shiftHours } from "@/lib/roster";
 import { timeLock, type ScheduleShift } from "@/lib/schedule";
 import { authorisationResetNote, withdrawOffers, workerClash } from "@/lib/schedule-actions";
 import { REGION_LABEL } from "@/lib/ndis-remoteness";
+import { plansForShift, planChoiceProblem, planLabel, type PlanOption } from "@/lib/shift-plan-choice";
 import {
   defaultServiceLocation, isParticipantAddress, serviceLocationPatch, serviceLocationProblem,
   MAX_LOCALITY_LENGTH, MAX_REASON_LENGTH,
@@ -36,6 +39,8 @@ import {
   normalizeSegment, segmentOf, segmentConfig, resolveShiftBilling, toBillingItem, shiftBillingCode,
   type Segment, type BillingItem,
 } from "@/lib/segment-config";
+import RegisterFindingNotice from "@/components/schedule/RegisterFindingNotice";
+import { useRegisterFindings } from "@/hooks/use-register-findings";
 
 const VACANT = "__vacant";
 const hhmm = (t: string | null | undefined, d: string) => (t ? t.slice(0, 5) : d);
@@ -61,14 +66,18 @@ const emptyForm = (i?: ShiftFormInitial, s?: ScheduleShift | null) => ({
   start_time: hhmm(s?.start_time, "09:00"),
   end_time: hhmm(s?.end_time, "17:00"),
   notes: s?.notes ?? "",
+  telehealth_url: s?.telehealth_url ?? "",
   // The chosen billing item id — an NDIS support item number OR a Support at Home service code,
   // depending on the client's segment. Mapped to the right client_shifts column at submit.
   billing_item_id: s ? (shiftBillingCode(s) ?? "") : "",
   is_sleepover: !!s?.is_sleepover,
   is_broken_shift: !!s?.is_broken_shift,
+  // The plan the shift bills; "" = let billing find the only plan covering the date.
+  care_plan_id: s?.care_plan_id ?? "",
 });
 
 const NO_LOCATION: ServiceLocationInput = { postcode: "", locality: "", reason: "" };
+const AUTO_PLAN = "__auto";
 
 export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, onSaved }: Props) {
   const { tenantId, user } = useAuth();
@@ -85,6 +94,9 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
 
   const viewSegment: Segment | null = normalizeSegment(segment);
   const workerId = form.employee_id && form.employee_id !== VACANT ? form.employee_id : "";
+  // Q22: why a worker with a banning order in force is refused (the database refuses them too), or a warning.
+  const registerFindings = useRegisterFindings();
+  const registerBlocks = !!workerId && (registerFindings.get(workerId) ?? []).some((f) => f.blocks);
   // A priced shift already holds a budget commitment; its billing item is not changed here (the
   // commitment would not follow). Template-generated shifts have none yet — set it here.
   const billingLocked = editing && !!shiftBillingCode(shift!) && Number(shift!.unit_price) > 0;
@@ -143,6 +155,36 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
   const cfg = segmentConfig(clientSegment);
   const billingSource = cfg.billing;
   const isNdis = clientSegment === "ndis";
+
+  // The client's plans: when more than one of this programme covers the date, the shift says which
+  // one it bills (billing would otherwise refuse to guess).
+  const plans = useQuery({
+    queryKey: ["shift-form-plans", form.client_id],
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("care_plans")
+        .select("id, plan_type, segment, management_type, plan_start_date, plan_end_date, status, review_status")
+        .eq("client_id", form.client_id).order("plan_start_date");
+      if (error) throw error;
+      return (data ?? []) as PlanOption[];
+    },
+    enabled: open && !!form.client_id,
+  });
+  // Billing and the database go by the shift's own segment (an existing shift keeps its own). The plans
+  // billing can count are offered: approved, not cancelled, and active (an expired or under-review plan only for
+  // a past date: it bills the dates before it stopped), with the status in the label when it isn't active.
+  const planSegment = editing ? segmentOf(shift!) : clientSegment;
+  const planCandidates = useMemo(
+    () => plansForShift(plans.data ?? [], planSegment, form.shift_date, orgToday()),
+    [plans.data, planSegment, form.shift_date],
+  );
+  // On an edit the choice only blocks saving when the plan, date or participant is being changed: an
+  // edit that touches none of them (a new worker, notes) never reaches the plan check.
+  const planTouched = !editing || (form.care_plan_id || "") !== (shift!.care_plan_id ?? "") || form.shift_date !== shift!.shift_date;
+  const planProblem = !form.client_id || !form.shift_date ? null
+    : plans.isPending ? (editing ? null : "Loading the participant's plans...")
+    : plans.isSuccess ? planChoiceProblem(planCandidates, form.care_plan_id || null) : null;
+  const planBlocks = planTouched ? planProblem : null;
+
 
   // The shift's stored service location (edit). Read here rather than in the Schedule's list query.
   const storedLocation = useQuery({
@@ -210,7 +252,7 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
   });
 
   // Billing pick list — from the segment's OWN price table (ndis_price_guide / sah_price_guide).
-  const today = new Date().toISOString().slice(0, 10);
+  const today = orgToday();
   const { data: billingItems = [] } = useQuery<BillingItem[]>({
     queryKey: ["shift-billing-items", billingSource.table, tenantId, today],
     queryFn: async () => {
@@ -287,10 +329,13 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
         await insertMutation("client_shifts", {
           id: shiftId, tenant_id: tenantId!, client_id: form.client_id, employee_id: employeeId,
           shift_date: form.shift_date, start_time: form.start_time, end_time: form.end_time, notes: form.notes,
+          telehealth_url: form.telehealth_url.trim() || null,
           is_sleepover: form.is_sleepover, is_broken_shift: form.is_broken_shift,
           // Where the support happens (NDIS). At the participant's address nothing is sent at all,
           // so creating shifts keeps working even before the columns exist.
           ...(isNdis && !atHome ? serviceLocationPatch(location, selectedClient) : {}),
+          // The plan it bills, when the participant has several covering the date.
+          ...(form.care_plan_id ? { care_plan_id: form.care_plan_id } : {}),
           // segment + ndis_support_item_number + service_type + unit_price from the resolved patch: the
           // CLIENT's segment, with the other segment's column explicitly null.
           ...patch, created_by: user?.id,
@@ -310,10 +355,12 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
       const s = shift!;
       const update: Record<string, unknown> = {
         employee_id: employeeId, notes: form.notes, is_sleepover: form.is_sleepover, is_broken_shift: form.is_broken_shift,
+        ...telehealthPatch(s, form.telehealth_url),
         updated_at: new Date().toISOString(),
         ...(timeLocked ? {} : { shift_date: form.shift_date, start_time: form.start_time, end_time: form.end_time }),
         // Only when the scheduler changed it, so an unrelated edit never rewrites the location.
         ...(isNdis && locationTouched ? serviceLocationPatch(location, selectedClient) : {}),
+        ...((form.care_plan_id || null) !== (s.care_plan_id ?? null) ? { care_plan_id: form.care_plan_id || null } : {}),
       };
       let unitPrice = Number(s.unit_price) || null;
       let itemNumber = s.ndis_support_item_number;
@@ -359,7 +406,8 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
   const missing = !form.client_id ? `Choose the ${cfg.t.person}.` : !form.employee_id ? "Choose a worker, or Vacant to offer it later."
     : !form.shift_date ? "Pick the date."
     : form.start_time && form.start_time === form.end_time ? "Start and end time can't be the same."
-    : locationProblem;
+    : form.telehealth_url.trim() && !isTelehealthUrl(form.telehealth_url.trim()) ? "The telehealth link must be an https:// web address."
+    : locationProblem ?? planBlocks;
   // The database checks a double-booking only when something is booked: a new shift, or a change of
   // worker, day, hours or billing item. An edit that books nothing (notes, flags) on a shift that already
   // overlaps another is allowed, so it isn't blocked here either.
@@ -380,7 +428,7 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
         <div className="grid gap-3">
           {/* Changing the client can change the segment → the billing list; clear the pick. The service
               location goes back to the new participant's address. */}
-          <Select value={form.client_id} disabled={editing} onValueChange={(v) => { setForm((f) => ({ ...f, client_id: v, billing_item_id: "" })); setLocationTouched(false); }}>
+          <Select value={form.client_id} disabled={editing} onValueChange={(v) => { setForm((f) => ({ ...f, client_id: v, billing_item_id: "", care_plan_id: "" })); setLocationTouched(false); }}>
             <SelectTrigger aria-label={`${cfg.t.person}`}><SelectValue placeholder={`Select ${cfg.t.person}`} /></SelectTrigger>
             <SelectContent>
               {(editing ? clients.filter((c) => c.id === form.client_id) : rosterableClients).map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
@@ -399,6 +447,7 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
               {employees.map((e) => <SelectItem key={e.id} value={e.id}>{e.full_name}</SelectItem>)}
             </SelectContent>
           </Select>
+          {workerId && <RegisterFindingNotice findings={registerFindings.get(workerId) ?? []} />}
 
           <div>
             <Label className="mb-1 block text-xs text-muted-foreground">
@@ -444,6 +493,42 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
           </div>
           {timeLocked && <p className="text-xs text-muted-foreground">{timeLocked}</p>}
           <Input placeholder="Notes (optional)" value={form.notes} onChange={(e) => set("notes", e.target.value)} />
+          <Input type="url" inputMode="url" aria-label="Telehealth link" placeholder="Telehealth link, https://... (optional)"
+                 value={form.telehealth_url} onChange={(e) => set("telehealth_url", e.target.value)} />
+          {form.telehealth_url.trim() && !isTelehealthUrl(form.telehealth_url.trim()) && (
+            <p className="text-xs text-destructive">A telehealth link must be an https:// web address.</p>
+          )}
+          {!!form.client_id && !!form.shift_date && plans.isSuccess && (
+            planCandidates.length > 1 || (form.care_plan_id && !planCandidates.some((p) => p.id === form.care_plan_id)) ? (
+              <div>
+                <Label className="mb-1 block text-xs text-muted-foreground">Plan this shift bills</Label>
+                {(
+                  <Select value={form.care_plan_id || AUTO_PLAN} onValueChange={(v) => set("care_plan_id", v === AUTO_PLAN ? "" : v)}>
+                    <SelectTrigger aria-label="Plan this shift bills"><SelectValue placeholder="Choose the plan" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={AUTO_PLAN}>Not chosen (billing needs one when several plans cover the date)</SelectItem>
+                      {planCandidates.map((p) => <SelectItem key={p.id} value={p.id}>{planLabel(p)}</SelectItem>)}
+                      {form.care_plan_id && !planCandidates.some((p) => p.id === form.care_plan_id) && (
+                        <SelectItem value={form.care_plan_id}>The plan now chosen (no longer covers this date)</SelectItem>
+                      )}
+                    </SelectContent>
+                  </Select>
+                )}
+                {planProblem && (
+                  <p role={planBlocks ? "alert" : undefined} className={planBlocks ? "mt-1 text-xs text-destructive" : "mt-1 text-xs text-warning-emphasis"}>{planProblem}</p>
+                )}
+              </div>
+            ) : planCandidates.length === 1 ? (
+              <p className="text-xs text-muted-foreground">Bills to: {planLabel(planCandidates[0])}</p>
+            ) : (
+              <p className="text-xs text-warning-emphasis">
+                No {cfg.t.segmentName} plan covers this date: the shift can be rostered, but it won't bill until one does.
+              </p>
+            )
+          )}
+          {plans.isError && (
+            <p role="alert" className="text-xs text-destructive">Couldn't load this {cfg.t.person}'s plans: {(plans.error as Error).message}</p>
+          )}
           {isNdis && !!form.client_id && (
             <fieldset className="grid gap-2 border border-border px-3 py-2">
               <legend className="px-1 text-xs text-muted-foreground">Where the support happens</legend>
@@ -523,9 +608,9 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
             </div>
           )}
           {/* A disabled button swallows hover, so the reason lives on the wrapper. */}
-          <span title={missing ?? (billingBlocked ? "Fix the billing item above." : screeningBlock ?? (clashBlocks ? clash.data : undefined))} className="inline-flex">
+          <span title={missing ?? (billingBlocked ? "Fix the billing item above." : screeningBlock ?? (registerBlocks ? "A banning order is in force against this worker." : (clashBlocks ? clash.data : undefined)))} className="inline-flex">
             <Button className="w-full" onClick={() => save.mutate()}
-              disabled={!!missing || save.isPending || billingBlocked || !!screeningBlock || clashBlocks || (dateMoved && screening.isLoading)}>
+              disabled={!!missing || save.isPending || billingBlocked || !!screeningBlock || registerBlocks || clashBlocks || (dateMoved && screening.isLoading)}>
               {save.isPending ? "Saving…" : editing ? "Save changes" : "Create Shift"}
             </Button>
           </span>

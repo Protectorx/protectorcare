@@ -29,6 +29,7 @@ import type { Database } from "@/integrations/supabase/types";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { grantUserRole, revokeUserRole } from "@/lib/user-roles";
 import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
+import { type PlatformTenantRow, listPlatformTenants, setOrganisationPlan, planChangeWarnings } from "@/lib/platform-tenants";
 
 type AppRole = Database["public"]["Enums"]["app_role"];
 
@@ -64,15 +65,29 @@ export default function Admin() {
   const [searchParams] = useSearchParams();
   const initialTab = searchParams.get("tab") || "users";
 
+  // Every organisation, for a platform admin (Q06): the tenants table lets a login read only its own, so the list
+  // comes from platform_list_tenants (20261225094900), which re-checks platform_admin on the server.
   const { data: tenants, error: tenantsError } = useQuery({
     queryKey: ["admin-tenants"],
-    queryFn: async () => {
-      const { data, error } = await supabase.from("tenants").select("*").order("created_at", { ascending: false });
-      if (error) throw error;
-      return data || [];
-    },
+    queryFn: listPlatformTenants,
     enabled: isPlatformAdmin,
   });
+  // Setting an organisation's plan from its row: the chosen plan waits in pendingPlan for the confirmation dialog;
+  // platform_set_tenant_plan re-checks platform_admin, refuses an organisation billed through Stripe and audits it.
+  const [pendingPlan, setPendingPlan] = useState<{ org: PlatformTenantRow; plan: PlanTier } | null>(null);
+  const [settingPlanFor, setSettingPlanFor] = useState<string | null>(null);
+  const confirmPlanChange = async (org: PlatformTenantRow, plan: PlanTier) => {
+    setSettingPlanFor(org.id);
+    const res = await setOrganisationPlan(org, plan);
+    setSettingPlanFor(null);
+    // The list may be stale (another operator, or a Stripe sync): refresh it whatever the answer.
+    if (!res.ok) { toast.error(res.message); queryClient.invalidateQueries({ queryKey: ["admin-tenants"] }); return; }
+    if (!res.changed) { toast.info(`${org.name} is already on ${TIER_CONFIGS[plan].name}`); queryClient.invalidateQueries({ queryKey: ["admin-tenants"] }); return; }
+    toast.success(`${org.name} is now on ${TIER_CONFIGS[plan].name}`);
+    // The signed-in organisation's plan lives in AuthContext state, which only a reload refreshes (as the Plan tab does).
+    if (org.id === tenant?.id) { window.location.reload(); return; }
+    queryClient.invalidateQueries({ queryKey: ["admin-tenants"] });
+  };
 
   const { data: users, error: usersError } = useQuery({
     queryKey: ["admin-users", tenant?.id],
@@ -285,26 +300,49 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
                       <TableHead>Plan</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead>Created</TableHead>
+                      <TableHead>Set plan</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {tenantsError && (
-                      <TableRow><TableCell colSpan={5}><QueryError compact what="tenants" error={tenantsError} /></TableCell></TableRow>
+                      <TableRow><TableCell colSpan={6}><QueryError compact what="tenants" error={tenantsError} /></TableCell></TableRow>
                     )}
                     {!tenantsError && tenants && tenants.length === 0 && (
-                      <TableRow><TableCell colSpan={5} className="text-center py-8 text-muted-foreground">No tenants yet</TableCell></TableRow>
+                      <TableRow><TableCell colSpan={6} className="text-center py-8 text-muted-foreground">No tenants yet</TableCell></TableRow>
                     )}
                     {(tenants || []).map((t) => (
                       <TableRow key={t.id}>
                         <TableCell className="font-medium">{t.name}</TableCell>
                         <TableCell className="text-muted-foreground">{t.slug}</TableCell>
-                        <TableCell><Badge variant="outline" className={planColors[t.plan]}>{t.plan}</Badge></TableCell>
+                        <TableCell><Badge variant="outline" className={planColors[t.plan]}>{TIER_CONFIGS[t.plan]?.name ?? t.plan}</Badge></TableCell>
                         <TableCell>
                           <Badge variant="outline" className={t.is_active ? "bg-success/10 text-success border-success/20" : "bg-destructive/10 text-destructive"}>
-                            {t.is_active ? "Active" : "Inactive"}
+                            {t.org_status && t.org_status !== "active" ? t.org_status.replace(/_/g, " ") : t.is_active ? "Active" : "Inactive"}
                           </Badge>
                         </TableCell>
                         <TableCell className="text-muted-foreground text-sm">{new Date(t.created_at).toLocaleDateString()}</TableCell>
+                        <TableCell>
+                          {t.stripe_billed ? (
+                            <span className="text-sm text-muted-foreground">
+                              Plan follows Stripe: <Link className="underline" to="/admin/tenant-billing">Tenant billing</Link>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-2">
+                              <select
+                                aria-label={`Plan for ${t.name}`}
+                                className="h-8 rounded-md border bg-background px-2 text-sm"
+                                value={t.plan}
+                                disabled={settingPlanFor === t.id}
+                                onChange={(e) => { if (e.target.value !== t.plan) setPendingPlan({ org: t, plan: e.target.value as PlanTier }); }}
+                              >
+                                {(["free", "starter", "professional", "business", "enterprise"] as const).map((p) => (
+                                  <option key={p} value={p}>{TIER_CONFIGS[p].name}</option>
+                                ))}
+                              </select>
+                              {settingPlanFor === t.id && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Setting plan" />}
+                            </span>
+                          )}
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -448,7 +486,8 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
                 could grant themselves Enterprise — and the plan→modules sync trigger would then
                 enable every premium module — without paying. Plan changes now go through Stripe
                 (the payments-webhook sets the plan server-side); platform staff can still override
-                via the set_tenant_plan RPC. A DB trigger enforces this even if this UI regresses. */}
+                via platform_set_tenant_plan (audited; refused while Stripe bills the organisation). A DB trigger
+                enforces this even if this UI regresses. */}
             <p className="text-sm text-muted-foreground">
               {isPlatformAdmin
                 ? "Platform staff: you can set this tenant's plan directly. Customer-initiated changes go through Stripe checkout."
@@ -490,18 +529,10 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
                         onClick={async () => {
                           if (!tenant?.id) return;
                           setUpgradingPlan(planKey);
-                          try {
-                            const { error } = await dbUntyped.rpc("set_tenant_plan", {
-                              _tenant_id: tenant.id,
-                              _plan: planKey,
-                            });
-                            if (error) throw error;
-                          } catch (err: any) {
-                            toast.error(err?.message || "Failed to set plan");
-                            setUpgradingPlan(null);
-                            return;
-                          }
+                          const res = await setOrganisationPlan({ id: tenant.id, name: "This organisation" }, planKey);
                           setUpgradingPlan(null);
+                          if (!res.ok) { toast.error(res.message); return; }
+                          if (!res.changed) { toast.info(`Already on ${cfg.name}`); return; }
                           toast.success(`Plan set to ${cfg.name}`);
                           queryClient.invalidateQueries({ queryKey: ["tenant"] });
                           window.location.reload();
@@ -571,6 +602,24 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
           <ProductionLaunchChecklist />
         </TabsContent>
       </Tabs>
+
+      <ConfirmActionDialog
+        open={!!pendingPlan}
+        onOpenChange={(o) => { if (!o) setPendingPlan(null); }}
+        title={pendingPlan ? `Set ${pendingPlan.org.name} to ${TIER_CONFIGS[pendingPlan.plan].name}?` : ""}
+        description={pendingPlan ? (
+          <>
+            <p>
+              {pendingPlan.org.name} moves from {TIER_CONFIGS[pendingPlan.org.plan]?.name ?? pendingPlan.org.plan} to{" "}
+              {TIER_CONFIGS[pendingPlan.plan].name}: the modules they can use change with it. The change is recorded in
+              their audit log.
+            </p>
+            {planChangeWarnings(pendingPlan.org, pendingPlan.plan).map((w) => <p key={w} className="text-warning-emphasis">{w}</p>)}
+          </>
+        ) : null}
+        confirmLabel="Set plan"
+        onConfirm={() => { if (pendingPlan) void confirmPlanChange(pendingPlan.org, pendingPlan.plan); setPendingPlan(null); }}
+      />
 
       <ConfirmActionDialog
         open={!!removingRole}

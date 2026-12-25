@@ -25,6 +25,7 @@ import {
 import { QualificationDialog } from "@/components/employees/QualificationDialog";
 import { QualificationStatusBadge } from "@/components/employees/QualificationStatusBadge";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { CalendarFeedCard } from "@/components/calendar/CalendarFeedCard";
 import { EmployeeDocumentsTab } from "@/components/employees/EmployeeDocumentsTab";
 import { QualificationCheck, useQualificationChecks } from "@/components/employees/QualificationCheck";
 import { checkPayrollId, payrollIdSaveError } from "@/lib/payroll-id";
@@ -237,6 +238,8 @@ export default function EmployeeProfile() {
               </div>
             </CardContent>
           </Card>
+          {/* P11: the office can see and stop the worker's calendar links */}
+          {id && <div className="mt-4"><CalendarFeedCard kind="worker" subjectId={id} manage /></div>}
         </TabsContent>
 
         <TabsContent value="qualifications">

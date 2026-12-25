@@ -9,7 +9,7 @@ import { dbRpc } from "@/integrations/supabase/db";
 import { Phone, PhoneOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { ChevronDown, Users, FileText, Clock, CalendarDays, CalendarClock, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Award, Users2, Settings, DollarSign, MessageSquare, FileWarning, Sparkles, Upload, ShieldCheck, ShieldAlert, Stethoscope, GitPullRequestArrow, FileSignature, ClipboardList, ScrollText, Activity } from "lucide-react";
+import { ChevronDown, Users, FileText, Clock, CalendarDays, CalendarClock, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Award, Users2, Settings, DollarSign, MessageSquare, FileWarning, Sparkles, Upload, ShieldCheck, ShieldAlert, Stethoscope, GitPullRequestArrow, FileSignature, ClipboardList, ScrollText, Activity, ListOrdered, Siren, Baby, Inbox } from "lucide-react";
 import { cn } from "@/lib/utils";
 import ClientsTab from "@/components/client-management/ClientsTab";
 import NotesTab from "@/components/client-management/NotesTab";
@@ -38,10 +38,14 @@ import ClientReviewQueue from "@/components/client-management/ClientReviewQueue"
 import ServiceAgreementsRegister from "@/components/client-management/ServiceAgreementsRegister";
 import PlanReviewsTab from "@/components/client-management/PlanReviewsTab";
 import ProviderReportsTab from "@/components/client-management/ProviderReportsTab";
+import EarlyChildhoodTab from "@/components/client-management/EarlyChildhoodTab";
 import NoteQualityReview from "@/components/client-management/NoteQualityReview";
 import RestrictivePracticeTab from "@/components/client-management/RestrictivePracticeTab";
 import RiskAssessmentsTab from "@/components/client-management/RiskAssessmentsTab";
 import ObservationsTab from "@/components/client-management/ObservationsTab";
+import WaitlistTab from "@/components/client-management/WaitlistTab";
+import ReferralsTab from "@/components/client-management/ReferralsTab";
+import CoordinationRisksTab from "@/components/client-management/CoordinationRisksTab";
 import { CareMinutesTab } from "@/components/client-management/CareMinutesTab";
 import { AnaccFundingTab } from "@/components/client-management/AnaccFundingTab";
 import SahPriceGuideTab from "@/components/client-management/SahPriceGuideTab";
@@ -105,9 +109,12 @@ const NAV_GROUPS: NavGroup[] = [
     icon: Heart,
     items: [
       { id: "clients", label: "Clients", icon: Users },
+      { id: "referrals", label: "Referrals", icon: Inbox },
+      { id: "waitlist", label: "Waitlist", icon: ListOrdered },
       { id: "clinical", label: "Clinical Record", icon: Stethoscope },
       { id: "risk_assessments", label: "Risk Assessments", icon: ShieldAlert },
       { id: "observations", label: "Observations", icon: Activity },
+      { id: "crisis_register", label: "Crisis Register", icon: Siren },
       { id: "clinical_bookings", label: "Clinic Bookings", icon: CalendarClock },
       { id: "change_requests", label: "Change Requests", icon: GitPullRequestArrow },
       { id: "care_plans", label: "Care Plans", icon: Heart },
@@ -115,6 +122,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "review_queue", label: "AI Review Queue", icon: Sparkles },
       { id: "plan_reviews", label: "Plan Reviews", icon: CalendarClock },
       { id: "ndia_reports", label: "NDIA Reports", icon: FileText, ndisOnly: true },
+      { id: "early_childhood", label: "Early Childhood", icon: Baby, ndisOnly: true },
       { id: "incidents", label: "Incidents", icon: AlertTriangle },
       { id: "forms", label: "Forms", icon: ClipboardList },
       { id: "restrictive_practices", label: "Restrictive Practices", icon: Shield },
@@ -271,6 +279,7 @@ export default function ClientManagement() {
       case "review_queue": return <ClientReviewQueue />;
       case "plan_reviews": return <PlanReviewsTab />;
       case "ndia_reports": return <ProviderReportsTab />;
+      case "early_childhood": return <EarlyChildhoodTab />;
       case "note_review": return <NoteQualityReview />;
       case "hcp_upload": return <HcpPriceUploader />;
       case "contacts": return <ClientContactsTab />;
@@ -279,6 +288,9 @@ export default function ClientManagement() {
       case "clinical": return <ClinicalTab />;
       case "risk_assessments": return <RiskAssessmentsTab />;
       case "observations": return <ObservationsTab />;
+      case "referrals": return <ReferralsTab />;
+      case "waitlist": return <WaitlistTab />;
+      case "crisis_register": return <CoordinationRisksTab />;
       case "clinical_bookings": return <ClinicalBookingsTab segment={legacySegment} />;
       case "change_requests": return <ChangeRequestsTab />;
       case "incidents": return <IncidentsTab />;
@@ -327,7 +339,7 @@ export default function ClientManagement() {
         actions={<>
           <CarePlanUpload segment={legacySegment} />
           <Select value={segment} onValueChange={(v) => handleSegmentChange(v as Segment)}>
-            <SelectTrigger className="w-[220px]">
+            <SelectTrigger className="w-[220px] max-w-full" aria-label="Care programme">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

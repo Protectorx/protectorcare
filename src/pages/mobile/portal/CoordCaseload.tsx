@@ -1,4 +1,5 @@
 // Worker design → "Coordinator caseload": participants sorted by next visit.
+import { orgToday } from "@/lib/org-date";
 import { useNavigate } from "react-router-dom";
 import { useCaseload, useCoordHome } from "@/hooks/use-mobile-portal";
 import { dayLabel, longDay, planTag } from "@/lib/mobile-portal";
@@ -9,7 +10,7 @@ export default function CoordCaseload() {
   const navigate = useNavigate();
   const q = useCaseload();
   const home = useCoordHome();
-  const today = home.data?.today ?? new Date().toISOString().slice(0, 10);
+  const today = home.data?.today ?? orgToday();
   if (q.isLoading) return <Spinner />;
   if (q.isError || !q.data) return <LoadFail what="your caseload" retry={() => q.refetch()} />;
   return (

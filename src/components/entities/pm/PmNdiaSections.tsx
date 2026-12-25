@@ -1,5 +1,6 @@
 // Plan Manager — NDIA claiming sections (Desktop design: claims, submission queue, rejections,
 // remittance). The firm claims under its own NDIS registration; see use-pm-ndia.ts for the RPCs.
+import { orgToday } from "@/lib/org-date";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Loader2, Plus, Trash2 } from "lucide-react";
@@ -29,7 +30,7 @@ import { PmRemittanceAdviceDialog } from "./PmRemittanceAdvice";
 const aud = (n: number | null | undefined) =>
   n == null ? "—" : Number(n).toLocaleString("en-AU", { style: "currency", currency: "AUD" });
 const day = (iso: string | null) => (iso ? new Date(`${iso.slice(0, 10)}T00:00:00`).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" }) : "—");
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => orgToday();
 
 function Loading() {
   return <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;

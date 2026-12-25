@@ -10,9 +10,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { QueryError } from "@/components/QueryError";
-import { dbRpc } from "@/integrations/supabase/db";
+import { supabase } from "@/integrations/supabase/client";
+import { fetchAllRows } from "@/lib/paged-query";
 import { exportAuditorCsv } from "@/components/auditor/auditor-export";
 import { INCIDENT_HEADER, incidentRows, notificationStanding, type AuditorIncident } from "@/lib/audit-evidence";
+
+/** The most incidents auditor_list_incidents returns (its own cap). */
+const REGISTER_MAX = 2000;
 
 const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-AU", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
 
@@ -23,9 +27,14 @@ export function AuditorIncidentsTab() {
     queryKey: ["auditor-incidents-register"],
     meta: { errorInline: true },
     queryFn: async () => {
-      const { data, error } = await dbRpc<AuditorIncident[]>("auditor_list_incidents", { _limit: 2000 });
-      if (error) throw new Error(error.message);
-      return data ?? [];
+      // The function returns the latest REGISTER_MAX; the data API returns at most 1,000 rows a request, so it is read
+      // a page at a time (it used to stop at 1,000 without a word: SEC4).
+      const { rows } = await fetchAllRows<AuditorIncident>(
+        (from, to) => (supabase.rpc as any)("auditor_list_incidents", { _limit: REGISTER_MAX })
+          .order("occurred_at", { ascending: false }).order("incident_id").range(from, to),
+        { max: REGISTER_MAX, overMax: "truncate" },
+      );
+      return rows;
     },
   });
   const rows = useMemo(() => (q.data ?? []).filter((i) =>
@@ -51,6 +60,11 @@ export function AuditorIncidentsTab() {
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={onlyReportable} onChange={(e) => setOnlyReportable(e.target.checked)} /> Reportable only
         </label>
+        {(q.data?.length ?? 0) >= REGISTER_MAX && (
+          <span className="text-xs text-muted-foreground" data-testid="register-cap-note">
+            Showing the latest {REGISTER_MAX.toLocaleString("en-AU")} incidents.
+          </span>
+        )}
         <Button variant="outline" size="sm" className="ml-auto" onClick={exportCsv} disabled={rows.length === 0}>
           <Download className="h-3 w-3 mr-1" /> Export (watermarked CSV)
         </Button>

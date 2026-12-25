@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { applySalarySacrifice } from "@/lib/payroll-engine";
-import { calculatePAYGTax } from "@/lib/payg-tax";
+import { scheduleOneWithholding } from "@/lib/payg-tax";
 import { LOCK_AFTER_MS, disableBiometric, markActive, shouldLock } from "@/lib/biometric-unlock";
 import { bankProblems, isoDay, leaveProblems, superProblems } from "@/lib/worker-mobile";
 
@@ -9,7 +9,7 @@ describe("salary-sacrifice super", () => {
     const r = applySalarySacrifice(2000, 10, 0.12, 26);
     expect(r.sacrifice).toBe(200);
     expect(r.taxable).toBe(1800);
-    expect(r.tax).toBe(calculatePAYGTax(1800, 26));
+    expect(r.tax).toBe(scheduleOneWithholding(1800, "fortnightly", 2)); // ATO Schedule 1 from 1 July 2026
     expect(r.sg).toBe(240);
     expect(r.superTotal).toBe(440);
     expect(r.net).toBe(Math.round((1800 - r.tax) * 100) / 100);

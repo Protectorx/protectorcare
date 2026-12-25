@@ -10,7 +10,7 @@ management) and **A.8.29** (security testing in development). Added 2026-07-29.
 | **Dependency audit** | `.github/workflows/dependency-audit.yml` | npm `audit` job: HIGH/CRITICAL advisories in **production** deps (`audit-ci --config audit-ci.jsonc`, `skip-dev`). `laya-audit` job: **any** known vulnerability in laya-server's pinned Python deps (`pip-audit`) | A.8.8 |
 | **Dependabot** | `.github/dependabot.yml` | Weekly update PRs for npm (`/` and `/clamav`) + GitHub Actions | A.8.8 |
 | **Semgrep (SAST)** | `.github/workflows/semgrep.yml` | ERROR-severity findings across `p/typescript`, `p/react`, `p/owasp-top-ten`, `p/secrets` | A.8.8, A.8.29 |
-| **RLS / authz integration** | `.github/workflows/security-tests.yml` | The cross-tenant isolation + SECURITY DEFINER guard suite | A.8.29 |
+| **Security catalogue gate** | `.github/workflows/db-regression.yml` (`supabase/tests/security_catalogue_gate_regression.sql`) | Whole-schema checks on the database built from the pull request's own migrations: anon-executable SECURITY DEFINER functions, RLS on every table, the auditor write-block, `true` write policies. The cross-tenant SQL suites run in the same job | A.8.29 |
 
 ### Why `audit-ci` (not bare `npm audit`)
 `audit-ci.jsonc` lets a specific, *assessed* advisory be allowlisted with a written rationale — so the gate
@@ -32,16 +32,14 @@ When they run (changed 2026-12-19 to save GitHub Actions minutes; the repo is pr
   `audit-ci.jsonc`, laya-server's `requirements.txt`, `laya-pin.txt` or `Dockerfile`), and every Monday on
   `main` for newly published advisories. A red Monday run files an issue (`red-alarm.yml`); Dependabot
   alerts cover the days between.
-- **RLS / authz integration** tests the test project as it stands, which no pull request's migrations
-  reach. So it runs when its own files or packages change (`src/test/**`, `package*.json`,
-  `vitest.config.ts`), every Monday on `main`, and by hand from the Actions tab. Run it by hand after
-  applying migrations to the test project.
+- **The security catalogue gate** runs in DB regression, on pull requests and pushes to `main` that change
+  `supabase/**` (edge function code aside): the migrations, the SQL suites or the build.
 - Draft pull requests run none of them; marking one ready for review does. A newer push to a pull request
   cancels its run in progress.
 - GitHub's path filters look at only the first 300 changed files. For a pull request that changes more,
   `large-pr.yml` starts the path-filtered workflows in full on its branch, and again on `main` when it
-  merges. CI, DB regression, Backend (Rust),
-  Security tests, Dependency audit and Docs staleness can also be run by hand from the Actions tab.
+  merges. CI, DB regression, Backend (Rust), Dependency audit and Docs staleness can also be run by hand
+  from the Actions tab.
 
 ## Why Semgrep, not CodeQL
 
@@ -60,29 +58,6 @@ Semgrep. Until then, Semgrep is the SAST control of record.
 **Settings → Code security → enable "Dependabot alerts" and "Dependabot security updates"** (free on private
 repos). Without this, only scheduled version bumps run, not vuln-driven fixes.
 
-### 2. Wire the RLS / authz integration gate
-The isolation suite (`cross-tenant-rls`, `security-definer-guard`, `worker-scoped-rls`,
-`files-bucket-isolation`, `employee-docs-isolation`, `security`) needs a live Postgres to prove anything.
-In the normal `test` job it `describe.skip`s when creds are absent — i.e. it currently passes **without
-testing isolation**. The `security-tests.yml` job fixes that: it **fails closed** until you configure it.
-
-> ⚠ **Use a dedicated TEST Supabase project, never production.** The suite creates and deletes scratch
-> tenants. Pointing it at prod would seed and delete data in prod.
-
-Steps:
-1. Create (or reuse) a **non-prod** Supabase project for tests.
-2. Add three repo secrets (**Settings → Secrets and variables → Actions**):
-   - `SECURITY_TEST_SUPABASE_URL`
-   - `SECURITY_TEST_SERVICE_ROLE_KEY`
-   - `SECURITY_TEST_ANON_KEY`
-3. Make sure that project has the current schema/migrations applied.
-4. Once the job is green, mark **"RLS & authorization integration"** a **required status check** in branch
-   protection (Settings → Branches).
-
-Until step 2 is done, this workflow shows **red on purpose** — that red is the honest signal that the
-isolation gate isn't active yet. If you need to silence it temporarily, disable the workflow in the Actions
-tab; don't delete it.
-
 ## Tuning
 
 - **A high with no non-breaking fix:** assess it. If it's genuinely not reachable or the fix is a tracked
@@ -93,59 +68,36 @@ tab; don't delete it.
 - **Build-tool advisory in the prod gate:** it means the tool is miscategorised — move it to
   `devDependencies` (build tools never ship to the browser), don't allowlist it.
 
-## Security-test project (wired 2026-08-04)
+## Security-test project (retired 2026-12-25)
 
-The `RLS & authorization integration` job is now wired. It runs against a **dedicated test project**,
-never production:
+From 2026-08-04 the `RLS & authorization integration` workflow ran the live isolation suites against a
+separate Supabase project, a schema-only copy of production. That project never saw a pull request's
+migrations, so it only ever tested what had already been applied to it. The workflow was disabled on
+2026-12-19, the owner deleted the project on 2026-12-25, and the workflow file was then removed.
 
-- Project: `protectorcare-ci-test` — ref `qiktlavddcsrqhprpuku`, region `ap-southeast-2`, free tier ($0/mo).
-- Repo secrets: `SECURITY_TEST_SUPABASE_URL`, `SECURITY_TEST_SERVICE_ROLE_KEY`, `SECURITY_TEST_ANON_KEY`.
+What took over, and what has no runner yet:
 
-**Why fidelity matters.** The gates in `security-definer-guard.test.ts` enumerate the *whole* schema
-(anon-executable definer functions, RLS-enabled tables, permissive-true write policies, auditor
-write-block coverage). Against a partial replica they pass trivially and produce false confidence —
-worse than no gate. So the test project must stay a faithful copy of prod. Verified at wiring time:
+- **The whole-schema checks** (anon-executable SECURITY DEFINER functions, RLS on every table, the auditor
+  write-block, `true` write policies) run as `supabase/tests/security_catalogue_gate_regression.sql` (#145)
+  in DB regression, on the database built from the pull request's own migrations. That suite holds the
+  allowlists; `security-definer-guard.test.ts` reads them from it, so there is one copy of each.
+- **Tenant isolation inside the database** is covered by the SQL suites in the same job, among them
+  `cross_tenant_matrix_regression.sql`, `cross_tenant_function_guards_regression.sql`,
+  `cross_tenant_write_ties_regression.sql`, `storage_path_ties_regression.sql` and
+  `storage_audit_ties_regression.sql`.
+- **The live Auth and Storage isolation suites** have no runner. These are the vitest files that sign real
+  users in or upload real files through a Supabase project: the users of `src/test/setup-service-role.ts`
+  and the files that read the same `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` variables
+  (`cross-tenant-rls`, `security-definer-guard`, `worker-scoped-rls`, `files-bucket-isolation`,
+  `employee-docs-isolation` and others). Without those variables they skip, so a green `test` job says
+  nothing about them. They stay until the Rust backend's isolation tests take that role. Never point
+  them at production: they create and delete tenants.
 
-| | prod | test |
-|---|---|---|
-| public tables | 334 | 334 |
-| RLS-enabled | 334 | 334 |
-| policies | 1551 | 1551 |
-| functions | 313 | 313 |
-| SECURITY DEFINER | 261 | 261 |
-| ndis tables / extensions / storage buckets | 5 / 8 / 7 | 5 / 8 / 7 |
+## Enforcement gap: the checks report, they do not block
 
-Re-check that parity table after any significant schema change; if test drifts below prod, the
-gates are under-measuring.
-
-**On every pull request (19 Dec 2026).** The same whole-schema checks also run in the DB regression job as
-`supabase/tests/security_catalogue_gate_regression.sql`, on the database built from the pull request's own
-migrations, so they no longer depend on this project being current (it never saw a PR's migrations, and is paused).
-That suite holds the allowlists (anon-executable definer functions, auditor-writable tables, `true` write
-policies); `security-definer-guard.test.ts` reads them from it, so there is one copy of each.
-
-**How it was built.** Replaying the 365 local migrations gets ~94% of the way; the rest is the
-documented ledger drift (DDL applied out-of-band, so some migrations reference objects that a
-clean replay creates later or not at all). Objects that exist only in prod and had to be copied
-from its catalog: `provider_remittances`, `employees.provider_id`, `client_shifts.provider_authorized_at`
-/ `_by` / `subcontractor_liability`, several `sc_recommendations` AI columns, `rls_auto_enable()`
-(+ its `ddl_command_end` event trigger, which is what keeps prod at 334/334 RLS), and
-`authorize_shift()`. `pgcrypto` also has to be moved to `public` to match prod, or unqualified
-`digest()` calls fail.
-
-**Deliberately NOT replicated:** prod-specific seed data — the NDIS knowledge-article batches, the
-8 `@prtcas.test` accounts, and the test-password rotation. The suites seed and tear down their own
-scratch tenants, so none of it is needed, and copying real rows into a second project would be
-gratuitous PII duplication.
-
-**Maintenance:** the suites create and delete tenants, so never point these secrets at production.
-If the test project is ever rebuilt, re-verify the parity table above before trusting a green run.
-
-### Enforcement gap: the check reports, it does not block
-
-`RLS & authorization integration` is green and meaningful, but it is **advisory only** — it cannot
-prevent a merge or push. Branch protection and rulesets are unavailable on this repository's plan
-(private repo on a personal GitHub Free account). Verified 2026-08-04 with an org-admin token:
+Every check on this page is **advisory only**: none can prevent a merge or push. Branch protection and
+rulesets are unavailable on this repository's plan (private repo on a personal GitHub Free account).
+Verified 2026-08-04 with an org-admin token:
 
 ```
 PATCH /repos/Protectorx/protectorcare/branches/main/protection/required_status_checks
@@ -158,8 +110,8 @@ The 403 is the plan, not a token scope — the same token administers secrets an
 **To actually gate merges, one of:**
 
 1. **GitHub Pro** (~US$4/month on the personal account) — unlocks protected branches and rulesets for
-   private repos. Then set `RLS & authorization integration` (and `Test, lint, typecheck, build`) as
-   required checks on `main`. This is the recommended path: it is the only option that gates merges
+   private repos. Then set `Build-from-migrations + SQL regressions` (and `Test, lint, typecheck, build`)
+   as required checks on `main`. This is the recommended path: it is the only option that gates merges
    without disclosing the codebase.
 2. **Transfer to a GitHub organisation on a paid plan** — same capability, useful if more than one
    person will ever contribute.
@@ -169,6 +121,7 @@ The 403 is the plan, not a token scope — the same token administers secrets an
    since-rotated shared test password. The disclosure is effectively irreversible (forks, caches,
    scrapers). Never trade confidentiality for a merge gate.
 
-**Until then**, the standing rule is procedural: **read this job's result before merging.** It is the
-only check that proves cross-tenant isolation, worker scoping, bucket isolation, and the four
-schema-wide gates still hold. A red run means one of those guarantees has broken.
+**Until then**, the standing rule is procedural: **read DB regression's result before merging.** It is
+the check that proves the schema-wide gates and cross-tenant isolation inside the database still hold on
+the pull request's own migrations. A red run means one of those guarantees has broken. No job checks the
+live Auth and Storage paths until the Rust backend's isolation tests run (see above).

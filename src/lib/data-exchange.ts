@@ -1,4 +1,7 @@
+import { orgToday } from "@/lib/org-date";
 import { supabase } from "@/integrations/supabase/client";
+import { EXPORT_MAX_ROWS, fetchAllById, type AllRows } from "@/lib/paged-query";
+import { addImportedInvoiceLine, applyImportedInvoiceStatus, continueImportedInvoice, prepareImportedInvoice, type ExistingInvoice } from "@/lib/invoice-import";
 
 export type ExportFormat = "csv" | "xlsx" | "json" | "xml";
 
@@ -119,32 +122,37 @@ export async function exportData(
   mod: ExchangeModule,
   tenantId: string,
   format: ExportFormat
-): Promise<{ content: string; filename: string; mimeType: string }> {
-  const { data, error } = await supabase
-    .from(mod.table as any)
-    .select(mod.selectColumns || "*")
-    .eq("tenant_id", tenantId)
-    .limit(10000);
+): Promise<{ content: string; filename: string; mimeType: string; rows: number; truncated: boolean }> {
+  // A page at a time by id (the data API returns at most PAGE_ROWS), up to the export limit (SEC4). It used to ask
+  // for 10,000 in one go and got the first 1,000 without a word.
+  let all: AllRows<Record<string, unknown> & { id: string }>;
+  try {
+    all = await fetchAllById<Record<string, unknown> & { id: string }>(
+      () => supabase.from(mod.table as any).select(mod.selectColumns || "*").eq("tenant_id", tenantId),
+      { max: EXPORT_MAX_ROWS, overMax: "truncate" },
+    );
+  } catch (e) {
+    throw new Error(`Export failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const rows = all.rows;
+  const extra = { rows: rows.length, truncated: all.truncated };
 
-  if (error) throw new Error(`Export failed: ${error.message}`);
-  const rows = (data || []) as unknown as Record<string, unknown>[];
-
-  const ts = new Date().toISOString().slice(0, 10);
+  const ts = orgToday();
   const base = `${mod.id}_${ts}`;
 
   switch (format) {
     case "csv":
-      return { content: toCsv(rows, mod.columns), filename: `${base}.csv`, mimeType: "text/csv" };
+      return { content: toCsv(rows, mod.columns), filename: `${base}.csv`, mimeType: "text/csv", ...extra };
     case "json":
-      return { content: toJson(rows, mod.columns), filename: `${base}.json`, mimeType: "application/json" };
+      return { content: toJson(rows, mod.columns), filename: `${base}.json`, mimeType: "application/json", ...extra };
     case "xml":
-      return { content: toXml(rows, mod.columns, mod.id), filename: `${base}.xml`, mimeType: "application/xml" };
+      return { content: toXml(rows, mod.columns, mod.id), filename: `${base}.xml`, mimeType: "application/xml", ...extra };
     case "xlsx": {
       // Generate a simple CSV with .xlsx-compatible TSV for basic Excel compat
       // For full xlsx we'd need a library — this gives tab-separated for Excel
       const header = mod.columns.join("\t");
       const body = rows.map((r) => mod.columns.map((c) => r[c] ?? "").join("\t")).join("\n");
-      return { content: header + "\n" + body, filename: `${base}.xls`, mimeType: "application/vnd.ms-excel" };
+      return { content: header + "\n" + body, filename: `${base}.xls`, mimeType: "application/vnd.ms-excel", ...extra };
     }
     default:
       throw new Error(`Unsupported format: ${format}`);
@@ -167,14 +175,38 @@ export function triggerDownload(content: string, filename: string, mimeType: str
 
 // ─── Import helpers ───
 
-function parseCsv(text: string): Record<string, string>[] {
-  const lines = text.trim().split("\n");
-  if (lines.length < 2) return [];
-  const headers = lines[0].split(",").map((h) => h.trim().replace(/^"|"$/g, ""));
-  return lines.slice(1).map((line) => {
-    const values = line.split(",").map((v) => v.trim().replace(/^"|"$/g, ""));
+/**
+ * CSV as exportData writes it (RFC 4180): a field in double quotes may hold commas, line breaks and doubled
+ * quotes. Splitting on every comma would read "1,234.56" as 1 and 234.56.
+ */
+export function parseCsv(text: string): Record<string, string>[] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let quoted = false;
+  const src = text.replace(/^\uFEFF/, "");
+  for (let k = 0; k < src.length; k++) {
+    const ch = src[k];
+    if (quoted) {
+      if (ch === '"' && src[k + 1] === '"') { field += '"'; k++; }
+      else if (ch === '"') quoted = false;
+      else field += ch;
+    } else if (ch === '"' && field === "") quoted = true;
+    else if (ch === ",") { row.push(field); field = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && src[k + 1] === "\n") k++;
+      row.push(field); field = "";
+      if (row.some((f) => f.trim() !== "")) rows.push(row);
+      row = [];
+    } else field += ch;
+  }
+  row.push(field);
+  if (row.some((f) => f.trim() !== "")) rows.push(row);
+  if (rows.length < 2) return [];
+  const headers = rows[0].map((h) => h.trim());
+  return rows.slice(1).map((values) => {
     const obj: Record<string, string> = {};
-    headers.forEach((h, i) => { obj[h] = values[i] || ""; });
+    headers.forEach((h, n) => { obj[h] = (values[n] ?? "").trim(); });
     return obj;
   });
 }
@@ -230,6 +262,43 @@ export async function importData(
     });
     return clean;
   });
+
+  // Invoices one at a time, the way the server allows them (20261224220400_invoices_payments_server.sql):
+  // a manual draft with one line for its amounts, then the file's status (a paid one by a recorded payment).
+  if (mod.table === "invoices") {
+    for (let i = 0; i < cleanRecords.length; i++) {
+      const label = `Row ${i + 1}${cleanRecords[i].invoice_number ? ` (${String(cleanRecords[i].invoice_number).trim()})` : ""}`;
+      const prepared = prepareImportedInvoice(cleanRecords[i], tenantId);
+      if ("error" in prepared) { errors.push(`${label}: ${prepared.error}`); continue; }
+      // Imported before (a re-run, or an earlier run that stopped part-way): finish it, don't duplicate it.
+      // Another invoice with the number is left alone (continueImportedInvoice decides which it is).
+      const { data: found, error: findError } = await supabase.from("invoices")
+        .select("id, status, invoice_type, source_type, subtotal, tax_amount, total")
+        .eq("tenant_id", tenantId).eq("invoice_number", String(prepared.row.invoice_number)).is("deleted_at", null).limit(1);
+      if (findError) { errors.push(`${label}: ${findError.message}`); continue; }
+      const existing = (found as ExistingInvoice[] | null)?.[0];
+      if (existing) {
+        const r = await continueImportedInvoice(tenantId, existing, prepared);
+        if ("clash" in r) { errors.push(`${label}: ${r.clash}`); continue; }
+        inserted++;
+        if (r.note) errors.push(`${label}: ${r.note}`);
+        continue;
+      }
+      const { data, error } = await supabase.from("invoices").insert(prepared.row as any).select("id").single();
+      if (error || !data) { errors.push(`${label}: ${error?.message ?? "no row returned"}`); continue; }
+      const id = (data as { id: string }).id;
+      inserted++;
+      try {
+        if (prepared.row.invoice_type === "invoice") await addImportedInvoiceLine(tenantId, id, prepared.subtotal, prepared.tax);
+      } catch (e) {
+        errors.push(`${label}: imported as a draft, but its line couldn't be added (${(e as Error).message}); import the file again to finish it`);
+        continue;
+      }
+      const note = await applyImportedInvoiceStatus(id, prepared.status, prepared.paidAt);
+      if (note) errors.push(`${label}: ${note}`);
+    }
+    return { inserted, errors };
+  }
 
   // Batch insert in chunks of 100
   const chunkSize = 100;

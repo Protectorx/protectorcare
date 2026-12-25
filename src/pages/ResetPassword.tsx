@@ -4,7 +4,8 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
-import { passwordSchema } from "@/lib/password-schema";
+import { passwordSchema, PASSWORD_PLACEHOLDER, PASSWORD_RULE } from "@/lib/password-schema";
+import { consumeResetLinkAtBoot, forgetResetSession, isRecoverySession, rememberResetSession, resetLinkAtBoot, resetLinkError, resetSessionRemembered } from "@/lib/reset-link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -27,7 +28,9 @@ export default function ResetPassword() {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
-  const [isValidSession, setIsValidSession] = useState(false);
+  // checking until the link is known: a reset link (or the recovery session it opened) makes the form; an expired or
+  // used link, or an ordinary signed-in session, does not.
+  const [linkState, setLinkState] = useState<"checking" | "valid" | "invalid">("checking");
 
   const {
     register,
@@ -38,20 +41,44 @@ export default function ResetPassword() {
   });
 
   useEffect(() => {
-    // Check for recovery session in URL hash
-    const hashParams = new URLSearchParams(window.location.hash.slice(1));
-    const type = hashParams.get("type");
-
-    if (type === "recovery") {
-      setIsValidSession(true);
-    } else {
-      // Check if user has an active session from recovery link
-      supabase.auth.getSession().then(({ data: { session } }) => {
-        if (session) {
-          setIsValidSession(true);
-        }
-      });
+    // An error from the auth server (otp_expired, access_denied) wins, even when the browser is signed in: a spent
+    // link must not open the form on the strength of some other session.
+    if (resetLinkError(window.location.hash, window.location.search)) {
+      forgetResetSession();
+      setLinkState("invalid");
+      return;
     }
+    let live = true;
+    (async () => {
+      try {
+        const boot = resetLinkAtBoot();
+        if (boot.hadCode && boot.path === "/reset-password") {
+          // The page loaded from a reset link's one-time code, which the auth client exchanges while the app loads.
+          // initialize() waits for that. The client removes the code from the address only after a successful
+          // exchange: a spent code, a hand-made one, or a reload after a failed exchange leaves it there (and no
+          // exchange may even be tried, which initialize() does not report as an error).
+          const { error } = await supabase.auth.initialize();
+          const exchanged = !new URLSearchParams(window.location.search).has("code");
+          const { data: { session } } = await supabase.auth.getSession();
+          const ok = !error && exchanged && !!session;
+          if (!live) return; // a remount decides instead (React's strict mode runs effects twice)
+          consumeResetLinkAtBoot();
+          if (ok) rememberResetSession(session.access_token);
+          setLinkState(ok ? "valid" : "invalid");
+          return;
+        }
+        // No code in this page load: only the reset link's own session opens the form, by its "recovery" mark or
+        // because this tab remembered that session (a reload after the exchange). An ordinary session does not.
+        const { data: { session } } = await supabase.auth.getSession();
+        const ok = !!session && (isRecoverySession(session.access_token) || resetSessionRemembered(session.access_token));
+        if (live) setLinkState(ok ? "valid" : "invalid");
+      } catch {
+        if (live) setLinkState("invalid");
+      }
+    })();
+    return () => {
+      live = false;
+    };
   }, []);
 
   const onSubmit = async (data: ResetPasswordFormData) => {
@@ -65,12 +92,24 @@ export default function ResetPassword() {
     if (error) {
       setError(error.message);
     } else {
+      // End the reset link's session here, so "Sign in with new password" is what happens next.
+      forgetResetSession();
+      await supabase.auth.signOut({ scope: "local" });
       setIsSuccess(true);
     }
     setIsLoading(false);
   };
 
-  if (!isValidSession) {
+  if (linkState === "checking") {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background p-4" role="status" aria-live="polite">
+        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" aria-hidden="true" />
+        <span className="sr-only">Checking your reset link</span>
+      </div>
+    );
+  }
+
+  if (linkState === "invalid") {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background p-4">
         <Card className="w-full max-w-md">
@@ -137,12 +176,11 @@ export default function ResetPassword() {
               <Input
                 id="password"
                 type="password"
-                placeholder="At least 8 characters"
+                placeholder={PASSWORD_PLACEHOLDER}
+                aria-describedby="password-rule"
                 {...register("password")}
               />
-              <p className="text-xs text-muted-foreground">
-                Must be at least 8 characters, include 1 uppercase letter and 1 number.
-              </p>
+              <p id="password-rule" className="text-xs text-muted-foreground">{PASSWORD_RULE}</p>
               {errors.password && (
                 <p className="text-sm text-destructive">{errors.password.message}</p>
               )}

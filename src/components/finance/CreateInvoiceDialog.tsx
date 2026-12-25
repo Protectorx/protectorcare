@@ -1,3 +1,4 @@
+import { orgDaysFromToday, orgToday } from "@/lib/org-date";
 import { useState, useEffect, useRef } from "react";
 import { Plus, Loader2, Trash2 } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -20,6 +21,7 @@ import { Separator } from "@/components/ui/separator";
 import { toast } from "sonner";
 import { reportSaveError, reportSaveSuccess, fieldA11y, errorId } from "@/lib/form-feedback";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { roundCents } from "@/lib/invoice-money";
 
 // ── Types ──────────────────────────────────────────
 interface LineItem {
@@ -205,7 +207,7 @@ export default function CreateInvoiceDialog({
   // Visible fields config — tenant-adjustable
   const vf: Record<string, boolean> = { ...DEFAULT_VISIBLE_FIELDS, ...(invoiceSettings?.visible_fields || {}) };
 
-  const today = new Date().toISOString().split("T")[0];
+  const today = orgToday();
 
   const [lineItems, setLineItems] = useState<LineItem[]>([
     { service_date: today, description: "", quantity: 1, unit_price: 0, tax_rate: settings.default_tax_rate },
@@ -216,19 +218,17 @@ export default function CreateInvoiceDialog({
     defaultValues: {
       invoiceNumber: generateNumber(settings.invoice_prefix, invoiceCount),
       issuedDate: today,
-      dueDate: (() => { const d = new Date(); d.setDate(d.getDate() + settings.default_payment_terms_days); return d.toISOString().split("T")[0]; })(),
+      dueDate: (() => orgDaysFromToday(settings.default_payment_terms_days))(),
     },
   });
 
   // Reset invoice number & dates each time dialog opens
   useEffect(() => {
     if (open) {
-      const newToday = new Date().toISOString().split("T")[0];
+      const newToday = orgToday();
       setValue("invoiceNumber", generateNumber(settings.invoice_prefix, invoiceCount));
       setValue("issuedDate", newToday);
-      const due = new Date();
-      due.setDate(due.getDate() + settings.default_payment_terms_days);
-      setValue("dueDate", due.toISOString().split("T")[0]);
+      setValue("dueDate", orgDaysFromToday(settings.default_payment_terms_days));
       setLineItems([{ service_date: newToday, description: "", quantity: 1, unit_price: 0, tax_rate: settings.default_tax_rate }]);
     }
   }, [open, invoiceCount]);
@@ -296,14 +296,18 @@ export default function CreateInvoiceDialog({
   // dollars exactly once. Previously we summed raw `qty * price` floats,
   // which writes artefacts like `23.310000000000002` to the DB and breaks
   // partial-payment / "fully paid" comparisons downstream.
-  const subtotalCents = lineItems.reduce(
-    (s, li) => s + Math.round(li.quantity * li.unit_price * 100),
+  // The server works it out the same way (each saved line rounded to the cent, half away from zero, as
+  // Postgres round() does) and keeps its own figure: this is the preview. Lines without a description
+  // aren't saved, so they don't count.
+  const savedLines = lineItems.filter((li) => li.description);
+  const subtotalCents = savedLines.reduce(
+    (s, li) => s + roundCents(li.quantity * li.unit_price),
     0,
   );
-  const totalTaxCents = lineItems.reduce(
+  const totalTaxCents = savedLines.reduce(
     (s, li) =>
       s +
-      Math.round(li.quantity * li.unit_price * (li.tax_rate / 100) * 100),
+      roundCents(li.quantity * li.unit_price * (li.tax_rate / 100)),
     0,
   );
   const subtotal = subtotalCents / 100;

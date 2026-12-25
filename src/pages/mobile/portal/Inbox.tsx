@@ -2,6 +2,7 @@
 // outcomes and incident alerts (the design's "you're notified immediately if an incident is
 // reported"). The server writes these to the person's own notifications; nothing else showed them
 // in the phone portal. Opening the screen marks what was shown as read.
+import { orgToday } from "@/lib/org-date";
 import { useEffect } from "react";
 import { usePortal } from "@/components/mobile/PortalLayout";
 import { useMarkNotificationsRead, usePortalHome, usePortalNotifications } from "@/hooks/use-mobile-portal";
@@ -13,7 +14,7 @@ export default function Inbox() {
   const ctx = usePortal();
   const q = usePortalNotifications();
   const home = usePortalHome();
-  const today = home.data?.today ?? new Date().toISOString().slice(0, 10);
+  const today = home.data?.today ?? orgToday();
   const mark = useMarkNotificationsRead();
   const unreadIds = (q.data ?? []).filter((n) => !n.is_read).map((n) => n.id);
   const key = unreadIds.join(",");

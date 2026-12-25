@@ -4,6 +4,7 @@
 // by age), same-cause groups render as one card with one fix, and statutory
 // items only ever resolve one-by-one. The metrics header is the honesty panel:
 // if the numbers are bad, the product says so.
+import { orgDateOf } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useNavigate } from "react-router-dom";
@@ -101,7 +102,7 @@ export default function OpsInbox() {
   const { data: samples = [] } = useQuery({
     queryKey: ["ops-stp-preview", tenant?.id],
     queryFn: async (): Promise<TimesheetSample[]> => {
-      const since = new Date(Date.now() - 28 * 86400000).toISOString().slice(0, 10);
+      const since = orgDateOf(Date.now() - 28 * 86400000);
       const [tsRes, shiftRes] = await Promise.all([
         dbUntyped.from("worker_timesheets")
           .select("employee_id, week_start, total_hours")

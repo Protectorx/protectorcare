@@ -80,7 +80,7 @@ export function ellipsise(value: string | null | undefined, max: number): string
 /** Words that must stay upper-case wherever they appear in a humanised value. */
 const HUMANISE_ACRONYMS = new Set([
   "ndis", "ndia", "sirs", "acqsc", "hcp", "sah", "sil", "sda", "sta", "dex", "qfr",
-  "schads", "ccs", "emar", "abn", "gst", "tfn", "bsb", "rn", "ai", "id", "sms", "api", "url",
+  "schads", "emar", "abn", "gst", "tfn", "bsb", "rn", "ai", "id", "sms", "api", "url",
 ]);
 
 /**

@@ -370,13 +370,22 @@ begin
     v_fail := v_fail || coalesce(format(' [A6 could not record a DISABLED non-entitled module: %s]', sqlerrm), '[plan_entitlement_regression.sql:370 failure (message had a NULL part)]');
   end;
 
-  -- The platform-staff RPC must refuse a non-platform caller.
+  -- The platform-staff RPCs must refuse a non-platform caller. Since Q06 (20261225094900) a browser login may not
+  -- call set_tenant_plan at all, and platform_set_tenant_plan, the audited path Admin uses, refuses it itself.
   begin
     perform public.set_tenant_plan(v_t, 'enterprise');
     v_fail := v_fail || coalesce(' [A7 a non-platform caller changed a plan via set_tenant_plan]', '[plan_entitlement_regression.sql:376 failure (message had a NULL part)]');
   exception when others then
-    if sqlerrm not like '%platform_admin required%' then
+    if sqlerrm not like 'permission denied for function set_tenant_plan%' then
       v_fail := v_fail || coalesce(format(' [A7 refused by the wrong error: %s]', sqlerrm), '[plan_entitlement_regression.sql:379 failure (message had a NULL part)]');
+    end if;
+  end;
+  begin
+    perform public.platform_set_tenant_plan(v_t, 'enterprise');
+    v_fail := v_fail || coalesce(' [A7b a non-platform caller changed a plan via platform_set_tenant_plan]', '[A7b failure (message had a NULL part)]');
+  exception when others then
+    if sqlerrm is distinct from 'not_authorised' then
+      v_fail := v_fail || coalesce(format(' [A7b refused by the wrong error: %s]', sqlerrm), '[A7b failure (message had a NULL part)]');
     end if;
   end;
 

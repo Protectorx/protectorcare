@@ -1,5 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
+// Before createClient: records whether this page load came from an auth link with a code (the client removes it).
+import '@/lib/reset-link';
 
 // In tests (vitest sets `MODE=test`), fall back to dummy values so importing
 // this module never throws when modules are tree-imported by the test runner.

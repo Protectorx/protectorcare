@@ -7,6 +7,7 @@ routes: [/settings?tab=security, /settings?tab=customize]
 sources:
   - src/components/AccountMenu.tsx
   - src/pages/Settings.tsx
+  - src/lib/password-schema.ts
   - src/pages/Login.tsx
   - src/components/ProtectedRoute.tsx
   - supabase/migrations/20260929020100_approval_requests_sla.sql
@@ -33,7 +34,7 @@ want to replace it.
 - Anyone with a back-office login. The Security tab is shown to every role.
 
 ### Before you start
-- Choose a new password with at least 8 characters, including an uppercase letter and a number.
+- Choose a new password with at least 10 characters, including a lower-case letter, an upper-case letter and a number.
 
 ### Where
 | You are | How to get there |
@@ -55,11 +56,13 @@ Page: `/settings?tab=security` · Tab: **Security** (`?tab=security`)
 | You see | What it means | What to do |
 |---|---|---|
 | "Passwords don't match" | The two boxes hold different text. | Type the same new password in both boxes. |
-| "Password must be at least 8 characters" | The new password is shorter than 8 characters. | Choose a longer password. |
-| "Password must contain at least one uppercase letter and one number" | The new password has no capital letter, or no digit. | Add at least one capital letter and one number. |
+| "Password must be at least 10 characters" | The new password is shorter than 10 characters. | Choose a longer password. |
+| "Password must contain at least one lower-case letter" | The new password has no small letter. | Add at least one small letter. |
+| "Password must contain at least one upper-case letter" | The new password has no capital letter. | Add at least one capital letter. |
+| "Password must contain at least one number" | The new password has no digit. | Add at least one number. |
 
 ### Rules behind it
-- These checks run in your browser before anything is sent: the two boxes must match, and the password needs at least 8 characters, an uppercase letter and a number. — *Source:* `src/pages/Settings.tsx` · `"if (newPassword.length < 8)"`
+- These checks run in your browser before anything is sent: the two boxes must match, and the password needs at least 10 characters, a lower-case letter, an upper-case letter and a number, the same rule the server applies. — *Source:* `src/lib/password-schema.ts` · `"export const PASSWORD_MIN_CHARS = 10;"` ; `src/pages/Settings.tsx` · `"const problem = passwordProblem(newPassword);"`
 - **Update Password** stays greyed out until the **New Password** box has something in it. — *Source:* `src/pages/Settings.tsx` · `"disabled={changingPw || !newPassword}"`
 - Provider-portal and firm logins that have no organisation workspace are sent back to their portal before this page opens. — *Source:* `src/components/ProtectedRoute.tsx` · `"if (roles.includes("provider") && !tenant) {"` ; `src/components/ProtectedRoute.tsx` · `"if (roles.includes("partner") && !tenant) {"`
 

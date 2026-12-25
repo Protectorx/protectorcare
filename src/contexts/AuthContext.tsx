@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, ReactNode } from "react";
+import { setOrgTimeZone } from "@/lib/org-date";
 import { User, Session } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { dbUntyped } from "@/integrations/supabase/db";
@@ -29,6 +30,8 @@ interface Tenant {
   trial_ends_at?: string | null;
   trial_expired_at?: string | null;
   org_status?: string;
+  /** IANA timezone the organisation's calendar runs in (tenants.timezone); "today" is read in it (lib/org-date). */
+  timezone?: string | null;
   deletion_requested_at?: string;
   deletion_requested_by?: string;
   // True only for the PRTCAS umbrella tenant. Gates platform-operator-only surfaces
@@ -36,6 +39,8 @@ interface Tenant {
   is_platform?: boolean;
   // Organisation MFA policy chosen by a company admin (Settings → Security). Default 'off'.
   mfa_policy?: string | null;
+  // PRODA1: "Send claims to NDIA from the app", chosen by a company admin (Settings, Company). Default off.
+  ndia_claiming_enabled?: boolean | null;
 }
 
 interface AuthContextType {
@@ -150,6 +155,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
           setProfile(null);
           setTenant(null);
+          setOrgTimeZone(null);
           setRoles([]);
           setAal(null);
           setMfaOptIn(null);
@@ -241,6 +247,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           });
           if (stale()) return;
           setTenant(tenantData as Tenant);
+          // Q10: every "today" in the app is the organisation's date, not the UTC date
+          setOrgTimeZone((tenantData as Tenant | null)?.timezone);
         }
       }
 

@@ -198,3 +198,110 @@ describe("NDIS Claims: the bulk claim file's provider columns", () => {
     expect(screen.queryByTestId("bulk-provider")).toBeNull();
   });
 });
+
+// Q21 / Q20 through the UI: a claim already in a file is left out unless the user chooses to send it again (and the
+// server is told so), and a claim for supports not yet delivered is not exported.
+describe("NDIS Claims: a claim goes into a file once, and only once delivered", () => {
+  const SENT = "2026-12-20T01:02:03.456789+00:00";
+  const rowsSent = () => rpcCalls.find((c) => c.fn === "mark_ndis_claims_exported")?.args._rows as Array<Record<string, unknown>>;
+
+  it("leaves out a claim already in a file, and sends it again only when chosen, naming the export seen", async () => {
+    tables.ndis_claims = { data: [{ ...draft, payment_status: "pending", claim_reference: "CLM-C1" }], error: null };
+    tables.ndis_claim_events = { data: [{ claim_id: "c1", created_at: SENT }], error: null };
+    await openBulk();
+    expect((await screen.findByTestId("bulk-resend")).textContent).toContain("1 claim(s) are already in a bulk claim file");
+    expect(screen.getByText(/Already in a bulk claim file \(sent 20\/12\/2026\) and awaiting its outcome/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Export 0 to NDIA CSV/ }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Send CLM-C1 again" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Export 1 to NDIA CSV/ }));
+    await waitFor(() => expect(blobs).toHaveLength(1));
+    expect(rowsSent()).toEqual([expect.objectContaining({ id: "c1", claim_reference: "CLM-C1", resend: true, resend_of: SENT })]);
+    expect(rpcCalls.find((c) => c.fn === "mark_ndis_claims_exported")?.args).not.toHaveProperty("_resend");
+  });
+
+  it("treats a claim with an export on record as already sent, even with no payment status", async () => {
+    tables.ndis_claims = { data: [{ ...draft, claim_reference: "CLM-C1" }], error: null };
+    tables.ndis_claim_events = { data: [{ claim_id: "c1", created_at: SENT }], error: null };
+    await openBulk();
+    expect(await screen.findByText(/Already in a bulk claim file \(sent 20\/12\/2026\)/)).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "Send CLM-C1 again" })).toBeTruthy();
+  });
+
+  it("unticking leaves the claim out again", async () => {
+    tables.ndis_claims = { data: [{ ...draft, payment_status: "pending", claim_reference: "CLM-C1" }], error: null };
+    await openBulk();
+    const box = await screen.findByRole("checkbox", { name: "Send CLM-C1 again" });
+    fireEvent.click(box);
+    await screen.findByRole("button", { name: /Export 1 to NDIA CSV/ });
+    fireEvent.click(box);
+    expect((await screen.findByRole("button", { name: /Export 0 to NDIA CSV/ })).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("chooses claim by claim: ticking one sends only that one again", async () => {
+    tables.ndis_claims = { data: [{ ...draft, payment_status: "pending", claim_reference: "CLM-C1" },
+                                  { ...draft, id: "c2", payment_status: "pending", claim_reference: "CLM-C2", created_at: "2026-12-12T00:00:00Z" },
+                                  { ...draft, id: "c3", created_at: "2026-12-13T00:00:00Z" },
+                                  { ...draft, id: "c4", payment_status: "partial", claim_reference: "CLM-C4", created_at: "2026-12-14T00:00:00Z" }], error: null };
+    await openBulk();
+    // a claim with an outcome offers no choice at all
+    expect(await screen.findByText(/its payment outcome is recorded: it is not sent again/)).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: "Send CLM-C4 again" })).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Send CLM-C2 again" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Export 2 to NDIA CSV/ }));
+    await waitFor(() => expect(blobs).toHaveLength(1));
+    const rows = rowsSent();
+    expect(rows.map((r) => r.id).sort()).toEqual(["c2", "c3"]);
+    expect(rows.find((r) => r.id === "c2")).toHaveProperty("resend", true);
+    expect(rows.find((r) => r.id === "c3")).not.toHaveProperty("resend");
+  });
+
+  it("does not ask the server to resend when no claim was already in a file", async () => {
+    await openBulk();
+    await screen.findByTestId("bulk-provider");
+    expect(screen.queryByTestId("bulk-resend")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Export 1 to NDIA CSV/ }));
+    await waitFor(() => expect(blobs).toHaveLength(1));
+    expect(rowsSent()).toHaveLength(1);
+    expect(rowsSent()[0]).not.toHaveProperty("resend");
+  });
+
+  it("a failed read of the export history opens no review", async () => {
+    tables.ndis_claim_events = { data: null, error: { message: "timeout" } };
+    const { toast } = await import("sonner");
+    await openBulk();
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Couldn't read which claims were already sent: timeout"));
+    expect(screen.queryByTestId("bulk-provider")).toBeNull();
+  });
+
+  it("never sends again a claim whose outcome is recorded", async () => {
+    tables.ndis_claims = { data: [{ ...draft, payment_status: "paid", claim_reference: "CLM-C1" }], error: null };
+    await openBulk();
+    expect(await screen.findByText(/its payment outcome is recorded: it is not sent again/)).toBeTruthy();
+    expect(screen.queryByTestId("bulk-resend")).toBeNull();
+    expect(screen.getByRole("button", { name: /Export 0 to NDIA CSV/ }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("marks a claim for supports not yet delivered as an error and exports nothing", async () => {
+    const later = new Date(Date.now() + 3 * 86400000);
+    const iso = `${later.getFullYear()}-${String(later.getMonth() + 1).padStart(2, "0")}-${String(later.getDate()).padStart(2, "0")}`;
+    tables.ndis_claims = { data: [{ ...draft, claim_date: iso, supports_delivered_from: iso, supports_delivered_to: iso }], error: null };
+    await openBulk();
+    expect(await screen.findByText(/after today: a support can only be claimed once it has been delivered/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Export 0 to NDIA CSV/ }).hasAttribute("disabled")).toBe(true);
+    expect(rpcCalls.some((c) => c.fn === "mark_ndis_claims_exported")).toBe(false);
+  });
+
+  it("shows a claim already in a file as exported in the list", async () => {
+    tables.ndis_claims = { data: [{ ...draft, payment_status: "pending", claim_reference: "CLM-C1" }], error: null };
+    show();
+    await screen.findAllByText("Pat");
+    expect(screen.getByTitle("In a bulk claim file, awaiting its outcome").textContent).toBe("exported");
+  });
+
+  it("shows a draft whose outcome is recorded as sent, with the outcome", async () => {
+    tables.ndis_claims = { data: [{ ...draft, payment_status: "partial", claim_reference: "CLM-C1" }], error: null };
+    show();
+    await screen.findAllByText("Pat");
+    expect(screen.getByTitle("Sent; outcome: partial").textContent).toBe("sent: partial");
+  });
+});

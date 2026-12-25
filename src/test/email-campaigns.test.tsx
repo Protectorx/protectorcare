@@ -55,6 +55,7 @@ describe("email campaign helpers", () => {
   it("maps server errors to plain words and passes unknown ones through", () => {
     expect(campaignError("not_authorised: only …")).toMatch(/admins and managers/);
     expect(campaignError("audience_empty: nobody")).toMatch(/Nobody in the chosen audiences/);
+    expect(campaignError("app_url_not_configured: the app's address is not set")).toMatch(/web address isn't set up/);
     expect(campaignError("schedule_too_soon: x")).toMatch(/5 minutes/);
     expect(campaignError("boom")).toBe("boom");
     expect(campaignError(null)).toMatch(/try again/);
@@ -82,7 +83,14 @@ describe("email campaign helpers", () => {
     expect(sql).toContain("public.enqueue_email('transactional_emails'");
     expect(sql).toContain("'email_category', 'crm'");
     expect(sql).toContain("'unsubscribe_token', p_token");
-    expect(sql).toContain("https://prtcas.com.au/unsubscribe?token=");
+    // The unsubscribe link is the app's own page, from the database's one app-address setting, never the
+    // marketing site (board task CFG2; supabase/tests/app_url_setting_regression.sql).
+    const now = readFileSync(resolve(__dirname, "../../supabase/migrations/20261225022500_app_url_setting.sql"), "utf8");
+    expect(now).toContain("create or replace function public._email_campaign_html");
+    expect(now).toContain("v_url || '/unsubscribe?token=' || p_token");
+    // read first, for every message: no setting, no mail
+    expect(now).toContain("declare v_url text := public.app_url();");
+    expect(now.split("create or replace function public._email_campaign_html")[1].split("$$;")[0]).not.toMatch(/prtcas\.com\.au/);
   });
 });
 

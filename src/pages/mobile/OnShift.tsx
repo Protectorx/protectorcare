@@ -1,9 +1,11 @@
 // Worker design → In shift (Worker.dc.html, "In shift"): time on the clock, the rostered supports to
 // tick off (they carry into the completion wizard), the "About" card for the client, and the shift's forms.
+import { isTelehealthUrl, telehealthHost } from "@/lib/calendar-feed";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Loader2 } from "lucide-react";
-import { useShift } from "@/hooks/use-worker-mobile";
+import { useShift, useShiftTelehealth } from "@/hooks/use-worker-mobile";
+import { ClientRisksCard } from "@/components/mobile/ClientRisksCard";
 import { elapsedLabel, loadShiftDraft, saveShiftDraft, type ShiftDraft } from "@/lib/worker-shift";
 import { LoadError } from "@/components/mobile/ds";
 import { ShiftAlerts } from "@/components/mobile/ShiftAlerts";
@@ -29,6 +31,7 @@ export default function OnShift() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { data: shift, isLoading, isError, refetch, isFetching } = useShift(id);
+  const { data: telehealth } = useShiftTelehealth(id);
   const [draft, setDraft] = useState<ShiftDraft | null>(null);
   const [now, setNow] = useState(Date.now());
 
@@ -64,6 +67,13 @@ export default function OnShift() {
         <span className="tag tag-accent">On shift</span>
       </div>
       <div style={{ padding: "18px 20px", flex: 1, display: "flex", flexDirection: "column" }}>
+        {isTelehealthUrl(telehealth) && (
+          <a href={telehealth!} target="_blank" rel="noopener noreferrer" className="card"
+             style={{ display: "block", padding: "12px 14px", marginBottom: 16, fontWeight: 600, textDecoration: "none" }}>
+            Join the video call
+            <span style={{ display: "block", fontSize: 12, fontWeight: 400, color: "var(--color-neutral-600)" }}>{telehealthHost(telehealth)}</span>
+          </a>
+        )}
         {(shift.alerts?.length ?? 0) > 0 && <div style={{ marginBottom: 16 }}><ShiftAlerts alerts={shift.alerts} first={c.first} compact /></div>}
         <div style={{ fontSize: 11, letterSpacing: ".12em", textTransform: "uppercase", color: "var(--color-neutral-600)", marginBottom: 8 }}>Rostered supports · set by your coordinator</div>
         {draft.tasks.length ? <TaskRows draft={draft} onToggle={toggle} />
@@ -74,6 +84,7 @@ export default function OnShift() {
             <div style={{ fontSize: 13, lineHeight: 1.55, marginTop: 4, color: "var(--color-neutral-800)" }}>{about}{/[.!?]$/.test(about) ? "" : "."}</div>
           </div>
         )}
+        <ClientRisksCard shiftId={shift.id} first={c.first} stage="during" />
         <div style={{ marginTop: "auto", paddingTop: 16, paddingBottom: "env(safe-area-inset-bottom)" }}>
           <button className="btn btn-secondary btn-block" onClick={() => navigate(`/m/shift/${shift.id}/forms`)} style={{ minHeight: 48, marginBottom: 10 }}>Forms</button>
           <button className="btn btn-primary btn-block" onClick={() => navigate(`/m/shift/${shift.id}/complete`)} style={{ minHeight: 52 }}>Complete shift</button>

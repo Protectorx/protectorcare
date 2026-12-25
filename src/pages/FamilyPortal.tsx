@@ -23,6 +23,8 @@ import FamilyVerificationForm from "@/components/client-management/FamilyVerific
 import FamilyChatWidget from "@/components/family-portal/FamilyChatWidget";
 import { format, parseISO } from "date-fns";
 import { segmentOf, terminologyFor } from "@/lib/segment-config";
+import WorkerBanningChecks from "@/components/WorkerBanningChecks";
+import WorkerCredentials from "@/components/WorkerCredentials";
 
 const TOKEN_KEY = "protectorcare_family_token";
 
@@ -446,6 +448,9 @@ export default function FamilyPortal() {
                       <div className="flex items-center justify-between">
                         <div>
                           <p className="font-medium">{schedule[0].worker_name || "Worker assigned"}</p>
+                          {schedule[0].worker_name && schedule[0].id && (loggedIn
+                            ? <><WorkerBanningChecks shiftId={schedule[0].id} /><WorkerCredentials shiftId={schedule[0].id} /></>
+                            : <p className="mt-1 text-xs text-muted-foreground">Sign in to your family account to see this worker's banning order checks, clearance and credentials.</p>)}
                           <p className="text-sm text-muted-foreground">
                             {schedule[0].shift_date && format(parseISO(schedule[0].shift_date), "EEEE, dd MMMM")}
                             {" • "}{schedule[0].start_time} – {schedule[0].end_time}

@@ -13,7 +13,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EmptyState } from "@/components/EmptyState";
 import { toast } from "sonner";
-import { FileText, Loader2, Printer, Percent, Undo2, AlertTriangle } from "lucide-react";
+import { FileText, Loader2, Printer, Percent, Undo2, AlertTriangle, Landmark } from "lucide-react";
+import HcpTransitionDialog from "@/components/client-management/HcpTransitionDialog";
 import { printHtml } from "@/lib/print-html";
 import {
   endedMonths, currentMonth, statementState, isOverdue, blockerText, overviewSummary, emailOutcome, RATE_BASIS, basisLabel,
@@ -68,6 +69,7 @@ export default function SahStatementsTab() {
   const [sendEmail, setSendEmail] = useState(true);
   const [ratesFor, setRatesFor] = useState<StatementOverviewRow | null>(null);
   const [adjustFor, setAdjustFor] = useState<StatementOverviewRow | null>(null);
+  const [hcpFor, setHcpFor] = useState<StatementOverviewRow | null>(null);
 
   // The month from which statements charge contributions: set once, before the first statement.
   const settings = useQuery({
@@ -277,6 +279,7 @@ export default function SahStatementsTab() {
                       )}
                       <Button size="sm" variant="ghost" onClick={() => setRatesFor(r)} title="Contribution rates"><Percent className="h-4 w-4" /></Button>
                       <Button size="sm" variant="ghost" onClick={() => setAdjustFor(r)} title="Record an adjustment or refund"><Undo2 className="h-4 w-4" /></Button>
+                      <Button size="sm" variant="ghost" onClick={() => setHcpFor(r)} title="Home Care Package transition and unspent funds" aria-label="Home Care Package transition"><Landmark className="h-4 w-4" /></Button>
                     </TableCell>
                   </TableRow>
                 );
@@ -341,6 +344,7 @@ export default function SahStatementsTab() {
 
       {ratesFor && <RatesDialog row={ratesFor} onClose={() => setRatesFor(null)} />}
       {adjustFor && <AdjustmentDialog row={adjustFor} onClose={() => setAdjustFor(null)} />}
+      {hcpFor && <HcpTransitionDialog clientId={hcpFor.client_id} clientName={hcpFor.client_name} onClose={() => setHcpFor(null)} />}
     </div>
   );
 }

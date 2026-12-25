@@ -1,4 +1,8 @@
+import { orgToday } from "@/lib/org-date";
 import { useState, useMemo, useEffect } from "react";
+import { ClientRiskSummary } from "@/components/worker/ClientRiskSummary";
+import { CalendarFeedCard } from "@/components/calendar/CalendarFeedCard";
+import { isTelehealthUrl, telehealthHost } from "@/lib/calendar-feed";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { insertMutation, updateMutation, migrateMutation } from "@/lib/migrate-mutation";
@@ -25,7 +29,7 @@ import {
   CalendarDays, Clock, MapPin, LogIn, LogOut, Shield, CheckCircle2,
   User, AlertTriangle, FileText, Heart, Award, ChevronRight, Wallet, Download,
   Lock, Send, Timer, Users, MessageSquare, Ticket, CalendarOff, Plane, Receipt, Megaphone, LifeBuoy,
-  Loader2,
+  Loader2, Baby,
 } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
 import { enqueueWrite } from "@/lib/offline/sync-queue";
@@ -44,12 +48,14 @@ import WorkerPayslipsTab from "@/components/worker/WorkerPayslipsTab";
 import WorkerExpensesTab from "@/components/worker/WorkerExpensesTab";
 import WorkerDocumentsTab from "@/components/worker/WorkerDocumentsTab";
 import WorkerShiftOffersTab from "@/components/worker/WorkerShiftOffersTab";
+import WorkerKeyWorkerTab from "@/components/worker/WorkerKeyWorkerTab";
+import { ecApi } from "@/lib/early-childhood";
 import ShiftCompletionWizard from "@/components/compliance/ShiftCompletionWizard";
 import PreShiftComplianceDialog from "@/components/compliance/PreShiftComplianceDialog";
 import { ClientAlertsPanel } from "@/components/clients/ClientAlertsPanel";
 import MessagingCenter from "@/components/MessagingCenter";
 import MessagingLauncher from "@/components/MessagingLauncher";
-import { checkGeofence, logGeofenceViolation } from "@/lib/geofence-engine";
+import { checkShiftGeofence, logGeofenceViolation } from "@/lib/geofence-engine";
 import { hasBlockingExpiredDocuments } from "@/lib/document-compliance";
 import { withinShiftWindow } from "@/lib/worker-mobile";
 import WorkerSupportTickets from "@/components/WorkerSupportTickets";
@@ -768,6 +774,9 @@ export default function WorkerPortal() {
   const qc = useQueryClient();
   // ?tab= deep links (e.g. a helpdesk reply notification → /worker?tab=tickets).
   const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get("tab") || "today");
+  // R06: the Early childhood tab shows only for a therapist on a child's early childhood team (or a deep link to it).
+  const { data: ecChildren } = useQuery({ queryKey: ["ec_my_children"], queryFn: () => ecApi.myChildren(), enabled: !!tenantId });
+  const showEarlyChildhood = (ecChildren?.length ?? 0) > 0 || tab === "key_worker";
   const [completionShiftId, setCompletionShiftId] = useState<string | null>(null);
   const [preShiftDialog, setPreShiftDialog] = useState<{ open: boolean; shift: any } | null>(null);
   // Support coordinators reach their Coordination workspace from here; a coordinator with no
@@ -853,7 +862,7 @@ export default function WorkerPortal() {
   });
 
   const openRecord = myAttendance.find((r: any) => !r.check_out);
-  const todayStr = new Date().toISOString().split("T")[0];
+  const todayStr = orgToday();
 
   const todayShifts = useMemo(() =>
     myShifts.filter(s => s.shift_date === todayStr), [myShifts, todayStr]
@@ -889,8 +898,9 @@ export default function WorkerPortal() {
       const loc = await getLocation();
       if (!loc) throw new Error("Location access is required for check-in. Please enable GPS.");
 
-      // 1. Geofence check
-      const geoResult = await checkGeofence(clientId, loc.lat, loc.lng);
+      // 1. Geofence check, on the participant's pin (not for a shift held away from it, #182; the location is
+      // still recorded).
+      const geoResult = await checkShiftGeofence(sh, clientId, loc.lat, loc.lng);
       if (!geoResult.allowed) {
         await logGeofenceViolation(
           tenantId!, user!.id, shiftId || null, currentEmployee.id,
@@ -922,7 +932,7 @@ export default function WorkerPortal() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["worker_attendance"] });
       logAuditAction(tenantId, user?.id, "check_in", "client_attendance");
-      toast.success(navigator.onLine ? "Checked in ✓" : "Check-in queued offline");
+      toast.success(navigator.onLine ? "Checked in ✓" : "Check-in queued offline. The time recorded is when it reaches the server; if that is late, your manager checks the time on this device before the shift is paid.");
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -953,7 +963,7 @@ export default function WorkerPortal() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["worker_attendance"] });
       qc.invalidateQueries({ queryKey: ["attendances"] });
-      toast.success(navigator.onLine ? "Checked out" : "Check-out queued offline");
+      toast.success(navigator.onLine ? "Checked out" : "Check-out queued offline. The time recorded is when it reaches the server; if that is late, your manager checks the time on this device before the shift is paid.");
     },
     onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
   });
@@ -1174,6 +1184,11 @@ export default function WorkerPortal() {
           <TabsTrigger value="skills" className="gap-1.5 text-xs">
             <Award className="h-3.5 w-3.5" /> My Skills
           </TabsTrigger>
+          {showEarlyChildhood && (
+            <TabsTrigger value="key_worker" className="gap-1.5 text-xs">
+              <Baby className="h-3.5 w-3.5" /> Early childhood
+            </TabsTrigger>
+          )}
           <TabsTrigger value="referrals" className="gap-1.5 text-xs">
             <Users className="h-3.5 w-3.5" /> Referrals
           </TabsTrigger>
@@ -1219,6 +1234,12 @@ export default function WorkerPortal() {
                           <SlaCountdown shiftDate={s.shift_date} endTime={s.end_time} />
                         )}
                         {s.notes && <p className="text-xs text-muted-foreground">{s.notes}</p>}
+                        {s.client_id && <ClientRiskSummary clientId={s.client_id} clientName={s.clients?.name || "the client"} />}
+                        {isTelehealthUrl(s.telehealth_url) && (
+                          <a href={s.telehealth_url} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-primary underline">
+                            Join video call ({telehealthHost(s.telehealth_url)})
+                          </a>
+                        )}
                       </div>
                       <div className="flex gap-2">
                         {!openRecord && (s.status === "approved" || s.status === "scheduled") && (
@@ -1270,9 +1291,17 @@ export default function WorkerPortal() {
                   {upcomingShifts.map((s: any) => (
                     <TableRow key={s.id}>
                       <TableCell className="font-medium">{formatShiftDate(s.shift_date)}</TableCell>
-                      <TableCell>{s.clients?.name || "—"}</TableCell>
+                      <TableCell>
+                        {s.clients?.name || "—"}
+                        {s.client_id && <ClientRiskSummary clientId={s.client_id} clientName={s.clients?.name || "the client"} />}
+                      </TableCell>
                       <TableCell>{segmentBadge(s.clients?.segment || "ndis")}</TableCell>
-                      <TableCell className="text-sm">{s.start_time} – {s.end_time}</TableCell>
+                      <TableCell className="text-sm">
+                        {s.start_time} – {s.end_time}
+                        {isTelehealthUrl(s.telehealth_url) && (
+                          <a href={s.telehealth_url} target="_blank" rel="noopener noreferrer" className="ml-2 text-xs text-primary underline" title={telehealthHost(s.telehealth_url)}>Video call</a>
+                        )}
+                      </TableCell>
                       <TableCell><Badge variant="secondary">{s.status}</Badge></TableCell>
                     </TableRow>
                   ))}
@@ -1402,6 +1431,7 @@ export default function WorkerPortal() {
           <div className="space-y-4">
             <WorkerProfileTab employee={currentEmployee} tenantId={tenantId} userId={user?.id} />
             {currentEmployee && <WorkerTaxCard defaultName={currentEmployee.full_name} />}
+            {currentEmployee && <CalendarFeedCard kind="worker" subjectId={currentEmployee.id} />}
           </div>
         </TabsContent>
 
@@ -1434,6 +1464,10 @@ export default function WorkerPortal() {
           <RequiresOnline label="Shift offers"><WorkerShiftOffersTab employeeId={currentEmployee?.id} /></RequiresOnline>
         </TabsContent>
 
+        {/* Early childhood teams (R06) */}
+        <TabsContent value="key_worker">
+          <WorkerKeyWorkerTab />
+        </TabsContent>
         {/* Referrals Tab */}
         <TabsContent value="referrals">
           <WorkerReferralsTab tenantId={tenantId} userId={user?.id} />

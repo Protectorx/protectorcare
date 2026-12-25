@@ -1,3 +1,4 @@
+import { orgDateOf, orgToday } from "@/lib/org-date";
 import { useState, useEffect } from "react";
 import { Building2, ArrowRight, ArrowLeft, Loader2, Check, Users, FileText, DollarSign, UserPlus, Calendar, Play, SkipForward } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -13,7 +14,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
-import { terminologyFor } from "@/lib/segment-config";
+import { planTypeSegment, terminologyFor } from "@/lib/segment-config";
 
 interface GuidedOnboardingWizardProps {
   onComplete: () => void;
@@ -47,6 +48,8 @@ export function GuidedOnboardingWizard({ onComplete }: GuidedOnboardingWizardPro
 
   // Step 3 - Care Plan
   const [planType, setPlanType] = useState("ndis");
+  // The programme the chosen plan type files under (C17C): aged care for an aged care plan, otherwise 'ndis'.
+  const planSegment = planTypeSegment(planType);
   const [ndisNumber, setNdisNumber] = useState("");
 
   // Step 4 - Pricing
@@ -58,7 +61,7 @@ export function GuidedOnboardingWizard({ onComplete }: GuidedOnboardingWizardPro
   const [workerPhone, setWorkerPhone] = useState("");
 
   // Step 6 - Shift
-  const [shiftDate, setShiftDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [shiftDate, setShiftDate] = useState(() => orgToday());
   const [shiftStart, setShiftStart] = useState("09:00");
   const [shiftEnd, setShiftEnd] = useState("17:00");
 
@@ -191,17 +194,22 @@ export function GuidedOnboardingWizard({ onComplete }: GuidedOnboardingWizardPro
     }
     setLoading(true);
     try {
+      // C17C: the client was created before the plan type was chosen, with the default segment 'ndis'. An aged care
+      // client filed as NDIS has their shifts screened as NDIS supports, so file the client under their programme
+      // first (a retry after a failure here inserts no second plan, and a retry with another plan type refiles them).
+      // A private plan leaves the client as they are.
+      if (planType !== "private") await updateMutation("clients", createdClientId, { segment: planSegment });
       await insertMutation("care_plans", {
         tenant_id: tenant.id,
         client_id: createdClientId,
         plan_type: planType,
         ndis_number: ndisNumber || null,
-        plan_start_date: new Date().toISOString().split("T")[0],
-        plan_end_date: new Date(Date.now() + 365 * 86400000).toISOString().split("T")[0],
+        plan_start_date: orgToday(),
+        plan_end_date: orgDateOf(Date.now() + 365 * 86400000),
         status: "active",
         // Audit fix: was "hcp", a segment string nothing else uses — every segment-scoped
         // funding-bucket lookup ('aged_care' everywhere else) silently missed forever.
-        segment: planType === "ndis" ? "ndis" : "aged_care",
+        segment: planSegment,
         total_budget: 0,
       });
       toast.success("Care plan created!");
@@ -275,6 +283,8 @@ export function GuidedOnboardingWizard({ onComplete }: GuidedOnboardingWizardPro
         start_time: `${shiftStart}:00`,
         end_time: `${shiftEnd}:00`,
         status: "scheduled",
+        // C17C: the shift's programme is the client's (the column's default is 'ndis'); a private plan stays 'ndis'
+        segment: planSegment,
       });
       if (error) throw error;
       toast.success("Shift assigned!");

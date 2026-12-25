@@ -61,6 +61,21 @@ export async function checkGeofence(
 }
 
 /**
+ * The geofence check for a shift: on the participant's pin, unless the office recorded the support happening
+ * away from the participant's address (#182: a service postcode), where there is no pin to check against (the
+ * location is still recorded with the check-in).
+ */
+export async function checkShiftGeofence(
+  shift: { service_postcode?: string | null } | null | undefined,
+  clientId: string,
+  workerLat: number,
+  workerLng: number
+): Promise<GeofenceCheckResult> {
+  if (shift?.service_postcode) return { allowed: true, distanceMeters: 0, radiusMeters: 0, clientLat: null, clientLng: null };
+  return checkGeofence(clientId, workerLat, workerLng);
+}
+
+/**
  * Log a geofence violation and create a shift alert.
  */
 export async function logGeofenceViolation(

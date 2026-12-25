@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
@@ -62,7 +63,7 @@ export default function ShiftInvoiceGenerator() {
   const { data: unbilled, isLoading, error: loadError, refetch } = useQuery({
     queryKey: ["uninvoiced_shifts", tenant?.id],
     queryFn: async () => {
-      const today = new Date().toISOString().split("T")[0];
+      const today = orgToday();
       return fetchUnbilledCompletedShifts<UnbilledShift>(tenant!.id, today);
     },
     enabled: !!tenant,

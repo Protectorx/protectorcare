@@ -50,7 +50,7 @@ pub(crate) const TEMPLATES: [Template; 3] = [
         display_name: "Demo invitation",
         public: true,
         render: demo_invitation,
-        preview: || json!({}),
+        preview: || json!({ "signup_url": "https://app.example.test/signup?demo=1" }),
     },
     Template {
         name: "staff-message",
@@ -103,11 +103,14 @@ fn p(style: &str, inner: &str) -> String {
 const SITE_NAME: &str = "Protector Care";
 
 /// Sent to someone who asked for a demo on the public form, so it carries nothing they typed: putting the
-/// submitted name or company in it would let anyone put words (and links) into the platform's mail.
-fn demo_invitation(_: &Value) -> Rendered {
+/// submitted name or company in it would let anyone put words (and links) into the platform's mail. Its one
+/// field, `signup_url`, is set by the service from SITE_URL: the app's sign-up page, never the marketing site
+/// (board task CFG2).
+fn demo_invitation(data: &Value) -> Rendered {
     let text_style = "font-size:15px;color:hsl(220, 10%, 46%);line-height:1.6;margin:0 0 20px";
     let footer = "font-size:13px;color:#999999;margin:0 0 4px";
-    let link = "https://prtcas.com.au/signup?demo=1";
+    let signup_url = data["signup_url"].as_str().unwrap_or_default();
+    let link = esc(signup_url);
     let content = [
         format!(
             "<table align=\"center\" width=\"100%\" role=\"presentation\" style=\"text-align:center;margin-bottom:24px\"><tbody><tr><td>\
@@ -128,7 +131,7 @@ fn demo_invitation(_: &Value) -> Rendered {
     .concat();
     let text = format!(
         "{SITE_NAME}\n\nWelcome!\n\nThanks for requesting a demo. Your demo account is ready — explore how {SITE_NAME} automates NDIS billing, compliance, and daily operations.\n\n\
-Start Your Demo (pre-filled with sample data) [{link}]\n\n\
+Start Your Demo (pre-filled with sample data) [{signup_url}]\n\n\
 Your demo includes access to all core modules: client management, shift rostering, NDIS claims, compliance tracking, and more.\n\n\
 Questions? Reply to this email — our team is here to help.\n\nThe {SITE_NAME} Team"
     );

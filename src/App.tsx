@@ -1,4 +1,5 @@
 import { lazy, Suspense } from "react";
+import { retryUnlessTooManyRows } from "@/lib/paged-query";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -76,6 +77,7 @@ const PortalCoordCase = lazy(() => import("./pages/mobile/portal/CoordCase"));
 const PortalCoordApprovals = lazy(() => import("./pages/mobile/portal/CoordApprovals"));
 const PortalCoordMessages = lazy(() => import("./pages/mobile/portal/CoordMessages"));
 const AcceptInvite = lazy(() => import("./pages/AcceptInvite"));
+const JoinTeam = lazy(() => import("./pages/JoinTeam"));
 
 // ── Core ──
 const Dashboard = lazy(() => import("./pages/Dashboard"));
@@ -258,7 +260,8 @@ const queryClient = new QueryClient({
     queries: {
       staleTime: 30_000,
       gcTime: 5 * 60_000,
-      retry: 1,
+      // once, except a refusal for too many rows (SEC4), which would only read every page again
+      retry: retryUnlessTooManyRows,
       refetchOnWindowFocus: false,
     },
   },
@@ -567,6 +570,8 @@ const App = () => (
                   <Route path="/signup" element={<Signup />} />
                   <Route path="/join" element={<JoinPortal />} />
                   <Route path="/accept-invite/:id" element={<LP><AcceptInvite /></LP>} />
+                  {/* A staff invitation link (Q05): signed out, it says how to sign up or in; signed in, it accepts. */}
+                  <Route path="/join-team/:token" element={<LP><JoinTeam /></LP>} />
                   <Route path="/sign/:token" element={<LP><SignDocument /></LP>} />
                   {/* Public NDIS pricing (participant-facing). SaaS seat pricing lives under /software. */}
                   <Route path="/pricing" element={<LP><PublicContentPage slug="pricing" /></LP>} />

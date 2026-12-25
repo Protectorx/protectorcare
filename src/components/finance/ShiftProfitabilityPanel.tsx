@@ -1,3 +1,4 @@
+import { orgDaysFromToday } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
@@ -14,11 +15,7 @@ import { rateReadinessNextStep } from "@/lib/schads-engine";
 const money = (n: number) =>
   n.toLocaleString("en-AU", { style: "currency", currency: "AUD", maximumFractionDigits: 0 });
 
-const isoDaysAgo = (d: number) => {
-  const t = new Date();
-  t.setDate(t.getDate() - d);
-  return t.toISOString().slice(0, 10);
-};
+const isoDaysAgo = (d: number) => orgDaysFromToday(-d);
 
 /**
  * Shift profitability: what each shift earned, what it cost to staff, and where margin leaks.

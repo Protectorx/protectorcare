@@ -17,6 +17,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useRegisterFindings } from "@/hooks/use-register-findings";
+import { findingText, type RegisterFinding } from "@/lib/register-findings";
 
 export interface BroadcastShift {
   id: string; client_id: string; shift_date: string; start_time: string | null; end_time: string | null; schads_level: number | null;
@@ -28,6 +30,7 @@ const hhmm = (t: string | null) => t?.slice(0, 5) ?? "";
 
 export function BroadcastDialog({ shift, tenantId, onClose }: { shift: BroadcastShift; tenantId: string; onClose: () => void }) {
   const qc = useQueryClient();
+  const registerFindings = useRegisterFindings();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showAll, setShowAll] = useState(false);
   const [note, setNote] = useState("");
@@ -92,6 +95,7 @@ export function BroadcastDialog({ shift, tenantId, onClose }: { shift: Broadcast
                 <Badge variant="outline" className="text-[10px]">score {c.matchScore}</Badge>
                 {!c.hasRequiredSkills && <Badge variant="secondary" className="text-[10px]">skills gap</Badge>}
                 {c.isExcluded && <Badge variant="destructive" className="text-[10px]">excluded</Badge>}
+                <FindingBadge findings={registerFindings.get(c.employeeId)} />
               </span>
             </label>
           ))}
@@ -103,6 +107,7 @@ export function BroadcastDialog({ shift, tenantId, onClose }: { shift: Broadcast
                 <label key={w.id} className="flex cursor-pointer items-center gap-2 rounded-md p-2 hover:bg-accent">
                   <Checkbox checked={selected.has(w.id)} onCheckedChange={() => toggle(w.id)} />
                   <span className="flex-1 truncate text-sm">{w.full_name}</span>
+                  <FindingBadge findings={registerFindings.get(w.id)} />
                 </label>
               ))}
             </>
@@ -135,5 +140,17 @@ export function BroadcastDialog({ shift, tenantId, onClose }: { shift: Broadcast
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+// Q22: a worker whose register check found a record. A banning order in force is not offered (the database holds
+// them back); anything else is a warning.
+function FindingBadge({ findings }: { findings: RegisterFinding[] | undefined }) {
+  if (!findings || findings.length === 0) return null;
+  const blocks = findings.some((f) => f.blocks);
+  return (
+    <Badge variant={blocks ? "destructive" : "secondary"} className="text-[10px]" title={findings.map(findingText).join("; ")}>
+      {blocks ? "banning order: not offered" : "register record"}
+    </Badge>
   );
 }

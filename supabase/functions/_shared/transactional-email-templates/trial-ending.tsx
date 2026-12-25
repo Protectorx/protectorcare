@@ -54,7 +54,7 @@ export const template = {
   previewData: {
     trialEndsAt: '2026-10-29T00:00:00.000Z',
     hasPaymentMethod: true,
-    billingUrl: 'https://prtcas.com.au/settings/subscription',
+    billingUrl: 'https://app.example.com/settings/subscription',
   },
 } satisfies TemplateEntry
 

@@ -5,7 +5,8 @@ import { SSOConfigManager } from "@/components/admin/SSOConfigManager";
 import { MfaSettingsCard, TenantMfaPolicyCard } from "@/components/security/MfaSettingsCard";
 import { HelpAssistantAiCard } from "@/components/help/HelpAssistantAiCard";
 import { LayaSettingsCard } from "@/components/laya/LayaSettingsCard";
-import { KeyRound, Save, Loader2, Camera, Building2, UserPlus, Mail, Sliders, Eye, EyeOff, Bell, Globe, CreditCard, Package, Receipt, TrendingUp, Shield, Check } from "lucide-react";
+import { NdiaClaimingCard } from "@/components/settings/NdiaClaimingCard";
+import { KeyRound, Save, Loader2, Camera, Building2, Sliders, Eye, EyeOff, Bell, Globe, CreditCard, Package, Receipt, TrendingUp, Shield, Check } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useTenantModules } from "@/hooks/use-tenant-modules";
 import { useI18n, SUPPORTED_LOCALES } from "@/lib/i18n";
@@ -25,18 +26,17 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { isValidAbn } from "@/lib/form-feedback";
 import { toast } from "sonner";
+import { StaffInviteCard } from "@/components/settings/StaffInviteCard";
 import { toStorageRef } from "@/lib/storage-refs";
+import { passwordProblem } from "@/lib/password-schema";
 import { useSubscriptionPlans } from "@/hooks/use-subscription-plans";
 import { planDisplay } from "@/lib/plan-display";
 import { QueryError } from "@/components/QueryError";
 import { StoredImage } from "@/components/StoredImage";
 import { useTenantSettings } from "@/hooks/use-tenant-settings";
-import type { Database } from "@/integrations/supabase/types";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { demoActionFailure } from "@/lib/demo-seed-status";
 
-type AppRole = Database["public"]["Enums"]["app_role"];
-const ALL_ROLES: AppRole[] = ["company_admin", "manager", "employee", "viewer"];
 
 const roleColors: Record<string, string> = {
   platform_admin: "bg-destructive/10 text-destructive border-destructive/20",
@@ -82,11 +82,6 @@ export default function SettingsPage() {
   useEffect(() => { if (employer) { setLegalName(employer.legal_name ?? ""); setAbn(employer.abn ?? ""); } }, [employer]);
   const abnInvalid = abn.trim() !== "" && !isValidAbn(abn);
   const [savingTenant, setSavingTenant] = useState(false);
-
-  // Invite
-  const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteRole, setInviteRole] = useState<AppRole>("employee");
-  const [inviting, setInviting] = useState(false);
 
   // Team members
   const { data: members = [] } = useQuery({
@@ -160,26 +155,13 @@ export default function SettingsPage() {
 
   const handleChangePassword = async () => {
     if (newPassword !== confirmPassword) { toast.error("Passwords don't match"); return; }
-    if (newPassword.length < 8) { toast.error("Password must be at least 8 characters"); return; }
-    if (!/[A-Z]/.test(newPassword) || !/[0-9]/.test(newPassword)) { toast.error("Password must contain at least one uppercase letter and one number"); return; }
+    const problem = passwordProblem(newPassword);
+    if (problem) { toast.error(problem); return; }
     setChangingPw(true);
     const { error } = await supabase.auth.updateUser({ password: newPassword });
     setChangingPw(false);
     if (error) toast.error(error.message);
     else { toast.success("Password updated"); setNewPassword(""); setConfirmPassword(""); }
-  };
-
-  const handleInvite = async () => {
-    if (!inviteEmail || !tenant) return;
-    setInviting(true);
-    // Email invites are not enabled yet — there is no edge function sending them.
-    // Be honest that nothing was emailed: the admin must share the signup link
-    // manually. Use an informational toast, not a success toast.
-    toast.warning("Email invites aren't enabled yet", {
-      description: `No email was sent to ${inviteEmail}. To add them as ${inviteRole}, send them your signup link manually — they'll join your organization after they sign up.`,
-    });
-    setInviteEmail("");
-    setInviting(false);
   };
 
   const toggleTheme = (checked: boolean) => {
@@ -293,6 +275,7 @@ export default function SettingsPage() {
                 </Button>
               </CardContent>
             </Card>
+            {tenant && <NdiaClaimingCard />}
             {tenant && <LayaSettingsCard />}
           </TabsContent>
         )}
@@ -578,23 +561,7 @@ export default function SettingsPage() {
         {/* Team Tab */}
         {isAdmin && (
           <TabsContent value="team" className="mt-4 space-y-4">
-            <Card>
-              <CardHeader><CardTitle className="text-base flex items-center gap-2"><UserPlus className="h-4 w-4" /> Invite Team Member</CardTitle><CardDescription>Add people to your organization</CardDescription></CardHeader>
-              <CardContent>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <Input placeholder="colleague@company.com" type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} className="flex-1" />
-                  <Select value={inviteRole} onValueChange={(v) => setInviteRole(v as AppRole)}>
-                    <SelectTrigger className="w-full sm:w-36"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {ALL_ROLES.map((r) => <SelectItem key={r} value={r} className="capitalize">{r.replace("_", " ")}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                  <Button onClick={handleInvite} disabled={inviting || !inviteEmail}>
-                    {inviting ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Mail className="h-4 w-4 mr-2" />}Invite
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
+            <StaffInviteCard />
 
             <Card>
               <CardHeader><CardTitle className="text-base">Team Members ({members.length})</CardTitle></CardHeader>

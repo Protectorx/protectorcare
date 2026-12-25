@@ -1,6 +1,5 @@
 -- Security catalogue gate: the whole-schema checks of src/test/security-definer-guard.test.ts, run on the database CI
--- builds from this branch's own migrations. That test only ever ran against the remote ci-test project, which never
--- sees a pull request's migrations (and is now paused). Everything is rolled back.
+-- builds from this branch's own migrations. Everything is rolled back.
 --
 -- Pins:
 --   A  no SECURITY DEFINER function or procedure in public (trigger functions aside) is executable by anon, unless
@@ -72,6 +71,8 @@ select 'anon_definer', x from unnest(array[
   'worker_mobile_complete_shift',
   'worker_mobile_get_alerts',
   'worker_mobile_get_brand',
+  -- Q15 (20261224152600): the current approved risk assessments of the client of a shift of the session's worker.
+  'worker_mobile_get_client_risks',
   'worker_mobile_get_expenses',
   -- Forms on one of the worker's own shifts (20261223120500, board task P01): published forms of the session's
   -- organisation, and filing an answered form about that shift's client; the session token is validated first.
@@ -101,6 +102,7 @@ select 'anon_definer', x from unnest(array[
   'worker_mobile_get_unavailability',
   'worker_mobile_get_upcoming',
   'worker_mobile_get_work_board',
+  'worker_mobile_get_telehealth',   -- P11: the link of one of the session worker's own shifts, read-only
   'worker_mobile_invite_preview',
   'worker_mobile_kb_acknowledge',
   'worker_mobile_kb_library',
@@ -119,6 +121,8 @@ select 'anon_definer', x from unnest(array[
   'worker_mobile_submit_form',   -- see worker_mobile_get_forms
   'worker_mobile_submit_onboarding',
   'worker_mobile_submit_tax_declaration',
+  -- Q08 (20261224102400): submits the session's own worker's week; validates the PIN session first.
+  'worker_mobile_submit_timesheet',
   'worker_mobile_swap_colleagues',
   'worker_mobile_swap_return_options',
   'worker_mobile_update_contact',

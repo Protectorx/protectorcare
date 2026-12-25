@@ -44,8 +44,24 @@ export interface TimesheetEntry {
   id: string; kind: "check_in" | "manual"; work_date: string; client: string | null; start: string | null; end: string | null;
   hours: number | null; ref: string | null; status: "pending" | "approved" | "declined"; review_note?: string | null;
 }
-export interface TimesheetWeek { status: string; review_note: string | null; verified: boolean; entries: TimesheetEntry[] }
+export interface TimesheetWeek { status: string; review_note: string | null; verified: boolean; space_worker?: boolean; entries: TimesheetEntry[] }
 export const useTimesheetWeek = (weekStart: string) => useRpcQuery<TimesheetWeek>(["wm-timesheet-week", weekStart], "worker_mobile_get_timesheet_week", { _week_start: weekStart });
+/** Submits a week's timesheet for approval (worker_mobile_submit_timesheet). Needs a connection: the server
+ *  counts the week's attendance when it is sent, so it is never queued on the phone. */
+export function useSubmitTimesheetWeek() {
+  const token = useToken();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (weekStart: string) =>
+      call<{ id: string; status: string; total_hours: number; line_count: number }>("worker_mobile_submit_timesheet", { _session_token: token, _week_start: weekStart }),
+    // Returned, so the button stays busy until the week shows as submitted (no second tap on stale data).
+    onSuccess: () => qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("wm-") }),
+    onError: (e) => {
+      const msg = e instanceof Error ? e.message : String(e ?? "");
+      toast.error(isNetworkError(msg) ? "You're offline. Connect to the internet to submit this week." : workerMobileError(e));
+    },
+  });
+}
 
 export interface Unavailability { id: string; is_recurring: boolean; day_of_week: number | null; start_date: string | null; end_date: string | null; start_time: string | null; end_time: string | null; reason: string | null }
 export const useUnavailability = () => useRpcQuery<Unavailability[]>(["wm-unav"], "worker_mobile_get_unavailability");

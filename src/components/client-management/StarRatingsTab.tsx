@@ -1,3 +1,4 @@
+import { orgDaysFromToday } from "@/lib/org-date";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -42,7 +43,7 @@ export function StarRatingsTab() {
   // a Support at Home provider is never rated on them.
   const { residentialAgedCare, isLoading: capsLoading } = useTenantCapabilities();
   const tenantId = tenant?.id;
-  const since = useMemo(() => { const d = new Date(); d.setDate(d.getDate() - PERIOD_DAYS); return d.toISOString().split("T")[0]; }, []);
+  const since = useMemo(() => orgDaysFromToday(-PERIOD_DAYS), []);
   const nowIso = new Date().toISOString();
 
   // Staffing — care minutes vs the loaded sector-baseline target.

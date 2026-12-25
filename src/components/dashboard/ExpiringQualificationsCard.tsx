@@ -1,3 +1,4 @@
+import { orgDateOf, orgToday } from "@/lib/org-date";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -25,8 +26,8 @@ export function ExpiringQualificationsCard() {
   const { data, isLoading, isError } = useQuery({
     queryKey: ["dashboard-expiring-quals", tenant?.id],
     queryFn: async (): Promise<ExpiringRow[]> => {
-      const today = new Date().toISOString().split("T")[0];
-      const in30 = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0];
+      const today = orgToday();
+      const in30 = orgDateOf(Date.now() + 30 * 24 * 60 * 60 * 1000);
       const { data, error } = await supabase
         .from("employee_qualifications")
         .select("id, qualification_type, expiry_date, employee_id, employees(full_name)")

@@ -3,6 +3,7 @@
 // screen in the Worker design (see the PR's deviations); reached from Home and Settings. Staged
 // "suggested updates" never show here until a person on the care team has approved them. A sent
 // agreement links to the Agreement screen, where the participant reads and signs it.
+import { orgToday } from "@/lib/org-date";
 import { Link } from "react-router-dom";
 import { usePortal } from "@/components/mobile/PortalLayout";
 import { usePortalHome, usePortalPlan } from "@/hooks/use-mobile-portal";
@@ -15,7 +16,7 @@ export default function Plan() {
   const family = ctx.role === "family";
   const q = usePortalPlan();
   const home = usePortalHome();
-  const today = home.data?.today ?? new Date().toISOString().slice(0, 10);
+  const today = home.data?.today ?? orgToday();
   const clientFirst = ctx.client?.first_name ?? "";
   const provider = ctx.brand?.provider_name ?? "your provider";
   const back = family ? "/m/f" : "/m/p";

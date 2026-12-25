@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -109,7 +110,7 @@ export default function EMARTab({ clientId, chartOnly = false }: { clientId?: st
   const [medForm, setMedForm] = useState({
     medication_name: "", dosage: "", frequency: "once daily", route: "oral",
     prescriber: "", instructions: "", is_prn: false,
-    start_date: new Date().toISOString().split("T")[0], end_date: "",
+    start_date: orgToday(), end_date: "",
   });
 
   const [adminForm, setAdminForm] = useState({
@@ -220,7 +221,7 @@ export default function EMARTab({ clientId, chartOnly = false }: { clientId?: st
   const adminOverrideNeeded = adminConflicts.length > 0 && adminForm.status === "given";
 
   const resetMedForm = () => {
-    setMedForm({ medication_name: "", dosage: "", frequency: "once daily", route: "oral", prescriber: "", instructions: "", is_prn: false, start_date: new Date().toISOString().split("T")[0], end_date: "" });
+    setMedForm({ medication_name: "", dosage: "", frequency: "once daily", route: "oral", prescriber: "", instructions: "", is_prn: false, start_date: orgToday(), end_date: "" });
     setMedAllergyAck(false);
     setEditMedId(null);
   };
@@ -323,7 +324,7 @@ export default function EMARTab({ clientId, chartOnly = false }: { clientId?: st
   const discontinueMed = useMutation({
     mutationFn: async (id: string) => {
       const { data, error } = await dbUntyped.from("medications")
-        .update({ is_active: false, end_date: new Date().toISOString().split("T")[0], updated_at: new Date().toISOString() })
+        .update({ is_active: false, end_date: orgToday(), updated_at: new Date().toISOString() })
         .eq("id", id)
         .select("id");
       if (error) throw error;

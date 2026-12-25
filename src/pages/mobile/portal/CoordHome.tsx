@@ -9,6 +9,8 @@ import { coordCancelCopy, firstName, longDate, requestWhen } from "@/lib/mobile-
 import { greeting } from "@/components/mobile/kit";
 import { rangeKicker } from "@/lib/worker-shift";
 import { LoadFail, Spinner, caps, dateKicker, h1, muted, ruled, rowBtn, xBtn } from "./ui";
+import WorkerBanningChecks from "@/components/WorkerBanningChecks";
+import WorkerCredentials from "@/components/WorkerCredentials";
 
 export default function CoordHome() {
   const ctx = usePortal();
@@ -85,6 +87,7 @@ export default function CoordHome() {
                   {canCancel && confirming !== t.id && <button type="button" aria-label="Cancel shift" onClick={() => setConfirming(t.id)} style={xBtn}>✕</button>}
                 </span>
               </div>
+              {t.worker && <><WorkerBanningChecks shiftId={t.id} /><WorkerCredentials shiftId={t.id} /></>}
               {confirming === t.id && (
                 <div style={{ border: "2px solid var(--color-accent)", padding: "10px 12px", marginTop: 10 }}>
                   <div style={{ fontSize: 12, fontWeight: 700, color: "var(--color-accent-700)" }}>{copy.head}</div>

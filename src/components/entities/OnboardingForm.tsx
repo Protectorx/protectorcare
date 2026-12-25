@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
@@ -73,7 +74,7 @@ export default function OnboardingForm({ onboarding }: { onboarding: Onboarding 
 
   // completeness
   const docByType = useMemo(() => Object.fromEntries(onboarding.documents.map((d) => [d.doc_type, d])), [onboarding.documents]);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = orgToday();
   const docComplete = (r: Requirement) => { const d = docByType[r.doc_type]; return !!d?.file_path && (!d.expires_at || d.expires_at >= today); };
   // `f.abn && !abnProblem` rather than `f.abn`: an ABN that fails the checksum is not a completed
   // item, and the progress bar must not claim it is when the server will refuse the row.
@@ -179,7 +180,7 @@ export function DocRow({ entityId, req, doc, readOnly, onDone }: { entityId: str
   const [busy, setBusy] = useState(false);
   useEffect(() => { setRef(doc?.reference_no ?? ""); setIssued(doc?.issued_at ?? ""); setExpires(doc?.expires_at ?? ""); }, [doc?.id]);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = orgToday();
   const expired = doc?.expires_at && doc.expires_at < today;
   const have = !!doc?.file_path && !expired;
 

@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
-import { approveCoordinationBilling } from "@/lib/coordination-billing";
+import { approveCoordinationBilling, coordinationBillingError, listCoordinationDrafts, voidCoordinationDraft, type CoordinationDraft } from "@/lib/coordination-billing";
 import { Button } from "@/components/ui/button";
 import { Loader2, RefreshCw, ClipboardCheck, Banknote } from "lucide-react";
 import { toast } from "sonner";
@@ -22,11 +22,7 @@ import { remittancePayStep, rpcMessage } from "@/lib/admin-design";
  *    Tier 2 dual-factor override on (20261002050000) it is two steps: one Tier 2 user requests the
  *    payment, a DIFFERENT Tier 2 user pays it. The RPCs enforce it; this mirrors it.
  */
-interface CoordEntry {
-  id: string; client_id: string; duration_minutes: number | null; unit_price: number | null;
-  total_amount: number | null; support_item_number: string | null; status: string; created_at: string;
-  clients?: { name: string } | null;
-}
+type CoordEntry = CoordinationDraft;
 interface Remittance {
   id: string; tenant_id: string; provider_id: string; gross_amount: number; platform_fee_amount: number;
   remittance_amount: number; platform_fee_pct: number; status: string; created_at: string;
@@ -56,16 +52,8 @@ export default function BillingOps() {
   const coord = useQuery({
     queryKey: ["coord-billing-drafts"],
     meta: { errorInline: true },
-    queryFn: async (): Promise<CoordEntry[]> => {
-      const { data, error } = await dbUntyped
-        .from("coordinator_billing_entries")
-        .select("id, client_id, duration_minutes, unit_price, total_amount, support_item_number, status, created_at, clients(name)")
-        .eq("status", "draft")
-        .order("created_at", { ascending: false })
-        .limit(200);
-      if (error) throw error;
-      return (data ?? []) as CoordEntry[];
-    },
+    // The server's quote for each draft (SEC11): what Approve bills, or why it cannot be billed.
+    queryFn: listCoordinationDrafts,
   });
 
   const remit = useQuery({
@@ -82,14 +70,37 @@ export default function BillingOps() {
     },
   });
 
+  // One server call (SEC11): it works the hours out again from the recorded time and writes the invoice, budget
+  // debit and claim draft together, or nothing.
   const approve = useMutation({
-    mutationFn: async (id: string) => {
-      if (!tenantId || !userId) throw new Error("no session");
-      const res = await approveCoordinationBilling(id, tenantId, userId);
-      if (!res.ok) throw new Error(res.error || "failed");
+    mutationFn: async (entry: CoordEntry) => {
+      const res = await approveCoordinationBilling(entry.id, entry.total == null ? null : Number(entry.total));
+      if (!res.ok || !res.result) throw new Error(res.error);
+      return res.result;
     },
-    onSuccess: () => { toast.success("Coordination time billed"); qc.invalidateQueries({ queryKey: ["coord-billing-drafts"] }); },
-    onError: (e: unknown) => toast.error(`Couldn't bill: ${(e as Error)?.message === "unpriced" ? "no rate on entry" : (e as Error)?.message}`),
+    onSuccess: (r) => {
+      toast.success(`Coordination time billed: ${r.invoice_number}, ${money(r.total)}. ${
+        r.claim_route === "ndia_claim" ? "An NDIS claim draft was made."
+          : r.claim_route === "not_ndia_managed" ? "No NDIS claim: the participant's plan is not NDIA-managed, so the invoice is the bill."
+            : "No NDIS claim was drafted: this organisation does not lodge its own NDIS claims."}${r.budget_debited ? "" : " The participant has no Coordination budget to debit."}`);
+      qc.invalidateQueries({ queryKey: ["coord-billing-drafts"] });
+    },
+    onError: (e: unknown) => {
+      toast.error(`Couldn't bill: ${(e as Error)?.message}`);
+      qc.invalidateQueries({ queryKey: ["coord-billing-drafts"] });
+    },
+  });
+
+  // Setting aside a draft that cannot or should not be billed (SEC11): a reason is required and audited.
+  const [voiding, setVoiding] = useState<CoordEntry | null>(null);
+  const [voidReason, setVoidReason] = useState("");
+  const voidDraft = useMutation({
+    mutationFn: async ({ entry, reason }: { entry: CoordEntry; reason: string }) => {
+      const res = await voidCoordinationDraft(entry.id, reason);
+      if (!res.ok) throw new Error(res.error);
+    },
+    onSuccess: () => { toast.success("Draft set aside"); qc.invalidateQueries({ queryKey: ["coord-billing-drafts"] }); },
+    onError: (e: unknown) => toast.error(`Couldn't void: ${(e as Error)?.message}`),
   });
 
   const policy = useTier2Policy();
@@ -176,7 +187,7 @@ export default function BillingOps() {
           as="h2"
           icon={ClipboardCheck}
           title="Coordination billing"
-          description={`Draft 0106 "Coordination of Supports" time. Approve to invoice + debit the participant's Coordination budget.`}
+          description={`Draft 0106 "Coordination of Supports" time, timed and priced by the server. Approve to invoice and debit the participant's Coordination budget.`}
           actions={
             <Button variant="outline" size="sm" onClick={() => coord.refetch()} disabled={coord.isFetching}>
               <RefreshCw className={`h-4 w-4 ${coord.isFetching ? "animate-spin" : ""}`} /> Refresh
@@ -190,12 +201,21 @@ export default function BillingOps() {
             <ul className="mt-6 space-y-3">
               {coord.data!.map((e) => (
                 <li key={e.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-card p-4">
-                  <span className="font-medium">{e.clients?.name ?? `Client ${shortId(e.client_id)}`}</span>
-                  <span className="text-sm text-muted-foreground">{e.duration_minutes ?? 0} min · {e.support_item_number}</span>
-                  <span className="rounded bg-secondary px-2 py-0.5 text-xs font-medium">{money(e.total_amount)}</span>
-                  <Button className="ml-auto" size="sm" disabled={approve.isPending || !(Number(e.total_amount) > 0)} onClick={() => setConfirm({ kind: "bill", entry: e })}>
-                    {Number(e.total_amount) > 0 ? "Approve & bill" : "No rate"}
-                  </Button>
+                  <span className="font-medium">{e.client_name ?? `Client ${shortId(e.client_id)}`}</span>
+                  {e.billable ? (
+                    <>
+                      <span className="text-sm text-muted-foreground">{e.duration_minutes ?? 0} min ({e.hours} h) on {e.service_date}{e.recorded_by_name ? ` · ${e.recorded_by_name}` : ""}</span>
+                      <span className="rounded bg-secondary px-2 py-0.5 text-xs font-medium">{money(e.total)}</span>
+                    </>
+                  ) : (
+                    <span className="text-sm text-destructive">{coordinationBillingError(e.reason ?? undefined)}</span>
+                  )}
+                  <span className="ml-auto flex gap-2">
+                    <Button size="sm" variant="outline" disabled={voidDraft.isPending} onClick={() => { setVoidReason(""); setVoiding(e); }}>Void</Button>
+                    <Button size="sm" disabled={approve.isPending || !e.billable} onClick={() => setConfirm({ kind: "bill", entry: e })}>
+                      {e.billable ? "Approve & bill" : "Cannot bill"}
+                    </Button>
+                  </span>
                 </li>
               ))}
             </ul>
@@ -282,12 +302,29 @@ export default function BillingOps() {
       </section>
 
       <ConfirmActionDialog
+        open={!!voiding}
+        onOpenChange={(o) => { if (!o) setVoiding(null); }}
+        title="Void this coordination draft?"
+        description={voiding ? (
+          <>
+            <p>{voiding.client_name ?? "Participant"}: this draft is set aside and never billed. The reason is kept in the audit log.</p>
+            <label className="block text-sm font-medium text-foreground" htmlFor="coord-void-reason">Reason</label>
+            <textarea id="coord-void-reason" className="w-full rounded-md border border-input bg-background p-2 text-sm"
+              rows={2} value={voidReason} onChange={(ev) => setVoidReason(ev.target.value)} />
+          </>
+        ) : null}
+        confirmLabel="Void draft"
+        destructive
+        onConfirm={() => { if (voiding) voidDraft.mutate({ entry: voiding, reason: voidReason }); setVoiding(null); }}
+      />
+
+      <ConfirmActionDialog
         open={!!confirm}
         onOpenChange={(o) => { if (!o) setConfirm(null); }}
         title={confirm?.kind === "bill" ? "Bill this coordination time?" : confirm?.kind === "release" ? "Release this provider's compliance holds?" : confirm?.kind === "request" ? "Request this payment?" : "Mark this remittance as paid?"}
         description={
           confirm?.kind === "bill" ? (
-            <p>{confirm.entry.clients?.name ?? "Participant"}: {confirm.entry.duration_minutes ?? 0} min of {confirm.entry.support_item_number} for <strong>{money(confirm.entry.total_amount)}</strong>. This creates an invoice and debits the participant's Coordination budget.</p>
+            <p>{confirm.entry.client_name ?? "Participant"}: {confirm.entry.hours} h of Support Coordination (07_002_0106_8_3) on {confirm.entry.service_date} for <strong>{money(confirm.entry.total)}</strong>. The server works the hours out again from the recorded time and prices them at the NDIS price limit on the day, then creates the invoice, debits the participant's Coordination budget and, for an NDIA-managed participant, drafts the NDIS claim, all together. If the amount differs from this one, nothing is billed.</p>
           ) : confirm?.kind === "release" ? (
             <p>Provider {shortId(confirm.remit.provider_id)}: all open compliance faults are marked resolved and every held remittance returns to pending, where it can be paid. Only do this once the faults have genuinely been dealt with.</p>
           ) : confirm?.kind === "request" ? (
@@ -314,7 +351,7 @@ export default function BillingOps() {
         confirmLabel={confirm?.kind === "bill" ? "Yes, bill it" : confirm?.kind === "release" ? "Yes, release holds" : confirm?.kind === "request" ? "Yes, request it" : "Yes, mark paid"}
         onConfirm={() => {
           if (!confirm) return;
-          if (confirm.kind === "bill") approve.mutate(confirm.entry.id);
+          if (confirm.kind === "bill") approve.mutate(confirm.entry);
           else if (confirm.kind === "release") release.mutate(confirm.remit.provider_id);
           else if (confirm.kind === "request") requestPay.mutate(confirm.remit.id);
           else markPaid.mutate(confirm.remit.id);

@@ -470,15 +470,11 @@ begin
   if v_n < 200 then
     insert into ex_fail values (format('[A3 only %s server-only action names probed]', v_n));
   end if;
-  -- the names client writers share with server code stay writable (migrateMutation, data-transfer, RosteringTab)
-  foreach v_a in array array['created', 'updated', 'deleted', 'upserted', 'data_import', 'childcare_rostering_override'] loop
+  -- the names client writers share with server code stay writable (migrateMutation, data-transfer)
+  foreach v_a in array array['created', 'updated', 'deleted', 'upserted', 'data_import'] loop
     perform pg_temp.ex_check('A5 log shared ' || v_a || ' as manager_a',
       pg_temp.ex_try('authenticated', v_mgr, format(v_ins, pg_temp.ex_id('ta'), v_mgr, v_a, 'clients', pg_temp.ex_id('client_a'), '{}')), 'rows:1');
   end loop;
-  -- RosteringTab's override row (entity_id null)
-  perform pg_temp.ex_check('A5 RosteringTab override row as manager_a',
-    pg_temp.ex_try('authenticated', v_mgr, format(v_ins, pg_temp.ex_id('ta'), v_mgr, 'childcare_rostering_override', 'roster_template_shifts', null,
-      '{"justification": "EX", "note": "Template shift override"}')), 'rows:1');
   -- the offline replay (src/lib/offline/sync-engine.ts syncAuditLogs): one multi-row insert of the signed-in user's
   -- own queued rows, with their queued created_at and the names enqueueWrite gives them (`${action}_${table}`,
   -- src/lib/offline/sync-queue.ts: NotesTab's insert_client_notes, ShiftCompletionWizard's update_client_shifts)
@@ -525,7 +521,7 @@ begin
             'gi'))[1] a
             from pg_proc p where p.prosecdef and p.prosrc ~* 'audit_logs') x
    where not (x.a = any (public.audit_server_only_actions()))
-     and x.a not in ('created', 'updated', 'deleted', 'upserted', 'data_import', 'childcare_rostering_override');
+     and x.a not in ('created', 'updated', 'deleted', 'upserted', 'data_import');
   if v_txt is not null then
     insert into ex_fail values ('[A8 definer functions insert audit actions the constant does not list: ' || v_txt || ']');
   end if;
@@ -605,7 +601,7 @@ begin
       'shift_authorization_reset',           -- _reset_shift_legs, tg_client_shift_authorization_scope
       'shift_swap_cancelled',                -- worker_mobile_cancel_swap
       'shift_swap_requested',                -- worker_mobile_request_swap
-      'timesheet_submitted',                 -- submit_timesheet
+      'timesheet_submitted',                 -- _submit_timesheet_for (submit_timesheet, worker_mobile_submit_timesheet)
       'voluntary_super_changed',             -- set_my_voluntary_super, worker_mobile_set_voluntary_super__pre_br1
       'weekly_invoice_disputed',             -- dispute_weekly_invoice
       'weekly_invoice_line_corrected',       -- correct_weekly_invoice_line
@@ -640,8 +636,9 @@ begin
   select string_agg(x, ', ') into v_txt
     from unnest(array['approved', 'audit_completed', 'auditor_viewed', 'auto_escalated', 'auto_onboard', 'bank_statement_imported',
       'basiq_disconnected', 'basiq_sync_completed', 'basiq_sync_failed', 'campaign_engagement', 'change_request_created', 'check_in',
-      'childcare_rostering_override', 'completed', 'completed_shift', 'compliance_override', 'confirmed', 'coordination_billed',
-      'coordinator_session_billed', 'created', 'data_export', 'data_import', 'declared_registered', 'declared_under_umbrella',
+      'completed', 'completed_shift', 'compliance_override', 'confirmed',
+      -- coordination_billed and coordinator_session_billed: server-only since 20261225150100 (SEC11)
+      'created', 'data_export', 'data_import', 'declared_registered', 'declared_under_umbrella',
       'deleted', 'disable', 'eco_applied', 'enable', 'family_notified', 'funding_committed', 'funding_initialized', 'funding_spent',
       'geofence_violation', 'message_sent', 'pos_stock_deduction', 'processed', 'qualify_lead', 'reconciliation_matched',
       'registered', 'rental_dispatch', 'rental_return', 'retired', 'sent', 'shift_compliance_blocked', 'shift_funding_blocked',

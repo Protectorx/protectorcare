@@ -60,7 +60,7 @@ begin
     if exists (select 1 from public.employee_qualifications where id = v_q and verified_at is not null) then fails := fails || coalesce('[Q2 worker ticked own] ', '[worker_mobile_design_c_regression.sql:60 failure (message had a NULL part)]'); end if;
   exception when others then null; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
-  perform public.verify_employee_qualification(v_q);
+  perform public.verify_employee_qualification(v_q, 'sighted_original');   -- how it was checked is required (C19)
   perform set_config('request.jwt.claims', '', true);
   if not exists (select 1 from public.employee_qualifications where id = v_q and verified_by = v_mgr) then fails := fails || coalesce('[Q3 tick missing] ', '[worker_mobile_design_c_regression.sql:65 failure (message had a NULL part)]'); end if;
   if has_function_privilege('anon', 'public.worker_mobile_set_qualification_ai_read(text, uuid, jsonb)', 'execute') then fails := fails || coalesce('[Q4 anon can write reads] ', '[worker_mobile_design_c_regression.sql:66 failure (message had a NULL part)]'); end if;

@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { supabase } from "@/integrations/supabase/client";
 import { haversineDistance } from "@/lib/geofence-engine";
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
@@ -305,7 +306,7 @@ export async function autoAssignShift(
   // (worker screening / police check, Cert III/IV, car/public-liability/professional-
   // indemnity/WorkCover insurance) cannot be rostered. For a subcontractor worker this is a
   // two-strike compliance fault.
-  const today = new Date().toISOString().slice(0, 10);
+  const today = orgToday();
   const docs = orThrow(await dbUntyped.from("document_compliance")
     .select("expiry_date, status")
     .eq("tenant_id", tenantId)

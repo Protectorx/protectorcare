@@ -38,7 +38,7 @@ Ratings are pre-treatment. "Treatment" cites the fix; "Residual" is the expected
 | R9 | Data loss / unrecoverable outage | 2 | 5 | 10 Med | Supabase PITR + quarterly restore drill (`docs/RESTORE-DRILL.md`) | 4 | Controlled; extend to full DR plan |
 | R10 | Solo-operator concentration of duties (no segregation) | 3 | 3 | 9 Med | Compensating controls (doc 06 §5) | 4 | Documented |
 | R11 | Sub-processor breach / no DPA on file | 2 | 4 | 8 Med | Supplier register + DPAs (doc 09) | 4 | **Open** |
-| R12 | Security invariants regress unnoticed (strong tests skipped in CI) | 3 | 4 | 12 Med | Fail-closed RLS/authz gate (`security-tests.yml`) — runs the isolation suite for real, red until configured | 4 | Gate built 2026-07-29; **add TEST-project secrets + mark required** |
+| R12 | Security invariants regress unnoticed (strong tests skipped in CI) | 3 | 4 | 12 Med | Whole-schema security catalogue gate (`security_catalogue_gate_regression.sql`, #145) and the cross-tenant SQL suites, run by DB regression on the database built from each pull request's own migrations | 4 | SQL-suite gate merged 2026-12-23; old test-project gate retired 2026-12-25. Live Auth/Storage isolation suites have no runner until the Rust backend's isolation tests; **mark DB regression required** once the plan allows |
 | R13 | Known dependency high (react-router `deserializeErrors`, `GHSA-337j-9hxr-rhxg`) unremediated | 2 | 3 | 6 Low | Not reachable (client-only SPA, no SSR hydration); allowlisted in `audit-ci.jsonc`; real fix = react-router v6→v7 upgrade | 2 | Accepted + tracked; do RR7 upgrade then de-allowlist |
 
 ## 4. Risk assessment process (8.2 / 8.3)

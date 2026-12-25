@@ -1,3 +1,4 @@
+import { orgDaysFromToday, orgToday } from "@/lib/org-date";
 import { useState } from "react";
 import { Plus, Loader2, FolderKanban } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -91,13 +92,13 @@ export default function Projects() {
 
   const openCreateProject = () => {
     projectForm.reset();
-    projectForm.setValue("startDate", new Date().toISOString().split("T")[0]);
+    projectForm.setValue("startDate", orgToday());
     setIsProjectOpen(true);
   };
 
   const openCreateTask = () => {
     taskForm.reset({ priority: "medium" });
-    taskForm.setValue("dueDate", (() => { const d = new Date(); d.setDate(d.getDate() + 7); return d.toISOString().split("T")[0]; })());
+    taskForm.setValue("dueDate", orgDaysFromToday(7));
     setIsTaskOpen(true);
   };
 

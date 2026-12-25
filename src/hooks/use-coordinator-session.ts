@@ -1,187 +1,184 @@
 import { useEffect, useRef, useCallback, useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { logAuditAction } from "@/lib/audit-log";
 import { dbUntyped } from "@/integrations/supabase/db";
 
-const IDLE_TIMEOUT_MS = 120000; // 2 minutes idle → stop tracking
-const HEARTBEAT_INTERVAL_MS = 30000; // 30 second heartbeats
-const MIN_SESSION_SECONDS = 10; // Don't bill < 10 seconds
+// Coordinator time is counted by the server (SEC11, 20261225150100). coordinator_session_start opens a session (and
+// closes any other the person has open: one at a time), coordinator_session_ping says it is still live (each ping
+// counts the time since the last one, at most 60 seconds), and coordinator_session_end closes it and makes the
+// priced DRAFT 0106 entry. This hook only decides when to ping: every 30 seconds while the person has interacted
+// with the profile in the last 2 minutes, and every 30 seconds throughout a phone call.
+const IDLE_TIMEOUT_MS = 120000; // 2 minutes with no interaction: stop pinging the profile session
+const HEARTBEAT_INTERVAL_MS = 30000; // ping every 30 seconds
 
-// NDIS "Coordination of Supports" (Support Coordination Level 2) — the billable item for
-// coordinator time (profile management + participant phone calls).
-const COORD_ITEM = "07_002_0106_8_3";
+type Rpc = (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { message: string } | null }>;
+const rpc: Rpc = (fn, args) => dbUntyped.rpc(fn, args) as unknown as ReturnType<Rpc>;
 
-interface SessionState {
-  sessionId: string | null;
-  clientId: string | null;
-  activityType: string;
-  startedAt: number;
-  activeSeconds: number;
-  lastActivity: number;
-  heartbeatTimer: ReturnType<typeof setInterval> | null;
-  idleTimer: ReturnType<typeof setTimeout> | null;
+async function startServerSession(clientId: string, activityType: string): Promise<string | null> {
+  const { data, error } = await rpc("coordinator_session_start", { _client_id: clientId, _activity_type: activityType });
+  if (error) { console.warn("Coordinator session not started:", error.message); return null; }
+  return (data as string | null) ?? null;
 }
 
-/** Price coordinator time against the 0106 catalogue rate and insert a DRAFT billing
- *  entry for review. Shared by profile-time sessions and phone-call sessions. */
-async function createDraftCoordinationEntry(
-  tenantId: string,
-  userId: string,
-  clientId: string,
-  sessionId: string,
-  activityType: string,
-  seconds: number,
-) {
-  const durationMinutes = Math.round((seconds / 60) * 100) / 100;
-  let unitPrice = 0;
-  try {
-    // Cast: ndis_price_cap post-dates the generated Supabase types.
-    const { data: cap } = await (supabase.rpc as unknown as (
-      fn: string, args: Record<string, unknown>,
-    ) => Promise<{ data: unknown }>)("ndis_price_cap", {
-      _item_number: COORD_ITEM,
-      _geography: "national",
-      _service_date: new Date().toISOString().slice(0, 10),
-    });
-    unitPrice = Number(cap) || 0;
-  } catch { /* leave unpriced — surfaced for review */ }
-  const totalAmount = Math.round((durationMinutes / 60) * unitPrice * 100) / 100;
+async function endServerSession(sessionId: string): Promise<void> {
+  const { error } = await rpc("coordinator_session_end", { _session_id: sessionId });
+  if (error) console.warn("Coordinator session not ended:", error.message);
+}
 
-  await dbUntyped.from("coordinator_billing_entries").insert({
-    tenant_id: tenantId,
-    session_id: sessionId,
-    client_id: clientId,
-    user_id: userId,
-    segment: "ndis",
-    support_item_number: COORD_ITEM,
-    description: `Support Coordination — ${activityType} (${durationMinutes} min)`,
-    duration_minutes: durationMinutes,
-    unit_price: unitPrice,
-    total_amount: totalAmount,
-    status: "draft",
-    idempotency_key: `billing_${sessionId}`,
+/** Ping; onEnded runs when the server says the session is closed (another tab started one: one open session per
+ *  person), so the page stops pinging it. */
+function pingServerSession(sessionId: string, onEnded: () => void): void {
+  void rpc("coordinator_session_ping", { _session_id: sessionId }).then(({ error }) => {
+    if (!error) return;
+    if (error.message === "session_ended" || error.message === "session_not_found") onEnded();
+    else console.warn("Coordinator session ping failed:", error.message);
   });
+}
 
-  logAuditAction(tenantId, userId, "coordinator_session_billed", "coordinator_sessions", sessionId, null, {
-    client_id: clientId, duration_minutes: durationMinutes, activity_type: activityType,
-    support_item_number: COORD_ITEM, unit_price: unitPrice, total_amount: totalAmount,
-  });
+/** The page's tab names become the session's activity type (lowercase letters and underscores, as the server takes). */
+export function activityTypeOf(name: string): string {
+  const t = name.toLowerCase().replace(/[^a-z_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
+  return t || "profile_view";
 }
 
 /**
- * Tracks coordinator time on a client profile (active vs idle) AND ad-hoc phone calls,
- * producing priced DRAFT 0106 billing entries for review. Returns:
+ * Tracks coordinator time on a client profile (active vs idle) AND ad-hoc phone calls; the server counts the time
+ * and makes priced DRAFT 0106 billing entries for review. Returns:
  * - reportActivity(): call on interactions to keep the profile session "active"
- * - startCall()/stopCall(): bracket a participant phone call (its own billable entry)
- * - isCallActive, callSeconds: live call-timer state for the UI
+ * - startCall()/stopCall(): bracket a participant phone call (its own billable entry; profile time pauses meanwhile)
+ * - isCallActive, callSeconds: live call-timer state for the UI (display only: the server times the call)
  */
 export function useCoordinatorSession(
   clientId: string | null | undefined,
   activityType: string = "profile_view"
 ) {
   const { user, tenant } = useAuth();
-  const stateRef = useRef<SessionState>({
-    sessionId: null, clientId: null, activityType, startedAt: 0, activeSeconds: 0,
-    lastActivity: 0, heartbeatTimer: null, idleTimer: null,
-  });
-
   const tenantId = tenant?.id;
   const userId = user?.id;
 
-  // ── Phone-call timer ──
-  const callRef = useRef<{ sessionId: string | null; startedAt: number }>({ sessionId: null, startedAt: 0 });
+  // The profile session. `generation` changes whenever the page leaves a participant, so a start that resolves late
+  // (after a switch or unmount) closes its own session instead of adopting it.
+  const profile = useRef<{ sessionId: string | null; clientId: string | null; generation: number; timer: ReturnType<typeof setInterval> | null }>(
+    { sessionId: null, clientId: null, generation: 0, timer: null });
+  const lastActivity = useRef(0);
+  const activityRef = useRef(activityType);
+  activityRef.current = activityType;
+
+  // The phone call: its own server session; the profile session is closed while it runs (one open session per person).
+  const call = useRef<{ sessionId: string | null; starting: boolean; startedAt: number; timer: ReturnType<typeof setInterval> | null; tick: ReturnType<typeof setInterval> | null }>(
+    { sessionId: null, starting: false, startedAt: 0, timer: null, tick: null });
+  // Changes when the page leaves the participant: a call that finishes opening after that is closed at once.
+  const callGeneration = useRef(0);
   const [isCallActive, setIsCallActive] = useState(false);
   const [callSeconds, setCallSeconds] = useState(0);
-  const callTickRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const startCall = useCallback(async () => {
-    if (!tenantId || !userId || !clientId || callRef.current.sessionId) return;
-    const { data } = await dbUntyped.from("coordinator_sessions").insert({
-      tenant_id: tenantId, user_id: userId, client_id: clientId,
-      activity_type: "phone_call", started_at: new Date().toISOString(),
-      idempotency_key: `coordcall_${userId}_${clientId}_${Date.now()}`,
-    }).select("id").single();
-    callRef.current = { sessionId: data?.id || null, startedAt: Date.now() };
-    setIsCallActive(true);
-    setCallSeconds(0);
-    callTickRef.current = setInterval(() => {
-      setCallSeconds(Math.round((Date.now() - callRef.current.startedAt) / 1000));
-    }, 1000);
-  }, [tenantId, userId, clientId]);
+  const stopProfileTimer = () => {
+    if (profile.current.timer) { clearInterval(profile.current.timer); profile.current.timer = null; }
+  };
+
+  const openProfile = useCallback(async (cId: string) => {
+    const generation = profile.current.generation;
+    const sessionId = await startServerSession(cId, activityTypeOf(activityRef.current));
+    if (profile.current.generation !== generation || profile.current.clientId !== cId || call.current.sessionId || call.current.starting) {
+      // The page moved on (another participant, unmount, or a call started) while this one was opening.
+      if (sessionId) await endServerSession(sessionId);
+      return;
+    }
+    profile.current.sessionId = sessionId;
+    if (!sessionId) return;
+    lastActivity.current = Date.now();
+    stopProfileTimer();
+    profile.current.timer = setInterval(() => {
+      const id = profile.current.sessionId;
+      if (id && Date.now() - lastActivity.current < IDLE_TIMEOUT_MS) {
+        pingServerSession(id, () => {
+          if (profile.current.sessionId === id) { stopProfileTimer(); profile.current.sessionId = null; }
+        });
+      }
+    }, HEARTBEAT_INTERVAL_MS);
+  }, []);
+
+  const closeProfile = useCallback(async () => {
+    stopProfileTimer();
+    profile.current.generation += 1;
+    const id = profile.current.sessionId;
+    profile.current.sessionId = null;
+    if (id) await endServerSession(id);
+  }, []);
+
+  const stopCallTimers = () => {
+    if (call.current.timer) { clearInterval(call.current.timer); call.current.timer = null; }
+    if (call.current.tick) { clearInterval(call.current.tick); call.current.tick = null; }
+  };
 
   const stopCall = useCallback(async () => {
-    const c = callRef.current;
-    if (callTickRef.current) { clearInterval(callTickRef.current); callTickRef.current = null; }
+    stopCallTimers();
+    const id = call.current.sessionId;
+    call.current = { sessionId: null, starting: false, startedAt: 0, timer: null, tick: null };
     setIsCallActive(false);
-    if (!c.sessionId || !tenantId || !userId || !clientId) { callRef.current = { sessionId: null, startedAt: 0 }; return; }
-    const seconds = Math.round((Date.now() - c.startedAt) / 1000);
-    await dbUntyped.from("coordinator_sessions").update({
-      ended_at: new Date().toISOString(),
-      active_duration_seconds: seconds, idle_duration_seconds: 0,
-    }).eq("id", c.sessionId);
-    if (seconds >= MIN_SESSION_SECONDS) {
-      await createDraftCoordinationEntry(tenantId, userId, clientId, c.sessionId, "phone_call", seconds);
-    }
-    await dbUntyped.from("coordinator_sessions").update({ billing_processed: true }).eq("id", c.sessionId);
-    callRef.current = { sessionId: null, startedAt: 0 };
     setCallSeconds(0);
-  }, [tenantId, userId, clientId]);
+    if (id) await endServerSession(id);
+    // Back to profile time on the participant still open.
+    const cId = profile.current.clientId;
+    if (cId && !profile.current.sessionId) void openProfile(cId);
+  }, [openProfile]);
 
-  // ── Profile-time session ──
-  const startSession = useCallback(async (cId: string) => {
-    if (!tenantId || !userId) return;
-    const { data } = await dbUntyped.from("coordinator_sessions").insert({
-      tenant_id: tenantId, user_id: userId, client_id: cId, activity_type: activityType,
-      started_at: new Date().toISOString(),
-      idempotency_key: `coord_${userId}_${cId}_${Date.now()}`,
-    }).select("id").single();
-
-    const now = Date.now();
-    stateRef.current = {
-      ...stateRef.current, sessionId: data?.id || null, clientId: cId,
-      startedAt: now, activeSeconds: 0, lastActivity: now, activityType,
-    };
-    stateRef.current.heartbeatTimer = setInterval(() => {
-      const s = stateRef.current;
-      if (Date.now() - s.lastActivity < IDLE_TIMEOUT_MS) s.activeSeconds += HEARTBEAT_INTERVAL_MS / 1000;
-    }, HEARTBEAT_INTERVAL_MS);
-  }, [tenantId, userId, activityType]);
-
-  const endSession = useCallback(async () => {
-    const s = stateRef.current;
-    if (s.heartbeatTimer) clearInterval(s.heartbeatTimer);
-    if (s.idleTimer) clearTimeout(s.idleTimer);
-    if (!s.sessionId || !tenantId || !userId) return;
-
-    const totalSeconds = Math.round((Date.now() - s.startedAt) / 1000);
-    const idleSeconds = Math.max(0, totalSeconds - s.activeSeconds);
-
-    await dbUntyped.from("coordinator_sessions").update({
-      ended_at: new Date().toISOString(),
-      active_duration_seconds: Math.round(s.activeSeconds), idle_duration_seconds: idleSeconds,
-    }).eq("id", s.sessionId);
-
-    if (s.activeSeconds >= MIN_SESSION_SECONDS && s.clientId) {
-      await createDraftCoordinationEntry(tenantId, userId, s.clientId, s.sessionId, s.activityType, s.activeSeconds);
+  const startCall = useCallback(async () => {
+    if (!tenantId || !userId || !clientId || call.current.sessionId || call.current.starting) return;
+    const generation = callGeneration.current;
+    call.current.starting = true;
+    // The server closes the profile session when the call opens; stop pinging it here.
+    stopProfileTimer();
+    profile.current.generation += 1;
+    profile.current.sessionId = null;
+    const sessionId = await startServerSession(clientId, "phone_call");
+    if (callGeneration.current !== generation) {
+      // The page left the participant while the call was opening.
+      if (sessionId) await endServerSession(sessionId);
+      return;
     }
+    call.current.starting = false;
+    if (!sessionId) {
+      const cId = profile.current.clientId;
+      if (cId) void openProfile(cId);
+      return;
+    }
+    call.current.sessionId = sessionId;
+    call.current.startedAt = Date.now();
+    setIsCallActive(true);
+    setCallSeconds(0);
+    call.current.tick = setInterval(() => {
+      setCallSeconds(Math.round((Date.now() - call.current.startedAt) / 1000));
+    }, 1000);
+    call.current.timer = setInterval(() => {
+      const id = call.current.sessionId;
+      if (id) pingServerSession(id, () => { if (call.current.sessionId === id) void stopCall(); });
+    }, HEARTBEAT_INTERVAL_MS);
+  }, [tenantId, userId, clientId, openProfile, stopCall]);
 
-    await dbUntyped.from("coordinator_sessions").update({ billing_processed: true }).eq("id", s.sessionId);
-    stateRef.current.sessionId = null;
-    stateRef.current.clientId = null;
-  }, [tenantId, userId]);
-
-  const reportActivity = useCallback(() => { stateRef.current.lastActivity = Date.now(); }, []);
+  const reportActivity = useCallback(() => { lastActivity.current = Date.now(); }, []);
 
   useEffect(() => {
     if (!clientId || !tenantId || !userId) return;
-    if (stateRef.current.clientId !== clientId) {
-      if (stateRef.current.sessionId) endSession();
-      startSession(clientId);
-    }
-    return () => { endSession(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clientId, tenantId, userId]);
+    // profile.current is one object for the hook's life (its fields change, the object does not).
+    const prof = profile.current;
+    prof.clientId = clientId;
+    prof.generation += 1;
+    void openProfile(clientId);
+    return () => {
+      prof.clientId = null;
+      callGeneration.current += 1;
+      // Leaving the participant ends a call on them as well.
+      if (call.current.sessionId || call.current.starting) {
+        stopCallTimers();
+        const id = call.current.sessionId;
+        call.current = { sessionId: null, starting: false, startedAt: 0, timer: null, tick: null };
+        setIsCallActive(false);
+        setCallSeconds(0);
+        if (id) void endServerSession(id);
+      }
+      void closeProfile();
+    };
+  }, [clientId, tenantId, userId, openProfile, closeProfile]);
 
   return { reportActivity, startCall, stopCall, isCallActive, callSeconds };
 }

@@ -368,8 +368,6 @@ async fn the_functions_run_here_are_the_ported_ones_and_no_others() {
         "run-scheduled-reports",
         "scan-upload",
         "dlq-processor",
-        // the childcare segment is removed from the product: its job is not one this service runs
-        "childcare-compliance-daily-checks",
         "",
         "atomic-onboard",
         "tenant-email-domain",

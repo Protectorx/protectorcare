@@ -132,10 +132,11 @@ function selectBuilder(table: string) {
   let auth: string | undefined;
   const filters: Array<(r: Row) => boolean> = [];
   let max = Infinity;
+  let offset = 0;
   const run = () => {
     const as = identity(auth);
     const error = expired(auth);
-    const rows = (state.served.get(table)?.(as) ?? []).filter((r) => filters.every((f) => f(r))).slice(0, max).map((r) => ({ ...r }));
+    const rows = (state.served.get(table)?.(as) ?? []).filter((r) => filters.every((f) => f(r))).slice(offset, offset + max).map((r) => ({ ...r }));
     record({ as, kind: "select", table, rows, pinned: auth !== undefined });
     return error ? { data: null, error } : { data: rows, error: null };
   };
@@ -152,6 +153,8 @@ function selectBuilder(table: string) {
     lte: () => builder,
     order: () => builder,
     limit: (n: number) => { max = Math.min(max, n); return builder; },
+    // as PostgREST: rows from..to inclusive (a page; fetchAllRows reads a table this way, SEC4)
+    range: (from: number, to: number) => { offset = from; max = Math.min(max, to - from + 1); return builder; },
     single: () => {
       const res = run();
       return Promise.resolve(res.error ? res : { data: res.data![0] ?? null, error: res.data![0] ? null : { code: "PGRST116", message: "no rows" } });

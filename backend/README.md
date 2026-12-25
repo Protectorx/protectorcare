@@ -56,7 +56,10 @@ To start the service, set these and `cargo run` (it listens on `127.0.0.1:8787` 
 | `AV_CLAMAV_URL` | the malware scanner: the address of the ClamAV wrapper in `/clamav` (`https://host[:port]`, or a local address). Unset: nothing is scanned |
 | `AV_CLAMAV_TOKEN` | the bearer token that scanner asks for |
 | `HOLIDAYS_ENDPOINT` | tests only (refused in a release build): a local stand-in for the public-holiday source |
-| `CLIENT_IP_HEADER` | the header in which the hosting layer reports the visitor's address, for example `cf-connecting-ip` or `x-forwarded-for`. Set it only when every request passes through that layer. Unset: the connection's own address is used |
+| `CLIENT_IP_HEADER` | the header in which the hosting layer reports the visitor's address, for example `cf-connecting-ip` or `x-forwarded-for`. Set it only when every request passes through that layer. `direct`: visitors connect to the service itself, and the connection's own address is used. Required in production (the service refuses to start without it, since behind a proxy every visitor would share the proxy's address and so one allowance under every limit); unset elsewhere means `direct` |
+| `REQUEST_LIMITS` | `on` (the default) or `off`: the request limits on the whole API (`src/throttle.rs`), by network and by signed-in user. Over a limit a request gets 429 with `Retry-After` (503 for a token refresh, which the browser client retries without signing the user out). A setting `REQUEST_LIMITS_...` that names no class stops the service. A warning is logged, at most once a minute, when requests arrive without the `CLIENT_IP_HEADER` header, or with a proxy's address header while it is `direct` |
+| `REQUEST_LIMITS_SCALE` | a number above 0 and at most 1000 that every request limit is multiplied by (default 1) |
+| `REQUEST_LIMITS_<CLASS>` | one class's limit as `<burst>/<per minute>`, after the scale: `SIGN_IN` (100/30), `SIGN_OUT` (30/30, by user), `TOKEN_REFRESH` (300/600), `WORKER_APP` (300/600), `INTEGRATION` (600/600), `ANON` (60/60), `USER` (300/300), `USER_NETWORK` (3000/3000). For example `REQUEST_LIMITS_USER_NETWORK=6000/6000` for a large office behind one address |
 | `PREVIEW_API_KEY` | the key (32 or more printable characters) internal tooling presents to `preview-transactional-email`. Unset: that function answers 404 |
 | `ENVIRONMENT` | the kind of deployment: `production` (the default: unset or empty means production), `staging`, `preview`, `development` or `test`; any other value stops the service. Outside production, `seed-demo-data` may load sample data |
 | `ALLOW_DEMO_SEED` | `true` lets `seed-demo-data` load sample data in production too (default `false`; any other value stops the service). It is one switch for the whole deployment: it lets every company or platform administrator of every organisation on it load the sample data into their own organisation, not just a demo organisation. Meant for a deployment that serves only demo organisations |
@@ -523,11 +526,6 @@ Before switching it on:
   - **Not yet, so this does not happen on this stack:** `proda-refresh-keys` (PRODA device keys lapse and
     claims stop), `dlq-processor` (failed automation events are not retried; it calls the `agent-trigger`
     function, which is not ported), `refresh-tenant-email-domains`.
-  - **Gone with its segment:** `childcare-compliance-daily-checks`. The childcare (early learning) segment
-    was removed from the product on 2026-12-07; migration `20261207090000` unschedules the job and switches
-    the segment off for every organisation, and `20261207100000` removes its tables, its functions, its
-    columns on shared tables and its settings (irreversible once applied: the data goes with the tables).
-    Onboarding no longer accepts `care.childcare`.
   - **Deliberately not ported as it stands:** `run-scheduled-reports`. It reads any table a saved report
     names, with the service's rights and only a tenant filter (and the column list is passed through as
     written, which lets it reach related tables with no filter at all), and emails the rows to whatever

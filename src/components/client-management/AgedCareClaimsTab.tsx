@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
@@ -129,7 +130,7 @@ export function AgedCareClaimsTab() {
   const { canClaim: canClaimAged } = useCanClaimDirectly("aged_care");
   const isAdmin = hasRole("company_admin") || hasRole("platform_admin") || hasRole("manager");
   const qc = useQueryClient();
-  const today = new Date().toISOString().split("T")[0];
+  const today = orgToday();
 
   const [busy, setBusy] = useState(false);
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -502,14 +503,17 @@ export function AgedCareClaimsTab() {
       const exported = claims.filter((c: any) => c.status === "exported");
       if (exported.length === 0) throw new Error("No exported claims to mark submitted");
       const ids = exported.map((c: any) => c.id);
-      const { error } = await dbUntyped.from("aged_care_claims")
-        .update({ status: "submitted", submitted_at: new Date().toISOString(), updated_at: new Date().toISOString() })
-        .in("id", ids).eq("tenant_id", tenantId);
+      // Only claims still exported move (the server stamps the time); log and count the ones that did.
+      const { data: moved, error } = await dbUntyped.from("aged_care_claims")
+        .update({ status: "submitted", updated_at: new Date().toISOString() })
+        .in("id", ids).eq("tenant_id", tenantId).eq("status", "exported")
+        .select("id");
       if (error) throw error;
-      for (const c of exported) {
+      const movedIds = new Set(((moved ?? []) as any[]).map((r) => r.id));
+      for (const c of exported.filter((c: any) => movedIds.has(c.id))) {
         await logEvent({ claimId: c.id, claimReference: c.claim_reference, fromStatus: "exported", toStatus: "submitted", eventType: "submitted_staged", detail: { staged: true } });
       }
-      return ids.length;
+      return movedIds.size;
     },
     onSuccess: (n) => { invalidateAll(); toast.success(`${n} claim(s) marked submitted (staged — not lodged to Services Australia)`); },
     onError: (e: any) => toast.error(e?.message ?? "Could not mark submitted"),
@@ -532,7 +536,7 @@ export function AgedCareClaimsTab() {
       });
       const outcomes = parseSahPaymentOutcomes(raw);
       if (outcomes.length === 0) throw new Error("No claim references found in the outcome file");
-      let updated = 0, notFound = 0;
+      let updated = 0, notFound = 0, refused = 0;
       for (const o of outcomes) {
         const { data: found } = await dbUntyped.from("aged_care_claims")
           .select("id, status")
@@ -541,7 +545,9 @@ export function AgedCareClaimsTab() {
         const newStatus = o.paymentStatus === "rejected" ? "rejected"
           : o.paymentStatus === "paid" ? "paid"
           : (found as any).status;
-        await dbUntyped.from("aged_care_claims").update({
+        // The server decides whether this outcome can be recorded (only for an exported or submitted claim; a paid line
+        // with an amount between nil and the claim's total): a refused line is counted, not silently skipped.
+        const { error: outcomeError } = await dbUntyped.from("aged_care_claims").update({
           payment_status: o.paymentStatus || null,
           payment_amount: o.paidAmount ?? null,
           reject_code: o.rejectCode ?? null,
@@ -550,6 +556,7 @@ export function AgedCareClaimsTab() {
           status: newStatus,
           updated_at: new Date().toISOString(),
         }).eq("id", (found as any).id).eq("tenant_id", tenantId);
+        if (outcomeError) { refused++; continue; }
         await logEvent({
           claimId: (found as any).id, claimReference: o.claimReference, toStatus: newStatus,
           eventType: "payment_outcome",
@@ -558,7 +565,7 @@ export function AgedCareClaimsTab() {
         updated++;
       }
       invalidateAll();
-      toast.success(`Reconciled ${updated} outcome(s)${notFound ? ` · ${notFound} reference(s) not found` : ""}`);
+      toast.success(`Reconciled ${updated} outcome(s)${notFound ? ` · ${notFound} reference(s) not found` : ""}${refused ? ` · ${refused} refused by the server (the claim is not awaiting an outcome, or the amount paid is missing, below nil or more than the claim)` : ""}`);
     } catch (e: any) {
       toast.error(e?.message ?? "Outcome import failed");
     } finally {

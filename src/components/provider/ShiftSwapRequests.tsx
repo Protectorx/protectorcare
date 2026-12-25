@@ -10,8 +10,12 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tag } from "@/components/workspace/primitives";
-import { dbRpc } from "@/integrations/supabase/db";
+import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { swapError, swapNoticeText, type SwapNotice } from "@/lib/shift-swap";
+import { useRegisterFindings } from "@/hooks/use-register-findings";
+import { swapRegisterWarnings } from "@/lib/register-findings";
+
+interface SwapWorkers { id: string; requester_employee_id: string; target_employee_id: string }
 
 interface SwapRequest {
   id: string; status: string; created_at: string; requester: string; target: string;
@@ -37,6 +41,19 @@ export function ShiftSwapRequests({ readOnly }: { readOnly: boolean }) {
       const { data, error } = await dbRpc<SwapRequest[]>("list_shift_swap_requests", { _status: "recent" });
       if (error) throw new Error(error.message);
       return data ?? [];
+    },
+  });
+  // Q22: who would take each shift, so a register record that does not block shows as a warning. Staff can read the
+  // requests' worker ids (shift_swap_read); the list function returns names only.
+  const registerFindings = useRegisterFindings();
+  const pendingIds = (list.data ?? []).map((r) => r.id);
+  const workers = useQuery({
+    queryKey: ["shift_swap_requests", "workers", pendingIds],
+    enabled: pendingIds.length > 0 && registerFindings.size > 0,
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("shift_swap_requests").select("id, requester_employee_id, target_employee_id").in("id", pendingIds);
+      if (error) throw new Error(error.message);
+      return new Map(((data ?? []) as SwapWorkers[]).map((w) => [w.id, w]));
     },
   });
   const decide = useMutation({
@@ -69,6 +86,9 @@ export function ShiftSwapRequests({ readOnly }: { readOnly: boolean }) {
               {r.return_label && <> — and takes {r.target}’s {r.return_label}{r.return_client ? ` (${r.return_client})` : ""}</>}
               {r.note && <div className="text-xs text-foreground/60">“{r.note}”</div>}
               {r.blocker ? <div className="mt-1"><Tag tone="accent">Can’t approve: {r.blocker}</Tag></div> : null}
+              {swapRegisterWarnings(r, workers.data?.get(r.id), registerFindings).map((w) => (
+                <div key={w} role="status" className="mt-1 text-xs text-warning-emphasis">{w}. You can still approve; review it first.</div>
+              ))}
             </div>
             {!readOnly && (
               <span className="inline-flex shrink-0 gap-2">

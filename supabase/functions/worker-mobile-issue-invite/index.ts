@@ -5,6 +5,7 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 // owner/admin may invite its OWN workers (employees.subcontractor_entity_id) and nobody else.
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { invokeInternalFunction } from '../_shared/service-auth.ts'
+import { appUrlOrResponse } from '../_shared/app-url.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -13,10 +14,6 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
 
-// APP_URL is the deployed app origin (set in function secrets at go-live);
-// this was the last hardcoded link generator — every other function already
-// reads APP_URL / PUBLIC_SITE_ORIGIN with the same fallback.
-const SETUP_URL_BASE = (Deno.env.get('APP_URL') ?? 'https://prtcas.com.au') + '/m/setup'
 
 function generateToken(): string {
   const bytes = new Uint8Array(32)
@@ -105,6 +102,11 @@ serveWithSentry("worker-mobile-issue-invite", async (req) => {
     ? { data: { name: tenantLabel } }
     : await admin.from('tenants').select('name').eq('id', tenantId).maybeSingle()
 
+  // The setup link goes to the app (the APP_URL secret; no fallback: board task CFG2). Checked before the invite
+  // is created, so a missing setting makes no invite rather than one whose link goes nowhere.
+  const app = appUrlOrResponse(corsHeaders)
+  if (app instanceof Response) return app
+
   // Generate token + insert invite
   const token = generateToken()
   const { data: invite, error: inviteErr } = await admin
@@ -125,7 +127,7 @@ serveWithSentry("worker-mobile-issue-invite", async (req) => {
 
   // Queue email via send-transactional-email. The invite row exists regardless, so the admin can
   // always hand the setup link over directly — that is what `setup_url` in the response is for.
-  const setupUrl = `${SETUP_URL_BASE}/${token}`
+  const setupUrl = `${app}/m/setup/${token}`
   const firstName = (employee.full_name || '').split(' ')[0] || ''
   let emailQueued = false
   let emailError: string | null = null

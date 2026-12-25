@@ -3,6 +3,7 @@
 // anything happens. Views are query-driven (?plan=code, ?switch=code) so Back works.
 // Prices/limits come from subscription_plans; module sets from module-tiers (mirrors the DB);
 // the switch itself goes through usePlanSwitch (never a second Stripe subscription).
+import { useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { dbRpc } from "@/integrations/supabase/db";
@@ -61,7 +62,19 @@ export default function AppsModules() {
 
   const go = (next: Record<string, string> | null) => setParams(next ?? {}, { replace: false });
   const planView = publicPlans.find((p) => p.code === params.get("plan"));
-  const switchView = publicPlans.find((p) => p.code === params.get("switch") && p.code !== "enterprise");
+  const switchTo = params.get("switch");
+  // A switch to the plan already in place is no switch: after a switch goes through (the page reloads on the same
+  // address) or from a stale link, go back to the plans, which show it as the current one.
+  // A scheduled change (a downgrade at the end of the cycle) is done too: the plans show it as scheduled. Nothing is
+  // decided until the subscription has loaded, so the confirm view never shows a wrong "from" plan.
+  const pendingCode = ps.sub?.pending_plan_code ?? null;
+  const switchDone = !!switchTo && !ps.subLoading && ((!!currentCode && switchTo === currentCode) || switchTo === pendingCode);
+  useEffect(() => {
+    if (switchDone) setParams({}, { replace: true });
+  }, [switchDone, setParams]);
+  const switchView = ps.subLoading || switchDone
+    ? undefined
+    : publicPlans.find((p) => p.code === switchTo && p.code !== "enterprise" && p.code !== currentCode);
 
   const choose = (p: SubscriptionPlanRow) => {
     if (p.code === "enterprise") { window.location.href = SALES_MAILTO; return; }

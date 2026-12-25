@@ -10,6 +10,7 @@
 // subcontractor submits the invoice, PRTCAS reviews it, claims the payer, retains 18% and remits the
 // rest. Everything here is tenant-scoped by RLS or by the SECURITY DEFINER RPCs in
 // 20260928140000_subcontractor_design.sql — a subcontractor only ever reads its own clients.
+import { orgToday } from "@/lib/org-date";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
@@ -54,7 +55,7 @@ export interface SubWorker {
   user_id: string | null;
 }
 
-export const todayIso = () => new Date().toISOString().slice(0, 10);
+export const todayIso = () => orgToday();
 
 export function isBookable(c: MirrorClient): boolean {
   return (c.status ?? "active") === "active";

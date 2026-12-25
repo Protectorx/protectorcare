@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -59,7 +60,7 @@ export default function ClientPortal() {
       if (error) throw error;
       const client = (clientRows as any)?.[0];
       if (!client) throw new Error("No client record is linked to your account yet. Please contact your provider.");
-      const today = new Date().toISOString().split("T")[0];
+      const today = orgToday();
       const { data: shifts, error: error2 } = await supabase
         .from("client_shifts")
         .select("id, shift_date, start_time, end_time, status")

@@ -1,3 +1,4 @@
+import { orgDateOf } from "@/lib/org-date";
 import { supabase } from "@/integrations/supabase/client";
 import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
@@ -67,7 +68,7 @@ export async function generateSubscriptionInvoices(
           tax_amount: 0,
           total: amount,
           status: "draft",
-          due_date: new Date(Date.now() + 14 * 86400000).toISOString().split("T")[0],
+          due_date: orgDateOf(Date.now() + 14 * 86400000),
           created_by: userId,
           source_type: "subscription",
           source_id: sub.id,

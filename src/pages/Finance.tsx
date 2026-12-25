@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Plus, Loader2, DollarSign, FileText, AlertTriangle, CheckCircle, Receipt, Download, ArrowRight, Trash2, CreditCard, Send, Settings2, Package, Landmark, Ban, ShieldAlert, SplitSquareHorizontal, ClipboardList, Link2 } from "lucide-react";
@@ -44,7 +45,7 @@ import { AccountingIntegrationDialog } from "@/components/finance/AccountingInte
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
 import { isDemo, DEMO_INVOICES, DEMO_PAYMENTS } from "@/lib/demo-data";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { billingWeekLabel, invoiceDisplayNumber, isOpenWeeklyDraft, isReopenedWeeklyDraft, revisionNumber, WEEKLY_SOURCE } from "@/lib/billing-week";
 import { WeeklyInvoiceRevisionDialog, type WeeklyRevisionAction } from "@/components/finance/WeeklyInvoiceRevisionDialogs";
 import { ModuleHeader } from "@/components/ModuleHeader";
@@ -192,10 +193,12 @@ export default function Finance() {
   const createPaymentMutation = useMutation({
     mutationFn: async (data: PaymentFormData) => {
       if (!tenant || !user) throw new Error("Not authenticated");
-      await insertMutation("payments", {
-        tenant_id: tenant.id, invoice_id: data.invoiceId,
-        amount: data.amount, method: data.method, reference: data.reference || null,
-      }, { tenantId: tenant.id, userId: user.id });
+      // The server checks it (issued, positive, no more than is owed) and marks the invoice paid when
+      // nothing is owed (record_payment, 20261224220400_invoices_payments_server.sql).
+      const { error } = await dbRpc("record_payment", {
+        _invoice_id: data.invoiceId, _amount: data.amount, _method: data.method, _reference: data.reference || null,
+      });
+      if (error) throw new Error(error.message);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["payments"] });
@@ -226,8 +229,9 @@ export default function Finance() {
   const fmt = formatCurrency;
   const totalRevenue = invoices.filter((i: any) => i.status === "paid").reduce((s: number, i: any) => s + Number(i.total), 0);
   const totalOutstanding = invoices.filter((i: any) => ["sent", "overdue"].includes(i.status)).reduce((s: number, i: any) => s + Number(i.total), 0);
-  // An open weekly draft is still collecting shifts — it can't take a payment until it is issued.
-  const unpaidInvoices = invoices.filter((i: any) => ["sent", "overdue", "draft", "approved"].includes(i.status) && !isOpenWeeklyDraft(i) && !isReopenedWeeklyDraft(i));
+  // A payment is recorded only on an issued, open invoice (record_payment refuses drafts, paid,
+  // cancelled and rejected ones).
+  const unpaidInvoices = invoices.filter((i: any) => ["sent", "approved", "overdue", "disputed", "hold"].includes(i.status) && !isOpenWeeklyDraft(i) && !isReopenedWeeklyDraft(i));
 
   if (!demo && isLoading) return <div className="flex items-center justify-center h-64"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
 
@@ -263,7 +267,7 @@ export default function Finance() {
             );
             const blob = new Blob([result.csv], { type: "text/csv" });
             const url = URL.createObjectURL(blob);
-            const a = document.createElement("a"); a.href = url; a.download = `xero-invoices-${new Date().toISOString().split("T")[0]}.csv`; a.click(); URL.revokeObjectURL(url);
+            const a = document.createElement("a"); a.href = url; a.download = `xero-invoices-${orgToday()}.csv`; a.click(); URL.revokeObjectURL(url);
             toast.success(`Xero CSV: ${result.invoicesExported} invoice(s), ${result.lineCount} line(s)${result.invoicesSkipped ? `, ${result.invoicesSkipped} skipped` : ""}`);
             if (result.invoicesSkipped > 0 || result.warnings.length > 1) toast.warning(result.warnings[0], { duration: 8000 });
           }}><Download className="h-4 w-4 mr-1" /> Export to Xero</Button>
@@ -519,12 +523,21 @@ export default function Finance() {
                         <ArrowRight className="h-3 w-3 mr-1" />Revert to draft
                       </Button>
                     )}
-                    {!weekly && (row.status === "rejected" || row.status === "disputed") && (
+                    {!weekly && row.status === "rejected" && (
+                      // A rejected invoice nothing has been paid or credited on goes back to draft to be corrected
+                      // (the server refuses it otherwise).
                       <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => updateStatusMutation.mutate({ id: row.id, status: "draft" })}>
-                        <ArrowRight className="h-3 w-3 mr-1" />Revert to Draft
+                        <ArrowRight className="h-3 w-3 mr-1" />Back to draft
                       </Button>
                     )}
-                    {row.status !== "paid" && row.status !== "cancelled" && row.status !== "rejected" && !weeklyDraft && (
+                    {!weekly && row.status === "disputed" && (
+                      // A disputed invoice doesn't go back to draft: settle the dispute and send it again, and
+                      // correct its amount with a credit or debit note.
+                      <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => updateStatusMutation.mutate({ id: row.id, status: "sent" })}>
+                        <ArrowRight className="h-3 w-3 mr-1" />Back to sent
+                      </Button>
+                    )}
+                    {row.status !== "draft" && row.status !== "paid" && row.status !== "cancelled" && row.status !== "rejected" && !weeklyDraft && (
                       <Button variant="ghost" size="sm" className="h-7 text-xs text-primary" onClick={() => {
                         const invoicePayments = payments.filter((p: any) => p.invoice_id === row.id);
                         const totalPaid = invoicePayments.reduce((sum: number, p: any) => sum + Number(p.amount), 0);
@@ -533,7 +546,7 @@ export default function Finance() {
                         <SplitSquareHorizontal className="h-3 w-3 mr-1" />Partial Pay
                       </Button>
                     )}
-                    {!weeklyDraft && (
+                    {!weeklyDraft && row.status !== "draft" && (
                       <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setAdjustmentInvoiceId(row.id)}>
                         <ClipboardList className="h-3 w-3 mr-1" />Adjustments
                       </Button>
@@ -556,7 +569,8 @@ export default function Finance() {
                         <Send className="h-3 w-3 mr-1" />Send
                       </Button>
                     )}
-                    <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => setDeletingId(row.id)}><Trash2 className="h-3 w-3" /></Button>
+                    {/* Only a draft can be deleted: an issued invoice is cancelled or credited instead. */}
+                    {row.status === "draft" && <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => setDeletingId(row.id)}><Trash2 className="h-3 w-3" /></Button>}
                   </div>
                   );
                 },

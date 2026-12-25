@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,6 +26,10 @@ const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", 
  *  fills — the week on screen in the Schedule; the current week when omitted. */
 export default function RosteringTab({ segment, weekStart: targetWeek }: { segment?: string; weekStart?: string }) {
   const qc = useQueryClient();
+  // The organisation and the signed-in user come from the session (Q12): a read of "my profile" without an id filter
+  // returns every profile of the organisation the caller may see, so .single() failed with "No tenant" as soon as the
+  // organisation had a second member.
+  const { tenantId, user } = useAuth();
   // Segment for labels + the client picker: an explicit prop wins, else the app-wide active
   // segment.
   const { activeSegment } = useActiveSegment();
@@ -85,10 +90,9 @@ export default function RosteringTab({ segment, weekStart: targetWeek }: { segme
 
   const createTemplate = useMutation({
     mutationFn: async () => {
-      const { data: profile } = await supabase.from("profiles").select("tenant_id, id").single();
-      if (!profile?.tenant_id) throw new Error("No tenant");
+      if (!tenantId || !user) throw new Error("No tenant");
       await insertMutation("roster_templates", {
-        tenant_id: profile.tenant_id, ...form, created_by: profile.id,
+        tenant_id: tenantId, ...form, created_by: user.id,
       });
     },
     onSuccess: () => {
@@ -102,10 +106,9 @@ export default function RosteringTab({ segment, weekStart: targetWeek }: { segme
 
   const addShift = useMutation({
     mutationFn: async () => {
-      const { data: profile } = await supabase.from("profiles").select("tenant_id").single();
-      if (!profile?.tenant_id) throw new Error("No tenant");
+      if (!tenantId) throw new Error("No tenant");
       await insertMutation("roster_template_shifts", {
-        tenant_id: profile.tenant_id,
+        tenant_id: tenantId,
         template_id: selectedTemplate,
         client_id: shiftForm.client_id || null,
         employee_id: shiftForm.employee_id || null,
@@ -128,8 +131,7 @@ export default function RosteringTab({ segment, weekStart: targetWeek }: { segme
   const generateShifts = useMutation({
     mutationFn: async () => {
       if (pastWeek) throw new Error("That week has passed — templates only generate into this week or a later one.");
-      const { data: profile } = await supabase.from("profiles").select("tenant_id, id").single();
-      if (!profile?.tenant_id) throw new Error("No tenant");
+      if (!tenantId || !user) throw new Error("No tenant");
 
       // "This week" = the current Monday–Sunday week (the roster convention), computed on
       // calendar dates so no UTC round-trip shifts a day. The old code took the NEXT occurrence
@@ -140,7 +142,7 @@ export default function RosteringTab({ segment, weekStart: targetWeek }: { segme
         const dow = Number(ts.day_of_week); // 0 = Sunday … 6 = Saturday
         const offset = dow === 0 ? 6 : dow - 1; // Monday-based offset within the week
         return {
-          tenant_id: profile.tenant_id,
+          tenant_id: tenantId,
           client_id: ts.client_id,
           employee_id: ts.employee_id,
           shift_date: addDays(weekStart, offset),
@@ -150,7 +152,7 @@ export default function RosteringTab({ segment, weekStart: targetWeek }: { segme
           // The CLIENT's segment drives claiming. Without this, client_shifts.segment defaulted
           // to 'ndis' for every generated shift — aged-care clients included.
           segment: ts.clients ? segmentOf(ts.clients) : (viewSegment ?? "ndis"),
-          created_by: profile.id,
+          created_by: user.id,
         };
       });
 

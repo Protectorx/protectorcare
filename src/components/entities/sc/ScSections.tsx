@@ -1,6 +1,7 @@
 // Support Coordinator sections of the partner workspace (Desktop design → Support Coordinator).
 // Data comes only from the engagement-scoped RPCs in use-entity-participant / use-sc-workspace;
 // nothing here reads a table directly.
+import { orgToday } from "@/lib/org-date";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PlanExtractPanel } from "@/components/plan-extraction/PlanExtractPanel";
 import { managementTypeOf, supportsSummary } from "@/lib/plan-extraction";
@@ -39,7 +40,7 @@ const money = (n: number | null | undefined) =>
   n == null ? "—" : Number(n).toLocaleString("en-AU", { style: "currency", currency: "AUD", maximumFractionDigits: 0 });
 const day = (iso: string | null) => (iso ? format(new Date(`${iso.slice(0, 10)}T00:00:00`), "d MMM yyyy") : null);
 const shortDay = (iso: string | null) => (iso ? format(new Date(`${iso.slice(0, 10)}T00:00:00`), "d MMM yy") : null);
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => orgToday();
 const SECTION_LABEL = "mb-2 text-[11px] uppercase tracking-[0.12em] text-muted-foreground";
 
 interface PickerProps {

@@ -166,12 +166,17 @@ begin
   -- a company_admin may write, including admin-only tables
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
+  -- Payments go through record_payment() (20261224220400_invoices_payments_server.sql), on an issued invoice,
+  -- and a manual invoice is issued at its lines' total (so it needs one).
   begin
-    insert into public.payments (tenant_id, invoice_id, amount, method) values (v_a, v_inv, 10, 'cash');
-  exception when others then fails := fails || coalesce('[W14 company_admin could not record a payment: ' || sqlerrm || '] ', '[audit_money_security_regression.sql:171 failure (message had a NULL part)]'); end;
+    insert into public.invoice_line_items (tenant_id, invoice_id, description, quantity, unit_price, tax_rate)
+    values (v_a, v_inv, 'AMS line', 1, 100, 0);
+    update public.invoices set status = 'sent' where id = v_inv;
+    perform public.record_payment(v_inv, 10, 'cash');
+  exception when others then fails := fails || coalesce('[W14 company_admin could not record a payment: ' || sqlerrm || '] ', '[audit_money_security_regression.sql:176 failure (message had a NULL part)]'); end;
   begin
     insert into public.ip_allowlists (tenant_id, ip_address, created_by) values (v_a, '203.0.113.11', v_admin);  -- created_by: the caller (20261029150000)
-  exception when others then fails := fails || coalesce('[W15 company_admin could not add an IP allowlist entry: ' || sqlerrm || '] ', '[audit_money_security_regression.sql:174 failure (message had a NULL part)]'); end;
+  exception when others then fails := fails || coalesce('[W15 company_admin could not add an IP allowlist entry: ' || sqlerrm || '] ', '[audit_money_security_regression.sql:179 failure (message had a NULL part)]'); end;
   perform set_config('role', 'postgres', true); reset role;
 
   -- ============================================================================================
@@ -181,21 +186,21 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_emp, 'role', 'authenticated')::text, true);
   begin
     v_j := public.bill_my_completed_shift(v_s1);
-    if coalesce((v_j->>'billed')::boolean, false) is not true then fails := fails || coalesce('[B1 worker own shift not billed: ' || v_j::text || '] ', '[audit_money_security_regression.sql:184 failure (message had a NULL part)]'); end if;
-  exception when others then fails := fails || coalesce('[B1 worker own shift billing raised: ' || sqlerrm || '] ', '[audit_money_security_regression.sql:185 failure (message had a NULL part)]'); end;
+    if coalesce((v_j->>'billed')::boolean, false) is not true then fails := fails || coalesce('[B1 worker own shift not billed: ' || v_j::text || '] ', '[audit_money_security_regression.sql:189 failure (message had a NULL part)]'); end if;
+  exception when others then fails := fails || coalesce('[B1 worker own shift billing raised: ' || sqlerrm || '] ', '[audit_money_security_regression.sql:190 failure (message had a NULL part)]'); end;
   begin
     perform public.bill_my_completed_shift(v_s_emp2);
-    fails := fails || coalesce('[B2 worker billed someone else''s shift] ', '[audit_money_security_regression.sql:188 failure (message had a NULL part)]');
+    fails := fails || coalesce('[B2 worker billed someone else''s shift] ', '[audit_money_security_regression.sql:193 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   perform set_config('role', 'postgres', true); reset role;
   select count(*) into v_n from public.invoice_shift_links where shift_id = v_s1 and released_at is null;
-  if v_n <> 1 then fails := fails || coalesce('[B3 worker-billed shift is on ' || v_n || ' live invoices] ', '[audit_money_security_regression.sql:192 failure (message had a NULL part)]'); end if;
+  if v_n <> 1 then fails := fails || coalesce('[B3 worker-billed shift is on ' || v_n || ' live invoices] ', '[audit_money_security_regression.sql:197 failure (message had a NULL part)]'); end if;
 
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr_b, 'role', 'authenticated')::text, true);
   begin
     perform public.bill_my_completed_shift(v_s2);
-    fails := fails || coalesce('[B4 another tenant''s manager billed our shift] ', '[audit_money_security_regression.sql:198 failure (message had a NULL part)]');
+    fails := fails || coalesce('[B4 another tenant''s manager billed our shift] ', '[audit_money_security_regression.sql:203 failure (message had a NULL part)]');
   exception when others then null; end;
   perform set_config('role', 'postgres', true); reset role;
 
@@ -206,7 +211,7 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_emp, 'role', 'authenticated')::text, true);
   begin
     perform public.bill_selected_shifts(array[v_s2]);
-    fails := fails || coalesce('[G1 a worker ran the invoice generator] ', '[audit_money_security_regression.sql:209 failure (message had a NULL part)]');
+    fails := fails || coalesce('[G1 a worker ran the invoice generator] ', '[audit_money_security_regression.sql:214 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   perform set_config('role', 'postgres', true); reset role;
 
@@ -214,38 +219,38 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   begin
     perform public.bill_selected_shifts(array[v_s2, v_s_unpriced]);
-    fails := fails || coalesce('[G2 an unpriced shift was invoiced] ', '[audit_money_security_regression.sql:217 failure (message had a NULL part)]');
+    fails := fails || coalesce('[G2 an unpriced shift was invoiced] ', '[audit_money_security_regression.sql:222 failure (message had a NULL part)]');
   exception when others then
-    if sqlerrm not like 'UNPRICED_SHIFTS%' or sqlerrm not like '%AMS Participant%' then fails := fails || coalesce('[G2 unexpected: ' || sqlerrm || '] ', '[audit_money_security_regression.sql:219 failure (message had a NULL part)]'); end if;
+    if sqlerrm not like 'UNPRICED_SHIFTS%' or sqlerrm not like '%AMS Participant%' then fails := fails || coalesce('[G2 unexpected: ' || sqlerrm || '] ', '[audit_money_security_regression.sql:224 failure (message had a NULL part)]'); end if;
   end;
   perform set_config('role', 'postgres', true); reset role;
   select count(*) into v_n from public.invoice_shift_links where shift_id = v_s2;
-  if v_n <> 0 then fails := fails || coalesce('[G3 the priced shift in a refused batch was billed anyway] ', '[audit_money_security_regression.sql:223 failure (message had a NULL part)]'); end if;
+  if v_n <> 0 then fails := fails || coalesce('[G3 the priced shift in a refused batch was billed anyway] ', '[audit_money_security_regression.sql:228 failure (message had a NULL part)]'); end if;
 
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   v_j := public.bill_selected_shifts(array[v_s2, v_s3]);   -- two shifts, same participant
-  if (v_j->>'billed')::int is distinct from 2 then fails := fails || coalesce('[G4 expected 2 billed, got ' || v_j::text || '] ', '[audit_money_security_regression.sql:228 failure (message had a NULL part)]'); end if;
+  if (v_j->>'billed')::int is distinct from 2 then fails := fails || coalesce('[G4 expected 2 billed, got ' || v_j::text || '] ', '[audit_money_security_regression.sql:233 failure (message had a NULL part)]'); end if;
   v_j := public.bill_selected_shifts(array[v_s2, v_s3, v_s4]);   -- re-run: only the new one bills
   if (v_j->>'billed')::int is distinct from 1 or (v_j->>'not_billed')::int is distinct from 2 then
-    fails := fails || coalesce('[G5 re-run double-billed: ' || v_j::text || '] ', '[audit_money_security_regression.sql:231 failure (message had a NULL part)]');
+    fails := fails || coalesce('[G5 re-run double-billed: ' || v_j::text || '] ', '[audit_money_security_regression.sql:236 failure (message had a NULL part)]');
   end if;
   perform set_config('role', 'postgres', true); reset role;
   -- Weekly participant invoices (20260929040000): each shift is on exactly one live invoice, and two
   -- shifts for the same participant in the same billing week share it.
   select count(*) into v_n from public.invoice_shift_links where shift_id in (v_s2, v_s3, v_s4) and released_at is null;
   if v_n <> 3 or (select count(distinct shift_id) from public.invoice_shift_links where shift_id in (v_s2, v_s3, v_s4) and released_at is null) <> 3 then
-    fails := fails || coalesce('[G6 expected exactly one live invoice per shift (3 links), got ' || v_n || '] ', '[audit_money_security_regression.sql:238 failure (message had a NULL part)]');
+    fails := fails || coalesce('[G6 expected exactly one live invoice per shift (3 links), got ' || v_n || '] ', '[audit_money_security_regression.sql:243 failure (message had a NULL part)]');
   end if;
   -- v_s2 / v_s3 / v_s4 are all the same participant and payer: they share an invoice exactly when
   -- they fall in the same billing week.
   if (public.billing_week_start(current_date - 3) = public.billing_week_start(current_date - 2))
      is distinct from (public.shift_invoice_id(v_s2) = public.shift_invoice_id(v_s3)) then
-    fails := fails || coalesce('[G7 weekly grouping wrong for v_s2/v_s3] ', '[audit_money_security_regression.sql:244 failure (message had a NULL part)]');
+    fails := fails || coalesce('[G7 weekly grouping wrong for v_s2/v_s3] ', '[audit_money_security_regression.sql:249 failure (message had a NULL part)]');
   end if;
   if (public.billing_week_start(current_date - 2) = public.billing_week_start(current_date - 1))
      is distinct from (public.shift_invoice_id(v_s3) = public.shift_invoice_id(v_s4)) then
-    fails := fails || coalesce('[G8 weekly grouping wrong for v_s3/v_s4] ', '[audit_money_security_regression.sql:248 failure (message had a NULL part)]');
+    fails := fails || coalesce('[G8 weekly grouping wrong for v_s3/v_s4] ', '[audit_money_security_regression.sql:253 failure (message had a NULL part)]');
   end if;
 
   -- ============================================================================================
@@ -253,7 +258,7 @@ begin
   -- ============================================================================================
   if not has_function_privilege('authenticated', 'public.confirm_sales_order(uuid,uuid)', 'execute')
      or not has_function_privilege('authenticated', 'public.receive_purchase_order(uuid,uuid)', 'execute') then
-    fails := fails || coalesce('[S0 authenticated cannot execute confirm/receive] ', '[audit_money_security_regression.sql:256 failure (message had a NULL part)]');
+    fails := fails || coalesce('[S0 authenticated cannot execute confirm/receive] ', '[audit_money_security_regression.sql:261 failure (message had a NULL part)]');
   end if;
   insert into public.products (tenant_id, name, stock_qty) values (v_a, 'AMS Widget', 10) returning id into v_prod;
   insert into public.sales_orders (tenant_id, order_number, status, total) values (v_a, 'AMS-SO-1', 'draft', 50) returning id into v_so;
@@ -265,25 +270,25 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_emp, 'role', 'authenticated')::text, true);
   begin
     perform public.confirm_sales_order(v_so, v_mgr);   -- a spoofed _user_id must not help
-    fails := fails || coalesce('[S1 an employee confirmed a sales order] ', '[audit_money_security_regression.sql:268 failure (message had a NULL part)]');
+    fails := fails || coalesce('[S1 an employee confirmed a sales order] ', '[audit_money_security_regression.sql:273 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr_b, 'role', 'authenticated')::text, true);
   begin
     perform public.confirm_sales_order(v_so, v_mgr_b);
-    fails := fails || coalesce('[S2 another tenant''s manager confirmed our order] ', '[audit_money_security_regression.sql:274 failure (message had a NULL part)]');
+    fails := fails || coalesce('[S2 another tenant''s manager confirmed our order] ', '[audit_money_security_regression.sql:279 failure (message had a NULL part)]');
   exception when others then null; end;
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   v_j := public.confirm_sales_order(v_so, v_emp)::jsonb;
-  if v_j->>'invoice_number' is null or (v_j->>'stock_movements_created')::int is distinct from 1 then fails := fails || coalesce('[S3 confirm result ' || v_j::text || '] ', '[audit_money_security_regression.sql:279 failure (message had a NULL part)]'); end if;
+  if v_j->>'invoice_number' is null or (v_j->>'stock_movements_created')::int is distinct from 1 then fails := fails || coalesce('[S3 confirm result ' || v_j::text || '] ', '[audit_money_security_regression.sql:284 failure (message had a NULL part)]'); end if;
   v_j := public.receive_purchase_order(v_po, v_emp)::jsonb;
-  if v_j->>'invoice_number' is null then fails := fails || coalesce('[S4 receive result ' || v_j::text || '] ', '[audit_money_security_regression.sql:281 failure (message had a NULL part)]'); end if;
+  if v_j->>'invoice_number' is null then fails := fails || coalesce('[S4 receive result ' || v_j::text || '] ', '[audit_money_security_regression.sql:286 failure (message had a NULL part)]'); end if;
   perform set_config('role', 'postgres', true); reset role;
   select count(*) into v_n from public.invoices where source_type = 'sales_order' and source_id = v_so and created_by = v_mgr;
-  if v_n <> 1 then fails := fails || coalesce('[S5 sales invoice not attributed to the real caller] ', '[audit_money_security_regression.sql:284 failure (message had a NULL part)]'); end if;
+  if v_n <> 1 then fails := fails || coalesce('[S5 sales invoice not attributed to the real caller] ', '[audit_money_security_regression.sql:289 failure (message had a NULL part)]'); end if;
   select stock_qty into v_n from public.products where id = v_prod;
-  if v_n is distinct from 11 then fails := fails || coalesce('[S6 stock expected 11 (10 - 2 + 3), got ' || v_n || '] ', '[audit_money_security_regression.sql:286 failure (message had a NULL part)]'); end if;
+  if v_n is distinct from 11 then fails := fails || coalesce('[S6 stock expected 11 (10 - 2 + 3), got ' || v_n || '] ', '[audit_money_security_regression.sql:291 failure (message had a NULL part)]'); end if;
 
   -- ============================================================================================
   -- N: NDIS claims invoice + submit, atomically
@@ -301,37 +306,37 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_emp, 'role', 'authenticated')::text, true);
   begin
     perform public.invoice_ndis_claims(array[v_claim1], true);
-    fails := fails || coalesce('[N1 an employee submitted claims] ', '[audit_money_security_regression.sql:304 failure (message had a NULL part)]');
+    fails := fails || coalesce('[N1 an employee submitted claims] ', '[audit_money_security_regression.sql:309 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   begin
     perform public.invoice_ndis_claims(array[v_claim1, v_claim_sub], true);
-    fails := fails || coalesce('[N2 a non-draft claim was accepted] ', '[audit_money_security_regression.sql:310 failure (message had a NULL part)]');
+    fails := fails || coalesce('[N2 a non-draft claim was accepted] ', '[audit_money_security_regression.sql:315 failure (message had a NULL part)]');
   exception when others then null; end;
   begin
     perform public.invoice_ndis_claims(array[v_claim3], false);
-    fails := fails || coalesce('[N3 an already-invoiced claim was invoiced again] ', '[audit_money_security_regression.sql:314 failure (message had a NULL part)]');
+    fails := fails || coalesce('[N3 an already-invoiced claim was invoiced again] ', '[audit_money_security_regression.sql:319 failure (message had a NULL part)]');
   exception when others then null; end;
   perform set_config('role', 'postgres', true); reset role;
   select count(*) into v_n from public.ndis_claims where id = v_claim1 and status = 'draft' and invoice_id is null;
-  if v_n <> 1 then fails := fails || coalesce('[N4 a refused batch left claim changes behind] ', '[audit_money_security_regression.sql:318 failure (message had a NULL part)]'); end if;
+  if v_n <> 1 then fails := fails || coalesce('[N4 a refused batch left claim changes behind] ', '[audit_money_security_regression.sql:323 failure (message had a NULL part)]'); end if;
 
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   v_j := public.invoice_ndis_claims(array[v_claim1, v_claim2, v_claim3], true);
   perform set_config('role', 'postgres', true); reset role;
-  if (v_j->>'invoice_count')::int is distinct from 1 or (v_j->>'already_invoiced')::int is distinct from 1 then fails := fails || coalesce('[N5 submit result ' || v_j::text || '] ', '[audit_money_security_regression.sql:324 failure (message had a NULL part)]'); end if;
+  if (v_j->>'invoice_count')::int is distinct from 1 or (v_j->>'already_invoiced')::int is distinct from 1 then fails := fails || coalesce('[N5 submit result ' || v_j::text || '] ', '[audit_money_security_regression.sql:329 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.invoices i
    where i.id = (v_j->'invoices'->0->>'invoice_id')::uuid and i.source_type = 'ndis_claim' and i.source_id is not null and i.total = 150;
-  if v_n <> 1 then fails := fails || coalesce('[N6 claim invoice missing source/total] ', '[audit_money_security_regression.sql:327 failure (message had a NULL part)]'); end if;
+  if v_n <> 1 then fails := fails || coalesce('[N6 claim invoice missing source/total] ', '[audit_money_security_regression.sql:332 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.ndis_claims
    where id in (v_claim1, v_claim2) and status = 'submitted' and invoice_id = (v_j->'invoices'->0->>'invoice_id')::uuid;
-  if v_n <> 2 then fails := fails || coalesce('[N7 claims not linked + submitted] ', '[audit_money_security_regression.sql:330 failure (message had a NULL part)]'); end if;
+  if v_n <> 2 then fails := fails || coalesce('[N7 claims not linked + submitted] ', '[audit_money_security_regression.sql:335 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.ndis_claims where id = v_claim3 and invoice_id = v_inv and status = 'submitted';
-  if v_n <> 1 then fails := fails || coalesce('[N8 an already-invoiced claim was re-linked] ', '[audit_money_security_regression.sql:332 failure (message had a NULL part)]'); end if;
+  if v_n <> 1 then fails := fails || coalesce('[N8 an already-invoiced claim was re-linked] ', '[audit_money_security_regression.sql:337 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.invoice_line_items where invoice_id = (v_j->'invoices'->0->>'invoice_id')::uuid;
-  if v_n <> 2 then fails := fails || coalesce('[N9 expected 2 invoice lines, got ' || v_n || '] ', '[audit_money_security_regression.sql:334 failure (message had a NULL part)]'); end if;
+  if v_n <> 2 then fails := fails || coalesce('[N9 expected 2 invoice lines, got ' || v_n || '] ', '[audit_money_security_regression.sql:339 failure (message had a NULL part)]'); end if;
 
   -- ============================================================================================
   -- R: release_contractor_faults
@@ -348,22 +353,22 @@ begin
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr_b, 'role', 'authenticated')::text, true);
   v_n := public.release_contractor_faults(v_prov, 'cross-tenant attempt');
-  if v_n is distinct from 0 then fails := fails || coalesce('[R1 another tenant released our faults] ', '[audit_money_security_regression.sql:351 failure (message had a NULL part)]'); end if;
+  if v_n is distinct from 0 then fails := fails || coalesce('[R1 another tenant released our faults] ', '[audit_money_security_regression.sql:356 failure (message had a NULL part)]'); end if;
   begin
     perform public.release_contractor_faults(v_prov_own, 'self release');
-    fails := fails || coalesce('[R2 a subcontractor released its own holds] ', '[audit_money_security_regression.sql:354 failure (message had a NULL part)]');
+    fails := fails || coalesce('[R2 a subcontractor released its own holds] ', '[audit_money_security_regression.sql:359 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   perform set_config('role', 'postgres', true); reset role;
   select count(*) into v_n from public.provider_remittances where id = v_rem and status = 'held';
-  if v_n <> 1 then fails := fails || coalesce('[R3 cross-tenant call released a held remittance] ', '[audit_money_security_regression.sql:358 failure (message had a NULL part)]'); end if;
+  if v_n <> 1 then fails := fails || coalesce('[R3 cross-tenant call released a held remittance] ', '[audit_money_security_regression.sql:363 failure (message had a NULL part)]'); end if;
 
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   v_n := public.release_contractor_faults(v_prov, 'reviewed');
   perform set_config('role', 'postgres', true); reset role;
-  if v_n is distinct from 1 then fails := fails || coalesce('[R4 own-tenant manager could not release (' || v_n || ')] ', '[audit_money_security_regression.sql:364 failure (message had a NULL part)]'); end if;
+  if v_n is distinct from 1 then fails := fails || coalesce('[R4 own-tenant manager could not release (' || v_n || ')] ', '[audit_money_security_regression.sql:369 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.provider_remittances where id = v_rem and status = 'pending';
-  if v_n <> 1 then fails := fails || coalesce('[R5 remittance not returned to pending] ', '[audit_money_security_regression.sql:366 failure (message had a NULL part)]'); end if;
+  if v_n <> 1 then fails := fails || coalesce('[R5 remittance not returned to pending] ', '[audit_money_security_regression.sql:371 failure (message had a NULL part)]'); end if;
 
   -- ============================================================================================
   -- D: national reference data
@@ -372,18 +377,18 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
   begin
     perform public.load_sah_classification_budget(3, date '2031-07-01', 1234, 10);
-    fails := fails || coalesce('[D1 a company_admin loaded national SaH budgets] ', '[audit_money_security_regression.sql:375 failure (message had a NULL part)]');
+    fails := fails || coalesce('[D1 a company_admin loaded national SaH budgets] ', '[audit_money_security_regression.sql:380 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   begin
     insert into public.public_holidays (jurisdiction, holiday_date, name) values ('NSW', date '2031-01-02', 'Fake day');
-    fails := fails || coalesce('[D2 a company_admin added a public holiday] ', '[audit_money_security_regression.sql:379 failure (message had a NULL part)]');
+    fails := fails || coalesce('[D2 a company_admin added a public holiday] ', '[audit_money_security_regression.sql:384 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_plat, 'role', 'authenticated')::text, true);
   begin
     perform public.load_sah_classification_budget(3, date '2031-07-01', 1234, 10);
     insert into public.public_holidays (jurisdiction, holiday_date, name) values ('NSW', date '2031-01-03', 'Platform day');
-  exception when others then fails := fails || coalesce('[D3 platform_admin refused: ' || sqlerrm || '] ', '[audit_money_security_regression.sql:386 failure (message had a NULL part)]'); end;
+  exception when others then fails := fails || coalesce('[D3 platform_admin refused: ' || sqlerrm || '] ', '[audit_money_security_regression.sql:391 failure (message had a NULL part)]'); end;
   perform set_config('role', 'postgres', true); reset role;
 
   -- ============================================================================================
@@ -393,19 +398,19 @@ begin
     'public.worker_mobile_invite_code_issue(text,text)', 'public.worker_mobile_invite_code_verify(text,text)',
     'public.worker_mobile_set_pin(text,text)', 'public.ensure_pm_invoice_review(uuid)', 'public.bill_completed_shift(uuid,uuid)']) f
   where has_function_privilege('authenticated', f, 'execute') or has_function_privilege('anon', f, 'execute');
-  if v_t is not null then fails := fails || coalesce('[I1 client-executable service functions: ' || v_t || '] ', '[audit_money_security_regression.sql:396 failure (message had a NULL part)]'); end if;
+  if v_t is not null then fails := fails || coalesce('[I1 client-executable service functions: ' || v_t || '] ', '[audit_money_security_regression.sql:401 failure (message had a NULL part)]'); end if;
 
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr_b, 'role', 'authenticated')::text, true);
   begin
     perform public.request_pm_invoice_review(v_inv);
-    fails := fails || coalesce('[P1 another tenant queued our invoice for PM review] ', '[audit_money_security_regression.sql:402 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P1 another tenant queued our invoice for PM review] ', '[audit_money_security_regression.sql:407 failure (message had a NULL part)]');
   exception when others then null; end;
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_emp, 'role', 'authenticated')::text, true);
   begin
     perform public.request_pm_invoice_review(v_inv);
-    fails := fails || coalesce('[P2 a worker queued an invoice for PM review] ', '[audit_money_security_regression.sql:408 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P2 a worker queued an invoice for PM review] ', '[audit_money_security_regression.sql:413 failure (message had a NULL part)]');
   exception when insufficient_privilege then null; end;
   perform set_config('role', 'postgres', true); reset role;
 
@@ -417,9 +422,9 @@ begin
   begin
     -- Roles change only through revoke_user_role / grant_user_role (20261029130000_two_person_identity).
     perform public.revoke_user_role(v_admin, 'company_admin', null);
-    fails := fails || coalesce('[A1 the only company_admin removed their own role] ', '[audit_money_security_regression.sql:420 failure (message had a NULL part)]');
+    fails := fails || coalesce('[A1 the only company_admin removed their own role] ', '[audit_money_security_regression.sql:425 failure (message had a NULL part)]');
   exception when check_violation then
-    if sqlerrm not like 'LAST_COMPANY_ADMIN%' then fails := fails || coalesce('[A1 unexpected: ' || sqlerrm || '] ', '[audit_money_security_regression.sql:422 failure (message had a NULL part)]'); end if;
+    if sqlerrm not like 'LAST_COMPANY_ADMIN%' then fails := fails || coalesce('[A1 unexpected: ' || sqlerrm || '] ', '[audit_money_security_regression.sql:427 failure (message had a NULL part)]'); end if;
   end;
   perform set_config('role', 'postgres', true); reset role;
   insert into public.user_roles (user_id, role) values (v_admin2, 'company_admin');
@@ -427,8 +432,8 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
   begin
     v_j := public.revoke_user_role(v_admin2, 'company_admin', null);
-    if (v_j->>'revoked')::boolean is not true then fails := fails || coalesce('[A2 could not remove a non-last company_admin: ' || coalesce(v_j::text, 'null') || '] ', '[audit_money_security_regression.sql:430 failure (message had a NULL part)]'); end if;
-  exception when others then fails := fails || coalesce('[A2 raised: ' || sqlerrm || '] ', '[audit_money_security_regression.sql:431 failure (message had a NULL part)]'); end;
+    if (v_j->>'revoked')::boolean is not true then fails := fails || coalesce('[A2 could not remove a non-last company_admin: ' || coalesce(v_j::text, 'null') || '] ', '[audit_money_security_regression.sql:435 failure (message had a NULL part)]'); end if;
+  exception when others then fails := fails || coalesce('[A2 raised: ' || sqlerrm || '] ', '[audit_money_security_regression.sql:436 failure (message had a NULL part)]'); end;
   perform set_config('role', 'postgres', true); reset role;
 
   -- ============================================================================================
@@ -439,10 +444,10 @@ begin
   begin
     insert into public.payslips (tenant_id, employee_id, period_start, period_end, gross_salary, deductions, net_salary)
     values (v_a, v_e1, current_date - 14, current_date - 1, 100, 0, 100);
-    fails := fails || coalesce('[M1 duplicate manual payslip accepted] ', '[audit_money_security_regression.sql:442 failure (message had a NULL part)]');
+    fails := fails || coalesce('[M1 duplicate manual payslip accepted] ', '[audit_money_security_regression.sql:447 failure (message had a NULL part)]');
   exception when unique_violation then null; end;
   select array_to_string(proconfig, ',') into v_t from pg_proc where oid = 'public.billing_grace_period()'::regprocedure;
-  if coalesce(v_t, '') not like '%search_path%' then fails := fails || coalesce('[M2 billing_grace_period has a mutable search_path] ', '[audit_money_security_regression.sql:445 failure (message had a NULL part)]'); end if;
+  if coalesce(v_t, '') not like '%search_path%' then fails := fails || coalesce('[M2 billing_grace_period has a mutable search_path] ', '[audit_money_security_regression.sql:450 failure (message had a NULL part)]'); end if;
 
   -- ============================================================================================
   -- V: new/replaced functions are VOLATILE SECURITY DEFINER with a pinned search_path
@@ -452,9 +457,9 @@ begin
   where p.pronamespace = 'public'::regnamespace
     and p.proname in ('bill_my_completed_shift', 'bill_selected_shifts', 'confirm_sales_order', 'receive_purchase_order',
                       'invoice_ndis_claims', 'release_contractor_faults', 'load_sah_classification_budget',
-                      'request_pm_invoice_review', 'tg_keep_last_company_admin')
+                      'request_pm_invoice_review', 'tg_keep_last_company_admin', 'invoice_timesheet_entries')
     and (p.provolatile <> 'v' or not p.prosecdef or not exists (select 1 from unnest(p.proconfig) c where c like 'search_path=%'));
-  if v_t is not null then fails := fails || coalesce('[V1 not volatile/definer/search_path: ' || v_t || '] ', '[audit_money_security_regression.sql:457 failure (message had a NULL part)]'); end if;
+  if v_t is not null then fails := fails || coalesce('[V1 not volatile/definer/search_path: ' || v_t || '] ', '[audit_money_security_regression.sql:462 failure (message had a NULL part)]'); end if;
 
   -- V2: the staff-only write policies are only safe if every SQL writer of those tables runs as the
   --     owner. A SECURITY INVOKER function (or trigger) that writes them on a worker's behalf would
@@ -469,16 +474,16 @@ begin
     'coordinator_billing_entries', 'role_permissions', 'ip_allowlists']) as t(n)
   where p.pronamespace = 'public'::regnamespace and not p.prosecdef
     and p.prosrc ~* ('(insert\s+into|update|delete\s+from)\s+(public\.)?' || t.n || '\M');
-  if v_t is not null then fails := fails || coalesce('[V2 SECURITY INVOKER writers of staff-only tables: ' || v_t || '] ', '[audit_money_security_regression.sql:472 failure (message had a NULL part)]'); end if;
+  if v_t is not null then fails := fails || coalesce('[V2 SECURITY INVOKER writers of staff-only tables: ' || v_t || '] ', '[audit_money_security_regression.sql:477 failure (message had a NULL part)]'); end if;
 
   select string_agg(p.oid::regprocedure::text, ', ') into v_t
   from pg_proc p
   where p.pronamespace = 'public'::regnamespace and not p.prosecdef
     and p.prosrc ~* '(ensure_pm_invoice_review|worker_mobile_invite_code_issue|worker_mobile_invite_code_verify|worker_mobile_set_pin|bill_completed_shift)\s*\(';
-  if v_t is not null then fails := fails || coalesce('[V3 SECURITY INVOKER callers of service-only functions: ' || v_t || '] ', '[audit_money_security_regression.sql:478 failure (message had a NULL part)]'); end if;
+  if v_t is not null then fails := fails || coalesce('[V3 SECURITY INVOKER callers of service-only functions: ' || v_t || '] ', '[audit_money_security_regression.sql:483 failure (message had a NULL part)]'); end if;
 
   -- the unused api_keys table was dropped (20260929090300); API access is OAuth clients only
-  if to_regclass('public.api_keys') is not null then fails := fails || coalesce('[K1 public.api_keys still exists] ', '[audit_money_security_regression.sql:481 failure (message had a NULL part)]'); end if;
+  if to_regclass('public.api_keys') is not null then fails := fails || coalesce('[K1 public.api_keys still exists] ', '[audit_money_security_regression.sql:486 failure (message had a NULL part)]'); end if;
 
   if fails is distinct from '' then raise exception 'audit_money_security_regression FAIL: %', coalesce(fails, '<a failure message contained NULL; see the suite>'); end if;
   raise notice 'audit_money_security_regression PASS';

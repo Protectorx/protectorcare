@@ -122,9 +122,12 @@ export async function processSyncQueue(): Promise<{ synced: number; failed: numb
     const chunk = processable.slice(0, CHUNK_SIZE);
 
     for (const item of chunk) {
-      // Check dependency
-      if (item.depends_on) {
-        const depStatus = statusMap.get(item.depends_on);
+      // Check dependency. An update also waits for its own row's queued insert: a check-out sent after its check-in was
+      // refused would otherwise update no row, raise no error and be marked synced, and the check-out would be lost.
+      const dependsOn = item.depends_on
+        ?? (item.action === "update" && typeof item.payload.id === "string" ? item.payload.id : undefined);
+      if (dependsOn) {
+        const depStatus = statusMap.get(dependsOn);
         if (depStatus && depStatus !== "synced") {
           continue;
         }

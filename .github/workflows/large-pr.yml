@@ -1,9 +1,9 @@
 name: Large pull requests
 
 # GitHub's path filters look at only the first 300 changed files, on a pull request and on the push that
-# merges it. A change bigger than that (a release merge, say) could skip CI, DB regression, Backend (Rust),
-# Security tests and the dependency audits even when it changes what they test. For a pull request that
-# changes more than 300 files, this starts all five in full: on its branch while it is open, and on main
+# merges it. A change bigger than that (a release merge, say) could skip CI, DB regression, Backend (Rust)
+# and the dependency audits even when it changes what they test. For a pull request that changes more
+# than 300 files, this starts all four in full: on its branch while it is open, and on main
 # when it merges (the red-CI alarm watches those runs). For every other pull request its one job is
 # skipped, which takes no runner and no minutes.
 
@@ -34,7 +34,7 @@ jobs:
         run: |
           set -u
           failed=""
-          for wf in ci.yml db-regression.yml backend.yml security-tests.yml dependency-audit.yml; do
+          for wf in ci.yml db-regression.yml backend.yml dependency-audit.yml; do
             # A branch cut before workflow_dispatch was added to a workflow refuses it (HTTP 422); keep going.
             gh workflow run "$wf" --repo "$REPO" --ref "$BRANCH" || failed="$failed $wf"
           done

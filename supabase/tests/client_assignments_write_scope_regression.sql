@@ -36,9 +36,10 @@
 --      change too, so those probes are extra coverage)
 --   G  catalogue: RLS on; the three write policies name is_tenant_staff and no other permissive write policy exists;
 --      the RESTRICTIVE ties, the auditor policies and the auditor trigger are still attached; anon holds no write
---      grant and no client role holds TRUNCATE; no SECURITY DEFINER function other than is_my_client() mentions
---      client_assignments; client_shifts.worker_no_insert is RESTRICTIVE, for inserts, and tests staff and the
---      worker-scope exemption
+--      grant and no client role holds TRUNCATE; no SECURITY DEFINER function mentions client_assignments unless it is
+--      on the listed allowlist with its reason (is_my_client() and R06's early childhood functions), and the only one
+--      that writes it is set_ec_team_member, behind is_tenant_staff; client_shifts.worker_no_insert is RESTRICTIVE, for
+--      inserts, and tests staff and the worker-scope exemption
 
 begin;
 
@@ -481,10 +482,38 @@ begin
     (has_table_privilege('anon', 'public.clients', 'truncate') or has_table_privilege('authenticated', 'public.clients', 'truncate'))::text, 'false');
   perform pg_temp.sa_expect('G client_shifts keeps RLS on',
     (select relrowsecurity::text from pg_class where oid = 'public.client_shifts'::regclass), 'true');
+  -- Every SECURITY DEFINER function whose source names the table is listed here, with why it keeps SEC1's rule (only
+  -- staff, or checked staff paths, write client_assignments). R06's were confirmed against that rule by an independent
+  -- read-only review (R06, 25 Dec 2026).
   select string_agg(p.oid::regprocedure::text, ', ' order by p.oid::regprocedure::text) into v_bad
     from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prosecdef and p.prosrc ilike '%client_assignments%'
-     and p.oid::regprocedure::text not in ('is_my_client(uuid)');
+     and p.oid::regprocedure::text not in (
+       'is_my_client(uuid)',
+       -- R06, early childhood key worker:
+       -- writes only after is_tenant_staff(auth.uid()), with the client and the employee checked in the caller's
+       -- organisation and the row stamped with it
+       'set_ec_team_member(uuid,uuid,text,text,boolean)',
+       -- read only: the caller's own assignment's discipline, or whether it is key worker
+       '_ec_member_discipline(uuid)',
+       '_ec_is_key_worker(uuid)',
+       -- read only: the caller's own team assignments, in the caller's organisation
+       'ec_my_children()',
+       -- read only: the child's team, for staff, office readers and the child's team, in the caller's organisation
+       'ec_child_workspace(uuid)',
+       -- read only: whether the named owner is on the child's team, after a staff-or-key-worker check
+       'save_ec_goal_part(uuid,uuid,text,uuid,text,text,text)',
+       -- read only: the team members to notify, after a staff-or-key-worker check
+       'open_ec_team_report(uuid,date,date,text)',
+       -- read only, service_role only: the team for a finalised report, called by finalise_ec_team_report after its checks
+       '_ec_collate(uuid)');
   perform pg_temp.sa_expect('G no other SECURITY DEFINER function reads or writes the table', coalesce(v_bad, '-'), '-');
+  -- and of those, only the listed writers write it, each behind is_tenant_staff
+  select string_agg(p.oid::regprocedure::text, ', ' order by p.oid::regprocedure::text) into v_bad
+    from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prosecdef
+     and p.prosrc ~* '(insert\s+into|update|delete\s+from)\s+(public\.)?client_assignments\M'
+     and (p.oid::regprocedure::text not in ('set_ec_team_member(uuid,uuid,text,text,boolean)')
+          or p.prosrc not like '%is_tenant_staff(%');
+  perform pg_temp.sa_expect('G the only SECURITY DEFINER writer is listed and checks staff', coalesce(v_bad, '-'), '-');
 end $$;
 
 do $$

@@ -7,7 +7,7 @@ TypeScript clean · 196 tests passing · 0 lint errors · build OK.
 
 ```bash
 npm install                    # ~1 min
-cp .env.example .env           # then fill in real values
+cp .env.example .env           # then fill in real values (npm run build also needs VITE_APP_URL, the app's own address)
 npm test                       # expect 196 passing, 0 failing
 npm run build
 npm run dev                    # http://localhost:8080
@@ -57,10 +57,9 @@ Then in Claude Code, paste:
 
 - Privacy Policy + APP compliance (Tier 2.1)
 - NDIS Practice Standards data-residency verification (Tier 2.2)
-- Australian Consumer Law + GST setup (Tier 2.4)
+- Australian Consumer Law + GST setup (Tier 2.3)
 - Cyber liability + Professional indemnity insurance (Tier 5)
 
 ## Known stubs that block specific revenue paths
 
-- **`submit-ccs-claims/index.ts`** — childcare claim submission is a placeholder. Real CCSS B2G integration is a multi-week build (Services Australia developer registration, SessionReport XML, error mapping).
 - **`docs/proda-setup.md`** — PRODA implementation is real and well-tested, but the NDIS Bulk Payment Request payload mapping inside `submit-proda-claims` is a stub.

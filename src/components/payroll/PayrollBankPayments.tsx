@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -599,7 +600,7 @@ export default function PayrollBankPayments() {
                     type: "payroll",
                     amount: totalPendingPayroll,
                     count: pendingPayroll.length,
-                    reference: `PAY-${new Date().toISOString().slice(0, 10)}-${pendingPayroll.length}`,
+                    reference: `PAY-${orgToday()}-${pendingPayroll.length}`,
                   });
                   setBankPortalOpen(false);
                 }}
@@ -623,7 +624,7 @@ export default function PayrollBankPayments() {
                     type: "expenses",
                     amount: totalPendingExpenses,
                     count: pendingExpenses.length,
-                    reference: `EXP-${new Date().toISOString().slice(0, 10)}-${pendingExpenses.length}`,
+                    reference: `EXP-${orgToday()}-${pendingExpenses.length}`,
                   });
                   setBankPortalOpen(false);
                 }}

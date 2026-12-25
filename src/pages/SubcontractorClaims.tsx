@@ -1,3 +1,4 @@
+import { orgToday } from "@/lib/org-date";
 import { useMemo, useState } from "react";
 import { QueryError } from "@/components/QueryError";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -197,7 +198,7 @@ export default function SubcontractorClaims() {
       ]);
       if (ents.error) throw ents.error;
       if (docs.error) throw docs.error;
-      const today = new Date().toISOString().slice(0, 10);
+      const today = orgToday();
       type DocRow = { entity_id: string; doc_type: string; file_path: string | null; expires_at: string | null; status: string };
       const docRows = (docs.data ?? []) as DocRow[];
       return Object.fromEntries((ents.data ?? []).map((e: { id: string; abn: string | null }) => {

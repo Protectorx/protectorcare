@@ -33,8 +33,16 @@ describe("checkRateLimit blocks when the limiter refuses", () => {
     expect(await checkRateLimit("login", "someone@example.com")).toBe(false);
   });
 
-  it("blocks on a 429 whatever the body says (a 429 is a refusal, not an outage)", async () => {
+  it("blocks on any other 429, whatever its body says (a 429 is a refusal, not an outage)", async () => {
     fetchMock.mockResolvedValue(new Response("Too Many Requests", { status: 429, headers: { "Content-Type": "text/plain" } }));
+    expect(await checkRateLimit("login", "someone@example.com")).toBe(false);
+  });
+
+  it("does not block on the API's own request limit, which counts the whole network's anonymous requests (SEC4)", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(429, { code: "over_request_rate_limit", message: "Too many requests. Try again in 5 seconds." }));
+    expect(await checkRateLimit("login", "someone@example.com")).toBe(true);
+    // a 429 that says anything else still blocks
+    fetchMock.mockResolvedValue(jsonResponse(429, { code: "something_else", allowed: false }));
     expect(await checkRateLimit("login", "someone@example.com")).toBe(false);
   });
 

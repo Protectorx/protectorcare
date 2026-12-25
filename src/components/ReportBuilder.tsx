@@ -14,6 +14,10 @@ import { FileDown, Play, Plus, X, BarChart3, Save, FileSpreadsheet, Printer } fr
 import { toast } from "sonner";
 import { insertMutation } from "@/lib/migrate-mutation";
 import { exportRows } from "@/lib/report-export";
+import {
+  OPERATORS, REPORT_MAX_ROWS, REPORT_PAGE, REPORT_SHOW_ROWS, aggregateProblem, aggregateRows, describeReportError,
+  filterProblem, groupedColumns, operatorAllowed, type AggType, type FilterDef,
+} from "@/lib/report-query";
 
 interface DataSourceConfig {
   label: string;
@@ -225,14 +229,20 @@ export const DATA_SOURCES: DataSourceConfig[] = [
     ],
   },
   {
+    // The Helpdesk's own tickets (20260930050000_helpdesk): the legacy public.tickets table this source read had no
+    // ticket_number column and is written by nothing, so the source failed or showed nothing (Q24). Readable by the
+    // organisation's helpdesk agents, as on the Helpdesk screen. No subject or description: both are free text from
+    // workers, participants and families, and a scheduled business report emails its rows.
     label: "Helpdesk Tickets",
-    table: "tickets",
+    table: "helpdesk_tickets",
     columns: [
-      { key: "ticket_number", label: "Ticket #", type: "text" },
-      { key: "subject", label: "Subject", type: "text" },
+      { key: "ticket_no", label: "Ticket #", type: "number" },
+      { key: "category", label: "Category", type: "text" },
       { key: "status", label: "Status", type: "text" },
       { key: "priority", label: "Priority", type: "text" },
+      { key: "channel", label: "Channel", type: "text" },
       { key: "created_at", label: "Created", type: "date" },
+      { key: "resolved_at", label: "Resolved", type: "date" },
     ],
   },
   ...CARE_SOURCES,
@@ -250,8 +260,7 @@ export function sourceIndexFor(cfg: { sourceIdx?: number; table?: string } | nul
   return i >= 0 && i < DATA_SOURCES.length ? i : 0;
 }
 
-type AggType = "none" | "count" | "sum" | "avg";
-interface FilterDef { column: string; operator: string; value: string }
+export type { AggType, FilterDef };
 
 export interface ReportConfig {
   sourceIdx: number;
@@ -319,60 +328,86 @@ export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig 
     setFilters((prev) => [...prev, { column: source.columns[0].key, operator: "eq", value: "" }]);
   };
 
+  const columnOf = (key: string) => source.columns.find((c) => c.key === key);
+  const setFilterColumn = (i: number, column: string) => {
+    const type = columnOf(column)?.type ?? "text";
+    // an operator the new column's type does not take goes back to Equals
+    setFilters((prev) => prev.map((x, j) => j === i ? { ...x, column, operator: operatorAllowed(type, x.operator) ? x.operator : "eq" } : x));
+  };
+  // Why each filter cannot run as it stands (null: it can). The report does not run while any filter has a problem.
+  const filterProblems = filters.map((f) => {
+    const col = columnOf(f.column);
+    return col ? filterProblem(col.type, col.label, f) : `${f.column} is not a column of ${source.label}.`;
+  });
+  const numericCols = source.columns.filter((c) => c.type === "number");
+  // "none" in the Group By list means no grouping
+  const group = groupBy && groupBy !== "none" ? groupBy : "";
+  // a grouped Sum or Average without its number column does not run (it used to run as a plain list, saying nothing)
+  const aggProblem = aggregateProblem(group, aggType, aggColumn, numericCols.map((c) => c.key));
+  const blocked = filterProblems.some((p) => p !== null) || aggProblem !== null;
+
   const removeFilter = (i: number) => {
     setFilters((prev) => prev.filter((_, idx) => idx !== i));
   };
 
   const cols = selectedCols.length > 0 ? selectedCols : source.columns.map((c) => c.key);
 
-  const { data: reportData = [], isLoading, refetch } = useQuery({
-    queryKey: ["report_builder", source.table, tenantId, cols, filters, groupBy, aggType, aggColumn],
-    queryFn: async () => {
-      if (!tenantId) return [];
-      let query = supabase.from(source.table as any).select(cols.join(",")).eq("tenant_id", tenantId).limit(100);
+  // The columns a grouped report reads: the group alone for Count, the group and the number column for Sum or Average.
+  const groupCols = groupedColumns(group, aggType, aggColumn);
+  const grouped = groupCols !== null;
 
-      // Apply filters
-      for (const f of filters) {
-        if (!f.value) continue;
-        if (f.operator === "eq") query = query.eq(f.column, f.value);
-        else if (f.operator === "neq") query = query.neq(f.column, f.value);
-        else if (f.operator === "gt") query = query.gt(f.column, f.value);
-        else if (f.operator === "lt") query = query.lt(f.column, f.value);
-        else if (f.operator === "ilike") query = query.ilike(f.column, `%${f.value}%`);
+  const { data: result, isLoading, error, refetch } = useQuery({
+    queryKey: ["report_builder", source.table, tenantId, cols, filters, group, aggType, groupCols],
+    queryFn: async (): Promise<{ rows: Record<string, unknown>[]; total: number; read: number }> => {
+      if (!tenantId) return { rows: [], total: 0, read: 0 };
+      // A grouped report reads only the columns it needs, every matching row a page at a time (ordered by them,
+      // so a page boundary cannot change the figures), up to REPORT_MAX_ROWS; a plain one shows the first
+      // REPORT_SHOW_ROWS. Both ask for the exact number of matching rows, so the screen can say when it shows fewer.
+      const select = groupCols ? groupCols.join(",") : cols.join(",");
+      const page = (from: number, to: number) => {
+        let query = supabase.from(source.table as any).select(select, { count: "exact" }).eq("tenant_id", tenantId);
+        for (const f of filters) {
+          if (!f.value.trim()) continue;
+          if (f.operator === "eq") query = query.eq(f.column, f.value);
+          else if (f.operator === "neq") query = query.neq(f.column, f.value);
+          else if (f.operator === "gt") query = query.gt(f.column, f.value);
+          else if (f.operator === "lt") query = query.lt(f.column, f.value);
+          else if (f.operator === "ilike") query = query.ilike(f.column, `%${f.value}%`);
+        }
+        // Soft-delete filter for applicable tables
+        const softDeleteTables = ["invoices", "crm_deals", "employees", "products", "leads"];
+        if (softDeleteTables.includes(source.table)) query = query.is("deleted_at", null);
+        for (const c of groupCols ?? []) query = query.order(c);
+        return query.range(from, to);
+      };
+      if (!grouped) {
+        const { data, error, count } = await page(0, REPORT_SHOW_ROWS - 1);
+        if (error) throw error;
+        const rows = (data ?? []) as unknown as Record<string, unknown>[];
+        return { rows, total: count ?? rows.length, read: rows.length };
       }
-
-      // Soft-delete filter for applicable tables
-      const softDeleteTables = ["invoices", "crm_deals", "employees", "products", "leads"];
-      if (softDeleteTables.includes(source.table)) {
-        query = query.is("deleted_at", null);
+      const rows: Record<string, unknown>[] = [];
+      let total = 0;
+      for (let from = 0; from < REPORT_MAX_ROWS; from += REPORT_PAGE) {
+        const { data, error, count } = await page(from, Math.min(from + REPORT_PAGE, REPORT_MAX_ROWS) - 1);
+        if (error) throw error;
+        const got = (data ?? []) as unknown as Record<string, unknown>[];
+        rows.push(...got);
+        total = count ?? rows.length;
+        if (got.length < REPORT_PAGE || rows.length >= total) break;
       }
-
-      const { data, error } = await query;
-      if (error) throw error;
-      return data || [];
+      return { rows, total, read: rows.length };
     },
-    enabled: !!tenantId && executed,
+    enabled: !!tenantId && executed && !blocked,
+    retry: false,
   });
+  const reportData = result?.rows ?? [];
 
-  // Client-side aggregation
+  // Grouped figures over every row read (all matching rows, unless the result says it was cut)
   const aggregatedData = useMemo(() => {
-    if (!groupBy || aggType === "none" || !aggColumn || reportData.length === 0) return null;
-
-    const groups: Record<string, number[]> = {};
-    reportData.forEach((row: any) => {
-      const key = String(row[groupBy] ?? "Unknown");
-      if (!groups[key]) groups[key] = [];
-      groups[key].push(Number(row[aggColumn]) || 0);
-    });
-
-    return Object.entries(groups).map(([group, values]) => {
-      let result: number;
-      if (aggType === "count") result = values.length;
-      else if (aggType === "sum") result = values.reduce((a, b) => a + b, 0);
-      else result = values.reduce((a, b) => a + b, 0) / values.length;
-      return { group, [aggType]: Math.round(result * 100) / 100 };
-    });
-  }, [reportData, groupBy, aggType, aggColumn]);
+    if (!grouped || reportData.length === 0) return null;
+    return aggregateRows(reportData, group, aggType as Exclude<AggType, "none">, aggColumn);
+  }, [reportData, grouped, group, aggType, aggColumn]);
 
   const doExport = (format: "csv" | "xlsx" | "pdf") => {
     const data = (aggregatedData || reportData) as Record<string, unknown>[];
@@ -381,7 +416,6 @@ export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig 
     if (format !== "pdf") toast.success(`Report exported as ${format.toUpperCase()}`);
   };
 
-  const numericCols = source.columns.filter((c) => c.type === "number");
   const displayData = aggregatedData || reportData;
 
   return (
@@ -395,7 +429,7 @@ export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="space-y-1.5">
               <Label className="text-xs">Data Source</Label>
-              <Select value={String(sourceIdx)} onValueChange={(v) => { setSourceIdx(Number(v)); setSelectedCols([]); setFilters([]); setGroupBy(""); setExecuted(false); }}>
+              <Select value={String(sourceIdx)} onValueChange={(v) => { setSourceIdx(Number(v)); setSelectedCols([]); setFilters([]); setGroupBy(""); setAggColumn(""); setExecuted(false); }}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
@@ -445,6 +479,7 @@ export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig 
               )}
             </div>
           </div>
+          {aggProblem && <p className="text-xs text-destructive" data-testid="report-aggregate-problem">{aggProblem}</p>}
 
           {source.group === "care" && (
             <p className="text-xs text-muted-foreground" data-testid="care-source-note">
@@ -478,29 +513,30 @@ export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig 
             </div>
             {filters.map((f, i) => (
               <div key={i} className="flex gap-2 items-center">
-                <Select value={f.column} onValueChange={(v) => setFilters((prev) => prev.map((x, j) => j === i ? { ...x, column: v } : x))}>
+                <Select value={f.column} onValueChange={(v) => setFilterColumn(i, v)}>
                   <SelectTrigger className="w-36 h-8"><SelectValue /></SelectTrigger>
                   <SelectContent>{source.columns.map((c) => <SelectItem key={c.key} value={c.key}>{c.label}</SelectItem>)}</SelectContent>
                 </Select>
                 <Select value={f.operator} onValueChange={(v) => setFilters((prev) => prev.map((x, j) => j === i ? { ...x, operator: v } : x))}>
                   <SelectTrigger className="w-24 h-8"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="eq">Equals</SelectItem>
-                    <SelectItem value="neq">Not Equal</SelectItem>
-                    <SelectItem value="gt">Greater</SelectItem>
-                    <SelectItem value="lt">Less</SelectItem>
-                    <SelectItem value="ilike">Contains</SelectItem>
+                    {/* only the operators this column's type takes (no Contains on a number or a date) */}
+                    {OPERATORS[columnOf(f.column)?.type ?? "text"].map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
                   </SelectContent>
                 </Select>
                 <Input className="h-8 flex-1" value={f.value} onChange={(e) => setFilters((prev) => prev.map((x, j) => j === i ? { ...x, value: e.target.value } : x))} placeholder="Value" />
                 <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={() => removeFilter(i)}><X className="h-3.5 w-3.5" /></Button>
               </div>
             ))}
+            {filterProblems.map((p, i) => p && (
+              <p key={i} className="text-xs text-destructive" data-testid="report-filter-problem">{p}</p>
+            ))}
           </div>
 
           <div className="flex gap-2">
-            <Button onClick={() => { setExecuted(true); setTimeout(() => refetch(), 100); }}><Play className="h-4 w-4 mr-1" /> Run Report</Button>
-            <Button variant="outline" onClick={() => setSaveOpen(true)}><Save className="h-4 w-4 mr-1" /> Save</Button>
+            <Button onClick={() => { setExecuted(true); setTimeout(() => refetch(), 100); }} disabled={blocked}><Play className="h-4 w-4 mr-1" /> Run Report</Button>
+            {/* a report that cannot run as it stands is not saved either (a scheduled copy would run it differently) */}
+            <Button variant="outline" onClick={() => setSaveOpen(true)} disabled={blocked}><Save className="h-4 w-4 mr-1" /> Save</Button>
             {displayData.length > 0 && (
               <>
                 <Button variant="outline" onClick={() => doExport("csv")}><FileDown className="h-4 w-4 mr-1" /> CSV</Button>
@@ -539,10 +575,25 @@ export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig 
             <CardTitle className="text-base">
               Results — {displayData.length} {aggregatedData ? "groups" : "rows"}
             </CardTitle>
+            {!error && result && (aggregatedData ? (
+              <p className="text-xs text-muted-foreground" data-testid="report-coverage">
+                {result.read < result.total
+                  ? `Computed over the first ${result.read.toLocaleString("en-AU")} of ${result.total.toLocaleString("en-AU")} matching rows: add filters to cover them all.`
+                  : `Computed over all ${result.total.toLocaleString("en-AU")} matching rows.`}
+              </p>
+            ) : result.read < result.total ? (
+              <p className="text-xs text-muted-foreground" data-testid="report-coverage">
+                {`Showing the first ${result.read.toLocaleString("en-AU")} of ${result.total.toLocaleString("en-AU")} matching rows. Group the report, or add filters, to see figures over all of them.`}
+              </p>
+            ) : null)}
           </CardHeader>
           <CardContent className="p-0">
             {isLoading ? (
               <div className="flex justify-center py-8 text-muted-foreground">Loading...</div>
+            ) : error ? (
+              <div className="text-center py-8 text-sm text-destructive" role="alert" data-testid="report-error">
+                {describeReportError(error as { code?: string; message?: string })}
+              </div>
             ) : displayData.length === 0 ? (
               <div className="text-center py-8 text-muted-foreground text-sm">No results found. Adjust filters and try again.</div>
             ) : (

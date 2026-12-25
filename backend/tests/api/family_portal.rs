@@ -1662,7 +1662,7 @@ async fn feedback_referral_fields_are_checked() {
             bad("Full name contains a character that cannot be saved"),
         ),
         (
-            refer(json!({ "name": "Ann Lee", "care_type": "childcare" })),
+            refer(json!({ "name": "Ann Lee", "care_type": "respite" })),
             bad("Care type must be NDIS or Aged Care"),
         ),
         (

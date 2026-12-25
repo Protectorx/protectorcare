@@ -65,7 +65,31 @@ export default function ShiftAlertsManager({ onShowShift, readOnly = false }: {
       qc.invalidateQueries({ queryKey: ["shift_alerts"] });
       toast.success("Extra time approved — pay uses the recorded hours. Billing stays at the rostered hours unless you invoice the extra with the participant’s agreement.");
     },
-    onError: (e: Error) => toast.error(e.message === "nothing_to_approve" ? "Nothing left to approve on this shift." : e.message),
+    onError: (e: Error) => toast.error(
+      e.message === "nothing_to_approve" ? "Nothing left to approve on this shift."
+        : e.message === "clock_times_undecided" ? "Decide the clock times on this shift's clock alert first."
+          : e.message === "not_your_own_hours" ? "Another manager needs to approve your own hours."
+            : e.message),
+  });
+
+  // A check-in or check-out that reached the server more than 10 minutes from the device's time (for example sent late
+  // after being offline) is held: no pay or billing until a manager takes the device's times or the server's.
+  const acceptDeviceTimes = useMutation({
+    mutationFn: async ({ shiftId, useServer }: { shiftId: string; useServer: boolean }) => {
+      const { error } = await dbRpc("accept_device_clock_times", { _shift_id: shiftId, _notes: null, _use_server: useServer });
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: (_d, v) => {
+      qc.invalidateQueries({ queryKey: ["shift_alerts"] });
+      toast.success(`${v.useServer ? "Server" : "Device"} times accepted. Pay uses them, held at the roster as usual.`);
+    },
+    onError: (e: Error) => toast.error(
+      e.message === "nothing_to_accept" ? "Nothing left to accept on this shift."
+        : e.message === "not_your_own_shift" ? "Another manager needs to accept the times on your own shift."
+          : e.message === "not_your_own_record" ? "Another manager needs to decide the times on your own attendance."
+            : e.message === "attendance_locked" ? "This attendance is locked by an approved pay run or timesheet."
+              : e.message === "not_authorised" ? "Only a manager or admin can accept clock times."
+                : e.message),
   });
 
   const resolveMut = useMutation({
@@ -103,6 +127,7 @@ export default function ShiftAlertsManager({ onShowShift, readOnly = false }: {
     switch (type) {
       case "geofence_violation": return <MapPin className="h-4 w-4 text-destructive" />;
       case "missed_checkin": return <Clock className="h-4 w-4 text-warning-emphasis" />;
+      case "clock_time_differs": return <Clock className="h-4 w-4 text-warning-emphasis" />;
       case "sick_leave":
       case "shift_declined": return <Users className="h-4 w-4 text-info" />;
       case "document_expired": return <FileWarning className="h-4 w-4 text-warning-emphasis" />;
@@ -171,13 +196,26 @@ export default function ShiftAlertsManager({ onShowShift, readOnly = false }: {
                           Approve extra hours
                         </Button>
                       )}
+                      {!readOnly && a.status !== "resolved" && a.alert_type === "clock_time_differs" && a.shift_id && (
+                        <>
+                          <Button size="sm" className="mr-1.5" disabled={acceptDeviceTimes.isPending}
+                            onClick={() => { if (window.confirm("Pay and bill this shift on the times the worker's device sent? Check the worker was there first.")) acceptDeviceTimes.mutate({ shiftId: a.shift_id, useServer: false }); }}>
+                            Use the device's times
+                          </Button>
+                          <Button size="sm" variant="outline" className="mr-1.5" disabled={acceptDeviceTimes.isPending}
+                            onClick={() => { if (window.confirm("Pay and bill this shift on the times the server received?")) acceptDeviceTimes.mutate({ shiftId: a.shift_id, useServer: true }); }}>
+                            Use the server's times
+                          </Button>
+                        </>
+                      )}
                       {!readOnly && a.status !== "resolved" && a.shift_id && sickByShift.has(a.shift_id)
                         && (a.alert_type === "sick_leave" || a.alert_type === "shift_declined") && (
                         <Button size="sm" className="mr-1.5" onClick={() => setCover(sickByShift.get(a.shift_id) ?? null)}>
                           {sickByShift.get(a.shift_id)?.status === "offered" ? "Offer to more" : "Approve cover"}
                         </Button>
                       )}
-                      {!readOnly && a.status !== "resolved" && (
+                      {/* A clock alert is settled only by deciding the times above: resolving it would leave the pay held unseen. */}
+                      {!readOnly && a.status !== "resolved" && a.alert_type !== "clock_time_differs" && (
                         <Button
                           size="sm"
                           variant="outline"

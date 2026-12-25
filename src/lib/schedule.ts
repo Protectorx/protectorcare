@@ -12,6 +12,8 @@ export const PERIOD_LABEL: Record<SchedulePeriod, string> = { day: "Daily", week
 
 export interface ScheduleShift {
   id: string;
+  /** P11: the video-call link, set by the office. */
+  telehealth_url?: string | null;
   client_id: string;
   employee_id: string | null;
   shift_date: string;
@@ -30,6 +32,12 @@ export interface ScheduleShift {
   is_sleepover: boolean | null;
   is_broken_shift: boolean | null;
   schads_level: number | null;
+  /** The plan the shift bills, when one was chosen (several plans cover its date). */
+  care_plan_id?: string | null;
+  /** Where the support happens when it is not the participant's address (#182); blank = the participant's address. */
+  service_postcode?: string | null;
+  service_locality?: string | null;
+  service_location_reason?: string | null;
   /** 'pending' | 'authorized' | 'rejected' — a subcontractor shift's coordinator + PRTCAS authorisation, and its legs. */
   authorization_status?: string | null;
   coordinator_authorized_at?: string | null;
