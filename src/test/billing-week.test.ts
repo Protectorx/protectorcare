@@ -59,6 +59,7 @@ describe("weekly invoice display", () => {
   });
   it("explains why an invoice was not issued", () => {
     expect(issueReasonText("week_open")).toBe("the week hasn't closed yet");
+    expect(issueReasonText("care_plan_cancelled")).toMatch(/care plan was cancelled/);
     expect(issueReasonText("something_new")).toBe("something new");
     expect(issueReasonText(undefined)).toBe("refused");
   });
@@ -128,6 +129,10 @@ describe("refused shifts", () => {
     expect(refusalText({ reason: "classification_pending", blocker: "Set the NDIS plan management type on Sam's care plan." }))
       .toBe("Set the NDIS plan management type on Sam's care plan.");
     expect(refusalText({ reason: "classification_pending" })).toMatch(/management type/);
+    // Q40: a plan that isn't live on the shift's date says why, and what to do.
+    expect(refusalText({ reason: "no_live_engagement_for_service_date" })).toMatch(/cancelled, expired, under review or not yet approved/);
+    expect(refusalText({ reason: "care_plan_cancelled" })).toMatch(/was cancelled \(choose the plan that replaces it/);
+    expect(refusalText({ reason: "care_plan_not_live" })).toMatch(/had stopped, or is not yet approved/);
     expect(refusalText({ reason: "no_unit_price" })).toBe("no price");
     expect(refusalText({ reason: "something_new" })).toBe("something new");
     expect(refusalText({})).toBe("refused");

@@ -126,6 +126,15 @@ describe("shift plan choice helpers", () => {
     const old = plan({ id: "o1", plan_start_date: "2025-07-01", plan_end_date: "2026-06-30" });
     expect(plansForShift([...twoPlans, sah, old], "ndis", "2026-12-20").map((p) => p.id)).toEqual(["p1", "p2"]);
     expect(plansForShift([...twoPlans, sah, old], "ndis", "2026-08-01").map((p) => p.id)).toEqual(["p1"]);
+    // Q40: a cancelled plan, or one awaiting approval or rejected, is not offered; a stopped (expired) one only for a
+    // date before today (it bills the dates before it stopped).
+    const cancelled = { ...twoPlans[1], id: "pc", status: "cancelled" };
+    const pending = { ...twoPlans[1], id: "pp", review_status: "pending_review" };
+    const rejected = { ...twoPlans[1], id: "pr", review_status: "dismissed" };
+    const expired = { ...twoPlans[1], id: "pe", status: "expired" };
+    const all = [twoPlans[0], cancelled, pending, rejected, expired];
+    expect(plansForShift(all, "ndis", "2026-12-20", "2026-12-25").map((p) => p.id)).toEqual(["p1", "pe"]);
+    expect(plansForShift(all, "ndis", "2026-12-28", "2026-12-25").map((p) => p.id)).toEqual(["p1"]);
     expect(plansForShift([...twoPlans, sah], "aged_care", "2026-12-20").map((p) => p.id)).toEqual(["s1"]);
     // the plan's last day still counts; the day after does not
     expect(plansForShift(twoPlans, "ndis", "2027-03-31").map((p) => p.id)).toEqual(["p1", "p2"]);

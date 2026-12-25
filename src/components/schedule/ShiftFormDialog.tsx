@@ -162,19 +162,19 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
     queryKey: ["shift-form-plans", form.client_id],
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("care_plans")
-        .select("id, plan_type, segment, management_type, plan_start_date, plan_end_date, status")
+        .select("id, plan_type, segment, management_type, plan_start_date, plan_end_date, status, review_status")
         .eq("client_id", form.client_id).order("plan_start_date");
       if (error) throw error;
       return (data ?? []) as PlanOption[];
     },
     enabled: open && !!form.client_id,
   });
-  // Billing and the database go by the shift's own segment (an existing shift keeps its own). Every
-  // plan billing counts is offered (resolve_shift_engagement doesn't look at a plan's status), with
-  // its status in the label when it isn't active.
+  // Billing and the database go by the shift's own segment (an existing shift keeps its own). The plans
+  // billing can count are offered: approved, not cancelled, and active (an expired or under-review plan only for
+  // a past date: it bills the dates before it stopped), with the status in the label when it isn't active.
   const planSegment = editing ? segmentOf(shift!) : clientSegment;
   const planCandidates = useMemo(
-    () => plansForShift(plans.data ?? [], planSegment, form.shift_date),
+    () => plansForShift(plans.data ?? [], planSegment, form.shift_date, orgToday()),
     [plans.data, planSegment, form.shift_date],
   );
   // On an edit the choice only blocks saving when the plan, date or participant is being changed: an

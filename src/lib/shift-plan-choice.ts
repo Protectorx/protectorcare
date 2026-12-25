@@ -2,7 +2,8 @@
 //
 // A shift with no plan set is billed to the single plan of its programme covering its date. When two
 // or more such plans cover the date, billing refuses to guess ('ambiguous_engagement'), so the shift
-// form asks which one. The database checks the choice: same client, same programme, covering the date.
+// form asks which one. The database checks the choice: same client, same programme, covering the date,
+// and not cancelled (20261225110200: billing counts only plans live on the date).
 
 export interface PlanOption {
   id: string;
@@ -12,6 +13,7 @@ export interface PlanOption {
   plan_start_date: string;
   plan_end_date: string;
   status?: string | null;
+  review_status?: string | null;
 }
 
 /** The programme a segment or plan type belongs to (mirrors public._programme_of). */
@@ -21,11 +23,18 @@ export function programmeOf(segment: string | null | undefined): string | null {
   return ["aged_care", "agedcare", "hcp", "sah"].includes(v) ? "aged_care" : v;
 }
 
-/** The plans a shift of this programme on this date could bill: same programme, covering the date. */
-export function plansForShift(plans: PlanOption[], segment: string, shiftDate: string): PlanOption[] {
+/**
+ * The plans a shift of this programme on this date can bill, to choose between: same programme, covering the date,
+ * approved and not cancelled, and active, or (expired, under review) for a past date: a stopped plan bills only the
+ * dates before it stopped. (A plan awaiting approval isn't offered: billing waits for it, and it shouldn't force a
+ * choice against the live plan; intake links its shifts itself.) `today` is the organisation's date.
+ */
+export function plansForShift(plans: PlanOption[], segment: string, shiftDate: string, today?: string): PlanOption[] {
   const want = programmeOf(segment || "ndis");
   if (!shiftDate) return [];
   return plans
+    .filter((p) => (p.status ?? "active") !== "cancelled" && (p.review_status ?? "active") === "active")
+    .filter((p) => (p.status ?? "active") === "active" || (today !== undefined && shiftDate < today))
     .filter((p) => programmeOf(p.segment ?? p.plan_type) === want)
     .filter((p) => p.plan_start_date <= shiftDate && shiftDate <= p.plan_end_date)
     .sort((a, b) => a.plan_start_date.localeCompare(b.plan_start_date) || a.id.localeCompare(b.id));
