@@ -130,6 +130,7 @@ jobs:
             ndis_remoteness_regression.sql \
             ndis_catalogue_dec_2026_regression.sql \
             ndis_unregistered_pricing_regression.sql \
+            invoices_payments_server_regression.sql \
             sah_contribution_category_regression.sql \
             shift_service_location_regression.sql \
             sah_contribution_statements_regression.sql \

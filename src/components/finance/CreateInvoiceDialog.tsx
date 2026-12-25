@@ -21,6 +21,7 @@ import { Separator } from "@/components/ui/separator";
 import { toast } from "sonner";
 import { reportSaveError, reportSaveSuccess, fieldA11y, errorId } from "@/lib/form-feedback";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { roundCents } from "@/lib/invoice-money";
 
 // ── Types ──────────────────────────────────────────
 interface LineItem {
@@ -295,14 +296,18 @@ export default function CreateInvoiceDialog({
   // dollars exactly once. Previously we summed raw `qty * price` floats,
   // which writes artefacts like `23.310000000000002` to the DB and breaks
   // partial-payment / "fully paid" comparisons downstream.
-  const subtotalCents = lineItems.reduce(
-    (s, li) => s + Math.round(li.quantity * li.unit_price * 100),
+  // The server works it out the same way (each saved line rounded to the cent, half away from zero, as
+  // Postgres round() does) and keeps its own figure: this is the preview. Lines without a description
+  // aren't saved, so they don't count.
+  const savedLines = lineItems.filter((li) => li.description);
+  const subtotalCents = savedLines.reduce(
+    (s, li) => s + roundCents(li.quantity * li.unit_price),
     0,
   );
-  const totalTaxCents = lineItems.reduce(
+  const totalTaxCents = savedLines.reduce(
     (s, li) =>
       s +
-      Math.round(li.quantity * li.unit_price * (li.tax_rate / 100) * 100),
+      roundCents(li.quantity * li.unit_price * (li.tax_rate / 100)),
     0,
   );
   const subtotal = subtotalCents / 100;

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { insertMutation } from "@/lib/migrate-mutation";
+import { dbRpc } from "@/integrations/supabase/db";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -38,35 +38,45 @@ export function PartialPaymentDialog({ invoice, existingPayments, open, onOpenCh
     },
     enabled: open && !!invoice,
   });
+  // What is owed comes from the server: the total, less payments and credit notes, plus debit notes.
+  const { data: owed, isLoading: owedLoading, error: owedError } = useQuery({
+    queryKey: ["invoice_outstanding", invoice?.id],
+    queryFn: async () => {
+      const { data, error } = await dbRpc<number>("invoice_outstanding", { _invoice_id: invoice!.id });
+      if (error) throw new Error(error.message);
+      return Number(data ?? 0);
+    },
+    enabled: open && !!invoice,
+  });
   const alreadyPaid = paidToDate ?? existingPayments;
-  const remaining = invoice ? Math.round((Number(invoice.total) - alreadyPaid) * 100) / 100 : 0;
+  const remaining = owed === undefined ? 0 : Math.round(owed * 100) / 100;
+  const ready = paidToDate !== undefined && owed !== undefined;
 
   useEffect(() => {
-    if (open && settleInFull && paidToDate !== undefined && remaining > 0) setAmount(remaining.toFixed(2));
-  }, [open, settleInFull, paidToDate, remaining]);
+    if (open && settleInFull && ready && remaining > 0) setAmount(remaining.toFixed(2));
+  }, [open, settleInFull, ready, remaining]);
 
   const mutation = useMutation({
     mutationFn: async () => {
       if (!tenant || !user || !invoice) throw new Error("Not authenticated");
-      if (paidToDate === undefined) throw new Error("Couldn't confirm what has already been paid on this invoice — try again.");
+      if (!ready) throw new Error("Couldn't confirm what is still owed on this invoice — try again.");
       const numAmount = parseFloat(amount);
       if (isNaN(numAmount) || numAmount <= 0) throw new Error("Invalid amount");
       if (numAmount > remaining) throw new Error(`Amount exceeds remaining balance of $${remaining.toFixed(2)}`);
 
-      await insertMutation("payments", {
-        tenant_id: tenant.id,
-        invoice_id: invoice.id,
-        amount: numAmount,
-        method,
-        reference: reference || null,
-        is_partial: numAmount < remaining,
-      }, { tenantId: tenant.id, userId: user.id });
+      // The server re-checks all of this against the payments and credits it holds (record_payment).
+      const { data, error } = await dbRpc<{ status?: string }>("record_payment", {
+        _invoice_id: invoice.id, _amount: numAmount, _method: method, _reference: reference || null,
+      });
+      if (error) throw new Error(error.message);
+      return data;
     },
-    onSuccess: () => {
-      const settled = Number(amount) >= remaining;
+    onSuccess: (data) => {
+      const settled = data?.status === "paid";
       queryClient.invalidateQueries({ queryKey: ["payments"] });
       queryClient.invalidateQueries({ queryKey: ["invoices"] });
       queryClient.invalidateQueries({ queryKey: ["invoice_paid_to_date"] });
+      queryClient.invalidateQueries({ queryKey: ["invoice_outstanding"] });
       onOpenChange(false);
       setAmount("");
       setReference("");
@@ -86,9 +96,9 @@ export function PartialPaymentDialog({ invoice, existingPayments, open, onOpenCh
             <div className="p-3 rounded-lg bg-muted/50 space-y-1 text-sm">
               <p>Invoice: <span className="font-medium">{invoice.invoice_number}</span></p>
               <p>Total: <span className="font-medium">${Number(invoice.total).toFixed(2)}</span></p>
-              {paidError ? (
-                <p className="text-destructive">Couldn't load payments already made: {(paidError as Error).message}</p>
-              ) : paidLoading ? (
+              {paidError || owedError ? (
+                <p className="text-destructive">Couldn't load what has been paid and what is owed: {((paidError || owedError) as Error).message}</p>
+              ) : paidLoading || owedLoading ? (
                 <p className="text-muted-foreground">Checking payments already made…</p>
               ) : (
                 <>
@@ -128,7 +138,7 @@ export function PartialPaymentDialog({ invoice, existingPayments, open, onOpenCh
             </div>
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-              <Button onClick={() => mutation.mutate()} disabled={mutation.isPending || paidToDate === undefined}>
+              <Button onClick={() => mutation.mutate()} disabled={mutation.isPending || !ready}>
                 {mutation.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}Record Payment
               </Button>
             </div>
