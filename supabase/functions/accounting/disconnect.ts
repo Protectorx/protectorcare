@@ -21,7 +21,8 @@ export async function handler(req: Request): Promise<Response> {
 
     const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
     // Tenant staff, or (BR-1) the owner/admin of a PRTCAS subcontractor space (no tenant).
-    const owner = await resolveAccountingOwner(admin, user.id);
+    // disconnecting stays possible in the read-only window (SEC6): the organisation can revoke the provider's access
+    const owner = await resolveAccountingOwner(admin, user.id, { allowReadOnly: true });
     if ("error" in owner) return json({ error: owner.error }, owner.status);
 
     const { provider } = await req.json().catch(() => ({}));

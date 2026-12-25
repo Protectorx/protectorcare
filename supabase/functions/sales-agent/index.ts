@@ -101,6 +101,19 @@ serveWithSentry("sales-agent", async (req) => {
       .single();
     const tenantId = profile?.tenant_id;
 
+    // SEC6: an organisation's staff only (the screen is for managers), and only while the organisation has the sales
+    // agent now (switched on, in its plan, not expired). Checked before anything reaches the AI provider.
+    const refuse = (status: number, error: string) =>
+      new Response(JSON.stringify({ error }), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    if (!tenantId) return refuse(403, "no_tenant");
+    const [{ data: isStaff, error: staffErr }, { data: moduleOn, error: moduleErr }] = await Promise.all([
+      aiAdmin.rpc("is_tenant_staff", { _uid: user.id }),
+      aiAdmin.rpc("module_active_for_tenant", { _tenant_id: tenantId, _module_id: "sales-agent" }),
+    ]);
+    if (staffErr || moduleErr) return refuse(500, "entitlement_check_failed");
+    if (isStaff !== true) return refuse(403, "forbidden");
+    if (moduleOn !== true) return refuse(403, "module_not_enabled");
+
     // Fetch tenant region/locale
     let tenant: { name?: string; locale?: string; timezone?: string; currency_code?: string } | null = null;
     if (tenantId) {

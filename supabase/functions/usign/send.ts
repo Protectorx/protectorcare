@@ -39,6 +39,11 @@ export async function handler(req: Request): Promise<Response> {
   const { data: tenantId } = await admin.rpc("get_user_tenant_id", { _user_id: user.id });
   if (!tenantId) return json({ error: "no_tenant" }, 403);
 
+  // SEC6: the organisation must have U-Sign now (switched on, in its plan, and not expired), as its tables require.
+  const { data: usignOn, error: moduleErr } = await admin.rpc("module_active_for_tenant", { _tenant_id: tenantId, _module_id: "usign" });
+  if (moduleErr) return json({ error: "entitlement_check_failed" }, 500);
+  if (usignOn !== true) return json({ error: "module_not_enabled", module: "usign" }, 403);
+
   let body: { envelope_id?: string } = {};
   try { body = await req.json(); } catch { /* */ }
   if (!body.envelope_id) return json({ error: "envelope_id_required" }, 400);

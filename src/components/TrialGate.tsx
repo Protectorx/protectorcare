@@ -5,8 +5,9 @@ import { AlertTriangle, Clock, Lock } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { Button } from "@/components/ui/button";
-import { fromServerStatus, graceBannerText, isTrialPathAllowed, lockedWallText, trialBannerText, trialStatus, type ServerTrialStatus, type TrialStatus } from "@/lib/trial";
+import { closedWallText, fromServerLapse, fromServerStatus, graceBannerText, isTrialPathAllowed, lockedWallText, readOnlyBannerText, trialBannerText, trialStatus, type LapseStatus, type ServerLapseStatus, type ServerTrialStatus, type TrialStatus } from "@/lib/trial";
 import { ActivateSubscriptionButton } from "@/components/billing/ActivateSubscriptionButton";
+import { DownloadAllData } from "@/components/billing/DownloadAllData";
 
 /**
  * Enforces the 30-day trial in the back-office app.
@@ -16,10 +17,13 @@ import { ActivateSubscriptionButton } from "@/components/billing/ActivateSubscri
  *  - a failed payment (the first charge after the trial or a renewal) → 10 days of grace with a red bar
  *    ("everything keeps working until …"); admins also get in-app / SMS / email notices
  *    (run_billing_grace_notices).
- *  - expired (trial over with no paid subscription, or a failed payment whose grace ran out) → the page is
- *    replaced by "Activate your subscription", except on the subscription page itself. Activate goes
- *    straight to Stripe (Checkout, or the failed invoice's payment page). Server truth is
- *    tenant_trial_status(); the tenant row is used until it answers so there is no flash of content.
+ *  - expired (trial over with no paid subscription, or a failed payment whose grace ran out) → for 30 days
+ *    the records stay readable and downloadable but nothing can be changed (SEC6: the database enforces it):
+ *    a red bar says so, with the last day and what happens after it. Once that window has ended
+ *    (tenant_lapse_status access 'closed') the page is replaced by the renew wall, except on the
+ *    subscription page itself. Activate goes straight to Stripe (Checkout, or the failed invoice's payment
+ *    page). Server truth is tenant_trial_status() and tenant_lapse_status(); the tenant row is used until
+ *    the first answers.
  *  - paid / exempt (platform tenant, Enterprise) → nothing.
  */
 export function useTrialStatus(): TrialStatus | null {
@@ -40,13 +44,61 @@ export function useTrialStatus(): TrialStatus | null {
   return server ?? trialStatus(tenant as Parameters<typeof trialStatus>[0], false);
 }
 
+/** After expiry: read-only for 30 days, then closed (SEC6). Asked only while the organisation is expired. */
+export function useLapseStatus(expired: boolean): LapseStatus | null {
+  const { tenantId } = useAuth();
+  const { data } = useQuery({
+    queryKey: ["lapse-status", tenantId],
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.rpc("tenant_lapse_status", { _tenant_id: tenantId });
+      if (error) throw error;
+      return fromServerLapse(data as ServerLapseStatus | null);
+    },
+    enabled: !!tenantId && expired,
+    staleTime: 60_000,
+  });
+  return expired ? data ?? null : null;
+}
+
 export function TrialGate({ children }: { children: ReactNode }) {
   const status = useTrialStatus();
+  const lapse = useLapseStatus(status?.state === "expired");
   const { roles } = useAuth();
   const location = useLocation();
   const isAdmin = roles.includes("company_admin") || roles.includes("platform_admin");
 
   if (!status) return <>{children}</>;
+
+  // An organisation the database keeps open whatever its billing (a subcontractor workspace): no banner, no wall.
+  if (status.state === "expired" && lapse?.access === "open") return <>{children}</>;
+
+  if (status.state === "expired" && lapse?.access !== "closed") {
+    // The read-only window (or its answer still on the way): the records stay readable and downloadable.
+    const readOnly = lapse ?? { access: "read_only" as const, closesAt: null, windowDays: 30 };
+    return (
+      <>
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive bg-destructive/10 px-4 py-2 text-sm"
+          role="alert"
+          data-testid="read-only-banner"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Lock className="h-4 w-4 text-destructive" />
+            {lockedWallText(status)}
+            {readOnlyBannerText(readOnly, isAdmin)}
+          </span>
+          {isAdmin && (
+            <div className="flex flex-wrap items-center gap-2">
+              <DownloadAllData />
+              <ActivateSubscriptionButton size="sm" activation={status.activation ?? "checkout"}
+                label={status.activation === "pay_invoice" ? "Renew: pay now" : "Renew"} />
+            </div>
+          )}
+        </div>
+        {children}
+      </>
+    );
+  }
 
   if (status.state === "expired" && !isTrialPathAllowed(location.pathname)) {
     return (
@@ -55,9 +107,7 @@ export function TrialGate({ children }: { children: ReactNode }) {
         <h2 className="text-2xl font-bold mb-2">Activate your subscription</h2>
         <p className="text-muted-foreground mb-6 max-w-md">
           {lockedWallText(status)}
-          {isAdmin
-            ? "Activate your subscription to pick up exactly where you left off — nothing has been deleted."
-            : "Ask your organisation's admin to activate the subscription. Nothing has been deleted."}
+          {lapse ? closedWallText(lapse, isAdmin) : null}
         </p>
         {isAdmin && (
           <div className="flex flex-col items-center gap-2">

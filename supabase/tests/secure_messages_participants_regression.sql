@@ -432,11 +432,13 @@ begin
   select string_agg(format('%s.%s:%s', tablename, policyname, cmd), ', ' order by tablename, policyname) into v_got
     from pg_policies where schemaname = 'public' and tablename in ('message_threads', 'secure_messages', 'thread_participants')
      and permissive = 'RESTRICTIVE';
+  -- entitlement_access_open and entitlement_access_open_delete (SEC6, 20261226060300): read while open or in the
+  -- read-only window after the subscription ends, written and deleted only while open.
   perform pg_temp.sm_check('C2 the restrictive policies stay', v_got,
     'message_threads.auditor_no_delete:DELETE, message_threads.auditor_no_insert:INSERT, message_threads.auditor_no_update:UPDATE, '
-    'message_threads.same_tenant_refs_insert:INSERT, message_threads.same_tenant_refs_update:UPDATE, '
+    'message_threads.entitlement_access_open:ALL, message_threads.entitlement_access_open_delete:DELETE, message_threads.same_tenant_refs_insert:INSERT, message_threads.same_tenant_refs_update:UPDATE, '
     'secure_messages.auditor_no_delete:DELETE, secure_messages.auditor_no_insert:INSERT, secure_messages.auditor_no_update:UPDATE, '
-    'secure_messages.same_tenant_refs_insert:INSERT, secure_messages.same_tenant_refs_update:UPDATE, '
+    'secure_messages.entitlement_access_open:ALL, secure_messages.entitlement_access_open_delete:DELETE, secure_messages.same_tenant_refs_insert:INSERT, secure_messages.same_tenant_refs_update:UPDATE, '
     'thread_participants.auditor_no_delete:DELETE, thread_participants.auditor_no_insert:INSERT, thread_participants.auditor_no_update:UPDATE, '
     'thread_participants.same_tenant_refs_insert:INSERT, thread_participants.thread_participants_thread_of_my_tenant:INSERT');
   select string_agg(format('%s.%s', c.relname, a.attname), ', ' order by c.relname, a.attname) into v_got

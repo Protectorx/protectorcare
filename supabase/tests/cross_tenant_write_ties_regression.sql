@@ -1513,6 +1513,12 @@ declare
 begin
   insert into public.tenants (name, slug, plan) values ('XT A', 'xta-' || v_tag, 'starter') returning id into v_ta;
   insert into public.tenants (name, slug, plan) values ('XT B', 'xtb-' || v_tag, 'starter') returning id into v_tb;
+  -- SEC6 (20261226060300_module_entitlement_on_data): a module's data needs the module switched on and in the
+  -- plan; the probes write every module's tables, so tenants A and B are on Enterprise with every module on.
+  update public.tenants set plan = 'enterprise' where id in (v_ta, v_tb);
+  insert into public.tenant_modules (tenant_id, module_id, is_enabled)
+  select x.tid, y.mid, true from unnest(array[v_ta, v_tb]) as x(tid), unnest(public.plan_default_modules('enterprise')) as y(mid)
+  on conflict (tenant_id, module_id) do update set is_enabled = true;
   select id into v_tp from public.tenants where is_platform is true order by created_at limit 1;
   if v_tp is null then
     insert into public.tenants (name, slug, plan, is_platform) values ('PRTCAS', 'prtcas-xt-' || v_tag, 'enterprise', true)

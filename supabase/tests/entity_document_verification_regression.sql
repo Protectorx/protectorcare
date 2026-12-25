@@ -589,7 +589,7 @@ begin
   perform pg_temp.bv_check('C2 the BEFORE INSERT row triggers fire bed_set_defaults, then the guard (name order)',
     (select string_agg(t.tgname, ',' order by t.tgname) from pg_trigger t
       where t.tgrelid = 'public.business_entity_documents'::regclass and not t.tgisinternal
-        and t.tgtype & 1 = 1 and t.tgtype & 2 = 2 and t.tgtype & 4 = 4), 'bed_set_defaults,bed_verification_guard');
+        and t.tgtype & 1 = 1 and t.tgtype & 2 = 2 and t.tgtype & 4 = 4), 'bed_set_defaults,bed_verification_guard,trg_tenant_read_only_guard');
   perform pg_temp.bv_check('C3 tg_bed_verification_guard is SECURITY INVOKER with a pinned search_path',
     coalesce((select (not p.prosecdef)::text || ':' || coalesce(array_to_string(p.proconfig, ','), '<none>') from pg_proc p
                where p.oid = to_regprocedure('public.tg_bed_verification_guard()')), '<missing>'), 'true:search_path=public, pg_catalog');

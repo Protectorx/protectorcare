@@ -10,6 +10,7 @@
 // 'auditor' role, and creates an ACTIVE auditor_assignment for the target tenant. Returns the
 // credentials ONCE for the admin to hand over.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
+import { checkTenantWritable } from "../_shared/tenant-access.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -82,6 +83,9 @@ Deno.serve(async (req) => {
         return json({ error: "you can only create an auditor for your own organisation" }, 403);
       }
       tenantId = callerTenant; // force own tenant
+      // SEC6: an organisation whose subscription has ended adds no logins (the platform still may)
+      const writable = await checkTenantWritable(supabase, tenantId);
+      if (!writable.ok) return json(writable.body, writable.status);
     }
     if (!tenantId) return json({ error: "tenant_id required" }, 400);
 

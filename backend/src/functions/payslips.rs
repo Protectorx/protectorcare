@@ -16,6 +16,10 @@
 //!
 //! Different from the edge functions, on purpose:
 //!
+//! - Both need payroll switched on and in the organisation's plan, 403 `module_not_enabled` otherwise (SEC6).
+//!   Emailing payslips is an action, so `deliver-payslips` also needs the subscription open
+//!   (`module_active_for_tenant`). Opening one is a read, so `generate-payslip` still works in the 30-day read-only
+//!   window after the subscription ends (`module_readable_for_tenant`), and stops once that window has closed.
 //! - `generate-payslip` works for administrators and managers again. The edge function read a `tenant_id`
 //!   column that `user_roles` does not have, so its role check always failed and only an employee's own payslip
 //!   could be generated (the Payroll page's "Print payslip" answered 403).
@@ -214,6 +218,12 @@ pub(crate) async fn generate(
             Some(user)
         }
     };
+    // SEC6: payslips come from the payroll module, only while the organisation's payroll records are readable
+    // (switched on, in its plan, and not past the read-only window after its subscription ended), as the payroll
+    // tables themselves require.
+    if !payroll_readable(&mut tx, found.tenant_id).await.map_err(&db)? {
+        return Err(error(StatusCode::FORBIDDEN, "module_not_enabled"));
+    }
     // a draft payslip is a preview: handing one out leaves a record of figures that may still change
     if !found.run_status.as_deref().is_some_and(|s| FINALISED.contains(&s)) {
         return Err(error(StatusCode::CONFLICT, "payroll_run_not_finalised"));
@@ -305,6 +315,24 @@ fn outcome(entry: Uuid, status: &str, message_id: Option<Option<String>>, error:
 
 /// `POST /functions/v1/deliver-payslips` with `{ run_id }` (automatic, when a run is paid: one email per entry,
 /// ever) or `{ run_id, entry_ids, resend: true }` (the per-entry Resend: a deliberate new email each).
+/// The organisation may use payroll now: switched on, in its plan (the platform organisation is exempt) and not expired
+/// (`module_active_for_tenant`, migration 20261226060300, SEC6). The transaction runs as the service.
+async fn payroll_active(tx: &mut Transaction<'_, Postgres>, tenant: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("select public.module_active_for_tenant($1, 'payroll')")
+        .bind(tenant)
+        .fetch_one(&mut **tx)
+        .await
+}
+
+/// `generate-payslip` only reads: payroll switched on and in the plan, and the organisation not past its read-only
+/// window (`module_readable_for_tenant`, migration 20261226060300, SEC6).
+async fn payroll_readable(tx: &mut Transaction<'_, Postgres>, tenant: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("select public.module_readable_for_tenant($1, 'payroll')")
+        .bind(tenant)
+        .fetch_one(&mut **tx)
+        .await
+}
+
 pub(crate) async fn deliver(
     State(state): State<AppState>,
     caller: Result<Caller, ApiError>,
@@ -328,6 +356,10 @@ pub(crate) async fn deliver(
     let Some(tenant) = tenant else {
         return Err(error(StatusCode::FORBIDDEN, "No tenant"));
     };
+    // SEC6: as in generate.
+    if !payroll_active(&mut tx, tenant).await.map_err(&db)? {
+        return Err(error(StatusCode::FORBIDDEN, "module_not_enabled"));
+    }
 
     let Ok(body) = serde_json::from_slice::<Value>(&body) else {
         return Err(error(StatusCode::BAD_REQUEST, "Invalid JSON"));

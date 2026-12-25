@@ -8,6 +8,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { invokeInternalFunction } from "../_shared/service-auth.ts";
 import { checkWorkerInviteRole } from "../_shared/entity-worker-role.ts";
 import { appUrlOrResponse } from "../_shared/app-url.ts";
+import { checkTenantWritable } from "../_shared/tenant-access.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -56,6 +57,9 @@ Deno.serve(async (req) => {
     // the worker is a PRTCAS-held employee partitioned to this subcontractor (_provision_entity_worker space branch).
     const workspaceTenant = entity.own_tenant_id as string | null;
     const isSpace = entity.entity_type === "provider" && !workspaceTenant && !!entity.space_activated_at && !entity.exited_at;
+    // SEC6: a workspace whose subscription has ended adds no workers (a PRTCAS space has no organisation of its own)
+    const writable = await checkTenantWritable(admin, workspaceTenant);
+    if (!writable.ok) return json(writable.status, writable.body);
 
     // 3. Invite / find the worker's auth account
     let uid: string | null = null;

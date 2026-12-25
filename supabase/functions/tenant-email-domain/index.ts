@@ -27,6 +27,7 @@
 //
 // When SES credentials are not configured, add / check / remove answer 503 and change nothing — the
 // page says so plainly. AWS credentials are read from Supabase secrets only; nothing secret is stored.
+import { checkTenantWritable } from "../_shared/tenant-access.ts";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { AwsClient } from "npm:aws4fetch@1.0.20";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
@@ -183,6 +184,12 @@ serveWithSentry("tenant-email-domain", async (req) => {
   if (!tenantId) return json({ error: "No organisation" }, 403);
   const { data: isAdmin, error: adminErr } = await db.rpc("_is_tenant_email_admin", { p_uid: user.id, p_tenant: tenantId });
   if (adminErr) return json({ error: `Could not check your role: ${adminErr.message}` }, 500);
+  // SEC6: reading the configuration stays open; adding, checking or removing a domain changes the organisation's
+  // records, so not while its subscription has ended (read-only or closed)
+  if (action !== "config") {
+    const writable = await checkTenantWritable(db, tenantId as string);
+    if (!writable.ok) return json(writable.body, writable.status);
+  }
 
   if (action === "config") {
     // Read-only, secret-free. Campaign senders (managers too) need to know whether mail is delivered.
