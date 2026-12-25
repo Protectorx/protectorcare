@@ -1,87 +1,83 @@
-// F3.2 — approve a draft coordination billing entry: create the invoice + line item,
-// debit the participant's Coordination funding bucket, draft the NDIS 0106 claim, and
-// mark the entry billed. Human-in-the-loop: entries stay 'draft' until a coordinator
-// approves here.
-import { orgDateOf, orgToday } from "@/lib/org-date";
-import { supabase } from "@/integrations/supabase/client";
-import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
-import { logAuditAction } from "@/lib/audit-log";
-import { checkFunding, spendFunding } from "@/lib/funding-engine";
-import { insertMutation } from "@/lib/migrate-mutation";
+// Support coordination billing (SEC11). The server does it: coordinator_session_start / _ping / _end count the time
+// from the server's clock and make a priced draft entry, and approve_coordination_billing bills a draft in one
+// transaction (hours from the recorded activity, the price limit on the day, invoice, line, Coordination budget
+// debit, NDIS claim draft, audit), refusing a total other than the one the approver was shown. The browser only
+// shows the drafts and asks.
+import { dbUntyped } from "@/integrations/supabase/db";
 
-export async function approveCoordinationBilling(
-  entryId: string,
-  tenantId: string,
-  userId: string,
-): Promise<{ ok: boolean; error?: string }> {
-  const { data: entry } = await dbUntyped
-    .from("coordinator_billing_entries")
-    .select("id, client_id, segment, support_item_number, duration_minutes, unit_price, total_amount, status")
-    .eq("id", entryId)
-    .single();
+export interface CoordinationBillResult {
+  invoice_id: string;
+  invoice_number: string;
+  claim_id: string | null;
+  /** ndia_claim: an NDIS claim draft was made; not_ndia_managed: the participant is plan- or self-managed, so the
+   *  invoice is the bill; umbrella_provider: the organisation does not lodge its own NDIS claims. */
+  claim_route: "ndia_claim" | "not_ndia_managed" | "umbrella_provider";
+  hours: number;
+  unit_price: number;
+  total: number;
+  budget_debited: boolean;
+  service_date: string;
+}
 
-  if (!entry) return { ok: false, error: "not_found" };
-  if (entry.status !== "draft") return { ok: false, error: "not_draft" };
-  const total = Number(entry.total_amount) || 0;
-  if (!(total > 0)) return { ok: false, error: "unpriced" };
+/** A draft as coordination_billing_drafts lists it: the server's quote, or why it cannot be billed. */
+export interface CoordinationDraft {
+  id: string;
+  client_id: string;
+  client_name: string | null;
+  recorded_by: string;
+  recorded_by_name: string | null;
+  description: string | null;
+  created_at: string;
+  billable: boolean;
+  reason: string | null;
+  duration_minutes: number | null;
+  hours: number | null;
+  unit_price: number | null;
+  total: number | null;
+  service_date: string | null;
+}
 
-  const hours = Math.round((Number(entry.duration_minutes) / 60) * 100) / 100;
+/** The organisation's drafts with the server's quote (what Approve bills). */
+export async function listCoordinationDrafts(): Promise<CoordinationDraft[]> {
+  const { data, error } = await dbUntyped.rpc("coordination_billing_drafts", {});
+  if (error) throw new Error(coordinationBillingError(error.message));
+  return (data ?? []) as CoordinationDraft[];
+}
 
-  // Per-tenant counter, not count(*)+1: a count collides with the live-number unique index as soon
-  // as any invoice has been deleted or numbered by another path.
-  const { data: invoiceNumber, error: numErr } = await dbRpc<string>("next_invoice_number", { _tenant: tenantId, _prefix: "INV-COORD" });
-  if (numErr || !invoiceNumber) return { ok: false, error: `invoice number: ${numErr?.message ?? "none returned"}` };
+/** Set a draft aside with a reason (audited). */
+export async function voidCoordinationDraft(entryId: string, reason: string): Promise<{ ok: boolean; error: string }> {
+  const { error } = await dbUntyped.rpc("void_coordination_draft", { _entry_id: entryId, _reason: reason });
+  return error ? { ok: false, error: coordinationBillingError(error.message) } : { ok: true, error: "" };
+}
 
-  const { data: invoice, error } = await supabase.from("invoices").insert({
-    tenant_id: tenantId,
-    invoice_number: invoiceNumber,
-    subtotal: total, tax_amount: 0, total,
-    due_date: orgDateOf(Date.now() + 14 * 86400000),
-    created_by: userId,
-    source_type: "coordination", source_id: entry.id,
-    notes: `Support Coordination (0106): ${entry.duration_minutes} min.`,
-  } as never).select("id").single();
-
-  if (error || !invoice) return { ok: false, error: `invoice not created: ${error?.message ?? "no row returned"}` };
-
-  await insertMutation("invoice_line_items", {
-    tenant_id: tenantId, invoice_id: invoice.id,
-    description: `NDIS ${entry.support_item_number}: Support Coordination (${entry.duration_minutes} min)`,
-    quantity: hours, unit_price: Number(entry.unit_price) || 0, tax_rate: 0,
-    service_date: orgToday(), sort_order: 1,
-  });
-
-  // Debit the Coordination funding bucket (Stage E: coordination category).
-  try {
-    const fc = await checkFunding(entry.client_id, entry.segment || "ndis", "coordination", 0);
-    if (fc.bucketId) await spendFunding(fc.bucketId, total, tenantId, userId, { type: "invoice", id: invoice.id });
-  } catch (e) {
-    console.warn("Coordination budget debit failed (non-fatal):", e);
+/** The server's refusals, in words. */
+export function coordinationBillingError(message: string | undefined, details?: string | null): string {
+  switch (message) {
+    case "not_found": return "This coordination entry was not found in your organisation.";
+    case "not_draft": return "This coordination time has already been billed.";
+    case "unpriced": return "There is no NDIS price limit for this support on that day.";
+    case "too_short_to_claim": return "This time is too short to claim (under 0.01 hours).";
+    case "activity_not_recorded": return "This entry is not tied to recorded coordination time, so it cannot be billed.";
+    case "recorded_before_server_timing": return "This time was counted by the browser before coordination time moved to the server, so it cannot be billed as it stands.";
+    case "total_changed": return details || "The amount changed since this list loaded. Reload and check it before billing.";
+    case "already_invoiced": return "This time already has a coordination invoice (made before billing moved to the server). Check that invoice, then void this draft.";
+    case "reason_required": return "Give a reason (at least 5 characters).";
+    case "unsupported_item": return "Only Support Coordination (07_002_0106_8_3) time is billed here.";
+    case "not_authorised": return "Only a manager or admin can bill coordination time.";
+    case "read_only": return "An auditor login cannot bill.";
+    case "unauthenticated": return "Sign in again to bill.";
+    default: return message || "Billing failed";
   }
+}
 
-  // Draft the NDIS claim (PRTCAS lodges).
-  try {
-    await dbUntyped.from("ndis_claims").insert({
-      tenant_id: tenantId, client_id: entry.client_id,
-      support_item_number: entry.support_item_number,
-      quantity: hours, unit_price: Number(entry.unit_price) || 0, total,
-      claim_date: orgToday(),
-      status: "draft", invoice_id: invoice.id,
-      notes: "Auto-generated from approved coordination time.",
-    });
-  } catch (e) {
-    console.warn("Coordination NDIS claim draft failed (non-fatal):", e);
-  }
+/** ok (with the server's result) only when the server confirms the bill; error says why not. */
+export interface CoordinationBillOutcome { ok: boolean; result: CoordinationBillResult | null; error: string }
 
-  const { data: marked, error: markErr } = await dbUntyped.from("coordinator_billing_entries").update({
-    status: "billed", invoice_id: invoice.id, updated_at: new Date().toISOString(),
-  }).eq("id", entryId).select("id");
-  if (markErr || !marked || marked.length === 0) {
-    return { ok: false, error: `invoice ${invoiceNumber} was created but the entry could not be marked billed${markErr ? `: ${markErr.message}` : ""}` };
-  }
-
-  logAuditAction(tenantId, userId, "coordination_billed", "coordinator_billing_entries", entryId, null, {
-    invoice_id: invoice.id, total, client_id: entry.client_id,
-  });
-  return { ok: true };
+/** Bill a draft; expectedTotal is the amount the approver was shown, and the server refuses any other. */
+export async function approveCoordinationBilling(entryId: string, expectedTotal: number | null): Promise<CoordinationBillOutcome> {
+  const { data, error } = await dbUntyped.rpc("approve_coordination_billing", { _entry_id: entryId, _expected_total: expectedTotal });
+  if (error) return { ok: false, result: null, error: coordinationBillingError(error.message, (error as { details?: string | null }).details) };
+  const result = data as CoordinationBillResult | null;
+  if (!result?.invoice_id) return { ok: false, result: null, error: "The bill was not confirmed. Reload and check." };
+  return { ok: true, result, error: "" };
 }

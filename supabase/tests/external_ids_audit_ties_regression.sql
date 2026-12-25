@@ -636,8 +636,9 @@ begin
   select string_agg(x, ', ') into v_txt
     from unnest(array['approved', 'audit_completed', 'auditor_viewed', 'auto_escalated', 'auto_onboard', 'bank_statement_imported',
       'basiq_disconnected', 'basiq_sync_completed', 'basiq_sync_failed', 'campaign_engagement', 'change_request_created', 'check_in',
-      'completed', 'completed_shift', 'compliance_override', 'confirmed', 'coordination_billed',
-      'coordinator_session_billed', 'created', 'data_export', 'data_import', 'declared_registered', 'declared_under_umbrella',
+      'completed', 'completed_shift', 'compliance_override', 'confirmed',
+      -- coordination_billed and coordinator_session_billed: server-only since 20261225150100 (SEC11)
+      'created', 'data_export', 'data_import', 'declared_registered', 'declared_under_umbrella',
       'deleted', 'disable', 'eco_applied', 'enable', 'family_notified', 'funding_committed', 'funding_initialized', 'funding_spent',
       'geofence_violation', 'message_sent', 'pos_stock_deduction', 'processed', 'qualify_lead', 'reconciliation_matched',
       'registered', 'rental_dispatch', 'rental_return', 'retired', 'sent', 'shift_compliance_blocked', 'shift_funding_blocked',

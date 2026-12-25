@@ -180,6 +180,7 @@ jobs:
             pm_subcontractor_redirect_regression.sql \
             sc_workspace_regression.sql \
             sc_design_regression.sql \
+            coordination_billing_regression.sql \
             pm_workspace_regression.sql \
             pm_design_regression.sql \
             billing_row_guard_regression.sql \
