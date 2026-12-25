@@ -1,6 +1,5 @@
 -- Security catalogue gate: the whole-schema checks of src/test/security-definer-guard.test.ts, run on the database CI
--- builds from this branch's own migrations. That test only ever ran against the remote ci-test project, which never
--- sees a pull request's migrations (and is now paused). Everything is rolled back.
+-- builds from this branch's own migrations. Everything is rolled back.
 --
 -- Pins:
 --   A  no SECURITY DEFINER function or procedure in public (trigger functions aside) is executable by anon, unless

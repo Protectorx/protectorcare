@@ -111,7 +111,7 @@ provider SOC 2 / ISO 27001 attestations — doc 09 [CONFIRM obtained]). Solo-ope
 | 8.26 | Application security requirements | Y | Partial | Upload gate, RLS, input validation; audit 95–111 |
 | 8.27 | Secure architecture & engineering | Y | Partial | Multi-tenant RLS, least privilege, fail-closed |
 | 8.28 | Secure coding | Y | Partial | Patterns enforced; written standard [CONFIRM] |
-| 8.29 | Security testing in dev/acceptance | Y | Partial | Semgrep SAST gate live; RLS/authz isolation suite wired as a fail-closed CI gate (`security-tests.yml`) — needs TEST-project secrets to go green [CONFIRM] |
+| 8.29 | Security testing in dev/acceptance | Y | Partial | Semgrep SAST gate live; whole-schema security catalogue gate (`security_catalogue_gate_regression.sql`, #145) and cross-tenant SQL suites run in DB regression on each pull request's own migrations. Live Auth/Storage isolation suites have no runner until the Rust backend's isolation tests (test project retired 2026-12-25) [CONFIRM] |
 | 8.30 | Outsourced development | Y | Planned | Prior contractor access; control doc [CONFIRM] |
 | 8.31 | Separation of dev/test/prod | Y | Partial | Single Supabase project; add staging [CONFIRM] |
 | 8.32 | Change management | Y | Implemented | 333 timestamped migrations, CHANGES.md, conventional commits |

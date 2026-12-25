@@ -13,7 +13,6 @@ on:
       - CI
       - Dependency audit
       - DB regression (money, incidents, entitlements)
-      - Security tests
       - Semgrep (SAST)
     types: [completed]
 

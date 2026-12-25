@@ -13,9 +13,9 @@ name: DB regression (money, incidents, entitlements)
 #      and rolls it back, so it leaves nothing behind.
 #
 # Needs NO secrets and NO external project — the database is ephemeral and local to the runner, so
-# it never touches production or the RLS test project.
+# it never touches production.
 #
-# ⚠ ADVISORY ONLY: like the RLS security job, branch protection cannot BLOCK a merge on this repo's
+# ⚠ ADVISORY ONLY: like every job here, branch protection cannot BLOCK a merge on this repo's
 #   plan (GitHub Free/private — required-status-checks and rulesets return 403; verified 2026-08-04).
 #   Check this job before merging until the plan allows enforcement. See docs/security/ci-security-scanning.md.
 #
