@@ -8,7 +8,8 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { isServiceRoleAuth } from "../_shared/service-auth.ts";
 import {
-  aggregate, BUSINESS_COLUMNS, BUSINESS_READ_LIMIT, businessSelect, CARE_TABLES, emailRows, groupedCutNote, normaliseCfg, type ReportCfg,
+  aggregate, BUSINESS_COLUMNS, businessEmailNotes, businessEmailSummary, businessSelect, CARE_TABLES, emailRows, groupColumns,
+  MAX_ROWS_EMAILED, normaliseCfg, readBusinessRows, type BusinessPage, type ReportCfg,
 } from "../_shared/report-sources.ts";
 
 const SENDER_DOMAIN = "notify.prtcas.com.au";
@@ -17,7 +18,6 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 const SOFT_DELETE_TABLES = new Set(["invoices", "crm_deals", "employees", "products", "leads"]);
-const MAX_ROWS_EMAILED = 100;
 
 type Cfg = ReportCfg;
 
@@ -62,6 +62,7 @@ serveWithSentry("run-scheduled-reports", async (req) => {
 
       let rows: Record<string, unknown>[];
       let total: number | null = null;
+      let read = 0;
       let sendTo = recipients;
       if (CARE_TABLES.has(cfg.table)) {
         const { data: run, error } = await admin.rpc("report_schedule_rows", { _schedule_id: s.id as string, _limit: 500 });
@@ -72,19 +73,28 @@ serveWithSentry("run-scheduled-reports", async (req) => {
       } else if (Object.hasOwn(BUSINESS_COLUMNS, cfg.table)) {
         const sel = businessSelect(cfg);
         if ("problem" in sel) { results.push({ schedule: s.id, skipped: sel.problem }); continue; }
-        let q = admin.from(cfg.table).select(sel.cols.join(",")).eq("tenant_id", tenantId).limit(BUSINESS_READ_LIMIT);
-        for (const f of cfg.filters ?? []) {
-          if (!f.value) continue;
-          if (f.operator === "eq") q = q.eq(f.column, f.value);
-          else if (f.operator === "neq") q = q.neq(f.column, f.value);
-          else if (f.operator === "gt") q = q.gt(f.column, f.value);
-          else if (f.operator === "lt") q = q.lt(f.column, f.value);
-          else if (f.operator === "ilike") q = q.ilike(f.column, `%${f.value}%`);
-        }
-        if (SOFT_DELETE_TABLES.has(cfg.table)) q = q.is("deleted_at", null);
-        const { data, error } = await q;
-        if (error) { results.push({ schedule: s.id, error: error.message }); continue; }
-        rows = (data ?? []) as Record<string, unknown>[];
+        // a grouped report reads only what it groups and adds up, ordered by it; a plain one the columns chosen
+        const by = groupColumns(cfg);
+        const source = cfg.table;
+        // the exact count with the first page only (it is the same for every page, and each one costs a count)
+        const got = await readBusinessRows(cfg, (from, to, withCount) => {
+          let q = admin.from(source).select((by ?? sel.cols).join(","), withCount ? { count: "exact" } : undefined).eq("tenant_id", tenantId);
+          for (const f of cfg.filters ?? []) {
+            if (!f.value) continue;
+            if (f.operator === "eq") q = q.eq(f.column, f.value);
+            else if (f.operator === "neq") q = q.neq(f.column, f.value);
+            else if (f.operator === "gt") q = q.gt(f.column, f.value);
+            else if (f.operator === "lt") q = q.lt(f.column, f.value);
+            else if (f.operator === "ilike") q = q.ilike(f.column, `%${f.value}%`);
+          }
+          if (SOFT_DELETE_TABLES.has(source)) q = q.is("deleted_at", null);
+          for (const c of by ?? []) q = q.order(c);
+          return q.range(from, to) as unknown as PromiseLike<BusinessPage>;
+        });
+        if ("error" in got) { results.push({ schedule: s.id, error: got.error }); continue; }
+        rows = got.rows;
+        total = got.total;
+        read = got.read;
       } else {
         results.push({ schedule: s.id, skipped: "not_a_report_source" });
         continue;
@@ -103,10 +113,12 @@ serveWithSentry("run-scheduled-reports", async (req) => {
         : shown.length
         ? `<table style="border-collapse:collapse;font-size:12px"><thead><tr>${headers.map((h) => `<th style="border:1px solid #ddd;padding:6px 8px;background:#f4f4f5;text-align:left">${esc(h)}</th>`).join("")}</tr></thead><tbody>${shown.slice(0, MAX_ROWS_EMAILED).map((r) => `<tr>${headers.map((h) => `<td style="border:1px solid #ddd;padding:6px 8px">${esc(r[h])}</td>`).join("")}</tr>`).join("")}</tbody></table>`
         : "<p>No rows matched this report today.</p>";
-      const moreNote = shown && shown.length > MAX_ROWS_EMAILED ? `<p style="color:#666">Showing first ${MAX_ROWS_EMAILED} of ${shown.length} rows — open ${tenantName} for the full export.</p>` : "";
-      const cut = isCare ? null : groupedCutNote(cfg, rows.length);
-      const cutNote = cut ? `<p style="color:#666">${esc(cut)}</p>` : "";
-      const html = `<p>Your scheduled report <strong>${esc(name)}</strong> (${today}):</p>${table}${moreNote}${cutNote}`;
+      // a business report says what it covers: every matching row, or how many of how many (Q48)
+      const grouped = groupColumns(cfg) !== null;
+      const notes = shown ? businessEmailNotes({ grouped, read, total, shown: shown.length, app: tenantName }) : [];
+      const moreNote = notes.map((t) => `<p style="color:#666">${esc(t)}</p>`).join("");
+      const summary = shown ? businessEmailSummary({ grouped, read, total, groups: out.length }) : `${count} ${count === 1 ? "row" : "rows"}`;
+      const html = `<p>Your scheduled report <strong>${esc(name)}</strong> (${today}):</p>${table}${moreNote}`;
 
       for (const to of sendTo) {
         if (!to) continue;
@@ -116,7 +128,7 @@ serveWithSentry("run-scheduled-reports", async (req) => {
             message_id: `sched-report-${s.id}-${today}-${to}`,
             to, from: `${tenantName} <noreply@${SENDER_DOMAIN}>`, sender_domain: SENDER_DOMAIN,
             subject: `${name} — ${today}`, html,
-            text: `Your scheduled report "${name}" (${today}): ${count} rows. Open ${tenantName} for the full data.`,
+            text: `Your scheduled report "${name}" (${today}): ${summary}. Open ${tenantName} for the full data.`,
             purpose: "transactional", tenant_id: tenantId,
           },
         });
