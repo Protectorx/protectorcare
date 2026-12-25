@@ -227,8 +227,20 @@ serveWithSentry("execute-workflow", async (req: Request) => {
             // Queued through the shared transactional email queue (drained by process-email-queue),
             // the same path every other product email uses.
             const to = String((action.action_config || {}).to || "").trim();
-            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+            // A client of the organisation who asked to be contacted another way (phone or text message) is not
+            // emailed by a workflow either (Q25), as send-transactional-email already honours; when the check
+            // itself fails, nothing is sent.
+            const valid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to);
+            const { data: withheldBy, error: preferenceErr } = valid
+              ? await supabase.rpc("client_contact_withheld", { _tenant_id: tenant_id, _channel: "email", _address: to })
+              : { data: null, error: null };
+            if (!valid) {
               actionErrors.push(`send_email skipped: invalid recipient "${to}"`);
+            } else if (preferenceErr) {
+              actionErrors.push(`send_email not sent (${to}): the client's contact preference could not be checked`);
+            } else if (withheldBy) {
+              const how = withheldBy === "sms" ? "text message" : String(withheldBy);
+              actionErrors.push(`send_email not sent (${to}): the recipient is a client who asked to be contacted by ${how}, not by email`);
             } else {
               const { data: tenantRow } = await supabase.from("tenants").select("name").eq("id", tenant_id).maybeSingle();
               const tenantName = (tenantRow?.name as string) || "ProtectorCare";

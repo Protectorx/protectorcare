@@ -9,7 +9,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { sendCommunication } from "@/lib/communication-service";
 import { toast } from "@/hooks/use-toast";
 import { AlertTriangle, Loader2, Send } from "lucide-react";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
+import { useAuth } from "@/contexts/AuthContext";
 import { preferenceLabel, preferenceWarning } from "@/lib/contact-preference";
 
 // "none" sends the typed message as a plain staff email (server template `staff-message`). The
@@ -35,6 +36,7 @@ export function SendEmailDialog({ open, onOpenChange, entityType, entityId, defa
   const [body, setBody] = useState("");
   const [template, setTemplate] = useState("none");
   const [sending, setSending] = useState(false);
+  const { tenantId } = useAuth();
 
   // A message linked to a client honours the client's contact preference; the email service refuses it too.
   const linkedClient = useQuery({
@@ -47,8 +49,24 @@ export function SendEmailDialog({ open, onOpenChange, entityType, entityId, defa
       return data as { name: string | null; contact_channel_preference: string | null; contact_preference_note: string | null } | null;
     },
   });
-  const pref = linkedClient.data?.contact_channel_preference ?? null;
-  const prefWarning = preferenceWarning(pref, "email", linkedClient.data?.name);
+  // Not linked to a client (Communications > Compose): the address itself may be a client's who asked not to be
+  // emailed. Asked before sending (Q25), as the email service asks again when it is queued.
+  const address = to.trim().toLowerCase();
+  const addressClient = useQuery({
+    queryKey: ["address-contact-preference", tenantId, address],
+    enabled: open && !!tenantId && !(entityType === "client" && entityId) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address),
+    queryFn: async () => {
+      const { data, error } = await dbRpc<string | null>("client_contact_withheld", { _tenant_id: tenantId, _channel: "email", _address: address });
+      if (error) throw new Error(error.message);
+      return data ?? null;
+    },
+    staleTime: 30_000,
+  });
+  const linked = entityType === "client" && !!entityId;
+  const pref = linked ? linkedClient.data?.contact_channel_preference ?? null : addressClient.data ?? null;
+  const prefWarning = linked
+    ? preferenceWarning(pref, "email", linkedClient.data?.name)
+    : preferenceWarning(pref, "email", "The client at this address");
 
   const handleSend = async () => {
     if (!to || !subject || (template === "none" && !body.trim())) {
@@ -126,7 +144,7 @@ export function SendEmailDialog({ open, onOpenChange, entityType, entityId, defa
               {prefWarning && <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0 text-destructive" />}
               <span>
                 {prefWarning ?? `Prefers: ${preferenceLabel(pref)}.`}
-                {linkedClient.data?.contact_preference_note && <> ({linkedClient.data.contact_preference_note})</>}
+                {linked && linkedClient.data?.contact_preference_note && <> ({linkedClient.data.contact_preference_note})</>}
               </span>
             </div>
           )}
