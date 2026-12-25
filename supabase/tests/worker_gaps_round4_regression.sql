@@ -127,7 +127,7 @@ begin
     fails := fails || coalesce('[D11 worker verified own doc] ', '[worker_gaps_round4_regression.sql:127 failure (message had a NULL part)]');
   exception when others then null; end;
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
-  v_j := public.verify_document_compliance(v_doc);
+  v_j := public.verify_document_compliance(v_doc, 'sighted_original');   -- how it was checked is required (C19)
   perform set_config('request.jwt.claims', '', true);
   if not exists (select 1 from public.document_compliance where id = v_doc and status = 'valid' and verified_by = v_mgr) then fails := fails || coalesce('[D12 not verified] ', '[worker_gaps_round4_regression.sql:132 failure (message had a NULL part)]'); end if;
 

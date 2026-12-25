@@ -1,19 +1,32 @@
-// A certificate a worker uploaded from the phone is read for its dates; a manager ticks the
-// details off here for audit (verify_employee_qualification).
+// Office staff check each qualification and record how (verify_employee_qualification); participants see it as
+// checked only after that (C19, 20261225003300). A certificate uploaded from the phone also shows what the AI read.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check } from "lucide-react";
 import { toast } from "sonner";
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
-import { Button } from "@/components/ui/button";
+import { CredentialCheckControl } from "@/components/employees/CredentialCheckControl";
+import { credentialCheckError, type StaffCheckMethod } from "@/lib/credentials";
 
-type CheckRow = { id: string; ai_read: { expiry_date?: string | null; number?: string | null } | null; verified_at: string | null };
+type CheckRow = {
+  id: string;
+  ai_read: { expiry_date?: string | null; number?: string | null } | null;
+  verified_at: string | null;
+  verification_method: string | null;
+  expiry_date: string | null;
+  updated_at: string;
+};
+
+const localToday = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 
 export function useQualificationChecks(employeeId?: string) {
   return useQuery({
     queryKey: ["qualification_checks", employeeId],
     enabled: !!employeeId,
     queryFn: async (): Promise<Record<string, CheckRow>> => {
-      const { data, error } = await dbUntyped.from("employee_qualifications").select("id, ai_read, verified_at").eq("employee_id", employeeId).is("deleted_at", null);
+      const { data, error } = await dbUntyped.from("employee_qualifications")
+        .select("id, ai_read, verified_at, verification_method, expiry_date, updated_at").eq("employee_id", employeeId).is("deleted_at", null);
       if (error) throw error;
       return Object.fromEntries(((data ?? []) as CheckRow[]).map((r) => [r.id, r]));
     },
@@ -23,17 +36,21 @@ export function useQualificationChecks(employeeId?: string) {
 export function QualificationCheck({ row, employeeId }: { row?: CheckRow; employeeId: string }) {
   const qc = useQueryClient();
   const tick = useMutation({
-    mutationFn: async () => { const { error } = await dbRpc("verify_employee_qualification", { _qualification_id: row!.id }); if (error) throw new Error(error.message); },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["qualification_checks", employeeId] }); toast.success("Details ticked off"); },
-    onError: (e: Error) => toast.error(e.message),
+    mutationFn: async (method: StaffCheckMethod) => {
+      // _seen: the database refuses the check if the qualification changed after this screen read it
+      const { error } = await dbRpc("verify_employee_qualification", { _qualification_id: row!.id, _method: method, _seen: row!.updated_at });
+      if (error) throw new Error(credentialCheckError(error.message));
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["qualification_checks", employeeId] }); toast.success("Marked checked"); },
+    onError: (e: Error) => { qc.invalidateQueries({ queryKey: ["qualification_checks", employeeId] }); toast.error(e.message); },
   });
-  if (!row?.ai_read) return null;
-  const exp = row.ai_read.expiry_date ? new Date(`${row.ai_read.expiry_date}T00:00:00`).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" }) : null;
+  if (!row) return null;
+  const exp = row.ai_read?.expiry_date ? new Date(`${row.ai_read.expiry_date}T00:00:00`).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" }) : null;
   return (
-    <div className="mt-1 text-[11px] text-muted-foreground">
-      AI read{exp ? `: expires ${exp}` : ": no expiry found"}{row.ai_read.number ? ` · no. ${row.ai_read.number}` : ""} ·{" "}
-      {row.verified_at ? <span className="font-medium text-foreground">ticked off</span>
-        : <Button variant="link" size="sm" className="h-auto p-0 text-[11px]" disabled={tick.isPending} onClick={() => tick.mutate()}><Check className="mr-0.5 h-3 w-3" />Tick off</Button>}
+    <div className="mt-1 space-y-0.5 text-[11px] text-muted-foreground">
+      {row.ai_read && <div>AI read{exp ? `: expires ${exp}` : ": no expiry found"}{row.ai_read.number ? ` · no. ${row.ai_read.number}` : ""}</div>}
+      <CredentialCheckControl checkedAt={row.verified_at} method={row.verification_method}
+        expired={!!row.expiry_date && row.expiry_date < localToday()} pending={tick.isPending} onCheck={(m) => tick.mutate(m)} />
     </div>
   );
 }

@@ -110,6 +110,8 @@ export function useAddEmployeeQualification(employeeId: string) {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["employee_qualifications", employeeId] });
+      // a saved qualification is a new, unchecked row: refresh its check control too (C19)
+      qc.invalidateQueries({ queryKey: ["qualification_checks", employeeId] });
       toast.success("Qualification saved");
     },
     onError: (e: any) => toast.error(e?.message ?? "Could not save qualification"),
@@ -127,6 +129,7 @@ export function useDeleteEmployeeQualification(employeeId: string) {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["employee_qualifications", employeeId] });
+      qc.invalidateQueries({ queryKey: ["qualification_checks", employeeId] });
       toast.success("Qualification removed");
     },
     onError: (e: any) => toast.error(e?.message ?? "Could not remove qualification"),
