@@ -216,6 +216,10 @@ export const BILL_REFUSAL_REASONS: Record<string, string> = {
   care_plan_wrong_programme: "the care plan chosen for the shift is of another kind (choose another on the shift)",
   // SEC7A2: an attendance record held because its clock times differ from the device's; deciding them bills the shift.
   clock_times_undecided: "a check-in or check-out reached the server more than 10 minutes from the device's time: decide the times on the shift's \"Clock time differs\" alert",
+  // Q40 (20261225110200): only a plan that is live on the shift's date bills it.
+  no_live_engagement_for_service_date: "the care plan covering the shift date isn't active: it is cancelled, expired, under review or not yet approved (make the right plan active, or add the plan that replaces it)",
+  care_plan_cancelled: "the care plan chosen for the shift was cancelled (choose the plan that replaces it on the shift)",
+  care_plan_not_live: "the care plan chosen for the shift wasn't active on the shift's date: it had stopped, or is not yet approved (choose another on the shift)",
 };
 
 /** Why a shift was not invoiced: the server's blocker sentence when there is one, else a short reason. */
@@ -310,6 +314,8 @@ const ISSUE_REASONS: Record<string, string> = {
   deleted: "the invoice was deleted",
   not_a_weekly_invoice: "not a weekly invoice",
   reopened_use_reissue: "it is a disputed invoice under correction — use Re-issue in the invoice list",
+  // Q40: a week's draft for a cancelled plan is held: move its lines to the plan that replaces it, or cancel it.
+  care_plan_cancelled: "its care plan was cancelled — move its shifts to the plan that replaces it, or cancel the draft",
 };
 export function issueReasonText(reason: string | undefined, error?: string | null): string {
   if (reason === "error") return error ? `failed: ${error}` : "failed";

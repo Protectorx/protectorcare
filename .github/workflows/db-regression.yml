@@ -136,6 +136,7 @@ jobs:
             sah_budget_debit_regression.sql \
             shift_care_plan_binding_regression.sql \
             sah_claims_server_regression.sql \
+            live_plans_only_regression.sql \
             screening_gate_regression.sql \
             platform_worker_clearance_regression.sql \
             register_checks_regression.sql \
