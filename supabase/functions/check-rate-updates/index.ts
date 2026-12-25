@@ -213,15 +213,6 @@ serveWithSentry("check-rate-updates", async (req) => {
   // documents for process-email-queue et al. Safe only because this function deploys with
   // verify_jwt = true (pinned in config.toml): the gateway has already verified the JWT
   // signature before the claims are trusted.
-  //
-  // Known stray caller (audit automations-14, 2026-09-26): the protectorcare-ci-test project
-  // (qiktlavddcsrqhprpuku, pg_net 0.20.4) still holds cron job "check_rate_updates_daily" from the
-  // original 20260628001900 migration, which hard-coded the PRODUCTION url. It posts at 19:00 UTC
-  // with only X-Cron-Secret and no Authorization header, so the gateway rejects it
-  // (401 UNAUTHORIZED_NO_AUTH_HEADER) before this code runs; production's own job
-  // (check_rate_updates_daily, vault url + service_role key) runs the same minute and succeeds.
-  // Remedy is operational: unschedule that job in the ci-test project. No in-repo cron needs to
-  // change — prod already calls this function correctly.
   const cronSecretHeader = req.headers.get("X-Cron-Secret") ?? "";
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
   const cronSecret = Deno.env.get("DLQ_CRON_SECRET") ?? ""; // reuse same secret

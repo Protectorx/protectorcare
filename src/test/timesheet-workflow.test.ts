@@ -7,7 +7,7 @@ import { createClient } from "@supabase/supabase-js";
  * (no write policy on worker_timesheets) nor call review_timesheet (staff-gated); staff approve;
  * and a worker cannot see another worker's timesheet.
  *
- * Requires SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY + SUPABASE_ANON_KEY (CI, test project).
+ * Requires SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY + SUPABASE_ANON_KEY (a test project; no CI job sets them).
  */
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "";
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "";

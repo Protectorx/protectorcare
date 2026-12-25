@@ -19,8 +19,9 @@ import { createClient } from "@supabase/supabase-js";
  * a shift / attendance / note owned by EACH worker. Then signs in as each identity
  * (anon-key + JWT) and asserts visibility + write scoping.
  *
- * Requires SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY + SUPABASE_ANON_KEY. CI injects
- * these pointing at a TEST project — never production. Cleans up in afterAll.
+ * Requires SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY + SUPABASE_ANON_KEY, pointing at
+ * a TEST project — never production. No CI job sets them since the test project was
+ * retired (docs/security/ci-security-scanning.md). Cleans up in afterAll.
  */
 
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "";
