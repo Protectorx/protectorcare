@@ -182,6 +182,16 @@ enum End {
     Skipped,
 }
 
+/// A client's contact preference (clients.contact_channel_preference), in words.
+fn contact_preference_words(preference: &str) -> &str {
+    match preference {
+        "sms" => "text message",
+        "phone" => "phone",
+        "written" => "post",
+        other => other,
+    }
+}
+
 /// How one action went.
 enum Did {
     Done,
@@ -372,6 +382,24 @@ async fn act(
                 record(&mut tx, event.id, *action_id, &failed(why)).await?;
                 tx.commit().await?;
                 return Ok(Did::Failed(why.into()));
+            }
+            // A client of the organisation who asked to be contacted another way (by phone or text message) is not
+            // emailed by a workflow either, as transactional mail and campaigns already honour (Q25). Recorded, not
+            // tried again: the preference is the client's answer, not a fault.
+            let (withheld_by,): (Option<String>,) =
+                sqlx::query_as("select public.client_contact_withheld($1, 'email', $2)")
+                    .bind(event.tenant_id)
+                    .bind(to)
+                    .fetch_one(&mut *tx)
+                    .await?;
+            if let Some(preference) = withheld_by {
+                let why = format!(
+                    "not sent: the recipient is a client who asked to be contacted by {}, not by email",
+                    contact_preference_words(&preference)
+                );
+                record(&mut tx, event.id, *action_id, &failed(&why)).await?;
+                tx.commit().await?;
+                return Ok(Did::Failed(why));
             }
             let what = match record_title.or_else(|| record_text(&event.record, "invoice_number")) {
                 Some(about) => format!("{}: {about}", words(trigger)),
