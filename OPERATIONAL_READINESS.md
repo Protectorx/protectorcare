@@ -21,7 +21,9 @@ referenced by the code, with placeholder values and one-line comments:
 VITE_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
 VITE_SUPABASE_PUBLISHABLE_KEY=eyJhbG...                # anon/publishable key — safe in browser
 VITE_SUPABASE_PROJECT_ID=YOUR_PROJECT
-VITE_APP_URL=https://prtcas.com.au
+# The app's own address: https://app.protectorcare.com.au or https://app.prtcas.com.au (the owner sets which is
+# canonical), never the marketing site. Blank for local development; a build fails without it.
+VITE_APP_URL=
 VITE_APP_VERSION=0.1.0
 VITE_CALENDLY_URL=https://calendly.com/your-handle/discovery
 VITE_PAYMENTS_CLIENT_TOKEN=test_xxx                    # Paddle client-side token
@@ -114,6 +116,7 @@ jobs:
           VITE_SUPABASE_URL: https://dummy.supabase.co
           VITE_SUPABASE_PUBLISHABLE_KEY: dummy
           VITE_SUPABASE_PROJECT_ID: dummy
+          VITE_APP_URL: https://app.example.com   # a production build fails without the app's address
 ```
 
 Then in GitHub repo settings → **Branch protection** on `main`: require these
@@ -188,8 +191,8 @@ Disallow: /
 # Sitemap: https://prtcas.com.au/sitemap.xml
 ```
 
-**Verify:** `curl https://prtcas.com.au/robots.txt` returns the
-disallow-all version during beta.
+**Verify:** `curl https://app.protectorcare.com.au/robots.txt` (and the same on
+`app.prtcas.com.au`) returns the disallow-all version during beta.
 
 ---
 
@@ -370,8 +373,8 @@ consumer guarantees acknowledged.
 ## Tier 3 — Production deployment hardening
 
 ### 3.1 Custom domain + HTTPS + HSTS
-**Why:** `prtcas.com.au` needs SSL with HSTS so browsers refuse plain
-HTTP forever.
+**Why:** the app domains, `app.protectorcare.com.au` and `app.prtcas.com.au`,
+need SSL with HSTS so browsers refuse plain HTTP forever.
 
 **Do this** (Vercel-specific given your `vercel.json`):
 1. Add custom domain in Vercel project settings.
@@ -396,7 +399,7 @@ HTTP forever.
 }
 ```
 
-**Verify:** `curl -I https://prtcas.com.au` shows HSTS header;
+**Verify:** `curl -I https://app.protectorcare.com.au` (and `app.prtcas.com.au`) shows HSTS header;
 [securityheaders.com](https://securityheaders.com) gives at least A.
 
 ---

@@ -14,7 +14,21 @@ type Asset = { type: string; fileName: string; source: string };
 type BuildPlugin = { name?: string; generateBundle?: (options: unknown, bundle: Record<string, Asset>) => Promise<void> };
 type ResolvedConfig = { build: { sourcemap?: unknown }; esbuild: { drop?: unknown }; plugins: (BuildPlugin | false)[] };
 type ConfigFn = (env: { mode: string; command: string }) => ResolvedConfig | Promise<ResolvedConfig>;
-const loadViteConfig = async () => (await import(/* @vite-ignore */ VITE_CONFIG) as { default: ConfigFn }).default;
+// A production build needs the app's own address (board task CFG1; src/test/app-url-config.test.ts), so the config
+// is called with one set.
+const loadViteConfig = async (): Promise<ConfigFn> => {
+  const config = (await import(/* @vite-ignore */ VITE_CONFIG) as { default: ConfigFn }).default;
+  return async (env) => {
+    const saved = process.env.VITE_APP_URL;
+    process.env.VITE_APP_URL = "https://app.example.com";
+    try {
+      return await config(env);
+    } finally {
+      if (saved === undefined) delete process.env.VITE_APP_URL;
+      else process.env.VITE_APP_URL = saved;
+    }
+  };
+};
 const kinds = (fs: Finding[]) => fs.map((f) => f.kind);
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const jwt = (payload: object) => `eyJ${"hbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"}.${b64(payload)}.${"s".repeat(43)}`;
