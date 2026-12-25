@@ -19,7 +19,6 @@ const STREAMS: { value: string; label: string }[] = [
   { value: "home_care_disability", label: "Home care — disability" },
   { value: "home_care_aged", label: "Home care — aged" },
   { value: "crisis_accommodation", label: "Crisis accommodation" },
-  { value: "family_day_care", label: "Family day care" },
 ];
 const EMPTYPES: { value: string; label: string }[] = [
   { value: "full_time_part_time", label: "FT / PT" },

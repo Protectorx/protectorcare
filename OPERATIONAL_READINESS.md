@@ -266,8 +266,7 @@ has no retention guarantee, you'll fail an audit.
 **Do this:**
 1. Check what writes to `audit_logs` (grep the codebase).
 2. Confirm there's no cron/job pruning old rows. If there is, push retention
-   to 7 years for NDIS-related tables, 7 years for childcare, 7 years for
-   payroll.
+   to 7 years for NDIS-related tables and 7 years for payroll.
 3. Move cold rows to a partitioned archive table monthly (size discipline).
 4. Document the retention policy in `docs/compliance/audit-retention.md`.
 
@@ -335,26 +334,7 @@ break it.
 
 ---
 
-### 2.3 Childcare (CCS) — provider entry point readiness
-**Why:** `supabase/functions/submit-ccs-claims/` is currently a stub (we
-patched the parse error; the actual CCS B2G integration is a TODO). You can't
-claim CCS for customers until it's wired.
-
-**Do this** (if childcare is in your launch scope):
-1. Register as a CCS software developer with Services Australia.
-2. Obtain PRODA credentials, implement device activation (already has
-   `proda-activate-device` function).
-3. Implement the SessionReport submission per CCSS Provider Entry Point
-   schema — the TODO in `submit-ccs-claims/index.ts` outlines the steps.
-4. Build the error-mapping back to queue rows.
-5. Test in CCSS test environment before going live.
-
-**Verify:** End-to-end test: enqueue → submit → receive accept/reject →
-mark queue row appropriately.
-
----
-
-### 2.4 Australian Consumer Law + GST
+### 2.3 Australian Consumer Law + GST
 **Why:** $149/month plans need GST handled, refund policy stated, and ACL
 consumer guarantees acknowledged.
 

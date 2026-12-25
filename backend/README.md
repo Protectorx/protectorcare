@@ -526,11 +526,6 @@ Before switching it on:
   - **Not yet, so this does not happen on this stack:** `proda-refresh-keys` (PRODA device keys lapse and
     claims stop), `dlq-processor` (failed automation events are not retried; it calls the `agent-trigger`
     function, which is not ported), `refresh-tenant-email-domains`.
-  - **Gone with its segment:** `childcare-compliance-daily-checks`. The childcare (early learning) segment
-    was removed from the product on 2026-12-07; migration `20261207090000` unschedules the job and switches
-    the segment off for every organisation, and `20261207100000` removes its tables, its functions, its
-    columns on shared tables and its settings (irreversible once applied: the data goes with the tables).
-    Onboarding no longer accepts `care.childcare`.
   - **Deliberately not ported as it stands:** `run-scheduled-reports`. It reads any table a saved report
     names, with the service's rights and only a tenant filter (and the column list is passed through as
     written, which lets it reach related tables with no filter at all), and emails the rows to whatever

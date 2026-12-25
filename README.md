@@ -1,6 +1,6 @@
 # ProtectorCare
 
-> All-in-one care operations platform for Australian NDIS, Aged Care, and Early Learning providers. Compliance-first shift management, rostering, invoicing, payroll, family/auditor portals, and an event-bus-driven automation layer.
+> All-in-one care operations platform for Australian NDIS and Aged Care providers. Compliance-first shift management, rostering, invoicing, payroll, family/auditor portals, and an event-bus-driven automation layer.
 
 App: https://app.protectorcare.com.au and https://app.prtcas.com.au (the owner sets which is canonical). The
 marketing site, https://prtcas.com.au, is a separate project: never point the app's links at it.

@@ -470,15 +470,11 @@ begin
   if v_n < 200 then
     insert into ex_fail values (format('[A3 only %s server-only action names probed]', v_n));
   end if;
-  -- the names client writers share with server code stay writable (migrateMutation, data-transfer, RosteringTab)
-  foreach v_a in array array['created', 'updated', 'deleted', 'upserted', 'data_import', 'childcare_rostering_override'] loop
+  -- the names client writers share with server code stay writable (migrateMutation, data-transfer)
+  foreach v_a in array array['created', 'updated', 'deleted', 'upserted', 'data_import'] loop
     perform pg_temp.ex_check('A5 log shared ' || v_a || ' as manager_a',
       pg_temp.ex_try('authenticated', v_mgr, format(v_ins, pg_temp.ex_id('ta'), v_mgr, v_a, 'clients', pg_temp.ex_id('client_a'), '{}')), 'rows:1');
   end loop;
-  -- RosteringTab's override row (entity_id null)
-  perform pg_temp.ex_check('A5 RosteringTab override row as manager_a',
-    pg_temp.ex_try('authenticated', v_mgr, format(v_ins, pg_temp.ex_id('ta'), v_mgr, 'childcare_rostering_override', 'roster_template_shifts', null,
-      '{"justification": "EX", "note": "Template shift override"}')), 'rows:1');
   -- the offline replay (src/lib/offline/sync-engine.ts syncAuditLogs): one multi-row insert of the signed-in user's
   -- own queued rows, with their queued created_at and the names enqueueWrite gives them (`${action}_${table}`,
   -- src/lib/offline/sync-queue.ts: NotesTab's insert_client_notes, ShiftCompletionWizard's update_client_shifts)
@@ -525,7 +521,7 @@ begin
             'gi'))[1] a
             from pg_proc p where p.prosecdef and p.prosrc ~* 'audit_logs') x
    where not (x.a = any (public.audit_server_only_actions()))
-     and x.a not in ('created', 'updated', 'deleted', 'upserted', 'data_import', 'childcare_rostering_override');
+     and x.a not in ('created', 'updated', 'deleted', 'upserted', 'data_import');
   if v_txt is not null then
     insert into ex_fail values ('[A8 definer functions insert audit actions the constant does not list: ' || v_txt || ']');
   end if;
@@ -640,7 +636,7 @@ begin
   select string_agg(x, ', ') into v_txt
     from unnest(array['approved', 'audit_completed', 'auditor_viewed', 'auto_escalated', 'auto_onboard', 'bank_statement_imported',
       'basiq_disconnected', 'basiq_sync_completed', 'basiq_sync_failed', 'campaign_engagement', 'change_request_created', 'check_in',
-      'childcare_rostering_override', 'completed', 'completed_shift', 'compliance_override', 'confirmed', 'coordination_billed',
+      'completed', 'completed_shift', 'compliance_override', 'confirmed', 'coordination_billed',
       'coordinator_session_billed', 'created', 'data_export', 'data_import', 'declared_registered', 'declared_under_umbrella',
       'deleted', 'disable', 'eco_applied', 'enable', 'family_notified', 'funding_committed', 'funding_initialized', 'funding_spent',
       'geofence_violation', 'message_sent', 'pos_stock_deduction', 'processed', 'qualify_lead', 'reconciliation_matched',

@@ -27,15 +27,16 @@
 -- employee, so with a2 open the staff personas' 881 K0 and 890 K3 inserts were refused 'u' instead of writing. No
 -- letter changed.
 --
--- HAND EDIT (20261207100000_childcare_schema_removed; the generator is not in the repository): the childcare segment's
--- tables are gone, so their fixture rows, their probes (274 of them: 4245 probes = 67920 runs remain; the coverage
--- figures in the generator's report below are from before) and their entries in the list of covered relations were
--- taken out, as were the guardian_id column of the invoices fixtures and the probes that re-pointed guardian_id.
--- Tenants A and B no longer have the childcare capability. Nine client_shifts probes (1023-1031, the upserts) had
--- been answered 'c' by the childcare rostering check for every persona it reached; with that trigger gone each shows
--- what the access rules themselves do: a refusal for everyone outside the row's own tenant (r, y, t or x), and a
--- write only by tenant B's own manager and administrator on tenant B's own row. The base write of
--- rate_update_subscriptions adds the aged-care subsidy source where it added the childcare one.
+-- HAND EDIT (20261207100000; the generator is not in the repository): the tables of a segment the product no longer
+-- has are gone, so their fixture rows, their probes (274 of them: 4245 probes = 67920 runs remain; the coverage figures
+-- in the generator's report below are from before) and their entries in the list of covered relations were taken out,
+-- as were the guardian_id column of the invoices fixtures and the probes that re-pointed guardian_id. Nine
+-- client_shifts probes (1023-1031, the upserts) had been answered 'c' by that segment's rostering check for every
+-- persona it reached; with that trigger gone each shows what the access rules themselves do: a refusal for everyone
+-- outside the row's own tenant (r, y, t or x), and a write only by tenant B's own manager and administrator on tenant
+-- B's own row. The base write of rate_update_subscriptions adds the aged-care subsidy source.
+-- HAND EDIT (20261225110300, CHC1): the regulatory_notifications probes write an NDIS Commission notification for the
+-- NDIS program (the only regulator and program values they named before are no longer allowed).
 --
 -- HAND EDIT (20261217150000_worker_scope_exempts_only_office_readers; the generator is not in the repository): the
 -- worker-scoped policies no longer exempt every login without a linked employees row, only logins with no profile
@@ -2456,9 +2457,9 @@ insert into mx_row values
   ('public.referrals', 'a', array['id', 'tenant_id', 'job_position_id', 'referred_by', 'candidate_name', 'client_id']::text[], array['¤634¤', '¤5¤', '¤76¤', '¤77¤', '''mx-9ad6207831''::text', '¤21¤']::text[], false),
   ('public.referrals', 'a2', array['id', 'tenant_id', 'job_position_id', 'referred_by', 'candidate_name', 'client_id']::text[], array['¤635¤', '¤5¤', '¤79¤', '¤80¤', '''mx-238d8827e3''::text', '¤23¤']::text[], false),
   ('public.referrals', 'b', array['id', 'tenant_id', 'job_position_id', 'referred_by', 'candidate_name', 'client_id']::text[], array['¤636¤', '¤10¤', '¤82¤', '¤83¤', '''mx-79d6a81663''::text', '¤25¤']::text[], false),
-  ('public.regulatory_notifications', 'a', array['id', 'tenant_id', 'incident_id', 'client_id', 'regulator', 'program', 'priority', 'due_at']::text[], array['¤637¤', '¤5¤', '¤458¤', '¤21¤', '''acecqa''::text', '''childcare''::text', '1::smallint', '(now() + interval ''8 minutes'')']::text[], false),
-  ('public.regulatory_notifications', 'a2', array['id', 'tenant_id', 'incident_id', 'client_id', 'regulator', 'program', 'priority', 'due_at']::text[], array['¤638¤', '¤5¤', '¤459¤', '¤23¤', '''acecqa''::text', '''childcare''::text', '1::smallint', '(now() + interval ''8 minutes'')']::text[], false),
-  ('public.regulatory_notifications', 'b', array['id', 'tenant_id', 'incident_id', 'client_id', 'regulator', 'program', 'priority', 'due_at']::text[], array['¤639¤', '¤10¤', '¤460¤', '¤25¤', '''acecqa''::text', '''childcare''::text', '1::smallint', '(now() + interval ''8 minutes'')']::text[], false),
+  ('public.regulatory_notifications', 'a', array['id', 'tenant_id', 'incident_id', 'client_id', 'regulator', 'program', 'priority', 'due_at']::text[], array['¤637¤', '¤5¤', '¤458¤', '¤21¤', '''ndis_commission''::text', '''ndis''::text', '1::smallint', '(now() + interval ''8 minutes'')']::text[], false),
+  ('public.regulatory_notifications', 'a2', array['id', 'tenant_id', 'incident_id', 'client_id', 'regulator', 'program', 'priority', 'due_at']::text[], array['¤638¤', '¤5¤', '¤459¤', '¤23¤', '''ndis_commission''::text', '''ndis''::text', '1::smallint', '(now() + interval ''8 minutes'')']::text[], false),
+  ('public.regulatory_notifications', 'b', array['id', 'tenant_id', 'incident_id', 'client_id', 'regulator', 'program', 'priority', 'due_at']::text[], array['¤639¤', '¤10¤', '¤460¤', '¤25¤', '''ndis_commission''::text', '''ndis''::text', '1::smallint', '(now() + interval ''8 minutes'')']::text[], false),
   ('public.rental_orders', 'a', array['id', 'tenant_id', 'partner_id', 'product_id', 'order_number']::text[], array['¤640¤', '¤5¤', '¤161¤', '¤146¤', '''mx-8509f6e8e3''::text']::text[], false),
   ('public.rental_orders', 'a2', array['id', 'tenant_id', 'partner_id', 'product_id', 'order_number']::text[], array['¤641¤', '¤5¤', '¤163¤', '¤148¤', '''mx-6442c133c0''::text']::text[], false),
   ('public.rental_orders', 'b', array['id', 'tenant_id', 'partner_id', 'product_id', 'order_number']::text[], array['¤642¤', '¤10¤', '¤165¤', '¤150¤', '''mx-44ab91e7cf''::text']::text[], false),
@@ -2954,7 +2955,7 @@ insert into mx_row values
   ('public.reconciliations', 'p', array['id', 'tenant_id', 'bank_transaction_id', 'linked_invoice_id', 'linked_payment_id', 'created_by']::text[], array['¤1135¤', '¤5¤', '¤136¤', '¤137¤', '¤138¤', 'auth.uid()']::text[], false),
   ('public.record_messages', 'p', array['id', 'tenant_id', 'body', 'author_id', 'entity_type', 'entity_id']::text[], array['¤1136¤', '¤5¤', '''mx-9596baf6e9''::text', 'auth.uid()', '''care_plan''::text', '¤8¤']::text[], false),
   ('public.referrals', 'p', array['id', 'tenant_id', 'job_position_id', 'referred_by', 'candidate_name', 'client_id']::text[], array['¤1137¤', '¤5¤', '¤79¤', '¤80¤', '''mx-ce638bed1c''::text', '¤23¤']::text[], false),
-  ('public.regulatory_notifications', 'p', array['id', 'tenant_id', 'incident_id', 'client_id', 'regulator', 'program', 'priority', 'due_at', 'submitted_by']::text[], array['¤1138¤', '¤5¤', '¤459¤', '¤23¤', '''acecqa''::text', '''childcare''::text', '1::smallint', '(now() + interval ''8 minutes'')', 'auth.uid()']::text[], false),
+  ('public.regulatory_notifications', 'p', array['id', 'tenant_id', 'incident_id', 'client_id', 'regulator', 'program', 'priority', 'due_at', 'submitted_by']::text[], array['¤1138¤', '¤5¤', '¤459¤', '¤23¤', '''ndis_commission''::text', '''ndis''::text', '1::smallint', '(now() + interval ''8 minutes'')', 'auth.uid()']::text[], false),
   ('public.rental_orders', 'p', array['id', 'tenant_id', 'partner_id', 'product_id', 'order_number', 'created_by']::text[], array['¤1139¤', '¤5¤', '¤163¤', '¤148¤', '''mx-a441d716eb''::text', 'auth.uid()']::text[], false),
   ('public.reorder_rules', 'p', array['id', 'tenant_id', 'product_id', 'vendor_id']::text[], array['¤1140¤', '¤5¤', '¤148¤', '¤163¤']::text[], false),
   ('public.repair_orders', 'p', array['id', 'tenant_id', 'partner_id', 'product_id', 'order_number', 'assigned_to', 'created_by']::text[], array['¤1141¤', '¤5¤', '¤163¤', '¤148¤', '''mx-1a754f6248''::text', 'auth.uid()', 'auth.uid()']::text[], false),
@@ -2975,7 +2976,7 @@ insert into mx_row values
   ('public.sales_orders', 'p', array['id', 'tenant_id', 'contact_id', 'order_number', 'created_by', 'partner_id', 'invoice_id', 'deal_id']::text[], array['¤1156¤', '¤5¤', '¤363¤', '''mx-73347ad5f5''::text', 'auth.uid()', '¤163¤', '¤137¤', '¤185¤']::text[], false),
   ('public.saved_dashboards', 'p', array['id', 'tenant_id', 'name', 'created_by']::text[], array['¤1157¤', '¤5¤', '''mx-4aadcf0afc''::text', 'auth.uid()']::text[], false),
   ('public.sc_recommendations', 'p', array['id', 'tenant_id', 'coordinator_id', 'participant_id', 'service_type', 'options', 'options_reasoning', 'entity_id', 'audit_reviewed_by']::text[], array['¤1158¤', '¤5¤', 'auth.uid()', '¤23¤', '''mx-b28500133f''::text', '''[{"provider_id": "mx-p1"}, {"provider_id": "mx-p2"}, {"provider_id": "mx-p3"}]''::jsonb', 'repeat(''x'', 60)', '¤173¤', 'auth.uid()']::text[], false),
-  ('public.schads_pay_rates', 'p', array['id', 'tenant_id', 'classification_level', 'pay_point', 'description', 'base_hourly_rate', 'effective_from', 'stream', 'employment_type']::text[], array['¤1159¤', '¤5¤', '850078386::integer', '742766165::integer', '''mx-da869e98cb''::text', '1::numeric(10,2)', '(current_date + 36)', '''family_day_care''::text', '''full_time_part_time''::text']::text[], false),
+  ('public.schads_pay_rates', 'p', array['id', 'tenant_id', 'classification_level', 'pay_point', 'description', 'base_hourly_rate', 'effective_from', 'stream', 'employment_type']::text[], array['¤1159¤', '¤5¤', '850078386::integer', '742766165::integer', '''mx-da869e98cb''::text', '1::numeric(10,2)', '(current_date + 36)', '''sacs''::text', '''full_time_part_time''::text']::text[], false),
   ('public.schads_worker_mapping', 'p', array['id', 'tenant_id', 'employee_id', 'confirmed_by']::text[], array['¤1160¤', '¤5¤', '¤80¤', 'auth.uid()']::text[], false),
   ('public.scheduled_jobs', 'p', array['id', 'tenant_id', 'job_type']::text[], array['¤1161¤', '¤5¤', '''mx-75eb0592b0''::text']::text[], false),
   ('public.screening_records', 'p', array['id', 'tenant_id', 'employee_id', 'state', 'verified_by']::text[], array['¤1162¤', '¤5¤', '¤80¤', '''cleared''::text', 'auth.uid()']::text[], false),

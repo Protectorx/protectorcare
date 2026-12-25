@@ -59,8 +59,8 @@ async fn a_new_login_creates_its_organisation() {
     let a = account(&admin).await;
     let bearer = token(&state, &a).await;
     let name = unique("Acme Care & Support");
-    let body = json!({ "company_name": name, "full_name": "Ada Owner", "selected_capabilities": ["care.ndis", "care.childcare"] });
-    // (childcare is no longer a segment: asking for it is asking for nothing)
+    let body = json!({ "company_name": name, "full_name": "Ada Owner", "selected_capabilities": ["care.ndis", "care.unknown"] });
+    // (an unknown segment is asking for nothing)
     let (status, out) = onboard(&state, Some(&bearer), body).await;
     assert_eq!(status, StatusCode::OK, "{out}");
     assert_eq!(out["success"], true);
@@ -189,7 +189,7 @@ async fn each_plan_gets_its_own_entitlements_and_enterprise_is_never_self_served
         let body = json!({
             "company_name": unique("Plan Test"),
             "plan": asked,
-            "selected_capabilities": ["care.ndis", "care.aged_care", "care.childcare", "not.a.segment"],
+            "selected_capabilities": ["care.ndis", "care.aged_care", "not.a.segment"],
         });
         let (status, out) = onboard(&state, Some(&bearer), body).await;
         assert_eq!(status, StatusCode::OK, "{asked}: {out}");

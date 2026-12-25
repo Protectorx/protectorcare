@@ -63,10 +63,6 @@ After Flow 1 approves a care plan, the `buyer` agent already fires on `care_plan
 - Each qualification cert → `extract-qualification` runs OCR, AI extracts issuer / type / expiry, writes row in `pending_review`.
 - The existing `OnboardingReviewDrawer.tsx` admin queue picks them up — the form is now pre-filled instead of empty.
 
-## Flow 5 — Childcare / Early Learning
-
-Same shape as Flow 1: the uploaded document is a CCS plan / enrolment doc instead of an NDIS care plan. CarePlanUpload's `segment` prop already accepts the type — we'll add `"childcare"` + a slightly different extraction prompt that targets CCS-specific fields.
-
 ## The "learns over time" piece
 
 After every admin approve/reject in any of the four flows:
@@ -95,9 +91,8 @@ Once a flow has accumulated > 50 approvals at > 95% approve rate, a cron job can
 ## Risks / things to be careful about
 
 - **Care plan extraction is non-deterministic.** Two uploads of the same plan can produce slightly different extracted goals. The review queue must show the source PDF alongside the extracted rows so an admin can spot drift.
-- **Roster auto-allocation can violate compliance.** The existing `useCanRosterEducator` regulatory check must run BEFORE writing the pending-review shift, not just at admin-confirm time, otherwise the admin queue fills with shifts that can never be approved.
+- **Roster auto-allocation can violate compliance.** The roster's compliance checks must run BEFORE writing the pending-review shift, not just at admin-confirm time, otherwise the admin queue fills with shifts that can never be approved.
 - **Invoice auto-generation must respect funding-bucket caps.** Funding bucket exhausted → invoice waits or splits. This is the engine logic that's hardest to get right.
-- **Childcare CCS is separately regulated.** ACECQA, NQF, CCS payment rules. The extraction prompt and the post-approval workflow must call into the existing `regulatory-router` paths, not bypass them.
 - **AI cost.** Every extraction is a Lovable AI call. With per-tenant rate limits already in place, this is bounded, but we should track `agent_usage_logs.cost` per tenant to spot runaway tenants.
 
 ## What this PR ships

@@ -31,8 +31,7 @@ describe("segment vocabulary", () => {
     expect(DEFAULT_SEGMENT).toBe("ndis");
     expect(isSegment("ndis")).toBe(true);
     expect(isSegment("aged_care")).toBe(true);
-    expect(isSegment("childcare")).toBe(false);
-    expect(isSegment("early_learning")).toBe(false);
+    expect(isSegment("respite")).toBe(false);
   });
 
   it("normalises every spelling of aged care the schema and AI extraction emit", () => {
@@ -44,8 +43,7 @@ describe("segment vocabulary", () => {
   });
 
   it("returns null (never guesses) for unknown or non-string input", () => {
-    expect(normalizeSegment("early_learning")).toBeNull();
-    expect(normalizeSegment("childcare")).toBeNull();
+    expect(normalizeSegment("respite")).toBeNull();
     expect(normalizeSegment("")).toBeNull();
     expect(normalizeSegment(null)).toBeNull();
     expect(normalizeSegment(undefined)).toBeNull();
@@ -69,7 +67,7 @@ describe("segmentOf", () => {
     expect(segmentOf(null)).toBe("ndis");
     expect(segmentOf(undefined)).toBe("ndis");
     expect(segmentOf({})).toBe("ndis");
-    expect(segmentOf({ segment: "early_learning" })).toBe("ndis");
+    expect(segmentOf({ segment: "respite" })).toBe("ndis");
     expect(segmentOf("")).toBe("ndis");
   });
 

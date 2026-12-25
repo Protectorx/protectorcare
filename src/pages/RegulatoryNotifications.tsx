@@ -22,7 +22,7 @@ type RegNotif = {
   id: string;
   incident_id: string;
   client_id: string | null;
-  regulator: "acecqa" | "ndis_commission" | "sirs" | "acqsc";
+  regulator: "ndis_commission" | "sirs" | "acqsc";
   /** Stored programme; older rows may hold values for programmes no longer offered. */
   program: string;
   priority: 1 | 2;
@@ -37,7 +37,6 @@ type RegNotif = {
 };
 
 const REGULATOR_LABEL: Record<RegNotif["regulator"], string> = {
-  acecqa: "ACECQA", // kept so rows already stored for this regulator still show a label
   ndis_commission: "NDIS Commission",
   sirs: "SIRS (Aged Care)",
   acqsc: "ACQSC (Aged Care)",

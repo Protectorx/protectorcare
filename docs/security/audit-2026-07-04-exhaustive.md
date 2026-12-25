@@ -15,7 +15,7 @@ ProtectorCare is a large, mostly coherent Vite/React/Supabase SaaS with strong t
 **Primary launch risks** are not wiring bugs but **government-integration stubs presented as operational flows**:
 
 1. **NDIS PRODA live claim submission** is intentionally blocked (`vendor_registration_required`).
-2. **CCSS childcare claim submission** is intentionally blocked (same gate).
+2. (A second government claim submission, for a module removed from the product on 2026-12-07.)
 3. **Beam super clearing** records `manual_pending` server-side but the client adapter **always reports `submitted`**, causing false success toasts and DB status drift.
 4. **Marketing modules** (`email-marketing`, `sms-marketing`, `social-marketing`) are registry-`installed` and fully routed, but pages show `StubBanner` — no outbound send/publish.
 
@@ -29,10 +29,9 @@ Secondary systemic issues: **module dependency chains are only enforced at App S
 |----------|-------|-----------|---------------|-----|
 | **BLOCKER** | Super batch falsely reported as submitted | `src/lib/super-provider-adapter.ts:66-70` | Edge fn returns `status: "manual_pending"` (`supabase/functions/submit-super-batch/index.ts:203-204,251-256`) but `BeamAdapter` hardcodes `status: "submitted"`. `SuperBatchManager` success toast (`src/components/finance/SuperBatchManager.tsx:72-73`) fires; finance staff believe super is lodged when it is not. | Map `data.status` from invoke response; treat `manual_pending` as non-success; surface explicit manual-lodgement UX. |
 | **BLOCKER** | NDIS PRODA live submission not implemented | `supabase/functions/submit-proda-claims/index.ts:216-248`, `377-393` | Handler mints token then **always** returns HTTP 412 `vendor_registration_required`; `submitClaimsToNdis()` throws if called. UI can show success wording when `submitted_count=0` (`src/components/client-management/NDISClaimsManager.tsx:185`). | Wire NDIA B2B endpoint or gate UI submit button until live; fix success toast to require `submitted_count > 0`. |
-| **BLOCKER** | CCSS live submission not implemented | `supabase/functions/submit-ccs-claims/index.ts:148-178` | Pending claims never leave queue; returns 412 `vendor_registration_required`. Childcare Billing exposes Submit actions (`src/pages/ChildcareBilling.tsx:158-226`). | Complete CCSS B2G signing/submit or disable submit CTA with integration-status banner. |
 | **HIGH** | Duplicate super batch rows on submit | `src/lib/super-provider-adapter.ts:138-157` + `supabase/functions/submit-super-batch/index.ts:211-226` | Client inserts `super_batches` draft, then edge fn inserts **another** batch for same payroll run (idempotency key only on edge path). Reconciliation/reporting sees orphan drafts. | Single writer: either client-only draft + edge update, or edge-only insert; delete redundant client insert. |
 | **HIGH** | Marketing modules marked `installed` but non-functional | `src/lib/modules.ts:83-86`, `src/pages/EmailMarketing.tsx:43`, `src/pages/SmsMarketing.tsx:84`, `src/pages/SocialMarketing.tsx:94` | App Store/sidebar sell “Email/SMS/Social Campaigns” as installed modules; pages explicitly state nothing is sent/published. Misleading for paid tiers. | Set registry `status: "coming_soon"` or `available`, or implement send/publish pipelines. |
-| **HIGH** | Module dependencies not enforced at route level | `src/components/ProtectedRoute.tsx:134-137`, `src/lib/modules.ts:51-58,106-107` | `resolveDependencies()` only used in App Store install (`src/pages/AppStore.tsx:101-108`). User can enable `childcare-billing` without `childcare`, `agents` without `ai`, `payroll` without `hr` via direct DB/API. Partial mitigation: `ChildcareBilling` checks capabilities (`src/pages/ChildcareBilling.tsx:86-97`). | In `ProtectedRoute` or `isModuleEnabled`, require transitive deps from `resolveDependencies()`. |
+| **HIGH** | Module dependencies not enforced at route level | `src/components/ProtectedRoute.tsx:134-137`, `src/lib/modules.ts:51-58,106-107` | `resolveDependencies()` only used in App Store install (`src/pages/AppStore.tsx:101-108`). User can enable `agents` without `ai`, `payroll` without `hr` via direct DB/API. | In `ProtectedRoute` or `isModuleEnabled`, require transitive deps from `resolveDependencies()`. |
 | **HIGH** | Cross-tenant RLS tests skipped in CI | `src/test/cross-tenant-rls.test.ts:34-39`, `.github/workflows/ci.yml:25-26` | 6 cross-tenant boundary tests never run without Supabase secrets. Regressions in RLS policies undetected pre-merge. | Add CI job with test Supabase project secrets; fail PR if skipped. |
 | **HIGH** | Widespread Supabase query errors swallowed | e.g. `src/hooks/use-tenant-modules.ts:22-27`, `src/pages/EmailMarketing.tsx:26-27`, `src/pages/Timesheets.tsx:50-55`, `src/pages/Approvals.tsx:26-28` | `error` destructured but never checked; returns `undefined` → empty tables, no error state. Masks auth/RLS failures as “no data”. | `if (error) throw error` in all queryFns; add error boundaries/toasts. |
 | **MED** | PRODA success toast on zero submissions | `src/components/client-management/NDISClaimsManager.tsx:174-186` | Checks `data.ok === false` but 412 responses may surface via `error`; on partial path shows “X/Y submitted” when Y=0. | Handle 412/`vendor_registration_required`; toast.info/warn instead of success. |
@@ -44,7 +43,6 @@ Secondary systemic issues: **module dependency chains are only enforced at App S
 | **MED** | `sales-agent` status `available` but fully routed | `src/lib/modules.ts:87`, `src/App.tsx:311` | Module installable and reachable; inconsistent with “available” semantics vs `installed`. | Align status or add `ModuleComingSoon` gating for `available`. |
 | **MED** | Super batch client update ignores `manual_pending` | `src/lib/super-provider-adapter.ts:180-182` | Maps only `submitted`/`failed`; edge `manual_pending` coerced to `failed` or wrong branch after adapter bug fixed. | Extend status enum + UI badges for `manual_pending`. |
 | **MED** | Beam API stub documented but adapter name implies live | `supabase/functions/submit-super-batch/index.ts:197-198`, `src/lib/super-provider-adapter.ts:36-37` | `BEAM_API_KEY` unused; provider labeled “beam” in UI. | Rename provider to `manual` default; hide Beam until implemented. |
-| **MED** | CCSS private key upload UI missing | `src/pages/ChildcareBilling.tsx:620` | TODO references `ccss_set_private_key`; credential setup incomplete without manual SQL/admin. | Build key-upload UI calling secure RPC/edge endpoint. |
 | **MED** | DD authorisation not integrated with Basiq | `supabase/functions/record-dd-authorisation/index.ts:7` | Direct-debit auth recorded locally only. | Wire Basiq `debit_request` or mark feature preview. |
 | **LOW** | `dev_bypass=true` skips all auth/module gates (dev only) | `src/components/ProtectedRoute.tsx:17-22,62-64` | Intentional demo mode; disabled in prod (`import.meta.env.PROD`). Document for sales demos. | None required; ensure prod builds never honor bypass. |
 | **LOW** | Coming-soon modules in Operations bundle | `src/lib/modules.ts:163` (`discuss` in APP_BUNDLES) | Bundle advertises Team Chat which is `coming_soon`. | Remove from bundle or mark bundle caveat. |
@@ -62,7 +60,6 @@ Secondary systemic issues: **module dependency chains are only enforced at App S
 | Feature | Registry status | Evidence | User-visible behavior |
 |---------|-----------------|----------|------------------------|
 | NDIS PRODA live claim submit | `installed` (Client Management) | `submit-proda-claims` returns 412; `submitClaimsToNdis` not implemented | Claims queued; manual submission |
-| CCSS childcare claim submit | `installed` (Childcare Billing) | `submit-ccs-claims` returns 412 | Claims stay pending |
 | Beam super clearing house | `installed` (Payroll) | `submit-super-batch` → `manual_pending` | Batch recorded, not lodged |
 | Email campaign delivery | `installed` | `EmailMarketing.tsx` StubBanner | Drafts only |
 | SMS campaign delivery | `installed` | `SmsMarketing.tsx` StubBanner | Drafts stored in `email_campaigns` with `[SMS]` prefix |
@@ -70,7 +67,6 @@ Secondary systemic issues: **module dependency chains are only enforced at App S
 | Team Chat (`discuss`) | `coming_soon` | Route → `ModulePlaceholder` | Placeholder UI |
 | Knowledge Base | `coming_soon` | Route → `ModulePlaceholder` | Placeholder UI |
 | Helpdesk | `coming_soon` | Route → `ModulePlaceholder` | Placeholder UI |
-| CCSS private key upload UI | partial backend | `ChildcareBilling.tsx:620` TODO | Manual/ops setup |
 | Basiq direct-debit authorisation | partial | `record-dd-authorisation` TODO | Local record only |
 | NDIS price lookup in display formatter | partial | `src/lib/display-format.ts:31` TODO | Hardcoded/fallback pricing |
 | Duffel flights integration | edge fn exists, unused | `supabase/functions/duffel-flights/` | Dead code for care SaaS |
@@ -83,7 +79,6 @@ Secondary systemic issues: **module dependency chains are only enforced at App S
 | Chain | Declared in `modules.ts` | Enforced at install | Enforced at route | Runtime fallback |
 |-------|-------------------------|---------------------|-------------------|------------------|
 | Worker Portal → Client Management | ✅ `dependencies: ["client-management"]` | ✅ App Store | ⚠️ Worker route gates `moduleId="client-management"` not `worker-portal` | Works if CM enabled |
-| Childcare Billing → Childcare | ✅ | ✅ | ⚠️ Route checks `childcare-billing` module only | ✅ `useTenantCapabilities` blocks UI |
 | AI Agents → AI Assistant | ✅ | ✅ | ❌ | Agents page loads without AI module |
 | Sales Agent → CRM + Agents | ✅ | ✅ | ❌ | Route active when installed |
 | Payroll → HR | ✅ | ✅ | ❌ | Payroll may run without HR data |
@@ -103,7 +98,7 @@ All `supabase.functions.invoke()` and `/functions/v1/*` fetch targets resolve to
 
 ### Edge functions deployed but not invoked from frontend (expected: cron/webhooks)
 
-`auth-email-hook`, `auto-reorder`, `bulk-upload-compliance`, `check-rate-updates`, `childcare-compliance-daily-checks`, `duffel-flights`, `handle-email-suppression`, `health`, `payments-webhook`, `preview-transactional-email`, `process-email-queue`, `qualification-expiry-reminders`, `record-dd-authorisation`, `security-scan`, `agent-trigger`, `dlq-processor`, etc.
+`auth-email-hook`, `auto-reorder`, `bulk-upload-compliance`, `check-rate-updates`, `duffel-flights`, `handle-email-suppression`, `health`, `payments-webhook`, `preview-transactional-email`, `process-email-queue`, `qualification-expiry-reminders`, `record-dd-authorisation`, `security-scan`, `agent-trigger`, `dlq-processor`, etc.
 
 ### SPA 404 root causes (resolved)
 
@@ -122,7 +117,7 @@ All `supabase.functions.invoke()` and `/functions/v1/*` fetch targets resolve to
 - **277 tables** tracked across migrations; bulk RLS enablement in early migrations (`20260309131104_*`, `20260408100543_*`) with per-table policies in follow-ups.
 - Recent hardening migrations present: `20260628000400_lock_tenant_creation.sql`, `20260628000800_revoke_dangerous_security_definer_grants.sql`, `20260630000200_portal_tenant_isolation.sql`, `20260703000000_revoke_worker_mobile_issue_session_anon.sql`.
 - **`tenant_modules` RLS** (`20260308125952_*:169-174`) scopes reads to user's tenant — mitigates App Store query omission.
-- **Integration tests** for RLS (`cross-tenant-rls`, `family-portal-childcare`, `worker-mobile-auth`, `compliance-access-tokens`) **skipped without secrets** — treat RLS as unverified in CI.
+- **Integration tests** for RLS (`cross-tenant-rls`, `worker-mobile-auth`, `compliance-access-tokens`) **skipped without secrets** — treat RLS as unverified in CI.
 
 ---
 
@@ -148,7 +143,7 @@ All `supabase.functions.invoke()` and `/functions/v1/*` fetch targets resolve to
 ## Recommended Fix Order
 
 1. **Super batch status mapping** (BLOCKER — compliance/legal exposure)  
-2. **NDIS/CCSS UI gating + honest messaging** (BLOCKER — customer trust)  
+2. **NDIS UI gating + honest messaging** (BLOCKER — customer trust)  
 3. **Marketing module registry honesty or implementation** (HIGH — sales accuracy)  
 4. **Route-level dependency enforcement** (HIGH — modular integrity)  
 5. **Query error handling sweep** (HIGH — operability)  
