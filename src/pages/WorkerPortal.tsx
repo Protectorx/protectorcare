@@ -55,7 +55,7 @@ import PreShiftComplianceDialog from "@/components/compliance/PreShiftCompliance
 import { ClientAlertsPanel } from "@/components/clients/ClientAlertsPanel";
 import MessagingCenter from "@/components/MessagingCenter";
 import MessagingLauncher from "@/components/MessagingLauncher";
-import { checkGeofence, logGeofenceViolation } from "@/lib/geofence-engine";
+import { checkShiftGeofence, logGeofenceViolation } from "@/lib/geofence-engine";
 import { hasBlockingExpiredDocuments } from "@/lib/document-compliance";
 import { withinShiftWindow } from "@/lib/worker-mobile";
 import WorkerSupportTickets from "@/components/WorkerSupportTickets";
@@ -898,8 +898,9 @@ export default function WorkerPortal() {
       const loc = await getLocation();
       if (!loc) throw new Error("Location access is required for check-in. Please enable GPS.");
 
-      // 1. Geofence check
-      const geoResult = await checkGeofence(clientId, loc.lat, loc.lng);
+      // 1. Geofence check, on the participant's pin (not for a shift held away from it, #182; the location is
+      // still recorded).
+      const geoResult = await checkShiftGeofence(sh, clientId, loc.lat, loc.lng);
       if (!geoResult.allowed) {
         await logGeofenceViolation(
           tenantId!, user!.id, shiftId || null, currentEmployee.id,

@@ -89,7 +89,7 @@ export function workerMobileError(e: unknown): string {
   if (msg.startsWith("checked_in_elsewhere:")) {
     return `You're still checked in to another shift (${msg.slice("checked_in_elsewhere:".length)}). Clock out of it first, or ask the office to close it.`;
   }
-  if (msg === "location_required") return "Turn on location to check in — this client's visits are checked against their address.";
+  if (msg === "location_required") return "Turn on location to check in — check-in needs your location, and it's recorded with the check-in.";
   if (msg.startsWith("outside_geofence:")) {
     const [, dist, radius] = msg.split(":");
     return `You're ${dist} m from the client's address — check-in works within ${radius} m.`;

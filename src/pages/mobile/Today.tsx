@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { format } from "date-fns";
 import { Loader2 } from "lucide-react";
 import { useMobileAlerts, useRecentAccepts, useTodayShifts, useWorkerBrand, type TodayShift } from "@/hooks/use-worker-mobile";
-import { countdown, distanceLabel, metresBetween, range12, rangeBare, rangeKicker, t12 } from "@/lib/worker-shift";
+import { countdown, distanceLabel, metresBetween, range12, rangeBare, rangeKicker, shiftPlace, t12 } from "@/lib/worker-shift";
 import { greeting } from "@/components/mobile/kit";
 import { usePassivePosition } from "@/hooks/use-passive-position";
 import { ReadinessCard } from "@/components/mobile/ReadinessCard";
@@ -133,7 +133,7 @@ export default function Today() {
           </div>
           <div className="card-title" style={{ marginTop: 6 }}>{first.client_name ?? "Client"}</div>
           <div className="card-body" style={{ marginTop: 2 }}>{[first.service, range12(first.start_time, first.end_time)].filter(Boolean).join(" · ")}</div>
-          {first.client_address && <div className="card-meta" style={{ marginTop: 4 }}>{first.client_address}{away(first)}</div>}
+          {shiftPlace(first.client_address, first.service_place) && <div className="card-meta" style={{ marginTop: 4 }}>{shiftPlace(first.client_address, first.service_place)}{away(first)}</div>}
           <button className="btn btn-primary btn-block" onClick={() => go(first)} disabled={!!a?.compliance_gap} style={{ marginTop: 14, minHeight: 48 }}>
             {first.checked_in_at && !first.checked_out_at ? "Continue shift" : "Check in"}
           </button>
@@ -163,7 +163,7 @@ export default function Today() {
                   : s.funding_tag ? <span className="tag tag-neutral">{s.funding_tag}</span> : null}
               </div>
               <div className="card-title" style={{ marginTop: 6, fontSize: 17 }}>{s.client_name ?? "Client"}</div>
-              <div className="card-meta" style={{ marginTop: 2 }}>{[s.service, s.client_address].filter(Boolean).join(" · ")}</div>
+              <div className="card-meta" style={{ marginTop: 2 }}>{[s.service, shiftPlace(s.client_address, s.service_place)].filter(Boolean).join(" · ")}</div>
               {actionable?.id === s.id && (
                 <button className="btn btn-primary btn-block" onClick={() => go(s)} disabled={!!a?.compliance_gap} style={{ marginTop: 12, minHeight: 48 }}>
                   {s.checked_in_at && !s.checked_out_at ? "Continue shift" : "Check in"}
