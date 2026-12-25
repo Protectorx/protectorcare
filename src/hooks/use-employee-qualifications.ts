@@ -8,7 +8,7 @@ export type QualificationType =
   | "ndis_worker_screening" | "mental_health_first_aid"
   | "wwcc_nsw" | "wwvp_act" | "blue_card_qld" | "wwcc_vic" | "wwcc_sa" | "wwcc_tas" | "wwcc_nt" | "wwcc_wa"
   | "mandatory_reporter" | "child_protection" | "anaphylaxis_management" | "asthma_first_aid"
-  | "identifying_children_at_risk" | "ect_cert3" | "ect_diploma" | "ect_bachelor"
+  | "identifying_children_at_risk"
   | "aged_care_quality_standards" | "dementia_training" | "medication_management" | "palliative_care";
 
 export interface EmployeeQualification {
@@ -45,9 +45,6 @@ export const QUALIFICATION_LABELS: Record<QualificationType, string> = {
   anaphylaxis_management: "Anaphylaxis Management",
   asthma_first_aid: "Asthma First Aid",
   identifying_children_at_risk: "Identifying Children at Risk",
-  ect_cert3: "Cert III in Early Childhood Education",
-  ect_diploma: "Diploma in Early Childhood Education",
-  ect_bachelor: "Bachelor in Early Childhood Education",
   aged_care_quality_standards: "Aged Care Quality Standards",
   dementia_training: "Dementia Training",
   medication_management: "Medication Management",

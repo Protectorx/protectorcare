@@ -288,6 +288,7 @@ jobs:
             auditor_logins_buyer_profiles_regression.sql \
             worker_scope_exempt_regression.sql \
             auditor_access_live_regression.sql \
+            qualification_type_enum_regression.sql \
             viewer_read_only_regression.sql \
             workflow_builders_only_regression.sql \
             report_care_sources_regression.sql \
