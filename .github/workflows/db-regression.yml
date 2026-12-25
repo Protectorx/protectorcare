@@ -141,6 +141,7 @@ jobs:
             live_plans_only_regression.sql \
             screening_gate_regression.sql \
             platform_worker_clearance_regression.sql \
+            shift_segment_follows_client_regression.sql \
             register_checks_regression.sql \
             platform_banning_orders_regression.sql \
             platform_worker_credentials_regression.sql \
