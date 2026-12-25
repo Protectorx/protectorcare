@@ -112,6 +112,9 @@ begin
   g2 := '00000000-0000-4000-8000-0000000000e2';
   k1 := '00000000-0000-4000-8000-0000000000f1'; k2 := '00000000-0000-4000-8000-0000000000f2';
   k3 := '00000000-0000-4000-8000-0000000000f3'; p1 := '00000000-0000-4000-8000-0000000000f4';
+  -- the negative-hours fixture: SEC19's timesheets_hours_range check (0 to 24 hours) now refuses such a row, so it is
+  -- planted past that check (dropped here, inside this rolled-back transaction); T2 pins the function's own refusal
+  alter table public.timesheets drop constraint if exists timesheets_hours_range;
   insert into public.timesheets (id, tenant_id, project_id, hours, is_billable, invoiced) values
     (a2, v_t, v_pa, 1.5, true, false), (a1, v_t, v_pa, 2.25, true, false), (a3, v_t, v_pa, 0.25, true, false),
     (b2, v_t, v_pb, 3, true, false), (b1, v_t, v_pb, 1, true, false),
