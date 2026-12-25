@@ -3,10 +3,10 @@
  *
  * Philosophy: only crash for things the app *cannot* run without.
  * - Supabase URL + key → hard fail (no backend = no app).
- * - VITE_APP_URL → optional. When unset we fall back to window.location.origin
- *   so deployments on Vercel previews / custom hosts just work.
- *   Set it explicitly on your canonical production domain so password reset
- *   and OAuth callback emails always point to the right place.
+ * - VITE_APP_URL → every build but a development one sets it, from
+ *   VITE_APP_URL or Vercel's production domain, and fails without either
+ *   (scripts/app-url.mjs, board task CFG1). Development builds and the dev
+ *   server may leave it unset: we then fall back to window.location.origin.
  */
 
 const isProd = import.meta.env.PROD;

@@ -102,3 +102,5 @@ jobs:
           VITE_SUPABASE_URL: https://dummy.supabase.co
           VITE_SUPABASE_PUBLISHABLE_KEY: dummy-publishable-key
           VITE_SUPABASE_PROJECT_ID: dummy
+          # A production build needs the app's own address and fails without it (scripts/app-url.mjs).
+          VITE_APP_URL: https://app.example.com

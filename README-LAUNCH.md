@@ -7,7 +7,7 @@ TypeScript clean · 196 tests passing · 0 lint errors · build OK.
 
 ```bash
 npm install                    # ~1 min
-cp .env.example .env           # then fill in real values
+cp .env.example .env           # then fill in real values (npm run build also needs VITE_APP_URL, the app's own address)
 npm test                       # expect 196 passing, 0 failing
 npm run build
 npm run dev                    # http://localhost:8080
