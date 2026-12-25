@@ -1626,6 +1626,13 @@ begin
   set local session_replication_role = origin;
 
   for m in select * from xt_tie order by tbl, cmd, col, parent, types::text loop
+    -- A table clients hold no INSERT privilege on at all (payments and invoice_adjustments since
+    -- 20261224220400: written only through record_payment / record_credit_note) has no client insert for its
+    -- tie to refuse; C1 still checks the tie policy is there. (UPDATE ties on columns no client may update are
+    -- listed exactly below.)
+    continue when m.cmd = 'INSERT'
+      and not has_any_column_privilege('authenticated', ('public.' || m.tbl)::regclass, 'INSERT')
+      and not has_any_column_privilege('anon', ('public.' || m.tbl)::regclass, 'INSERT');
     v_legit := null;
     v_cast := case when m.kind = 'tenant_array' then 'uuid[]' else 'uuid' end;
     foreach v_pers in array v_personas loop
@@ -1731,7 +1738,7 @@ begin
     end if;
     insert into xt_legit values (m.tbl, m.cmd, m.col, v_legit);
   end loop;
-  if v_noclient is distinct from 'message_threads.client_id, message_threads.shift_id, message_threads.subcontractor_entity_id, secure_messages.thread_id' then
+  if v_noclient is distinct from 'invoice_adjustments.invoice_id, message_threads.client_id, message_threads.shift_id, message_threads.subcontractor_entity_id, payments.invoice_id, secure_messages.thread_id' then
     insert into xt_fail values (format('[G the UPDATE ties on columns no client may update changed: %s]', coalesce(v_noclient, '(none)')));
   end if;
 end $$;
@@ -1890,7 +1897,7 @@ begin
   if v_n_legacy < 100 then
     insert into xt_fail values (format('[T only %s historical-row edits passed]', v_n_legacy));
   end if;
-  if v_noclient is distinct from 'message_threads.created_by, secure_messages.sender_id' then
+  if v_noclient is distinct from 'invoice_adjustments.created_by, message_threads.created_by, secure_messages.sender_id' then
     insert into xt_fail values (format('[T the guarded columns no client may update changed: %s]', coalesce(v_noclient, '(none)')));
   end if;
   -- the columns another trigger already holds, so the guard cannot be the one refusing there
@@ -2216,10 +2223,15 @@ begin
     end loop;
   end loop;
   -- the legitimate writers, as the src/ call sites write
-  perform pg_temp.xt_check('N10 manager_a records a payment on its own invoice (PartialPaymentDialog)',
-    pg_temp.xt_try('authenticated', v_mgr, format($q$insert into public.payments (tenant_id, invoice_id, amount, method, reference, is_partial) values (%L, %L, 10, 'bank_transfer', 'XT-REF', true)$q$, v_ta, inv_a)), 'rows:1');
-  perform pg_temp.xt_check('N11 manager_a adds a line to its own invoice (CreateInvoiceDialog)',
-    pg_temp.xt_try('authenticated', v_mgr, format($q$insert into public.invoice_line_items (invoice_id, tenant_id, description, quantity, unit_price, tax_rate, service_date, sort_order) values (%L, %L, 'XT line', 1, 50, 10, current_date, 0)$q$, inv_a, v_ta)), 'rows:1');
+  -- Payments are recorded only through record_payment() since 20261224220400 (invoices_payments_server_regression.sql
+  -- covers it): a direct payment row, even on the manager's own invoice, is refused.
+  perform pg_temp.xt_check('N10 manager_a cannot write a payment row directly on its own invoice (record_payment only)',
+    pg_temp.xt_try('authenticated', v_mgr, format($q$insert into public.payments (tenant_id, invoice_id, amount, method, reference, is_partial) values (%L, %L, 10, 'bank_transfer', 'XT-REF', true)$q$, v_ta, inv_a)), 'refused');
+  -- On a draft: an issued invoice's lines are fixed since 20261224220400 (inv_a is sent), and CreateInvoiceDialog
+  -- writes its lines on the draft it has just created.
+  perform pg_temp.xt_check('N11 manager_a adds a line to its own draft invoice (CreateInvoiceDialog)',
+    pg_temp.xt_try('authenticated', v_mgr, format($q$with d as (insert into public.invoices (tenant_id, invoice_number, status, subtotal, tax_amount, total, source_type) values (%L, 'XT-A-DRAFT', 'draft', 0, 0, 0, 'manual') returning id)
+      insert into public.invoice_line_items (invoice_id, tenant_id, description, quantity, unit_price, tax_rate, service_date, sort_order) select d.id, %L, 'XT line', 1, 50, 10, current_date, 0 from d$q$, v_ta, v_ta)), 'rows:1');
   perform pg_temp.xt_check('N12 manager_a commits funding on its own bucket (funding-engine commitFunding)',
     pg_temp.xt_try('authenticated', v_mgr, format($q$insert into public.budget_ledger (tenant_id, client_id, funding_bucket_id, entry_type, amount, source_type, source_id, shift_id, idempotency_key, description, created_by)
       values (%L, %L, %L, 'commit', 70, 'shift', %L, %L, %L, 'Roster commit (shift)', %L)$q$, v_ta, c_a, fb_a, sh_a, sh_a, 'commit:shift:' || sh_a, v_mgr)), 'rows:1');

@@ -549,7 +549,8 @@ begin
   if (v_j->>'invoice_total')::numeric is distinct from -24.50 or v_j->>'invoice_type' is distinct from 'credit_note' then
     fails := fails || coalesce(format('[G6 P''s final October refunds the line moved to N: %s] ', v_j), '[sah_contribution_statements_regression.sql:550 failure (message had a NULL part)]');
   end if;
-  -- G7: the contribution invoice is locked to clients except its status.
+  -- G7: the contribution invoice is locked to clients; it is paid by a recorded payment (record_payment,
+  -- 20261224220400: an invoice is paid only when payments cover it).
   select id into v_inv1 from public.invoices where tenant_id = v_a and invoice_number = 'SAHC-0001';
   begin
     update public.invoices set total = 1 where id = v_inv1;
@@ -568,9 +569,9 @@ begin
   exception when insufficient_privilege then null;
   end;
   begin
-    update public.invoices set status = 'paid' where id = v_inv1;
+    perform public.record_payment(v_inv1, public.invoice_outstanding(v_inv1), 'bank_transfer');
   exception when others then
-    fails := fails || coalesce(format('[G7d marking a contribution invoice paid was refused: %s] ', sqlerrm), '[sah_contribution_statements_regression.sql:573 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[G7d recording the payment of a contribution invoice was refused: %s] ', sqlerrm), '[sah_contribution_statements_regression.sql:573 failure (message had a NULL part)]');
   end;
   perform set_config('role', 'postgres', true);
   reset role;
