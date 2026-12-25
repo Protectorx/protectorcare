@@ -83,6 +83,9 @@ vi.mock("@/lib/audit-log", () => ({ logAuditAction: vi.fn() }));
 // the budget page's plan upload loads pdf.js's worker by address, as other tests stub it
 vi.mock("pdfjs-dist/build/pdf.worker.mjs?url", () => ({ default: "worker.js" }));
 vi.mock("@/lib/workflow-trigger", () => ({ triggerWorkflow: vi.fn() }));
+// the Timesheets screen's writes (SEC19's tests set what a delete returns)
+vi.mock("@/lib/migrate-mutation", () => ({ insertMutation: vi.fn(), migrateMutation: vi.fn() }));
+vi.mock("@/lib/export-csv", () => ({ exportToCsv: vi.fn() }));
 
 import type React from "react";
 import { MemoryRouter } from "react-router-dom";
@@ -91,6 +94,8 @@ import { EXPORT_MAX_ROWS, LIST_MAX_ROWS } from "@/lib/paged-query";
 import { QfrReportTab } from "@/components/client-management/QfrReportTab";
 import { ENTRIES_PER_RUN, generateInvoicesFromTimesheets } from "@/lib/automations/timesheets-finance";
 import { dbRpc } from "@/integrations/supabase/db";
+import { migrateMutation } from "@/lib/migrate-mutation";
+import { exportToCsv } from "@/lib/export-csv";
 import Timesheets from "@/pages/Timesheets";
 import BudgetReports from "@/components/BudgetReports";
 
@@ -267,5 +272,76 @@ describe("timesheet invoicing", () => {
     await waitFor(() => expect(invoice).toBeEnabled());
     fireEvent.click(invoice);
     expect(await screen.findByText(/1 billable entry not yet invoiced \(2\.00h\)/)).toBeInTheDocument();
+  }, 30_000);
+});
+
+describe("timesheet entries (SEC19)", () => {
+  const entry = (id: string, invoiced: boolean) =>
+    ({ id, tenant_id: "t-1", date: "2026-12-01", hours: 2, description: `entry ${id}`, is_billable: true, invoiced });
+
+  it("show an invoiced entry as Invoiced, with no delete button", async () => {
+    tables.timesheets = [entry("t00000", false), entry("t00001", true)];
+    show(<Timesheets />);
+    expect(await screen.findByText("entry t00001", {}, { timeout: 10_000 })).toBeInTheDocument();
+    expect(screen.getAllByText("Invoiced")).toHaveLength(1);
+    // one delete button: the open entry's
+    expect(screen.getAllByRole("button", { name: "Delete entry" })).toHaveLength(1);
+  }, 30_000);
+
+  it("say so when a delete removed nothing, and ask for exactly the deleted row back", async () => {
+    const { toast } = await import("sonner");
+    vi.mocked(toast.error).mockClear();
+    vi.mocked(migrateMutation).mockReset();
+    tables.timesheets = [entry("t00000", false)];
+    // row level security leaves an invoiced entry in place: asked for exactly one row, PostgREST answers PGRST116
+    vi.mocked(migrateMutation).mockRejectedValue({ code: "PGRST116", message: "JSON object requested, multiple (or no) rows returned" } as never);
+    show(<Timesheets />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete entry" }, { timeout: 10_000 }));
+    const readsBefore = requests.timesheets.length;
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(String(vi.mocked(toast.error).mock.calls[0][0])).toMatch(/not deleted: it is invoiced, or it is already gone/);
+    // and the list is read again (the entry may have been invoiced or deleted elsewhere)
+    await waitFor(() => expect(requests.timesheets.length).toBeGreaterThan(readsBefore));
+    expect(vi.mocked(migrateMutation).mock.calls[0]).toEqual(["timesheets", "delete", {}, expect.objectContaining({ id: "t00000", select: "id", single: true })]);
+  }, 30_000);
+
+  it("report a delete that removed the entry as done", async () => {
+    const { toast } = await import("sonner");
+    vi.mocked(toast.error).mockClear();
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(migrateMutation).mockReset();
+    tables.timesheets = [entry("t00000", false)];
+    vi.mocked(migrateMutation).mockResolvedValue({ id: "t00000" } as never);
+    show(<Timesheets />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete entry" }, { timeout: 10_000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Timesheet entry deleted", undefined));
+    expect(toast.error).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it("pass any other delete error through", async () => {
+    const { toast } = await import("sonner");
+    vi.mocked(toast.error).mockClear();
+    vi.mocked(migrateMutation).mockReset();
+    tables.timesheets = [entry("t00000", false)];
+    vi.mocked(migrateMutation).mockRejectedValue({ code: "42501", message: "permission denied for table timesheets" } as never);
+    show(<Timesheets />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete entry" }, { timeout: 10_000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(String(vi.mocked(toast.error).mock.calls[0][0])).not.toMatch(/it is invoiced, or it is already gone/);
+  }, 30_000);
+
+  it("export whether each entry is invoiced", async () => {
+    vi.mocked(exportToCsv).mockClear();
+    tables.timesheets = [entry("t00000", false), entry("t00001", true)];
+    show(<Timesheets />);
+    expect(await screen.findByText("entry t00001", {}, { timeout: 10_000 })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Export/ }));
+    const [, headers, rows] = vi.mocked(exportToCsv).mock.calls[0] as [string, string[], string[][]];
+    const col = headers.indexOf("Invoiced");
+    expect(col).toBeGreaterThan(-1);
+    expect(rows.map((r) => [r[1], r[col]]).sort()).toEqual([["entry t00000", "No"], ["entry t00001", "Yes"]]);
   }, 30_000);
 });

@@ -125,14 +125,28 @@ export default function Timesheets() {
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
       if (!tenant || !user) throw new Error("Not authenticated");
-      await migrateMutation("timesheets", "delete", {}, { id, tenantId: tenant.id, userId: user.id });
+      // An invoiced entry cannot be deleted (its invoice holds it; row level security leaves it in place, SEC19). Ask
+      // for exactly the deleted row back: when nothing was deleted the request itself fails (PGRST116), before the
+      // mutation chokepoint records a deletion, and the screen says so rather than report a delete that did not happen.
+      try {
+        await migrateMutation("timesheets", "delete", {}, { id, tenantId: tenant.id, userId: user.id, select: "id", single: true });
+      } catch (e: any) {
+        if (e?.code === "PGRST116") {
+          throw new Error("This entry was not deleted: it is invoiced, or it is already gone. Refresh the list.");
+        }
+        throw e;
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["timesheets"] });
       setDeletingId(null);
       reportSaveSuccess("Timesheet entry", "deleted");
     },
-    onError: (e) => reportSaveError(e, { entity: "timesheet entry", verb: "delete" }),
+    onError: (e) => {
+      // the list may be out of date (the entry invoiced or deleted elsewhere): read it again
+      queryClient.invalidateQueries({ queryKey: ["timesheets"] });
+      reportSaveError(e, { entity: "timesheet entry", verb: "delete" });
+    },
   });
 
   const totalHours = entries.reduce((sum: number, e: any) => sum + Number(e.hours), 0);
@@ -145,10 +159,11 @@ export default function Timesheets() {
     { key: "project", label: "Project", render: (r) => r.projects?.name || "—" },
     { key: "task", label: "Task", render: (r) => r.tasks?.title || "—" },
     { key: "employee", label: "Employee", render: (r) => r.employees?.full_name || "—" },
-    { key: "billable", label: "Billable", render: (r) => r.is_billable ? <Badge className="bg-success/10 text-success">Yes</Badge> : <Badge variant="outline">No</Badge> },
+    { key: "billable", label: "Billable", render: (r) => r.invoiced ? <Badge variant="secondary">Invoiced</Badge> : r.is_billable ? <Badge className="bg-success/10 text-success">Yes</Badge> : <Badge variant="outline">No</Badge> },
     {
-      key: "actions", label: "", render: (r) => (
-        <Button variant="ghost" size="icon" onClick={() => setDeletingId(r.id)}>
+      // an invoiced entry is held by its invoice: it cannot be deleted
+      key: "actions", label: "", render: (r) => r.invoiced ? null : (
+        <Button variant="ghost" size="icon" aria-label="Delete entry" onClick={() => setDeletingId(r.id)}>
           <Trash2 className="h-4 w-4 text-destructive" />
         </Button>
       ),
@@ -189,8 +204,8 @@ export default function Timesheets() {
   };
 
   const handleExport = () => {
-    const headers = ["Date", "Description", "Hours", "Project", "Employee", "Billable"];
-    const rows = entries.map((e: any) => [e.date, e.description, String(e.hours), e.projects?.name || "", e.employees?.full_name || "", e.is_billable ? "Yes" : "No"]);
+    const headers = ["Date", "Description", "Hours", "Project", "Employee", "Billable", "Invoiced"];
+    const rows = entries.map((e: any) => [e.date, e.description, String(e.hours), e.projects?.name || "", e.employees?.full_name || "", e.is_billable ? "Yes" : "No", e.invoiced ? "Yes" : "No"]);
     exportToCsv("timesheets", headers, rows);
   };
 
