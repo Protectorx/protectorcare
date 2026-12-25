@@ -31,6 +31,11 @@
 --       claim that fails fails the whole approval; void_coordination_draft sets a draft aside, with a reason, audited
 --   B7  hygiene: security definer with a pinned search_path; anon cannot call them; the helpers are not callable by
 --       a browser login; the table grants; the two audit actions are server-only
+--   B8  (Q50, 20261225220000) only an NDIS participant's time is billed as NDIS Support Coordination, judged on the
+--       day of the support: an aged care (Support at Home) client's session makes no draft (and says not_ndis), a
+--       draft for one is not billable (not_ndis) and approval refuses it; an aged care client with an active,
+--       reviewed NDIS plan covering the day is billed and approved, even when the plan has ended since; a plan that
+--       starts after the day does not count
 
 \set ON_ERROR_STOP on
 begin;
@@ -45,6 +50,7 @@ declare
   v_e_nokey uuid; v_e_open uuid; v_e_other uuid; v_e_wrongnote uuid; v_e_author uuid; v_e_long uuid; v_e_inv uuid; v_e_old uuid;
   v_open uuid; v_legacy_open uuid; v_note2 uuid; v_d3 date; v_q record;
   v_e_twonotes uuid; v_e_otherclient uuid; v_sx uuid;
+  v_cag uuid; v_cagp uuid; v_sag uuid; v_e_ag uuid; v_e_agp uuid; v_cagx uuid; v_cagf uuid; v_e_agx uuid; v_dx date; v_cagr uuid;
   v_date date; v_cap numeric; v_res jsonb; v_err text; n int; r record;
   fails text := '';
 begin
@@ -593,12 +599,125 @@ begin
     fails := fails || coalesce('[B6f a voided draft is not void with its reason audited] ', '[B6f failure (message had a NULL part)]');
   end if;
 
+  -- ---- B8 only NDIS participants (Q50) ------------------------------------------------------------------------------
+  insert into public.clients (tenant_id, name, segment, status) values (v_a, 'CB Aged Client', 'aged_care', 'active') returning id into v_cag;
+  insert into public.clients (tenant_id, name, segment, status) values (v_a, 'CB Aged Client With NDIS Plan', 'aged_care', 'active') returning id into v_cagp;
+  insert into public.care_plans (tenant_id, client_id, plan_type, segment, status, review_status) values (v_a, v_cagp, 'ndis', 'ndis', 'active', 'active');
+  -- An aged care client's session: recorded, no draft.
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  v_sag := public.coordinator_session_start(v_cag, 'clients');
+  perform set_config('role', 'postgres', true); reset role;
+  update public.coordinator_sessions set started_at = now() - interval '5 minutes', active_duration_seconds = 270, last_seen_at = now() where id = v_sag;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  v_res := public.coordinator_session_end(v_sag);
+  perform set_config('role', 'postgres', true); reset role;
+  if v_res ->> 'billing_entry_id' is not null or (v_res ->> 'active_seconds')::int is distinct from 270 or v_res ->> 'not_ndis' is distinct from 'true'
+     or (select count(*) from public.coordinator_sessions where id = v_sag and ended_at = now() and active_duration_seconds = 270) is distinct from 1::bigint
+     or exists (select 1 from public.coordinator_billing_entries where client_id = v_cag) then
+    fails := fails || coalesce('[B8a an aged care client''s session made an NDIS draft: ' || coalesce(v_res::text, '(null)') || '] ', '[B8a failure (message had a NULL part)]');
+  end if;
+  -- An aged care client with an active, reviewed NDIS plan: billed.
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  v_sag := public.coordinator_session_start(v_cagp, 'clients');
+  perform set_config('role', 'postgres', true); reset role;
+  update public.coordinator_sessions set started_at = now() - interval '5 minutes', active_duration_seconds = 270, last_seen_at = now() where id = v_sag;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  v_e_agp := (public.coordinator_session_end(v_sag) ->> 'billing_entry_id')::uuid;
+  perform set_config('role', 'postgres', true); reset role;
+  -- A draft for an aged care client made before this (as a server-timed session would have): not billable.
+  insert into public.coordinator_sessions (tenant_id, user_id, client_id, activity_type, started_at, ended_at, last_seen_at, active_duration_seconds, billing_processed, idempotency_key)
+  values (v_a, v_mgr, v_cag, 'clients', now() - interval '20 minutes', now() - interval '10 minutes', now() - interval '10 minutes', 600, true, 'coordsrv_' || gen_random_uuid()) returning id into v_sag;
+  insert into public.coordinator_billing_entries (tenant_id, session_id, client_id, user_id, segment, support_item_number, duration_minutes, unit_price, total_amount, status, idempotency_key)
+  values (v_a, v_sag, v_cag, v_mgr, 'ndis', v_item, 10, v_cap, round(0.17 * v_cap, 2), 'draft', 'billing_' || v_sag) returning id into v_e_ag;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
+  select * into v_q from public.coordination_billing_drafts() d where d.id = v_e_ag;
+  v_err := null;
+  begin perform public.approve_coordination_billing(v_e_ag); exception when others then v_err := sqlerrm; end;
+  perform set_config('role', 'postgres', true); reset role;
+  perform set_config('request.jwt.claims', '', true);
+  if v_e_agp is null or (select count(*) from public.coordinator_billing_entries where id = v_e_agp and status = 'draft' and total_amount = round(0.08 * v_cap, 2)) is distinct from 1::bigint then
+    fails := fails || coalesce('[B8b an aged care client with an active NDIS plan was not billed] ', '[B8b failure (message had a NULL part)]');
+  end if;
+  if v_q.id is null or coalesce(v_q.billable, true) or v_q.reason is distinct from 'not_ndis' then
+    fails := fails || coalesce('[B8c the drafts list does not say an aged care client''s draft is not NDIS: ' || coalesce(v_q::text, '(no row)') || '] ', '[B8c failure (message had a NULL part)]');
+  end if;
+  if v_err is distinct from 'not_ndis' or exists (select 1 from public.invoices where source_type = 'coordination' and source_id = v_e_ag) then
+    fails := fails || coalesce('[B8d an aged care client''s draft was approved: ' || coalesce(v_err, 'billed') || '] ', '[B8d failure (message had a NULL part)]');
+  end if;
+
+  -- The aged care client with an NDIS plan: listed billable, and approved.
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
+  select * into v_q from public.coordination_billing_drafts() d where d.id = v_e_agp;
+  v_res := public.approve_coordination_billing(v_e_agp, v_q.total);
+  perform set_config('role', 'postgres', true); reset role;
+  perform set_config('request.jwt.claims', '', true);
+  if not coalesce(v_q.billable, false) or v_res ->> 'invoice_id' is null then
+    fails := fails || coalesce('[B8e an aged care client with an active NDIS plan could not be billed: ' || coalesce(v_res::text, '(null)') || '] ', '[B8e failure (message had a NULL part)]');
+  end if;
+  -- Judged on the day of the support: a plan that covered a session three days ago and has ended since still bills it;
+  -- a plan that starts tomorrow does not cover today.
+  v_dx := ((now() - interval '3 days') at time zone public.tenant_tz(v_a))::date;
+  insert into public.clients (tenant_id, name, segment, status) values (v_a, 'CB Aged Client, Plan Ended', 'aged_care', 'active') returning id into v_cagx;
+  insert into public.care_plans (tenant_id, client_id, plan_type, segment, status, review_status, plan_start_date, plan_end_date)
+  values (v_a, v_cagx, 'ndis', 'ndis', 'active', 'active', v_dx - 30, v_dx + 1);
+  insert into public.clients (tenant_id, name, segment, status) values (v_a, 'CB Aged Client, Plan Not Started', 'aged_care', 'active') returning id into v_cagf;
+  insert into public.care_plans (tenant_id, client_id, plan_type, segment, status, review_status, plan_start_date)
+  values (v_a, v_cagf, 'ndis', 'ndis', 'active', 'active', (now() at time zone public.tenant_tz(v_a))::date + 1);
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  v_sag := public.coordinator_session_start(v_cagx, 'clients');
+  perform set_config('role', 'postgres', true); reset role;
+  update public.coordinator_sessions set started_at = now() - interval '3 days', active_duration_seconds = 270, last_seen_at = now() where id = v_sag;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  v_e_agx := (public.coordinator_session_end(v_sag) ->> 'billing_entry_id')::uuid;
+  v_sag := public.coordinator_session_start(v_cagf, 'clients');
+  perform set_config('role', 'postgres', true); reset role;
+  update public.coordinator_sessions set started_at = now() - interval '5 minutes', active_duration_seconds = 270, last_seen_at = now() where id = v_sag;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  v_res := public.coordinator_session_end(v_sag);
+  perform set_config('role', 'postgres', true); reset role;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
+  select * into v_q from public.coordination_billing_drafts() d where d.id = v_e_agx;
+  perform set_config('role', 'postgres', true); reset role;
+  perform set_config('request.jwt.claims', '', true);
+  if v_e_agx is null or not coalesce(v_q.billable, false) or v_q.service_date is distinct from v_dx then
+    fails := fails || coalesce('[B8f a plan that covered the support''s day did not bill it after it ended: ' || coalesce(v_q::text, '(no draft)') || '] ', '[B8f failure (message had a NULL part)]');
+  end if;
+  if v_res ->> 'billing_entry_id' is not null or v_res ->> 'not_ndis' is distinct from 'true' then
+    fails := fails || coalesce('[B8g a plan that starts after the support''s day covered it: ' || coalesce(v_res::text, '(null)') || '] ', '[B8g failure (message had a NULL part)]');
+  end if;
+  -- An NDIS plan not yet reviewed does not count.
+  insert into public.clients (tenant_id, name, segment, status) values (v_a, 'CB Aged Client, Plan Unreviewed', 'aged_care', 'active') returning id into v_cagr;
+  insert into public.care_plans (tenant_id, client_id, plan_type, segment, status, review_status) values (v_a, v_cagr, 'ndis', 'ndis', 'active', 'pending_review');
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  v_sag := public.coordinator_session_start(v_cagr, 'clients');
+  perform set_config('role', 'postgres', true); reset role;
+  update public.coordinator_sessions set started_at = now() - interval '5 minutes', active_duration_seconds = 270, last_seen_at = now() where id = v_sag;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  v_res := public.coordinator_session_end(v_sag);
+  perform set_config('role', 'postgres', true); reset role;
+  perform set_config('request.jwt.claims', '', true);
+  if v_res ->> 'billing_entry_id' is not null or v_res ->> 'not_ndis' is distinct from 'true' then
+    fails := fails || coalesce('[B8h an unreviewed NDIS plan counted: ' || coalesce(v_res::text, '(null)') || '] ', '[B8h failure (message had a NULL part)]');
+  end if;
+
   -- ---- B7 hygiene --------------------------------------------------------------------------------------------------
   for r in select * from (values ('public.coordinator_session_start(uuid,text)', true), ('public.coordinator_session_ping(uuid)', true),
                                  ('public.coordinator_session_end(uuid)', true), ('public.approve_coordination_billing(uuid,numeric)', true),
                                  ('public.coordination_billing_drafts()', true), ('public.void_coordination_draft(uuid,text)', true),
                                  ('public._coordination_staff_tenant()', false), ('public._coordinator_session_close(uuid,uuid)', false),
-                                 ('public._coordination_entry_quote(uuid)', false)) as t(fn, browser) loop
+                                 ('public._coordination_entry_quote(uuid)', false), ('public._client_has_ndis_on(uuid,date)', false)) as t(fn, browser) loop
     if not exists (select 1 from pg_proc p where p.oid = r.fn::regprocedure and p.prosecdef
                     and exists (select 1 from unnest(p.proconfig) c where c like 'search_path=%'))
        or has_function_privilege('anon', r.fn, 'execute')

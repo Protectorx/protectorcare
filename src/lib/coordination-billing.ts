@@ -63,6 +63,7 @@ export function coordinationBillingError(message: string | undefined, details?: 
     case "already_invoiced": return "This time already has a coordination invoice (made before billing moved to the server). Check that invoice, then void this draft.";
     case "reason_required": return "Give a reason (at least 5 characters).";
     case "unsupported_item": return "Only Support Coordination (07_002_0106_8_3) time is billed here.";
+    case "not_ndis": return "This client was not an NDIS participant on that day (aged care, with no active NDIS plan covering it), so the time is not billed as NDIS Support Coordination. If their programme is wrong, correct it; otherwise void this draft.";
     case "not_authorised": return "Only a manager or admin can bill coordination time.";
     case "read_only": return "An auditor login cannot bill.";
     case "unauthenticated": return "Sign in again to bill.";
