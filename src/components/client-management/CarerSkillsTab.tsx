@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,6 +24,8 @@ const SKILL_TYPES = [
 
 export default function CarerSkillsTab() {
   const qc = useQueryClient();
+  // the organisation from the session (Q12): an unfiltered profiles .single() failed once it had a second member
+  const { tenantId } = useAuth();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ employee_id: "", skill_type: "", certification_date: "", expiry_date: "" });
 
@@ -48,10 +51,9 @@ export default function CarerSkillsTab() {
 
   const addSkill = useMutation({
     mutationFn: async () => {
-      const { data: profile } = await supabase.from("profiles").select("tenant_id").single();
-      if (!profile?.tenant_id) throw new Error("No tenant");
+      if (!tenantId) throw new Error("No tenant");
       await insertMutation("carer_skills", {
-        tenant_id: profile.tenant_id,
+        tenant_id: tenantId,
         employee_id: form.employee_id,
         skill_type: form.skill_type,
         certification_date: form.certification_date || null,
