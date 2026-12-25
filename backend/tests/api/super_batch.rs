@@ -20,6 +20,26 @@ async fn world() -> World {
     World::new(state(8).await, admin().await).await
 }
 
+/// An organisation on Enterprise with its plan's modules switched on: super batches are payroll data, which needs
+/// the payroll module (SEC6). Creating an organisation switches its plan's modules on (tenant_plan_sync_modules), but
+/// the world writes with triggers off, so that is done here (SEC6B: without it every pay run looked missing).
+async fn payroll_tenant(w: &World) -> Uuid {
+    let tenant = w.tenant_with(", plan", ", 'enterprise'", vec![]).await;
+    plan_modules_on(w, tenant).await;
+    tenant
+}
+
+/// What tenant_plan_sync_modules does when an organisation is created: its plan's modules, switched on.
+async fn plan_modules_on(w: &World, tenant: Uuid) {
+    w.raw(
+        "insert into public.tenant_modules (tenant_id, module_id, is_enabled) \
+         select t.id, m, true from public.tenants t, unnest(public.plan_default_modules(t.plan::text)) m where t.id = $1 \
+         on conflict (tenant_id, module_id) do update set is_enabled = true",
+        vec![Arg::Id(tenant)],
+    )
+    .await;
+}
+
 /// A pay run of the organisation in `status`, with an employee's super records of these amounts.
 struct Run {
     run: Uuid,
@@ -193,7 +213,7 @@ fn already_batched() -> Value {
 #[tokio::test]
 async fn a_manager_records_the_batch_once_per_run_and_provider() {
     let w = world().await;
-    let tenant = w.tenant().await;
+    let tenant = payroll_tenant(&w).await;
     let r = run(&w, tenant, "approved", &["120.505", "80.10", "0.333"]).await;
     let untouched = run(&w, tenant, "approved", &["9", "8"]).await;
     let manager = staff(&w, tenant).await;
@@ -286,7 +306,7 @@ async fn a_manager_records_the_batch_once_per_run_and_provider() {
 #[tokio::test]
 async fn the_totals_are_the_runs_own_records_not_the_request() {
     let w = world().await;
-    let tenant = w.tenant().await;
+    let tenant = payroll_tenant(&w).await;
     let r = run(&w, tenant, "approved", &["100", "50"]).await;
     let manager = staff(&w, tenant).await;
     // the request claims one record of 999,999
@@ -320,7 +340,7 @@ async fn the_totals_are_the_runs_own_records_not_the_request() {
 #[tokio::test]
 async fn a_run_with_a_batched_record_is_not_batched_again() {
     let w = world().await;
-    let tenant = w.tenant().await;
+    let tenant = payroll_tenant(&w).await;
     let r = run(&w, tenant, "processed", &["10", "20"]).await;
     let manager = staff(&w, tenant).await;
     let body = json!({ "provider": "beam", "payrollRunId": r.run, "records": records(&r, &[10.0, 20.0]) });
@@ -362,7 +382,7 @@ async fn a_run_with_a_batched_record_is_not_batched_again() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_correction_under_way_is_waited_for_and_counted() {
     let w = world().await;
-    let tenant = w.tenant().await;
+    let tenant = payroll_tenant(&w).await;
     let r = run(&w, tenant, "approved", &["100", "50"]).await;
     let manager = staff(&w, tenant).await;
     // a correction of one entry holds the run (as correct_payroll_entry does) and changes its super amount
@@ -397,9 +417,72 @@ async fn a_correction_under_way_is_waited_for_and_counted() {
 }
 
 #[tokio::test]
+async fn an_organisation_that_may_not_use_payroll_is_told_so_and_nothing_is_recorded() {
+    // SEC6B: the payroll module gate hides an organisation's pay runs when it may not use payroll; the function says
+    // so in words instead of "payroll_run_not_found", and records nothing
+    let w = world().await;
+    let off = json!({ "error": "module_not_enabled", "module": "payroll",
+                      "detail": "Payroll isn't available to your organisation: it is switched off, its plan doesn't include it, or its trial or payment has lapsed." });
+    // on Enterprise, but payroll switched off
+    let switched_off = payroll_tenant(&w).await;
+    w.raw(
+        "update public.tenant_modules set is_enabled = false where tenant_id = $1 and module_id = 'payroll'",
+        vec![Arg::Id(switched_off)],
+    )
+    .await;
+    // a plan without payroll, its modules on as at sign-up
+    let no_payroll = w.tenant().await;
+    plan_modules_on(&w, no_payroll).await;
+    // on Enterprise, but created with no modules switched on at all (what the old fixture did)
+    let none_on = w.tenant_with(", plan", ", 'enterprise'", vec![]).await;
+    for tenant in [switched_off, no_payroll, none_on] {
+        let r = run(&w, tenant, "approved", &["10"]).await;
+        let manager = staff(&w, tenant).await;
+        let body = json!({ "provider": "beam", "payrollRunId": r.run, "records": records(&r, &[10.0]) });
+        let (status, out) = submit(&w, Some(&manager.token), body).await;
+        assert_eq!((status, out), (StatusCode::FORBIDDEN, off.clone()), "{tenant}");
+        assert!(batches(&w, tenant).await.is_empty());
+        assert_eq!(linked(&w, r.run).await, vec![None]);
+    }
+    // switched back on, a run batches
+    w.raw(
+        "update public.tenant_modules set is_enabled = true where tenant_id = $1 and module_id = 'payroll'",
+        vec![Arg::Id(switched_off)],
+    )
+    .await;
+    let r = run(&w, switched_off, "approved", &["10"]).await;
+    let manager = staff(&w, switched_off).await;
+    let body = json!({ "provider": "beam", "payrollRunId": r.run, "records": records(&r, &[10.0]) });
+    let (status, out) = submit(&w, Some(&manager.token), body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(batches(&w, switched_off).await.len(), 1);
+    // switched off again, even a replay of that batch is refused: a batch is payroll data
+    w.raw(
+        "update public.tenant_modules set is_enabled = false where tenant_id = $1 and module_id = 'payroll'",
+        vec![Arg::Id(switched_off)],
+    )
+    .await;
+    let (status, out) = submit(&w, Some(&manager.token), body).await;
+    assert_eq!((status, out), (StatusCode::FORBIDDEN, off.clone()));
+    // refused before the request is read: even a body that is not JSON gets the module answer
+    let (status, out) = call(&w.state, "POST", URI, Some(&manager.token), None).await;
+    assert_eq!((status, out), (StatusCode::FORBIDDEN, off.clone()));
+    // the earlier refusals still come first in an organisation without payroll
+    let auditor = w.person(Some(no_payroll), &["auditor"]).await;
+    let worker = w.person(Some(no_payroll), &["employee"]).await;
+    let r = run(&w, no_payroll, "approved", &["10"]).await;
+    let body = json!({ "provider": "beam", "payrollRunId": r.run, "records": records(&r, &[10.0]) });
+    let (status, out) = submit(&w, Some(&auditor.token), body.clone()).await;
+    assert_eq!((status, &out["error"]), (StatusCode::FORBIDDEN, &json!("auditor_read_only")), "{out}");
+    let (status, out) = submit(&w, Some(&worker.token), body).await;
+    assert_eq!((status, &out["error"]), (StatusCode::FORBIDDEN, &json!("forbidden")), "{out}");
+    w.done().await;
+}
+
+#[tokio::test]
 async fn only_managers_and_administrators_who_are_not_auditors() {
     let w = world().await;
-    let tenant = w.tenant().await;
+    let tenant = payroll_tenant(&w).await;
     let r = run(&w, tenant, "approved", &["10"]).await;
     let worker = w.person(Some(tenant), &["employee"]).await;
     let nobody = w.person(Some(tenant), &[]).await;
@@ -452,8 +535,8 @@ async fn only_managers_and_administrators_who_are_not_auditors() {
 #[tokio::test]
 async fn what_is_refused_before_anything_is_recorded() {
     let w = world().await;
-    let tenant = w.tenant().await;
-    let other = w.tenant().await;
+    let tenant = payroll_tenant(&w).await;
+    let other = payroll_tenant(&w).await;
     let r = run(&w, tenant, "approved", &["10"]).await;
     let draft = run(&w, tenant, "draft", &["10"]).await;
     let empty = run(&w, tenant, "approved", &[]).await;
@@ -576,7 +659,7 @@ async fn what_is_refused_before_anything_is_recorded() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn submissions_at_the_same_moment_make_one_batch() {
     let w = world().await;
-    let tenant = w.tenant().await;
+    let tenant = payroll_tenant(&w).await;
     let r = run(&w, tenant, "approved", &["10", "20"]).await;
     let manager = staff(&w, tenant).await;
     let body = json!({ "provider": "beam", "payrollRunId": r.run, "records": records(&r, &[10.0, 20.0]) });
@@ -607,7 +690,7 @@ async fn submissions_at_the_same_moment_make_one_batch() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn submissions_with_different_keys_at_the_same_moment_make_one_batch() {
     let w = world().await;
-    let tenant = w.tenant().await;
+    let tenant = payroll_tenant(&w).await;
     let manager = staff(&w, tenant).await;
     // a race is not lost every time: several rounds, each with a new run
     for round in 0..3 {
@@ -646,7 +729,7 @@ async fn submissions_with_different_keys_at_the_same_moment_make_one_batch() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_loser_of_a_race_for_a_key_is_answered_with_the_winners_batch() {
     let w = world().await;
-    let tenant = w.tenant().await;
+    let tenant = payroll_tenant(&w).await;
     let r = run(&w, tenant, "approved", &["10"]).await;
     let elsewhere = run(&w, tenant, "approved", &["10"]).await;
     let manager = staff(&w, tenant).await;
@@ -703,7 +786,7 @@ async fn the_loser_of_a_race_for_a_key_is_answered_with_the_winners_batch() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_caller_is_checked_before_the_request_is_read_and_nothing_is_held_while_it_arrives() {
     let w = world().await; // a pool of 8 connections
-    let tenant = w.tenant().await;
+    let tenant = payroll_tenant(&w).await;
     let r = run(&w, tenant, "approved", &["10"]).await;
     let manager = staff(&w, tenant).await;
     let worker = w.person(Some(tenant), &["employee"]).await;
@@ -754,7 +837,7 @@ async fn the_caller_is_checked_before_the_request_is_read_and_nothing_is_held_wh
 #[tokio::test]
 async fn the_request_is_read_as_before_whatever_else_it_holds() {
     let w = world().await;
-    let tenant = w.tenant().await;
+    let tenant = payroll_tenant(&w).await;
     let r = run(&w, tenant, "approved", &["10"]).await;
     let manager = staff(&w, tenant).await;
     let recs = records(&r, &[10.0]).to_string();
@@ -856,7 +939,7 @@ async fn the_request_is_read_as_before_whatever_else_it_holds() {
 #[tokio::test]
 async fn what_the_request_holds_is_checked_as_it_is_read_and_never_built_in_memory() {
     let w = world().await;
-    let tenant = w.tenant().await;
+    let tenant = payroll_tenant(&w).await;
     let r = run(&w, tenant, "approved", &["10"]).await;
     let manager = staff(&w, tenant).await;
     let run = r.run;
@@ -889,7 +972,7 @@ async fn what_the_request_holds_is_checked_as_it_is_read_and_never_built_in_memo
 #[tokio::test]
 async fn five_thousand_records_as_the_screen_sends_them_fit_and_a_larger_request_is_refused() {
     let w = world().await;
-    let tenant = w.tenant().await;
+    let tenant = payroll_tenant(&w).await;
     let r = run(&w, tenant, "approved", &["10"]).await;
     let manager = staff(&w, tenant).await;
     // the screen sends every record of the run, nine fields each; long names, and amounts as JavaScript writes them

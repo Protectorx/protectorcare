@@ -89,6 +89,20 @@ describe("payslip delivery (edge function)", () => {
   });
 });
 
+describe("super batch submission (edge function, SEC6B)", () => {
+  const s = src("supabase/functions/submit-super-batch/index.ts");
+  it("needs payroll now, after the caller, organisation and auditor checks and before any payroll row is read", () => {
+    const check = at(s, 'admin.rpc("module_active_for_tenant", { _tenant_id: tenantId, _module_id: "payroll" })');
+    expect(at(s, "const tenantId = profile.tenant_id as string;")).toBeLessThan(check);
+    expect(at(s, "if (await callerIsAuditor(admin, user.id)) return json(403, AUDITOR_READ_ONLY_ERROR);")).toBeLessThan(check);
+    // before the replay lookup and the pay run: a batch is payroll data either way
+    expect(check).toBeLessThan(at(s, '.from("super_batches")'));
+    expect(check).toBeLessThan(at(s, '.from("payroll_runs")'));
+    expect(s).toMatch(/if \(entErr\) \{\s*console\.error\([^)]*\);\s*return json\(500, \{ error: "entitlement_check_failed" \}\);\s*\}/);
+    expect(s).toMatch(/if \(payrollOn !== true\) return json\(403, \{ error: "module_not_enabled", module: "payroll" \}\)/);
+  });
+});
+
 describe("NDIS claim submission", () => {
   const s = src("supabase/functions/submit-proda-claims/index.ts");
   it("refuses an organisation whose trial or payment grace has run out, before the PRODA credential is read", () => {

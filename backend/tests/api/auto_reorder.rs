@@ -24,7 +24,8 @@ async fn world() -> World {
 impl World {
     async fn tenant(&self) -> Uuid {
         let tenant = Uuid::new_v4();
-        sqlx::query("insert into public.tenants (id, name, slug) values ($1, 'Stock Test', $2)")
+        // Enterprise: stock and purchase orders need the inventory and purchase modules (SEC6), which the plan switches on
+        sqlx::query("insert into public.tenants (id, name, slug, plan) values ($1, 'Stock Test', $2, 'enterprise')")
             .bind(tenant)
             .bind(format!("reorder-{tenant}"))
             .execute(&self.admin)
