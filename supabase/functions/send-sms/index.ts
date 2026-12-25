@@ -112,6 +112,11 @@ serveWithSentry("send-sms", async (req) => {
       tenantId = profile?.tenant_id as string | undefined;
       if (!tenantId) return json(403, { error: "no_tenant" });
       if (await callerIsAuditor(supabase, userId)) return json(403, AUDITOR_READ_ONLY_ERROR);
+      // SEC6: an organisation whose trial or payment grace has run out sends nothing (its data is closed too). Server
+      // jobs below are not held to it: the billing-grace texts are how such an organisation is told.
+      const { data: accessOpen, error: accessErr } = await supabase.rpc("tenant_access_open", { _tenant_id: tenantId });
+      if (accessErr) return json(500, { error: "entitlement_check_failed" });
+      if (accessOpen !== true) return json(403, { error: "subscription_inactive" });
     } else {
       const bodyTenant = typeof body.tenant_id === "string" ? body.tenant_id : "";
       if (!/^[0-9a-f-]{36}$/i.test(bodyTenant)) return json(400, { error: "tenant_id_required" });

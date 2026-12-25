@@ -105,6 +105,10 @@ serveWithSentry("submit-proda-claims", async (req) => {
   const gate = gateAnswer(gateRow, gateErr);
   if (!gate.ok) return jsonResponse(gate.body, gate.status);
   const tenantId = gate.tenantId;
+  // No claims while the organisation's trial or payment grace has run out (SEC6).
+  const { data: accessOpen, error: accessErr } = await adminClient.rpc("tenant_access_open", { _tenant_id: tenantId });
+  if (accessErr) return jsonResponse({ error: "entitlement_check_failed" }, 500);
+  if (accessOpen !== true) return jsonResponse({ error: "subscription_inactive" }, 403);
 
   // ── Nothing can be sent until live lodgement is wired (X07), so nothing below runs: no credential is
   // read, no NDIS number is decrypted, PRODA is not called and nothing is written (an event row would

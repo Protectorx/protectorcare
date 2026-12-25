@@ -17,7 +17,9 @@ import { dbUntyped } from "@/integrations/supabase/db";
 import { startStripeCheckout } from "@/lib/stripe";
 import { switchDirection } from "@/lib/plan-change";
 import { ActivateSubscriptionButton } from "@/components/billing/ActivateSubscriptionButton";
-import { graceBannerText, lockedWallText } from "@/lib/trial";
+import { closedWallText, graceBannerText, lapseLastDayText, lockedWallText } from "@/lib/trial";
+import { DownloadAllData } from "@/components/billing/DownloadAllData";
+import { useLapseStatus } from "@/components/TrialGate";
 import { QueryError } from "@/components/QueryError";
 import { BillingInvoicesCard } from "@/components/billing/BillingInvoicesCard";
 import type { BillingCycle } from "@/lib/stripe";
@@ -48,6 +50,7 @@ export default function SubscriptionSettings() {
 
   const inTrial = trial?.state === "trial";
   const expired = trial?.state === "expired";
+  const lapse = useLapseStatus(expired);
   const trialEnds = trial?.endsAt ?? (sub?.trial_ends_at ? new Date(sub.trial_ends_at as string) : null);
 
   // "Add payment details" during the trial: checkout on the current (or cheapest) plan. Stripe
@@ -220,10 +223,13 @@ export default function SubscriptionSettings() {
               {trial && (trial.paymentLocked || trial.lockReason === "payment_failed")
                 ? `${lockedWallText(trial)}${trial.activation === "pay_invoice" ? "Pay the invoice to unlock your workspace." : "Activate to continue, or choose a plan below."}`
                 : `Your 30-day free trial ended${trialEnds ? ` on ${trialEnds.toLocaleDateString("en-AU")}` : ""}. Activate to continue, or choose a different plan below.`}
-              {" "}Nothing has been deleted — your workspace picks up exactly where it left off.
+              {" "}{lapse?.access === "closed"
+                ? closedWallText(lapse, true)
+                : `Nothing has been deleted yet: your records stay read-only${lapse && lapseLastDayText(lapse) ? ` until the end of ${lapseLastDayText(lapse)}` : " for 30 days"}, and are deleted after that unless you renew. Renewing picks up exactly where you left off.`}
             </span>
             <ActivateSubscriptionButton size="sm" activation={trial?.activation ?? "checkout"}
               label={trial?.activation === "pay_invoice" ? "Activate — pay now" : "Activate your subscription"} />
+            {lapse?.access !== "closed" && <DownloadAllData />}
           </AlertDescription>
         </Alert>
       )}

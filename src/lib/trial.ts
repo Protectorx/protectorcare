@@ -103,8 +103,8 @@ export function graceBannerText(s: TrialStatus | null | undefined): string | nul
   const until = s.graceEndsAt.toLocaleDateString("en-AU");
   const left = s.graceDaysLeft != null ? ` (${s.graceDaysLeft} day${s.graceDaysLeft === 1 ? "" : "s"} left)` : "";
   return s.firstPaymentFailed
-    ? `The first payment after your free trial didn't go through. Everything keeps working until ${until}${left} while we retry; after that the account locks until it is paid.`
-    : `Your last payment didn't go through. Everything keeps working until ${until}${left} while we retry; after that the account locks until it is paid.`;
+    ? `The first payment after your free trial didn't go through. Everything keeps working until ${until}${left} while we retry; after that your records become read-only, and they are deleted 30 days later unless it is paid.`
+    : `Your last payment didn't go through. Everything keeps working until ${until}${left} while we retry; after that your records become read-only, and they are deleted 30 days later unless it is paid.`;
 }
 
 /** Why the "Activate your subscription" wall is showing. */
@@ -115,4 +115,67 @@ export function lockedWallText(s: TrialStatus): string {
       : "Your subscription payment didn't go through, and the 10-day grace period has ended. ";
   }
   return `Your 30-day free trial ended${s.endsAt ? ` on ${s.endsAt.toLocaleDateString("en-AU")}` : ""}. `;
+}
+
+// ── After expiry (SEC6, owner decision 25 Dec 2026) ─────────────────────────────────────────────────────────────
+// An expired organisation keeps read-only access and export for 30 days (its window); then all access stops and its
+// data and files are deleted unless it renews. Server truth: public.tenant_lapse_status() (the database enforces it;
+// this only decides what the app shows).
+
+export type LapseAccess = "open" | "read_only" | "closed";
+
+export interface LapseStatus {
+  access: LapseAccess;
+  /** When access stops (the end of the last read-only day); null until the window has been recorded. */
+  closesAt: Date | null;
+  /** The last read-only day as the organisation's notices give it (its own time zone), e.g. "24 Jan 2027". */
+  lastDay?: string | null;
+  windowDays: number;
+}
+
+export interface ServerLapseStatus {
+  access?: string | null; closes_at?: string | null; window_opened_at?: string | null; window_days?: number | null;
+  last_day?: string | null;
+}
+
+export function fromServerLapse(s: ServerLapseStatus | null | undefined): LapseStatus | null {
+  if (!s || !s.access) return null;
+  const access: LapseAccess = s.access === "read_only" ? "read_only" : s.access === "closed" ? "closed" : "open";
+  const closesAt = s.closes_at ? new Date(s.closes_at) : null;
+  return {
+    access,
+    closesAt: closesAt && !Number.isNaN(closesAt.getTime()) ? closesAt : null,
+    lastDay: s.last_day ?? null,
+    windowDays: Number(s.window_days ?? 30) || 30,
+  };
+}
+
+/** The last day records can be read: the day before access stops (the window ends at midnight). */
+export function lapseLastDay(closesAt: Date): Date {
+  return new Date(closesAt.getTime() - 1000);
+}
+
+/** The last read-only day as text: the server's, in the organisation's time zone, else the browser's reading. */
+export function lapseLastDayText(l: LapseStatus): string | null {
+  if (l.lastDay) return l.lastDay;
+  return l.closesAt ? lapseLastDay(l.closesAt).toLocaleDateString("en-AU") : null;
+}
+
+/** The banner while the organisation is read-only. */
+export function readOnlyBannerText(l: LapseStatus, isAdmin: boolean): string {
+  const last = lapseLastDayText(l);
+  const until = last ? `until the end of ${last}` : `for ${l.windowDays} days`;
+  return isAdmin
+    ? `Your organisation's subscription has ended, so its records are read-only ${until}: you can view everything and download it all (Download all your data, Download your files; this needs your second factor), but nothing can be created or changed. After that, access stops, and your organisation's data and files will be deleted unless you renew. Renew to keep everything and carry on.`
+    : `Your organisation's subscription has ended, so its records are read-only ${until}: you can view them, but nothing can be created or changed. After that, access stops, and your organisation's data and files will be deleted unless your organisation renews. Ask your organisation's admin to renew, or to download what you need.`;
+}
+
+/** The wall once the read-only window has ended. */
+export function closedWallText(l: LapseStatus, isAdmin: boolean): string {
+  const last = lapseLastDayText(l);
+  const ended = last ? ` on ${last}` : "";
+  const what = `The read-only period for your organisation's records ended${ended}, and its data and files are due to be deleted.`;
+  return isAdmin
+    ? `${what} Renew now to restore everything before that happens.`
+    : `${what} Ask your organisation's admin to renew now.`;
 }

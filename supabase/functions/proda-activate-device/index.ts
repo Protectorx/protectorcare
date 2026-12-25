@@ -17,6 +17,7 @@
 // The DAC is one-time-use — if this function fails partway, the operator
 // must request a new DAC from the PRODA web app and try again.
 
+import { checkTenantWritable } from "../_shared/tenant-access.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import {
@@ -77,6 +78,9 @@ serveWithSentry("proda-activate-device", async (req) => {
     { _user_id: userId },
   );
   if (tenantErr || !tenantId) return jsonResponse({ error: "No tenant for user" }, 403);
+  // SEC6: not while the organisation's subscription has ended (read-only or closed)
+  const writable = await checkTenantWritable(adminClient, tenantId as string);
+  if (!writable.ok) return jsonResponse(writable.body, writable.status);
 
   // Role check.
   const { data: hasAdmin } = await adminClient.rpc("has_role", {

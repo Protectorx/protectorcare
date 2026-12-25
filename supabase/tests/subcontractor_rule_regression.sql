@@ -24,6 +24,9 @@ begin
   insert into public.tenants (name, slug, plan) values ('BR1 PRTCAS', 'br1p-' || substr(md5(random()::text),1,8), 'business') returning id into v_p;
   update public.tenants set is_platform = false where is_platform and id <> v_p;
   update public.tenants set is_platform = true where id = v_p;
+  -- SEC6 (20261226060300): payroll's rows need payroll switched on; the platform organisation runs PRTCAS payroll.
+  insert into public.tenant_modules (tenant_id, module_id, is_enabled) values (v_p, 'payroll', true)
+  on conflict (tenant_id, module_id) do update set is_enabled = true;
   insert into public.tenants (name, slug, plan) values ('BR1 Referrer Co', 'br1o-' || substr(md5(random()::text),1,8), 'starter') returning id into v_o;
   insert into public.tenants (name, slug, plan) values ('BR1 Registered Co', 'br1r-' || substr(md5(random()::text),1,8), 'starter') returning id into v_r;
   insert into public.tenants (name, slug, plan) values ('BR1 Plain Co', 'br1n-' || substr(md5(random()::text),1,8), 'starter') returning id into v_plain;

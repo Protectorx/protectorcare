@@ -37,6 +37,12 @@ declare
 begin
   -- ---- fixtures -----------------------------------------------------------------------------
   insert into public.tenants (name, slug, timezone) values ('PLK', 'plk-' || substr(md5(random()::text),1,8), 'Australia/Sydney') returning id into v_t;
+  -- SEC6 (20261226060300_module_entitlement_on_data): a module's data needs the module switched on and in the
+  -- plan; these fixtures use paid modules, so their organisations are on Enterprise with every module on.
+  update public.tenants set plan = 'enterprise' where id in (v_t);
+  insert into public.tenant_modules (tenant_id, module_id, is_enabled)
+  select x.tid, y.mid, true from unnest(array[v_t]) as x(tid), unnest(public.plan_default_modules('enterprise')) as y(mid)
+  on conflict (tenant_id, module_id) do update set is_enabled = true;
   v_tz := public.tenant_tz(v_t);
   v_mgr := gen_random_uuid(); v_admin := gen_random_uuid(); v_emp := gen_random_uuid(); v_emp2 := gen_random_uuid();
   insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)

@@ -14,6 +14,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { emailDeliveryConfigured, enqueueTrackedEmail, priorTrackedEmail, recentTrackedRequest, trackedEmailKey } from "../_shared/tracked-email.ts";
 import { appUrlOrResponse } from "../_shared/app-url.ts";
+import { checkTenantWritable } from "../_shared/tenant-access.ts";
 
 const SENDER_DOMAIN = "notify.prtcas.com.au";
 const corsHeaders = {
@@ -55,6 +56,9 @@ serveWithSentry("send-family-access", async (req) => {
 
   const { data: tenantId } = await admin.rpc("get_user_tenant_id", { _user_id: user.id });
   if (!tenantId) return json({ error: "No tenant" }, 403);
+  // SEC6: not while the organisation's subscription has ended (read-only or closed)
+  const writable = await checkTenantWritable(admin, String(tenantId));
+  if (!writable.ok) return json(writable.body, writable.status);
 
   let body: { family_user_id?: string; resend?: unknown };
   try { body = await req.json(); } catch { return json({ error: "Invalid JSON" }, 400); }

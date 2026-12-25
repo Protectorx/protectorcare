@@ -78,6 +78,11 @@ begin
   set local session_replication_role = replica;
   insert into wb_ids values ('t', t), ('wf', gen_random_uuid()), ('act', gen_random_uuid());
   insert into public.tenants (id, name, slug) values (t, 'WB Care', 'wb-' || substr(md5(random()::text), 1, 10));
+  -- SEC6 (20261226060300_module_entitlement_on_data): workflows' rows need the module switched on and in the plan
+  -- (Business+), so the organisation is on Business with workflows on.
+  update public.tenants set plan = 'business' where id = t;
+  insert into public.tenant_modules (tenant_id, module_id, is_enabled) values (t, 'workflows', true)
+  on conflict (tenant_id, module_id) do update set is_enabled = true;
   foreach k in array array['mgr', 'cadmin', 'padmin', 'emp', 'viewer', 'fam'] loop
     insert into wb_ids values (k, gen_random_uuid());
     insert into auth.users (id, aud, role, email, created_at, updated_at)

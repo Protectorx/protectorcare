@@ -83,6 +83,13 @@ serveWithSentry("generate-payslip", async (req: Request) => {
       auditUserId = user.id;
     }
 
+    // SEC6: payslips come from the payroll module; only while the organisation's payroll records are readable
+    // (switched on, in its plan, and not past the 30-day read-only window after its subscription ended), as its
+    // tables require. Opening a payslip is a read, so it still works in that window.
+    const { data: payrollOn, error: moduleErr } = await supabase.rpc("module_readable_for_tenant", { _tenant_id: entry.tenant_id, _module_id: "payroll" });
+    if (moduleErr) return json(500, { error: "entitlement_check_failed" });
+    if (payrollOn !== true) return json(403, { error: "module_not_enabled" });
+
     const { data: tenantData } = await supabase.from("tenants").select("name, legal_name, abn").eq("id", entry.tenant_id).single();
     // The logo is decoration: if branding can't be read the slip prints without it (and says nothing false).
     const { data: branding, error: brandErr } = await supabase.rpc("_tenant_branding", { _tenant: entry.tenant_id });

@@ -40,6 +40,12 @@ begin
   insert into public.app_url_setting (app_url) values ('https://app.example.test');
   insert into public.tenants (name, slug, plan) values ('ECS <A> & Co', 'ecs-a-' || substr(md5(random()::text),1,8), 'starter') returning id into v_a;
   insert into public.tenants (name, slug, plan) values ('ECS B', 'ecs-b-' || substr(md5(random()::text),1,8), 'starter') returning id into v_b;
+  -- SEC6 (20261226060300_module_entitlement_on_data): a module's data needs the module switched on and in the
+  -- plan; these fixtures use paid modules, so their organisations are on Enterprise with every module on.
+  update public.tenants set plan = 'enterprise' where id in (v_a, v_b);
+  insert into public.tenant_modules (tenant_id, module_id, is_enabled)
+  select x.tid, y.mid, true from unnest(array[v_a, v_b]) as x(tid), unnest(public.plan_default_modules('enterprise')) as y(mid)
+  on conflict (tenant_id, module_id) do update set is_enabled = true;
   insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
   select u, case when u = v_admin then v_admin_email else 'ecs-' || substr(md5(random()::text),1,10) || '@example.test' end,
          crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated'

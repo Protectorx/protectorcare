@@ -126,6 +126,22 @@ serveWithSentry("execute-workflow", async (req: Request) => {
       }
     }
 
+    // Workflows must be switched on, in the plan and paid up (SEC6), for a browser call and for the dispatcher's
+    // service calls alike, before any workflow is read or run.
+    const { data: workflowsOn, error: entErr } = await supabase.rpc("module_active_for_tenant", { _tenant_id: tenant_id, _module_id: "workflows" });
+    if (entErr) {
+      return new Response(JSON.stringify({ error: "entitlement_check_failed" }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    if (workflowsOn !== true) {
+      return new Response(JSON.stringify({ error: "module_not_enabled", module: "workflows", executed: 0 }), {
+        status: 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     // Find active workflows matching this trigger
     const { data: workflows, error: wfErr } = await supabase
       .from("workflows")

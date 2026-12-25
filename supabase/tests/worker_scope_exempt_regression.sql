@@ -82,6 +82,12 @@ begin
   insert into ws_ids values ('t', t), ('o', o), ('run', run), ('c', c), ('ent', ent);
   insert into public.tenants (id, name, slug) values (t, 'WS Care', 'ws-' || substr(md5(random()::text), 1, 10)),
                                                     (o, 'WS Other', 'wso-' || substr(md5(random()::text), 1, 10));
+  -- SEC6 (20261226060300_module_entitlement_on_data): a module's data needs the module switched on and in the
+  -- plan; these fixtures use paid modules, so their organisations are on Enterprise with every module on.
+  update public.tenants set plan = 'enterprise' where id in (t, o);
+  insert into public.tenant_modules (tenant_id, module_id, is_enabled)
+  select x.tid, y.mid, true from unnest(array[t, o]) as x(tid), unnest(public.plan_default_modules('enterprise')) as y(mid)
+  on conflict (tenant_id, module_id) do update set is_enabled = true;
   foreach k in array array['mgr', 'w1', 'w2', 'gone', 'unlinked', 'viewer', 'auditor', 'stamped', 'participant', 'space', 'outsider',
                             'member', 'v_emp', 'v_par', 'v_cli', 'v_fam', 'v_prov', 'v_gone', 'v_away', 'v_own', 'listed']
   loop

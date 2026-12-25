@@ -459,10 +459,12 @@ begin
      and (coalesce(qual, '') not like '%is_tenant_staff(auth.uid())%' or coalesce(with_check, '') not like '%is_tenant_staff(auth.uid())%')
      and permissive = 'PERMISSIVE';
   perform pg_temp.sa_expect('G the update policy checks staff on the old row and the new one', coalesce(v_bad, '-'), '-');
+  -- entitlement_access_open and entitlement_access_open_delete (SEC6, 20261226060300): read while open or in the
+  -- read-only window after the subscription ends, written and deleted only while open.
   perform pg_temp.sa_expect('G the RESTRICTIVE ties are attached',
     (select string_agg(policyname || ':' || cmd, ', ' order by policyname) from pg_policies
       where schemaname = 'public' and tablename = 'client_assignments' and permissive = 'RESTRICTIVE'),
-    'auditor_no_delete:DELETE, auditor_no_insert:INSERT, auditor_no_update:UPDATE, same_tenant_refs_insert:INSERT, same_tenant_refs_update:UPDATE');
+    'auditor_no_delete:DELETE, auditor_no_insert:INSERT, auditor_no_update:UPDATE, entitlement_access_open:ALL, entitlement_access_open_delete:DELETE, same_tenant_refs_insert:INSERT, same_tenant_refs_update:UPDATE');
   perform pg_temp.sa_expect('G the auditor read-only trigger is attached',
     (select count(*)::text from pg_trigger where tgrelid = 'public.client_assignments'::regclass and tgname = 'trg_auditor_read_only' and tgenabled <> 'D'), '1');
   perform pg_temp.sa_expect('G anon holds no write privilege',

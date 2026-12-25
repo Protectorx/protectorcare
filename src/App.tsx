@@ -679,7 +679,7 @@ const App = () => (
                       tenant-scoped in RLS, so the route IS the boundary — the sidebar hiding it
                       from employees is not a control. Line staff get their own shifts in /worker. */}
                   <Route path="/planning" element={<ModuleRoute moduleId="planning" roles={MANAGER_ROLES}><Planning /></ModuleRoute>} />
-                  <Route path="/field-service" element={<ModuleRoute roles={MANAGER_ROLES}><FieldService /></ModuleRoute>} />
+                  <Route path="/field-service" element={<ModuleRoute moduleId="field-service" roles={MANAGER_ROLES}><FieldService /></ModuleRoute>} />
                   <Route path="/hr/onboarding-approvals" element={<ModuleRoute moduleId="onboarding-approvals" roles={["platform_admin", "company_admin", "manager"]}><OnboardingApprovals /></ModuleRoute>} />
                   <Route path="/prtcas-approvals" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><PrtcasApprovalInbox /></PrtcasOnly></ModuleRoute>} />
                   <Route path="/knowledge-admin" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><KnowledgeAdminRoute /></ModuleRoute>} />

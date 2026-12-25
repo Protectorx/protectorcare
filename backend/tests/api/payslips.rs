@@ -43,8 +43,9 @@ impl World {
     async fn tenant(&self) -> Uuid {
         let tenant = Uuid::new_v4();
         sqlx::query(
-            "insert into public.tenants (id, name, legal_name, abn, slug) \
-             values ($1, 'Harbour Care', 'Harbour Care Pty Ltd', '51 824 753 556', $2)",
+            // Enterprise: payslips need the payroll module (SEC6), which the plan switches on
+            "insert into public.tenants (id, name, legal_name, abn, slug, plan) \
+             values ($1, 'Harbour Care', 'Harbour Care Pty Ltd', '51 824 753 556', $2, 'enterprise')",
         )
         .bind(tenant)
         .bind(format!("payslips-{tenant}"))
@@ -856,4 +857,56 @@ async fn only_this_runs_entries_and_only_an_approved_run_are_emailed() {
         (StatusCode::NOT_FOUND, json!({ "error": "entry_not_in_run" }))
     );
     assert!(w.queued(other_entry).await.is_empty());
+}
+
+#[tokio::test]
+async fn payslips_need_payroll_switched_on_in_the_plan_and_an_open_subscription() {
+    let w = world().await;
+    let p = w.payroll(true).await;
+    let manager = w.person(Some(p.tenant), &["manager"]).await;
+    let body = json!({ "payroll_entry_id": p.entry });
+    let set = |sql: &'static str| {
+        let admin = w.admin.clone();
+        let tenant = p.tenant;
+        async move { sqlx::query(sql).bind(tenant).execute(&admin).await.unwrap(); }
+    };
+
+    let (status, out) = w.generate(Some(&manager.token), body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+
+    // payroll switched off
+    set("update public.tenant_modules set is_enabled = false where tenant_id = $1 and module_id = 'payroll'").await;
+    let (status, out) = w.generate(Some(&manager.token), body.clone()).await;
+    assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("module_not_enabled")), "{out}");
+    let (status, out) = w.generate(Some(&p.worker.token), body.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "not the employee's own either: {out}");
+    let (status, out) = w.deliver(Some(&manager.token), json!({ "run_id": p.run })).await;
+    assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("module_not_enabled")), "{out}");
+
+    // a downgrade to Business (the plan sync switches payroll off), then back
+    set("update public.tenant_modules set is_enabled = true where tenant_id = $1 and module_id = 'payroll'").await;
+    set("update public.tenants set plan = 'business' where id = $1").await;
+    // switched back on by hand: only the plan check can refuse now
+    set("insert into public.tenant_modules (tenant_id, module_id, is_enabled) values ($1, 'payroll', true) \
+         on conflict (tenant_id, module_id) do update set is_enabled = true").await;
+    let (status, _) = w.generate(Some(&manager.token), body.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "payroll is not in Business");
+    set("update public.tenants set plan = 'enterprise' where id = $1").await;
+    let (status, out) = w.generate(Some(&manager.token), body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "back on Enterprise: {out}");
+
+    // a failed payment whose grace has run out: the 30-day read-only window, so a payslip still opens (a read), but
+    // none is emailed (an action)
+    set("insert into public.subscriptions (tenant_id, name, status, is_platform_billing, stripe_subscription_id, past_due_since) \
+         values ($1, 'Platform', 'past_due', true, 'sub_payslips_sec6', now() - interval '15 days')").await;
+    let (status, out) = w.generate(Some(&manager.token), body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "read-only window: a payslip still opens: {out}");
+    let (status, out) = w.deliver(Some(&manager.token), json!({ "run_id": p.run })).await;
+    assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("module_not_enabled")), "read-only window: {out}");
+
+    // the window has ended (opened after the lapse began, closed an hour ago): nothing opens
+    set("insert into public.tenant_lapse_windows (tenant_id, lock_reason, opened_at, closes_at) \
+         values ($1, 'payment_failed', now() - interval '4 days', now() - interval '1 hour')").await;
+    let (status, out) = w.generate(Some(&manager.token), body.clone()).await;
+    assert_eq!((status, out["error"].as_str()), (StatusCode::FORBIDDEN, Some("module_not_enabled")), "closed: {out}");
 }

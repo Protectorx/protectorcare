@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { callerIsAuditor, AUDITOR_READ_ONLY_ERROR } from "../_shared/auditor-guard.ts";
 import { basiqConsentRefusal } from "./identity.ts";
+import { checkTenantWritable } from "../_shared/tenant-access.ts";
 const BASIQ_API_URL = "https://au-api.basiq.io";
 
 const corsHeaders = {
@@ -65,6 +66,14 @@ serveWithSentry("basiq-connect", async (req) => {
         JSON.stringify({ error: "no_tenant" }),
         { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
+    }
+    // SEC6: not while the organisation's subscription has ended (read-only or closed)
+    const writable = await checkTenantWritable(adminClientForProfile, tenantId);
+    if (!writable.ok) {
+      return new Response(JSON.stringify(writable.body), {
+        status: writable.status,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
     }
     if (await callerIsAuditor(adminClientForProfile, user.id)) {
       return new Response(JSON.stringify(AUDITOR_READ_ONLY_ERROR), {

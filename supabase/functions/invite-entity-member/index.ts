@@ -11,6 +11,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { appUrlOrResponse } from "../_shared/app-url.ts";
+import { checkTenantWritable } from "../_shared/tenant-access.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -48,6 +49,9 @@ Deno.serve(async (req) => {
     const { data: callerProfile } = await admin.from("profiles").select("tenant_id").eq("id", callerId).maybeSingle();
     const callerTenant = callerProfile?.tenant_id;
     if (!callerTenant) return json(403, { error: "No tenant for caller" });
+    // SEC6: not while the organisation's subscription has ended (read-only or closed)
+    const writable = await checkTenantWritable(admin, callerTenant);
+    if (!writable.ok) return json(writable.status, writable.body);
 
     // 3. Validate input + entity (must be active and in the caller's tenant).
     const body = await req.json().catch(() => ({} as any));
