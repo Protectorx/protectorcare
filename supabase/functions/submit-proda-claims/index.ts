@@ -1,6 +1,13 @@
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 // submit-proda-claims — submit pending NDIS claims via PRODA B2B (Unattended).
 //
+// PRODA1: before anything else (a credential read, an NDIS-number decryption, a PRODA call) the
+// function asks public.svc_proda_submit_gate whether the caller may send its organisation's claims:
+// the organisation's "Send claims to NDIA from the app" setting (tenants.ndia_claiming_enabled, off
+// by default, changed only by its company admins) must be on. See gate.ts. Until live lodgement is
+// wired (LIVE_LODGEMENT_WIRED, task X07) it then answers vendor_registration_required at once: no
+// credential read, no NDIS-number decryption, no PRODA call.
+//
 // Refactored from the previous single-file impl to:
 //   * Use per-tenant credentials (not env vars) — multi-tenant.
 //   * Use the shared PRODA helper for assertion building + token exchange,
@@ -21,7 +28,7 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 //     submitClaimsToNdis() once the contract is finalised.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { callerIsAuditor, AUDITOR_READ_ONLY_ERROR } from "../_shared/auditor-guard.ts";
+import { gateAnswer, LIVE_LODGEMENT_WIRED, VENDOR_REGISTRATION_REQUIRED } from "./gate.ts";
 import {
   buildAssertion,
   exchangeForAccessToken,
@@ -90,12 +97,24 @@ serveWithSentry("submit-proda-claims", async (req) => {
 
   const adminClient = createClient(supabaseUrl, serviceKey);
 
-  const { data: tenantId, error: tenantErr } = await adminClient.rpc(
-    "get_user_tenant_id",
-    { _user_id: userId },
-  );
-  if (tenantErr || !tenantId) return jsonResponse({ error: "No tenant for user" }, 403);
-  if (await callerIsAuditor(adminClient, userId)) return jsonResponse(AUDITOR_READ_ONLY_ERROR, 403);
+  // PRODA1: the organisation's setting, the caller's role (and that it is not an auditor) and the
+  // organisation's NDIS registration, decided in the database. Anything but an explicit yes refuses.
+  const { data: gateRow, error: gateErr } = await adminClient.rpc("svc_proda_submit_gate", {
+    _user_id: userId,
+  });
+  const gate = gateAnswer(gateRow, gateErr);
+  if (!gate.ok) return jsonResponse(gate.body, gate.status);
+  const tenantId = gate.tenantId;
+
+  // ── Nothing can be sent until live lodgement is wired (X07), so nothing below runs: no credential is
+  // read, no NDIS number is decrypted, PRODA is not called and nothing is written (an event row would
+  // fire the agent dispatch on every call) for a submission that cannot happen.
+  if (!LIVE_LODGEMENT_WIRED) {
+    return jsonResponse(
+      { ok: false, ...VENDOR_REGISTRATION_REQUIRED, integration_status_key: "proda", submitted_count: 0 },
+      412,
+    );
+  }
 
   // ── Find the active prod PRODA credential for this tenant.
   // (Test-env credentials are kept around for vendor testing but claim
@@ -253,9 +272,7 @@ serveWithSentry("submit-proda-claims", async (req) => {
   return jsonResponse(
     {
       ok: false,
-      error: "vendor_registration_required",
-      message:
-        "PRODA live submission requires Services Australia vendor registration. Your claims are queued and will be submitted manually until this is complete. See Settings → Integrations Status for current status.",
+      ...VENDOR_REGISTRATION_REQUIRED,
       integration_status_key: "proda",
       claim_count: queueRows.length,
       submitted_count: 0,

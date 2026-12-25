@@ -39,6 +39,8 @@ interface Tenant {
   is_platform?: boolean;
   // Organisation MFA policy chosen by a company admin (Settings → Security). Default 'off'.
   mfa_policy?: string | null;
+  // PRODA1: "Send claims to NDIA from the app", chosen by a company admin (Settings, Company). Default off.
+  ndia_claiming_enabled?: boolean | null;
 }
 
 interface AuthContextType {

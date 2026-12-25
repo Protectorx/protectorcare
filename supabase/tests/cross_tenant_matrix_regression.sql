@@ -27,6 +27,10 @@
 -- employee, so with a2 open the staff personas' 881 K0 and 890 K3 inserts were refused 'u' instead of writing. No
 -- letter changed.
 --
+-- HAND EDIT (20261225201300_ndia_claiming_toggle): the world fixture turns NDIA claiming on for tenants A, B and A2
+-- (tenants.ndia_claiming_enabled, off by default). The new queue trigger refuses a pending proda_claim_queue row while it
+-- is off, which would refuse every proda_claim_queue insert probe ('x') before the row policies. No letter changed.
+--
 -- HAND EDIT (20261207100000; the generator is not in the repository): the tables of a segment the product no longer
 -- has are gone, so their fixture rows, their probes (274 of them: 4245 probes = 67920 runs remain; the coverage figures
 -- in the generator's report below are from before) and their entries in the list of covered relations were taken out,
@@ -397,6 +401,10 @@ declare
   v_tp uuid;
 begin
   insert into public.tenants (id, name, slug, plan) values ('99194bc7-04c8-4b2e-8567-fbc9488388af', 'MX A', 'mx5-a', 'business'), ('926134f6-d3e7-45aa-818a-992b316014c6', 'MX B', 'mx5-b', 'business'), ('e1c75515-767c-498f-8010-c035c122a189', 'MX A2', 'mx5-a2', 'business');
+  -- PRODA1: the queue refuses a pending PRODA claim while an organisation's NDIA claiming is off (the default); A, B and A2
+  -- have it on so the proda_claim_queue probes still reach the row policies and the cross-tenant ties.
+  update public.tenants set ndia_claiming_enabled = true
+   where id in ('99194bc7-04c8-4b2e-8567-fbc9488388af', '926134f6-d3e7-45aa-818a-992b316014c6', 'e1c75515-767c-498f-8010-c035c122a189');
   select id into v_tp from public.tenants where is_platform is true order by created_at limit 1;
   if v_tp is null then
     insert into public.tenants (name, slug, plan, is_platform) values ('PRTCAS', 'mx5-prtcas', 'enterprise', true) returning id into v_tp;
