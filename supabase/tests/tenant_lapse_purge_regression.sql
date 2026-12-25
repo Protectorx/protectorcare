@@ -147,7 +147,7 @@ begin
 
   -- xa: x's company admin; xm: x's manager; nm: n's manager (n has no admin); za: z's admin; zw: z's worker;
   -- oa: o's admin
-  foreach k in array array['xa', 'xm', 'nm', 'za', 'zw', 'zaud', 'zx', 'zo', 'oa'] loop
+  foreach k in array array['xa', 'xm', 'nm', 'za', 'zw', 'zaud', 'zx', 'zo', 'zp', 'zq', 'oa'] loop
     insert into tl_ids values (k, gen_random_uuid());
     insert into auth.users (id, aud, role, email, created_at, updated_at)
     values (pg_temp.tl(k), 'authenticated', 'authenticated', k || '-' || pg_temp.tl(k) || '@tl.test', now(), now());
@@ -156,12 +156,12 @@ begin
   end loop;
   update public.profiles set tenant_id = pg_temp.tl('t_x') where id in (pg_temp.tl('xa'), pg_temp.tl('xm'));
   update public.profiles set tenant_id = pg_temp.tl('t_n') where id = pg_temp.tl('nm');
-  update public.profiles set tenant_id = pg_temp.tl('t_z') where id in (pg_temp.tl('za'), pg_temp.tl('zw'), pg_temp.tl('zaud'), pg_temp.tl('zx'));
+  update public.profiles set tenant_id = pg_temp.tl('t_z') where id in (pg_temp.tl('za'), pg_temp.tl('zw'), pg_temp.tl('zaud'), pg_temp.tl('zx'), pg_temp.tl('zp'), pg_temp.tl('zq'));
   update public.profiles set tenant_id = pg_temp.tl('t_o') where id in (pg_temp.tl('oa'), pg_temp.tl('zo'));
   insert into public.user_roles (user_id, role) values
     (pg_temp.tl('xa'), 'company_admin'), (pg_temp.tl('xm'), 'manager'), (pg_temp.tl('nm'), 'manager'),
     (pg_temp.tl('za'), 'company_admin'), (pg_temp.tl('zw'), 'employee'), (pg_temp.tl('zw'), 'family'), (pg_temp.tl('zaud'), 'auditor'),
-    (pg_temp.tl('zx'), 'viewer'), (pg_temp.tl('oa'), 'company_admin')
+    (pg_temp.tl('zx'), 'viewer'), (pg_temp.tl('zp'), 'viewer'), (pg_temp.tl('zq'), 'viewer'), (pg_temp.tl('oa'), 'company_admin')
   on conflict do nothing;
 
   -- z's records, and o's (the other organisation, which must come through untouched)
@@ -180,6 +180,14 @@ begin
   -- of o's tasks (deleting zx would clear that task's creator: it stays)
   insert into public.employees (tenant_id, full_name, user_id, is_active) values (pg_temp.tl('t_o'), 'TL Worker Z at O', pg_temp.tl('zw'), true);
   insert into public.tasks (tenant_id, title, created_by) values (pg_temp.tl('t_o'), 'TL o task', pg_temp.tl('zx'));
+  -- zp and zq left o for z: o's enrolment names zp's profile and o's print job zq's (not auth.users). Deleting them would
+  -- delete the enrolment and clear the print job's user: both stay (SEC6D)
+  insert into tl_ids values ('course_o', gen_random_uuid());
+  set local session_replication_role = replica;
+  insert into public.courses (id, tenant_id, title) values (pg_temp.tl('course_o'), pg_temp.tl('t_o'), 'TL o course');
+  insert into public.enrollments (course_id, tenant_id, user_id) values (pg_temp.tl('course_o'), pg_temp.tl('t_o'), pg_temp.tl('zp'));
+  insert into public.print_jobs (tenant_id, document_type, user_id) values (pg_temp.tl('t_o'), 'invoice', pg_temp.tl('zq'));
+  set local session_replication_role = origin;
   -- zo: o's login (its profile is in o) that also works for z: it only loses z's worker record
   insert into public.employees (tenant_id, full_name, user_id, is_active) values (pg_temp.tl('t_z'), 'TL O Login at Z', pg_temp.tl('zo'), true);
   -- ws: a subcontractor workspace (an entity's own tenant), its trial over and unpaid: exempt from the lapse
@@ -207,6 +215,14 @@ begin
   insert into public.employees (tenant_id, full_name, is_active, bank_account_number_enc)
   values (pg_temp.tl('t_x'), 'TL Worker X', true, pgp_sym_encrypt('123456789', public._pii_key())),
          (pg_temp.tl('t_x'), 'TL Worker X bad key', true, pgp_sym_encrypt('999', 'not-the-platform-key'));
+  -- a tax file number, encrypted, with its mask (only the mask may leave the database)
+  set local session_replication_role = replica;
+  insert into public.employee_tax_declarations (tenant_id, employee_id, tfn_status, tfn_enc, tfn_mask, residency,
+                                                claims_tax_free_threshold, signed_name, source)
+  select pg_temp.tl('t_x'), e.id, 'provided', pgp_sym_encrypt('123456782', public._pii_key()), '••• ••• 782', 'resident', true,
+         'TL Worker X', 'staff_paper'
+    from public.employees e where e.tenant_id = pg_temp.tl('t_x') and e.full_name = 'TL Worker X';
+  set local session_replication_role = origin;
   insert into tl_ids values ('prod_x', gen_random_uuid());
   set local session_replication_role = replica;
   insert into public.products (id, tenant_id, name) values (pg_temp.tl('prod_x'), pg_temp.tl('t_x'), 'TL x product');
@@ -429,7 +445,7 @@ begin
               v -> 'row_counts' ->> 'public.incidents', v -> 'row_counts' ->> 'public.client_notes', v -> 'row_counts' ->> 'public.employees',
               v ->> 'logins_detached' || '/' || (v ->> 'logins_deleted') || '/' || (v ->> 'logins_kept'), v -> 'links_cleared' ->> 'public.business_entities.own_tenant_id', v ->> 'files_total',
               (v ->> 'triggers_paused')::int > 0, v -> 'row_counts' ->> 'public.sales_order_items (with public.sales_orders)'),
-    concat_ws(',', 'dry_run', 'true', 't', '1', '1', '1', '2', '4/1/4', '1', v_files, 't', '1'));
+    concat_ws(',', 'dry_run', 'true', 't', '1', '1', '1', '2', '6/1/6', '1', v_files, 't', '1'));
   perform pg_temp.tl_expect('P10 and changes nothing: rows, logins, roles, triggers, the file list', concat_ws(',',
     pg_temp.tl_rows(pg_temp.tl('t_z')) = v_before, pg_temp.tl_rows(pg_temp.tl('t_o')) = v_other,
     exists (select 1 from public.tenants where id = pg_temp.tl('t_z')),
@@ -439,7 +455,7 @@ begin
     pg_temp.tl_triggers() = v_trig,
     (select count(*) from public.tenant_purge_files),
     (select own_tenant_id = pg_temp.tl('t_z') from public.business_entities where id = pg_temp.tl('ent_o'))),
-    't,t,t,4,3,3,t,0,t');
+    't,t,t,6,3,3,t,0,t');
   perform pg_temp.tl_expect('P11 its report is the only row for the organisation', (select string_agg(status || ':' || rows_total, ',')
     from public.tenant_data_purges where purged_tenant_id = pg_temp.tl('t_z')), 'dry_run:' || (v ->> 'rows_total'));
 end $$;
@@ -547,6 +563,11 @@ begin
       (select count(*) from auth.users where id = pg_temp.tl('zo')),
       (select (p.tenant_id = pg_temp.tl('t_o'))::text from public.profiles p where p.id = pg_temp.tl('zo')),
       (select count(*) from public.employees where user_id = pg_temp.tl('zo'))), '1|true|0'); n := n + 1;
+    f := f || pg_temp.tl_chk('P17d a login another organisation''s enrolment names through its profile is kept, and so is one its print job names; both records untouched', concat_ws('|',
+      (select count(*) from auth.users where id = pg_temp.tl('zp')),
+      (select count(*) from public.enrollments where user_id = pg_temp.tl('zp') and tenant_id = pg_temp.tl('t_o')),
+      (select count(*) from auth.users where id = pg_temp.tl('zq')),
+      (select count(*) from public.print_jobs where user_id = pg_temp.tl('zq') and tenant_id = pg_temp.tl('t_o'))), '1|1|1|1'); n := n + 1;
     f := f || pg_temp.tl_chk('P18 another organisation''s link to it is cleared, its entity kept', (
       select coalesce(own_tenant_id::text, 'none') from public.business_entities where id = pg_temp.tl('ent_o')), 'none'); n := n + 1;
     f := f || pg_temp.tl_chk('P19 no other organisation''s row is touched', pg_temp.tl_rows(pg_temp.tl('t_o'))::text, v_other::text); n := n + 1;
@@ -570,7 +591,7 @@ begin
     f := f || pg_temp.tl_chk('P23 one row of counts, the dry run''s counts', concat_ws(',', v_rep.status, v_rep.dry_run,
       v_rep.row_counts::text = (select val from tl_snap where k = 'dry_counts'), v_rep.logins_detached, v_rep.logins_deleted, v_rep.logins_kept,
       v_rep.files_total, v_rep.window_closed_at < now(), v_rep.refusal is null),
-      concat_ws(',', case when v_files > 0 then 'files_pending' else 'purged' end, 'f', 't', '4', '1', '4', v_files, 't', 't')); n := n + 1;
+      concat_ws(',', case when v_files > 0 then 'files_pending' else 'purged' end, 'f', 't', '6', '1', '6', v_files, 't', 't')); n := n + 1;
     f := f || pg_temp.tl_chk('P24 and no personal data: table names and counts only', concat_ws(',',
       row_to_json(v_rep)::text like '%Margaret%', row_to_json(v_rep)::text like '%@tl.test%', row_to_json(v_rep)::text like '%TL %',
       (select bool_and(k ~ '^public\.[a-z0-9_]+(\.[a-z0-9_]+| \(with public\.[a-z0-9_]+(, public\.[a-z0-9_]+)*\))?$') from jsonb_object_keys(v_rep.row_counts || v_rep.links_cleared) k)),
@@ -649,11 +670,37 @@ begin
   insert into tl_fail select x from unnest(f) x where x is distinct from '';
 end $$;
 
+-- ── P17e-h: an own table's other keys, and keys of several columns (undone: profiles changed for the probe) ───────
+do $$
+declare f text[] := '{}'; n int := 0; v_lone uuid := gen_random_uuid();
+begin
+  begin
+    insert into auth.users (id, aud, role, email, created_at, updated_at)
+    values (v_lone, 'authenticated', 'authenticated', 'lone-' || v_lone || '@tl.test', now(), now());
+    insert into public.profiles (id, tenant_id, full_name) values (v_lone, null, 'TL lone') on conflict (id) do nothing;
+    f := f || pg_temp.tl_chk('P17e a login nothing names is not named', public._login_still_named(v_lone)::text, 'false'); n := n + 1;
+    alter table public.profiles add column tl_manager uuid references public.profiles (id) on delete set null;
+    update public.profiles set tl_manager = v_lone where id = v_lone;
+    f := f || pg_temp.tl_chk('P17f its own profile naming it is not a reference', public._login_still_named(v_lone)::text, 'false'); n := n + 1;
+    update public.profiles set tl_manager = v_lone where id = pg_temp.tl('oa');
+    f := f || pg_temp.tl_chk('P17g another login''s profile naming it is (deleting it would clear that profile''s column)', public._login_still_named(v_lone)::text, 'true'); n := n + 1;
+    -- a key of several columns to a login's table is not checked row by row: every login is kept
+    update public.profiles set tl_manager = null where id = pg_temp.tl('oa');
+    alter table public.profiles add constraint tl_profiles_id_tenant unique (id, tenant_id);
+    create table public.tl_comp_sec6d (a uuid, b uuid, foreign key (a, b) references public.profiles (id, tenant_id));
+    f := f || pg_temp.tl_chk('P17h a key of several columns to a profile keeps every login (fails closed)', public._login_still_named(v_lone)::text, 'true'); n := n + 1;
+    raise exception using errcode = 'PCUND', message = 'tl_undo';
+  exception when sqlstate 'PCUND' then null;
+  end;
+  insert into tl_res select 'P17e-h #' || g from generate_series(1, n) g;
+  insert into tl_fail select x from unnest(f) x where x is distinct from '';
+end $$;
+
 -- ── X: the organisation's own export ──────────────────────────────────────────────────────────────────────────────
 do $$
-declare v jsonb; v2 jsonb;
+declare v jsonb; v2 jsonb; v_n bigint;
 begin
-  -- the export decrypts NDIS numbers and bank, super and tax file details: never at aal1
+  -- the export decrypts NDIS numbers and bank and super details (a tax file number stays masked): never at aal1
   perform pg_temp.tl_expect('X0a without a second factor an administrator is asked to set one up', pg_temp.tl_err(pg_temp.tl('xa'),
     'select public.tenant_export_tables()'), 'mfa_enrolment_required');
   insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at)
@@ -685,6 +732,19 @@ begin
   perform pg_temp.tl_expect('X3e a value that does not decrypt is said, not dropped', pg_temp.tl_as2(pg_temp.tl('xa'),
     'select string_agg(e ->> ''bank_account_number'', '','') from jsonb_array_elements(public.tenant_export_rows(''employees'') -> ''rows'') e where e ->> ''full_name'' = ''TL Worker X bad key'''),
     '<could not be decrypted>');
+  perform pg_temp.tl_expect('X3f a tax file number stays in the database: the mask is exported, the number is not (SEC6D)', pg_temp.tl_as2(pg_temp.tl('xa'),
+    'select string_agg(coalesce(e ->> ''tfn_mask'', ''-'') || '':'' || (e ? ''tfn'')::text || '':'' || (e ? ''tfn_enc'')::text, '','')
+       from jsonb_array_elements(public.tenant_export_rows(''employee_tax_declarations'') -> ''rows'') e
+       where e::text not like ''%123456782%'''), '••• ••• 782:false:false');
+  -- the call first, then the count (one statement would read the log as it was before the call)
+  select count(*) into v_n from public.audit_logs where tenant_id = pg_temp.tl('t_x') and action = 'client_pii_decrypt';
+  v2 := to_jsonb(pg_temp.tl_as2(pg_temp.tl('xa'), 'select string_agg(e ->> ''ndis_number'', '','') from jsonb_array_elements(public.tenant_export_rows(''clients'', ''00000000-0000-0000-0000-000000000000'') -> ''rows'') e'));
+  perform pg_temp.tl_expect('X9b a page that starts at a made-up cursor decrypts like the first, and is in the audit log too (SEC6D)', concat_ws('|',
+    v2 #>> '{}',
+    (select count(*) from public.audit_logs where tenant_id = pg_temp.tl('t_x') and action = 'client_pii_decrypt') - v_n,
+    coalesce((select string_agg((new_data ->> 'page') || ':' || (new_data ->> 'rows'), ',') from public.audit_logs
+      where tenant_id = pg_temp.tl('t_x') and action = 'client_pii_decrypt' and (new_data ->> 'page') = 'next' and (new_data ->> 'rows') = '2'), '<no such audit row>')),
+    '431234567|1|next:2');
   perform pg_temp.tl_expect('X4c a support ticket raised from a help chat (left out with it)', pg_temp.tl_as2(pg_temp.tl('xa'),
     'select public.tenant_export_rows(''platform_support_tickets'')::text'), 'err:22023');
   if to_regclass('public.help_conversation_turns') is not null then
@@ -755,7 +815,7 @@ begin
   for r in select msg from tl_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 96 then
+  if v_n is null or v_n < 103 then
     fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)), '[tenant_lapse_purge_regression.sql: the probe count message had a NULL part]');
   end if;
   if fails is distinct from '' then
