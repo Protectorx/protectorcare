@@ -1,9 +1,11 @@
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { maskEmail } from "../_shared/log.ts";
 import { createClient } from 'npm:@supabase/supabase-js@2'
+import { appOriginOrEmpty } from "../_shared/app-url.ts";
 
 const corsHeaders = {
-  'Access-Control-Allow-Origin': Deno.env.get('PUBLIC_SITE_ORIGIN') ?? 'https://prtcas.com.au',
+  // The app's own origin when PUBLIC_SITE_ORIGIN is unset (APP_URL), never the marketing site (board task CFG2).
+  'Access-Control-Allow-Origin': Deno.env.get('PUBLIC_SITE_ORIGIN') ?? appOriginOrEmpty(),
   'Access-Control-Allow-Headers':
     'authorization, x-client-info, apikey, content-type',
 }

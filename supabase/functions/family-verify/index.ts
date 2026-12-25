@@ -1,12 +1,15 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { appLink, appOriginOrEmpty } from "../_shared/app-url.ts";
 // ── CORS ─────────────────────────────────────────────────────────────
 // This endpoint accepts/returns PII (family + NDIS participant
 // details). Default-allow-all is wrong. ALLOWED_ORIGINS is a
-// comma-separated env list; in production it should be just the
-// marketing site origin(s) that host the verification widget.
-const ALLOWED_ORIGINS = (Deno.env.get("ALLOWED_ORIGINS") ?? "https://prtcas.com.au")
+// comma-separated env list of the origins that host the verification
+// form (the app: src/components/client-management/FamilyVerificationForm.tsx).
+// Unset, it is the app's own origin (APP_URL), never the marketing site
+// (board task CFG2); with neither set, no origin is allowed.
+const ALLOWED_ORIGINS = (Deno.env.get("ALLOWED_ORIGINS") ?? appOriginOrEmpty())
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
@@ -73,8 +76,9 @@ async function emailAccessCode(
   const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const { data: tenant } = await supabase.from("tenants").select("name").eq("id", tenantId).maybeSingle();
   const tenantName = tenant?.name || "ProtectorCare";
-  const originBase = Deno.env.get("PUBLIC_APP_URL") || Deno.env.get("APP_URL") || Deno.env.get("PUBLIC_SITE_ORIGIN") || "https://prtcas.com.au";
-  const link = `${originBase}/family-portal?token=${encodeURIComponent(token)}`;
+  // The portal link goes to the app (APP_URL; no fallback: board task CFG2). Without it this throws, and the caller
+  // logs that the email was not sent; the code is still shown on screen.
+  const link = appLink(`/family-portal?token=${encodeURIComponent(token)}`);
   const html = `<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto"><h2 style="color:#ec3013">${esc(tenantName)} — Family Portal access</h2><p>Hi ${esc(name)},</p><p>Your access to ${esc(clientName)}'s care information is ready.</p><p><a href="${esc(link)}" style="display:inline-block;background:#ec3013;color:#fff;padding:10px 18px;border-radius:0;text-decoration:none;font-weight:600">Open the Family Portal</a></p><p style="font-size:12px;color:#6b7280">Or paste this access code: <code>${esc(token)}</code></p><p style="font-size:12px;color:#9ca3af">Access is read-only and can be revoked at any time.</p></div>`;
   await supabase.rpc("enqueue_email", {
     queue_name: "transactional_emails",
@@ -373,7 +377,8 @@ serveWithSentry("family-verify", async (req: Request) => {
         .from("family_portal_users")
         .update({ access_token_hash: tokenHash, expires_at: expiresAt, updated_at: new Date().toISOString() })
         .eq("id", existing!.id);
-      await emailAccessCode(supabase, { tenantId: matched.tenant_id, email: normEmail, name: String(family_name).trim(), token, clientName: matched.name }).catch(() => {});
+      await emailAccessCode(supabase, { tenantId: matched.tenant_id, email: normEmail, name: String(family_name).trim(), token, clientName: matched.name })
+        .catch((e) => console.error("family-verify: access email not sent:", (e as Error)?.message));
       // Access was actually opened — say so, to the participant's primary contact and to staff.
       await notifyAccessGranted(supabase, {
         tenantId: matched.tenant_id,

@@ -3,6 +3,7 @@ import {
   Body, Container, Head, Heading, Html, Preview, Text, Button, Hr, Section,
 } from 'npm:@react-email/components@0.0.22'
 import type { TemplateEntry } from './registry.ts'
+import { appLink } from '../app-url.ts'
 
 const SITE_NAME = "Protector Care"
 
@@ -27,7 +28,8 @@ const DemoInvitationEmail = () => (
         </Text>
 
         <Section style={buttonSection}>
-          <Button style={button} href="https://prtcas.com.au/signup?demo=1">
+          {/* The app's sign-up page (the APP_URL secret; never the marketing site: board task CFG2). */}
+          <Button style={button} href={appLink('/signup?demo=1')}>
             Start Your Demo (pre-filled with sample data)
           </Button>
         </Section>

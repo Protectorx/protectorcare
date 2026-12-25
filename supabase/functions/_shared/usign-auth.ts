@@ -74,6 +74,8 @@ export async function mintAndInvite(
   origin: string,
   ttlDays = 30,
 ): Promise<string> {
+  // The signing link needs the app's own origin (board task CFG2): never mint a token whose link would be relative.
+  if (!/^https?:\/\/[^/]+$/.test(origin)) throw new Error("mintAndInvite: no app origin for the signing link");
   const token = randomToken();
   const expiresAt = new Date(Date.now() + ttlDays * 86400_000).toISOString();
   await admin.from("usign_recipients").update({

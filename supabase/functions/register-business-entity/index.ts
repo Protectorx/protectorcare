@@ -12,6 +12,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { clientIp, verifyTurnstile } from "../_shared/turnstile.ts";
+import { appUrlOrResponse } from "../_shared/app-url.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*", // public form; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -106,6 +107,11 @@ serveWithSentry("register-business-entity", async (req) => {
 
     const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
+    // The contact's set-password link returns to the app (APP_URL; no fallback: board task CFG2). Checked before
+    // anything is written, so a missing setting registers nothing rather than an entity whose contact gets no invite.
+    const app = appUrlOrResponse(corsHeaders);
+    if (app instanceof Response) return app;
+
     // Cloudflare Turnstile, verified server-side when TURNSTILE_SECRET_KEY is set (skipped with a
     // warning while it is unset). The per-IP rate limit below applies either way.
     const ip = clientIp(req);
@@ -170,7 +176,7 @@ serveWithSentry("register-business-entity", async (req) => {
     let contactInvited = false;
     let registeredContact = false;
     try {
-      const redirectTo = (Deno.env.get("APP_URL") ?? "https://prtcas.com.au") + "/reset-password";
+      const redirectTo = `${app}/reset-password`;
       const { data: inv } = await admin.auth.admin.inviteUserByEmail(contact_email, { redirectTo });
       let uid: string | null = inv?.user?.id ?? null;
       if (uid) contactInvited = true;

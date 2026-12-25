@@ -41,7 +41,7 @@ const WorkerMobileInviteEmail = ({
         </Text>
 
         <Section style={buttonSection}>
-          <Button style={button} href={setup_url || 'https://prtcas.com.au/m/setup'}>
+          <Button style={button} href={setup_url}>
             Set up mobile access
           </Button>
         </Section>
@@ -72,7 +72,7 @@ export const template = {
     employee_first_name: 'Jamie',
     employee_name: 'Jamie Smith',
     tenant_name: 'Sunrise Care',
-    setup_url: 'https://prtcas.com.au/m/setup/example-token',
+    setup_url: 'https://app.example.com/m/setup/example-token',
   },
 } satisfies TemplateEntry
 

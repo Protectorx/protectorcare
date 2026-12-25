@@ -7,6 +7,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { invokeInternalFunction } from "../_shared/service-auth.ts";
 import { checkWorkerInviteRole } from "../_shared/entity-worker-role.ts";
+import { appUrlOrResponse } from "../_shared/app-url.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -59,7 +60,11 @@ Deno.serve(async (req) => {
     // 3. Invite / find the worker's auth account
     let uid: string | null = null;
     let invited = false;
-    const redirectTo = (Deno.env.get("APP_URL") ?? "https://prtcas.com.au") + "/reset-password";
+    // The set-password and accept links go to the app (APP_URL; no fallback: board task CFG2). Checked before
+    // anything is created or sent.
+    const app = appUrlOrResponse(corsHeaders);
+    if (app instanceof Response) return app;
+    const redirectTo = `${app}/reset-password`;
     const { data: inv } = await admin.auth.admin.inviteUserByEmail(email, { redirectTo });
     if (inv?.user?.id) { uid = inv.user.id; invited = true; }
     if (!uid) {
@@ -109,7 +114,6 @@ Deno.serve(async (req) => {
     let emailQueued = false;
     let emailError: string | null = null;
     if (invId) {
-      const appUrl = Deno.env.get("APP_URL") ?? "https://prtcas.com.au";
       const bizName = (entity.trading_name || entity.legal_name || "A business") as string;
       // The only role an invite can carry is the entity type's worker role, so the label follows the type.
       const roleLabel = entity.entity_type === "provider" ? "support worker"
@@ -117,7 +121,7 @@ Deno.serve(async (req) => {
       const res = await invokeInternalFunction<{ queued?: boolean; already_sent?: boolean; reason?: string }>(admin, "send-transactional-email", {
         templateName: "entity-worker-invitation", recipientEmail: email,
         idempotencyKey: `entity-worker-invite-${invId}`,
-        templateData: { business_name: bizName, role_label: roleLabel, accept_url: `${appUrl}/accept-invite/${invId}` },
+        templateData: { business_name: bizName, role_label: roleLabel, accept_url: `${app}/accept-invite/${invId}` },
       });
       // Re-inviting reuses the invitation id (same idempotency key): an email already sent for it counts.
       emailQueued = res.ok && (res.data?.queued === true || res.data?.already_sent === true);

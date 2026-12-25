@@ -113,6 +113,8 @@ const ERRORS: Record<string, string> = {
   test_rate_limited: "Wait a minute between test sends.",
   not_an_email_campaign: "SMS drafts can't be sent as email.",
   campaign_state_protected: "Schedule and send from Email Campaigns.",
+  // board task CFG2: the unsubscribe link needs the app's address, which the platform owner sets
+  app_url_not_configured: "Email can't be sent yet: the platform's web address isn't set up, so the unsubscribe link can't be built. Ask the platform owner to set it.",
 };
 
 /** Server error text → plain words. Unknown messages pass through. */

@@ -6,6 +6,7 @@
 // outcome (business_entities_notify_referrer).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { appUrlOrResponse } from "../_shared/app-url.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -39,6 +40,11 @@ serveWithSentry("refer-subcontractor", async (req) => {
     const abn = body.abn ? String(body.abn).replace(/[^0-9]/g, "") : null;
     const trading_name = body.trading_name ? String(body.trading_name).trim() : null;
 
+    // The contact's set-password link returns to the app (APP_URL; no fallback: board task CFG2). Checked before
+    // the subcontractor is created, so a missing setting refers nothing rather than leaving a record with no invite.
+    const app = appUrlOrResponse(corsHeaders);
+    if (app instanceof Response) return app;
+
     // As the caller: refer_provider_subcontractor checks their role and runs the BR-1 triggers.
     const asCaller = createClient(Deno.env.get("SUPABASE_URL")!, anonKey, { global: { headers: { Authorization: `Bearer ${jwt}` } } });
     const { data: entityId, error } = await asCaller.rpc("refer_provider_subcontractor", {
@@ -64,7 +70,7 @@ serveWithSentry("refer-subcontractor", async (req) => {
     const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
     let contactInvited = false;
     try {
-      const redirectTo = (Deno.env.get("APP_URL") ?? "https://prtcas.com.au") + "/reset-password";
+      const redirectTo = `${app}/reset-password`;
       const { data: inv } = await admin.auth.admin.inviteUserByEmail(contact_email, { redirectTo });
       const uid: string | null = inv?.user?.id ?? null;
       if (uid) {

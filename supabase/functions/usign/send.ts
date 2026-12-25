@@ -4,6 +4,7 @@
 // recipients are emailed as routing advances (usign-public/sign).
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { mintAndInvite, genAccessCode, hashAccessCode } from "../_shared/usign-auth.ts";
+import { appUrlOrResponse } from "../_shared/app-url.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -55,7 +56,10 @@ export async function handler(req: Request): Promise<Response> {
     .select("id", { count: "exact", head: true }).eq("envelope_id", env.id);
   if ((fieldCount ?? 0) === 0) return json({ error: "no_fields" }, 400);
 
-  const origin = Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "https://prtcas.com.au";
+  // Signing links go to the app (the APP_URL secret; no fallback: board task CFG2). Checked before anything is
+  // written, so a missing setting sends nothing rather than an envelope whose links go nowhere.
+  const origin = appUrlOrResponse(cors);
+  if (origin instanceof Response) return origin;
 
   // Set access codes for every access_code recipient (staff distributes out-of-band).
   const issuedCodes: Array<{ name: string; email: string; code: string }> = [];

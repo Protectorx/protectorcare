@@ -8,6 +8,7 @@
 // tenant as the record.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { appUrlOrResponse } from "../_shared/app-url.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -70,7 +71,10 @@ Deno.serve(async (req) => {
     let invited = false;
     let inviteFailure = "";
     if (!invitedId) {
-      const redirectTo = (Deno.env.get("APP_URL") ?? "https://prtcas.com.au") + "/reset-password";
+      // The set-password link returns to the app (APP_URL; no fallback: board task CFG2). Checked before the invite.
+      const app = appUrlOrResponse(corsHeaders);
+      if (app instanceof Response) return app;
+      const redirectTo = `${app}/reset-password`;
       const { data: inv, error: invErr } = await admin.auth.admin.inviteUserByEmail(rec.email, { redirectTo });
       if (!invErr && inv?.user?.id) { invitedId = inv.user.id; invited = true; }
       else {
