@@ -357,11 +357,18 @@ begin
   perform pg_temp.expect('P14 archived client: no acknowledgement', v_p14, 'err:P0001:not_a_portal_user');
   perform pg_temp.expect('P14b archived client: nothing to read', v_p14b, 'err:P0001:not_a_portal_user');
 
-  -- Removing the nominee contact clears the link on the record and nothing else (rolled back; result kept in n).
+  -- Removing the nominee contact clears both links on the record and nothing else (rolled back; result kept in n).
+  -- Deleting the contact cascades to its nominee row, so two ON DELETE SET NULL actions reach the record. Here, unlike
+  -- in the app, the record was written in this same transaction, so Postgres re-checks nominee_id when family_contact_id
+  -- is cleared; if that runs before the nominee's own SET NULL, the check finds the nominee gone and fails. The order
+  -- follows the internal trigger names, which carry OIDs, so it can differ between two builds of the same migrations.
+  -- So the nominee row goes first, then the contact: the same end state in an order that does not depend on OIDs.
   begin
+    delete from public.participant_legal_nominees where family_id = pg_temp.id('f_nom');
     delete from public.family_portal_users where id = pg_temp.id('f_nom');
     select count(*) into n from public.aged_care_rights_records
-     where recorded_by = pg_temp.id('fam_nom') and family_contact_id is null and received_by_name = 'Gail Margaret Guardian';
+     where recorded_by = pg_temp.id('fam_nom') and family_contact_id is null and nominee_id is null
+       and received_by_name = 'Gail Margaret Guardian';
     raise exception 'acr_undo';
   exception when others then
     if sqlerrm <> 'acr_undo' then n := -1; v_a7 := sqlerrm; end if;
