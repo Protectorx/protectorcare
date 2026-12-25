@@ -24211,9 +24211,6 @@ export type Database = {
         | "anaphylaxis_management"
         | "asthma_first_aid"
         | "identifying_children_at_risk"
-        | "ect_cert3"
-        | "ect_diploma"
-        | "ect_bachelor"
         | "aged_care_quality_standards"
         | "dementia_training"
         | "medication_management"
@@ -24536,9 +24533,6 @@ export const Constants = {
         "anaphylaxis_management",
         "asthma_first_aid",
         "identifying_children_at_risk",
-        "ect_cert3",
-        "ect_diploma",
-        "ect_bachelor",
         "aged_care_quality_standards",
         "dementia_training",
         "medication_management",
