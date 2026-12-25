@@ -1742,7 +1742,7 @@ begin
     end if;
     insert into xt_legit values (m.tbl, m.cmd, m.col, v_legit);
   end loop;
-  if v_noclient is distinct from 'invoice_adjustments.invoice_id, message_threads.client_id, message_threads.shift_id, message_threads.subcontractor_entity_id, payments.invoice_id, secure_messages.thread_id' then
+  if v_noclient is distinct from 'coordinator_billing_entries.client_id, coordinator_billing_entries.invoice_id, coordinator_billing_entries.session_id, coordinator_sessions.client_id, invoice_adjustments.invoice_id, message_threads.client_id, message_threads.shift_id, message_threads.subcontractor_entity_id, payments.invoice_id, secure_messages.thread_id' then
     insert into xt_fail values (format('[G the UPDATE ties on columns no client may update changed: %s]', coalesce(v_noclient, '(none)')));
   end if;
 end $$;
@@ -1901,7 +1901,7 @@ begin
   if v_n_legacy < 100 then
     insert into xt_fail values (format('[T only %s historical-row edits passed]', v_n_legacy));
   end if;
-  if v_noclient is distinct from 'invoice_adjustments.created_by, message_threads.created_by, secure_messages.sender_id' then
+  if v_noclient is distinct from 'coordinator_billing_entries.user_id, coordinator_sessions.user_id, invoice_adjustments.created_by, message_threads.created_by, secure_messages.sender_id' then
     insert into xt_fail values (format('[T the guarded columns no client may update changed: %s]', coalesce(v_noclient, '(none)')));
   end if;
   -- the columns another trigger already holds, so the guard cannot be the one refusing there
