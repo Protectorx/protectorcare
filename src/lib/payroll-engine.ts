@@ -1159,11 +1159,17 @@ export function applySalarySacrifice(gross: number, pct: number, superRate: numb
   ytdGross = 0, payDate: Date = new Date()) {
   const sacrificePct = (SALARY_SACRIFICE_OPTIONS as readonly number[]).includes(pct) ? pct : 0;
   const r2 = (n: number) => Math.round(n * 100) / 100;
-  const sacrifice = r2(gross * sacrificePct / 100);
-  const taxable = r2(gross - sacrifice);
+  // In whole cents, half a cent up (SEC7b): rounding gross * pct / 100 in floating point could round an exact half cent
+  // down, and a cent less taxable pay can cross a weekly-dollar boundary of the ATO schedules (a $2 difference in tax).
+  // The server's SQL (20261225144700) rounds the same way.
+  const grossCents = Math.round(gross * 100);
+  const sacrificeCents = Math.round((grossCents * sacrificePct) / 100);
+  const sacrifice = sacrificeCents / 100;
+  const taxable = (grossCents - sacrificeCents) / 100;
   const w = calculateWithholding(taxable, periodsPerYear, decl, payDate, { ytdGross });
   const tax = w.tax;
-  const sg = r2(gross * superRate);
+  // the super guarantee rate to the hundredth of a percent (0.12, 0.115), so the product is a whole number over 10,000
+  const sg = Math.round((grossCents * Math.round(superRate * 10_000)) / 10_000) / 100;
   return { sacrificePct, sacrifice, taxable, tax, sg, superTotal: r2(sg + sacrifice), net: r2(taxable - tax), taxBasis: w.basis,
     taxWarning: w.warning as string | null, taxTablesNotice: (w.tablesNotice ?? null) as string | null, taxMethod: w.method };
 }
