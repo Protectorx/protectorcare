@@ -156,7 +156,10 @@ describe("POS sessions closed again", () => {
 describe("CSV-imported invoices", () => {
   it("carry one line for their total, so the server's total is the CSV's", async () => {
     await addImportedInvoiceLine("t1", "inv9", 123.45);
-    expect(lineInserts).toEqual([{ table: "invoice_line_items", row: expect.objectContaining({ invoice_id: "inv9", quantity: 1, unit_price: 123.45, tax_rate: 0 }) }]);
+    expect(inserts.filter((i) => i.table === "invoice_line_items")).toEqual([
+      { table: "invoice_line_items", row: expect.objectContaining({ invoice_id: "inv9", quantity: 1, unit_price: 123.45, tax_rate: 0 }) },
+    ]);
+    expect(lineInserts).toHaveLength(0);
   });
 
   it("paid: issued, then paid by a recorded payment for what is owed", async () => {
@@ -179,15 +182,18 @@ describe("CSV-imported invoices", () => {
     expect(updates).toHaveLength(0);
   });
 
-  it("an existing invoice keeps its status, and nothing owed is reported", async () => {
+  it("an existing invoice keeps its status; a $0.00 paid draft stays a draft", async () => {
     singleRow = { status: "paid" };
     expect(await applyImportedInvoiceStatus("inv9", "paid")).toBeNull();
     expect(updates).toHaveLength(0);
     expect(rpc).not.toHaveBeenCalled();
     singleRow = { status: "sent" };
     owed = 0;
-    expect(await applyImportedInvoiceStatus("inv9", "paid")).toMatch(/nothing is owed/);
+    expect(await applyImportedInvoiceStatus("inv9", "paid")).toBeNull();
     expect(rpc).not.toHaveBeenCalledWith("record_payment", expect.anything());
+    singleRow = { status: "draft" };
+    expect(await applyImportedInvoiceStatus("inv9", "paid")).toMatch(/left as a draft/);
+    expect(updates).toHaveLength(0);
   });
 });
 

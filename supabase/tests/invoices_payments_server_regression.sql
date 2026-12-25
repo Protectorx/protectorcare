@@ -558,32 +558,66 @@ begin
   reset role;
   perform set_config('request.jwt.claims', '', true);
 
+  -- ---- X: an import's steps against the real rules (SEC8B: src/lib/invoice-import.ts) ------------------
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  perform set_config('role', 'authenticated', true);
+  -- X1: a manual draft with the file's header, its one line at the rate that gives back the file's tax, issued,
+  -- then paid by record_payment dated by the invoice: the server's totals are the file's.
+  insert into public.invoices (tenant_id, invoice_number, status, subtotal, tax_amount, total, source_type)
+  values (v_t, 'IPS-X1', 'draft', 7.77, 0.78, 8.55, 'manual') returning id into v_r;
+  insert into public.invoice_line_items (id, tenant_id, invoice_id, description, quantity, unit_price, tax_rate, sort_order)
+  values ('5ec8b1e7-0000-4000-8000-000000000001'::text::uuid, v_t, v_r, 'Imported invoice total', 1, 7.77, 10.038610038610038, 0);
+  update public.invoices set status = 'sent' where id = v_r;
+  if (select (subtotal, tax_amount, total, status::text) from public.invoices where id = v_r) is distinct from (7.77::numeric, 0.78::numeric, 8.55::numeric, 'sent'::text) then
+    fails := fails || coalesce(format('[X1 an imported invoice was not issued at the file''s amounts: %s] ',
+      (select row(subtotal, tax_amount, total, status)::text from public.invoices where id = v_r)), '[invoices_payments_server_regression.sql:573 failure (message had a NULL part)]');
+  end if;
+  j := public.record_payment(v_r, public.invoice_outstanding(v_r), 'other', '2026-01-15T00:00:00Z'::timestamptz, 'Imported (data migration)', 'import:' || v_r::text);
+  if (select status::text from public.invoices where id = v_r) is distinct from 'paid'
+     or (select paid_at from public.payments where invoice_id = v_r) is distinct from '2026-01-15T00:00:00Z'::timestamptz then
+    fails := fails || coalesce(format('[X1b an imported paid invoice: %s] ', j), '[invoices_payments_server_regression.sql:578 failure (message had a NULL part)]');
+  end if;
+  -- X2: a second line with the import line's id (a re-run, or two imports at once) is refused.
+  insert into public.invoices (tenant_id, invoice_number, status, subtotal, tax_amount, total, source_type)
+  values (v_t, 'IPS-X2', 'draft', 110, 0, 110, 'manual') returning id into v_r2;
+  insert into public.invoice_line_items (id, tenant_id, invoice_id, description, quantity, unit_price, tax_rate, sort_order)
+  values ('5ec8b1e7-0000-4000-8000-000000000002'::text::uuid, v_t, v_r2, 'Imported invoice total', 1, 110, 0, 0);
+  begin
+    insert into public.invoice_line_items (id, tenant_id, invoice_id, description, quantity, unit_price, tax_rate, sort_order)
+    values ('5ec8b1e7-0000-4000-8000-000000000002'::text::uuid, v_t, v_r2, 'Imported invoice total', 1, 110, 0, 0);
+    fails := fails || coalesce('[X2 a second import line was added to the same invoice] ', '[invoices_payments_server_regression.sql:588 failure (message had a NULL part)]');
+  exception when unique_violation then null;
+  end;
+  perform set_config('role', 'postgres', true);
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+
   -- ---- A: audit and grants ----------------------------------------------------------------------
   select count(*) into n from public.audit_logs where entity_id = v_inv and action = 'invoice_payment_recorded';
   if n <> 2 then
-    fails := fails || coalesce(format('[A1 %s payment audit rows, expected 2] ', n), '[invoices_payments_server_regression.sql:564 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[A1 %s payment audit rows, expected 2] ', n), '[invoices_payments_server_regression.sql:598 failure (message had a NULL part)]');
   end if;
   select count(*) into n from public.audit_logs where entity_id = v_inv and action = 'invoice_adjustment_recorded';
   if n <> 2 then
-    fails := fails || coalesce(format('[A2 %s adjustment audit rows, expected 2] ', n), '[invoices_payments_server_regression.sql:568 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[A2 %s adjustment audit rows, expected 2] ', n), '[invoices_payments_server_regression.sql:602 failure (message had a NULL part)]');
   end if;
   if not ('invoice_payment_recorded' = any (public.audit_server_only_actions()))
      or not ('invoice_adjustment_recorded' = any (public.audit_server_only_actions())) then
-    fails := fails || coalesce('[A3 the payment audit actions are not server-only] ', '[invoices_payments_server_regression.sql:572 failure (message had a NULL part)]');
+    fails := fails || coalesce('[A3 the payment audit actions are not server-only] ', '[invoices_payments_server_regression.sql:606 failure (message had a NULL part)]');
   end if;
   if has_function_privilege('anon', 'public.record_payment(uuid, numeric, public.payment_method, timestamptz, text, text)', 'execute')
      or has_function_privilege('anon', 'public.record_credit_note(uuid, numeric, text, text)', 'execute') then
-    fails := fails || coalesce('[A4 anon may record payments or credit notes] ', '[invoices_payments_server_regression.sql:576 failure (message had a NULL part)]');
+    fails := fails || coalesce('[A4 anon may record payments or credit notes] ', '[invoices_payments_server_regression.sql:610 failure (message had a NULL part)]');
   end if;
   -- has_any_column_privilege also sees column grants, which has_table_privilege misses.
   if has_any_column_privilege('authenticated', 'public.payments', 'insert') or has_any_column_privilege('authenticated', 'public.payments', 'update')
      or has_table_privilege('authenticated', 'public.payments', 'delete') or has_any_column_privilege('authenticated', 'public.invoice_adjustments', 'insert')
      or has_any_column_privilege('authenticated', 'public.invoice_adjustments', 'update') or has_table_privilege('authenticated', 'public.invoice_adjustments', 'delete')
      or has_any_column_privilege('anon', 'public.payments', 'insert') or has_any_column_privilege('anon', 'public.invoice_adjustments', 'insert') then
-    fails := fails || coalesce('[A5 authenticated may still write payments or adjustments directly] ', '[invoices_payments_server_regression.sql:583 failure (message had a NULL part)]');
+    fails := fails || coalesce('[A5 authenticated may still write payments or adjustments directly] ', '[invoices_payments_server_regression.sql:617 failure (message had a NULL part)]');
   end if;
   if has_function_privilege('authenticated', 'public._invoice_settle(uuid)', 'execute') then
-    fails := fails || coalesce('[A6 authenticated may run _invoice_settle] ', '[invoices_payments_server_regression.sql:586 failure (message had a NULL part)]');
+    fails := fails || coalesce('[A6 authenticated may run _invoice_settle] ', '[invoices_payments_server_regression.sql:620 failure (message had a NULL part)]');
   end if;
 
   if fails is distinct from '' then

@@ -35,7 +35,7 @@ import {
 } from "@/lib/migration-samples";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { ShiftsImport } from "@/components/data-migration/ShiftsImport";
-import { addImportedInvoiceLine, applyImportedInvoiceStatus } from "@/lib/invoice-import";
+import { addImportedInvoiceLine, applyImportedInvoiceStatus, ensureImportedInvoiceLine, importedPaidAt } from "@/lib/invoice-import";
 
 type EntityType = "clients" | "workers" | "shifts" | "invoices";
 type DuplicateAction = "skip" | "update";
@@ -323,9 +323,10 @@ export default function DataMigration() {
         }
 
         // An existing invoice keeps its status and its amounts (its lines decide them; an issued one's are
-        // fixed), so only its other details are updated.
+        // fixed), so only its other details are updated; a manual draft still without a line gets the file's.
         let invoiceId: string | undefined;
         if (row.duplicate && duplicateAction === "update") {
+          const fileTotal = Number(record.total) || 0;
           if (entityType === "invoices") { delete record.subtotal; delete record.tax_amount; delete record.total; }
           const { error } = await supabase
             .from(rpcEntity)
@@ -335,16 +336,21 @@ export default function DataMigration() {
           if (error) throw error;
           invoiceId = row.duplicate.id;
           updated++;
+          // An earlier run may have stopped before the invoice got its line: a draft needs one to be issued.
+          if (entityType === "invoices") {
+            const lineNote = await ensureImportedInvoiceLine(tenant.id, invoiceId, fileTotal);
+            if (lineNote) errors.push({ row: row.rowIndex, reason: `Invoice ${String(record.invoice_number ?? "")}: ${lineNote}` });
+          }
         } else {
           record.tenant_id = tenant.id;
           if (entityType === "invoices") { record.status = "draft"; record.source_type = "manual"; }
           const created = await insertMutation<{ id: string }>(rpcEntity, record, { select: "id", single: true });
           invoiceId = created?.id;
-          if (entityType === "invoices" && invoiceId) await addImportedInvoiceLine(tenant.id, invoiceId, Number(record.total) || 0);
+          if (entityType === "invoices" && invoiceId) await addImportedInvoiceLine(tenant.id, invoiceId, Number(record.total) || 0, 0);
           successful++;
         }
         if (entityType === "invoices" && importedStatus !== "draft" && invoiceId) {
-          const note = await applyImportedInvoiceStatus(invoiceId, importedStatus);
+          const note = await applyImportedInvoiceStatus(invoiceId, importedStatus, importedPaidAt(record));
           if (note) errors.push({ row: row.rowIndex, reason: `Invoice ${String(record.invoice_number ?? "")} ${note}` });
         }
       } catch (e) {
