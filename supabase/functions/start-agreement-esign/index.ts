@@ -6,6 +6,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { PDFDocument, StandardFonts, rgb } from "npm:pdf-lib@1.17.1";
 import { randomToken, sha256Hex } from "../_shared/usign-auth.ts";
+import { appUrlOrResponse } from "../_shared/app-url.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -54,6 +55,10 @@ Deno.serve(async (req) => {
       const signerName = (prof?.full_name as string | undefined) || entity.legal_name || "Authorised signatory";
       const signerEmail = (entity.contact_email as string | undefined) || "";
       if (!signerEmail) return json(400, { error: "Add a contact email before signing" });
+      // The signing link goes to the app (the APP_URL secret; no fallback: board task CFG2). Checked before the
+      // envelope is created.
+      const origin = appUrlOrResponse(corsHeaders);
+      if (origin instanceof Response) return origin;
 
       // 1. Generate the agreement PDF
       const pdf = await PDFDocument.create();
@@ -106,7 +111,6 @@ Deno.serve(async (req) => {
         actor: callerId, detail: { self_serve: true, doc_type: "subcontractor_agreement" },
       });
 
-      const origin = Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "https://prtcas.com.au";
       return json(200, { ok: true, token, sign_url: `${origin}/sign/${token}` });
     } catch (err) {
       console.error("[start-agreement-esign] fatal", (err as Error).message);

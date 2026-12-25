@@ -71,13 +71,29 @@ These are infrastructure switches, not code changes — verify each in the Supab
 - [ ] Point-in-time recovery enabled (Pro plan)
 - [ ] Run `SELECT * FROM v_system_health;` — every column should be healthy (see RUNBOOK.md §3)
 
+### One app address, in four places
+
+The app's address is held in four settings, and all four must be the same canonical origin (`https://app.protectorcare.com.au` or `https://app.prtcas.com.au`, whichever the owner chooses):
+- `VITE_APP_URL` (the browser bundle, on Vercel);
+- `APP_URL` (the edge-function secret);
+- `public.app_url_setting` (the database);
+- `SITE_URL` (the Rust API).
+
+Where `PUBLIC_SITE_ORIGIN` or `ALLOWED_ORIGINS` are set, they must include it. If they differ, the links in one place go to a domain the others do not accept: for example, campaign unsubscribe links whose page is then refused by CORS.
+
+### App address in the database
+
+- [ ] Campaign emails link to the app's `/unsubscribe` page at the address in `public.app_url_setting`. Without it a campaign is refused (when sent or scheduled) with `app_url_not_configured`. Set it once in the SQL editor, to the same origin as `APP_URL`: `insert into public.app_url_setting (app_url) values ('<canonical app origin>') on conflict (singleton) do update set app_url = excluded.app_url, updated_at = now();`
+
 ### Edge-function secrets (`supabase secrets set …`)
 
 | Secret                       | Purpose                                                      |
 | ---------------------------- | ------------------------------------------------------------ |
 | `SENTRY_DSN_EDGE`            | Server-side Sentry. Required for edge-function error capture |
 | `DLQ_CRON_SECRET`            | `X-Cron-Secret` for `dlq-processor` from pg_cron             |
-| `ALLOWED_ORIGINS`            | Comma-separated allowlist for PHI endpoints (family portal)  |
+| `APP_URL`                    | The app's own origin (`https://app.protectorcare.com.au` or `https://app.prtcas.com.au`). Every link a function builds into the app uses it; without it those functions refuse (`app_url_not_configured`). Never the marketing site |
+| `PUBLIC_SITE_ORIGIN`         | CORS allowlist for some functions. Not used for links. Unset: `APP_URL`'s origin where it used to default to the marketing site (compliance downloads and verification, unsubscribe), `*` where it did before |
+| `ALLOWED_ORIGINS`            | Comma-separated allowlist for PHI endpoints (family portal); unset, `APP_URL`'s origin |
 | `ENVIRONMENT`                | Set to `production` to enable seed/preview guards            |
 | `PREVIEW_API_KEY`            | Dedicated key for `preview-transactional-email` (recommended)|
 | `INTERNAL_AGENT_SECRET`      | Reserved for future HMAC-signed inter-function calls         |

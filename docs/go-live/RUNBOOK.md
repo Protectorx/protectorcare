@@ -64,8 +64,13 @@ Say each answer out loud in the session; Claude records them.
 - **1.6 [CLAUDE]** Set the app-origin secrets in **Supabase function secrets** so every
   generated link (worker invites, e-sign, portal invites, password resets) points at the
   live domain: `APP_URL`, `PUBLIC_SITE_ORIGIN`, `ALLOWED_ORIGINS` = `https://app.prtcas.com.au`.
-  (All link generators already read these — verified; the last hardcoded one,
-  worker-mobile-issue-invite, was fixed and redeployed 11 Sep.)
+  Since CFG2 every link a function builds reads `APP_URL` alone, with no fallback: without it
+  those functions refuse (`app_url_not_configured`).
+- **1.6b [OZZIE]** Set the same origin in the database, in the SQL editor (CFG2; campaign
+  unsubscribe links are built from it, and sends refuse without it):
+  `insert into public.app_url_setting (app_url) values ('https://app.prtcas.com.au') on conflict (singleton) do update set app_url = excluded.app_url, updated_at = now();`
+  The same origin goes in `VITE_APP_URL` (1.4), `APP_URL` (1.6) and the Rust API's `SITE_URL`:
+  if they differ, links from one go to a domain the others' CORS refuses.
 - **1.7 [CLAUDE]** Browser smoke on the LIVE domain: marketing page, /login, sign-in,
   dashboard, console clean.
 

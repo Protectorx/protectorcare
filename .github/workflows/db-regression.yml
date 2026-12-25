@@ -216,6 +216,7 @@ jobs:
             user_mfa_opt_in_regression.sql \
             tenant_email_domains_regression.sql \
             email_campaign_sending_regression.sql \
+            app_url_setting_regression.sql \
             shift_import_regression.sql \
             public_sales_regression.sql \
             sub_accounting_sync_regression.sql \

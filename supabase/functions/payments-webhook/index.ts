@@ -32,6 +32,7 @@ import { syncStripeSeatQuantity } from "../_shared/billing-seats.ts";
 import { handleSubscriptionEvent as syncSubscription } from "../_shared/billing-sync.ts";
 import { firstPaidAtFromStripe } from "../_shared/billing-grace.ts";
 import { invokeInternalFunction } from "../_shared/service-auth.ts";
+import { appLink } from "../_shared/app-url.ts";
 
 const handleSubscriptionEvent = (sub: Stripe.Subscription, extra?: { firstPaidAt?: string | null }) =>
   syncSubscription(sb, sub, extra);
@@ -100,15 +101,15 @@ async function handleDocPayment(session: Stripe.Checkout.Session) {
 
   // Receipt / access email. Idempotent per transaction, so a retry after a failure here cannot
   // double-send. A failure is a handler failure: Stripe retries until the customer's access email
-  // is actually queued.
-  const origin = Deno.env.get("PUBLIC_SITE_ORIGIN") || "";
+  // is actually queued. The link goes to the app (the APP_URL secret; no fallback: board task CFG2): without it
+  // appLink throws, so Stripe retries until the setting is fixed rather than a link that opens nothing being sent.
   const receipt = await invokeInternalFunction<{ queued?: boolean; reason?: string; replayed?: boolean }>(
     sb(), "send-transactional-email", {
       templateName: "compliance-purchase-receipt",
       recipientEmail: base.invoice_email,
       idempotencyKey: `compliance-receipt-${txnId}`,
       templateData: {
-        accessUrl: `${origin}/compliance-docs/success?email=${encodeURIComponent(base.invoice_email)}`,
+        accessUrl: appLink(`/compliance-docs/success?email=${encodeURIComponent(base.invoice_email)}`),
         prefill: base.prefill,
         transactionId: txnId,
       },
@@ -252,7 +253,8 @@ async function handleTrialWillEnd(subEvent: Stripe.Subscription) {
   const hasPaymentMethod = !!(sub.default_payment_method ||
     (customer as Stripe.Customer).invoice_settings?.default_payment_method ||
     (customer as Stripe.Customer).default_source);
-  const origin = Deno.env.get("PUBLIC_SITE_ORIGIN") || "https://prtcas.com.au";
+  // The billing link goes to the app (APP_URL; no fallback: board task CFG2); appLink throws without it, and Stripe
+  // retries.
   const r = await invokeInternalFunction<{ queued?: boolean; replayed?: boolean; reason?: string }>(
     sb(), "send-transactional-email", {
       templateName: "trial-ending",
@@ -261,7 +263,7 @@ async function handleTrialWillEnd(subEvent: Stripe.Subscription) {
       templateData: {
         trialEndsAt: new Date(sub.trial_end * 1000).toISOString(),
         hasPaymentMethod,
-        billingUrl: `${origin}/settings/subscription`,
+        billingUrl: appLink("/settings/subscription"),
       },
     },
   );

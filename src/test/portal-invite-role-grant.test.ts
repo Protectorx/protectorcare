@@ -13,6 +13,7 @@ const { state } = vi.hoisted(() => ({
     roleResult: { error: null } as Res,
     undoResult: { error: null } as Res,
     existingUserId: "aud1",
+    appUrl: "https://app.example.test" as string | undefined,
     authCalls: [] as string[],
     ops: [] as Array<{ table: string; op: string; payload?: unknown; args?: unknown[] }>,
   },
@@ -75,11 +76,12 @@ beforeEach(async () => {
   state.roleResult = { error: null };
   state.undoResult = { error: null };
   state.existingUserId = "aud1";
+  state.appUrl = "https://app.example.test";
   state.authCalls = [];
   state.ops = [];
   vi.spyOn(console, "error").mockImplementation(() => {}); // the function logs each refusal
   vi.stubGlobal("Deno", {
-    env: { get: (k: string) => ({ SUPABASE_URL: "http://sb", SUPABASE_SERVICE_ROLE_KEY: "srv", SUPABASE_ANON_KEY: "anon" } as Record<string, string>)[k] },
+    env: { get: (k: string) => ({ SUPABASE_URL: "http://sb", SUPABASE_SERVICE_ROLE_KEY: "srv", SUPABASE_ANON_KEY: "anon", APP_URL: state.appUrl } as Record<string, string | undefined>)[k] },
     serve: (h: typeof handler) => { handler = h; },
   });
   vi.resetModules();
@@ -178,6 +180,22 @@ describe("portal-invite — the portal role grant is checked", () => {
     state.undoResult = { error: { message: "timeout" } };
     const body = await (await call({ record_id: "f1" })).json();
     expect(body.detail).toMatch(/still linked to that login \(undoing the link failed: timeout\)/);
+  });
+
+  it("without APP_URL (board task CFG2) it refuses before inviting anyone or touching the record", async () => {
+    state.record = { id: "f1", tenant_id: "t1", email: "fay@family.example", name: "Fay", user_id: null, is_active: false, verified_at: null };
+    state.appUrl = undefined;
+    const res = await call({ record_id: "f1" });
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).toBe("app_url_not_configured");
+    expect(state.authCalls).toEqual([]);
+    expect(state.ops.filter((o) => o.op !== "select")).toEqual([]);
+    // the marketing site is no stand-in
+    state.appUrl = "https://prtcas.com.au";
+    const again = await call({ record_id: "f1" });
+    expect(again.status).toBe(500);
+    expect((await again.json()).error).toBe("app_url_not_configured");
+    expect(state.authCalls).toEqual([]);
   });
 
   it("a granted role still answers ok and leaves the link in place", async () => {

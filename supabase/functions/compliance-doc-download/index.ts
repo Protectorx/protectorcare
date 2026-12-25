@@ -4,10 +4,11 @@ import { PDFDocument, StandardFonts, rgb, type PDFImage } from 'npm:pdf-lib@1.17
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { resolveComplianceEmail, clientIp } from "../_shared/compliance-identity.ts";
 import { complianceLogoPathOk, compliancePlatformPathOk } from "../_shared/storage-path.ts";
+import { appOriginOrEmpty } from "../_shared/app-url.ts";
 const corsHeaders = {
-  // L6: restrict to the app origin when PUBLIC_SITE_ORIGIN is set (falls back to
-  // '*' if unset, so no behaviour change until configured). Mirrors generate-payslip.
-  'Access-Control-Allow-Origin': Deno.env.get('PUBLIC_SITE_ORIGIN') ?? 'https://prtcas.com.au',
+  // L6: restrict to the app origin (PUBLIC_SITE_ORIGIN). Mirrors generate-payslip.
+  // The app's own origin when PUBLIC_SITE_ORIGIN is unset (APP_URL), never the marketing site (board task CFG2).
+  'Access-Control-Allow-Origin': Deno.env.get('PUBLIC_SITE_ORIGIN') ?? appOriginOrEmpty(),
   'Vary': 'Origin',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };

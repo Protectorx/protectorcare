@@ -1,11 +1,23 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { getAdapter } from "../_shared/accounting/registry.ts";
+import { appUrl, AppUrlError } from "../_shared/app-url.ts";
 
 // Shared OAuth redirect target for all accounting providers. Browser-invoked (no Supabase JWT) —
 // deploy with verify_jwt=false. The single-use `state` (tied to tenant + provider) is the CSRF gate.
 serveWithSentry("accounting-callback", async (req) => {
-  const appOrigin = Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "";
+  // The browser is sent back to the app (the APP_URL secret; no fallback: board task CFG2). Without it there is
+  // nowhere to send it, so the callback stops before using the code.
+  let appOrigin: string;
+  try {
+    appOrigin = appUrl();
+  } catch (e) {
+    if (!(e instanceof AppUrlError)) throw e;
+    console.error(e.message);
+    return new Response("This connection could not be finished: the app's address (APP_URL) is not configured.", {
+      status: 500, headers: { "Content-Type": "text/plain; charset=utf-8" },
+    });
+  }
   // Subcontractors (a provider entity's own tenant) manage this under Accounting integrations.
   let page = "/finance?tab=invoices&";
   const back = (provider: string, status: string) => new Response(null, { status: 302, headers: { Location: `${appOrigin}${page}accounting=${provider}:${status}` } });

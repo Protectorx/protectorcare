@@ -147,7 +147,7 @@ async fn anyone_may_ask_for_the_demo_invitation_to_a_recent_demo_request() {
     let w = world().await;
     let (request, email) = w.demo_request(1).await;
     let (status, _, out) = w
-        .send(None, json!({ "templateName": "demo-invitation", "demoRequestId": request, "recipientEmail": "victim@example.test", "idempotencyKey": "chosen", "templateData": { "x": "<a href=evil>" } }))
+        .send(None, json!({ "templateName": "demo-invitation", "demoRequestId": request, "recipientEmail": "victim@example.test", "idempotencyKey": "chosen", "templateData": { "x": "<a href=evil>", "signup_url": "https://evil.example/x" } }))
         .await;
     assert_eq!(status, StatusCode::OK, "{out}");
     assert_eq!(
@@ -168,7 +168,9 @@ async fn anyone_may_ask_for_the_demo_invitation_to_a_recent_demo_request() {
         (&json!("platform"), &Value::Null)
     );
     let html = message["html"].as_str().unwrap();
-    assert!(html.contains("https://prtcas.com.au/signup?demo=1"));
+    // the app's own sign-up page (SITE_URL), never the marketing site
+    assert!(html.contains("https://app.example.test/signup?demo=1"), "{html}");
+    assert!(!html.contains("prtcas.com.au/signup"));
     assert!(
         !html.contains("Mallory") && !html.contains("evil"),
         "nothing the requester typed"
@@ -210,6 +212,19 @@ async fn anyone_may_ask_for_the_demo_invitation_to_a_recent_demo_request() {
         let (got, _, out) = w.send(None, body.clone()).await;
         assert_eq!((got, out), (status, json!({ "error": error })), "{body}");
     }
+}
+
+#[tokio::test]
+async fn without_the_app_address_the_demo_invitation_is_refused_and_nothing_is_sent() {
+    // board task CFG2: the sign-up link is built from SITE_URL, with no fallback to the marketing site
+    let w = world_with(|c| c.site_url = None).await;
+    let (request, email) = w.demo_request(1).await;
+    let (status, _, out) = w
+        .send(None, json!({ "templateName": "demo-invitation", "demoRequestId": request }))
+        .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{out}");
+    assert_eq!(out["error"], "site_url_not_configured", "{out}");
+    assert!(w.queued(&email).await.is_empty());
 }
 
 #[tokio::test]

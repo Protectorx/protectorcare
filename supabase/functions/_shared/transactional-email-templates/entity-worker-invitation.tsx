@@ -39,7 +39,7 @@ const EntityWorkerInvitationEmail = ({
         </Text>
 
         <Section style={buttonSection}>
-          <Button style={button} href={accept_url || 'https://prtcas.com.au/'}>
+          <Button style={button} href={accept_url}>
             Review invitation
           </Button>
         </Section>
@@ -66,7 +66,7 @@ export const template = {
   previewData: {
     business_name: 'Sunrise Support Co',
     role_label: 'support worker',
-    accept_url: 'https://prtcas.com.au/accept-invite/example-id',
+    accept_url: 'https://app.example.com/accept-invite/example-id',
   },
 } satisfies TemplateEntry
 

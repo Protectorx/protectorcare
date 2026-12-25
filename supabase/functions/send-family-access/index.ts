@@ -13,6 +13,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { emailDeliveryConfigured, enqueueTrackedEmail, priorTrackedEmail, recentTrackedRequest, trackedEmailKey } from "../_shared/tracked-email.ts";
+import { appUrlOrResponse } from "../_shared/app-url.ts";
 
 const SENDER_DOMAIN = "notify.prtcas.com.au";
 const corsHeaders = {
@@ -88,6 +89,11 @@ serveWithSentry("send-family-access", async (req) => {
     });
   }
 
+  // The portal link goes to the app (the APP_URL secret; no fallback: board task CFG2). Checked before the token is
+  // rotated, so a missing setting leaves the current link working rather than sending one that opens nothing.
+  const app = appUrlOrResponse(corsHeaders);
+  if (app instanceof Response) return app;
+
   // Tokens are stored only as a sha256 hash (a DB trigger hashes and discards any plaintext), so
   // each send issues a fresh 90-day token — the previous link stops working, which is what a
   // resend after a lost or forwarded email should do anyway.
@@ -101,8 +107,7 @@ serveWithSentry("send-family-access", async (req) => {
 
   const { data: tenant } = await admin.from("tenants").select("name").eq("id", tenantId).maybeSingle();
   const tenantName = (tenant as any)?.name || "ProtectorCare";
-  const origin = Deno.env.get("PUBLIC_APP_URL") || Deno.env.get("APP_URL") || Deno.env.get("PUBLIC_SITE_ORIGIN") || "";
-  const link = `${origin}/family-portal?token=${encodeURIComponent(token)}`;
+  const link = `${app}/family-portal?token=${encodeURIComponent(token)}`;
   const clientName = (fu as any).clients?.name || "your family member";
 
   const html = [

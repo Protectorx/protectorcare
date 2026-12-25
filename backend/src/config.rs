@@ -192,6 +192,15 @@ impl Config {
                 is_origin(url),
                 "SITE_URL must be the app's address: scheme://host[:port], no path"
             );
+            // The marketing site is a separate project: links sent there do not work and leak their tokens into
+            // its logs (board task CFG2).
+            let host = reqwest::Url::parse(url)
+                .ok()
+                .and_then(|u| u.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase()));
+            anyhow::ensure!(
+                !matches!(host.as_deref(), Some("prtcas.com.au" | "www.prtcas.com.au")),
+                "SITE_URL must be the app's address, not the marketing site (prtcas.com.au)"
+            );
         }
         let turnstile_verify_url = var("TURNSTILE_VERIFY_URL")
             .filter(|u| !u.is_empty())
@@ -577,6 +586,8 @@ mod tests {
             ("SITE_URL", "https://app.example.test/path"),
             ("SITE_URL", "https://user@app.example.test"),
             ("SITE_URL", "javascript://x"),
+            ("SITE_URL", "https://prtcas.com.au"),
+            ("SITE_URL", "https://WWW.prtcas.com.au"),
             ("TURNSTILE_VERIFY_URL", "ftp://example.test"),
             ("TURNSTILE_VERIFY_URL", "not a url"),
             ("CLIENT_IP_HEADER", "bad header"),

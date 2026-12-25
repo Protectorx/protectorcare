@@ -309,6 +309,17 @@ pub(crate) async fn send(
             sender_tenant = organisation.as_ref().map(|o| o.0);
         }
         "demo-invitation" => {
+            // The sign-up link goes to the app (SITE_URL), never the marketing site (board task CFG2); without the
+            // setting nothing is counted or sent.
+            let Some(site) = state.config.site_url.clone() else {
+                return Err(FnError::with_body(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    json!({
+                        "error": "site_url_not_configured",
+                        "detail": "The app's address (SITE_URL) is not set, so no sign-up link can be built.",
+                    }),
+                ));
+            };
             let request = either(&body, "demoRequestId", "demo_request_id").and_then(|id| Uuid::parse_str(id).ok());
             let Some(request) = request else {
                 return Err(refuse(StatusCode::BAD_REQUEST, "demoRequestId is required"));
@@ -345,7 +356,8 @@ pub(crate) async fn send(
                 Ok(true) => {}
             }
             recipient = Some(email);
-            data = json!({});
+            // Only what the service sets: nothing the requester sent reaches the template.
+            data = json!({ "signup_url": format!("{site}/signup?demo=1") });
             key = Some(format!("demo-invite-{request}"));
         }
         _ => {}

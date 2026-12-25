@@ -5,6 +5,7 @@ import { renderAsync } from 'npm:@react-email/components@0.0.22'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { TEMPLATES } from '../_shared/transactional-email-templates/registry.ts'
 import { isTrustedServiceCaller } from '../_shared/service-auth.ts'
+import { appUrlOrResponse } from '../_shared/app-url.ts'
 
 // Configuration baked in at scaffold time — do NOT change these manually.
 // To update, re-run the email domain setup flow.
@@ -221,6 +222,10 @@ serveWithSentry("send-transactional-email", async (req) => {
   // recorded (demo_requests is itself rate-limited per email), it goes to THAT request's email, it
   // carries no caller-supplied text, and it is throttled per client IP and per recipient.
   if (templateName === 'demo-invitation') {
+    // Its sign-up link is the app's (the APP_URL secret: board task CFG2). Checked first, so a missing setting is
+    // answered app_url_not_configured before any limit is counted.
+    const app = appUrlOrResponse(corsHeaders)
+    if (app instanceof Response) return app
     const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
     if (!UUID_RE.test(demoRequestId)) {
       return new Response(JSON.stringify({ error: 'demoRequestId is required' }),
