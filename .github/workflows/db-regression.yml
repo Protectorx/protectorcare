@@ -233,6 +233,7 @@ jobs:
             schads_pay_parity_regression.sql \
             payg_parity_regression.sql \
             payrun_parity_regression.sql \
+            server_pay_run_regression.sql \
             worker_payroll_id_regression.sql \
             timesheet_weeks_tenant_time_regression.sql \
             worker_mobile_submit_timesheet_regression.sql \

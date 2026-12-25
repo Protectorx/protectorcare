@@ -1,8 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
-import { logAuditAction } from "@/lib/audit-log";
-import { triggerWorkflow } from "@/lib/workflow-trigger";
-import { emitEvent } from "@/lib/event-bus";
+import { dbUntyped } from "@/integrations/supabase/db";
 import {
   getSchadsRate, getDayType, calculateSchadsPay, getTenantRateReadiness, payrollBlockedMessage,
   calculateSleepoverPayByDate, computeSleepoverActiveBandsByDate,
@@ -11,9 +8,8 @@ import {
 } from "@/lib/schads-engine";
 import { fetchHolidayDates, jurisdictionFromTimezone } from "@/lib/holidays";
 import { calculateWithholding, type TaxDeclaration } from "@/lib/payg-tax";
-import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
-import { addKmToPayroll } from "@/lib/km-reimbursement";
 import { orThrow, writeOrThrow } from "@/lib/db-result";
+import { approvePayrollRunOnServer, markPayrollRunPaid } from "@/lib/payroll-server";
 import { localMidnightMs } from "@/lib/payroll-export";
 
 // Australian Superannuation Guarantee rate.
@@ -51,8 +47,10 @@ interface EmployeePayBreakdown {
 }
 
 /**
- * Generate a comprehensive payroll run from attendance + SCHADS rates.
- * This REPLACES the simple flat-rate calculation with proper SCHADS award logic.
+ * The pay run as the browser worked it out (SCHADS award, PAYG, super), as a DRY RUN only. It is no longer what the
+ * app uses: the server works out and saves the run (_payroll_run_compute, generate_payroll_run; SEC7 parts c and d).
+ * It stays as the reference the SQL port is checked against (src/test/payrun-parity.test.ts generates the SQL suite's
+ * fixtures from it). Without `dryRun` it refuses.
  */
 export async function generateSchadsPayrollRun(
   tenantId: string,
@@ -67,6 +65,11 @@ export async function generateSchadsPayrollRun(
 }> {
   // PAYG withholding needs the pay frequency, from the period itself: a week, a fortnight, a calendar month or a
   // quarter (anything else is refused; the ATO schedules cover no other).
+  // The run is saved by the server (generate_payroll_run, SEC7 part d), never by the browser: refused before anything
+  // is read or written (the dry run below still releases cancellation pay held by drafts, as it always did).
+  if (!config.dryRun) {
+    throw new Error("The pay run is saved by the server: use generatePayrollRunOnServer (src/lib/payroll-server.ts)");
+  }
   const periodsPerYear = config.periodsPerYear ?? periodsPerYearOf(periodStart, periodEnd);
   // The pay date the withholding schedules apply by: the period's end (as the pay run treats it; see super below).
   const payDate = new Date(`${periodEnd}T12:00:00+10:00`);
@@ -774,296 +777,43 @@ export async function generateSchadsPayrollRun(
     return { runId: "", runNumber: "(dry run — not saved)", entries };
   }
 
-  // 4. Persist payroll run
-  const totals = entries.reduce(
-    (acc, e) => ({
-      gross: acc.gross + e.grossPay,
-      tax: acc.tax + e.taxAmount,
-      super: acc.super + e.superAmount,
-      net: acc.net + e.netPay,
-    }),
-    { gross: 0, tax: 0, super: 0, net: 0 }
-  );
-
-  // A failed count would number this run PAY-0001 again.
-  const { count, error: countErr } = await supabase
-    .from("payroll_runs")
-    .select("id", { count: "exact", head: true })
-    .eq("tenant_id", tenantId);
-  if (countErr) throw new Error(`Couldn't number the payroll run: ${countErr.message}`);
-
-  const runNumber = `PAY-${String((count || 0) + 1).padStart(4, "0")}`;
-
-  const { data: run, error: runErr } = await supabase
-    .from("payroll_runs")
-    .insert({
-      tenant_id: tenantId,
-      run_number: runNumber,
-      period_start: periodStart,
-      period_end: periodEnd,
-      covered_from: periodFromIso,
-      covered_to: periodToIso,
-      status: "draft",
-      total_gross: totals.gross,
-      total_tax: totals.tax,
-      total_super: totals.super,
-      total_net: totals.net,
-      created_by: userId,
-    } as any)
-    .select("id, run_number")
-    .single();
-  if (runErr || !run) {
-    throw new Error(`Payroll run could not be created: ${runErr?.message ?? "no row returned"}`);
-  }
-  // 5. Persist entries
-  const entryRows = entries.map((e) => ({
-    tenant_id: tenantId,
-    payroll_run_id: run.id,
-    employee_id: e.employeeId,
-    total_hours: e.totalHours,
-    shifts: e.shifts,
-    hourly_rate: 0,
-    gross_pay: e.grossPay,
-    tax_amount: e.taxAmount,
-    super_amount: e.superAmount,
-    net_pay: e.netPay,
-    leave_hours: e.leaveHours,
-    overtime_hours: e.overtimeHours,
-    breakdown_json: e.breakdownJson,
-  }));
-
-  const { data: insertedEntries, error: entryErr } = await supabase
-    .from("payroll_entries")
-    .insert(entryRows as any)
-    .select("id, employee_id");
-  if (entryErr) {
-    // Entries failing means NOBODY was paid — the pay items below must stay
-    // 'pending' or the cancelled-shift obligations silently vanish. Fail loud.
-    throw new Error(`Payroll entries could not be persisted (run ${run.run_number}): ${entryErr.message}`);
-  }
-
-  // 5a-bis. Cancellation pay items whose amounts were ACTUALLY FOLDED into a
-  // persisted entry are now PAID — linked to the run so they can never pay
-  // twice. Two guards: only employees present in this run's entries (an item
-  // whose employee lookup failed was never folded and must stay pending), and
-  // only items still 'pending' (a fill shift may have superseded one between
-  // the prefetch and here — superseding wins; the fold's few dollars of drift
-  // on that race is visible in the run audit, the double-pay is not possible).
-  const foldedEmployeeIds = new Set(entries.map((e) => e.employeeId));
-  const paidItemIds = [...cancelByEmp.entries()]
-    .filter(([empId]) => foldedEmployeeIds.has(empId))
-    .flatMap(([, c]) => c.ids);
-  if (paidItemIds.length) {
-    // Unmarked, these items stay 'pending' while this run already pays them: approving it and running
-    // the next period would pay them twice. Stop here and say so.
-    const { error: markErr } = await dbUntyped
-      .from("cancellation_pay_items")
-      .update({ status: "paid", payroll_run_id: run.id, updated_at: new Date().toISOString() })
-      .in("id", paidItemIds)
-      .eq("status", "pending");
-    if (markErr) {
-      throw new Error(`Run ${run.run_number} was saved, but its cancellation pay couldn't be marked as paid ` +
-        `(${markErr.message}). Don't approve it — generate this period again.`);
-    }
-  }
-
-  // 5b. Fold in worker KM/travel reimbursements. These are ATO cents-per-km
-  //     reimbursements — NOT taxed and NOT supered — so they add to NET pay only,
-  //     never to gross. addKmToPayroll marks the pending reimbursements consumed
-  //     and links them to this run (safe: there is no delete-run flow, so they
-  //     can't be double-consumed). Best-effort per employee while nothing is consumed: a claim that
-  //     can't be linked stays pending for the next run. Once it IS linked to this run, the net pay
-  //     must carry it — a failed update there would lose the money, so it stops the run.
-  let reimbursementTotal = 0;
-  for (const e of entries) {
-    const entryId = (insertedEntries || []).find((ie: any) => ie.employee_id === e.employeeId)?.id;
-    if (!entryId) continue;
-    let km = 0;
-    try {
-      km = await addKmToPayroll(tenantId, run.id, e.employeeId);
-    } catch (kmErr) {
-      console.warn("KM reimbursement fold failed for employee", e.employeeId, kmErr);
-      continue;
-    }
-    if (km > 0) {
-      reimbursementTotal += km;
-      const { error: kmPayErr } = await supabase
-        .from("payroll_entries")
-        .update({
-          net_pay: Math.round((e.netPay + km) * 100) / 100,
-          breakdown_json: { ...e.breakdownJson, reimbursements: { km_travel: Math.round(km * 100) / 100 } },
-        } as any)
-        .eq("id", entryId);
-      if (kmPayErr) {
-        throw new Error(`Run ${run.run_number}: ${e.employeeName}'s travel reimbursement was linked to the run but ` +
-          `couldn't be added to their net pay (${kmPayErr.message}). Don't approve it — generate this period again.`);
-      }
-    }
-  }
-  if (reimbursementTotal > 0) {
-    const { error: totalErr } = await supabase
-      .from("payroll_runs")
-      .update({ total_net: Math.round((totals.net + reimbursementTotal) * 100) / 100 } as any)
-      .eq("id", run.id);
-    if (totalErr) {
-      throw new Error(`Run ${run.run_number}: the net total couldn't be updated for travel reimbursements ` +
-        `(${totalErr.message}). Don't approve it — generate this period again.`);
-    }
-  }
-
-  // 6. Create super records. Super accrues weekly, on the same date workers are
-  //    paid (the pay-period end), rather than the quarterly ATO deadline.
-  const superDueDate = periodEnd;
-  const superRows = entries.map((e) => {
-    const entryId = (insertedEntries || []).find((ie: any) => ie.employee_id === e.employeeId)?.id;
-    return {
-      tenant_id: tenantId,
-      employee_id: e.employeeId,
-      payroll_entry_id: entryId || null,
-      payroll_run_id: run.id,
-      super_amount: e.superAmount,
-      // Separate contribution types for the clearing house: employer SG vs salary sacrifice.
-      salary_sacrifice_amount: Number(e.breakdownJson?.salarySacrificeSuper ?? 0),
-      sg_amount: Math.round((e.superAmount - Number(e.breakdownJson?.salarySacrificeSuper ?? 0)) * 100) / 100,
-      due_date: superDueDate,
-    };
-  });
-
-  await insertMutation("super_records", superRows);
-
-  // 6b. Corrections to PAID runs are never edited into history; they wait as pending adjustments and
-  //     are folded into the next draft run here (server-side, audited). A failure is reported to the
-  //     caller — the run exists, but the adjustments are not in it yet.
-  let adjustments: { applied: number; reclaimed: number; negativeEntries: number } | null = null;
-  let adjustmentsError: string | null = null;
-  {
-    const { data: adj, error: adjErr } = await dbRpc<{ applied: number; reclaimed: number; negative_entries: unknown[] }>(
-      "apply_payroll_adjustments", { _run_id: run.id });
-    if (adjErr) adjustmentsError = adjErr.message;
-    else adjustments = {
-      applied: Number(adj?.applied ?? 0),
-      reclaimed: Number(adj?.reclaimed ?? 0),
-      negativeEntries: Array.isArray(adj?.negative_entries) ? adj.negative_entries.length : 0,
-    };
-  }
-
-  // 7. Audit log
-  logAuditAction(tenantId, userId, "created", "payroll_run", run.id, null, {
-    source: "schads_payroll_engine",
-    period: `${periodStart} to ${periodEnd}`,
-    employees: entries.length,
-    total_gross: totals.gross,
-    total_super: totals.super,
-  });
-
-  return { runId: run.id, runNumber, entries, adjustments, adjustmentsError };
+  // (unreachable: refused at the top; the server saves the run)
+  throw new Error("The pay run is saved by the server: use generatePayrollRunOnServer (src/lib/payroll-server.ts)");
 }
 
 /**
- * Approve a payroll run: locks entries, creates accounting entries.
+ * Approve a payroll run, on the server (approve_payroll_run, SEC7 part d): by someone other than the person who
+ * generated it and not paid in it, with the run worked out again and the wage, PAYG and super bills booked in the same
+ * transaction.
  */
 export async function approvePayrollRun(
-  tenantId: string,
-  userId: string,
+  _tenantId: string,
+  _userId: string,
   runId: string
-) {
-  // Status transition draft → approved. Guarded on the current status and checked by row count:
-  // an update refused by RLS (or a run that was already approved) returns no error but no row, and
-  // nothing downstream (wage/tax/super bills, workflows) may run unless the transition happened.
-  const { data: updated, error: updateErr } = await supabase
-    .from("payroll_runs")
-    .update({
-      status: "approved",
-      approved_at: new Date().toISOString(),
-      approved_by: userId,
-      updated_at: new Date().toISOString(),
-    } as any)
-    .eq("id", runId)
-    .eq("status", "draft")
-    .select("*");
-  if (updateErr) throw new Error(`Payroll was not approved: ${updateErr.message}`);
-  const run = (updated ?? [])[0];
-  if (!run) {
-    throw new Error("Payroll was not approved: the run is no longer a draft, or you don't have permission to approve payroll.");
+): Promise<{ billsBooked: number }> {
+  try {
+    const r = await approvePayrollRunOnServer(runId);
+    return { billsBooked: r.bills.length };
+  } catch (e) {
+    throw new Error(`Payroll was not approved: ${(e as Error).message}`);
   }
-
-  if (run) {
-    const r = run as any;
-    // Book the full wage/tax/super liability set in Finance. This fires the
-    // payroll→finance registry chain (onPayrollApproved), which is idempotent on
-    // (source_type='payroll'|'payroll_tax'|'payroll_super', source_id=runId) and
-    // creates the wage + PAYG-tax + super bills. Replaces the older single
-    // wages-only bill written here directly (which omitted tax/super); the handler
-    // is now the single source of truth, so re-approval never double-books.
-    await emitEvent("payroll_approved", {
-      id: runId,
-      run_number: r.run_number,
-      total_gross: r.total_gross,
-      total_tax: r.total_tax,
-      total_super: r.total_super,
-      total_net: r.total_net,
-      period_start: r.period_start,
-      period_end: r.period_end,
-    }, "payroll");
-
-    // payroll_approved is not a workflow_trigger enum value, so emitEvent won't
-    // fan it into the workflow engine — keep the explicit trigger for any
-    // tenant workflows keyed on it.
-    triggerWorkflow("payroll_approved", tenantId, {
-      id: runId,
-      run_number: r.run_number,
-      total_gross: r.total_gross,
-      total_net: r.total_net,
-      total_super: r.total_super,
-    }, userId);
-  }
-
-  logAuditAction(tenantId, userId, "approved", "payroll_run", runId);
-
-  // The bill booking runs through the event bus, which records failures but never throws. Report
-  // what actually landed so the UI never claims accounting entries that do not exist.
-  const { data: bills, error: billsErr } = await supabase
-    .from("invoices")
-    .select("id, source_type")
-    .eq("source_id", runId)
-    .in("source_type", ["payroll", "payroll_tax", "payroll_super"])
-    .is("deleted_at", null);
-  return { billsBooked: billsErr ? null : (bills ?? []).length };
 }
 
 /**
- * Mark a payroll run as processed/paid.
+ * Mark a payroll run paid, on the server (mark_payroll_run_paid): on the day the pay is made (today unless given),
+ * then each worker is emailed their payslip. A delivery failure does not undo "paid": it is returned.
  */
 export async function processPayrollRun(
-  tenantId: string,
-  userId: string,
-  runId: string
-): Promise<{ payslipDeliveryError: string | null }> {
-  // approved → paid, checked by row count (see approvePayrollRun). Payslips are only emailed once
-  // the run really is paid.
-  const { data: updated, error } = await supabase
-    .from("payroll_runs")
-    .update({ status: "paid", updated_at: new Date().toISOString() } as any)
-    .eq("id", runId)
-    .eq("status", "approved")
-    .select("id");
-  if (error) throw new Error(`Payroll was not marked paid: ${error.message}`);
-  if (!updated || updated.length === 0) {
-    throw new Error("Payroll was not marked paid: the run is not approved, or you don't have permission to pay payroll.");
-  }
-  logAuditAction(tenantId, userId, "processed", "payroll_run", runId);
-
-  // On pay day, deliver each worker their payslip by email. A delivery failure does not undo
-  // "paid" (the money has moved), but it is reported to the caller instead of being swallowed.
-  let payslipDeliveryError: string | null = null;
+  _tenantId: string,
+  _userId: string,
+  runId: string,
+  paymentDate?: string | null,
+): Promise<{ payslipDeliveryError: string | null; paymentDate?: string; superDue?: string }> {
   try {
-    const { data, error: invokeErr } = await supabase.functions.invoke("deliver-payslips", { body: { run_id: runId } });
-    const bodyErr = (data as { error?: string } | null)?.error;
-    if (invokeErr || bodyErr) payslipDeliveryError = bodyErr || invokeErr?.message || "unknown error";
+    return await markPayrollRunPaid(runId, paymentDate);
   } catch (e) {
-    payslipDeliveryError = (e as Error)?.message || "unknown error";
+    throw new Error(`Payroll was not marked paid: ${(e as Error).message}`);
   }
-  return { payslipDeliveryError };
 }
 
 /**

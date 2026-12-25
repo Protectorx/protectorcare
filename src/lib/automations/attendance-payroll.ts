@@ -6,11 +6,10 @@ import { toast } from "sonner";
 /**
  * Attendance → Payroll automation (trigger `payroll_generate_requested`).
  *
- * This used to price every attendance hour at a flat hourly rate ($30/h unless the payload said
- * otherwise), ignoring the SCHADS award, penalties, loadings and the worker's classification. It now
- * delegates to the SCHADS payroll engine — the same path as Payroll → Generate — so there is one way a
- * run is priced, and worked hours without a resolvable award rate are flagged for review (never paid
- * at an invented rate). The run is created as a DRAFT and still needs a manager's approval.
+ * The run is worked out and saved by the server (generate_payroll_run, SEC7 part d) — the same path as
+ * Payroll → Generate — so there is one way a run is priced, and worked hours without a resolvable award
+ * rate are flagged for review (never paid at an invented rate). The server refuses a period another run
+ * covers. The run is created as a DRAFT and still needs approval by someone else.
  */
 export async function generatePayrollRun(
   tenantId: string,
@@ -34,39 +33,30 @@ export async function generatePayrollRun(
       return null;
     }
 
-    const { generateSchadsPayrollRun } = await import("@/lib/payroll-engine");
-    const result = await generateSchadsPayrollRun(tenantId, userId, periodStart, periodEnd);
-    const totalGross = result.entries.reduce((s, e) => s + e.grossPay, 0);
-    const totalNet = result.entries.reduce((s, e) => s + e.netPay, 0);
-    const unpriced = result.entries.filter((e) => e.payNeedsReview.length > 0).length;
+    const { generatePayrollRunOnServer } = await import("@/lib/payroll-server");
+    const result = await generatePayrollRunOnServer(periodStart, periodEnd);
+    const unpriced = result.needsReview;
 
     triggerWorkflow("payroll_run_created", tenantId, {
       id: result.runId,
       run_number: result.runNumber,
-      total_gross: totalGross,
-      total_net: totalNet,
-      employee_count: result.entries.length,
+      employee_count: result.entries,
     }, userId);
 
     logAutomation(tenantId, chainName, "success", { period_start: periodStart, period_end: periodEnd }, {
       run_id: result.runId,
       run_number: result.runNumber,
-      employees: result.entries.length,
-      total_gross: totalGross,
-      workers_with_unpriced_hours: unpriced,
-      adjustments_error: result.adjustmentsError ?? null,
+      employees: result.entries,
+      workers_needing_review: unpriced,
     });
 
-    if (result.adjustmentsError) {
-      toast.error(`Payroll ${result.runNumber} created, but corrections from paid runs were not added: ${result.adjustmentsError}`);
-    }
     if (unpriced > 0) {
-      toast.warning(`Payroll ${result.runNumber} created (draft) — ${unpriced} worker(s) have hours with no SCHADS rate`, {
-        description: "Those hours are not paid until the classification is fixed; the run cannot be approved until then.",
+      toast.warning(`Payroll ${result.runNumber} created (draft) — ${unpriced} worker(s) need review`, {
+        description: "Hours or leave that could not be paid are listed on the run; it cannot be approved until they are fixed.",
         action: { label: "View", onClick: () => (window.location.href = "/payroll") },
       });
     } else {
-      toast.success(`Payroll ${result.runNumber} created (draft) with ${result.entries.length} employees`, {
+      toast.success(`Payroll ${result.runNumber} created (draft) with ${result.entries} employees`, {
         action: { label: "View", onClick: () => (window.location.href = "/payroll") },
       });
     }

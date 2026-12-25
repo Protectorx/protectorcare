@@ -3,7 +3,8 @@ import { useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { generateSchadsPayrollRun, approvePayrollRun, processPayrollRun } from "@/lib/payroll-engine";
+import { previewPayrollRun, generatePayrollRunOnServer, approvePayrollRunOnServer, markPayrollRunPaid, reviewReasonLabel, getPayrollApprovalPolicy, setPayrollSecondApprover, type PayrollPreview } from "@/lib/payroll-server";
+import { orgToday } from "@/lib/org-date";
 import { SchadsVerify } from "@/components/payroll/SchadsVerify";
 import { insertMutation } from "@/lib/migrate-mutation";
 import { logAuditAction } from "@/lib/audit-log";
@@ -58,12 +59,22 @@ export default function Payroll() {
   const [genPeriodEnd, setGenPeriodEnd] = useState("");
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
-  const [dryRunResult, setDryRunResult] = useState<Awaited<ReturnType<typeof generateSchadsPayrollRun>> | null>(null);
+  const [dryRunResult, setDryRunResult] = useState<PayrollPreview | null>(null);
+  // the day the pay will be made (it chooses the withholding schedules); empty: the period's last day until it is set
+  const [genPaymentDate, setGenPaymentDate] = useState("");
+  const [replaceDraft, setReplaceDraft] = useState(false);
+  const [paidOn, setPaidOn] = useState("");
   const [confirmRun, setConfirmRun] = useState<{ kind: "approve" | "pay"; run: any } | null>(null);
   const [payslipBusy, setPayslipBusy] = useState<string | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = searchParams.get("tab") || "payroll-runs";
   const canCorrect = useCanCorrectPayroll();
+  // who approves pay runs: a second person, unless the organisation allows a one-person payroll (an admin's setting)
+  const { data: approvalPolicy } = useQuery({
+    queryKey: ["payroll_approval_policy", tenantId],
+    queryFn: getPayrollApprovalPolicy,
+    enabled: !!tenantId,
+  });
   const [correcting, setCorrecting] = useState<{ entry: PayrollEntryLike; flagId: string | null } | null>(null);
   const [flagging, setFlagging] = useState<PayrollEntryLike | null>(null);
   const [discarding, setDiscarding] = useState(false);
@@ -159,7 +170,12 @@ export default function Payroll() {
   const generateRun = useMutation({
     mutationFn: async () => {
       if (!tenantId || !user) throw new Error("Not authenticated");
-      return generateSchadsPayrollRun(tenantId, user.id, genPeriodStart, genPeriodEnd);
+      // a draft of exactly this period is replaced only when the person ticks it (the server refuses otherwise)
+      const sameDraft = dryRunResult?.overlappingRuns.find((o) => o.status === "draft" && o.period_start === genPeriodStart && o.period_end === genPeriodEnd);
+      return generatePayrollRunOnServer(genPeriodStart, genPeriodEnd, {
+        paymentDate: genPaymentDate || null,
+        replaceDraftId: replaceDraft && sameDraft ? sameDraft.id : null,
+      });
     },
     onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ["payroll_runs"] });
@@ -168,23 +184,20 @@ export default function Payroll() {
       setDryRunResult(null);
       setSelectedRunId(result.runId);
       qc.invalidateQueries({ queryKey: ["payroll_corrections"] });
-      const unpriced = result.entries.filter((e) => e.payNeedsReview.length > 0).length;
-      if (unpriced > 0) {
-        toast.warning(`Payroll ${result.runNumber} created (draft) — ${unpriced} worker(s) have hours with no SCHADS rate`, {
-          description: "Those hours are not paid and the run can't be approved until they are fixed. Fix the classification, then discard this draft and generate again.",
+      setReplaceDraft(false);
+      if (result.needsReview > 0) {
+        toast.warning(`Payroll ${result.runNumber} created (draft) — ${result.needsReview} worker(s) need review`, {
+          description: "Hours or leave that could not be paid are listed on the run, and it can't be approved until they are fixed. Fix them, then generate the run again.",
           duration: 12000,
         });
       } else {
-        toast.success(`Payroll ${result.runNumber} created with ${result.entries.length} employees`);
+        toast.success(`Payroll ${result.runNumber} created with ${result.entries} employees — another manager or admin approves it`);
       }
-      if (result.adjustments && result.adjustments.applied > 0) {
+      if (result.adjustments.applied > 0) {
         toast.info(`${result.adjustments.applied} correction(s) from paid runs added to ${result.runNumber}`);
       }
-      if (result.adjustments && result.adjustments.negativeEntries > 0) {
+      if (result.adjustments.negativeEntries > 0) {
         toast.warning(`${result.adjustments.negativeEntries} worker(s) have a negative net after corrections — review before approving`, { duration: 12000 });
-      }
-      if (result.adjustmentsError) {
-        toast.error(`Corrections from paid runs were NOT added to ${result.runNumber}: ${result.adjustmentsError}`, { duration: 15000 });
       }
     },
     onError: (e: Error) => toast.error(e.message),
@@ -195,7 +208,7 @@ export default function Payroll() {
   const dryRunMutation = useMutation({
     mutationFn: async () => {
       if (!tenantId || !user) throw new Error("Not authenticated");
-      return generateSchadsPayrollRun(tenantId, user.id, genPeriodStart, genPeriodEnd, { dryRun: true });
+      return previewPayrollRun(genPeriodStart, genPeriodEnd, genPaymentDate || null);
     },
     onSuccess: (result) => setDryRunResult(result),
     onError: (e: Error) => toast.error(e.message),
@@ -203,21 +216,24 @@ export default function Payroll() {
 
   // Approve payroll run
   const approveMutation = useMutation({
-    mutationFn: async (runId: string) => {
+    mutationFn: async (run: { id: string; total_net: number | string }) => {
       if (!tenantId || !user) throw new Error("Not authenticated");
-      return approvePayrollRun(tenantId, user.id, runId);
+      // the net total this person reviewed: the server refuses if the run has changed since
+      return approvePayrollRunOnServer(run.id, Number(run.total_net));
     },
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ["payroll_runs"] });
       qc.invalidateQueries({ queryKey: ["invoices"] });
-      if (res.billsBooked && res.billsBooked > 0) {
-        toast.success(`Payroll approved — ${res.billsBooked} accounting bill(s) booked in Finance`);
-      } else {
-        toast.warning("Payroll approved, but the wage/tax/super bills were not found in Finance.", {
-          description: "Check Finance → Invoices before paying; the booking automation may have failed.",
-          duration: 12000,
-        });
-      }
+      toast.success(`${res.runNumber} approved${res.selfApproved ? " by the person who generated it (recorded)" : ""} — ${res.bills.map((b) => b.invoice_number).join(", ") || "no bills"} booked in Finance`);
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const secondApproverMutation = useMutation({
+    mutationFn: async (required: boolean | null) => setPayrollSecondApprover(required),
+    onSuccess: (p) => {
+      qc.setQueryData(["payroll_approval_policy", tenantId], p);
+      toast.success(p.requiresSecondApprover ? "A second person now approves pay runs" : "The person who generates a pay run may now approve it (recorded each time)");
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -226,11 +242,13 @@ export default function Payroll() {
   const processMutation = useMutation({
     mutationFn: async (runId: string) => {
       if (!tenantId || !user) throw new Error("Not authenticated");
-      return processPayrollRun(tenantId, user.id, runId);
+      return markPayrollRunPaid(runId, paidOn || null);
     },
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ["payroll_runs"] });
-      toast.success("Payroll marked as paid");
+      qc.invalidateQueries({ queryKey: ["super_records"] });
+      setPaidOn("");
+      toast.success(`Payroll marked as paid on ${res.paymentDate} — super due by ${res.superDue}`);
       if (res.payslipDeliveryError) {
         toast.error(`Payslip emails were not sent: ${res.payslipDeliveryError}`, { duration: 12000 });
       }
@@ -313,12 +331,19 @@ export default function Payroll() {
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
                     <Label>Period Start</Label>
-                    <Input type="date" value={genPeriodStart} onChange={(e) => { setGenPeriodStart(e.target.value); setDryRunResult(null); }} />
+                    <Input type="date" value={genPeriodStart} onChange={(e) => { setGenPeriodStart(e.target.value); setDryRunResult(null); setReplaceDraft(false); }} />
                   </div>
                   <div className="space-y-2">
                     <Label>Period End</Label>
-                    <Input type="date" value={genPeriodEnd} onChange={(e) => { setGenPeriodEnd(e.target.value); setDryRunResult(null); }} />
+                    <Input type="date" value={genPeriodEnd} onChange={(e) => { setGenPeriodEnd(e.target.value); setDryRunResult(null); setReplaceDraft(false); }} />
                   </div>
+                </div>
+                <div className="space-y-2">
+                  <Label>Payment date (optional)</Label>
+                  <Input type="date" value={genPaymentDate} onChange={(e) => { setGenPaymentDate(e.target.value); setDryRunResult(null); }} />
+                  <p className="text-xs text-muted-foreground">
+                    The day the pay will be made: it chooses the ATO's withholding schedules. Until it is set, the period's last day is used; it is set when the run is marked paid.
+                  </p>
                 </div>
                 <p className="text-xs text-muted-foreground">
                   There is no fallback rate: hours for a worker with no SCHADS classification (or no award rate) are listed for review and are not paid until fixed — the run can't be approved while any remain.
@@ -341,8 +366,33 @@ export default function Payroll() {
                 {dryRunResult && (
                   <div className="rounded-md border border-border bg-secondary/20 p-3 space-y-2">
                     <p className="text-xs text-warning-emphasis">
-                      Dry-run preview — nothing is saved yet; review before creating the run. Paid leave is valued at 8h/day with a flat 17.5% annual-leave loading; casuals excluded. Runs are blocked until the SCHADS award cutover is complete, and the created run still needs approval before anyone is paid.
+                      Preview — nothing is saved yet; review before creating the run. Paid leave is the ordinary hours of each weekday (the worker's weekly hours ÷ 5, at most 7.6), with the 17.5% loading on annual leave; a public holiday inside leave is paid as a public holiday. Super is on ordinary-time earnings. The created run still needs approval by another manager or admin before anyone is paid.
                     </p>
+                    {dryRunResult.payDateIsPeriodEnd && (
+                      <p className="text-xs text-muted-foreground" role="status">
+                        No payment date set: the withholding schedules are chosen by the period's last day ({genPeriodEnd}) until the run is paid.
+                      </p>
+                    )}
+                    {dryRunResult.overlappingRuns.length > 0 && (() => {
+                      const same = dryRunResult.overlappingRuns.find((o) => o.status === "draft" && o.period_start === genPeriodStart && o.period_end === genPeriodEnd);
+                      return (
+                        <div className="text-xs text-warning-emphasis" role="alert">
+                          {dryRunResult.overlappingRuns.map((o) => `${o.run_number} (${o.status}, ${o.period_start} → ${o.period_end})`).join(", ")} already cover{dryRunResult.overlappingRuns.length === 1 ? "s" : ""} part of this period: one run pays a period.
+                          {same && dryRunResult.overlappingRuns.length === 1 ? (
+                            <label className="mt-1 flex items-center gap-2 text-foreground">
+                              <input type="checkbox" checked={replaceDraft} onChange={(e) => setReplaceDraft(e.target.checked)} />
+                              Replace draft {same.run_number} with this run
+                            </label>
+                          ) : <span> Discard or correct it first.</span>}
+                        </div>
+                      );
+                    })()}
+                    {dryRunResult.leaveNotPaid.length > 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        Leave not paid (casual workers accrue no paid leave; a manager decides, for example for family and domestic violence leave):{" "}
+                        {dryRunResult.leaveNotPaid.map((l) => `${l.employee_name ?? "worker"} ${l.date} (${l.type})`).join(", ")}.
+                      </p>
+                    )}
                     {dryRunResult.entries.some((e) => typeof e.breakdownJson?.tax_tables_notice === "string") && (
                       <p className="text-xs text-warning-emphasis" role="status">
                         Tax tables out of date for this pay date: the ATO's 2027-28 withholding schedules are not in the app yet, so every worker's tax uses the 2026-27 schedules.
@@ -358,7 +408,7 @@ export default function Payroll() {
                                 {e.employeeName}
                                 {e.payNeedsReview.length > 0 && (
                                   <span className="block text-[11px] text-warning-emphasis">
-                                    {e.payNeedsReview.reduce((s, x) => s + x.hours, 0).toFixed(1)}h not priced — {e.payNeedsReview.some((x) => x.reason === "clock_times_undecided") ? "clock times to decide on the shift's alert" : e.payNeedsReview[0].reason === "no_schads_level" ? "no SCHADS classification" : "no award rate"}
+                                    {e.payNeedsReview.reduce((s, x) => s + x.hours, 0).toFixed(1)}h not paid — {[...new Set(e.payNeedsReview.map((x) => reviewReasonLabel(x.reason)))].join("; ")}
                                   </span>
                                 )}
                                 {typeof e.breakdownJson?.tax_warning === "string" && (
@@ -393,7 +443,9 @@ export default function Payroll() {
                 )}
 
                 {/* Step 2: create the run (draft) — only after reviewing the dry run. Still needs approval before pay. */}
-                <Button className="w-full" onClick={() => generateRun.mutate()} disabled={!dryRunResult || dryRunResult.entries.length === 0 || generateRun.isPending}>
+                <Button className="w-full" onClick={() => generateRun.mutate()}
+                  disabled={!dryRunResult || dryRunResult.entries.length === 0 || generateRun.isPending
+                    || (dryRunResult.overlappingRuns.length > 0 && !replaceDraft)}>
                   {generateRun.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
                   Create payroll run (draft — needs approval before pay)
                 </Button>
@@ -456,6 +508,26 @@ export default function Payroll() {
 
         {/* Payroll Runs Tab */}
         <TabsContent value="payroll-runs">
+          {approvalPolicy && (
+            <div className="mb-3 text-xs text-muted-foreground flex items-center gap-2">
+              {approvalPolicy.canChange ? (
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={approvalPolicy.requiresSecondApprover} disabled={secondApproverMutation.isPending}
+                    onChange={(e) => secondApproverMutation.mutate(e.target.checked)} />
+                  A second person approves pay runs (untick for a one-person payroll: the person who generates a run may then approve it, and each such approval is recorded)
+                </label>
+              ) : null}
+              {approvalPolicy.canChange && approvalPolicy.setting !== null && (
+                <button type="button" className="underline" disabled={secondApproverMutation.isPending}
+                  onClick={() => secondApproverMutation.mutate(null)}>
+                  use the default (a second person when there are two or more managers or admins)
+                </button>
+              )}
+              {!approvalPolicy.canChange && (
+                <span>{approvalPolicy.requiresSecondApprover ? "Pay runs are approved by a second person (not the one who generated them)." : "The person who generates a pay run may approve it (each such approval is recorded)."}</span>
+              )}
+            </div>
+          )}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {/* Run List */}
             <Card className="lg:col-span-1">
@@ -497,7 +569,16 @@ export default function Payroll() {
                           {(selectedRun as any).run_number}
                           <Badge className={statusColors[(selectedRun as any).status] || ""}>{(selectedRun as any).status}</Badge>
                         </CardTitle>
-                        <CardDescription>{(selectedRun as any).period_start} → {(selectedRun as any).period_end}</CardDescription>
+                        <CardDescription>
+                          {(selectedRun as any).period_start} → {(selectedRun as any).period_end}
+                          {" · "}
+                          {(selectedRun as any).payment_date
+                            ? ((selectedRun as any).status === "paid" ? `paid on ${(selectedRun as any).payment_date}` : `to be paid on ${(selectedRun as any).payment_date}`)
+                            : `payment date not set: the period end (${(selectedRun as any).period_end}) chooses the withholding schedules until it is paid`}
+                          {(selectedRun as any).status !== "draft" && (selectedRun as any).approved_by && (selectedRun as any).approved_by === (selectedRun as any).created_by && (
+                            <span className="block">Approved by the person who generated it.</span>
+                          )}
+                        </CardDescription>
                       </div>
                       <div className="flex gap-2">
                         {(selectedRun as any).status === "draft" && canCorrect && (
@@ -506,8 +587,11 @@ export default function Payroll() {
                           </Button>
                         )}
                         {(selectedRun as any).status === "draft" && (
-                          <Button size="sm" onClick={() => setConfirmRun({ kind: "approve", run: selectedRun })} disabled={approveMutation.isPending || unpricedEntries.length > 0}
-                            title={unpricedEntries.length > 0 ? "Some hours could not be priced — fix them before approving" : undefined}>
+                          <Button size="sm" onClick={() => setConfirmRun({ kind: "approve", run: selectedRun })}
+                            disabled={approveMutation.isPending || unpricedEntries.length > 0
+                              || (!!approvalPolicy?.requiresSecondApprover && (selectedRun as any).created_by === user?.id)}
+                            title={unpricedEntries.length > 0 ? "Some hours could not be priced — fix them before approving"
+                              : approvalPolicy?.requiresSecondApprover && (selectedRun as any).created_by === user?.id ? "You generated this run: another manager or admin approves it" : undefined}>
                             {approveMutation.isPending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <CheckCircle className="h-4 w-4 mr-1" />}
                             Approve & Lock
                           </Button>
@@ -560,10 +644,10 @@ export default function Payroll() {
                       <div className="mt-3 rounded-md border border-warning/30 bg-warning/10 p-3 text-sm flex gap-2">
                         <AlertTriangle className="h-4 w-4 text-warning-emphasis shrink-0 mt-0.5" />
                         <div>
-                          <p className="font-medium">{unpricedEntries.length} worker(s) have hours that could not be priced</p>
+                          <p className="font-medium">{unpricedEntries.length} worker(s) have hours or leave that could not be paid</p>
                           <p className="text-xs text-muted-foreground">
-                            {unpricedEntries.map((e: any) => `${e.employees?.full_name || "worker"} (${e.breakdown_json.pay_needs_review.reduce((s: number, x: any) => s + Number(x.hours || 0), 0).toFixed(1)}h)`).join(", ")}.
-                            {" "}No rate was guessed. Set their SCHADS classification (or add the award rate), or decide the clock times on the shift's "Clock time differs" alert, then discard this draft and generate the run again. It can't be approved until then.
+                            {unpricedEntries.map((e: any) => `${e.employees?.full_name || "worker"} (${[...new Set((e.breakdown_json.pay_needs_review as any[]).map((x) => reviewReasonLabel(String(x.reason))))].join("; ")})`).join(", ")}.
+                            {" "}No rate was guessed. Fix them (the classification, the award rate, the worker's weekly hours, the leave request, or the clock times on the shift's "Clock time differs" alert), then generate the run again. It can't be approved until then.
                           </p>
                         </div>
                       </div>
@@ -855,20 +939,31 @@ export default function Payroll() {
 
       <ConfirmActionDialog
         open={!!confirmRun}
-        onOpenChange={(o) => { if (!o) setConfirmRun(null); }}
+        onOpenChange={(o) => { if (!o) { setConfirmRun(null); setPaidOn(""); } }}
         title={confirmRun?.kind === "pay" ? `Mark ${confirmRun?.run?.run_number} as paid?` : `Approve and lock ${confirmRun?.run?.run_number}?`}
         description={confirmRun ? (
           <>
             <p>Period {confirmRun.run.period_start} → {confirmRun.run.period_end}. Gross ${Number(confirmRun.run.total_gross).toFixed(2)} · PAYG ${Number(confirmRun.run.total_tax).toFixed(2)} · Super ${Number(confirmRun.run.total_super).toFixed(2)} · Net ${Number(confirmRun.run.total_net).toFixed(2)}.</p>
             {confirmRun.kind === "approve"
-              ? <p>Approving locks the run and books the wage, PAYG and super bills in Finance. This can't be undone from here.</p>
-              : <p>Only do this once the net pay has actually been transferred. Each worker is emailed their payslip. This can't be undone from here.</p>}
+              ? <>
+                  <p>Approving locks the run and books the wage, PAYG and super bills in Finance. The run is worked out again first, and it is refused if anything changed since you reviewed it. Nobody approves a run they are paid in. This can't be undone from here.</p>
+                  {confirmRun.run.created_by === user?.id && !approvalPolicy?.requiresSecondApprover && (
+                    <p className="mt-1">You generated this run. Your organisation allows a one-person payroll, so you may approve it yourself; this approval is recorded as such.</p>
+                  )}
+                </>
+              : <>
+                  <p>Only do this once the net pay has actually been transferred. Each worker is emailed their payslip, and super is due 7 business days after the payment date. This can't be undone from here.</p>
+                  <div className="mt-2 space-y-1">
+                    <Label>Paid on</Label>
+                    <Input type="date" value={paidOn || orgToday()} onChange={(e) => setPaidOn(e.target.value)} />
+                  </div>
+                </>}
           </>
         ) : null}
         confirmLabel={confirmRun?.kind === "pay" ? "Yes, mark as paid" : "Yes, approve & lock"}
         onConfirm={() => {
           if (!confirmRun) return;
-          if (confirmRun.kind === "approve") approveMutation.mutate(confirmRun.run.id);
+          if (confirmRun.kind === "approve") approveMutation.mutate(confirmRun.run);
           else processMutation.mutate(confirmRun.run.id);
           setConfirmRun(null);
         }}

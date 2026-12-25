@@ -132,12 +132,14 @@ export async function createAndSubmitSuperBatch(
     .from("super_records")
     .select("*, employees(full_name)")
     .eq("tenant_id", tenantId)
-    .eq("payroll_run_id", payrollRunId);
+    .eq("payroll_run_id", payrollRunId)
+    // only those not yet in a batch: a record is linked to one batch, once (tg_super_records_batch_link)
+    .is("batch_id", null);
   if (srErr) {
     throw new Error(`Failed to load super records: ${srErr.message}`);
   }
   if (!superRecords || superRecords.length === 0) {
-    throw new Error("No super records found for this payroll run");
+    throw new Error("No super records of this payroll run are waiting for a batch");
   }
 
   const recordIds = superRecords.map((r: any) => r.id);
@@ -170,7 +172,9 @@ export async function createAndSubmitSuperBatch(
   const status = res.status || "manual_pending";
 
   // 3. Link the super records to the batch.
-  await supabase.from("super_records").update({ batch_id: batchId } as any).in("id", recordIds);
+  const { error: linkErr } = await supabase.from("super_records").update({ batch_id: batchId } as any)
+    .in("id", recordIds).is("batch_id", null);
+  if (linkErr) throw new Error(`The batch was submitted, but its super records could not be linked to it: ${linkErr.message}`);
 
   // 4. Audit log
   logAuditAction(tenantId, userId, "super_batch_submitted", "super_batch", batchId, null, {

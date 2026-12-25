@@ -33,7 +33,7 @@ serveWithSentry("generate-payslip", async (req: Request) => {
 
     const { data: entry, error: entryErr } = await supabase
       .from("payroll_entries")
-      .select("*, employees(full_name, department, schads_level, super_fund_name), payroll_runs(run_number, period_start, period_end, status, approved_at)")
+      .select("*, employees(full_name, department, schads_level, super_fund_name), payroll_runs(run_number, period_start, period_end, status, approved_at, payment_date)")
       .eq("id", payroll_entry_id)
       .single();
     if (entryErr || !entry) return json(404, { error: "Payroll entry not found" });

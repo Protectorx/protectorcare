@@ -273,7 +273,8 @@ async fn entry(tx: &mut Transaction<'_, Postgres>, id: &str) -> Result<Option<En
     let row: Option<Row> = sqlx::query_as(
         "select e.tenant_id, e.employee_id, r.status, to_jsonb(e), \
                 coalesce(jsonb_build_object('run_number', r.run_number, 'period_start', r.period_start, \
-                         'period_end', r.period_end, 'status', r.status, 'approved_at', r.approved_at), 'null'::jsonb), \
+                         'period_end', r.period_end, 'status', r.status, 'approved_at', r.approved_at, \
+                         'payment_date', r.payment_date), 'null'::jsonb), \
                 coalesce(jsonb_build_object('full_name', m.full_name, 'department', m.department, \
                          'schads_level', m.schads_level, 'super_fund_name', m.super_fund_name), 'null'::jsonb) \
            from public.payroll_entries e \
@@ -407,7 +408,8 @@ pub(crate) async fn deliver(
         Ok(run) => sqlx::query_as(
             "select jsonb_build_object('id', r.id, 'tenant_id', r.tenant_id, 'run_number', r.run_number, \
                     'period_start', r.period_start, 'period_end', r.period_end, 'status', r.status, \
-                    'approved_at', r.approved_at), coalesce(r.status, ''), r.approved_at is not null \
+                    'approved_at', r.approved_at, 'payment_date', r.payment_date), coalesce(r.status, ''), \
+                    r.approved_at is not null \
                from public.payroll_runs r where r.id = $1 and r.tenant_id = $2",
         )
         .bind(run)
