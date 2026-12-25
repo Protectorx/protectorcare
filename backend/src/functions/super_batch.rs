@@ -550,14 +550,15 @@ pub(crate) async fn handle(
     let Some(run) = run else {
         return Err(not_found());
     };
-    let status: Option<(String,)> =
-        sqlx::query_as("select status from public.payroll_runs where id = $1 and tenant_id = $2 for no key update")
-            .bind(run)
-            .bind(tenant)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(internal)?;
-    let Some((status,)) = status else {
+    // The caller holds no UPDATE on payroll_runs (the server writes the pay run, SEC7 part d), so it cannot take a row
+    // lock on it: payroll_run_status_for_super_batch takes it for the caller's own organisation's run and says its
+    // status (NULL: not found).
+    let (status,): (Option<String>,) = sqlx::query_as("select public.payroll_run_status_for_super_batch($1)")
+        .bind(run)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal)?;
+    let Some(status) = status else {
         return Err(not_found());
     };
     if !BATCHABLE.contains(&status.as_str()) {

@@ -286,6 +286,14 @@ begin
     end if;
   end loop;
 
+  -- S: the defaults are the legal rules (the owner, 2026-12-25: "whatever is the rules by ATO and Fair Work Ombudsman")
+  if public._payroll_settings() is distinct from '{"leave_day_rule": "weekdays_capacity", "pay_date_rule": "payment_date", "super_base": "ordinary_time_earnings"}'::jsonb then
+    fails := fails || coalesce('[S the settings are not the legal rules: ' || public._payroll_settings()::text || '] ', '[S failure (message had a NULL part)]');
+  end if;
+  -- R and D1-D6 compare with the browser, so they run under the browser's rules (8 hours a calendar day, the period's
+  -- end, super on the gross); D7 checks each rule's other answer
+  perform pg_temp.payrun_setting('leave_day_rule', 'calendar_days_8h');
+
   -- R: the pay run, on the same rows as the browser's
   -- the shared calendar's days in the fixtures' window are cleared, so each scenario sees its own holidays only
   delete from public.public_holidays where holiday_date between '2026-05-01' and '2027-12-31';
@@ -575,9 +583,16 @@ begin
           0, '2026-07-02T12:00:00+10:00')->>'tax')::numeric then
     fails := fails || coalesce(format('[D7 the payment date: %s] ', r::text), '[D7 failure (message had a NULL part)]');
   end if;
+  -- no payment date yet: the period's last day, and the result says so (the Payroll page shows it)
   r := pg_temp.payrun_run(sc, '{}');
-  if r->>'error' is distinct from 'payroll_payment_date_missing' then
-    fails := fails || coalesce(format('[D7 a run with no payment date was not refused: %s] ', r::text), '[D7 failure (message had a NULL part)]');
+  if r ? 'error' or (r->>'pay_date_is_period_end')::boolean is distinct from true
+     or (r->>'pay_date')::timestamptz is distinct from '2026-06-30T12:00:00+10:00'::timestamptz
+     or pg_temp.payrun_entry(r, sc, 'worker')->'breakdown_json'->>'taxMethod' is distinct from 'PAYG_FY2025-26' then
+    fails := fails || coalesce(format('[D7 a run with no payment date: %s] ', r::text), '[D7 failure (message had a NULL part)]');
+  end if;
+  r := pg_temp.payrun_run(sc, '{"payment_date": "2026-07-02"}');
+  if (r->>'pay_date_is_period_end')::boolean is distinct from false then
+    fails := fails || coalesce(format('[D7 a run with a payment date is flagged as the period end: %s] ', r - 'entries'), '[D7 failure (message had a NULL part)]');
   end if;
   perform pg_temp.payrun_setting('pay_date_rule', 'period_end');
 

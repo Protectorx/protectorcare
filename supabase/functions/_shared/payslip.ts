@@ -291,7 +291,9 @@ export function payslipDataFromEntry(input: {
   const { entry, run, tenant, employee, branding } = input;
   // deno-lint-ignore no-explicit-any
   const b = (entry?.breakdown_json as any) || {};
-  const paid = run?.approved_at ? new Date(run.approved_at).toISOString().slice(0, 10) : null;
+  // the date the pay was made (reg 3.46): the run's payment date, else (older runs) the day it was approved
+  const paid = run?.payment_date ? String(run.payment_date).slice(0, 10)
+    : run?.approved_at ? new Date(run.approved_at).toISOString().slice(0, 10) : null;
   return {
     tenantName: tenant?.name || "ProtectorCare",
     employerLegalName: tenant?.legal_name ?? null,

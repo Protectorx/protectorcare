@@ -686,14 +686,21 @@ pub(crate) fn data_from_entry(
         .cloned()
         .unwrap_or(Value::Object(Map::new()));
     let field = |v: &Value, k: &str| v.get(k).cloned();
+    // the date the pay was made (reg 3.46): the run's payment date, else (older runs) the day it was approved
     let paid = run
-        .get("approved_at")
+        .get("payment_date")
         .filter(|v| truthy(Some(v)))
         .and_then(Value::as_str)
-        .and_then(|s| {
-            chrono::DateTime::parse_from_rfc3339(s)
-                .ok()
-                .map(|t| t.with_timezone(&chrono::Utc).format("%Y-%m-%d").to_string())
+        .map(|s| s.chars().take(10).collect::<String>())
+        .or_else(|| {
+            run.get("approved_at")
+                .filter(|v| truthy(Some(v)))
+                .and_then(Value::as_str)
+                .and_then(|s| {
+                    chrono::DateTime::parse_from_rfc3339(s)
+                        .ok()
+                        .map(|t| t.with_timezone(&chrono::Utc).format("%Y-%m-%d").to_string())
+                })
         });
     let schads = match employee.get("schads_level") {
         Some(v) if !v.is_null() => js_text(v),
@@ -777,6 +784,19 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The date the pay was made (Fair Work Regulations reg 3.46): the run's payment date, else the approval day.
+    #[test]
+    fn the_payment_date_is_the_day_the_run_was_paid() {
+        let issued = NaiveDate::from_ymd_opt(2026, 9, 20).unwrap();
+        let entry = serde_json::json!({ "gross_pay": 400, "breakdown_json": {} });
+        let paid = serde_json::json!({ "payment_date": "2026-09-18", "approved_at": "2026-09-16T01:00:00+00:00" });
+        let approved = serde_json::json!({ "payment_date": null, "approved_at": "2026-09-16T01:00:00+00:00" });
+        let data = data_from_entry(&entry, &paid, &Value::Null, &Value::Null, None, issued);
+        assert_eq!(data.payment_date.as_deref(), Some("2026-09-18"));
+        let data = data_from_entry(&entry, &approved, &Value::Null, &Value::Null, None, issued);
+        assert_eq!(data.payment_date.as_deref(), Some("2026-09-16"));
     }
 
     #[test]

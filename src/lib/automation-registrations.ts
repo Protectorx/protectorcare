@@ -122,26 +122,7 @@ registerAutomation({
   },
 });
 
-registerAutomation({
-  key: "payroll_to_finance",
-  trigger_event: "payroll_approved",
-  module_source: "payroll",
-  module_target: "finance",
-  description: "Auto-create wage, tax, and super bills when payroll is approved",
-  handler: async (tenantId, userId, payload) => {
-    const { onPayrollApproved } = await import("@/lib/automations/payroll-finance");
-    await onPayrollApproved(tenantId, userId, {
-      id: payload.id as string,
-      run_number: payload.run_number as string || "",
-      total_gross: Number(payload.total_gross || 0),
-      total_tax: Number(payload.total_tax || 0),
-      total_super: Number(payload.total_super || 0),
-      total_net: Number(payload.total_net || 0),
-      period_start: payload.period_start as string || "",
-      period_end: payload.period_end as string || "",
-    });
-  },
-});
+// (The wage, PAYG and super bills are booked by the server when a run is approved: approve_payroll_run, SEC7 part d.)
 
 registerAutomation({
   key: "leave_to_attendance",

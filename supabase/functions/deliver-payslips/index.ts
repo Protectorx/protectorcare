@@ -75,7 +75,7 @@ serveWithSentry("deliver-payslips", async (req) => {
 
   const { data: run } = await admin
     .from("payroll_runs")
-    .select("id, tenant_id, run_number, period_start, period_end, status, approved_at")
+    .select("id, tenant_id, run_number, period_start, period_end, status, approved_at, payment_date")
     .eq("id", runId)
     .eq("tenant_id", tenantId)
     .maybeSingle();

@@ -333,13 +333,14 @@ describe("the pay run (dry run) with the fixes", () => {
     expect(calls.find((c) => c.prop === "gte" && c.args[0] === "check_in")?.args[1]).toBe("2026-07-06T00:00:00.000Z");
   });
 
-  it("4. a run records the instants it covered (local midnight to local midnight), for the next run to start from", async () => {
+  it("4. the browser never saves a run: the server does, recording the instants it covered (server_pay_run_regression.sql C1)", async () => {
     const { generateSchadsPayrollRun } = await import("@/lib/payroll-engine");
     st.attendance.push(row("2026-07-06", "11:00", "15:00", 4));
-    // Not a dry run: the fake returns no run row, so it stops right after the insert, which is all this needs.
-    await generateSchadsPayrollRun("t", "u", "2026-07-06", "2026-07-12", { allowLegacyRates: true }).catch(() => undefined);
-    const ins = st.calls.payroll_runs.flat().find((c) => c.prop === "insert")?.args[0];
-    expect(ins).toMatchObject({ covered_from: "2026-07-05T14:00:00.000Z", covered_to: "2026-07-12T14:00:00.000Z" });
+    await expect(generateSchadsPayrollRun("t", "u", "2026-07-06", "2026-07-12", { allowLegacyRates: true }))
+      .rejects.toThrow(/saved by the server/);
+    expect((st.calls.payroll_runs ?? []).flat().some((c) => c.prop === "insert")).toBe(false);
+    // refused before anything is read (nor any draft's cancellation pay released)
+    expect(Object.values(st.calls).flat().length).toBe(0);
   });
 
   it("4. after a run that recorded its window, the next starts exactly at its end", async () => {

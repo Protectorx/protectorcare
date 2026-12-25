@@ -100,6 +100,17 @@ begin
   if (v_j->>'net')::numeric is distinct from 680 then fails := fails || coalesce('[P1 ' || coalesce(v_j::text, 'null') || '] ', '[worker_mobile_design_b_regression.sql:100 failure (message had a NULL part)]'); end if;
   v_j := public.worker_mobile_get_work_board(v_tok);
   if jsonb_array_length(v_j->'paid') is distinct from 1 or jsonb_array_length(v_j->'offered') is distinct from 1 then fails := fails || coalesce('[P2 board ' || v_j::text || '] ', '[worker_mobile_design_b_regression.sql:102 failure (message had a NULL part)]'); end if;
+  -- P1b: the pay date shown is the day the pay was made (reg 3.46): the approval day until the run is paid, then its
+  -- payment date (SEC7 part d)
+  if v_j->'paid'->0->>'paid_on' is distinct from (select approved_at::date::text from public.payroll_runs where id = v_run)
+     or public.worker_mobile_get_payslip_detail(v_tok, v_entry)->>'paid_on' is distinct from (select approved_at::date::text from public.payroll_runs where id = v_run) then
+    fails := fails || coalesce('[P1b an approved run''s pay date: ' || v_j::text || '] ', '[worker_mobile_design_b_regression.sql P1b failure (message had a NULL part)]');
+  end if;
+  update public.payroll_runs set status = 'paid', payment_date = v_mon - 1 where id = v_run;
+  if public.worker_mobile_get_work_board(v_tok)->'paid'->0->>'paid_on' is distinct from (v_mon - 1)::text
+     or public.worker_mobile_get_payslip_detail(v_tok, v_entry)->>'paid_on' is distinct from (v_mon - 1)::text then
+    fails := fails || coalesce('[P1b a paid run''s payment date not shown: ' || public.worker_mobile_get_payslip_detail(v_tok, v_entry)::text || '] ', '[worker_mobile_design_b_regression.sql P1b failure (message had a NULL part)]');
+  end if;
   if public.worker_mobile_get_pay_context(v_tok)->>'employer' is distinct from 'Harbour Care' then fails := fails || coalesce('[P3 employer] ', '[worker_mobile_design_b_regression.sql:103 failure (message had a NULL part)]'); end if;
 
   -- L1: leave basis for the on-phone balance

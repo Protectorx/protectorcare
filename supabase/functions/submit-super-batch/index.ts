@@ -183,7 +183,7 @@ serveWithSentry("submit-super-batch", async (req) => {
   // Cheap defense-in-depth on top of the upstream RLS check.
   const { data: run, error: runErr } = await admin
     .from("payroll_runs")
-    .select("id, tenant_id")
+    .select("id, tenant_id, status")
     .eq("id", payrollRunId)
     .maybeSingle();
   if (runErr) {
@@ -192,6 +192,10 @@ serveWithSentry("submit-super-batch", async (req) => {
   }
   if (!run || run.tenant_id !== tenantId) {
     return json(404, { error: "payroll_run_not_found" });
+  }
+  // A draft's super is not batched: the run may still be discarded or replaced (as the Rust service refuses too).
+  if (!["approved", "processed", "paid"].includes(String(run.status))) {
+    return json(409, { error: "payroll_run_not_approved" });
   }
 
   // ─── Provider call ──────────────────────────────────────────────

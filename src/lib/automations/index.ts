@@ -83,7 +83,6 @@ export { onChatSessionEnded } from "./livechat-crm";
 export { onSurveyCompleted } from "./surveys-crm";
 export { onPurchaseOrderReceived } from "./purchase-inventory";
 export { generatePayrollRun } from "./attendance-payroll";
-export { onPayrollApproved } from "./payroll-finance";
 export { onPosSessionClosed } from "./pos-finance";
 export { onMaintenanceNeedsParts } from "./maintenance-purchase";
 export { getLeaveHoursForPeriod } from "./timeoff-payroll";

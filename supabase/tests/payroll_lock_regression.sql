@@ -270,6 +270,8 @@ begin
   -- ============================================================================================
   insert into public.payroll_runs (tenant_id, run_number, period_start, period_end, status, total_gross, total_tax, total_super, total_net)
   values (v_t, 'PLK-1', current_date - 14, current_date - 1, 'draft', 1500, 300, 180, 1200) returning id into v_run;
+  -- to be paid today in the organisation's timezone: mark paid (C11) then runs under the schedules it was planned for
+  update public.payroll_runs set payment_date = (now() at time zone public.tenant_tz(v_t))::date where id = v_run;
   insert into public.payroll_entries (tenant_id, payroll_run_id, employee_id, total_hours, gross_pay, tax_amount, super_amount, net_pay)
   values (v_t, v_run, v_e1, 25, 1000, 200, 120, 800) returning id into v_pe;
   insert into public.payroll_entries (tenant_id, payroll_run_id, employee_id, total_hours, gross_pay, tax_amount, super_amount, net_pay)
@@ -283,11 +285,18 @@ begin
     fails := fails || coalesce('[L0 a run was created already approved] ', '[payroll_lock_regression.sql:263 failure (message had a NULL part)]');
   exception when check_violation then null; end;
 
+  -- since SEC7 part d a client never writes a run: approval is approve_payroll_run (server_pay_run_regression.sql pins
+  -- it). The lock below is the run's trigger, which the server's own writes go through: they are made as the owner here.
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  begin
+    update public.payroll_runs set status = 'approved', approved_at = now(), approved_by = v_mgr where id = v_run;
+    fails := fails || coalesce('[L1a a manager approved a run by writing it directly] ', '[payroll_lock_regression.sql:270 failure (message had a NULL part)]');
+  exception when insufficient_privilege then null; end;
+  perform set_config('role', 'postgres', true); reset role;
   update public.payroll_runs set status = 'approved', approved_at = now(), approved_by = v_mgr where id = v_run;
   get diagnostics v_n = row_count;
-  if v_n <> 1 then fails := fails || coalesce('[L1 manager could not approve a clean draft] ', '[payroll_lock_regression.sql:270 failure (message had a NULL part)]'); end if;
+  if v_n <> 1 then fails := fails || coalesce('[L1 a clean draft could not be approved] ', '[payroll_lock_regression.sql:270 failure (message had a NULL part)]'); end if;
 
   begin
     update public.payroll_entries set gross_pay = 1100 where id = v_pe;
@@ -313,8 +322,11 @@ begin
     delete from public.payroll_runs where id = v_run;
     fails := fails || coalesce('[L7 approved run deleted] ', '[payroll_lock_regression.sql:294 failure (message had a NULL part)]');
   exception when check_violation then null; end;
+  -- notes stay editable on a locked run, through the server's function
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   begin
-    update public.payroll_runs set notes = 'checked against timesheets' where id = v_run;
+    perform public.set_payroll_run_notes(v_run, 'checked against timesheets');
   exception when others then fails := fails || coalesce('[L8 notes on an approved run refused: ' || sqlerrm || '] ', '[payroll_lock_regression.sql:298 failure (message had a NULL part)]'); end;
   perform set_config('role', 'postgres', true); reset role;
 
@@ -390,8 +402,11 @@ begin
   -- paid run: corrections never edit history
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
-  update public.payroll_runs set status = 'paid' where id = v_run;
-  get diagnostics v_n = row_count;
+  -- (paid today, its planned payment date: never before its approval, and under the schedules it was worked out for)
+  begin
+    perform public.mark_payroll_run_paid(v_run);
+  exception when others then fails := fails || coalesce('[C11 approved run could not be marked paid: ' || sqlerrm || '] ', '[payroll_lock_regression.sql:375 failure (message had a NULL part)]'); end;
+  select count(*) into v_n from public.payroll_runs where id = v_run and status = 'paid';
   if v_n <> 1 then fails := fails || coalesce('[C11 approved run could not be marked paid] ', '[payroll_lock_regression.sql:375 failure (message had a NULL part)]'); end if;
   begin
     v_j := public.correct_payroll_entry(v_pe_other, 'Sleepover allowance missed for the 12th, per roster', 560, 112, 67.2, 448);
@@ -409,8 +424,14 @@ begin
   -- ============================================================================================
   insert into public.payroll_runs (tenant_id, run_number, period_start, period_end, status)
   values (v_t, 'PLK-2', current_date, current_date + 13, 'draft') returning id into v_run2;
+  -- (folded by the server's generate only: a client is refused; the owner runs it here with the manager's claims)
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  begin
+    v_j := public.apply_payroll_adjustments(v_run2);
+    fails := fails || coalesce('[A0 a client folded adjustments into a run] ', '[payroll_lock_regression.sql A0 failure (message had a NULL part)]');
+  exception when insufficient_privilege then null; end;
+  perform set_config('role', 'postgres', true); reset role;
   begin
     v_j := public.apply_payroll_adjustments(v_run2);
     if (v_j->>'applied')::int is distinct from 1 then fails := fails || coalesce('[A1 expected 1 adjustment applied: ' || v_j::text || '] ', '[payroll_lock_regression.sql:396 failure (message had a NULL part)]'); end if;
