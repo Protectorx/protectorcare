@@ -55,7 +55,9 @@ export async function createAgedCareServiceRecord(
   const hcpLevel = hcpPlan?.hcp_level ?? null;
 
   // Shared resolver: Support at Home (current) first, then legacy HCP; null → skip loudly.
-  const resolved = await resolveAgedCareRate({ tenantId, serviceType: shiftRecord?.service_type ?? null, hcpLevel });
+  const resolved = await resolveAgedCareRate({
+    tenantId, serviceType: shiftRecord?.service_type ?? null, hcpLevel, serviceDate: shift.shiftDate,
+  });
   const effectiveRate = resolved?.ratePerHour ?? 0;
 
   if (!(effectiveRate > 0)) {

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -11,6 +11,8 @@ import { toast } from "sonner";
 import { validateRequired, hasErrors, reportFieldErrors, reportSaveError, reportSaveSuccess, fieldA11y, errorId, type FieldErrors } from "@/lib/form-feedback";
 import { Loader2, Wallet } from "lucide-react";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { hcpError, orgQuarterStart } from "@/lib/sah-hcp";
+import { getOrgTimeZone } from "@/lib/org-date";
 
 // Support at Home budget console. The classification dollar amounts are national + indexed each July,
 // so they are OPERATOR-LOADED here (never invented in code), fail-closed until loaded — load them from
@@ -24,19 +26,16 @@ const sb = supabase as unknown as {
   rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { message: string } | null }>;
 };
 
-// Q10: left as it was on purpose. In Australia this gives the day BEFORE the quarter starts (a local-midnight Date read
-// through toISOString), and that value is stored as the SaH buckets' effective_from, which provisioning matches exactly.
-// Correcting it here would make "Provision this quarter" reset a client's budget mid-quarter, so it needs a data fix-up
-// first (a follow-up for the owner).
+// Quarters are keyed on their first day, from the organisation's date (orgQuarterStart). This page used to send a UTC
+// date, the day before the quarter in Australia; the server reads that as the quarter, and the S02 migration moved the
+// buckets made with it to their quarter's own dates. addMonths works on the date's text, never through toISOString().
 function currentQuarterStart(): string {
-  const now = new Date();
-  const qStartMonth = Math.floor(now.getMonth() / 3) * 3;
-  return new Date(now.getFullYear(), qStartMonth, 1).toISOString().slice(0, 10);
+  return orgQuarterStart();
 }
 function addMonths(iso: string, n: number): string {
-  const d = new Date(iso + "T00:00:00");
-  d.setMonth(d.getMonth() + n);
-  return d.toISOString().slice(0, 10);
+  const [y, m] = iso.split("-").map(Number);
+  const t = y * 12 + (m - 1) + n;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}-01`;
 }
 const money = (n: number | null | undefined) => new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(Number(n ?? 0));
 
@@ -94,10 +93,54 @@ export default function SahBudgets() {
     loadBudget.mutate();
   };
 
+  // ── HCP level budgets (transitioned Home Care Package recipients: the annual package amount / 4) ──
+  const { data: hcpBudgets = [], error: hcpBudgetsError, isSuccess: hcpBudgetsRead } = useQuery({
+    queryKey: ["sah_hcp_level_budgets"],
+    queryFn: async () => {
+      const { data, error } = await sb.from("sah_hcp_level_budgets").select("*").order("hcp_level");
+      if (error) throw error;
+      return (data ?? []) as { hcp_level: number; effective_from: string; quarterly_budget: number; care_management_pct: number; source: string | null }[];
+    },
+  });
+  const [hf, setHf] = useState({ hcp_level: "1", effective_from: "2026-07-01", quarterly_budget: "", care_mgmt_pct: "10" });
+  const [hfErrors, setHfErrors] = useState<FieldErrors>({});
+  const loadHcpBudget = useMutation({
+    mutationFn: async () => {
+      const { error } = await sb.rpc("load_sah_hcp_level_budget", {
+        _hcp_level: Number(hf.hcp_level), _effective_from: hf.effective_from,
+        _quarterly_budget: Number(hf.quarterly_budget), _care_management_pct: Number(hf.care_mgmt_pct), _source: null,
+      });
+      if (error) throw new Error(hcpError(error.message));
+    },
+    onSuccess: () => { reportSaveSuccess("HCP level budget", "loaded"); qc.invalidateQueries({ queryKey: ["sah_hcp_level_budgets"] }); setHf((f) => ({ ...f, quarterly_budget: "" })); setHfErrors({}); },
+    onError: (e) => toast.error((e as Error).message),
+  });
+  const submitLoadHcpBudget = () => {
+    const errs = validateRequired(hf, {
+      effective_from: { required: true, kind: "date", label: "Effective from" },
+      quarterly_budget: { required: true, kind: "number", min: 0.01, label: "Quarterly budget" },
+      care_mgmt_pct: { required: true, kind: "number", max: 100, label: "Care management %" },
+    });
+    setHfErrors(errs);
+    if (hasErrors(errs)) { reportFieldErrors(errs); return; }
+    loadHcpBudget.mutate();
+  };
+
   // ── Per-client provisioning / view / carryover ──
   const [clientId, setClientId] = useState("");
   const [classification, setClassification] = useState("1");
-  const qStart = useMemo(() => currentQuarterStart(), []);
+  // Worked out again once the organisation's time zone is known (it loads with the tenant).
+  const orgTz = getOrgTimeZone();
+  const qStart = useMemo(() => currentQuarterStart(), [orgTz]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Provisioning can be for a past quarter too (Support at Home began in the quarter from 1 Oct 2025): shifts billed
+  // into a quarter with no budget are debited when it is provisioned.
+  const quarterOptions = useMemo(() => {
+    const out: string[] = [];
+    for (let q = qStart; q >= "2025-10-01"; q = addMonths(q, -3)) out.push(q);
+    return out;
+  }, [qStart]);
+  const [provQuarter, setProvQuarter] = useState(qStart);
+  useEffect(() => setProvQuarter(qStart), [qStart]);
 
   const { data: buckets = [], refetch: refetchBuckets } = useQuery({
     queryKey: ["sah_buckets", clientId],
@@ -112,21 +155,53 @@ export default function SahBudgets() {
 
   // Provisioning needs a national budget for the chosen classification that is in effect for the
   // quarter. Say exactly what is missing instead of letting the server refuse with a generic error.
-  const loadedClasses = useMemo(() => new Set(budgets.filter((b) => b.effective_from <= qStart).map((b) => b.classification)), [budgets, qStart]);
+  const loadedClasses = useMemo(() => new Set(budgets.filter((b) => b.effective_from <= provQuarter).map((b) => b.classification)), [budgets, provQuarter]);
   const missingClasses = [1, 2, 3, 4, 5, 6, 7, 8].filter((n) => !loadedClasses.has(n));
   const selectedMissing = !budgetsError && !loadedClasses.has(Number(classification));
-  const provisionBlockedReason = budgetsError
+  // The quarter key changed with the server's Support at Home update (S02): until the server is known to have it, this
+  // page's quarter dates would make the old provisioning start a client's quarter again, so provisioning and carry-over
+  // are off until the HCP level budgets (part of that update) have been read.
+  const serverNotReady = hcpBudgetsRead
+    ? null
+    : hcpBudgetsError
+      ? "Provisioning and carry-over are off: the server's Support at Home update could not be confirmed (HCP level budgets could not be read)."
+      : "Checking the server's Support at Home update...";
+  const provisionBlockedReason = serverNotReady ?? (budgetsError
     ? "Classification budgets could not be loaded, so provisioning cannot be checked."
     : selectedMissing
-      ? `No Support at Home budget is loaded for classification ${classification} effective by ${qStart}. ${isAdmin ? "Load it above from the Department of Health \"Support at Home classifications and budgets\" publication." : "The platform administrator must load it (national figures from health.gov.au) — contact support."}`
-      : null;
+      ? `No Support at Home budget is loaded for classification ${classification} effective by ${provQuarter}. ${isAdmin ? "Load it above from the Department of Health \"Support at Home classifications and budgets\" publication." : "The platform administrator must load it (national figures from health.gov.au) — contact support."}`
+      : null);
+
+  // A participant who was on a Home Care Package is funded at their HCP level (until reassessed to a classification).
+  const { data: transition = null, error: transitionError } = useQuery({
+    queryKey: ["sah_hcp_transition", clientId],
+    queryFn: async () => {
+      const { data, error } = await sb.from("sah_hcp_transitions").select("hcp_level, transitioned_on").eq("client_id", clientId).maybeSingle();
+      if (error) throw error;
+      return (data ?? null) as { hcp_level: number; transitioned_on: string } | null;
+    },
+    enabled: !!clientId,
+  });
+  const hcpBudgetLoaded = !!transition && hcpBudgets.some((b) => b.hcp_level === transition.hcp_level && b.effective_from <= provQuarter);
+  const provisionHcp = useMutation({
+    mutationFn: async () => {
+      const { data, error } = await sb.rpc("provision_sah_transitioned_quarter_budget", { _client_id: clientId, _quarter_start: provQuarter });
+      if (error) throw new Error(hcpError(error.message));
+      return data as { already_provisioned?: boolean; quarterly_budget?: number } | null;
+    },
+    onSuccess: (d) => {
+      toast.success(d?.already_provisioned ? "This quarter is already provisioned" : `Quarter provisioned from the HCP level (${money(d?.quarterly_budget)})`);
+      refetchBuckets();
+    },
+    onError: (e) => toast.error((e as Error).message),
+  });
 
   const provision = useMutation({
     mutationFn: async () => {
-      const { error } = await sb.rpc("provision_sah_quarter_budget", { _client_id: clientId, _classification: Number(classification), _quarter_start: qStart });
+      const { error } = await sb.rpc("provision_sah_quarter_budget", { _client_id: clientId, _classification: Number(classification), _quarter_start: provQuarter });
       if (error) throw error;
     },
-    onSuccess: () => { toast.success(`Quarter provisioned (from ${qStart})`); refetchBuckets(); },
+    onSuccess: () => { toast.success(`Quarter provisioned (from ${provQuarter})`); refetchBuckets(); },
     onError: (e) => reportSaveError(e, { entity: "quarter budget", verb: "provision" }),
   });
 
@@ -196,13 +271,59 @@ export default function SahBudgets() {
       </Card>
 
       <Card>
+        <CardHeader><CardTitle className="text-base">HCP level budgets ({new Set(hcpBudgets.map((b) => b.hcp_level)).size}/4 levels loaded)</CardTitle></CardHeader>
+        <CardContent className="space-y-4">
+          <p className="text-xs text-muted-foreground">
+            For participants who were on a Home Care Package: their previous annual package amount divided by four, including care
+            management, from the Schedule of Subsidies and Supplements for Support at Home.
+          </p>
+          {hcpBudgetsError && <p className="text-sm text-destructive">Couldn't load HCP level budgets: {(hcpBudgetsError as Error).message}</p>}
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-muted-foreground"><tr className="text-left"><th className="py-1">HCP level</th><th>Effective</th><th className="text-right">Quarterly budget</th><th className="text-right">Care mgmt %</th></tr></thead>
+              <tbody>
+                {hcpBudgets.map((b) => (
+                  <tr key={`${b.hcp_level}-${b.effective_from}`} className="border-t border-border/50">
+                    <td className="py-1">Level {b.hcp_level}</td><td>{b.effective_from}</td>
+                    <td className="text-right tabular-nums">{money(b.quarterly_budget)}</td>
+                    <td className="text-right tabular-nums">{Number(b.care_management_pct)}%</td>
+                  </tr>
+                ))}
+                {hcpBudgets.length === 0 && <tr><td colSpan={4} className="py-2 text-center text-muted-foreground">None loaded yet.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          {isAdmin && (
+            <div className="grid gap-2 sm:grid-cols-5 items-end border-t border-border pt-3">
+              <div className="space-y-1"><Label className="text-xs">HCP level</Label>
+                <Select value={hf.hcp_level} onValueChange={(v) => setHf((f) => ({ ...f, hcp_level: v }))}>
+                  <SelectTrigger aria-label="HCP level"><SelectValue /></SelectTrigger>
+                  <SelectContent>{[1, 2, 3, 4].map((n) => <SelectItem key={n} value={String(n)}>{n}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1"><Label htmlFor="hcp-effective" className="text-xs">Effective from</Label><Input type="date" value={hf.effective_from} onChange={(e) => setHf((f) => ({ ...f, effective_from: e.target.value }))} {...fieldA11y(hfErrors, "effective_from", "hcp-effective")} />{hfErrors.effective_from && <p id={errorId("hcp-effective")} className="text-xs text-destructive">{hfErrors.effective_from}</p>}</div>
+              <div className="space-y-1"><Label htmlFor="hcp-budget" className="text-xs">Quarterly budget ($)</Label><Input type="number" min="0" step="0.01" value={hf.quarterly_budget} onChange={(e) => setHf((f) => ({ ...f, quarterly_budget: e.target.value }))} {...fieldA11y(hfErrors, "quarterly_budget", "hcp-budget")} />{hfErrors.quarterly_budget && <p id={errorId("hcp-budget")} className="text-xs text-destructive">{hfErrors.quarterly_budget}</p>}</div>
+              <div className="space-y-1"><Label htmlFor="hcp-pct" className="text-xs">Care mgmt %</Label><Input type="number" min="0" max="100" step="0.1" value={hf.care_mgmt_pct} onChange={(e) => setHf((f) => ({ ...f, care_mgmt_pct: e.target.value }))} {...fieldA11y(hfErrors, "care_mgmt_pct", "hcp-pct")} />{hfErrors.care_mgmt_pct && <p id={errorId("hcp-pct")} className="text-xs text-destructive">{hfErrors.care_mgmt_pct}</p>}</div>
+              <Button onClick={submitLoadHcpBudget} disabled={loadHcpBudget.isPending}>{loadHcpBudget.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}Load</Button>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
         <CardHeader><CardTitle className="text-base">Participant quarter budget</CardTitle></CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid gap-2 sm:grid-cols-3 items-end">
+          <div className="grid gap-2 sm:grid-cols-4 items-end">
             <div className="space-y-1"><Label className="text-xs">Aged-care participant</Label>
               <Select value={clientId} onValueChange={setClientId}>
                 <SelectTrigger><SelectValue placeholder="Select participant" /></SelectTrigger>
                 <SelectContent emptyText="No aged-care participants yet — add a client with the aged-care segment first">{clients.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1"><Label className="text-xs">Quarter</Label>
+              <Select value={provQuarter} onValueChange={setProvQuarter}>
+                <SelectTrigger aria-label="Quarter"><SelectValue /></SelectTrigger>
+                <SelectContent>{quarterOptions.map((q) => <SelectItem key={q} value={q}>{q === qStart ? `${q} (this quarter)` : q}</SelectItem>)}</SelectContent>
               </Select>
             </div>
             <div className="space-y-1"><Label className="text-xs">Classification</Label>
@@ -211,8 +332,22 @@ export default function SahBudgets() {
                 <SelectContent>{[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <SelectItem key={n} value={String(n)}>{n}</SelectItem>)}</SelectContent>
               </Select>
             </div>
-            <Button onClick={() => provision.mutate()} disabled={!clientId || provision.isPending || !!provisionBlockedReason} title={provisionBlockedReason ?? undefined}>{provision.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}Provision this quarter ({qStart})</Button>
+            <Button onClick={() => provision.mutate()} disabled={!clientId || provision.isPending || !!provisionBlockedReason} title={provisionBlockedReason ?? undefined}>{provision.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}Provision quarter from {provQuarter}</Button>
           </div>
+
+          {clientId && transitionError && (
+            <p className="text-sm text-destructive">Couldn't check for a Home Care Package transition: {(transitionError as Error).message}</p>
+          )}
+          {clientId && transition && (
+            <div className="flex flex-wrap items-center gap-3 rounded-md border border-border p-2 text-sm">
+              <span>Was on a Home Care Package: Level {transition.hcp_level}, transitioned {transition.transitioned_on}.</span>
+              <Button size="sm" onClick={() => provisionHcp.mutate()} disabled={provisionHcp.isPending || !hcpBudgetLoaded || !!serverNotReady}
+                title={serverNotReady ?? (hcpBudgetLoaded ? undefined : `No budget is loaded for HCP level ${transition.hcp_level} effective by ${provQuarter}`)}>
+                {provisionHcp.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}Provision quarter from {provQuarter} at HCP level {transition.hcp_level}
+              </Button>
+              {!hcpBudgetLoaded && <span className="text-xs text-warning-emphasis">No budget is loaded for HCP level {transition.hcp_level} effective by {provQuarter}.</span>}
+            </div>
+          )}
 
           {provisionBlockedReason && (
             <p className="rounded-md border border-warning/30 bg-warning/10 p-2 text-xs text-warning-emphasis">
@@ -240,7 +375,7 @@ export default function SahBudgets() {
             </div>
           )}
           {clientId && (
-            <Button variant="outline" size="sm" onClick={() => carryover.mutate()} disabled={carryover.isPending}>
+            <Button variant="outline" size="sm" onClick={() => carryover.mutate()} disabled={carryover.isPending || !!serverNotReady} title={serverNotReady ?? undefined}>
               {carryover.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}Carry over last quarter's unspent into this one
             </Button>
           )}

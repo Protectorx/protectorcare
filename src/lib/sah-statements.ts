@@ -132,6 +132,9 @@ export function sahStatementError(message: string | undefined | null): string {
   if (m.startsWith("figures_changed")) return "The statement's figures changed since the preview (a late line or an adjustment): check the preview again.";
   if (m.includes("month_not_ended")) return "A monthly statement can only be issued once the month has ended.";
   if (m.includes("a rate already starts on that date")) return "A rate already starts on that date.";
+  if (m.includes("grandfathered_above_25")) return "A grandfathered HCP care recipient pays at most 25% for independence and everyday living.";
+  if (m.includes("grandfathered_nil")) return "This grandfathered HCP care recipient paid no income-tested care fee under their package, so pays no contribution.";
+  if (m.includes("grandfathered_basis_needs_transition")) return "Record the client's Home Care Package transition, first approved on or before 12 September 2024, before using the grandfathered basis.";
   if (m.includes("read_only")) return "Your access is read-only.";
   if (m.includes("not authorised") || m.includes("not in your organisation")) return "Only managers and administrators of this organisation can do this.";
   if (m.includes("a reason is required")) return "Give a reason of at least 5 characters.";
