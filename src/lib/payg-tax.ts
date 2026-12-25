@@ -273,7 +273,9 @@ export function studyLoanComponent(earnings: number, f: PayFrequency, taxFreeThr
  *  year (assumes an employer registered for the working holiday maker rates). */
 export function workingHolidayWithholding(earnings: number, ytdBefore: number, tfnProvided: boolean): number {
   const x = Math.floor(Math.max(0, earnings));
-  const ytd = Math.floor(Math.max(0, ytdBefore)); // the schedule's columns are in whole dollars
+  // the schedule's columns are in whole dollars; to the cent first, since a sum of pays in floating point can fall just
+  // short of a whole dollar (17 pays totalling exactly $45,001 add up to 45000.99999999999)
+  const ytd = Math.floor(Math.round(Math.max(0, ytdBefore) * 100) / 100);
   const a = !tfnProvided ? 0.45 : ytd < 45001 ? 0.15 : ytd <= 135000 ? 0.3 : ytd <= 190000 ? 0.37 : 0.45;
   // At the top rate (and with no TFN) cents are ignored in the result; otherwise the nearest dollar.
   return a === 0.45 ? Math.floor(a * x + 1e-9) : nearestDollar(a * x);
