@@ -81,7 +81,9 @@ describe("run-scheduled-reports", () => {
 
   it("reads a business report only through businessSelect, and skips anything else", () => {
     expect(SRC).toContain("} else if (Object.hasOwn(BUSINESS_COLUMNS, cfg.table)) {");
-    expect(SRC).toMatch(/const sel = businessSelect\(cfg\);\s*if \("problem" in sel\) \{ results\.push\(\{ schedule: s\.id, skipped: sel\.problem \}\); continue; \}\s*let q = admin\.from\(cfg\.table\)\.select\(sel\.cols\.join\(","\)\)/);
+    // Q48: read a page at a time; a grouped report reads its grouped columns, which businessSelect has checked
+    expect(SRC).toMatch(/const sel = businessSelect\(cfg\);\s*if \("problem" in sel\) \{ results\.push\(\{ schedule: s\.id, skipped: sel\.problem \}\); continue; \}\s*\/\/[^\n]*\n\s*const by = groupColumns\(cfg\);\s*const source = cfg\.table;\s*(\/\/[^\n]*\n\s*)*const got = await readBusinessRows\(cfg, \(from, to, withCount\) => \{\s*let q = admin\.from\(source\)\.select\(\(by \?\? sel\.cols\)\.join\(","\)/);
+    expect(SRC.match(/admin\.from\(/g)).toHaveLength(4); // the business read, tenants, report_schedules twice
     expect(SRC).toMatch(/\} else \{\s*results\.push\(\{ schedule: s\.id, skipped: "not_a_report_source" \}\);\s*continue;/);
   });
 

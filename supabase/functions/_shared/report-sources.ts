@@ -86,14 +86,83 @@ export function aggregate(rows: Record<string, unknown>[], raw: ReportCfg): Reco
   });
 }
 
-/** The most rows the job reads for a business report. */
-export const BUSINESS_READ_LIMIT = 500;
+/** A business report's email shows at most this many rows (or groups). */
+export const MAX_ROWS_EMAILED = 100;
+/** One request's worth of rows, and the most a grouped business report reads (in pages) before it says it was cut:
+ *  the report builder's own limits (src/lib/report-query.ts). */
+export const BUSINESS_PAGE = 1000;
+export const BUSINESS_MAX_ROWS = 20_000;
 
-/** For a grouped business report that read as many rows as the job reads: that its figures may not cover every row
- *  (Q48 is to read them all). Otherwise null. */
-export function groupedCutNote(raw: ReportCfg, read: number): string | null {
-  if (!groupColumns(raw) || read < BUSINESS_READ_LIMIT) return null;
-  return `These figures cover only ${BUSINESS_READ_LIMIT} of the matching rows, the most a scheduled report reads. Run the report in the app for figures over all of them.`;
+export type BusinessPage = { data: unknown[] | null; error: { message: string } | null; count: number | null };
+
+/** A count from the server, or null when it gave none (or one that is not a number). */
+const known = (c: number | null | undefined): number | null => (typeof c === "number" && Number.isFinite(c) ? c : null);
+
+/**
+ * A business report's rows, the number of rows that match (the exact count, asked for with the first page only; null
+ * when the server gave none), and how many were read. A grouped report reads every matching row a page at a time, up
+ * to BUSINESS_MAX_ROWS: the caller asks for the grouped columns only, ordered by them, so (while the data does not
+ * change during the run) a page boundary cannot change the figures. Without a count it reads on until a short page
+ * or the limit. A plain one reads the rows the email shows. (Q48: the job used to read 500 rows in no order and email
+ * what it read as if it were everything.)
+ */
+export async function readBusinessRows(
+  raw: ReportCfg,
+  fetchPage: (from: number, to: number, withCount: boolean) => PromiseLike<BusinessPage>,
+): Promise<{ rows: Record<string, unknown>[]; total: number | null; read: number } | { error: string }> {
+  if (!groupColumns(raw)) {
+    const { data, error, count } = await fetchPage(0, MAX_ROWS_EMAILED - 1, true);
+    if (error) return { error: error.message };
+    const rows = (data ?? []) as Record<string, unknown>[];
+    return { rows, total: known(count), read: rows.length };
+  }
+  const rows: Record<string, unknown>[] = [];
+  let total: number | null = null;
+  for (let from = 0; from < BUSINESS_MAX_ROWS; from += BUSINESS_PAGE) {
+    const { data, error, count } = await fetchPage(from, Math.min(from + BUSINESS_PAGE, BUSINESS_MAX_ROWS) - 1, from === 0);
+    if (error) return { error: error.message };
+    const got = (data ?? []) as Record<string, unknown>[];
+    rows.push(...got);
+    if (from === 0) total = known(count);
+    if (got.length < BUSINESS_PAGE || (total !== null && rows.length >= total)) break;
+  }
+  return { rows, total, read: rows.length };
+}
+
+const n = (v: number) => v.toLocaleString("en-AU");
+const many = (v: number, one: string, more: string) => `${n(v)} ${v === 1 ? one : more}`;
+
+/** What a business report's email says about what it covers, one line each (plain text; the caller escapes it).
+ *  total is null when the server gave no count. */
+export function businessEmailNotes(o: { grouped: boolean; read: number; total: number | null; shown: number; app: string }): string[] {
+  const notes: string[] = [];
+  if (o.shown > MAX_ROWS_EMAILED) notes.push(`Showing the first ${MAX_ROWS_EMAILED} of ${n(o.shown)} groups: open ${o.app} to see them all.`);
+  if (o.read === 0 && (o.total ?? 0) === 0) return notes; // the email already says no rows matched
+  if (o.grouped) {
+    if (o.total === null) {
+      notes.push(`These figures are computed over the ${many(o.read, "row", "rows")} read. The number of matching rows was not available, so there may be more.`);
+    } else if (o.read < o.total) {
+      notes.push(`These figures are computed over the first ${n(o.read)} of ${n(o.total)} matching rows, so the last groups may be missing or incomplete: add filters to the report to cover them all.`);
+    } else {
+      notes.push(`Computed over all ${many(o.total, "matching row", "matching rows")}.`);
+    }
+  } else if (o.total === null) {
+    if (o.read >= MAX_ROWS_EMAILED) notes.push(`Showing the first ${n(o.read)} rows. The number of matching rows was not available, so there may be more: open ${o.app} for the full export.`);
+  } else if (o.read < o.total) {
+    notes.push(`Showing the first ${n(o.read)} of ${n(o.total)} matching rows: open ${o.app} for the full export.`);
+  }
+  return notes;
+}
+
+/** The email's plain-text summary of a business report: the matching rows (or the rows read, when cut or not
+ *  counted), and for a grouped one its groups. */
+export function businessEmailSummary(o: { grouped: boolean; read: number; total: number | null; groups: number }): string {
+  const rows = o.total === null
+    ? `${many(o.read, "row", "rows")} read`
+    : o.read < o.total && o.grouped
+      ? `the first ${n(o.read)} of ${many(o.total, "matching row", "matching rows")}`
+      : many(o.total, "matching row", "matching rows");
+  return o.grouped && o.groups > 0 ? `${many(o.groups, "group", "groups")} over ${rows}` : rows;
 }
 
 /**

@@ -53,9 +53,7 @@ vi.mock("@/integrations/supabase/client", () => {
 
 import { DATA_SOURCES, ReportBuilder, type ReportConfig } from "@/components/ReportBuilder";
 import { aggregateProblem, aggregateRows, groupedColumns } from "@/lib/report-query";
-import {
-  BUSINESS_COLUMNS, BUSINESS_READ_LIMIT, aggregate, businessSelect, groupColumns, groupedCutNote,
-} from "../../supabase/functions/_shared/report-sources";
+import { BUSINESS_COLUMNS, aggregate, businessSelect, groupColumns } from "../../supabase/functions/_shared/report-sources";
 
 const INCIDENTS = DATA_SOURCES.findIndex((d) => d.table === "report_incidents");
 const SHIFTS = DATA_SOURCES.findIndex((d) => d.table === "report_shifts");
@@ -227,13 +225,6 @@ describe("the scheduled-report job", () => {
     ]);
   });
 
-  it("says when grouped figures may not cover every row", () => {
-    const cfg = { table: "invoices", groupBy: "status", aggType: "count" as const };
-    expect(groupedCutNote(cfg, BUSINESS_READ_LIMIT)).toMatch(/cover only 500 of the matching rows/);
-    expect(groupedCutNote(cfg, BUSINESS_READ_LIMIT - 1)).toBeNull();
-    expect(groupedCutNote({ table: "invoices", groupBy: "status", aggType: "none" }, BUSINESS_READ_LIMIT)).toBeNull();
-  });
-
   it("agrees with the builder on what a grouped report reads", () => {
     for (const group of ["", "none", "status"]) for (const aggType of ["none", "count", "sum", "avg"] as const) for (const aggColumn of ["", "total"]) {
       const builder = groupedColumns(group === "none" ? "" : group, aggType, aggColumn);
@@ -241,13 +232,10 @@ describe("the scheduled-report job", () => {
     }
   });
 
-  it("uses the shared rules, emails what they give, and notes a cut", () => {
+  it("uses the shared rules and emails what they give (what it reads and says it covers: Q48's tests)", () => {
     expect(SRC).toMatch(/import \{\s*aggregate, [^}]*\} from "\.\.\/_shared\/report-sources\.ts"/);
     expect(SRC).not.toMatch(/function aggregate\(/);
     expect(SRC).toMatch(/const out = aggregate\(rows, cfg\);/);
     expect(SRC).toMatch(/const shown = emailRows\(isCare, out\);/);
-    expect(SRC).toMatch(/\.eq\("tenant_id", tenantId\)\.limit\(BUSINESS_READ_LIMIT\);/);
-    expect(SRC).toMatch(/const cut = isCare \? null : groupedCutNote\(cfg, rows\.length\);/);
-    expect(SRC).toMatch(/\$\{table\}\$\{moreNote\}\$\{cutNote\}/);
   });
 });
