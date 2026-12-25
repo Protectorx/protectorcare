@@ -1071,7 +1071,8 @@ export async function processPayrollRun(
  * — used only to group hours into weeks; off-by-one at year boundaries
  * is acceptable for OT aggregation.
  */
-function isoWeekKey(ymd: string): string {
+/** The ISO week of a date ("2026-W28"); the SQL port is _payroll_iso_week (20261225152700). */
+export function isoWeekKey(ymd: string): string {
   const [y, m, d] = ymd.split("-").map(Number);
   const date = new Date(Date.UTC(y, (m ?? 1) - 1, d ?? 1));
   const dayNum = date.getUTCDay() || 7;
