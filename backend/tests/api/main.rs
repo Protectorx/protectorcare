@@ -34,6 +34,7 @@ files!(
     functions,
     holidays,
     jobs,
+    mfa,
     ndis,
     participant_reports,
     payslips,
