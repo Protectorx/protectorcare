@@ -854,6 +854,17 @@ begin
   if r->>'in_closed_run' is not null or c->>'in_closed_run' is distinct from 'PAY-0043 (paid)' then
     fails := fails || coalesce(format('[F4 the closed-run note on a void (%s) or a sleepover end (%s)] ', r, c), '[F4 failure (message had a NULL part)]');
   end if;
+  -- a draft run's window is not closed: a fix there says nothing (the draft is generated again)
+  perform set_config('session_replication_role', 'replica', true);
+  insert into public.payroll_runs (tenant_id, run_number, period_start, period_end, status, covered_from, covered_to)
+  values (v_t, 'PAY-0990', '2025-01-06', '2025-01-19', 'draft', '2025-01-05 13:00+00', '2025-01-19 13:00+00') returning id into v_run3;
+  perform set_config('session_replication_role', 'origin', true);
+  insert into public.attendances (tenant_id, employee_id, check_in) values (v_t, v_e0, '2025-01-08 22:00+00') returning id into v_a5;
+  perform pg_temp.as_login(v_mgr1);
+  r := public.fix_attendance_record('hr', v_a5, 'check_out', 'Forgot to check out', '2025-01-09 06:00+00');
+  perform pg_temp.as_owner();
+  if r->>'in_closed_run' is not null then fails := fails || coalesce(format('[F4 a draft run''s window called closed: %s] ', r), '[F4 failure (message had a NULL part)]'); end if;
+  delete from public.payroll_runs where id = v_run3;
   -- the new audit actions are the server's: a login cannot write one
   v_txt := pg_temp.try_as(v_mgr1, format('insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id) values (%L, %L, %L, %L, %L)', v_t, v_mgr1, 'attendance_voided', 'attendance', v_a3));
   if v_txt = '' then fails := fails || coalesce('[F4 a login forged an attendance_voided audit row] ', '[F4 failure (message had a NULL part)]'); end if;
