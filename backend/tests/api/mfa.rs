@@ -9,7 +9,6 @@ use hmac::{Hmac, Mac};
 use protectorcare_api::AppState;
 use serde_json::{Value, json};
 use sha1::Sha1;
-use sqlx::PgPool;
 use uuid::Uuid;
 
 async fn sign_in(state: &AppState, account: &Account) -> Value {
@@ -26,13 +25,18 @@ async fn sign_in(state: &AppState, account: &Account) -> Value {
 }
 
 fn text(value: &Value, key: &str) -> String {
-    value[key].as_str().unwrap_or_else(|| panic!("no {key} in {value}")).to_string()
+    value[key]
+        .as_str()
+        .unwrap_or_else(|| panic!("no {key} in {value}"))
+        .to_string()
 }
 
 fn claims(access_token: &str) -> Value {
     let payload = access_token.split('.').nth(1).unwrap();
     serde_json::from_slice(
-        &base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload).unwrap(),
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(payload)
+            .unwrap(),
     )
     .unwrap()
 }
@@ -165,13 +169,26 @@ async fn enrol_verify_and_refresh_preserve_factor_metadata_aal_and_amr() {
     .await;
     assert_eq!(user["factors"][0]["id"], factor_id);
     assert_eq!(user["factors"][0]["status"], "unverified");
-    assert!(!user.to_string().contains(&secret), "the setup secret never leaves /user");
+    assert!(
+        !user.to_string().contains(&secret),
+        "the setup secret never leaves /user"
+    );
 
     // A different signed-in account cannot verify, challenge or remove this factor.
     let other_account = account(&admin).await;
     let other = sign_in(&state, &other_account).await;
-    let (status, body) = verify(&state, &other, &factor_id, &text(&challenge(&state, &first, &factor).await, "id"), &totp(&secret)).await;
-    assert_eq!((status, body["error_code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("mfa_factor_not_found")));
+    let (status, body) = verify(
+        &state,
+        &other,
+        &factor_id,
+        &text(&challenge(&state, &first, &factor).await, "id"),
+        &totp(&secret),
+    )
+    .await;
+    assert_eq!(
+        (status, body["error_code"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("mfa_factor_not_found"))
+    );
     let (status, _) = call(
         &state,
         "DELETE",
@@ -189,15 +206,30 @@ async fn enrol_verify_and_refresh_preserve_factor_metadata_aal_and_amr() {
     assert_eq!(status, StatusCode::OK, "{upgraded}");
     let token_claims = claims(&text(&upgraded, "access_token"));
     assert_eq!(token_claims["aal"], "aal2");
-    assert!(token_claims["amr"].as_array().unwrap().iter().any(|m| m["method"] == "password"));
-    assert!(token_claims["amr"].as_array().unwrap().iter().any(|m| m["method"] == "totp"));
+    assert!(
+        token_claims["amr"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["method"] == "password")
+    );
+    assert!(
+        token_claims["amr"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["method"] == "totp")
+    );
     assert_ne!(upgraded["refresh_token"], first["refresh_token"]);
     assert_eq!(upgraded["user"]["factors"][0]["status"], "verified");
     assert!(!upgraded.to_string().contains(&secret));
 
     // The AAL1 refresh credential cannot be used after the upgrade. Its AAL2 successor preserves both
     // the level and the complete method history.
-    assert_eq!(refresh(&state, &text(&first, "refresh_token")).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refresh(&state, &text(&first, "refresh_token")).await.0,
+        StatusCode::BAD_REQUEST
+    );
     let (status, refreshed) = refresh(&state, &text(&upgraded, "refresh_token")).await;
     assert_eq!(status, StatusCode::OK, "{refreshed}");
     let refreshed_claims = claims(&text(&refreshed, "access_token"));
@@ -217,19 +249,21 @@ async fn wrong_codes_lock_the_factor_and_used_or_expired_challenges_cannot_be_re
     let c = challenge(&state, &session, &factor).await;
     let challenge_id = text(&c, "id");
 
+    let valid = totp(&secret);
+    let wrong = if valid == "000000" { "000001" } else { "000000" };
     for attempt in 1..=10 {
-        let (status, body) = verify(&state, &session, &factor_id, &challenge_id, "000000").await;
-        // The tiny chance that 000000 really is the current code is avoided by choosing another wrong value.
-        if status == StatusCode::OK {
-            let c = challenge(&state, &session, &factor).await;
-            let (status, body) = verify(&state, &session, &factor_id, &text(&c, "id"), "111111").await;
-            assert_eq!((status, body["error_code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("mfa_verification_failed")));
-        } else {
-            assert_eq!((status, body["error_code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("mfa_verification_failed")), "attempt {attempt}");
-        }
+        let (status, body) = verify(&state, &session, &factor_id, &challenge_id, wrong).await;
+        assert_eq!(
+            (status, body["error_code"].as_str()),
+            (StatusCode::UNPROCESSABLE_ENTITY, Some("mfa_verification_failed")),
+            "attempt {attempt}"
+        );
     }
     let (status, body) = verify(&state, &session, &factor_id, &challenge_id, &totp(&secret)).await;
-    assert_eq!((status, body["error_code"].as_str()), (StatusCode::TOO_MANY_REQUESTS, Some("over_request_rate_limit")));
+    assert_eq!(
+        (status, body["error_code"].as_str()),
+        (StatusCode::TOO_MANY_REQUESTS, Some("over_request_rate_limit"))
+    );
     let (failures,): (i64,) = sqlx::query_as("select count(*) from auth.mfa_failures where factor_id = $1")
         .bind(Uuid::parse_str(&factor_id).unwrap())
         .fetch_one(&admin)
@@ -245,7 +279,10 @@ async fn wrong_codes_lock_the_factor_and_used_or_expired_challenges_cannot_be_re
     let (status, upgraded) = verify(&state, &session, &factor_id, &challenge_id, &totp(&secret)).await;
     assert_eq!(status, StatusCode::OK, "{upgraded}");
     let (status, replay) = verify(&state, &session, &factor_id, &challenge_id, &totp(&secret)).await;
-    assert_eq!((status, replay["error_code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("mfa_challenge_replayed")));
+    assert_eq!(
+        (status, replay["error_code"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("mfa_challenge_replayed"))
+    );
 
     let expired = challenge(&state, &session, &factor).await;
     let expired_id = text(&expired, "id");
@@ -255,7 +292,10 @@ async fn wrong_codes_lock_the_factor_and_used_or_expired_challenges_cannot_be_re
         .await
         .unwrap();
     let (status, body) = verify(&state, &session, &factor_id, &expired_id, &totp(&secret)).await;
-    assert_eq!((status, body["error_code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("mfa_challenge_expired")));
+    assert_eq!(
+        (status, body["error_code"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("mfa_challenge_expired"))
+    );
 }
 
 #[tokio::test]
@@ -271,8 +311,13 @@ async fn concurrent_verification_consumes_one_challenge_once() {
 
     let mut tasks = Vec::new();
     for _ in 0..8 {
-        let (state, session, factor_id, challenge_id, code) =
-            (state.clone(), session.clone(), factor_id.clone(), challenge_id.clone(), code.clone());
+        let (state, session, factor_id, challenge_id, code) = (
+            state.clone(),
+            session.clone(),
+            factor_id.clone(),
+            challenge_id.clone(),
+            code.clone(),
+        );
         tasks.push(tokio::spawn(async move {
             verify(&state, &session, &factor_id, &challenge_id, &code).await
         }));
@@ -321,7 +366,10 @@ async fn unenrol_requires_aal2_for_a_verified_factor_and_downgrades_without_revo
         None,
     )
     .await;
-    assert_eq!((status, body["error_code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("insufficient_aal")));
+    assert_eq!(
+        (status, body["error_code"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("insufficient_aal"))
+    );
 
     // An abandoned setup can still be removed from AAL1.
     let abandoned = enroll(&state, &aal1, "Abandoned setup").await;
@@ -343,7 +391,10 @@ async fn unenrol_requires_aal2_for_a_verified_factor_and_downgrades_without_revo
         None,
     )
     .await;
-    assert_eq!((status, removed["id"].as_str()), (StatusCode::OK, Some(factor_id.as_str())));
+    assert_eq!(
+        (status, removed["id"].as_str()),
+        (StatusCode::OK, Some(factor_id.as_str()))
+    );
 
     // Removing the last factor does not sign the session out; its next refresh is AAL1 and the TOTP
     // method is gone while the original password proof remains.
@@ -372,7 +423,10 @@ async fn factor_routes_require_a_live_session_and_validate_enrolment() {
         ("POST", &format!("/auth/v1/factors/{}/challenge", Uuid::new_v4())),
         ("DELETE", &format!("/auth/v1/factors/{}", Uuid::new_v4())),
     ] {
-        assert_eq!(call(&state, method, uri, None, Some(json!({}))).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            call(&state, method, uri, None, Some(json!({}))).await.0,
+            StatusCode::UNAUTHORIZED
+        );
     }
     let a = account(&admin).await;
     let session = sign_in(&state, &a).await;
@@ -384,5 +438,8 @@ async fn factor_routes_require_a_live_session_and_validate_enrolment() {
         Some(json!({ "factor_type": "phone" })),
     )
     .await;
-    assert_eq!((status, body["error_code"].as_str()), (StatusCode::BAD_REQUEST, Some("validation_failed")));
+    assert_eq!(
+        (status, body["error_code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("validation_failed"))
+    );
 }

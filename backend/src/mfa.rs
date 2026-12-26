@@ -8,7 +8,7 @@
 //! The database functions own every privileged transition. The sign-in login never receives direct
 //! access to factor secrets, challenges or failed-attempt rows.
 
-use crate::signin::{self, Account};
+use crate::signin;
 use crate::{AppState, auth::Caller, error::ApiError};
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
@@ -50,8 +50,7 @@ fn too_many(message: &'static str) -> ApiError {
 }
 
 fn factor_id(typed: &str) -> Result<Uuid, ApiError> {
-    Uuid::parse_str(typed)
-        .map_err(|_| unprocessable("mfa_factor_not_found", "MFA factor not found"))
+    Uuid::parse_str(typed).map_err(|_| unprocessable("mfa_factor_not_found", "MFA factor not found"))
 }
 
 /// Sanitized factor metadata embedded in `User.factors`. auth-js uses this both for listFactors()
@@ -61,12 +60,11 @@ pub(crate) async fn factors_json(
     user_id: Uuid,
     session_id: Uuid,
 ) -> Result<Value, ApiError> {
-    let (factors,): (Option<Value>,) =
-        sqlx::query_as("select auth.mfa_factors_json($1, $2)")
-            .bind(user_id)
-            .bind(session_id)
-            .fetch_one(&mut **tx)
-            .await?;
+    let (factors,): (Option<Value>,) = sqlx::query_as("select auth.mfa_factors_json($1, $2)")
+        .bind(user_id)
+        .bind(session_id)
+        .fetch_one(&mut **tx)
+        .await?;
     factors.filter(Value::is_array).ok_or(ApiError::session_ended())
 }
 
@@ -82,10 +80,14 @@ fn bounded_name(value: Option<String>, default: Option<&str>) -> Result<Option<S
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
         .or_else(|| default.map(str::to_string));
-    if value.as_ref().is_some_and(|v| {
-        v.chars().count() > MAX_NAME_CHARS || v.chars().any(char::is_control)
-    }) {
-        return Err(bad_request("validation_failed", "MFA names must be at most 100 characters"));
+    if value
+        .as_ref()
+        .is_some_and(|v| v.chars().count() > MAX_NAME_CHARS || v.chars().any(char::is_control))
+    {
+        return Err(bad_request(
+            "validation_failed",
+            "MFA names must be at most 100 characters",
+        ));
     }
     Ok(value)
 }
@@ -99,8 +101,10 @@ fn encoded_pairs(pairs: &[(&str, &str)]) -> String {
 }
 
 fn enrollment_uri(issuer: &str, email: &str, secret: &str) -> String {
+    // This is a URI path label, not a form field: spaces are %20, never '+'.
     let label = url::form_urlencoded::byte_serialize(format!("{issuer}:{email}").as_bytes())
-        .collect::<String>();
+        .collect::<String>()
+        .replace('+', "%20");
     let query = encoded_pairs(&[
         ("secret", secret),
         ("issuer", issuer),
@@ -113,7 +117,8 @@ fn enrollment_uri(issuer: &str, email: &str, secret: &str) -> String {
 
 fn qr_svg(uri: &str) -> Result<String, ApiError> {
     let qr = qrcode::QrCode::new(uri.as_bytes()).map_err(|_| ApiError::Internal)?;
-    Ok(qr.render::<qrcode::render::svg::Color>()
+    Ok(qr
+        .render::<qrcode::render::svg::Color>()
         .min_dimensions(192, 192)
         .build())
 }
@@ -131,24 +136,21 @@ async fn enroll(
         return Err(bad_request("validation_failed", "factor_type must be totp"));
     }
     let friendly_name = bounded_name(body.friendly_name, None)?;
-    let issuer = bounded_name(body.issuer, Some("ProtectorCare"))?
-        .expect("a default issuer is always present");
+    let issuer = bounded_name(body.issuer, Some("ProtectorCare"))?.expect("a default issuer is always present");
     let factor_id = Uuid::new_v4();
     let mut secret_bytes = [0u8; 20];
     rand::fill(&mut secret_bytes);
     let secret = base32_encode(&secret_bytes);
 
     let mut tx = state.auth_pool.begin().await?;
-    let outcome: (String,) = sqlx::query_as(
-        "select auth.mfa_enroll($1, $2, $3, $4, $5)",
-    )
-    .bind(who.user_id)
-    .bind(who.session_id)
-    .bind(factor_id)
-    .bind(&friendly_name)
-    .bind(&secret)
-    .fetch_one(&mut *tx)
-    .await?;
+    let outcome: (String,) = sqlx::query_as("select auth.mfa_enroll($1, $2, $3, $4, $5)")
+        .bind(who.user_id)
+        .bind(who.session_id)
+        .bind(factor_id)
+        .bind(&friendly_name)
+        .bind(&secret)
+        .fetch_one(&mut *tx)
+        .await?;
     match outcome.0.as_str() {
         "ok" => {}
         "session_ended" => return Err(ApiError::session_ended()),
@@ -188,21 +190,22 @@ async fn challenge(
     match body {
         Ok(Json(Value::Object(_))) => {}
         Ok(Json(_)) | Err(_) => {
-            return Err(bad_request("validation_failed", "The request body must be a JSON object"));
+            return Err(bad_request(
+                "validation_failed",
+                "The request body must be a JSON object",
+            ));
         }
     }
     let mut tx = state.auth_pool.begin().await?;
-    let (result,): (Value,) = sqlx::query_as(
-        "select auth.mfa_challenge($1, $2, $3, $4, $5::text::interval, $6)",
-    )
-    .bind(who.user_id)
-    .bind(who.session_id)
-    .bind(factor_id)
-    .bind(Uuid::new_v4())
-    .bind(format!("{CHALLENGE_SECONDS} seconds"))
-    .bind(MAX_CHALLENGES)
-    .fetch_one(&mut *tx)
-    .await?;
+    let (result,): (Value,) = sqlx::query_as("select auth.mfa_challenge($1, $2, $3, $4, $5::text::interval, $6)")
+        .bind(who.user_id)
+        .bind(who.session_id)
+        .bind(factor_id)
+        .bind(Uuid::new_v4())
+        .bind(format!("{CHALLENGE_SECONDS} seconds"))
+        .bind(MAX_CHALLENGES)
+        .fetch_one(&mut *tx)
+        .await?;
     let status = result["status"].as_str().unwrap_or_default();
     match status {
         "ok" => {
@@ -239,7 +242,12 @@ async fn verify(
         .challenge_id
         .as_deref()
         .and_then(|id| Uuid::parse_str(id).ok())
-        .ok_or_else(|| unprocessable("mfa_factor_not_found", "MFA factor with the provided challenge ID not found"))?;
+        .ok_or_else(|| {
+            unprocessable(
+                "mfa_factor_not_found",
+                "MFA factor with the provided challenge ID not found",
+            )
+        })?;
     let code = body.code.unwrap_or_default();
     let now = Utc::now();
 
@@ -247,17 +255,16 @@ async fn verify(
     // function. Concurrent verifications therefore consume one challenge exactly once, and failed
     // codes on different challenges cannot race past the per-factor limit.
     let mut tx = state.auth_pool.begin().await?;
-    let (context,): (Value,) = sqlx::query_as(
-        "select auth.mfa_begin_verification($1, $2, $3, $4, $5, $6::text::interval)",
-    )
-    .bind(who.user_id)
-    .bind(who.session_id)
-    .bind(factor_id)
-    .bind(challenge_id)
-    .bind(MAX_FAILED_CODES)
-    .bind(format!("{FAILURE_WINDOW_SECONDS} seconds"))
-    .fetch_one(&mut *tx)
-    .await?;
+    let (context,): (Value,) =
+        sqlx::query_as("select auth.mfa_begin_verification($1, $2, $3, $4, $5, $6::text::interval)")
+            .bind(who.user_id)
+            .bind(who.session_id)
+            .bind(factor_id)
+            .bind(challenge_id)
+            .bind(MAX_FAILED_CODES)
+            .bind(format!("{FAILURE_WINDOW_SECONDS} seconds"))
+            .fetch_one(&mut *tx)
+            .await?;
     match context["status"].as_str().unwrap_or_default() {
         "ok" => {}
         "session_ended" => return Err(ApiError::session_ended()),
@@ -283,21 +290,19 @@ async fn verify(
         _ => return Err(ApiError::Internal),
     }
 
-    let matched = context["secret"]
-        .as_str()
-        .is_some_and(|secret| code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()) && totp_matches(secret, &code, now));
+    let matched = context["secret"].as_str().is_some_and(|secret| {
+        code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()) && totp_matches(secret, &code, now)
+    });
     let amr_entry = json!({ "method": "totp", "timestamp": now.timestamp() });
-    let (outcome,): (String,) = sqlx::query_as(
-        "select auth.mfa_finish_verification($1, $2, $3, $4, $5, $6)",
-    )
-    .bind(who.user_id)
-    .bind(who.session_id)
-    .bind(factor_id)
-    .bind(challenge_id)
-    .bind(matched)
-    .bind(&amr_entry)
-    .fetch_one(&mut *tx)
-    .await?;
+    let outcome: (String,) = sqlx::query_as("select auth.mfa_finish_verification($1, $2, $3, $4, $5, $6)")
+        .bind(who.user_id)
+        .bind(who.session_id)
+        .bind(factor_id)
+        .bind(challenge_id)
+        .bind(matched)
+        .bind(&amr_entry)
+        .fetch_one(&mut *tx)
+        .await?;
     if outcome.0 == "invalid" {
         // The failed attempt is counted even though the route refuses the request.
         tx.commit().await?;
@@ -343,7 +348,7 @@ async fn unenroll(
     let who = caller.require_signed_in()?;
     let factor_id = factor_id(&typed_factor)?;
     let mut tx = state.auth_pool.begin().await?;
-    let (outcome,): (String,) = sqlx::query_as("select auth.mfa_unenroll($1, $2, $3)")
+    let outcome: (String,) = sqlx::query_as("select auth.mfa_unenroll($1, $2, $3)")
         .bind(who.user_id)
         .bind(who.session_id)
         .bind(factor_id)
@@ -427,7 +432,7 @@ fn same_code(left: &str, right: &str) -> bool {
             .bytes()
             .zip(right.bytes())
             .fold(0u8, |different, (a, b)| different | (a ^ b))
-        == 0
+            == 0
 }
 
 fn totp_matches(secret: &str, code: &str, now: DateTime<Utc>) -> bool {
@@ -449,7 +454,10 @@ mod tests {
     fn base32_round_trips_the_rfc_secret() {
         let encoded = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
         assert_eq!(base32_encode(b"12345678901234567890"), encoded);
-        assert_eq!(base32_decode(encoded).as_deref(), Some(b"12345678901234567890".as_slice()));
+        assert_eq!(
+            base32_decode(encoded).as_deref(),
+            Some(b"12345678901234567890".as_slice())
+        );
         assert!(base32_decode("not a secret!").is_none());
     }
 

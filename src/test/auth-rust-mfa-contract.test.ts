@@ -22,7 +22,7 @@ function accessToken(aal: "aal1" | "aal2", methods: string[]): string {
     aal,
     amr: methods.map((method) => ({ method, timestamp: 1_800_000_000 })),
     exp: 4_000_000_000,
-  })}.signature`;
+  })}.c2lnbmF0dXJl`;
 }
 
 function user(factors: Array<Record<string, unknown>>) {
