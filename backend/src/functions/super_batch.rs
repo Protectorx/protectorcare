@@ -3,7 +3,9 @@
 //!
 //! Ported from `supabase/functions/submit-super-batch`. Same request (`{ provider, payrollRunId, records,
 //! idempotency_key? }`; a `tenantId` in it is ignored, the organisation is the caller's own) and answers
-//! (`{ batchId, providerReference, status, errors, replayed }`, refusals `{ error, detail? }`). As before nothing is
+//! (`{ batchId, providerReference, status, errors, replayed }`, refusals `{ error, detail? }`; an organisation that may not
+//! use payroll now gets `{ error: "module_not_enabled", module: "payroll", detail }`, as the edge function's
+//! `{ error, module }`). As before nothing is
 //! lodged with a fund (the Beam clearing house is not built): the batch is recorded as `manual_pending` with a
 //! `MANUAL-<milliseconds>` reference, once per pay run and provider (a repeat answers the same batch, `replayed`).
 //!
@@ -436,15 +438,17 @@ fn batch_answer(id: Uuid, reference: Option<String>, status: String, replayed: b
 }
 
 /// A transaction as the caller, and the caller's organisation, if the caller is one of its managers or
-/// administrators and not an auditor.
+/// administrators and not an auditor, and the organisation may use payroll now (SEC6B: switched on, in its plan,
+/// not expired). Without payroll the module gate on the payroll tables hides the run, so the caller is told that,
+/// in words, instead of "payroll_run_not_found".
 async fn staff<'a>(state: &'a AppState, caller: &Caller) -> Result<(Transaction<'a, Postgres>, Uuid), FnError> {
     let mut tx = db::begin(&state.pool, caller).await.map_err(|e| match e {
         ApiError::Database(e) => internal(e),
         _ => refuse(StatusCode::UNAUTHORIZED, "unauthorized"),
     })?;
-    let (tenant, auditor, staff): (Option<Uuid>, bool, bool) = sqlx::query_as(
+    let (tenant, auditor, staff, payroll): (Option<Uuid>, bool, bool, bool) = sqlx::query_as(
         "select public.get_user_tenant_id(auth.uid()), public.current_user_is_auditor(), \
-                public.is_tenant_staff(auth.uid())",
+                public.is_tenant_staff(auth.uid()), public.module_in_use(array['payroll'])",
     )
     .fetch_one(&mut *tx)
     .await
@@ -464,6 +468,13 @@ async fn staff<'a>(state: &'a AppState, caller: &Caller) -> Result<(Transaction<
             StatusCode::FORBIDDEN,
             "forbidden",
             Some("Only managers and administrators can record super batches."),
+        ));
+    }
+    if !payroll {
+        return Err(FnError::with_body(
+            StatusCode::FORBIDDEN,
+            json!({ "error": "module_not_enabled", "module": "payroll",
+                    "detail": "Payroll isn't available to your organisation: it is switched off, its plan doesn't include it, or its trial or payment has lapsed." }),
         ));
     }
     Ok((tx, tenant))
@@ -539,14 +550,15 @@ pub(crate) async fn handle(
     let Some(run) = run else {
         return Err(not_found());
     };
-    let status: Option<(String,)> =
-        sqlx::query_as("select status from public.payroll_runs where id = $1 and tenant_id = $2 for no key update")
-            .bind(run)
-            .bind(tenant)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(internal)?;
-    let Some((status,)) = status else {
+    // The caller holds no UPDATE on payroll_runs (the server writes the pay run, SEC7 part d), so it cannot take a row
+    // lock on it: payroll_run_status_for_super_batch takes it for the caller's own organisation's run and says its
+    // status (NULL: not found).
+    let (status,): (Option<String>,) = sqlx::query_as("select public.payroll_run_status_for_super_batch($1)")
+        .bind(run)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal)?;
+    let Some(status) = status else {
         return Err(not_found());
     };
     if !BATCHABLE.contains(&status.as_str()) {

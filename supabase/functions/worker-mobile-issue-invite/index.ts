@@ -6,6 +6,7 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { invokeInternalFunction } from '../_shared/service-auth.ts'
 import { appUrlOrResponse } from '../_shared/app-url.ts'
+import { checkTenantWritable } from '../_shared/tenant-access.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -95,6 +96,9 @@ serveWithSentry("worker-mobile-issue-invite", async (req) => {
     if (employee.tenant_id !== callerTenant) return json({ error: 'Employee not in your tenant' }, 403)
     tenantId = callerTenant as string
   }
+  // SEC6: not while the organisation's subscription has ended (read-only or closed)
+  const writable = await checkTenantWritable(admin, tenantId)
+  if (!writable.ok) return json(writable.body, writable.status)
   if (!employee.email) return json({ error: 'Employee has no email on file' }, 400)
 
   // Fetch tenant name

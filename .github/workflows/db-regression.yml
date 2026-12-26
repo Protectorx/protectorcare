@@ -233,6 +233,7 @@ jobs:
             schads_pay_parity_regression.sql \
             payg_parity_regression.sql \
             payrun_parity_regression.sql \
+            server_pay_run_regression.sql \
             worker_payroll_id_regression.sql \
             timesheet_weeks_tenant_time_regression.sql \
             worker_mobile_submit_timesheet_regression.sql \
@@ -258,6 +259,8 @@ jobs:
             subcontractor_owner_routing_regression.sql \
             family_portal_scope_regression.sql \
             forms_capture_answers_regression.sql \
+            module_entitlement_regression.sql \
+            tenant_lapse_purge_regression.sql \
             demo_data_clear_regression.sql \
             demo_flag_guard_regression.sql \
             legacy_pm_convert_revoked_regression.sql \

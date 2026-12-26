@@ -489,7 +489,8 @@ begin
 
   -- ---- D: 5d ------------------------------------------------------------------------------------------------------
   -- accept_staff_invitation(text): Q05 (20261224235500_staff_invitations), an invitee joining the organisation that invited them
-  v_arr := array['_provision_entity_worker(uuid,uuid,text,text,text)', 'accept_staff_invitation(text)', 'auditor_begin_session()', 'claim_auditor_access()',
+  -- _tenant_purge_apply(uuid,uuid): SEC6 (20261226060400), a purged organisation's logins leave it
+  v_arr := array['_provision_entity_worker(uuid,uuid,text,text,text)', '_tenant_purge_apply(uuid,uuid)', 'accept_staff_invitation(text)', 'auditor_begin_session()', 'claim_auditor_access()',
                  'complete_due_subcontractor_transitions()', 'provision_subcontractor_workspace(uuid)',
                  'prtcas_confirm_audit_result(uuid)', 'prtcas_revoke_auditor(uuid)', 'svc_platform_claim(uuid,text,text)',
                  'tg_tenant_modules_auditor_unstamp()'];

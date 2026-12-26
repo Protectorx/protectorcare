@@ -14,6 +14,7 @@ const { state } = vi.hoisted(() => ({
     undoResult: { error: null } as Res,
     existingUserId: "aud1",
     appUrl: "https://app.example.test" as string | undefined,
+    tenantOpen: true as boolean,
     authCalls: [] as string[],
     ops: [] as Array<{ table: string; op: string; payload?: unknown; args?: unknown[] }>,
   },
@@ -52,6 +53,8 @@ function from(table: string) {
 vi.mock("https://esm.sh/@supabase/supabase-js@2.49.1", () => ({
   createClient: () => ({
     from,
+    // SEC6: the organisation's subscription (read-only or closed refuses before any write)
+    rpc: async (fn: string) => (fn === "tenant_access_open" ? { data: state.tenantOpen, error: null } : { data: null, error: { message: `unexpected rpc ${fn}` } }),
     auth: {
       getUser: async () => ({ data: { user: { id: "staff1" } }, error: null }),
       admin: {
@@ -75,6 +78,7 @@ beforeEach(async () => {
   state.callerRoles = [{ role: "manager" }];
   state.roleResult = { error: null };
   state.undoResult = { error: null };
+  state.tenantOpen = true;
   state.existingUserId = "aud1";
   state.appUrl = "https://app.example.test";
   state.authCalls = [];
@@ -97,6 +101,18 @@ const call = (body: Record<string, unknown>) =>
 
 const recordUpdates = (table: string) =>
   state.ops.filter((o) => o.table === table && o.op === "update").map((o) => o.payload as Record<string, unknown>);
+
+describe("portal-invite — an organisation whose subscription has ended invites no one (SEC6)", () => {
+  it("answers 403 organisation_read_only before any record, role or login is touched", async () => {
+    state.tenantOpen = false;
+    state.record = { id: "f1", tenant_id: "t1", email: "ivy@audit.example", name: "Ivy", user_id: null, is_active: false, verified_at: null };
+    const res = await call({ record_id: "f1" });
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("organisation_read_only");
+    expect(state.ops.filter((o) => o.op !== "select")).toEqual([]);
+    expect(state.authCalls).toEqual([]);
+  });
+});
 
 describe("portal-invite — the portal role grant is checked", () => {
   it("family: an auditor login is refused in words and the record is put back", async () => {

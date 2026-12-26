@@ -148,6 +148,16 @@ serveWithSentry("submit-super-batch", async (req) => {
   const admin = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey);
   if (await callerIsAuditor(admin, user.id)) return json(403, AUDITOR_READ_ONLY_ERROR);
 
+  // Super batches are payroll data (SEC6B). The service-role reads and writes below pass the payroll module's table
+  // gate, so the organisation's entitlement is checked here, before any payroll row is read: payroll switched on, in
+  // its plan, and not expired (module_active_for_tenant, as generate-payslip and deliver-payslips do).
+  const { data: payrollOn, error: entErr } = await admin.rpc("module_active_for_tenant", { _tenant_id: tenantId, _module_id: "payroll" });
+  if (entErr) {
+    console.error("submit-super-batch entitlement check failed:", entErr);
+    return json(500, { error: "entitlement_check_failed" });
+  }
+  if (payrollOn !== true) return json(403, { error: "module_not_enabled", module: "payroll" });
+
   // Has this batch already been submitted?
   const { data: existing, error: existingErr } = await admin
     .from("super_batches")
@@ -173,7 +183,7 @@ serveWithSentry("submit-super-batch", async (req) => {
   // Cheap defense-in-depth on top of the upstream RLS check.
   const { data: run, error: runErr } = await admin
     .from("payroll_runs")
-    .select("id, tenant_id")
+    .select("id, tenant_id, status")
     .eq("id", payrollRunId)
     .maybeSingle();
   if (runErr) {
@@ -182,6 +192,10 @@ serveWithSentry("submit-super-batch", async (req) => {
   }
   if (!run || run.tenant_id !== tenantId) {
     return json(404, { error: "payroll_run_not_found" });
+  }
+  // A draft's super is not batched: the run may still be discarded or replaced (as the Rust service refuses too).
+  if (!["approved", "processed", "paid"].includes(String(run.status))) {
+    return json(409, { error: "payroll_run_not_approved" });
   }
 
   // ─── Provider call ──────────────────────────────────────────────

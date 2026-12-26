@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { checkTenantWritable } from "../_shared/tenant-access.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
@@ -58,6 +59,9 @@ serveWithSentry("seed-demo-data", async (req: Request) => {
       .from("profiles").select("tenant_id").eq("id", userId).single();
     const tenantId = profile?.tenant_id;
     if (!tenantId) return json({ error: "No tenant" }, 400);
+    // SEC6: not while the organisation's subscription has ended (read-only or closed)
+    const writable = await checkTenantWritable(supabase, tenantId);
+    if (!writable.ok) return json(writable.body, writable.status);
 
     // Even in non-production, demo data load/clear is destructive enough
     // to gate on a company_admin role. Returns 403 if the caller is a

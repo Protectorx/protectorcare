@@ -1,0 +1,617 @@
+-- The server is the only writer of the pay run (20261225195500_server_pay_run_writes, SEC7 part d). Runs in CI against a
+-- database built from migrations, in a rolled-back transaction, acting as real logins (role authenticated + JWT claims).
+-- The fixture periods are relative to today (approval and payment are checked against today), except where a rule is
+-- about a given year (the 2025-26 schedules).
+--
+-- Pins:
+--   B  the business days: 7 after the pay day, past weekends and the organisation's public holidays (Payday Super)
+--   P  the preview writes nothing, and only staff of the organisation may see it (not a worker, an auditor or no login)
+--   C  generate saves the run as the server computed it: entries, super records (due 7 business days after the pay day),
+--      cancellation pay marked paid, leave days recorded, travel folded into the net, totals, the audit row; a period
+--      another run covers is refused (Q27), a draft of the same period is replaced only when named and only by its own
+--      period, and run numbers never repeat
+--   G  clients cannot insert, update or delete runs, entries or super records; a super record's batch link is set once,
+--      to a batch of its own run; the super batch can lock its run as the caller; grants
+--   A  approve: never by someone paid in the run; by another person than the generator, and than whoever corrected it,
+--      unless the organisation allows a one-person payroll (then logged as a self-approval, naming the correction); with
+--      MFA when the platform asks; refused while another run overlaps, when the run no longer matches its inputs, when
+--      the totals reviewed changed, and when it has no payment date and its pay could fall in another income year (today
+--      does, or the period ends within two weeks of 30 June); books the wage, PAYG and super bills; the review refusal
+--      names what needs review
+--   S  the second-approver setting: an admin's, with MFA, audited; nobody else changes it
+--   M  mark paid: on a day that is not in the future nor before the approval, under the schedules the run was worked out
+--      for; the super and the wage bill then fall due on that day's terms; the date is locked afterwards; notes
+--   I  the pay run's inputs (a travel claim's link, a cancellation item's status) cannot be changed by a client, and the
+--      ordinary writes still work
+--   X  another organisation's staff cannot touch the run
+--   E  SEC6's payroll gate (SEC7E): an organisation that may not use payroll now (switched off, not in its plan, or
+--      expired) gets module_not_enabled from every pay-run function (discarding a draft included), and the super
+--      batch's helper no status
+
+\set ON_ERROR_STOP on
+begin;
+
+create function pg_temp.as_login(p_uid uuid, p_aal text default 'aal2') returns void language plpgsql as $f$
+begin
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', p_uid, 'role', 'authenticated', 'aal', p_aal)::text, true);
+end $f$;
+create function pg_temp.as_owner() returns void language plpgsql as $f$
+begin
+  perform set_config('role', 'postgres', true);
+  perform set_config('request.jwt.claims', '', true);
+end $f$;
+-- a statement as a login: '' when it ran, else its error message
+create function pg_temp.try_as(p_uid uuid, p_sql text, p_aal text default 'aal2') returns text language plpgsql as $f$
+begin
+  perform pg_temp.as_login(p_uid, p_aal);
+  execute p_sql;
+  perform pg_temp.as_owner();
+  return '';
+exception when others then
+  perform pg_temp.as_owner();
+  return coalesce(sqlerrm, '<null>');
+end $f$;
+
+do $suite$
+declare
+  v_t uuid; v_t2 uuid; v_mgr1 uuid := gen_random_uuid(); v_mgr2 uuid := gen_random_uuid(); v_admin uuid := gen_random_uuid();
+  v_emp_u uuid := gen_random_uuid(); v_aud uuid := gen_random_uuid(); v_other uuid := gen_random_uuid();
+  v_e1 uuid; v_e0 uuid; v_ea uuid; v_c uuid; v_s uuid; v_tz text; v_d date; v_p0 date; v_p1 date; v_today date; v_plan date;
+  v_run uuid; v_run2 uuid; v_run3 uuid; v_run4 uuid; v_run5 uuid; v_jun1 uuid; v_jun2 uuid; v_item uuid; v_item2 uuid; v_km uuid; v_leave uuid; v_batch uuid; v_batch2 uuid; v_batch3 uuid;
+  r jsonb; c jsonb; v_n int; v_txt text; v_err_text text; v_pe uuid; v_case int;
+  fails text := '';
+begin
+  -- ---- fixtures (as the owner) ----------------------------------------------------------------------------------
+  insert into public.tenants (name, slug, timezone) values ('SPR', 'spr-' || substr(md5(random()::text), 1, 8), 'Australia/Sydney') returning id into v_t;
+  insert into public.tenants (name, slug, timezone) values ('SPR other', 'spr2-' || substr(md5(random()::text), 1, 8), 'Australia/Sydney') returning id into v_t2;
+  -- SEC6 (20261226060300): payroll's data needs the module switched on and in the plan (section E takes it away)
+  update public.tenants set plan = 'enterprise' where id in (v_t, v_t2);
+  insert into public.tenant_modules (tenant_id, module_id, is_enabled)
+  select x.tid, y.mid, true from unnest(array[v_t, v_t2]) as x(tid), unnest(public.plan_default_modules('enterprise')) as y(mid)
+  on conflict (tenant_id, module_id) do update set is_enabled = true;
+  v_tz := public.tenant_tz(v_t);
+  v_today := (now() at time zone v_tz)::date;
+  -- the fortnight that ended the Sunday before last (Monday v_p0 to Sunday v_p1), and the next one after it
+  v_p0 := date_trunc('week', v_today)::date - 14;
+  v_p1 := v_p0 + 13;
+  -- the replacement run's planned pay day: the period's last day, so marking it paid today moves its dates (M2); on
+  -- the few days a year when that would cross a change of schedules or income year, today
+  v_plan := CASE WHEN public._payroll_schedules_for(v_p1) IS NOT DISTINCT FROM public._payroll_schedules_for(v_today)
+                  AND public._payroll_income_year(v_p1) = public._payroll_income_year(v_today) THEN v_p1 ELSE v_today END;
+  insert into auth.users (id, email, encrypted_password, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, aud, role)
+  select u, 'spr-' || substr(md5(random()::text), 1, 10) || '@example.test', crypt('x', gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated', 'authenticated'
+    from unnest(array[v_mgr1, v_mgr2, v_admin, v_emp_u, v_aud, v_other]) u;
+  insert into public.profiles (id, tenant_id, full_name)
+  values (v_mgr1, v_t, 'SPR Manager One'), (v_mgr2, v_t, 'SPR Manager Two'), (v_admin, v_t, 'SPR Admin'), (v_emp_u, v_t, 'SPR Worker'),
+         (v_aud, v_t, 'SPR Auditor'), (v_other, v_t2, 'SPR Other Manager')
+  on conflict (id) do update set tenant_id = excluded.tenant_id, full_name = excluded.full_name;
+  insert into public.user_roles (user_id, role)
+  values (v_mgr1, 'manager'), (v_mgr2, 'manager'), (v_admin, 'company_admin'), (v_emp_u, 'employee'), (v_aud, 'auditor'), (v_other, 'manager')
+  on conflict do nothing;
+  insert into public.employees (tenant_id, user_id, full_name, is_active, schads_level, schads_pay_point, schads_employment_type, weekly_capacity_hours)
+  values (v_t, v_emp_u, 'SPR Worker', true, 2, 1, 'part_time', 38) returning id into v_e1;
+  insert into public.employees (tenant_id, full_name, is_active, schads_level, schads_pay_point, schads_employment_type)
+  values (v_t, 'SPR Unclassified', true, null, null, 'part_time') returning id into v_e0;
+  -- the admin is also paid through payroll
+  insert into public.employees (tenant_id, user_id, full_name, is_active, schads_level, schads_pay_point, schads_employment_type)
+  values (v_t, v_admin, 'SPR Admin', true, 2, 1, 'part_time') returning id into v_ea;
+  insert into public.clients (tenant_id, name, segment) values (v_t, 'SPR Participant', 'ndis') returning id into v_c;
+  delete from public.schads_pay_rates where tenant_id = v_t;
+  insert into public.schads_pay_rates (tenant_id, classification_level, pay_point, description, base_hourly_rate,
+    saturday_multiplier, sunday_multiplier, public_holiday_multiplier, evening_loading, night_loading,
+    overtime_first_2h_multiplier, overtime_after_2h_multiplier, sleepover_allowance, broken_shift_allowance,
+    is_active, effective_from, stream, employment_type, source)
+  values (v_t, 2, 1, 'SPR L2.1', 36.22, 1.5, 2, 2.5, 0.125, 0.15, 1.5, 2, 62.87, 21.81, true, '2025-01-01', 'sacs', 'full_time_part_time', 'award_default');
+  delete from public.public_holidays where holiday_date between '2026-05-01' and v_today + 90;
+  -- the worker's fortnight: three 8-hour weekday shifts (Tuesday to Thursday); the admin one (Friday)
+  foreach v_d in array array[v_p0 + 1, v_p0 + 2, v_p0 + 3] loop
+    insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+    values (v_t, v_c, v_e1, v_d, '09:00', '17:00', 'scheduled') returning id into v_s;
+    insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+    values (v_t, v_c, v_e1, v_s, (v_d + time '09:00') at time zone v_tz, (v_d + time '17:00') at time zone v_tz, 8);
+  end loop;
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (v_t, v_c, v_ea, v_p0 + 4, '18:00', '21:00', 'scheduled') returning id into v_s;
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+  values (v_t, v_c, v_ea, v_s, ((v_p0 + 4) + time '18:00') at time zone v_tz, ((v_p0 + 4) + time '21:00') at time zone v_tz, 3);
+  -- annual leave on the second Wednesday, cancellation pay owed, a travel claim not yet paid
+  insert into public.leave_requests (tenant_id, employee_id, type, status, start_date, end_date)
+  values (v_t, v_e1, 'annual', 'approved', v_p0 + 9, v_p0 + 9) returning id into v_leave;
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (v_t, v_c, v_e1, v_p0 + 10, '09:00', '12:00', 'cancelled') returning id into v_s;
+  insert into public.cancellation_pay_items (tenant_id, employee_id, shift_id, shift_date, window_start, window_end, hours, amount_estimate, status)
+  values (v_t, v_e1, v_s, v_p0 + 10, '09:00', '12:00', 3, 108.66, 'pending') returning id into v_item;
+  insert into public.km_reimbursements (tenant_id, employee_id, distance_km, rate_per_km, total_amount)
+  values (v_t, v_e1, 30, 0.85, 25.50) returning id into v_km;
+  -- a run made before the server numbered runs: the numbers carry on from it
+  perform set_config('session_replication_role', 'replica', true);
+  insert into public.payroll_runs (tenant_id, run_number, period_start, period_end, status) values (v_t, 'PAY-0041', '2025-03-03', '2025-03-16', 'paid');
+  perform set_config('session_replication_role', 'origin', true);
+
+  -- ==============================================================================================================
+  -- B: business days (a holiday of the organisation's state on Wednesday 22 July 2026)
+  -- ==============================================================================================================
+  if public._payroll_super_due_date(v_t, '2026-07-19') is distinct from '2026-07-28'::date
+     or public._payroll_super_due_date(v_t, '2026-07-22') is distinct from '2026-07-31'::date then
+    fails := fails || coalesce('[B1 7 business days after the pay day] ', '[B1 failure (message had a NULL part)]');
+  end if;
+  insert into public.public_holidays (jurisdiction, holiday_date, name, source) values ('NSW', '2026-07-22', 'SPR holiday', 'manual_seed');
+  if public._payroll_super_due_date(v_t, '2026-07-19') is distinct from '2026-07-29'::date then
+    fails := fails || coalesce('[B2 a public holiday is not a business day] ', '[B2 failure (message had a NULL part)]');
+  end if;
+  delete from public.public_holidays where holiday_date = '2026-07-22' and name = 'SPR holiday';
+
+  -- ==============================================================================================================
+  -- P: the preview
+  -- ==============================================================================================================
+  perform pg_temp.as_login(v_mgr1);
+  r := public.preview_payroll_run(v_p0, v_p1);
+  perform pg_temp.as_owner();
+  select count(*) into v_n from public.payroll_runs where tenant_id = v_t and run_number <> 'PAY-0041';
+  if v_n <> 0 or jsonb_array_length(r->'entries') is distinct from 2 or (r->>'pay_date_is_period_end')::boolean is distinct from true then
+    fails := fails || coalesce(format('[P1 preview: %s runs, %s] ', v_n, r - 'entries'), '[P1 failure (message had a NULL part)]');
+  end if;
+  v_txt := pg_temp.try_as(v_emp_u, format('select public.preview_payroll_run(%L, %L)', v_p0, v_p1));
+  if v_txt not like 'forbidden%' then fails := fails || coalesce('[P2 the worker: ' || v_txt || '] ', '[P2 failure (message had a NULL part)]'); end if;
+  v_txt := pg_temp.try_as(v_aud, format('select public.preview_payroll_run(%L, %L)', v_p0, v_p1));
+  if v_txt not like 'auditor_read_only%' then fails := fails || coalesce('[P2 the auditor: ' || v_txt || '] ', '[P2 failure (message had a NULL part)]'); end if;
+  begin
+    perform set_config('role', 'authenticated', true); perform set_config('request.jwt.claims', '', true);
+    r := public.preview_payroll_run(v_p0, v_p1);
+    perform pg_temp.as_owner();
+    fails := fails || coalesce('[P2 no login saw the preview] ', '[P2 failure (message had a NULL part)]');
+  exception when others then
+    perform pg_temp.as_owner();
+    if sqlerrm <> 'unauthenticated' then fails := fails || coalesce('[P2 no login: ' || sqlerrm || '] ', '[P2 failure (message had a NULL part)]'); end if;
+  end;
+
+  -- ==============================================================================================================
+  -- C: generate
+  -- ==============================================================================================================
+  c := public._payroll_run_compute(v_t, v_p0, v_p1, '{}');
+  perform pg_temp.as_login(v_mgr1);
+  r := public.generate_payroll_run(v_p0, v_p1);
+  perform pg_temp.as_owner();
+  v_run := (r->>'run_id')::uuid;
+  if r->>'run_number' is distinct from 'PAY-0042' or (r->>'entries')::int is distinct from 2 then
+    fails := fails || coalesce(format('[C1 generate: %s] ', r), '[C1 failure (message had a NULL part)]');
+  end if;
+  select count(*) into v_n from public.payroll_runs
+   where id = v_run and status = 'draft' and created_by = v_mgr1 and payment_date is null
+     and covered_from = (c->>'covered_from')::timestamptz and covered_to = (c->>'covered_to')::timestamptz;
+  if v_n <> 1 or not exists (select 1 from public.payroll_run_digests where payroll_run_id = v_run and digest = public._payroll_compute_digest(c)) then
+    fails := fails || coalesce('[C1 the run row or its digest is not as computed] ', '[C1 failure (message had a NULL part)]');
+  end if;
+  if (select total_net from public.payroll_runs where id = v_run) is distinct from (select sum(net_pay) from public.payroll_entries where payroll_run_id = v_run)
+     or (select total_gross from public.payroll_runs where id = v_run) is distinct from (select sum(gross_pay) from public.payroll_entries where payroll_run_id = v_run) then
+    fails := fails || coalesce('[C1b the run''s totals are not its entries''] ', '[C1b failure (message had a NULL part)]');
+  end if;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.generate_payroll_run(%L, %L)', v_p1, v_p0));
+  if v_txt not like 'payroll_period_invalid%' then fails := fails || coalesce('[C1c a period ending before it starts: ' || v_txt || '] ', '[C1c failure (message had a NULL part)]'); end if;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.generate_payroll_run(%L, %L, %L)', v_p0, v_p1, v_p0 - 1));
+  if v_txt not like 'payroll_payment_date_invalid%' then fails := fails || coalesce('[C1d paid before the period starts: ' || v_txt || '] ', '[C1d failure (message had a NULL part)]'); end if;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.generate_payroll_run(%L, %L, %L)', v_p0, v_p1, v_p1 + 91));
+  if v_txt not like 'payroll_payment_date_invalid%' then fails := fails || coalesce('[C1d paid 91 days after the period: ' || v_txt || '] ', '[C1d failure (message had a NULL part)]'); end if;
+  -- the worker's entry: the computed amounts, and the travel claim added to the net only
+  select count(*) into v_n from public.payroll_entries pe, jsonb_array_elements(c->'entries') x
+   where pe.payroll_run_id = v_run and pe.employee_id = v_e1 and x->>'employee_id' = v_e1::text
+     and pe.gross_pay = (x->>'gross_pay')::numeric and pe.tax_amount = (x->>'tax_amount')::numeric
+     and pe.super_amount = (x->>'super_amount')::numeric and pe.net_pay = round((x->>'net_pay')::numeric + 25.50, 2)
+     and pe.breakdown_json->'reimbursements'->>'km_travel' = '25.50' and pe.leave_hours = 7.6;
+  if v_n <> 1 then
+    fails := fails || coalesce(format('[C2 the entry is not as computed: %s] ', (select to_jsonb(pe) - 'breakdown_json' from public.payroll_entries pe where pe.payroll_run_id = v_run and pe.employee_id = v_e1)), '[C2 failure (message had a NULL part)]');
+  end if;
+  -- the super records: due 7 business days after the pay day (the period's end until the run is paid)
+  select count(*) into v_n from public.super_records where payroll_run_id = v_run and due_date = public._payroll_super_due_date(v_t, v_p1);
+  if v_n <> 2 then fails := fails || coalesce(format('[C3 super records due 7 business days after the period end: %s] ', v_n), '[C3 failure (message had a NULL part)]'); end if;
+  if (select count(*) from public.cancellation_pay_items where id = v_item and status = 'paid' and payroll_run_id = v_run) <> 1
+     or (select count(*) from public.km_reimbursements where id = v_km and added_to_payroll and payroll_run_id = v_run) <> 1
+     or (select count(*) from public.payroll_leave_days where payroll_run_id = v_run and leave_request_id = v_leave and leave_date = v_p0 + 9 and hours = 7.6 and kind = 'leave') <> 1
+     or (select count(*) from public.audit_logs where entity_id = v_run and action = 'created' and user_id = v_mgr1) <> 1 then
+    fails := fails || coalesce('[C4 cancellation pay, travel, leave days or the audit row not written] ', '[C4 failure (message had a NULL part)]');
+  end if;
+  -- Q27: the same period again is refused while the draft stands; replaced only when named, by its own period
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.generate_payroll_run(%L, %L)', v_p0, v_p1));
+  if v_txt not like 'payroll_period_overlaps: PAY-0042 (draft%replace that draft%' then
+    fails := fails || coalesce('[C5 the same period again: ' || v_txt || '] ', '[C5 failure (message had a NULL part)]');
+  end if;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.generate_payroll_run(%L, %L)', v_p0 + 7, v_p1 + 7));
+  if v_txt not like 'payroll_period_overlaps: PAY-0042%' or v_txt like '%replace that draft%' then
+    fails := fails || coalesce('[C6 an overlapping period: ' || v_txt || '] ', '[C6 failure (message had a NULL part)]');
+  end if;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.generate_payroll_run(%L, %L, null, %L)', v_p0 + 7, v_p1 + 7, v_run));
+  if v_txt not like 'payroll_period_overlaps%' then fails := fails || coalesce('[C6b replaced by another period: ' || v_txt || '] ', '[C6b failure (message had a NULL part)]'); end if;
+  perform pg_temp.as_login(v_mgr1);
+  -- (with its planned payment date: the approval below then never asks for one, whatever day the suite runs)
+  r := public.generate_payroll_run(v_p0, v_p1, v_plan, v_run);
+  perform pg_temp.as_owner();
+  v_run2 := (r->>'run_id')::uuid;
+  if r->>'run_number' is distinct from 'PAY-0043' or exists (select 1 from public.payroll_runs where id = v_run)
+     or (select count(*) from public.cancellation_pay_items where id = v_item and status = 'paid' and payroll_run_id = v_run2) <> 1
+     or (select count(*) from public.km_reimbursements where id = v_km and payroll_run_id = v_run2) <> 1
+     or (select count(*) from public.payroll_leave_days where leave_request_id = v_leave) <> 1 then
+    fails := fails || coalesce(format('[C7 the draft was not replaced cleanly: %s] ', r), '[C7 failure (message had a NULL part)]');
+  end if;
+
+  -- ==============================================================================================================
+  -- G: no client writes; the batch link; the super batch's lock
+  -- ==============================================================================================================
+  foreach v_txt in array array[
+      format('insert into public.payroll_runs (tenant_id, run_number, period_start, period_end) values (%L, %L, %L, %L)', v_t, 'PAY-9999', v_p1 + 30, v_p1 + 43),
+      format('update public.payroll_runs set covered_to = now() where id = %L', v_run2),
+      format('update public.payroll_entries set breakdown_json = %L where payroll_run_id = %L', '{}', v_run2),
+      format('delete from public.payroll_entries where payroll_run_id = %L', v_run2),
+      format('update public.super_records set super_amount = 0 where payroll_run_id = %L', v_run2),
+      format('delete from public.payroll_runs where id = %L', v_run2)] loop
+    v_err_text := pg_temp.try_as(v_mgr1, v_txt);
+    if v_err_text not like 'permission denied%' then
+      fails := fails || coalesce(format('[G1 a client wrote (%s): %s] ', v_err_text, v_txt), '[G1 failure (message had a NULL part)]');
+    end if;
+  end loop;
+  insert into public.super_batches (tenant_id, payroll_run_id, provider, status) values (v_t, v_run2, 'beam', 'draft') returning id into v_batch;
+  insert into public.super_batches (tenant_id, payroll_run_id, provider, status) values (v_t, null, 'beam', 'draft') returning id into v_batch2;
+  v_txt := pg_temp.try_as(v_mgr1, format('update public.super_records set batch_id = %L where payroll_run_id = %L', v_batch2, v_run2));
+  if v_txt not like 'super_batch_link_invalid%' then fails := fails || coalesce('[G2 linked to another run''s batch: ' || v_txt || '] ', '[G2 failure (message had a NULL part)]'); end if;
+  v_txt := pg_temp.try_as(v_mgr1, format('update public.super_records set batch_id = %L where payroll_run_id = %L', v_batch, v_run2));
+  if v_txt <> '' or (select count(*) from public.super_records where payroll_run_id = v_run2 and batch_id = v_batch) <> 2 then
+    fails := fails || coalesce('[G2 the super batch link is not writable: ' || v_txt || '] ', '[G2 failure (message had a NULL part)]');
+  end if;
+  v_txt := pg_temp.try_as(v_mgr1, format('update public.super_records set batch_id = null where payroll_run_id = %L', v_run2));
+  if v_txt not like 'super_batch_link_invalid%' then fails := fails || coalesce('[G2 a batch link cleared: ' || v_txt || '] ', '[G2 failure (message had a NULL part)]'); end if;
+  insert into public.super_batches (tenant_id, payroll_run_id, provider, status) values (v_t, v_run2, 'beam', 'draft') returning id into v_batch3;
+  v_txt := pg_temp.try_as(v_mgr1, format('update public.super_records set batch_id = %L where payroll_run_id = %L', v_batch3, v_run2));
+  if v_txt not like 'super_batch_link_invalid%' then fails := fails || coalesce('[G2 a linked record moved to another batch: ' || v_txt || '] ', '[G2 failure (message had a NULL part)]'); end if;
+  update public.super_records set batch_id = null where payroll_run_id = v_run2;
+  -- the super batch (run as the caller) locks the run through the server: its status, for its own organisation only
+  perform pg_temp.as_login(v_mgr1);
+  v_txt := public.payroll_run_status_for_super_batch(v_run2);
+  perform pg_temp.as_owner();
+  if v_txt is distinct from 'draft' then fails := fails || coalesce('[G3 the super batch could not lock its run: ' || coalesce(v_txt, 'null') || '] ', '[G3 failure (message had a NULL part)]'); end if;
+  perform pg_temp.as_login(v_other);
+  v_txt := public.payroll_run_status_for_super_batch(v_run2);
+  perform pg_temp.as_owner();
+  if v_txt is not null then fails := fails || coalesce('[G3 another organisation''s run locked] ', '[G3 failure (message had a NULL part)]'); end if;
+  perform pg_temp.as_login(v_emp_u);
+  v_txt := public.payroll_run_status_for_super_batch(v_run2);
+  perform pg_temp.as_owner();
+  if v_txt is not null then fails := fails || coalesce('[G3 a worker locked a run] ', '[G3 failure (message had a NULL part)]'); end if;
+  v_txt := pg_temp.try_as(v_mgr1, format('select 1 from public.payroll_runs where id = %L for no key update', v_run2));
+  if v_txt not like 'permission denied%' then fails := fails || coalesce('[G3 a client locks runs directly: ' || v_txt || '] ', '[G3 failure (message had a NULL part)]'); end if;
+
+  -- ==============================================================================================================
+  -- A: approve
+  -- ==============================================================================================================
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.approve_payroll_run(%L)', v_run2));
+  if v_txt not like 'second_approver_required%' then fails := fails || coalesce('[A1 the creator: ' || v_txt || '] ', '[A1 failure (message had a NULL part)]'); end if;
+  v_txt := pg_temp.try_as(v_admin, format('select public.approve_payroll_run(%L)', v_run2));
+  if v_txt not like 'approver_paid_in_run%' then fails := fails || coalesce('[A1 someone paid in the run: ' || v_txt || '] ', '[A1 failure (message had a NULL part)]'); end if;
+  v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run2), 'aal1');
+  if v_txt not like 'mfa_required%' then fails := fails || coalesce('[A1 without MFA: ' || v_txt || '] ', '[A1 failure (message had a NULL part)]'); end if;
+  v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L, 1.23)', v_run2));
+  if v_txt not like 'payroll_run_changed%' then fails := fails || coalesce('[A1b totals reviewed changed: ' || v_txt || '] ', '[A1b failure (message had a NULL part)]'); end if;
+  -- the run no longer matches its attendance: refused, naming the worker; restored, it approves
+  update public.client_attendance set worked_hours = 7.5 where employee_id = v_e1 and (check_in at time zone v_tz)::date = v_p0 + 1;
+  v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run2));
+  if v_txt not like 'payroll_run_stale: run PAY-0043%SPR Worker%' then fails := fails || coalesce('[A2 a stale run: ' || v_txt || '] ', '[A2 failure (message had a NULL part)]'); end if;
+  update public.client_attendance set worked_hours = 8 where employee_id = v_e1 and (check_in at time zone v_tz)::date = v_p0 + 1;
+  -- another run over the period (written past the server, as old data might be): refused
+  insert into public.payroll_runs (tenant_id, run_number, period_start, period_end, status) values (v_t, 'PAY-0900', v_p0 + 7, v_p1, 'draft') returning id into v_run3;
+  v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run2));
+  if v_txt not like 'payroll_period_overlaps: PAY-0043 overlaps PAY-0900%' then fails := fails || coalesce('[A3 another run overlaps: ' || v_txt || '] ', '[A3 failure (message had a NULL part)]'); end if;
+  delete from public.payroll_runs where id = v_run3;
+  insert into public.payroll_runs (tenant_id, run_number, period_start, period_end, status, payment_date)
+  values (v_t, 'PAY-0960', '2024-03-04', '2024-03-17', 'draft', '2024-03-18') returning id into v_run3;
+  v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run3));
+  if v_txt not like 'payroll_run_stale: run PAY-0960 was not generated by the server%' then
+    fails := fails || coalesce('[A3b a run the server did not generate: ' || v_txt || '] ', '[A3b failure (message had a NULL part)]');
+  end if;
+  delete from public.payroll_runs where id = v_run3;
+  perform pg_temp.as_login(v_mgr2);
+  r := public.approve_payroll_run(v_run2, (select total_net from public.payroll_runs where id = v_run2));
+  perform pg_temp.as_owner();
+  if (select count(*) from public.payroll_runs where id = v_run2 and status = 'approved' and approved_by = v_mgr2 and approved_at is not null) <> 1
+     or jsonb_array_length(r->'bills') is distinct from 3 or (r->>'self_approved')::boolean is distinct from false
+     or (select count(*) from public.invoices where source_id = v_run2 and invoice_type = 'vendor_bill' and status = 'draft'
+           and ((source_type = 'payroll' and invoice_number like 'WAGE-%' and due_date = v_plan) or (source_type = 'payroll_tax' and invoice_number like 'TAX-%' and due_date = v_p1 + 28)
+                or (source_type = 'payroll_super' and invoice_number like 'SUPER-%' and due_date = public._payroll_super_due_date(v_t, v_plan)))) <> 3
+     or (select count(*) from public.super_records where payroll_run_id = v_run2 and due_date = public._payroll_super_due_date(v_t, v_plan)) <> 2
+     or (select count(*) from public.audit_logs where entity_id = v_run2 and action = 'payroll_run_approved' and user_id = v_mgr2) <> 1 then
+    fails := fails || coalesce(format('[A4 approval: %s] ', r), '[A4 failure (message had a NULL part)]');
+  end if;
+  v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run2));
+  if v_txt not like 'PAYROLL_LOCKED%' then fails := fails || coalesce('[A5 approved twice: ' || v_txt || '] ', '[A5 failure (message had a NULL part)]'); end if;
+  -- the review refusal counts every flag, even one without a reason
+  perform set_config('session_replication_role', 'replica', true);
+  insert into public.payroll_runs (tenant_id, run_number, period_start, period_end, status) values (v_t, 'PAY-0950', '2024-01-01', '2024-01-14', 'draft') returning id into v_run3;
+  insert into public.payroll_entries (tenant_id, payroll_run_id, employee_id, breakdown_json) values (v_t, v_run3, v_e1, '{"pay_needs_review": [{}]}');
+  perform set_config('session_replication_role', 'origin', true);
+  begin
+    update public.payroll_runs set status = 'approved' where id = v_run3;
+    fails := fails || coalesce('[A6b a run with a review flag (no reason) was approved] ', '[A6b failure (message had a NULL part)]');
+  exception when check_violation then
+    if sqlerrm not like 'PAYROLL_NEEDS_REVIEW%items needing review%' then fails := fails || coalesce('[A6b refused with ' || sqlerrm || '] ', '[A6b failure (message had a NULL part)]'); end if;
+  end;
+  delete from public.payroll_runs where id = v_run3;
+
+  -- ==============================================================================================================
+  -- S: the second-approver setting; a one-person payroll; the payment date at approval
+  -- ==============================================================================================================
+  if pg_temp.try_as(v_mgr1, 'select public.payroll_approval_policy()') <> '' or not public._payroll_requires_second_approver(v_t) then
+    fails := fails || coalesce('[S1 the default with three staff admins is a second approver] ', '[S1 failure (message had a NULL part)]');
+  end if;
+  v_txt := pg_temp.try_as(v_mgr1, 'select public.set_payroll_second_approver(false)');
+  if v_txt not like 'forbidden%' then fails := fails || coalesce('[S2 a manager changed the setting: ' || v_txt || '] ', '[S2 failure (message had a NULL part)]'); end if;
+  v_txt := pg_temp.try_as(v_admin, 'select public.set_payroll_second_approver(false)', 'aal1');
+  if v_txt not like 'mfa_required%' then fails := fails || coalesce('[S2 the setting changed without MFA: ' || v_txt || '] ', '[S2 failure (message had a NULL part)]'); end if;
+  v_txt := pg_temp.try_as(v_admin, format('update public.tenants set payroll_requires_second_approver = false where id = %L', v_t));
+  if v_txt not like 'payroll_second_approver_change_forbidden%' and v_txt not like 'permission denied%' then
+    fails := fails || coalesce('[S2 the setting written directly: ' || v_txt || '] ', '[S2 failure (message had a NULL part)]');
+  end if;
+  v_txt := pg_temp.try_as(v_admin, 'select public.set_payroll_second_approver(false)');
+  if v_txt <> '' or public._payroll_requires_second_approver(v_t)
+     or (select count(*) from public.audit_logs where tenant_id = v_t and action = 'payroll_second_approver_set' and user_id = v_admin) <> 1 then
+    fails := fails || coalesce('[S3 the admin could not allow a one-person payroll: ' || v_txt || '] ', '[S3 failure (message had a NULL part)]');
+  end if;
+  -- June 2026 runs (the 2025-26 schedules). One with its payment date: its generator approves it, logged as such; with
+  -- the platform's two-factor rule off, without MFA.
+  foreach v_d in array array['2026-06-02', '2026-06-16']::date[] loop
+    insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+    values (v_t, v_c, v_e1, v_d, '09:00', '17:00', 'scheduled') returning id into v_s;
+    insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+    values (v_t, v_c, v_e1, v_s, (v_d + time '09:00') at time zone v_tz, (v_d + time '17:00') at time zone v_tz, 8);
+  end loop;
+  perform pg_temp.as_login(v_mgr1);
+  v_jun1 := (public.generate_payroll_run('2026-06-15', '2026-06-28', '2026-06-30')->>'run_id')::uuid;
+  v_jun2 := (public.generate_payroll_run('2026-06-01', '2026-06-14')->>'run_id')::uuid;
+  perform pg_temp.as_owner();
+  update public.platform_policies set value = 'false' where key = 'dual_factor_override';
+  perform pg_temp.as_login(v_mgr1, 'aal1');
+  r := public.approve_payroll_run(v_jun1);
+  perform pg_temp.as_owner();
+  update public.platform_policies set value = 'true' where key = 'dual_factor_override';
+  if (r->>'self_approved')::boolean is distinct from true
+     or (select count(*) from public.audit_logs where entity_id = v_jun1 and action = 'payroll_self_approved' and user_id = v_mgr1) <> 1 then
+    fails := fails || coalesce(format('[S4 a one-person payroll''s self-approval: %s] ', r), '[S4 failure (message had a NULL part)]');
+  end if;
+  -- the other has no payment date, and its period ended in an earlier income year than today: the date is needed first
+  v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_jun2));
+  if v_txt not like 'payroll_payment_date_needed%' then fails := fails || coalesce('[S5 no payment date across the year: ' || v_txt || '] ', '[S5 failure (message had a NULL part)]'); end if;
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (v_t, v_c, v_e1, '2027-06-15', '09:00', '13:00', 'scheduled') returning id into v_s;
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+  values (v_t, v_c, v_e1, v_s, ('2027-06-15'::date + time '09:00') at time zone v_tz, ('2027-06-15'::date + time '13:00') at time zone v_tz, 4);
+  perform pg_temp.as_login(v_mgr1);
+  v_run5 := (public.generate_payroll_run('2027-06-14', '2027-06-27')->>'run_id')::uuid;
+  perform pg_temp.as_owner();
+  v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run5));
+  if v_txt not like 'payroll_payment_date_needed%' then fails := fails || coalesce('[S5b a period ending near 30 June without a payment date: ' || v_txt || '] ', '[S5b failure (message had a NULL part)]'); end if;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.discard_payroll_run_draft(%L, %L)', v_run5, 'generated only to test the year-end rule'));
+  if v_txt <> '' then fails := fails || coalesce('[S5b the year-end draft could not be discarded: ' || v_txt || '] ', '[S5b failure (message had a NULL part)]'); end if;
+
+  -- ==============================================================================================================
+  -- M: mark paid, notes
+  -- ==============================================================================================================
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.mark_payroll_run_paid(%L, %L)', v_run2, v_today + 30));
+  if v_txt not like 'payroll_payment_date_invalid%' then fails := fails || coalesce('[M1 paid in the future: ' || v_txt || '] ', '[M1 failure (message had a NULL part)]'); end if;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.mark_payroll_run_paid(%L, %L)', v_run2, v_today - 400));
+  if v_txt not like 'payroll_payment_date_invalid%' then fails := fails || coalesce('[M1 paid before the approval: ' || v_txt || '] ', '[M1 failure (message had a NULL part)]'); end if;
+  -- the June run was worked out for a payment on 30 June 2026 (the 2025-26 schedules): paid today, its tax would be wrong
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.mark_payroll_run_paid(%L)', v_jun1));
+  if v_txt not like 'payroll_payment_date_other_schedules%' then fails := fails || coalesce('[M1 paid under other schedules: ' || v_txt || '] ', '[M1 failure (message had a NULL part)]'); end if;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.mark_payroll_run_paid(%L)', v_jun2));
+  if v_txt not like 'PAYROLL_LOCKED%' then fails := fails || coalesce('[M1 a draft marked paid: ' || v_txt || '] ', '[M1 failure (message had a NULL part)]'); end if;
+  perform pg_temp.as_login(v_mgr1);
+  r := public.mark_payroll_run_paid(v_run2);
+  perform pg_temp.as_owner();
+  -- paid today: super due 7 business days later, on the records and the super bill; the wage bill due today
+  if (select count(*) from public.payroll_runs where id = v_run2 and status = 'paid' and payment_date = v_today) <> 1
+     or (select count(*) from public.super_records where payroll_run_id = v_run2 and due_date = public._payroll_super_due_date(v_t, v_today)) <> 2
+     or (select count(*) from public.invoices where source_id = v_run2 and source_type = 'payroll_super' and due_date = public._payroll_super_due_date(v_t, v_today)) <> 1
+     or (select count(*) from public.invoices where source_id = v_run2 and source_type = 'payroll' and due_date = v_today) <> 1
+     or (select count(*) from public.audit_logs where entity_id = v_run2 and action = 'payroll_run_paid' and user_id = v_mgr1) <> 1 then
+    fails := fails || coalesce(format('[M2 mark paid: %s] ', r), '[M2 failure (message had a NULL part)]');
+  end if;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.mark_payroll_run_paid(%L)', v_run2));
+  if v_txt not like 'PAYROLL_LOCKED%' then fails := fails || coalesce('[M2b paid twice: ' || v_txt || '] ', '[M2b failure (message had a NULL part)]'); end if;
+  begin
+    update public.payroll_runs set payment_date = v_today - 1 where id = v_run2;
+    fails := fails || coalesce('[M3 a paid run''s payment date was changed] ', '[M3 failure (message had a NULL part)]');
+  exception when check_violation then null;
+  end;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.set_payroll_run_notes(%L, %L)', v_run2, 'Paid by bank transfer'));
+  if v_txt <> '' or (select notes from public.payroll_runs where id = v_run2) is distinct from 'Paid by bank transfer' then
+    fails := fails || coalesce('[M4 notes not set: ' || v_txt || '] ', '[M4 failure (message had a NULL part)]');
+  end if;
+
+  -- ==============================================================================================================
+  -- A (continued): a correction folded into the next run; that run's approval names what needs review
+  -- ==============================================================================================================
+  -- the admin corrects the worker's paid entry: the correction is owed in the next run, which the admin must not approve
+  select id into v_pe from public.payroll_entries where payroll_run_id = v_run2 and employee_id = v_e1;
+  v_txt := pg_temp.try_as(v_admin, format('select public.correct_payroll_entry(%L, %L, %s, %s, %s, %s)', v_pe, 'Missed half an hour on the first Tuesday',
+             (select gross_pay + 18.11 from public.payroll_entries where id = v_pe), (select tax_amount from public.payroll_entries where id = v_pe),
+             (select super_amount from public.payroll_entries where id = v_pe), (select net_pay + 18.11 from public.payroll_entries where id = v_pe)));
+  if v_txt <> '' then fails := fails || coalesce('[A7 the correction could not be made: ' || v_txt || '] ', '[A7 failure (message had a NULL part)]'); end if;
+  -- the next fortnight: a worker with no classification
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (v_t, v_c, v_e0, v_p1 + 2, '09:00', '13:00', 'scheduled') returning id into v_s;
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+  values (v_t, v_c, v_e0, v_s, ((v_p1 + 2) + time '09:00') at time zone v_tz, ((v_p1 + 2) + time '13:00') at time zone v_tz, 4);
+  perform pg_temp.as_login(v_mgr1);
+  r := public.generate_payroll_run(v_p1 + 1, v_p1 + 14, v_today);
+  perform pg_temp.as_owner();
+  v_run3 := (r->>'run_id')::uuid;
+  if (r->'adjustments'->>'applied')::int is distinct from 1 then fails := fails || coalesce(format('[A7 the correction was not folded: %s] ', r), '[A7 failure (message had a NULL part)]'); end if;
+  update public.tenants set payroll_requires_second_approver = true where id = v_t;
+  v_txt := pg_temp.try_as(v_admin, format('select public.approve_payroll_run(%L)', v_run3));
+  if v_txt not like 'approver_corrected_run%' then fails := fails || coalesce('[A7 the corrector approved: ' || v_txt || '] ', '[A7 failure (message had a NULL part)]'); end if;
+  v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run3));
+  if v_txt not like 'PAYROLL_NEEDS_REVIEW: run PAY-0047 needs review before it is approved: worked hours of a worker with no SCHADS classification%' then
+    fails := fails || coalesce('[A6 the review refusal: ' || v_txt || '] ', '[A6 failure (message had a NULL part)]');
+  end if;
+  -- corrections are folded by generate only
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.apply_payroll_adjustments(%L)', v_run3));
+  if v_txt not like 'permission denied%' then fails := fails || coalesce('[A8 a client folded corrections: ' || v_txt || '] ', '[A8 failure (message had a NULL part)]'); end if;
+  -- A9: a one-person payroll: its admin corrected the run and approves it all the same (else no one ever could),
+  -- recorded as a self-approval naming the correction. The unclassified worker is classified and the run generated
+  -- again (the correction is folded again).
+  update public.tenants set payroll_requires_second_approver = false where id = v_t;
+  v_txt := pg_temp.try_as(v_admin, format('select public.approve_payroll_run(%L)', v_run3));
+  if v_txt not like 'PAYROLL_NEEDS_REVIEW%' then fails := fails || coalesce('[A9 the corrector of a one-person payroll was refused: ' || v_txt || '] ', '[A9 failure (message had a NULL part)]'); end if;
+  update public.employees set schads_level = 2, schads_pay_point = 1 where id = v_e0;
+  perform pg_temp.as_login(v_mgr1);
+  r := public.generate_payroll_run(v_p1 + 1, v_p1 + 14, v_today, v_run3);
+  perform pg_temp.as_owner();
+  v_run4 := (r->>'run_id')::uuid;
+  v_txt := pg_temp.try_as(v_admin, format('select public.approve_payroll_run(%L)', v_run4));
+  if v_txt <> '' or (r->'adjustments'->>'applied')::int is distinct from 1
+     or (select count(*) from public.audit_logs where entity_id = v_run4 and action = 'payroll_self_approved' and user_id = v_admin
+           and new_data->>'approved_by_corrector' = 'true' and jsonb_array_length(new_data->'corrections') = 1) <> 1 then
+    fails := fails || coalesce(format('[A9 the corrector''s approval in a one-person payroll (%s): %s] ', v_txt, r), '[A9 failure (message had a NULL part)]');
+  end if;
+
+  -- ==============================================================================================================
+  -- X: another organisation's manager
+  -- ==============================================================================================================
+  foreach v_txt in array array[format('select public.approve_payroll_run(%L)', v_run4), format('select public.mark_payroll_run_paid(%L)', v_run2),
+                               format('select public.set_payroll_run_notes(%L, %L)', v_run2, 'x')] loop
+    v_err_text := pg_temp.try_as(v_other, v_txt);
+    if v_err_text <> 'payroll run not found' then
+      fails := fails || coalesce(format('[X1 another organisation: %s: %s] ', v_txt, v_err_text), '[X1 failure (message had a NULL part)]');
+    end if;
+  end loop;
+
+  -- ==============================================================================================================
+  -- I: the pay run's inputs
+  -- ==============================================================================================================
+  foreach v_txt in array array[
+      format('update public.km_reimbursements set added_to_payroll = false where id = %L', v_km),
+      format('update public.km_reimbursements set total_amount = 99 where id = %L', v_km),
+      format('delete from public.km_reimbursements where id = %L', v_km),
+      format('insert into public.km_reimbursements (tenant_id, employee_id, distance_km, total_amount, added_to_payroll) values (%L, %L, 1, 1, true)', v_t, v_e1)] loop
+    v_err_text := pg_temp.try_as(v_emp_u, v_txt);
+    if (select count(*) from public.km_reimbursements where id = v_km and added_to_payroll and total_amount = 25.50) <> 1
+       or (v_txt like 'insert%' and v_err_text = '') then
+      fails := fails || coalesce(format('[I1 the worker changed a paid travel claim (%s): %s] ', v_err_text, v_txt), '[I1 failure (message had a NULL part)]');
+    end if;
+  end loop;
+  v_txt := pg_temp.try_as(v_mgr1, format('delete from public.km_reimbursements where id = %L', v_km));
+  if v_txt not like 'pay_run_inputs_locked%' then fails := fails || coalesce('[I1 staff deleted a paid travel claim: ' || v_txt || '] ', '[I1 failure (message had a NULL part)]'); end if;
+  -- the ordinary writes still work: the worker's new claim; staff's new and edited pending cancellation item
+  v_txt := pg_temp.try_as(v_emp_u, format('insert into public.km_reimbursements (tenant_id, employee_id, distance_km, rate_per_km, total_amount) values (%L, %L, 10, 0.85, 8.50)', v_t, v_e1));
+  if v_txt <> '' then fails := fails || coalesce('[I3 the worker could not record a travel claim: ' || v_txt || '] ', '[I3 failure (message had a NULL part)]'); end if;
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (v_t, v_c, v_e1, v_p1 + 20, '09:00', '12:00', 'cancelled') returning id into v_s;
+  v_txt := pg_temp.try_as(v_mgr1, format('insert into public.cancellation_pay_items (tenant_id, employee_id, shift_id, shift_date, window_start, window_end, hours, amount_estimate, status) values (%L, %L, %L, %L, %L, %L, 3, 108.66, %L)',
+                                         v_t, v_e1, v_s, v_p1 + 20, '09:00', '12:00', 'pending'));
+  if v_txt <> '' then fails := fails || coalesce('[I3 staff could not record cancellation pay: ' || v_txt || '] ', '[I3 failure (message had a NULL part)]'); end if;
+  select id into v_item2 from public.cancellation_pay_items where shift_id = v_s;
+  v_txt := pg_temp.try_as(v_mgr1, format('update public.cancellation_pay_items set hours = 2.5, amount_estimate = 90.55 where id = %L', v_item2));
+  if v_txt <> '' then fails := fails || coalesce('[I3 staff could not edit pending cancellation pay: ' || v_txt || '] ', '[I3 failure (message had a NULL part)]'); end if;
+  foreach v_txt in array array[
+      format('update public.cancellation_pay_items set status = %L where id = %L', 'paid', v_item2),
+      format('update public.cancellation_pay_items set status = %L where id = %L', 'superseded', v_item2),
+      format('update public.cancellation_pay_items set status = %L, payroll_run_id = null where id = %L', 'pending', v_item),
+      format('update public.cancellation_pay_items set amount_estimate = 1 where id = %L', v_item),
+      format('delete from public.cancellation_pay_items where id = %L', v_item)] loop
+    v_err_text := pg_temp.try_as(v_mgr1, v_txt);
+    if v_err_text not like 'pay_run_inputs_locked%' then
+      fails := fails || coalesce(format('[I2 staff changed what the pay run sets (%s): %s] ', v_err_text, v_txt), '[I2 failure (message had a NULL part)]');
+    end if;
+  end loop;
+
+  -- ==============================================================================================================
+  -- E: SEC6's payroll gate (SEC7E). Payroll switched off; then not in the plan; then the organisation expired (its
+  -- payment failed 15 days ago, past the grace): every pay-run function refuses, and the super batch's helper says
+  -- nothing and locks nothing. Payroll back, they answer again.
+  -- ==============================================================================================================
+  for v_case in 1..3 loop
+    if v_case = 1 then
+      update public.tenant_modules set is_enabled = false where tenant_id = v_t and module_id = 'payroll';
+    elsif v_case = 2 then
+      -- (the plan change switches payroll off through the plan sync: switched back on, it is only not in the plan)
+      update public.tenants set plan = 'business' where id = v_t;
+      update public.tenant_modules set is_enabled = true where tenant_id = v_t and module_id = 'payroll';
+      if not exists (select 1 from public.tenant_modules where tenant_id = v_t and module_id = 'payroll' and is_enabled) then
+        fails := fails || coalesce('[E0 case 2: payroll could not be switched on outside the plan] ', '[E0 failure (message had a NULL part)]');
+      end if;
+    else
+      insert into public.subscriptions (tenant_id, name, status, is_platform_billing, stripe_subscription_id, past_due_since)
+      values (v_t, 'Platform', 'past_due', true, 'sub_spr_e3', now() - interval '15 days');
+    end if;
+    foreach v_txt in array array[
+        format('select public.preview_payroll_run(%L, %L)', v_p0, v_p1),
+        format('select public.generate_payroll_run(%L, %L)', v_p1 + 30, v_p1 + 43),
+        format('select public.approve_payroll_run(%L)', v_run4),
+        format('select public.mark_payroll_run_paid(%L)', v_run4),
+        format('select public.set_payroll_run_notes(%L, %L)', v_run2, 'Paid by bank transfer'),
+        'select public.payroll_approval_policy()',
+        format('select public.discard_payroll_run_draft(%L, %L)', v_jun2, 'payroll is not in use: refused')] loop
+      v_err_text := pg_temp.try_as(v_mgr1, v_txt);
+      -- (SEC7E's own refusal, not SEC6's write trigger's, which also starts module_not_enabled)
+      if v_err_text not like 'module_not_enabled: payroll is not available%' then
+        fails := fails || coalesce(format('[E1 case %s (%s): %s] ', v_case, v_txt, v_err_text), '[E1 failure (message had a NULL part)]');
+      end if;
+    end loop;
+    v_err_text := pg_temp.try_as(v_admin, 'select public.set_payroll_second_approver(true)');
+    if v_err_text not like 'module_not_enabled: payroll is not available%' then
+      fails := fails || coalesce(format('[E2 case %s: the second-approver setting: %s] ', v_case, v_err_text), '[E2 failure (message had a NULL part)]');
+    end if;
+    perform pg_temp.as_login(v_mgr1);
+    v_txt := public.payroll_run_status_for_super_batch(v_run2);
+    perform pg_temp.as_owner();
+    if v_txt is not null then
+      fails := fails || coalesce(format('[E3 case %s: the super batch''s helper said %s] ', v_case, v_txt), '[E3 failure (message had a NULL part)]');
+    end if;
+    -- payroll back
+    delete from public.subscriptions where stripe_subscription_id = 'sub_spr_e3';
+    update public.tenants set plan = 'enterprise' where id = v_t;
+    insert into public.tenant_modules (tenant_id, module_id, is_enabled) values (v_t, 'payroll', true)
+    on conflict (tenant_id, module_id) do update set is_enabled = true;
+  end loop;
+  perform pg_temp.as_login(v_mgr1);
+  v_txt := public.payroll_run_status_for_super_batch(v_run2);
+  perform pg_temp.as_owner();
+  v_err_text := pg_temp.try_as(v_mgr1, 'select public.payroll_approval_policy()');
+  if v_txt is distinct from 'paid' or v_err_text <> '' then
+    fails := fails || coalesce(format('[E4 payroll back, the functions answer: %s, %s] ', v_txt, v_err_text), '[E4 failure (message had a NULL part)]');
+  end if;
+
+  -- ==============================================================================================================
+  -- G: grants and the audit names
+  -- ==============================================================================================================
+  select string_agg(p.oid::regprocedure::text || ' to ' || r2, ', ') into v_txt
+    from pg_proc p cross join (values ('anon'), ('authenticated')) roles(r2)
+   where p.pronamespace = 'public'::regnamespace
+     and p.proname in ('_payroll_next_run_number', '_payroll_business_day_after', '_payroll_super_due_date', '_payroll_compute_digest',
+                       '_payroll_caller_tenant', '_payroll_overlapping_runs', 'tg_pay_run_inputs_lock', '_payroll_run_compute', '_payroll_settings',
+                       '_payroll_staff_admin_count', '_payroll_requires_second_approver', 'tg_tenants_guard_payroll_second_approver',
+                       '_payroll_schedules_for', '_payroll_income_year', 'tg_super_records_batch_link', 'apply_payroll_adjustments')
+     and has_function_privilege(r2, p.oid, 'execute');
+  if v_txt is not null then fails := fails || coalesce('[G4 executable through the API: ' || v_txt || '] ', '[G4 failure (message had a NULL part)]'); end if;
+  select string_agg(f, ', ') into v_txt from unnest(array['public.preview_payroll_run(date,date,date)', 'public.generate_payroll_run(date,date,date,uuid)',
+      'public.approve_payroll_run(uuid,numeric)', 'public.mark_payroll_run_paid(uuid,date)', 'public.set_payroll_run_notes(uuid,text)',
+      'public.payroll_run_status_for_super_batch(uuid)', 'public.set_payroll_second_approver(boolean)', 'public.payroll_approval_policy()']) f
+   where has_function_privilege('anon', f, 'execute') or not has_function_privilege('authenticated', f, 'execute');
+  if v_txt is not null then fails := fails || coalesce('[G4 the pay run''s functions'' grants: ' || v_txt || '] ', '[G4 failure (message had a NULL part)]'); end if;
+  if has_table_privilege('authenticated', 'public.payroll_run_digests', 'select') or has_table_privilege('authenticated', 'public.payroll_run_counters', 'select') then
+    fails := fails || coalesce('[G4 the digests or counters are readable through the API] ', '[G4 failure (message had a NULL part)]');
+  end if;
+  if not (select bool_and(a = any (public.audit_server_only_actions())) from unnest(array['payroll_run_approved', 'payroll_run_paid', 'payroll_self_approved', 'payroll_second_approver_set']) a) then
+    fails := fails || coalesce('[G5 the server-only audit actions] ', '[G5 failure (message had a NULL part)]');
+  end if;
+  -- the patch that added them anchors on one entry, with no line break: a copy stored with CRLF line ends holds it too
+  v_txt := replace(pg_get_functiondef('public.audit_server_only_actions()'::regprocedure), E'\n', E'\r\n');
+  if position('''claim_outside_funding_periods'',' in replace(v_txt, E'\r\n', E'\n')) = 0 then
+    fails := fails || coalesce('[G6 the audit action patch''s anchor is missing from a CRLF copy] ', '[G6 failure (message had a NULL part)]');
+  end if;
+
+  if fails is distinct from '' then
+    raise exception 'server pay run regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
+  end if;
+  raise notice 'server pay run regression: all checks passed';
+end
+$suite$;
+
+rollback;

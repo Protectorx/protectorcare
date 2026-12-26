@@ -45,7 +45,8 @@ describe("server-side worker pay", () => {
     expect(engine).toMatch(/pay_needs_review/);
     const auto = read("src/lib/automations/attendance-payroll.ts");
     expect(auto).not.toMatch(/hourlyRate/);
-    expect(auto).toMatch(/generateSchadsPayrollRun/);
+    // the automation has the server work out and save the run (SEC7 part d), the same path as Payroll → Generate
+    expect(auto).toMatch(/generatePayrollRunOnServer/);
     expect(read("src/lib/automation-registrations.ts")).not.toMatch(/hourly_rate \|\| 30/);
   });
 

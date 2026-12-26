@@ -120,8 +120,9 @@ project_id = "vdvjthiuabourrnhmgjr"
     verify_jwt = true
   # ── grouped functions (_shared/router.ts): one deployment serving /functions/v1/<group>/<route>, to
   #    stay under the 100-edge-function cap. verify_jwt applies to every route in the group.
-  # Pinned true: billing/grace-sms relies on gateway-verified service_role claims (isServiceRoleAuth) —
-  # public.run_billing_grace_notices posts to it with the vault service_role JWT. The other billing
+  # Pinned true: billing/grace-sms and billing/purge-files rely on gateway-verified service_role claims
+  # (isServiceRoleAuth) — public.run_billing_grace_notices and public.run_tenant_purges (SEC6) post to them with the
+  # vault service_role JWT. The other billing
   # routes (portal, change-plan, sync-seats, resync, invoices) require an authed caller. Do not flip
   # this off. stripe-checkout stays its own function (verify_jwt = false).
   [functions.billing]

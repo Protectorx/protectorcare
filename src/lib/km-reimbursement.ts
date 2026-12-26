@@ -1,7 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { logAuditAction } from "@/lib/audit-log";
 import { dbUntyped } from "@/integrations/supabase/db";
-import { orThrow, writeOrThrow } from "@/lib/db-result";
 
 // ATO cents-per-km method, FY25-26: 88 cents/km.
 // Historical retained for restating prior periods. Going forward this
@@ -80,31 +79,4 @@ export async function recordKmReimbursement(
   return data;
 }
 
-/**
- * Add all unbilled KM reimbursements to a payroll run.
- */
-export async function addKmToPayroll(
-  tenantId: string,
-  payrollRunId: string,
-  employeeId: string
-): Promise<number> {
-  const pending = orThrow(await dbUntyped
-    .from("km_reimbursements")
-    .select("id, total_amount")
-    .eq("tenant_id", tenantId)
-    .eq("employee_id", employeeId)
-    .eq("added_to_payroll", false), "the pending travel reimbursements");
-
-  if (!pending?.length) return 0;
-
-  const total = pending.reduce((s: number, r: any) => s + (r.total_amount || 0), 0);
-
-  // Mark as added to payroll. If this fails the claims are still pending, so the total must NOT be
-  // returned: it would be paid in this run and again in the next.
-  writeOrThrow(await dbUntyped
-    .from("km_reimbursements")
-    .update({ added_to_payroll: true, payroll_run_id: payrollRunId })
-    .in("id", pending.map((r: any) => r.id)), "link the travel reimbursements to this pay run");
-
-  return total;
-}
+// (Travel claims are folded into a pay run by the server: generate_payroll_run, SEC7 part d.)

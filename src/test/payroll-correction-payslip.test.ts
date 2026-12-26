@@ -18,6 +18,18 @@ const breakdown = {
 };
 const gross = 400 + 80 - 10 + 60;
 
+describe("the payslip's payment date (Fair Work Regulations reg 3.46)", () => {
+  const entry = { gross_pay: 400, breakdown_json: {} };
+  it("is the day the run was paid", () => {
+    const d = payslipDataFromEntry({ entry, run: { payment_date: "2026-09-18", approved_at: "2026-09-16T01:00:00Z" }, tenant: null, employee: null });
+    expect(d.paymentDate).toBe("2026-09-18");
+  });
+  it("is the approval day for a run not yet paid", () => {
+    const d = payslipDataFromEntry({ entry, run: { payment_date: null, approved_at: "2026-09-16T01:00:00Z" }, tenant: null, employee: null });
+    expect(d.paymentDate).toBe("2026-09-16");
+  });
+});
+
 describe("payslip lines include payroll corrections", () => {
   const data = payslipDataFromEntry({
     entry: { total_hours: 12, overtime_hours: 0, gross_pay: gross, tax_amount: 100, super_amount: 63.6, net_pay: gross - 100, breakdown_json: breakdown },

@@ -1513,6 +1513,12 @@ declare
 begin
   insert into public.tenants (name, slug, plan) values ('XT A', 'xta-' || v_tag, 'starter') returning id into v_ta;
   insert into public.tenants (name, slug, plan) values ('XT B', 'xtb-' || v_tag, 'starter') returning id into v_tb;
+  -- SEC6 (20261226060300_module_entitlement_on_data): a module's data needs the module switched on and in the
+  -- plan; the probes write every module's tables, so tenants A and B are on Enterprise with every module on.
+  update public.tenants set plan = 'enterprise' where id in (v_ta, v_tb);
+  insert into public.tenant_modules (tenant_id, module_id, is_enabled)
+  select x.tid, y.mid, true from unnest(array[v_ta, v_tb]) as x(tid), unnest(public.plan_default_modules('enterprise')) as y(mid)
+  on conflict (tenant_id, module_id) do update set is_enabled = true;
   select id into v_tp from public.tenants where is_platform is true order by created_at limit 1;
   if v_tp is null then
     insert into public.tenants (name, slug, plan, is_platform) values ('PRTCAS', 'prtcas-xt-' || v_tag, 'enterprise', true)
@@ -1631,8 +1637,9 @@ begin
 
   for m in select * from xt_tie order by tbl, cmd, col, parent, types::text loop
     -- A table clients hold no INSERT privilege on at all (payments and invoice_adjustments since
-    -- 20261224220400: written only through record_payment / record_credit_note) has no client insert for its
-    -- tie to refuse; C1 still checks the tie policy is there. (UPDATE ties on columns no client may update are
+    -- 20261224220400: written only through record_payment / record_credit_note; payroll_runs, payroll_entries and
+    -- super_records since 20261225195500, SEC7 part d: written by the server's pay run functions) has no client
+    -- insert for its tie to refuse; C1 still checks the tie policy is there. (UPDATE ties on columns no client may update are
     -- listed exactly below.)
     continue when m.cmd = 'INSERT'
       and not has_any_column_privilege('authenticated', ('public.' || m.tbl)::regclass, 'INSERT')
@@ -1742,7 +1749,9 @@ begin
     end if;
     insert into xt_legit values (m.tbl, m.cmd, m.col, v_legit);
   end loop;
-  if v_noclient is distinct from 'coordinator_billing_entries.client_id, coordinator_billing_entries.invoice_id, coordinator_billing_entries.session_id, coordinator_sessions.client_id, invoice_adjustments.invoice_id, message_threads.client_id, message_threads.shift_id, message_threads.subcontractor_entity_id, payments.invoice_id, secure_messages.thread_id' then
+  -- (SEC7 part d, 20261225195500: the pay run's tables are written by the server only, so their ties have no client
+  -- write left; super_records keeps one client-writable column, batch_id, whose UPDATE tie is still checked above)
+  if v_noclient is distinct from 'coordinator_billing_entries.client_id, coordinator_billing_entries.invoice_id, coordinator_billing_entries.session_id, coordinator_sessions.client_id, invoice_adjustments.invoice_id, message_threads.client_id, message_threads.shift_id, message_threads.subcontractor_entity_id, payments.invoice_id, payroll_entries.employee_id, payroll_entries.payroll_run_id, secure_messages.thread_id, super_records.employee_id, super_records.payroll_entry_id, super_records.payroll_run_id' then
     insert into xt_fail values (format('[G the UPDATE ties on columns no client may update changed: %s]', coalesce(v_noclient, '(none)')));
   end if;
 end $$;
@@ -1901,7 +1910,8 @@ begin
   if v_n_legacy < 100 then
     insert into xt_fail values (format('[T only %s historical-row edits passed]', v_n_legacy));
   end if;
-  if v_noclient is distinct from 'coordinator_billing_entries.user_id, coordinator_sessions.user_id, invoice_adjustments.created_by, message_threads.created_by, secure_messages.sender_id' then
+  -- (payroll_runs: written by the server only since SEC7 part d)
+  if v_noclient is distinct from 'coordinator_billing_entries.user_id, coordinator_sessions.user_id, invoice_adjustments.created_by, message_threads.created_by, payroll_runs.approved_by, payroll_runs.created_by, secure_messages.sender_id' then
     insert into xt_fail values (format('[T the guarded columns no client may update changed: %s]', coalesce(v_noclient, '(none)')));
   end if;
   -- the columns another trigger already holds, so the guard cannot be the one refusing there

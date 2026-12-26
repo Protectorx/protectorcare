@@ -4,17 +4,31 @@
 //            tenant; its active owner/admin manages the subcontractor's own connection, keyed by the entity.
 // The space owner id is what the service-role queue/recorder functions take as their owner argument.
 // deno-lint-ignore-file no-explicit-any
+import { checkTenantWritable } from "../tenant-access.ts";
+
 export type AccountingOwner =
   | { kind: "tenant"; ownerId: string; tenantId: string }
   | { kind: "space"; ownerId: string; entityId: string };
 
-export async function resolveAccountingOwner(admin: any, userId: string): Promise<AccountingOwner | { error: string; status: number }> {
+/** `allowReadOnly`: disconnecting stays possible in the read-only window, so an organisation can revoke the
+ *  provider's access before its data is purged; connecting and syncing do not. */
+export async function resolveAccountingOwner(admin: any, userId: string, opts: { allowReadOnly?: boolean } = {}): Promise<AccountingOwner | { error: string; status: number }> {
   const { data: profile } = await admin.from("profiles").select("tenant_id").eq("id", userId).maybeSingle();
   const tenantId = profile?.tenant_id as string | undefined;
   if (tenantId) {
     const { data: roles } = await admin.from("user_roles").select("role").eq("user_id", userId);
     if (!(roles ?? []).some((r: { role: string }) => ["company_admin", "platform_admin", "manager"].includes(r.role))) {
       return { error: "forbidden", status: 403 };
+    }
+    // SEC6: connecting or syncing changes the organisation's records: not while its subscription has ended (read-only
+    // or closed). Disconnecting is still allowed while read-only (not once closed).
+    if (opts.allowReadOnly) {
+      const { data: readable, error } = await admin.rpc("tenant_read_open", { _tenant_id: tenantId });
+      if (error) return { error: "entitlement_check_failed", status: 500 };
+      if (readable !== true) return { error: "organisation_closed", status: 403 };
+    } else {
+      const writable = await checkTenantWritable(admin, tenantId);
+      if (!writable.ok) return { error: writable.body.error, status: writable.status };
     }
     return { kind: "tenant", ownerId: tenantId, tenantId };
   }

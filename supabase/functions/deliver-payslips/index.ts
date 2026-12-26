@@ -51,6 +51,11 @@ serveWithSentry("deliver-payslips", async (req) => {
   const { data: tenantId } = await admin.rpc("get_user_tenant_id", { _user_id: user.id });
   if (!tenantId) return json({ error: "No tenant" }, 403);
 
+  // Payroll must be switched on, in the plan and paid up (SEC6), before any payroll row is read.
+  const { data: payrollOn, error: entErr } = await admin.rpc("module_active_for_tenant", { _tenant_id: tenantId, _module_id: "payroll" });
+  if (entErr) return json({ error: "entitlement_check_failed" }, 500);
+  if (payrollOn !== true) return json({ error: "module_not_enabled", module: "payroll" }, 403);
+
   let body: { run_id?: string; entry_ids?: unknown; resend?: unknown };
   try { body = await req.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
   const runId = String(body.run_id || "");
@@ -70,7 +75,7 @@ serveWithSentry("deliver-payslips", async (req) => {
 
   const { data: run } = await admin
     .from("payroll_runs")
-    .select("id, tenant_id, run_number, period_start, period_end, status, approved_at")
+    .select("id, tenant_id, run_number, period_start, period_end, status, approved_at, payment_date")
     .eq("id", runId)
     .eq("tenant_id", tenantId)
     .maybeSingle();

@@ -209,6 +209,24 @@ serveWithSentry("agent-engine", async (req) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
+    // AI agents are an Enterprise module (agents, or the ai assistant): switched on, in the plan and paid up (SEC6),
+    // for a signed-in caller and for agent-trigger's scheduled runs alike, before any agent data is read.
+    {
+      const checks = await Promise.all(["agents", "ai"].map((m) =>
+        aiAdmin.rpc("module_active_for_tenant", { _tenant_id: tenantId, _module_id: m })));
+      if (checks.some((c) => c.error)) {
+        return new Response(JSON.stringify({ error: "entitlement_check_failed" }), {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      if (!checks.some((c) => c.data === true)) {
+        return new Response(JSON.stringify({ error: "module_not_enabled", module: "agents" }), {
+          status: 403,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+    }
     void callerUserId; // reserved for future audit logging
     const tenant = await fetchTenantContext(supabase, tenantId);
     const regionBlock = buildRegionBlock(tenant);

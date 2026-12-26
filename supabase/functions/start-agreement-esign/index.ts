@@ -51,6 +51,10 @@ Deno.serve(async (req) => {
         .select("id, tenant_id, legal_name, abn, contact_email, onboarding_status").eq("id", entityId).maybeSingle();
       if (!entity) return json(404, { error: "Entity not found" });
       if (["rejected"].includes(entity.onboarding_status)) return json(400, { error: "Onboarding is closed" });
+      // The envelope is the entity's organisation's: U-Sign switched on, in its plan and paid up (SEC6).
+      const { data: usignOn, error: entErr } = await admin.rpc("module_active_for_tenant", { _tenant_id: entity.tenant_id, _module_id: "usign" });
+      if (entErr) return json(500, { error: "entitlement_check_failed" });
+      if (usignOn !== true) return json(403, { error: "module_not_enabled", module: "usign" });
       const { data: prof } = await admin.from("profiles").select("full_name").eq("id", callerId).maybeSingle();
       const signerName = (prof?.full_name as string | undefined) || entity.legal_name || "Authorised signatory";
       const signerEmail = (entity.contact_email as string | undefined) || "";

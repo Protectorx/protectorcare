@@ -36,6 +36,12 @@ begin
   -- ---- fixtures -----------------------------------------------------------------------------
   insert into public.tenants (name, slug) values ('AMS A', 'ams-a-' || substr(md5(random()::text),1,8)) returning id into v_a;
   insert into public.tenants (name, slug) values ('AMS B', 'ams-b-' || substr(md5(random()::text),1,8)) returning id into v_b;
+  -- SEC6 (20261226060300_module_entitlement_on_data): a module's data needs the module switched on and in the
+  -- plan; these fixtures use paid modules, so their organisations are on Enterprise with every module on.
+  update public.tenants set plan = 'enterprise' where id in (v_a, v_b);
+  insert into public.tenant_modules (tenant_id, module_id, is_enabled)
+  select x.tid, y.mid, true from unnest(array[v_a, v_b]) as x(tid), unnest(public.plan_default_modules('enterprise')) as y(mid)
+  on conflict (tenant_id, module_id) do update set is_enabled = true;
   insert into public.tenant_registrations (tenant_id, program, status, verified_at)
   values (v_a, 'ndis', 'registered', now()), (v_b, 'ndis', 'registered', now());
 
@@ -111,13 +117,18 @@ begin
     get diagnostics v_n = row_count;
     if v_n <> 0 then fails := fails || coalesce('[W3 non-staff deleted an invoice] ', '[audit_money_security_regression.sql:112 failure (message had a NULL part)]'); end if;
 
-    update public.payroll_runs set status = 'paid', approved_at = now() where id = v_run;
-    get diagnostics v_n = row_count;
-    if v_n <> 0 then fails := fails || coalesce('[W4 non-staff approved/paid a payroll run] ', '[audit_money_security_regression.sql:116 failure (message had a NULL part)]'); end if;
+    -- (since SEC7 part d no client writes runs or entries at all: refused outright, or no row)
+    begin
+      update public.payroll_runs set status = 'paid', approved_at = now() where id = v_run;
+      get diagnostics v_n = row_count;
+      if v_n <> 0 then fails := fails || coalesce('[W4 non-staff approved/paid a payroll run] ', '[audit_money_security_regression.sql:116 failure (message had a NULL part)]'); end if;
+    exception when insufficient_privilege then null; end;
 
-    update public.payroll_entries set gross_pay = 99999, net_pay = 99999 where id = v_pe;
-    get diagnostics v_n = row_count;
-    if v_n <> 0 then fails := fails || coalesce('[W5 non-staff raised their own pay] ', '[audit_money_security_regression.sql:120 failure (message had a NULL part)]'); end if;
+    begin
+      update public.payroll_entries set gross_pay = 99999, net_pay = 99999 where id = v_pe;
+      get diagnostics v_n = row_count;
+      if v_n <> 0 then fails := fails || coalesce('[W5 non-staff raised their own pay] ', '[audit_money_security_regression.sql:120 failure (message had a NULL part)]'); end if;
+    exception when insufficient_privilege then null; end;
 
     begin
       insert into public.payments (tenant_id, invoice_id, amount, method) values (v_a, v_inv, 100, 'cash');
@@ -154,9 +165,14 @@ begin
     insert into public.invoices (tenant_id, invoice_number, status, subtotal, tax_amount, total, source_type)
     values (v_a, 'AMS-MGR-1', 'draft', 5, 0, 5, 'manual');
   exception when others then fails := fails || coalesce('[W11 manager could not create an invoice: ' || sqlerrm || '] ', '[audit_money_security_regression.sql:156 failure (message had a NULL part)]'); end;
-  update public.payroll_runs set notes = 'reviewed' where id = v_run;
-  get diagnostics v_n = row_count;
-  if v_n <> 1 then fails := fails || coalesce('[W12 manager could not update a payroll run] ', '[audit_money_security_regression.sql:159 failure (message had a NULL part)]'); end if;
+  -- a manager changes a run through the server's functions (SEC7 part d), never by writing it
+  begin
+    perform public.set_payroll_run_notes(v_run, 'reviewed');
+  exception when others then fails := fails || coalesce('[W12 manager could not set a payroll run''s notes: ' || sqlerrm || '] ', '[audit_money_security_regression.sql:159 failure (message had a NULL part)]'); end;
+  begin
+    update public.payroll_runs set notes = 'reviewed again' where id = v_run;
+    fails := fails || coalesce('[W12b manager wrote a payroll run directly] ', '[audit_money_security_regression.sql:159 failure (message had a NULL part)]');
+  exception when insufficient_privilege then null; end;
   begin
     insert into public.ip_allowlists (tenant_id, ip_address) values (v_a, '203.0.113.10');
     fails := fails || coalesce('[W13 manager added an IP allowlist entry (admin only)] ', '[audit_money_security_regression.sql:162 failure (message had a NULL part)]');

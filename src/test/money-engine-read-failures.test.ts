@@ -78,7 +78,7 @@ describe("payroll run", () => {
     const { generateSchadsPayrollRun } = await import("@/lib/payroll-engine");
     queue("client_attendance", ok([careRow]));
     queue("sleepover_periods", fail());
-    await expect(generateSchadsPayrollRun("t", "u", "2026-10-20", "2026-10-26", { allowLegacyRates: true }))
+    await expect(generateSchadsPayrollRun("t", "u", "2026-10-20", "2026-10-26", { allowLegacyRates: true, dryRun: true }))
       .rejects.toThrow(/sleepover active periods/);
     expect(state.calls.some((c) => c.startsWith("payroll_runs.insert"))).toBe(false);
   });
@@ -87,7 +87,7 @@ describe("payroll run", () => {
     const { generateSchadsPayrollRun } = await import("@/lib/payroll-engine");
     queue("client_attendance", ok([{ ...careRow, client_shifts: { is_sleepover: false, is_broken_shift: false } }]));
     queue("employees", fail());
-    await expect(generateSchadsPayrollRun("t", "u", "2026-10-20", "2026-10-26", { allowLegacyRates: true }))
+    await expect(generateSchadsPayrollRun("t", "u", "2026-10-20", "2026-10-26", { allowLegacyRates: true, dryRun: true }))
       .rejects.toThrow(/paid by their subcontractor/);
     expect(state.calls.some((c) => c.startsWith("payroll_runs.insert"))).toBe(false);
   });
@@ -96,24 +96,12 @@ describe("payroll run", () => {
     const { generateSchadsPayrollRun } = await import("@/lib/payroll-engine");
     queue("client_attendance", ok([{ ...careRow, client_shifts: { is_sleepover: false, is_broken_shift: false } }]));
     queue("tenants", fail());
-    await expect(generateSchadsPayrollRun("t", "u", "2026-10-20", "2026-10-26", { allowLegacyRates: true }))
+    await expect(generateSchadsPayrollRun("t", "u", "2026-10-20", "2026-10-26", { allowLegacyRates: true, dryRun: true }))
       .rejects.toThrow(/timezone/);
   });
 });
 
-describe("travel reimbursements", () => {
-  it("does not hand back a total it couldn't link to the run (it would be paid twice)", async () => {
-    const { addKmToPayroll } = await import("@/lib/km-reimbursement");
-    queue("km_reimbursements", ok([{ id: "k1", total_amount: 40 }, { id: "k2", total_amount: 12.5 }]), fail());
-    await expect(addKmToPayroll("t", "run-1", "emp-1")).rejects.toThrow(/link the travel reimbursements/);
-  });
-
-  it("returns the total once the claims are linked", async () => {
-    const { addKmToPayroll } = await import("@/lib/km-reimbursement");
-    queue("km_reimbursements", ok([{ id: "k1", total_amount: 40 }, { id: "k2", total_amount: 12.5 }]), ok(null));
-    await expect(addKmToPayroll("t", "run-1", "emp-1")).resolves.toBe(52.5);
-  });
-});
+// (travel claims are folded into a run by the server: generate_payroll_run, SEC7 part d)
 
 describe("SCHADS award resolution", () => {
   it("does not fall back to the employee record when the confirmed mapping can't be read", async () => {
