@@ -38,6 +38,11 @@
 //!   the organisation. The edge function read them from `compliance_business_profiles`, which is kept per email
 //!   address (it belongs to the compliance-pack purchase), so its lookup always failed: it answered both as
 //!   null and never showed verified credentials.
+//! - An organisation whose access has ended (SEC6: its subscription lapsed and its 30-day read-only window is over,
+//!   `tenant_access_state` closed) is refused on every route, 403 `organisation_closed`, and its client gets no new
+//!   token (`issue_api_token`). In the read-only window reads go on, but a booking is refused, 403
+//!   `organisation_read_only`, sandbox or not (Q57). The edge function now does the same; before, both served
+//!   every state.
 
 use crate::AppState;
 use crate::net::ClientIp;
@@ -57,6 +62,9 @@ const RATE_LIMIT_PER_MINUTE: i64 = 60;
 const TOKEN_REQUESTS_PER_MINUTE: i32 = 30;
 const KNOWN_ROUTES: &str = "Known routes: POST /v1/oauth/token, GET /v1/provider, GET /v1/shifts, GET /v1/claims, GET /v1/participants, POST /v1/bookings";
 const MAX_TEXT: usize = 500;
+const CLOSED_DETAIL: &str = "the organisation's access has ended: its subscription lapsed and its read-only period is over. It returns if the organisation renews";
+const READ_ONLY_DETAIL: &str =
+    "the organisation's subscription has ended, so its records can be read but not changed until it renews";
 
 /// An RFC 7807 problem document.
 fn problem(status: StatusCode, title: &str, detail: Option<&str>) -> Response {
@@ -95,6 +103,26 @@ struct Client {
     id: Uuid,
     scopes: Vec<String>,
     sandbox: bool,
+    access: Access,
+}
+
+/// The organisation's access when the token was checked (SEC6, `tenant_access_state`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Access {
+    Open,
+    ReadOnly,
+    Closed,
+}
+
+impl Access {
+    /// Anything but `open` or `read_only`, or no answer, is closed: the check fails closed.
+    fn from_state(state: Option<&str>) -> Access {
+        match state {
+            Some("open") => Access::Open,
+            Some("read_only") => Access::ReadOnly,
+            _ => Access::Closed,
+        }
+    }
 }
 
 // ---- cursors ----------------------------------------------------------------------------------------------------
@@ -226,6 +254,10 @@ async fn route(
     headers: &HeaderMap,
     body: &Bytes,
 ) -> Response {
+    // SEC6 (Q57): once the organisation's read-only window has ended, nothing is served
+    if client.access == Access::Closed {
+        return problem(StatusCode::FORBIDDEN, "organisation_closed", Some(CLOSED_DETAIL));
+    }
     let need = |scope: &str| -> Option<Response> {
         (!client.scopes.iter().any(|s| s == scope)).then(|| {
             problem(
@@ -310,6 +342,9 @@ async fn token(state: &AppState, ip: &ClientIp, body: &Bytes) -> Response {
                 .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
             response
         }
+        Ok(Some(issued)) if issued.get("error").and_then(Value::as_str) == Some("organisation_closed") => {
+            problem(StatusCode::FORBIDDEN, "organisation_closed", Some(CLOSED_DETAIL))
+        }
         Ok(Some(issued)) if issued.get("error").is_some() || issued.get("access_token").is_none() => problem(
             StatusCode::UNAUTHORIZED,
             "invalid_client",
@@ -326,7 +361,6 @@ async fn resolve(state: &AppState, bearer: &str) -> Result<Option<Client>, sqlx:
         .bind(bearer)
         .fetch_one(&mut *tx)
         .await?;
-    tx.rollback().await?;
     let Some(r) = resolved.filter(|r| !r.is_null()) else {
         return Ok(None);
     };
@@ -334,6 +368,11 @@ async fn resolve(state: &AppState, bearer: &str) -> Result<Option<Client>, sqlx:
     let (Some(tenant), Some(id)) = (id("tenant_id"), id("api_client_id")) else {
         return Ok(None);
     };
+    let (state,): (Option<String>,) = sqlx::query_as("select public.tenant_access_state($1)")
+        .bind(tenant)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.rollback().await?;
     Ok(Some(Client {
         tenant,
         id,
@@ -343,6 +382,7 @@ async fn resolve(state: &AppState, bearer: &str) -> Result<Option<Client>, sqlx:
             .map(|s| s.iter().filter_map(Value::as_str).map(str::to_string).collect())
             .unwrap_or_default(),
         sandbox: r.get("sandbox").and_then(Value::as_bool).unwrap_or(false),
+        access: Access::from_state(state.as_deref()),
     }))
 }
 
@@ -609,6 +649,20 @@ async fn bookings(
             .insert("idempotent-replay", HeaderValue::from_static("true"));
         return Ok(response);
     }
+    // SEC6 (Q57): a booking is a write, so none while the organisation is not open. Asked in the booking's own
+    // transaction, so a lapse after the token was checked is still caught; a sandbox gets the answer the real call
+    // would. Nothing is recorded under the key, so it can be sent again after the organisation renews.
+    let (open,): (Option<bool>,) = sqlx::query_as("select public.tenant_access_open($1)")
+        .bind(client.tenant)
+        .fetch_one(&mut *tx)
+        .await?;
+    if open != Some(true) {
+        return Ok(problem(
+            StatusCode::FORBIDDEN,
+            "organisation_read_only",
+            Some(READ_ONLY_DETAIL),
+        ));
+    }
 
     let body: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     let record = match booking_record(client, &body) {
@@ -761,4 +815,18 @@ fn booking_record(client: &Client, body: &Value) -> Result<Booking, Response> {
         funding_item: optional_text(body, "funding_item", MAX_TEXT)?.filter(|f| !f.is_empty()),
         escort_requested: body.get("escort_requested") != Some(&Value::Bool(false)),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Access;
+
+    #[test]
+    fn only_open_and_read_only_are_not_closed() {
+        assert_eq!(Access::from_state(Some("open")), Access::Open);
+        assert_eq!(Access::from_state(Some("read_only")), Access::ReadOnly);
+        for state in [Some("closed"), Some("OPEN"), Some(""), Some("unknown"), None] {
+            assert_eq!(Access::from_state(state), Access::Closed, "{state:?}");
+        }
+    }
 }
