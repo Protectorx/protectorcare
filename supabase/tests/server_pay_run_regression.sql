@@ -36,7 +36,8 @@
 --   F  Q65: a manager (not for their own record, with a reason, audited) records the real check-out of another worker's
 --      open record, or one closed with no hours, care or HR, or voids it; a sleepover period's end; an HR check-out more
 --      than 16 hours after the check-in is refused; the pay run lists a closed record with no hours and an open sleepover
---      period for review, naming the record; a manual entry inside a run that is no longer a draft is not approved
+--      period for review, naming the record; a manual entry inside a run that is no longer a draft is not approved;
+--      (Q65B) a sleepover period's end is capped at the shift's end and refused over another period on the shift
 
 \set ON_ERROR_STOP on
 begin;
@@ -897,8 +898,6 @@ begin
   -- fixed: the period's end (not by the worker), the record's hours; then nothing is listed
   v_txt := pg_temp.try_as(v_emp_u, format('select public.record_sleepover_period_end(%L, %L, %L)', v_sp, ((v_f0 + 6) + time '02:45') at time zone v_tz, 'Forgot to end it'));
   if v_txt not like 'forbidden%' then fails := fails || coalesce('[F5 the worker ended a period: ' || v_txt || '] ', '[F5 failure (message had a NULL part)]'); end if;
-  v_txt := pg_temp.try_as(v_mgr1, format('select public.record_sleepover_period_end(%L, %L, %L)', v_sp, ((v_f0 + 6) + time '15:30') at time zone v_tz, 'Forgot to end it; confirmed'));
-  if v_txt not like 'sleepover_period_end_invalid%' then fails := fails || coalesce('[F5 a period ended 13 hours after it began: ' || v_txt || '] ', '[F5 failure (message had a NULL part)]'); end if;
   v_txt := pg_temp.try_as(v_mgr1, format('select public.record_sleepover_period_end(%L, %L, %L)', v_sp, ((v_f0 + 6) + time '02:45') at time zone v_tz, 'Forgot to end it; confirmed'));
   v_err_text := pg_temp.try_as(v_mgr1, format('select public.fix_attendance_record(%L, %L, %L, %L, %L, %s)', 'care', v_a4, 'check_out', 'Hours were not recorded', ((v_f0 + 4) + time '12:00') at time zone v_tz, 3));
   perform pg_temp.as_login(v_mgr1);
@@ -909,6 +908,48 @@ begin
      or (select count(*) from public.audit_logs where entity_id = v_sp and action = 'sleepover_period_end_recorded') <> 1 then
     fails := fails || coalesce(format('[F5 fixed (%s / %s), still listed: %s] ', v_txt, v_err_text, c->'entries'), '[F5 failure (message had a NULL part)]');
   end if;
+  -- F7 Q65B: a manager's end of a sleepover period stays within the shift, and overlaps no other period on it
+  -- (a) an end after the shift's end (07:00) is recorded at the shift's end
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, is_sleepover)
+  values (v_t, v_c, v_e1, v_f0 + 8, '22:00', '07:00', 'scheduled', true) returning id into v_s;
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts)
+  values (v_t, v_s, v_e1, ((v_f0 + 9) + time '05:00') at time zone v_tz) returning id into v_sp;
+  perform pg_temp.as_login(v_mgr1);
+  r := public.record_sleepover_period_end(v_sp, ((v_f0 + 9) + time '16:00') at time zone v_tz, 'Forgot to end it');
+  perform pg_temp.as_owner();
+  if (r->>'end_ts')::timestamptz is distinct from ((v_f0 + 9) + time '07:00') at time zone v_tz
+     or (select end_ts from public.sleepover_periods where id = v_sp) is distinct from ((v_f0 + 9) + time '07:00') at time zone v_tz then
+    fails := fails || coalesce(format('[F7a an end after the shift was not capped at its end: %s] ', r), '[F7a failure (message had a NULL part)]');
+  end if;
+  -- (b) an end that overlaps an open period on the shift is refused
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts)
+  values (v_t, v_s, v_e1, ((v_f0 + 9) + time '04:00') at time zone v_tz) returning id into v_sp;
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts)
+  values (v_t, v_s, v_e1, ((v_f0 + 9) + time '04:20') at time zone v_tz);
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.record_sleepover_period_end(%L, %L, %L)', v_sp, ((v_f0 + 9) + time '04:30') at time zone v_tz, 'Forgot to end it'));
+  if v_txt not like 'sleepover_period_overlaps%' then fails := fails || coalesce('[F7b an end over an open period: ' || v_txt || '] ', '[F7b failure (message had a NULL part)]'); end if;
+  -- (c) and one that overlaps a closed period; an end before it is recorded
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, is_sleepover)
+  values (v_t, v_c, v_e1, v_f0 + 10, '22:00', '07:00', 'scheduled', true) returning id into v_s;
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts)
+  values (v_t, v_s, v_e1, ((v_f0 + 11) + time '01:00') at time zone v_tz) returning id into v_sp;
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts, end_ts)
+  values (v_t, v_s, v_e1, ((v_f0 + 11) + time '01:30') at time zone v_tz, ((v_f0 + 11) + time '02:30') at time zone v_tz);
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.record_sleepover_period_end(%L, %L, %L)', v_sp, ((v_f0 + 11) + time '02:00') at time zone v_tz, 'Forgot to end it'));
+  v_err_text := pg_temp.try_as(v_mgr1, format('select public.record_sleepover_period_end(%L, %L, %L)', v_sp, ((v_f0 + 11) + time '01:20') at time zone v_tz, 'Forgot to end it'));
+  if v_txt not like 'sleepover_period_overlaps%' or v_err_text <> '' then
+    fails := fails || coalesce(format('[F7c an end over a closed period (%s), one before it (%s)] ', v_txt, v_err_text), '[F7c failure (message had a NULL part)]');
+  end if;
+  -- (d) a stale open period that a closed correction already covers cannot be closed: its time is not paid twice
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts, end_ts)
+  values (v_t, v_s, v_e1, ((v_f0 + 11) + time '03:00') at time zone v_tz, ((v_f0 + 11) + time '04:30') at time zone v_tz);
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts)
+  values (v_t, v_s, v_e1, ((v_f0 + 11) + time '03:30') at time zone v_tz) returning id into v_sp;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.record_sleepover_period_end(%L, %L, %L)', v_sp, ((v_f0 + 11) + time '03:45') at time zone v_tz, 'Forgot to end it'));
+  if v_txt not like 'sleepover_period_overlaps%' or (select end_ts from public.sleepover_periods where id = v_sp) is not null then
+    fails := fails || coalesce('[F7d a stale open period already covered was closed: ' || v_txt || '] ', '[F7d failure (message had a NULL part)]');
+  end if;
+
   -- F6 a manual entry inside a paid run's window for a worker that run pays is not approved (their entry is corrected);
   -- one for a worker with no entry in it is approved, the audit row naming the run
   insert into public.timesheet_manual_entries (tenant_id, employee_id, work_date, start_time, end_time, hours, client_id, status)
