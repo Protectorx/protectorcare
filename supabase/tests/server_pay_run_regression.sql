@@ -69,7 +69,7 @@ declare
   v_emp_u uuid := gen_random_uuid(); v_aud uuid := gen_random_uuid(); v_other uuid := gen_random_uuid();
   v_e1 uuid; v_e0 uuid; v_ea uuid; v_c uuid; v_s uuid; v_tz text; v_d date; v_p0 date; v_p1 date; v_today date; v_plan date;
   v_run uuid; v_run2 uuid; v_run3 uuid; v_run4 uuid; v_run5 uuid; v_jun1 uuid; v_jun2 uuid; v_item uuid; v_item2 uuid; v_km uuid; v_km_amt numeric; v_leave uuid; v_batch uuid; v_batch2 uuid; v_batch3 uuid;
-  r jsonb; c jsonb; v_n int; v_txt text; v_err_text text; v_pe uuid; v_case int; v_q0 date; v_run6 uuid; v_run7 uuid; v_w0 date; v_sac numeric; v_f0 date; v_a1 uuid; v_a2 uuid; v_a3 uuid; v_a4 uuid; v_sp uuid; v_me uuid;
+  r jsonb; c jsonb; v_n int; v_txt text; v_err_text text; v_pe uuid; v_case int; v_q0 date; v_run6 uuid; v_run7 uuid; v_w0 date; v_sac numeric; v_f0 date; v_a1 uuid; v_a2 uuid; v_a3 uuid; v_a4 uuid; v_a5 uuid; v_sp uuid; v_me uuid;
   fails text := '';
 begin
   -- ---- fixtures (as the owner) ----------------------------------------------------------------------------------
@@ -787,10 +787,13 @@ begin
       (2, format('select public.fix_attendance_record(%L, %L, %L, %L, %L)', 'care', v_a1, 'check_out', 'oops', ((v_f0 + 1) + time '17:00') at time zone v_tz), 'attendance_fix_reason_required%'),
       (3, format('select public.fix_attendance_record(%L, %L, %L, %L, %L)', 'care', v_a1, 'check_out', 'Forgot to check out', now() + interval '1 hour'), 'attendance_check_out_invalid%'),
       (4, format('select public.fix_attendance_record(%L, %L, %L, %L, %L)', 'hr', v_a2, 'check_out', 'Forgot to check out', ((v_f0 + 2) + time '09:00') at time zone v_tz + interval '20 hours'), 'attendance_too_long%'),
-      (5, format('select public.fix_attendance_record(%L, %L, %L, %L, %L)', 'care', v_a1, 'check_out', 'Forgot to check out', ((v_f0 + 1) + time '08:00') at time zone v_tz), 'attendance_check_out_invalid%')
+      (5, format('select public.fix_attendance_record(%L, %L, %L, %L, %L)', 'care', v_a1, 'check_out', 'Forgot to check out', ((v_f0 + 1) + time '08:00') at time zone v_tz), 'attendance_check_out_invalid%'),
+      (6, format('select public.fix_attendance_record(%L, %L, %L, %L, %L)', 'care', v_a1, 'check_out', 'Forgot to check out', ((v_f0 + 1) + time '17:00') at time zone v_tz), 'auditor_read_only%'),
+      (7, format('select public.fix_attendance_record(%L, %L, %L, %L, %L)', 'care', v_a1, 'check_out', 'Forgot to check out', ((v_f0 + 1) + time '17:00') at time zone v_tz), 'attendance record not found'),
+      (8, format('select public.fix_attendance_record(%L, %L, %L, %L, %L, %s)', 'hr', v_a2, 'check_out', 'Forgot to check out', ((v_f0 + 2) + time '09:00') at time zone v_tz + interval '25 hours', 20), 'attendance_too_long%')
     ) as x(i, q, want)
   loop
-    v_txt := pg_temp.try_as(CASE WHEN v_n = 1 THEN v_admin ELSE v_mgr1 END, v_txt) || ' <want ' || v_err_text || '>';
+    v_txt := pg_temp.try_as(CASE v_n WHEN 1 THEN v_admin WHEN 6 THEN v_aud WHEN 7 THEN v_other ELSE v_mgr1 END, v_txt) || ' <want ' || v_err_text || '>';
     if split_part(v_txt, ' <want ', 1) not like v_err_text then
       fails := fails || coalesce(format('[F1 %s a fix that should be refused: %s] ', v_n, v_txt), '[F1 failure (message had a NULL part)]');
     end if;
@@ -817,11 +820,30 @@ begin
   -- then voided by another manager)
   v_txt := pg_temp.try_as(v_mgr1, format('update public.attendances set check_out = check_in + interval %L, worked_hours = 500 where id = %L', '21 days', v_a3));
   if v_txt not like 'attendance_too_long%' then fails := fails || coalesce('[F4 a 21-day HR check-out: ' || v_txt || '] ', '[F4 failure (message had a NULL part)]'); end if;
-  begin
-    update public.attendances set check_out = check_in + interval '17 hours' where id = v_a3;
-    fails := fails || coalesce('[F4 a 17-hour HR check-out written by the owner] ', '[F4 failure (message had a NULL part)]');
-  exception when check_violation then null;
-  end;
+  -- a longer HR day, by a manager stating the hours (up to 24 hours)
+  insert into public.attendances (tenant_id, employee_id, check_in) values (v_t, v_e0, ((v_f0 + 3) + time '06:00') at time zone v_tz) returning id into v_a5;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.fix_attendance_record(%L, %L, %L, %L, %L, %s)', 'hr', v_a5, 'check_out', 'A double shift, confirmed', ((v_f0 + 3) + time '06:00') at time zone v_tz + interval '20 hours', 18));
+  if v_txt <> '' or (select worked_hours from public.attendances where id = v_a5) is distinct from 18 then
+    fails := fails || coalesce('[F4 a 20-hour HR day with the hours stated: ' || v_txt || '] ', '[F4 failure (message had a NULL part)]');
+  end if;
+  -- a care record with no shift has no roster to cap it: the same limit; a locked one is not voided
+  insert into public.client_attendance (tenant_id, client_id, employee_id, check_in) values (v_t, v_c, v_e0, ((v_f0 + 7) + time '09:00') at time zone v_tz) returning id into v_a5;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.fix_attendance_record(%L, %L, %L, %L, %L)', 'care', v_a5, 'check_out', 'Forgot to check out', ((v_f0 + 7) + time '09:00') at time zone v_tz + interval '30 days'));
+  if v_txt not like 'attendance_too_long%' then fails := fails || coalesce('[F4 a 30-day care record with no shift: ' || v_txt || '] ', '[F4 failure (message had a NULL part)]'); end if;
+  update public.client_attendance set is_locked = true where id = v_a5;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.fix_attendance_record(%L, %L, %L, %L)', 'care', v_a5, 'void', 'Entered by mistake'));
+  if v_txt not like 'attendance_locked%' then fails := fails || coalesce('[F4 a locked record voided: ' || v_txt || '] ', '[F4 failure (message had a NULL part)]'); end if;
+  delete from public.client_attendance where id = v_a5;
+  -- a record inside a paid run's window: fixed, and the answer names the run whose entry is corrected for it
+  insert into public.client_attendance (tenant_id, client_id, employee_id, check_in) values (v_t, v_c, v_e1, ((v_p0 + 4) + time '07:00') at time zone v_tz) returning id into v_a5;
+  perform pg_temp.as_login(v_mgr1);
+  r := public.fix_attendance_record('care', v_a5, 'check_out', 'Forgot to check out', ((v_p0 + 4) + time '08:00') at time zone v_tz);
+  perform pg_temp.as_owner();
+  if r->>'in_closed_run' is distinct from 'PAY-0043 (paid)' then fails := fails || coalesce(format('[F4 a fix inside a paid run: %s] ', r), '[F4 failure (message had a NULL part)]'); end if;
+  delete from public.client_attendance where id = v_a5;
+  -- the new audit actions are the server's: a login cannot write one
+  v_txt := pg_temp.try_as(v_mgr1, format('insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id) values (%L, %L, %L, %L, %L)', v_t, v_mgr1, 'attendance_voided', 'attendance', v_a3));
+  if v_txt = '' then fails := fails || coalesce('[F4 a login forged an attendance_voided audit row] ', '[F4 failure (message had a NULL part)]'); end if;
   v_txt := pg_temp.try_as(v_mgr1, format('select public.fix_attendance_record(%L, %L, %L, %L)', 'hr', v_a3, 'void', 'Checked in by mistake'));
   if v_txt <> '' or exists (select 1 from public.attendances where id = v_a3)
      or (select count(*) from public.audit_logs where entity_id = v_a3 and action = 'attendance_voided' and old_data->>'id' = v_a3::text) <> 1 then
@@ -863,15 +885,23 @@ begin
      or (select count(*) from public.audit_logs where entity_id = v_sp and action = 'sleepover_period_end_recorded') <> 1 then
     fails := fails || coalesce(format('[F5 fixed (%s / %s), still listed: %s] ', v_txt, v_err_text, c->'entries'), '[F5 failure (message had a NULL part)]');
   end if;
-  -- F6 a manual entry inside a paid run's window is not approved; one outside it is
+  -- F6 a manual entry inside a paid run's window for a worker that run pays is not approved (their entry is corrected);
+  -- one for a worker with no entry in it is approved, the audit row naming the run
   insert into public.timesheet_manual_entries (tenant_id, employee_id, work_date, start_time, end_time, hours, client_id, status)
-  values (v_t, v_e0, v_p0 + 5, '09:00', '12:00', 3, v_c, 'pending') returning id into v_me;
+  values (v_t, v_e1, v_p0 + 5, '09:00', '12:00', 3, v_c, 'pending') returning id into v_me;
   v_txt := pg_temp.try_as(v_mgr1, format('select public.review_manual_timesheet(%L, true)', v_me));
-  if v_txt not like 'manual_entry_in_closed_run: % is in pay run PAY-0043 (paid)%' or exists (select 1 from public.client_attendance where employee_id = v_e0 and check_in = ((v_p0 + 5) + time '09:00') at time zone v_tz) then
+  if v_txt not like 'manual_entry_in_closed_run: % is in pay run PAY-0043 (paid)%' or exists (select 1 from public.client_attendance where employee_id = v_e1 and check_in = ((v_p0 + 5) + time '09:00') at time zone v_tz) then
     fails := fails || coalesce('[F6 a manual entry in a paid run: ' || v_txt || '] ', '[F6 failure (message had a NULL part)]');
   end if;
   v_txt := pg_temp.try_as(v_mgr1, format('select public.review_manual_timesheet(%L, false, null, %L)', v_me, 'Paid by a correction of PAY-0043 instead'));
   if v_txt <> '' then fails := fails || coalesce('[F6 the manual entry could not be declined: ' || v_txt || '] ', '[F6 failure (message had a NULL part)]'); end if;
+  insert into public.timesheet_manual_entries (tenant_id, employee_id, work_date, start_time, end_time, hours, client_id, status)
+  values (v_t, v_e0, v_p0 + 5, '13:00', '15:00', 2, v_c, 'pending') returning id into v_me;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.review_manual_timesheet(%L, true)', v_me));
+  if v_txt <> '' or (select count(*) from public.audit_logs where entity_id = v_me and action = 'manual_timesheet_approved'
+                       and new_data->>'inside_closed_run' = 'PAY-0043') <> 1 then
+    fails := fails || coalesce('[F6 a manual entry for a worker the run does not pay: ' || v_txt || '] ', '[F6 failure (message had a NULL part)]');
+  end if;
 
   -- ==============================================================================================================
   -- G: grants and the audit names

@@ -124,4 +124,12 @@ describe("the pay run through the server", () => {
     await recordSleepoverPeriodEnd("p1", "2026-12-27T15:45:00.000Z", "Forgot to end it");
     expect(st.rpc).toHaveBeenCalledWith("record_sleepover_period_end", { _period_id: "p1", _end_ts: "2026-12-27T15:45:00.000Z", _reason: "Forgot to end it" });
   });
+
+  it("reads the typed check-out as the organisation's time, whatever the browser's zone (Q65)", async () => {
+    const { localInputToIso } = await import("@/components/payroll/AttendanceFixDialog");
+    expect(localInputToIso("2026-12-27T17:30", "Australia/Sydney")).toBe("2026-12-27T06:30:00.000Z"); // AEDT, +11
+    expect(localInputToIso("2026-07-01T09:00", "Australia/Sydney")).toBe("2026-06-30T23:00:00.000Z"); // AEST, +10
+    expect(localInputToIso("2026-12-27T17:30", "Australia/Perth")).toBe("2026-12-27T09:30:00.000Z");  // AWST, +8
+    expect(localInputToIso("", "Australia/Sydney")).toBeNull();
+  });
 });

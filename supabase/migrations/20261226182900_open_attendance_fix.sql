@@ -3,10 +3,14 @@
 --
 -- 1. fix_attendance_record (staff, not for their own record, audited, with a reason): records the real check-out time
 --    (and hours) of another worker's open record, care or HR, or of one closed with no hours; or voids such a record
---    entered by mistake. The record's own triggers still run (Q35's banning checks, the roster cap on care hours).
+--    entered by mistake. The record's own triggers still run: the roster cap on care hours, and Q35's banning checks
+--    as they apply to a change of check-out (one that adds a barred day is refused). A record with no rostered hours
+--    (HR, or care with no shift) takes at most 16 hours, or up to 24 when the manager states the hours; a locked care
+--    record is not voided. When the time is inside a pay run that is no longer a draft, the answer says so
+--    (in_closed_run): that run's entry is corrected for it.
 --    record_sleepover_period_end does the same for an active period of a sleepover night with no end.
--- 2. HR attendance: a check-out more than 16 hours after the check-in is refused (attendance_too_long), whoever writes
---    it. The Attendances page's Check Out recorded now and paid the whole time since the check-in: on a record left open
+-- 2. HR attendance: a check-out more than 16 hours after the check-in, written through the API, is refused
+--    (attendance_too_long); a manager records a longer one with fix_attendance_record. The Attendances page's Check Out recorded now and paid the whole time since the check-in: on a record left open
 --    three weeks, about 500 hours. A manager records the real time instead (fix_attendance_record).
 -- 3. The pay run lists for review, so it is not approved until they are fixed:
 --      a closed record with no hours (none recorded, or none though time passed between check-in and check-out) that is
@@ -16,8 +20,11 @@
 --    review_manual_timesheet now reads payroll_runs (a payroll table), so SEC6's C8 probe lists it.
 --    Each review item names the record (attendance_id and source, or sleepover_period_id) for the Payroll page.
 -- 4. review_manual_timesheet refuses to approve a manual time entry whose time is in the window of a run that is no
---    longer a draft: the next run starts where that run stopped, so the time would never be paid. The manager corrects
---    that run's entry instead (correct_payroll_entry), and declines the manual entry.
+--    longer a draft and pays the worker: the next run starts where that run stopped, so the time would never be paid.
+--    The manager corrects that run's entry instead (correct_payroll_entry), and declines the manual entry. A worker
+--    with no entry in that run (or paid by a subcontractor) has no entry to correct: the entry is approved, and the
+--    audit row names the run, for the pay to be made outside it.
+-- The three new audit actions are written by these functions only (audit_server_only_actions).
 --
 -- Patched in place on the live definitions (Q53's 20261226152100 for the pay run's compute and lock; 20261029130000
 -- for review_manual_timesheet): LF-normalised, each text found exactly once, skipped when applied. SEC7d's server-side
@@ -29,7 +36,7 @@ returns jsonb language plpgsql volatile security definer set search_path to 'pub
 declare
   v_uid uuid := auth.uid(); v_tenant uuid; v_reason text := btrim(coalesce(_reason, ''));
   v_old jsonb; v_new jsonb; v_emp uuid; v_in timestamptz; v_out timestamptz; v_hours numeric; v_held boolean := false;
-  v_elapsed numeric;
+  v_elapsed numeric; v_locked boolean := false; v_rostered numeric; v_closed text;
 begin
   if v_uid is null then raise exception 'unauthenticated' using errcode = '28000'; end if;
   if public.current_user_is_auditor() then
@@ -46,8 +53,9 @@ begin
     raise exception 'attendance_fix_reason_required: say why (at least 5 characters)' using errcode = 'check_violation';
   end if;
   if _source = 'care' then
-    select to_jsonb(a), a.employee_id, a.check_in, a.check_out, a.worked_hours, coalesce(a.clock_times_held, false)
-      into v_old, v_emp, v_in, v_out, v_hours, v_held
+    select to_jsonb(a), a.employee_id, a.check_in, a.check_out, a.worked_hours, coalesce(a.clock_times_held, false),
+           coalesce(a.is_locked, false), (select b.rostered_hours from public._shift_bounds(a.shift_id) b where a.shift_id is not null)
+      into v_old, v_emp, v_in, v_out, v_hours, v_held, v_locked, v_rostered
       from public.client_attendance a where a.id = _id and a.tenant_id = v_tenant for update;
   else
     select to_jsonb(a), a.employee_id, a.check_in, a.check_out, a.worked_hours
@@ -67,6 +75,9 @@ begin
       using errcode = 'check_violation';
   end if;
   if _action = 'void' then
+    if v_locked then
+      raise exception 'attendance_locked: this record is locked (its timesheet or billing is final); it is not voided' using errcode = 'check_violation';
+    end if;
     if _source = 'care' then delete from public.client_attendance where id = _id;
     else delete from public.attendances where id = _id; end if;
   else
@@ -75,8 +86,10 @@ begin
         using errcode = 'check_violation';
     end if;
     v_elapsed := round((extract(epoch from (_check_out - v_in)) / 3600.0)::numeric, 2);
-    if _source = 'hr' and v_elapsed > 16 then
-      raise exception 'attendance_too_long: a check-out % hours after the check-in is not a day''s work: check the time', v_elapsed
+    -- no roster to cap the hours (HR, or care with no rostered shift): at most 16 hours, or 24 when the hours are stated
+    if (_source = 'hr' or coalesce(v_rostered, 0) <= 0)
+       and (v_elapsed > 24 or (v_elapsed > 16 and _worked_hours is null)) then
+      raise exception 'attendance_too_long: a check-out % hours after the check-in: check the time (up to 24 hours when you also enter the hours worked)', v_elapsed
         using errcode = 'check_violation';
     end if;
     v_hours := coalesce(_worked_hours, v_elapsed);
@@ -98,7 +111,14 @@ begin
   values (v_tenant, v_uid, case _action when 'void' then 'attendance_voided' else 'attendance_check_out_recorded' end,
           case _source when 'care' then 'client_attendance' else 'attendance' end, _id, v_old,
           coalesce(v_new, '{}'::jsonb) || jsonb_build_object('reason', v_reason));
-  return jsonb_build_object('id', _id, 'action', _action, 'check_out', v_new->'check_out', 'worked_hours', v_new->'worked_hours');
+  -- inside a pay run that is no longer a draft: that run's entry is corrected for it (the next run starts after it)
+  select string_agg(r.run_number || ' (' || r.status || ')', ', ' order by r.period_start) into v_closed
+    from public.payroll_runs r
+   where r.tenant_id = v_tenant and r.status <> 'draft'
+     and v_in >= coalesce(r.covered_from, r.period_start::timestamp at time zone public.tenant_tz(v_tenant))
+     and v_in < coalesce(r.covered_to, (r.period_end + 1)::timestamp at time zone public.tenant_tz(v_tenant));
+  return jsonb_build_object('id', _id, 'action', _action, 'check_out', v_new->'check_out', 'worked_hours', v_new->'worked_hours',
+                            'in_closed_run', v_closed);
 end $$;
 
 create or replace function public.record_sleepover_period_end(_period_id uuid, _end_ts timestamptz, _reason text)
@@ -147,6 +167,8 @@ grant execute on function public.record_sleepover_period_end(uuid, timestamptz, 
 create or replace function public.tg_attendances_checkout_window()
 returns trigger language plpgsql set search_path to 'public', 'pg_catalog' as $$
 begin
+  -- the API's writes (a server function, such as fix_attendance_record, checks its own)
+  if current_user not in ('authenticated', 'anon') then return new; end if;
   if new.check_out is not null and new.check_in is not null
      and (tg_op = 'INSERT' or new.check_out is distinct from old.check_out or new.check_in is distinct from old.check_in)
      and new.check_out - new.check_in > interval '16 hours' then
@@ -237,16 +259,20 @@ $o8$,
 $n8$    v_in := (m.work_date + m.start_time) at time zone v_tz;
     -- Q65: a time in the window of a run that is no longer a draft would never be paid (the next run starts where that
     -- one stopped): that run's entry is corrected instead
-    select r.run_number, r.status into v_run from public.payroll_runs r
+    select r.id, r.run_number, r.status into v_run from public.payroll_runs r
      where r.tenant_id = m.tenant_id and r.status <> 'draft'
        and v_in >= coalesce(r.covered_from, r.period_start::timestamp at time zone v_tz)
        and v_in < coalesce(r.covered_to, (r.period_end + 1)::timestamp at time zone v_tz)
      order by r.period_start limit 1;
-    if v_run.run_number is not null then
+    if v_run.run_number is not null
+       and exists (select 1 from public.payroll_entries pe where pe.payroll_run_id = v_run.id and pe.employee_id = m.employee_id) then
       raise exception 'manual_entry_in_closed_run: % is in pay run % (%), which has already worked out this time: correct that run''s entry for this worker with the hours (Payroll, Correct), then decline this entry noting the correction',
         m.work_date, v_run.run_number, v_run.status using errcode = 'check_violation';
     end if;
-$n8$)
+$n8$),
+      (9, 'public.review_manual_timesheet(uuid,boolean,uuid,text)',
+$o9$jsonb_build_object('hours', m.hours, 'work_date', m.work_date, 'attendance_id', v_att)$o9$,
+$n9$jsonb_build_object('hours', m.hours, 'work_date', m.work_date, 'attendance_id', v_att, 'inside_closed_run', v_run.run_number)$n9$)
     ) as t(ord, sig, old, new)
     order by ord
   loop
@@ -263,3 +289,18 @@ $n8$)
     execute replace(d, r.old, r.new);
   end loop;
 end $$;
+
+-- The new audit actions are written by these functions only (appended by anchor, as 20261224151000 does).
+DO $$
+DECLARE v_def text; v_new text; a text;
+BEGIN
+  FOREACH a IN ARRAY ARRAY['attendance_check_out_recorded', 'attendance_voided', 'sleepover_period_end_recorded'] LOOP
+    v_def := pg_get_functiondef('public.audit_server_only_actions()'::regprocedure);
+    IF position(quote_literal(a) in v_def) = 0 THEN
+      v_new := replace(v_def, '''claim_outside_funding_periods'',', '''claim_outside_funding_periods'', ' || quote_literal(a) || ',');
+      IF v_new = v_def THEN RAISE EXCEPTION 'audit_server_only_actions(): anchor claim_outside_funding_periods not found'; END IF;
+      EXECUTE v_new;
+    END IF;
+    IF NOT (a = any (public.audit_server_only_actions())) THEN RAISE EXCEPTION '% is not a server-only audit action', a; END IF;
+  END LOOP;
+END $$;

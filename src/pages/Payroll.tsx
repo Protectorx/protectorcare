@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { previewPayrollRun, generatePayrollRunOnServer, approvePayrollRunOnServer, markPayrollRunPaid, reviewReasonLabel, getPayrollApprovalPolicy, setPayrollSecondApprover, type PayrollPreview } from "@/lib/payroll-server";
-import { orgToday } from "@/lib/org-date";
+import { orgToday, getOrgTimeZone } from "@/lib/org-date";
 import { SchadsVerify } from "@/components/payroll/SchadsVerify";
 import { AttendanceFixDialog, type AttendanceFixTarget } from "@/components/payroll/AttendanceFixDialog";
 import { insertMutation } from "@/lib/migrate-mutation";
@@ -430,7 +430,8 @@ export default function Payroll() {
                                     className="block text-[11px] underline text-primary"
                                     onClick={() => setFixTarget(x.sleepover_period_id
                                       ? { kind: "sleepover", id: x.sleepover_period_id, label: `${e.employeeName}: sleepover on ${x.date}` }
-                                      : { kind: "attendance", source: x.source!, id: x.attendance_id!, label: `${e.employeeName}: shift on ${x.date}` })}>
+                                      : { kind: "attendance", source: x.source!, id: x.attendance_id!,
+                                          label: `${e.employeeName}: shift on ${x.date}${x.check_in ? `, checked in ${new Date(x.check_in).toLocaleString("en-AU", { timeZone: getOrgTimeZone() })}` : ""}` })}>
                                     {x.sleepover_period_id ? `Record the end of ${x.date}'s active period` : `Fix ${x.date}'s shift (check-out or void)`}
                                   </button>
                                 ))}
