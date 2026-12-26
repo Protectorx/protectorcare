@@ -53,6 +53,8 @@ export interface PayrollPreview {
   leaveNotPaid: LeaveNotPaid[];
   overlappingRuns: OverlappingRun[];
   periodsPerYear: number;
+  /** The period has ended where the organisation is (Q53): the run is generated and approved only then. */
+  periodEnded: boolean;
 }
 
 const num = (v: unknown) => Number(v ?? 0);
@@ -100,6 +102,7 @@ export function reviewReasonLabel(reason: string): string {
     case "leave_held_by_other_draft": return "leave: another draft run holds this day";
     case "leave_overlapping": return "leave: two approved requests on the same day";
     case "leave_dates_invalid": return "leave: the request ends before it starts";
+    case "no_check_out": return "a shift with no check-out yet: record it, then generate the run again";
     default: return reason;
   }
 }
@@ -116,6 +119,7 @@ export async function previewPayrollRun(periodStart: string, periodEnd: string, 
     leaveNotPaid: (r.leave_not_paid ?? []) as LeaveNotPaid[],
     overlappingRuns: (r.overlapping_runs ?? []) as OverlappingRun[],
     periodsPerYear: num(r.periods_per_year),
+    periodEnded: r.period_ended !== false,
   };
 }
 

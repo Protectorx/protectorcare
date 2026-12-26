@@ -27,6 +27,7 @@ describe("the pay run through the server", () => {
       pay_date: "2026-07-12T02:00:00+00:00", pay_date_is_period_end: true, periods_per_year: 52,
       leave_not_paid: [{ employee_id: "e2", employee_name: "Bo", date: "2026-07-09", type: "annual", leave_request_id: "l1", reason: "casual" }],
       overlapping_runs: [{ id: "r1", run_number: "PAY-0003", status: "draft", period_start: "2026-07-06", period_end: "2026-07-12" }],
+      period_ended: false,
     }, error: null });
     const p = await previewPayrollRun("2026-07-06", "2026-07-12", "2026-07-15");
     expect(st.rpc).toHaveBeenCalledWith("preview_payroll_run", { _period_start: "2026-07-06", _period_end: "2026-07-12", _payment_date: "2026-07-15" });
@@ -35,6 +36,7 @@ describe("the pay run through the server", () => {
     expect(p.payDateIsPeriodEnd).toBe(true);
     expect(p.overlappingRuns[0].run_number).toBe("PAY-0003");
     expect(p.leaveNotPaid[0].reason).toBe("casual");
+    expect(p.periodEnded).toBe(false);
   });
 
   it("previews: reads each worker's travel, which the server has already put in the net (Q52)", async () => {
@@ -102,7 +104,7 @@ describe("the pay run through the server", () => {
   it("names every review reason the server gives", async () => {
     const { reviewReasonLabel } = await import("@/lib/payroll-server");
     for (const r of ["no_award_rate", "no_schads_level", "clock_times_undecided", "leave_no_schads_level", "leave_no_award_rate",
-                     "leave_no_ordinary_hours", "leave_held_by_other_draft", "leave_overlapping", "leave_dates_invalid"]) {
+                     "leave_no_ordinary_hours", "leave_held_by_other_draft", "leave_overlapping", "leave_dates_invalid", "no_check_out"]) {
       expect(reviewReasonLabel(r)).not.toBe(r);
     }
   });

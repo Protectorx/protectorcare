@@ -16,7 +16,9 @@
 --      (the browser sums floats); breakdown_json key for key, numbers within half a hundred-thousandth (the browser
 --      leaves rates and loadings unrounded, the SQL keeps six places), words exactly; refusals word for word.
 --      Decided change: total_hours and the normal hours count the weekly top-up's hours once, so they are compared less
---      them (the browser counts them twice).
+--      them (the browser counts them twice). Decided change (Q53): a record with no check-out is listed for review on
+--      its worker's entry (reason no_check_out), where the browser drops it; those items are compared less, and at
+--      least one must be listed.
 --   D  the server's decided changes and the owner's settings, on scenarios of their own (the browser does these
 --      differently): cancellation pay another period's draft holds stays with it; leave is paid once, and what cannot
 --      be paid is flagged or listed; rates in force on the shift's date; the organisation's own holidays; the weekly
@@ -235,7 +237,7 @@ $fx${
 -- END PAYRUN FIXTURES
   ;
   c jsonb; r jsonb; v_txt text; v_n int; f text;
-  e jsonb; g jsonb; v_err text; v_opts jsonb; v_miss numeric; v_bj jsonb; v_runs int := 0; v_entries int := 0;
+  e jsonb; g jsonb; v_err text; v_opts jsonb; v_miss numeric; v_bj jsonb; v_runs int := 0; v_entries int := 0; v_rev jsonb; v_open int := 0;
   sc jsonb; v_net numeric;
   fails text := '';
 begin
@@ -328,6 +330,11 @@ begin
         fails := fails || coalesce(format('[R %s: no entry for %s] ', c->>'name', e->>'employeeName'), '[R failure (message had a NULL part)]');
         continue;
       end if;
+      -- Q53: the server lists a record with no check-out for review; the browser drops it
+      v_rev := coalesce((select jsonb_agg(y) from jsonb_array_elements(g->'pay_needs_review') y where y->>'reason' is distinct from 'no_check_out'), '[]'::jsonb);
+      if jsonb_array_length(v_rev) < jsonb_array_length(g->'pay_needs_review') then v_open := v_open + 1; end if;
+      g := g || jsonb_build_object('pay_needs_review', v_rev, 'breakdown_json', ((g->'breakdown_json') - 'pay_needs_review'::text)
+             || CASE WHEN jsonb_array_length(v_rev) > 0 THEN jsonb_build_object('pay_needs_review', v_rev) ELSE '{}'::jsonb END);
       -- the browser counts the weekly top-up's hours twice; the server once
       select coalesce(sum((x->>'missing_ot_hours')::numeric), 0) into v_miss
         from jsonb_array_elements(e->'breakdownJson'->'shifts') x where x->>'adjustment' = 'weekly_38h_ot_topup';
@@ -358,6 +365,10 @@ begin
       end if;
     end loop;
   end loop;
+
+  if v_open = 0 then
+    fails := fails || coalesce('[R no record with no check-out was listed for review (Q53)] ', '[R failure (message had a NULL part)]');
+  end if;
 
   -- D: the server's decided changes and the owner's settings
   for sc in select * from jsonb_array_elements(fx->'server_runs') loop
