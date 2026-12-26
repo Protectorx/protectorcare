@@ -87,16 +87,16 @@ $n5$  -- Q53: only once the period has ended where the organisation is; before t
 
   -- Q27: no attendance is in two runs
 $n5$),
-      -- 5. so does approve (a draft generated before this migration)
+      -- 5. so does approve (a draft generated before this migration), before it works the run out again
       (6, 'public.approve_payroll_run(uuid,numeric)',
-$o6$  IF v_run.status <> 'draft' THEN RAISE EXCEPTION 'PAYROLL_LOCKED: run % is already %', v_run.run_number, v_run.status; END IF;
+$o6$  -- worked out again: attendance, leave, rates, cancellations or an earlier run may have changed since it was generated
 $o6$,
-$n6$  IF v_run.status <> 'draft' THEN RAISE EXCEPTION 'PAYROLL_LOCKED: run % is already %', v_run.run_number, v_run.status; END IF;
-  -- Q53: only once its period has ended where the organisation is
+$n6$  -- Q53: only once its period has ended where the organisation is
   IF now() < (v_run.period_end + 1)::timestamp AT TIME ZONE public.tenant_tz(v_tenant) THEN
     RAISE EXCEPTION 'payroll_period_not_ended: run %''s period (% to %) has not ended yet (it ends at midnight after %, the organisation''s time): generate it again once it has, so every shift in it is paid',
       v_run.run_number, v_run.period_start, v_run.period_end, v_run.period_end USING errcode = 'check_violation';
   END IF;
+  -- worked out again: attendance, leave, rates, cancellations or an earlier run may have changed since it was generated
 $n6$),
       -- 6. the approval refusal names the open shift
       (7, 'public.tg_payroll_run_lock()',
