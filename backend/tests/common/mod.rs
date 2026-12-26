@@ -318,3 +318,52 @@ pub fn read_only_refusal() -> Value {
     serde_json::json!({ "error": "organisation_read_only",
         "message": "Your organisation's subscription has ended, so its records can be viewed and downloaded but not changed. Renew in Settings > Subscription." })
 }
+
+/// SEC6, keeping the organisation's plan (and so its modules): a failed payment whose 10-day grace ran out 5 days
+/// ago, so it is read-only, or, with `closed`, its read-only window (opened 4 days ago) ended an hour ago. Undone
+/// by `pay`. Returns the state.
+pub async fn lapse_paid(admin: &PgPool, tenant: Uuid, closed: bool) -> String {
+    sqlx::query(
+        "insert into public.subscriptions (tenant_id, name, status, is_platform_billing, stripe_subscription_id, past_due_since) \
+         values ($1, 'Platform', 'past_due', true, 'sub_lapse_' || $1::text, now() - interval '15 days') \
+         on conflict do nothing",
+    )
+    .bind(tenant)
+    .execute(admin)
+    .await
+    .unwrap();
+    if closed {
+        sqlx::query(
+            "insert into public.tenant_lapse_windows (tenant_id, lock_reason, opened_at, closes_at) \
+             values ($1, 'payment_failed', now() - interval '4 days', now() - interval '1 hour')",
+        )
+        .bind(tenant)
+        .execute(admin)
+        .await
+        .unwrap();
+    }
+    sqlx::query_scalar("select public.tenant_access_state($1)")
+        .bind(tenant)
+        .fetch_one(admin)
+        .await
+        .unwrap()
+}
+
+/// Paid again: the failed subscription and any window gone. Returns the state (`open`).
+pub async fn pay(admin: &PgPool, tenant: Uuid) -> String {
+    for sql in [
+        "delete from public.tenant_lapse_windows where tenant_id = $1",
+        "delete from public.subscriptions where tenant_id = $1 and stripe_subscription_id = 'sub_lapse_' || $1::text",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql.to_string()))
+            .bind(tenant)
+            .execute(admin)
+            .await
+            .unwrap();
+    }
+    sqlx::query_scalar("select public.tenant_access_state($1)")
+        .bind(tenant)
+        .fetch_one(admin)
+        .await
+        .unwrap()
+}

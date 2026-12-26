@@ -150,7 +150,11 @@
 use super::demo_request::email_ok;
 use super::{
     FnError, RateLimiter, SMALL_RECEIVE_LIMIT, Unread, as_service, hyphenated_uuid, receive, session_live, signed_in,
+    tenant_writable_saying,
 };
+
+/// What a member of the public is told when the organisation a form files into has had its subscription end (SEC6).
+const NOT_TAKING: &str = "This organisation isn't taking submissions through ProtectorCare at the moment.";
 use crate::auth::SignedIn;
 use crate::net::{ClientIp, UNKNOWN_IP, wider_networks};
 use crate::{AppState, auth::Caller, error::ApiError, storage};
@@ -1172,6 +1176,9 @@ async fn destination(state: &AppState, sub: &Submission) -> Result<Uuid, FnError
             .map_err(server_error)?;
         tenant.ok_or_else(|| server_error("no platform organisation is flagged"))?
     };
+    // SEC6: nothing is filed into an organisation whose subscription has ended (read-only or closed): refused here,
+    // before the submission is counted, stored or saved (the platform organisation never lapses)
+    tenant_writable_saying(&mut tx, Some(tenant), NOT_TAKING).await?;
     tx.commit().await.map_err(server_error)?;
     Ok(tenant)
 }

@@ -503,3 +503,23 @@ async fn a_write_the_schema_refuses_ends_the_run() {
     );
     assert!(w.orders(tenant).await.is_empty());
 }
+
+#[tokio::test]
+async fn no_order_is_drafted_once_the_subscription_has_ended() {
+    let w = world().await;
+    let tenant = w.tenant().await;
+    let gloves = w.product(tenant, "Gloves", 5, 12.5).await;
+    w.rule(tenant, gloves, 5, 20, None, true).await;
+    let (token, _) = w.member(Some(tenant), &["manager"]).await;
+    for closed in [false, true] {
+        assert_eq!(lapse_paid(&w.admin, tenant, closed).await, if closed { "closed" } else { "read_only" });
+        let (status, out) = w.run(Some(&token)).await;
+        assert_eq!((status, out), (StatusCode::FORBIDDEN, read_only_refusal()), "closed: {closed}");
+    }
+    assert!(w.orders(tenant).await.is_empty());
+    // paid again: drafted
+    assert_eq!(pay(&w.admin, tenant).await, "open");
+    let (status, out) = w.run(Some(&token)).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(out["pos_created"], 1);
+}

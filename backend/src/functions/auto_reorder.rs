@@ -30,7 +30,7 @@
 //! with the service key, which names no user, so the edge function always refused it. Reordering has never run
 //! on a timer.)
 
-use super::FnError;
+use super::{FnError, READ_ONLY_MESSAGE};
 use crate::{AppState, auth::Caller, db, error::ApiError};
 use axum::Json;
 use axum::extract::State;
@@ -79,6 +79,19 @@ pub(crate) async fn handle(
     let Some(tenant) = tenant else {
         return Err(FnError::new(StatusCode::FORBIDDEN, "Forbidden: no tenant", None));
     };
+    // SEC6: no orders while the organisation's subscription has ended (read-only or closed). The writes below are
+    // the caller's, so the schema's own guard would refuse them too, but part-way and as an error; this answers as
+    // the edge function does, before anything is written.
+    let (open,): (Option<bool>,) = sqlx::query_as("select public.caller_access_open()")
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal)?;
+    if open != Some(true) {
+        return Err(FnError::with_body(
+            StatusCode::FORBIDDEN,
+            json!({ "error": "organisation_read_only", "message": READ_ONLY_MESSAGE }),
+        ));
+    }
     let (staff,): (bool,) = sqlx::query_as("select public.is_tenant_staff(auth.uid())")
         .fetch_one(&mut *tx)
         .await
