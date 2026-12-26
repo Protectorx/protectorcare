@@ -40,7 +40,7 @@ import { DataTable, Column } from "@/components/DataTable";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { buildXeroInvoiceCsv } from "@/lib/xero-export";
+import { buildXeroInvoiceCsv, buildXeroBillCsv, isVendorBill, type XeroExportInvoice } from "@/lib/xero-export";
 import { AccountingIntegrationDialog } from "@/components/finance/AccountingIntegrationDialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
@@ -249,27 +249,42 @@ export default function Finance() {
           }}><Download className="h-4 w-4 mr-1" /> Export</Button>
           <Button variant="outline" size="sm" onClick={() => {
             if (invoices.length === 0) return;
-            const result = buildXeroInvoiceCsv(
-              invoices.map((inv: any) => ({
-                invoiceNumber: inv.invoice_number ?? null,
-                contactName: inv.display_customer && inv.display_customer !== "—" ? inv.display_customer : (inv.partners?.name ?? null),
-                invoiceDate: inv.issued_date ?? null,
-                dueDate: inv.due_date ?? null,
-                reference: inv.reference ?? null,
-                lines: (inv.line_items ?? []).map((li: any) => ({
-                  description: li.description ?? null,
-                  quantity: Number(li.quantity) || 0,
-                  unitAmount: Number(li.unit_price) || 0,
-                  gstTreatment: li.gst_treatment ?? null,
-                })),
+            const toXero = (inv: any): XeroExportInvoice => ({
+              invoiceNumber: inv.invoice_number ?? null,
+              contactName: inv.display_customer && inv.display_customer !== "—" ? inv.display_customer : (inv.partners?.name ?? null),
+              invoiceDate: inv.issued_date ?? null,
+              dueDate: inv.due_date ?? null,
+              reference: inv.reference ?? null,
+              sourceType: inv.source_type ?? null,
+              lines: (inv.line_items ?? []).map((li: any) => ({
+                description: li.description ?? null,
+                quantity: Number(li.quantity) || 0,
+                unitAmount: Number(li.unit_price) || 0,
+                gstTreatment: li.gst_treatment ?? null,
+                sortOrder: li.sort_order ?? null,
               })),
-              { defaultAccountCode: "200", defaultTaxType: "GST Free Income" },
-            );
-            const blob = new Blob([result.csv], { type: "text/csv" });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement("a"); a.href = url; a.download = `xero-invoices-${orgToday()}.csv`; a.click(); URL.revokeObjectURL(url);
-            toast.success(`Xero CSV: ${result.invoicesExported} invoice(s), ${result.lineCount} line(s)${result.invoicesSkipped ? `, ${result.invoicesSkipped} skipped` : ""}`);
-            if (result.invoicesSkipped > 0 || result.warnings.length > 1) toast.warning(result.warnings[0], { duration: 8000 });
+            });
+            const download = (csv: string, name: string) => {
+              const blob = new Blob([csv], { type: "text/csv" });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a"); a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url);
+            };
+            // a vendor bill is not a sale: bills go in a file of their own, imported into Xero as bills (the pay run's
+            // wage, PAYG and super bills would otherwise be booked as income)
+            const sales = invoices.filter((inv: any) => !isVendorBill(inv.invoice_type));
+            const bills = invoices.filter((inv: any) => isVendorBill(inv.invoice_type));
+            if (sales.length > 0) {
+              const result = buildXeroInvoiceCsv(sales.map(toXero), { defaultAccountCode: "200", defaultTaxType: "GST Free Income" });
+              download(result.csv, `xero-invoices-${orgToday()}.csv`);
+              toast.success(`Xero CSV: ${result.invoicesExported} invoice(s), ${result.lineCount} line(s)${result.invoicesSkipped ? `, ${result.invoicesSkipped} skipped` : ""}`);
+              if (result.invoicesSkipped > 0 || result.warnings.length > 1) toast.warning(result.warnings[0], { duration: 8000 });
+            }
+            if (bills.length > 0) {
+              const result = buildXeroBillCsv(bills.map(toXero));
+              download(result.csv, `xero-bills-${orgToday()}.csv`);
+              toast.success(`Xero bills CSV (import as bills): ${result.invoicesExported} bill(s), ${result.lineCount} line(s)${result.invoicesSkipped ? `, ${result.invoicesSkipped} skipped` : ""}`);
+              if (result.invoicesSkipped > 0 || result.warnings.length > 1) toast.warning(result.warnings[0], { duration: 8000 });
+            }
           }}><Download className="h-4 w-4 mr-1" /> Export to Xero</Button>
           {!demo && <Button variant="outline" size="sm" onClick={() => setIsXeroOpen(true)}><Link2 className="h-4 w-4 mr-1" /> Accounting sync</Button>}
           {!demo && <Button variant="outline" size="sm" onClick={() => setIsPayOpen(true)}><CreditCard className="h-4 w-4 mr-1" /> Record Payment</Button>}

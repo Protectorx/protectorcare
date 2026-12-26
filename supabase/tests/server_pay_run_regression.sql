@@ -30,6 +30,9 @@
 --   Q  Q53: a run is generated and approved only once its period has ended where the organisation is (the preview still
 --      works it out, and says so); a shift with no check-out is listed for review on its worker's entry, never dropped,
 --      so the run is not approved until the check-out is recorded and the run generated again
+--   W  Q54: the bills a run books come to the money paid out: the wage bill the net pay (a travel claim on a line of its
+--      own), the PAYG bill the PAYG, the super bill the guarantee and the sacrifice on lines of their own; together the
+--      gross plus the guarantee; each bill's total its lines'; a correction writes a draft bill again
 
 \set ON_ERROR_STOP on
 begin;
@@ -62,7 +65,7 @@ declare
   v_emp_u uuid := gen_random_uuid(); v_aud uuid := gen_random_uuid(); v_other uuid := gen_random_uuid();
   v_e1 uuid; v_e0 uuid; v_ea uuid; v_c uuid; v_s uuid; v_tz text; v_d date; v_p0 date; v_p1 date; v_today date; v_plan date;
   v_run uuid; v_run2 uuid; v_run3 uuid; v_run4 uuid; v_run5 uuid; v_jun1 uuid; v_jun2 uuid; v_item uuid; v_item2 uuid; v_km uuid; v_km_amt numeric; v_leave uuid; v_batch uuid; v_batch2 uuid; v_batch3 uuid;
-  r jsonb; c jsonb; v_n int; v_txt text; v_err_text text; v_pe uuid; v_case int; v_q0 date; v_run6 uuid; v_run7 uuid;
+  r jsonb; c jsonb; v_n int; v_txt text; v_err_text text; v_pe uuid; v_case int; v_q0 date; v_run6 uuid; v_run7 uuid; v_w0 date; v_sac numeric;
   fails text := '';
 begin
   -- ---- fixtures (as the owner) ----------------------------------------------------------------------------------
@@ -325,6 +328,18 @@ begin
      or (select count(*) from public.super_records where payroll_run_id = v_run2 and due_date = public._payroll_super_due_date(v_t, v_plan)) <> 2
      or (select count(*) from public.audit_logs where entity_id = v_run2 and action = 'payroll_run_approved' and user_id = v_mgr2) <> 1 then
     fails := fails || coalesce(format('[A4 approval: %s] ', r), '[A4 failure (message had a NULL part)]');
+  end if;
+  -- Q54: the wage bill is the net pay, the travel claim on a line of its own; each bill's total is its lines'
+  if (select i.total from public.invoices i where i.source_id = v_run2 and i.source_type = 'payroll') is distinct from (select total_net from public.payroll_runs where id = v_run2)
+     or (select i.total from public.invoices i where i.source_id = v_run2 and i.source_type = 'payroll_tax') is distinct from (select total_tax from public.payroll_runs where id = v_run2)
+     or (select i.total from public.invoices i where i.source_id = v_run2 and i.source_type = 'payroll_super') is distinct from (select total_super from public.payroll_runs where id = v_run2)
+     or exists (select 1 from public.invoices i where i.source_id = v_run2
+                  and i.total is distinct from (select sum(l.subtotal) from public.invoice_line_items l where l.invoice_id = i.id))
+     or (select count(*) from public.invoice_line_items l join public.invoices i on i.id = l.invoice_id
+          where i.source_id = v_run2 and i.source_type = 'payroll' and l.sort_order = 2 and l.subtotal = 25.50 and l.quantity = 1
+            and l.unit_price = 25.50 and l.gst_treatment = 'out_of_scope') <> 1 then
+    fails := fails || coalesce(format('[A4b the bills are not the money paid out: %s] ', (select jsonb_agg(jsonb_build_object('n', i.invoice_number, 'total', i.total))
+              from public.invoices i where i.source_id = v_run2)), '[A4b failure (message had a NULL part)]');
   end if;
   v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run2));
   if v_txt not like 'PAYROLL_LOCKED%' then fails := fails || coalesce('[A5 approved twice: ' || v_txt || '] ', '[A5 failure (message had a NULL part)]'); end if;
@@ -683,6 +698,63 @@ begin
   end if;
 
   -- ==============================================================================================================
+  -- W: Q54. A run with salary sacrifice: the bills come to the gross plus the guarantee; a correction writes them again
+  -- ==============================================================================================================
+  v_w0 := v_q0 - 14;
+  update public.employees set voluntary_super_pct = 10 where id = v_e1;
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (v_t, v_c, v_e1, v_w0 + 1, '09:00', '17:00', 'scheduled') returning id into v_s;
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+  values (v_t, v_c, v_e1, v_s, ((v_w0 + 1) + time '09:00') at time zone v_tz, ((v_w0 + 1) + time '17:00') at time zone v_tz, 8);
+  perform pg_temp.as_login(v_mgr1);
+  r := public.generate_payroll_run(v_w0, v_w0 + 13, v_today);
+  perform pg_temp.as_owner();
+  v_run6 := (r->>'run_id')::uuid;
+  v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run6));
+  select sum(salary_sacrifice_amount) into v_sac from public.super_records where payroll_run_id = v_run6;
+  if v_txt <> '' or coalesce(v_sac, 0) <= 0 then
+    fails := fails || coalesce(format('[W1 the run with salary sacrifice (%s, sacrifice %s): %s] ', v_txt, v_sac, r), '[W1 failure (message had a NULL part)]');
+  end if;
+  -- W1 net + PAYG + super, which is the gross plus the guarantee: the PAYG and the sacrifice are not booked twice
+  if (select sum(i.total) from public.invoices i where i.source_id = v_run6 and i.deleted_at is null)
+       is distinct from (select total_net + total_tax + total_super from public.payroll_runs where id = v_run6)
+     or (select sum(i.total) from public.invoices i where i.source_id = v_run6 and i.deleted_at is null)
+       is distinct from (select total_gross + total_super - v_sac from public.payroll_runs where id = v_run6)
+     or (select i.total from public.invoices i where i.source_id = v_run6 and i.source_type = 'payroll') is distinct from (select total_net from public.payroll_runs where id = v_run6) then
+    fails := fails || coalesce(format('[W1 the bills (%s) are not the money paid out (%s)] ',
+              (select jsonb_agg(jsonb_build_object('n', i.invoice_number, 'total', i.total)) from public.invoices i where i.source_id = v_run6),
+              (select to_jsonb(pr) - 'notes' from public.payroll_runs pr where pr.id = v_run6)), '[W1 failure (message had a NULL part)]');
+  end if;
+  -- W2 the lines: the super bill's guarantee and sacrifice; the wages-expense lines come to the gross; each total its lines'
+  if (select count(*) from public.invoice_line_items l join public.invoices i on i.id = l.invoice_id
+       where i.source_id = v_run6 and i.source_type = 'payroll_super'
+         and ((l.sort_order = 2 and l.subtotal = v_sac) or (l.sort_order = 1 and l.subtotal = (select total_super from public.payroll_runs where id = v_run6) - v_sac))) <> 2
+     or (select sum(l.subtotal) from public.invoice_line_items l join public.invoices i on i.id = l.invoice_id
+          where i.source_id = v_run6 and ((i.source_type = 'payroll' and l.sort_order = 1) or i.source_type = 'payroll_tax'
+                                          or (i.source_type = 'payroll_super' and l.sort_order = 2)))
+        is distinct from (select total_gross from public.payroll_runs where id = v_run6)
+     or exists (select 1 from public.invoices i where i.source_id = v_run6
+                  and i.total is distinct from (select sum(l.subtotal) from public.invoice_line_items l where l.invoice_id = i.id)) then
+    fails := fails || coalesce(format('[W2 the bills'' lines: %s] ', (select jsonb_agg(jsonb_build_object('t', i.source_type, 'o', l.sort_order, 'a', l.subtotal) order by i.source_type, l.sort_order)
+              from public.invoice_line_items l join public.invoices i on i.id = l.invoice_id where i.source_id = v_run6)), '[W2 failure (message had a NULL part)]');
+  end if;
+  -- W3 a correction of the approved run: the draft wage bill is the corrected net pay, its line written again
+  select id into v_pe from public.payroll_entries where payroll_run_id = v_run6 and employee_id = v_e1;
+  v_txt := pg_temp.try_as(v_admin, format('select public.correct_payroll_entry(%L, %L, %s, %s, %s, %s)', v_pe, 'An hour missed on the shift',
+             (select gross_pay + 36.22 from public.payroll_entries where id = v_pe), (select tax_amount from public.payroll_entries where id = v_pe),
+             (select super_amount from public.payroll_entries where id = v_pe), (select net_pay + 36.22 from public.payroll_entries where id = v_pe)));
+  if v_txt <> ''
+     or (select i.total from public.invoices i where i.source_id = v_run6 and i.source_type = 'payroll') is distinct from (select total_net from public.payroll_runs where id = v_run6)
+     or (select l.subtotal from public.invoice_line_items l join public.invoices i on i.id = l.invoice_id
+          where i.source_id = v_run6 and i.source_type = 'payroll' and l.sort_order = 1) is distinct from (select total_net from public.payroll_runs where id = v_run6)
+     or exists (select 1 from public.invoices i where i.source_id = v_run6
+                  and i.total is distinct from (select sum(l.subtotal) from public.invoice_line_items l where l.invoice_id = i.id)) then
+    fails := fails || coalesce(format('[W3 the correction''s bills (%s): %s] ', v_txt,
+              (select jsonb_agg(jsonb_build_object('n', i.invoice_number, 'total', i.total)) from public.invoices i where i.source_id = v_run6)), '[W3 failure (message had a NULL part)]');
+  end if;
+  update public.employees set voluntary_super_pct = 0 where id = v_e1;
+
+  -- ==============================================================================================================
   -- G: grants and the audit names
   -- ==============================================================================================================
   select string_agg(p.oid::regprocedure::text || ' to ' || r2, ', ') into v_txt
@@ -691,7 +763,8 @@ begin
      and p.proname in ('_payroll_next_run_number', '_payroll_business_day_after', '_payroll_super_due_date', '_payroll_compute_digest',
                        '_payroll_caller_tenant', '_payroll_overlapping_runs', 'tg_pay_run_inputs_lock', '_payroll_run_compute', '_payroll_settings',
                        '_payroll_staff_admin_count', '_payroll_requires_second_approver', 'tg_tenants_guard_payroll_second_approver',
-                       '_payroll_schedules_for', '_payroll_income_year', 'tg_super_records_batch_link', 'apply_payroll_adjustments')
+                       '_payroll_schedules_for', '_payroll_income_year', 'tg_super_records_batch_link', 'apply_payroll_adjustments',
+                       '_payroll_run_bill_lines', '_payroll_write_bill_lines')
      and has_function_privilege(r2, p.oid, 'execute');
   if v_txt is not null then fails := fails || coalesce('[G4 executable through the API: ' || v_txt || '] ', '[G4 failure (message had a NULL part)]'); end if;
   select string_agg(f, ', ') into v_txt from unnest(array['public.preview_payroll_run(date,date,date)', 'public.generate_payroll_run(date,date,date,uuid)',
