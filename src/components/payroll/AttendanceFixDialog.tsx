@@ -52,8 +52,11 @@ export function AttendanceFixDialog({ target, onClose, onDone }: {
     setBusy(true);
     try {
       if (target.kind === "sleepover") {
-        await recordSleepoverPeriodEnd(target.id, iso!, reason.trim());
+        const r = await recordSleepoverPeriodEnd(target.id, iso!, reason.trim());
         toast.success("Sleepover period end recorded");
+        if (r.inClosedRun) {
+          toast.warning(`This night is inside pay run ${r.inClosedRun}, which has already worked out its pay: correct that run's entry for the worker (Payroll, Correct).`, { duration: 15000 });
+        }
       } else {
         const r = await fixAttendanceRecord(target.source, target.id, action, reason.trim(), action === "check_out" ? iso : null, h);
         toast.success(action === "void" ? "Attendance record voided" : `Check-out recorded (${r.workedHours ?? 0} h)`);

@@ -1,4 +1,4 @@
-import { orgDateOf, orgToday } from "@/lib/org-date";
+import { orgDateOf, orgToday, getOrgTimeZone } from "@/lib/org-date";
 import { useState } from "react";
 import { Plus, Loader2, Clock, Download, LogIn, LogOut } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -114,7 +114,7 @@ export default function Attendances() {
                         const openHours = (Date.now() - new Date((a as any).check_in).getTime()) / 3600000;
                         if (openHours > OPEN_CHECKOUT_LIMIT_HOURS) {
                           setFixTarget({ kind: "attendance", source: "hr", id: a.id,
-                            label: `${(a as any).employees?.full_name || "This worker"} checked in ${formatDateTime((a as any).check_in)}, over ${OPEN_CHECKOUT_LIMIT_HOURS} hours ago: enter the time they really checked out.` });
+                            label: `${(a as any).employees?.full_name || "This worker"} checked in ${new Date((a as any).check_in).toLocaleString("en-AU", { timeZone: getOrgTimeZone() })} (${getOrgTimeZone()} time), over ${OPEN_CHECKOUT_LIMIT_HOURS} hours ago: enter the time they really checked out.` });
                         } else {
                           checkOutMut.mutate(a.id);
                         }

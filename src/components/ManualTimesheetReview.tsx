@@ -54,7 +54,20 @@ export function ManualTimesheetReview({ tenantId }: { tenantId: string }) {
       const { error } = await dbRpc("review_manual_timesheet", { _entry_id: v.id, _approve: v.approve, _client_id: client[v.id] ?? null, _note: note[v.id] || null });
       if (error) throw new Error(error.message);
     },
-    onSuccess: (_d, v) => { qc.invalidateQueries({ queryKey: ["manual_timesheets"] }); toast.success(v.approve ? "Entry approved — added to the worker’s hours." : "Entry declined."); },
+    onSuccess: async (_d, v) => {
+      qc.invalidateQueries({ queryKey: ["manual_timesheets"] });
+      toast.success(v.approve ? "Entry approved — added to the worker’s hours." : "Entry declined.");
+      // Q65: an entry inside a pay run that is no longer a draft is approved only when that run has no entry for the
+      // worker (else the server refuses it): the run will not pay it, and nothing later will
+      const day = entries.find((x) => x.id === v.id)?.work_date;
+      if (v.approve && day) {
+        const { data: runs } = await dbUntyped.from("payroll_runs").select("run_number, status")
+          .neq("status", "draft").lte("period_start", day).gte("period_end", day).limit(3);
+        if (runs && runs.length > 0) {
+          toast.warning(`This time is inside pay run ${(runs as Array<{ run_number: string; status: string }>).map((r) => `${r.run_number} (${r.status})`).join(", ")}, which has no entry for this worker: pay it outside the app's pay run (an off-cycle payment).`, { duration: 15000 });
+        }
+      }
+    },
     onError: (e: Error) => toast.error(e.message),
   });
 
