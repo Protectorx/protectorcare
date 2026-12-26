@@ -10,6 +10,7 @@
  * change them here too — the unit test in src/test/global-search.test.ts pins the current ones.
  */
 import { MODULE_REGISTRY, type ERPModule } from "@/lib/modules";
+import { ALWAYS_OFFERED_MODULE_IDS } from "@/lib/module-visibility";
 
 export interface ModuleMatch {
   module: ERPModule;
@@ -54,7 +55,8 @@ export function filterModulesForUser(modules: readonly ERPModule[], ctx: ModuleV
   return modules.filter((m) => {
     if (m.status !== "installed") return false;
     if (HIDDEN_IDS.has(m.id)) return false;
-    if (!readOnly && !ctx.isModuleEnabled(m.id)) return false;
+    // workers always have the worker portal, whatever is switched on (Q70, module-visibility.ts)
+    if (!readOnly && !ctx.isModuleEnabled(m.id) && !ALWAYS_OFFERED_MODULE_IDS.has(m.id)) return false;
     if (isWorkerOnly && !WORKER_ALLOWED_IDS.has(m.id)) return false;
     if (readOnly) return true; // auditors review everything the tenant has installed
 

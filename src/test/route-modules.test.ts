@@ -1,8 +1,8 @@
 // @vitest-environment node
-// Board task Q69: two module tiles sit on routes App.tsx gates by another module: Worker Portal (/worker, gated on
-// Client Management) and Webhooks (/api-integrations, gated on Admin). Today the module rule already hides them when
-// that module is off (worker-portal depends on client-management, and admin is a platform module, always on), but
-// nothing tied a tile to its route's gate. route-modules.ts mirrors App.tsx's module gates, and the shared rule
+// Board task Q69: a module tile can sit on a route App.tsx gates by another module: Webhooks (/api-integrations, gated
+// on Admin; Worker Portal's /worker was gated on Client Management until Q70). The module rule already hides such a
+// tile when a dependency covers it (admin is a platform module, always on), but nothing tied a tile to its route's
+// gate. route-modules.ts mirrors App.tsx's module gates, and the shared rule
 // (module-visibility.ts) offers a tile only when its own module and its route's module are both on, so a new gate
 // that no dependency covers cannot leave a tile that opens on "module disabled".
 import { describe, expect, it } from "vitest";
@@ -51,14 +51,15 @@ describe("route-modules.ts (Q69)", () => {
 
   it("ignores the query and leaves ungated routes open", () => {
     const on = (off: string[]) => (id: string) => !off.includes(id);
-    expect(routeModuleOn("/worker?admin_preview=1", on(["client-management"]))).toBe(false);
-    expect(routeModuleOn("/worker", on([]))).toBe(true);
-    expect(routeModuleOn("/no-such-gate", on(["client-management"]))).toBe(true);
+    expect(routeModuleOn("/api-integrations?tab=webhooks", on(["admin"]))).toBe(false);
+    expect(routeModuleOn("/api-integrations", on([]))).toBe(true);
+    expect(routeModuleOn("/no-such-gate", on(["admin"]))).toBe(true);
   });
 
-  it("offers the Worker Portal tile only while Client Management is on", () => {
+  it("offers the Worker Portal tile with Client Management off: /worker needs no module (Q70)", () => {
+    expect(ROUTE_MODULES["/worker"]).toBeUndefined();
     expect(moduleOpensFor(mod("worker-portal"), viewer(["employee"], []))).toBe(true);
-    expect(moduleOpensFor(mod("worker-portal"), viewer(["employee"], ["client-management"]))).toBe(false);
+    expect(moduleOpensFor(mod("worker-portal"), viewer(["employee"], ["client-management"]))).toBe(true);
   });
 
   it("offers Webhooks only while Admin is on", () => {
@@ -76,12 +77,12 @@ describe("route-modules.ts (Q69)", () => {
       expect(moduleOpensFor(m, viewer(["platform_admin", "company_admin", "manager", "employee"], [need])), `${m.id} needs ${need}`).toBe(false);
     }
     // the tiles on another module's route today; a new one is checked too, and listed here
-    expect(checked.sort()).toEqual(["webhooks", "worker-portal"]);
+    expect(checked.sort()).toEqual(["webhooks"]);
   });
 
-  it("agrees with the hook's own rule: worker-portal goes with Client Management, and Admin is never off", () => {
-    expect(moduleOpensFor(mod("worker-portal"), realViewer(["employee"], ["client-management"]))).toBe(false);
-    expect(moduleOpensFor(mod("worker-portal"), realViewer(["employee"], []))).toBe(true);
+  it("agrees with the hook's own rule: worker-portal no longer needs Client Management (Q70), and Admin is never off", () => {
+    expect(resolveDependencies("worker-portal")).not.toContain("client-management");
+    expect(moduleOpensFor(mod("worker-portal"), realViewer(["employee"], ["client-management"]))).toBe(true);
     expect(realViewer([], ["admin"]).isModuleEnabled("admin")).toBe(true);
   });
 });
