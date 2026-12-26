@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { getModulesByCategory, MODULE_REGISTRY, type ModuleCategory } from "@/lib/modules";
 import { useAuth } from "@/contexts/AuthContext";
 import { routeAdmits } from "@/lib/route-roles";
+import { moduleOpensFor } from "@/lib/module-visibility";
 import { useTenantModules } from "@/hooks/use-tenant-modules";
 import { useComplianceDocsAccess } from "@/hooks/useComplianceDocsAccess";
 import { SegmentSwitcher } from "@/components/SegmentSwitcher";
@@ -174,9 +175,6 @@ const FIXED_LINKS: FixedLink[] = [
   { id: "api-integrations", label: "API & Integrations", icon: Webhook, route: "/api-integrations", group: "platform", show: (c) => umbrella(c) && c.isAdmin },
 ];
 
-// Registry modules that are PRTCAS platform operations in the design's restricted list.
-const PRTCAS_ONLY_MODULE_IDS = new Set(["monitoring"]);
-
 // Every destination the sidebar can link to. NavLink matches the LONGEST route covering the
 // current path, so only one item is ever highlighted — plain prefix matching lit up "Settings &
 // Admin" alongside "Integrations" on /settings/integrations (QA 2026-09-24).
@@ -323,9 +321,6 @@ export function AppSidebar() {
     !roles.includes("company_admin") &&
     !roles.includes("platform_admin");
 
-  // Workers also get their team's chat and the knowledge base (procedures they must read and confirm).
-  const WORKER_ALLOWED_IDS = new Set(["worker-portal", "settings", "discuss", "knowledge"]);
-
   const isManagerPlus =
     devBypass ||
     roles.includes("manager") ||
@@ -419,20 +414,6 @@ export function AppSidebar() {
   // auditors (read-only, review everything) still see them.
   const MANAGER_ONLY_GROUPS = new Set<GroupKey>(["finance", "hr", "platform"]);
 
-  // Route-gate parity (audit fix): these tiles' ROUTES demand roles beyond `manager`, but the
-  // tiles rendered for managers anyway — clicking one ejected the user from the app (the old
-  // role-denied redirect landed on the public marketing homepage). Tile visibility must match
-  // the route's actual gate, or the sidebar advertises doors that slam.
-  const ADMIN_ONLY_TILE_IDS = new Set(["install", "monitoring", "enterprise", "data-migration"]);
-  const tileMatchesRouteGate = (id: string): boolean => {
-    if (devBypass || isReadOnly) return true;
-    if (ADMIN_ONLY_TILE_IDS.has(id)) return isAdmin;
-    // /worker admits employees (and admins via ?admin_preview=1) — a plain manager is rejected.
-    if (id === "worker-portal") return isWorkerOnly || isAdmin || roles.includes("employee");
-    // /auditor admits auditors and admins.
-    if (id === "auditor-portal") return isAdmin || roles.includes("auditor");
-    return true;
-  };
 
   const subBadges = useSubNavBadges(navCtx.isSubcontractor);
 
@@ -460,17 +441,12 @@ export function AppSidebar() {
     const managerOnly = MANAGER_ONLY_GROUPS.has(group.key) && !isManagerPlus && !isReadOnly;
     const modules = managerOnly || navCtx.isSubcontractor ? [] : group.categories
       .flatMap((c) => getModulesByCategory(c))
-      // Auditors (read-only) see every installed module regardless of whether the
-      // tenant has it enabled, so they can review everything.
-      .filter((m) => m.status === "installed" && (isReadOnly || isModuleEnabled(m.id)))
       .filter((m) => !TENANT_MENU_IDS.includes(m.id))
       .filter((m) => !SIDEBAR_HIDDEN_MODULE_IDS.has(m.id))
-      .filter((m) => !PRTCAS_ONLY_MODULE_IDS.has(m.id) || prtcasView || isReadOnly)
-      // Compliance/legal-docs store: registered-provider tenant admins only.
-      .filter((m) => m.id !== "compliance-docs" || canSeeComplianceDocs || devBypass)
-      .filter((m) => !isWorkerOnly || WORKER_ALLOWED_IDS.has(m.id))
-      .filter((m) => tileMatchesRouteGate(m.id))
-      .filter((m) => opensFor(m.route));
+      // The shared rule (module-visibility.ts, also the Ctrl+K palette's): installed and switched on (auditors see
+      // every installed module), PRTCAS-only in the PRTCAS view, the compliance-docs store for eligible admins, a
+      // worker's own short list, and a page whose route gate admits the login.
+      .filter((m) => moduleOpensFor(m, { roles, isReadOnly, devBypass, isModuleEnabled, prtcasView, canSeeComplianceDocs }));
     const lead = fixedLinksFor(group.key, true);
     const trail = fixedLinksFor(group.key, false);
     if (lead.length + modules.length + trail.length === 0) return null;
