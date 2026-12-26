@@ -181,7 +181,8 @@ begin
   select count(*) into v_n from public.payroll_runs
    where id = v_run and status = 'draft' and created_by = v_mgr1 and payment_date is null
      and covered_from = (c->>'covered_from')::timestamptz and covered_to = (c->>'covered_to')::timestamptz;
-  if v_n <> 1 or not exists (select 1 from public.payroll_run_digests where payroll_run_id = v_run and digest = public._payroll_compute_digest(c)) then
+  -- (Q52: the digest covers the travel claims the run holds)
+  if v_n <> 1 or not exists (select 1 from public.payroll_run_digests where payroll_run_id = v_run and digest = public._payroll_compute_digest(public._payroll_with_travel(c, v_t, v_p0, v_p1, v_run))) then
     fails := fails || coalesce('[C1 the run row or its digest is not as computed] ', '[C1 failure (message had a NULL part)]');
   end if;
   if (select total_net from public.payroll_runs where id = v_run) is distinct from (select sum(net_pay) from public.payroll_entries where payroll_run_id = v_run)
