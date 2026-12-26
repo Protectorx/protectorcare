@@ -11,7 +11,9 @@
 -- 3. The pay run lists for review, so it is not approved until they are fixed:
 --      a closed record with no hours (none recorded, or none though time passed between check-in and check-out) that is
 --        not held for its clock times (no_worked_hours); it was skipped;
---      a sleepover whose night has an active period with no end (sleepover_period_open); the period was skipped.
+--      a sleepover whose night has an active period with no end (sleepover_period_open); the period was skipped, and
+--        still is in the night's pay, which stays as it was.
+--    review_manual_timesheet now reads payroll_runs (a payroll table), so SEC6's C8 probe lists it.
 --    Each review item names the record (attendance_id and source, or sleepover_period_id) for the Payroll page.
 -- 4. review_manual_timesheet refuses to approve a manual time entry whose time is in the window of a run that is no
 --    longer a draft: the next run starts where that run stopped, so the time would never be paid. The manager corrects
@@ -205,6 +207,7 @@ $o5$,
 $n5$        v_paid_sleep := v_paid_sleep || r.shift_id::text;
       END IF;
       -- c2. an active period of the night with no end (Q65): its time is not known, so the night is listed for review
+      -- (the rest of the night is still worked out, as before; the run is not approved until the period has its end)
       IF r.sleepover AND r.shift_id IS NOT NULL AND EXISTS (SELECT 1 FROM public.sleepover_periods sp
            WHERE sp.tenant_id = _tenant AND sp.shift_id = r.shift_id AND sp.end_ts IS NULL) THEN
         v_review := v_review || jsonb_build_array(jsonb_build_object('date', to_char(v_date, 'YYYY-MM-DD'),
@@ -212,7 +215,6 @@ $n5$        v_paid_sleep := v_paid_sleep || r.shift_id::text;
           'sleepover_period_id', (SELECT sp.id FROM public.sleepover_periods sp
                                    WHERE sp.tenant_id = _tenant AND sp.shift_id = r.shift_id AND sp.end_ts IS NULL
                                    ORDER BY sp.start_ts, sp.id LIMIT 1)));
-        CONTINUE;
       END IF;
 $n5$),
       -- 3e. the approval refusal names them
