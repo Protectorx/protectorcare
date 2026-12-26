@@ -70,6 +70,20 @@ describe("the worker portal with Client Management off (Q70)", () => {
     expect(moduleOpensFor(wp, { ...v, isModuleEnabled: () => false })).toBe(true);
   });
 
+  it("sends a coordinator to /coordination, and links there, only while Client Management is on", () => {
+    // /coordination is gated on Client Management (App.tsx); the worker portal is not, so its two ways there are
+    // guarded by the module (a redirect for a coordinator with no employee record, and the header link)
+    const portal = readFileSync(join(process.cwd(), "src/pages/WorkerPortal.tsx"), "utf8");
+    expect(app).toMatch(/<Route path="\/coordination" element=\{<ModuleRoute moduleId="client-management"/);
+    expect(portal).toContain('const coordinationOn = isModuleEnabled("client-management");');
+    const uses = portal.split("\n").map((l, i) => ({ l, i })).filter((x) => x.l.includes('"/coordination"'));
+    expect(uses.length).toBe(2);
+    for (const { i } of uses) {
+      const near = portal.split("\n").slice(Math.max(0, i - 2), i + 1).join("\n");
+      expect(near, `WorkerPortal.tsx line ${i + 1}`).toMatch(/coordinationOn && /);
+    }
+  });
+
   it("keeps the account menu's Worker portal item for every employee, with no module check", () => {
     const menu = readFileSync(join(process.cwd(), "src/components/AccountMenu.tsx"), "utf8");
     expect(menu).toMatch(/\{isEmployee && \(\s*<DropdownMenuItem onSelect=\{\(\) => navigate\(withBypass\("\/worker"\)\)\}>/);
