@@ -8,13 +8,15 @@
 //! - Following a link changes nothing. It shows a page naming the account, and the link is spent only when the
 //!   button on that page is pressed. A program that fetches every link in an email spends nothing.
 //! - A sign-up link signs nobody in. It confirms the address and sends the browser to the sign-in page.
-//! - What was typed at sign-up (password, name, company, terms) takes effect only when the link is used in the
-//!   browser that signed up. Used anywhere else, the link confirms the address, but the account keeps
-//!   none of what was typed and its holder is sent to ask for a password reset. So nothing typed by
-//!   someone who cannot read the inbox stays on the account, whichever email is used.
-//! - A reset link signs in only the browser that asked for it: using it yields a short-lived
-//!   'code', and the code becomes a session only together with the secret that browser kept (PKCE). A link or code
-//!   handed to someone else's browser signs nobody in.
+//! - What was typed at sign-up (password, name, company, terms) takes effect only when that sign-up's link is
+//!   used in the browser that signed up. Used anywhere else, the link confirms the address, the account keeps
+//!   none of it, and its holder is sent to ask for a password reset. So nothing typed by someone who cannot read
+//!   the inbox stays on the account. A reset link on a never-confirmed account does the same.
+//! - A reset link signs in only the browser that asked for the reset: using it yields a short-lived code, and the
+//!   code becomes a session only together with the secret that browser kept (PKCE). A link or code handed to
+//!   someone else's browser signs nobody in.
+//! - A link works once, for a limited time, and using one cancels the account's other links. Only the hash of
+//!   its token is stored. No session ever travels in an address.
 //! - Asking for a password reset gets the same answer whether or not the address has an account, and the work
 //!   that differs happens after the answer has gone.
 //! - A link sends the browser to a fixed page of the app, on the app's own address or an allowed origin. The
@@ -53,16 +55,16 @@ const PASSWORD_CHANGES_PER_ACCOUNT: i32 = 5;
 /// Reset emails being prepared at once after their requests were answered; beyond this a request is dropped.
 pub(crate) const MAX_RESET_EMAILS_IN_PROGRESS: usize = 64;
 const VERIFY_PATH: &str = "/auth/v1/verify";
-/// Where a link ends: the sign-in page when the password typed at sign-up is in place, the page that
-/// asks for a reset email if the account was left without one.
+/// Where a sign-up link ends: the sign-in page when the password typed at sign-up is in place, the page that
+/// asks for a reset email when the account was left without one.
 const SIGN_IN_PAGE: &str = "/login";
 const ASK_FOR_RESET_PAGE: &str = "/forgot-password";
-/// The page the reset link lands on, with the code the auth client exchanges.
+/// Where a reset link ends, with the code the app's auth client exchanges.
 const NEW_PASSWORD_PAGE: &str = "/reset-password";
 
 /// The cookie that marks the browser a sign-up was made in, as (name, attributes).
-/// Over HTTPS it carries the `__Host-` prefix: a browser accepts this cookie only from this exact host, so no
-/// other site under the same parent domain can put a mark of its choosing on someone's browser.
+/// Over HTTPS it carries the `__Host-` prefix: a browser accepts such a cookie only from this exact host, so no
+/// other site under the same parent domain can put a mark of its choosing in someone's browser.
 fn browser_cookie(site: &str) -> (&'static str, &'static str) {
     if site.starts_with("https://") {
         ("__Host-pc_signup", "; Path=/; Secure")
@@ -92,8 +94,8 @@ impl Purpose {
     }
     fn from_name(name: &str) -> Option<Self> {
         match name {
-            "signup" => Some(Self::Signup),
-            "recovery" => Some(Self::Recovery),
+            "signup" => Some(Purpose::Signup),
+            "recovery" => Some(Purpose::Recovery),
             _ => None,
         }
     }
@@ -103,8 +105,7 @@ impl Purpose {
             Purpose::Recovery => Duration::minutes(RECOVERY_LINK_MINUTES),
         }
     }
-    /// The page this kind of link ends on: the sign-in page when the password typed at sign-up is in place, the page
-    /// that asks for a reset email when the account was left without one.
+    /// The page of the app this kind of link ends on when all goes well.
     const fn landing_path(self) -> &'static str {
         match self {
             Purpose::Signup => SIGN_IN_PAGE,
@@ -144,14 +145,13 @@ fn normal_email(typed: &str) -> Option<String> {
     ok.then_some(email)
 }
 
-/// An address typed to find an existing account (password reset): trimmed and lower-cased, bounded, with no spaces
+/// An address typed to find an existing account (password reset): trimmed, lower-cased, bounded, with no spaces
 /// or control characters. Wider than `normal_email`, because accounts made before this service may hold
 /// addresses outside the narrow form; no account is created from it and mail goes only to an address already on
 /// an account.
 fn lookup_email(typed: &str) -> Option<String> {
     let email = typed.trim().to_lowercase();
-    let ok = !email.is_empty()
-        && email.len() <= MAX_EMAIL_CHARS
+    let ok = email.len() <= MAX_EMAIL_CHARS
         && email.contains('@')
         && !email.chars().any(|c| c.is_control() || c.is_whitespace());
     ok.then_some(email)
@@ -293,14 +293,14 @@ fn refuse(status: StatusCode, error: &str, message: &str) -> FnError {
     FnError::with_body(status, json!({ "error": error, "message": message }))
 }
 
-fn text<'a>(body: &Value, field: &str) -> &'a str {
+fn text<'a>(body: &'a Value, field: &str) -> &'a str {
     body.get(field)
         .and_then(Value::as_str)
         .map(str::trim)
         .unwrap_or_default()
 }
 
-/// The value this browser was given at sign-up if it sent exactly one back under the expected name. Two
+/// The value this browser was given at sign-up, if it sent exactly one back under the expected name. Two
 /// different values mean something else also wrote one: then neither is believed.
 fn browser_mark(headers: &HeaderMap, name: &str) -> Option<String> {
     let mut marks = headers
@@ -308,8 +308,7 @@ fn browser_mark(headers: &HeaderMap, name: &str) -> Option<String> {
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
-        .map(|pair| pair.trim())
-        .filter_map(|pair| pair.split_once('='))
+        .filter_map(|pair| pair.trim().split_once('='))
         .filter(|(cookie, _)| *cookie == name)
         .map(|(_, value)| value);
     let first = marks.next()?;
@@ -317,8 +316,8 @@ fn browser_mark(headers: &HeaderMap, name: &str) -> Option<String> {
     usable.then(|| first.to_string())
 }
 
-/// `public-signup`: the public sign-up form. Creates an unconfirmed account and emails its confirmation link.
-/// The organisation is created later, after confirmation, by `atomic-onboard`.
+/// `public-signup`: the public sign-up form. Creates an unconfirmed account and emails its confirmation link. The
+/// organisation is created later, after confirmation, by `atomic-onboard`.
 pub(crate) async fn sign_up(
     State(state): State<AppState>,
     ip: ClientIp,
@@ -369,15 +368,16 @@ pub(crate) async fn sign_up(
     let version = |field: &str| {
         let v = text(&body, field);
         if v.is_empty() || v.chars().count() > 40 || v.chars().any(char::is_control) {
-            "1".to_string()
+            "v1".to_string()
         } else {
             v.to_string()
         }
     };
-    let requested = Some(text(&body, "redirect_to")).filter(|s| !s.is_empty());
-    let Some(destination) = destination(state, Purpose::Signup, requested) else {
+    let requested = Some(text(&body, "redirect_to")).filter(|r| !r.is_empty());
+    let Some(destination) = destination(&state, Purpose::Signup, requested) else {
         return Err(FnError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", None));
     };
+
     // The network's own allowance first: a caller over it gets no further, so it cannot make this service call
     // the spam check, or use up an email address's allowance, without end.
     let too_many = || {
@@ -414,8 +414,7 @@ pub(crate) async fn sign_up(
         "company_name": company_name,
         "terms_accepted_at": Utc::now(),
         "terms_version": version("terms_version"),
-        "policy_version": version("policy_version"),
-        "plan": version("plan"),
+        "privacy_version": version("privacy_version"),
     });
     if !plan.is_empty() {
         meta["selected_plan_code"] = json!(plan);
@@ -480,7 +479,7 @@ pub(crate) struct LinkParams {
 }
 
 /// Send the browser on to a page of the app. Never cached, and the address it came from is not passed along.
-fn send_on(destination: Url) -> Response {
+fn send_on(destination: &Url) -> Response {
     let Ok(location) = HeaderValue::from_str(destination.as_str()) else {
         return ApiError::Internal.into_response();
     };
@@ -495,9 +494,10 @@ fn send_on(destination: Url) -> Response {
         .into_response()
 }
 
+/// Send the browser on with an error after the `#`, where the app's auth client reads it.
 fn redirect(mut destination: Url, pairs: &[(&str, &str)]) -> Response {
     destination.set_fragment(Some(&encode_pairs(pairs)));
-    send_on(destination)
+    send_on(&destination)
 }
 
 fn link_refused(destination: Url) -> Response {
@@ -511,10 +511,10 @@ fn link_refused(destination: Url) -> Response {
     )
 }
 
-/// The parts of a link request, checked: where it ends, what kind of link, and its token.
+/// The parts of a link request, checked: where it ends, what kind it is, and its token.
 fn link_parts(state: &AppState, params: LinkParams) -> Result<(Url, Purpose, String), Response> {
     let purpose = params.r#type.as_deref().and_then(Purpose::from_name);
-    // an unknown kind still needs somewhere to send the error: the sign-in page's origin rules will do
+    // an unknown kind still needs somewhere to send the error: the sign-up page's origin rules will do
     let Some(destination) = destination(state, purpose.unwrap_or(Purpose::Signup), params.redirect_to.as_deref())
     else {
         return Err(ApiError::refused(StatusCode::NOT_FOUND, "not_found", "Not found").into_response());
@@ -526,9 +526,10 @@ fn link_parts(state: &AppState, params: LinkParams) -> Result<(Url, Purpose, Str
     }
 }
 
-/// `GET /auth/v1/verify`: a link from an email was followed. Nothing changes. It shows a page naming the account,
-/// with one button; pressing it is what uses the link (`confirm`). Anything else goes to the app with an error.
-pub(crate) async fn verify(State(state): State<AppState>, Query(params: LinkParams)) -> Response {
+/// `GET /auth/v1/verify`: a link from an email was followed. Nothing changes. A good link gets a page naming the
+/// account, with one button; pressing it is what uses the link (`confirm`). Anything else goes to the app with
+/// an error.
+pub(crate) async fn verify(State(state): State<AppState>, Query(params): Query<LinkParams>) -> Response {
     let (destination, purpose, token) = match link_parts(&state, params) {
         Ok(parts) => parts,
         Err(response) => return response,
@@ -556,7 +557,7 @@ pub(crate) async fn verify(State(state): State<AppState>, Query(params: LinkPara
         ),
         Purpose::Recovery => (
             "Reset your password",
-            "Press the button to confirm this address and set a new password for the ProtectorCare account of",
+            "Press the button to choose a new password for the ProtectorCare account of",
             "Continue",
         ),
     };
@@ -567,7 +568,7 @@ pub(crate) async fn verify(State(state): State<AppState>, Query(params: LinkPara
          <style>body{{font-family:Arial,sans-serif;background:#fff;color:#111;margin:0}}\
          main{{max-width:420px;margin:12vh auto;padding:0 24px}}h1{{font-size:22px}}\
          p{{font-size:15px;line-height:1.5;color:#444}}.who{{font-weight:bold;color:#111;word-break:break-all}}\
-         button{{background:#000;color:#fff;border:0;padding:12px 20px;font-size:15px;\
+         button{{background:#000;color:#fff;border:0;border-radius:8px;padding:12px 20px;font-size:15px;\
          cursor:pointer}}.note{{font-size:13px;color:#777;margin-top:28px}}</style></head><body><main>\
          <h1>{title}</h1><p>{lead}</p><p class=\"who\">{email}</p>\
          <form method=\"post\" action=\"{VERIFY_PATH}\">\
@@ -575,7 +576,7 @@ pub(crate) async fn verify(State(state): State<AppState>, Query(params: LinkPara
          <input type=\"hidden\" name=\"type\" value=\"{kind}\">\
          <input type=\"hidden\" name=\"redirect_to\" value=\"{destination}\">\
          <button type=\"submit\">{button}</button></form>\
-         <p class=\"note\">If you did not ask for this, or if this is not your account, close this page. \
+         <p class=\"note\">If you did not ask for this, or this is not your account, close this page. \
          Nothing has changed.</p></main></body></html>",
         email = mail::escape(&email),
         token = mail::escape(&token),
@@ -630,11 +631,11 @@ pub(crate) async fn confirm(
     match (redeemed, code) {
         (Ok(Some(_)), Some(code)) => {
             destination.set_query(Some(&encode_pairs(&[("code", &code)])));
-            send_on(destination)
+            send_on(&destination)
         }
         (Ok(Some((_, has_password))), None) => {
             destination.set_path(if has_password { SIGN_IN_PAGE } else { ASK_FOR_RESET_PAGE });
-            send_on(destination)
+            send_on(&destination)
         }
         (Ok(None), _) => link_refused(destination),
         (Err(e), _) => {
@@ -652,8 +653,9 @@ pub(crate) async fn confirm(
 }
 
 /// `POST /auth/v1/token?grant_type=pkce`: the app's auth client, back on the new-password page, exchanges the code
-/// from a reset link for a session. It must present the secret whose challenge it sent when it asked for the reset,
-/// so a code is worth nothing in any other browser. A code is spent by the first attempt, right or wrong.
+/// from a reset link for a session. It must present the secret whose challenge it sent when it asked for the
+/// reset, so the code is worth nothing in any other browser. A code is spent by the first attempt, right or
+/// wrong.
 pub(crate) async fn exchange_code(
     state: &AppState,
     auth_code: Option<String>,
@@ -695,16 +697,8 @@ pub(crate) async fn exchange_code(
     }
     let factors = crate::mfa::factors_json(&mut tx, user_id, session_id).await?;
     let amr = signin::initial_amr("recovery", now);
-    let session = signin::session_response(
-        state,
-        &account,
-        session_id,
-        "aal1",
-        &amr,
-        factors,
-        refresh_token,
-        now,
-    )?;
+    let session =
+        signin::session_response(state, &account, session_id, "aal1", &amr, factors, refresh_token, now)?;
     tx.commit().await?;
     Ok(Json(session))
 }
@@ -712,7 +706,7 @@ pub(crate) async fn exchange_code(
 // ---- password reset ------------------------------------------------------------------------------------------------
 
 #[derive(Deserialize)]
-struct RecoverQuery {
+pub(crate) struct RecoverQuery {
     redirect_to: Option<String>,
 }
 
@@ -727,7 +721,7 @@ pub(crate) async fn recover(
     let Some(site) = state.config.site_url.clone() else {
         return Err(crate::routes::not_found().await);
     };
-    let Some(destination) = destination(state, Purpose::Recovery, query.redirect_to.as_deref()) else {
+    let Some(destination) = destination(&state, Purpose::Recovery, query.redirect_to.as_deref()) else {
         return Err(ApiError::Internal);
     };
     let invalid = || {
@@ -794,7 +788,7 @@ pub(crate) async fn recover(
             .await
         };
         if let Err::<(), sqlx::Error>(e) = sent.await {
-            tracing::error!(error = %e, "recover: failed");
+            tracing::error!(error = %e, "recover: the reset email could not be queued");
         }
     });
     Ok(Json(json!({})))
@@ -923,25 +917,24 @@ mod tests {
             "",
             "ada",
             "ada@",
-            "@example.com",
+            "@example.test",
             "ada@example",
-            "ada@.example.test",
+            "ada@.test",
             "ada@example.",
             "ada@exam..ple.test",
-            "ada@x@example.test",
+            "a@b@example.test",
             "ada @example.test",
-            "ada@exa mple.test\r\nBcc: x@example.test",
+            "ada@exa mple.test\nBcc: x@example.test",
             "adä@example.test",
             // forms a mail system could read as a display name or a second recipient
             "x<victim@example.test>",
             "x1<victim@corp.example.test",
             "a,victim@example.test",
-            "\"odd\"@example.test>",
-            "a@b@example.test",
+            "\"a\"@example.test",
             "a;b@example.test",
             "a@example.test>",
         ] {
-            assert_eq!(normal_email(bad), None, "{bad}");
+            assert_eq!(normal_email(bad), None, "{bad:?}");
         }
         assert_eq!(normal_email(&format!("{}@example.test", "a".repeat(250))), None);
     }
@@ -961,11 +954,9 @@ mod tests {
             Some("mark")
         );
         // a second, different value: something else wrote one too, so neither is believed
-        assert_eq!(
-            with(&["__Host-pc_signup=mark", "__Host-pc_signup=planted"]),
-            None
-        );
-        // The name without the prefix is a different cookie (any site under the same parent domain could plant it).
+        assert_eq!(with(&["__Host-pc_signup=mark; __Host-pc_signup=planted"]), None);
+        assert_eq!(with(&["__Host-pc_signup=planted", "__Host-pc_signup=mark"]), None);
+        // the name without the prefix is a different cookie (any site under the parent domain could set it)
         assert_eq!(with(&["pc_signup=planted"]), None);
         assert_eq!(with(&["__Host-pc_signup="]), None);
         assert_eq!(with(&[]), None);
@@ -973,10 +964,7 @@ mod tests {
             browser_cookie("https://app.example.test"),
             ("__Host-pc_signup", "; Path=/; Secure")
         );
-        assert_eq!(
-            browser_cookie("http://localhost:5180").0,
-            "pc_signup"
-        );
+        assert_eq!(browser_cookie("http://localhost:5180").0, "pc_signup");
     }
 
     #[test]
@@ -1009,7 +997,7 @@ mod tests {
             lookup_email("\"odd\"<x>@example.test").as_deref(),
             Some("\"odd\"<x>@example.test")
         );
-        for bad in ["", "ada", "a b@example.test", "ada@example.test\r\nBcc: x@example.test"] {
+        for bad in ["", "ada", "a b@example.test", "a@example.test\r\nBcc: x@example.test"] {
             assert_eq!(lookup_email(bad), None, "{bad:?}");
         }
         assert_eq!(lookup_email(&format!("{}@example.test", "a".repeat(250))), None);
