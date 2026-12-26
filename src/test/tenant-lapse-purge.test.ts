@@ -229,6 +229,10 @@ describe("edge functions that write with the service role ask whether the organi
     expect(s).toContain("readOpen.set(d.tenant_id, openErr ? null : open === true);");
     expect(s).toContain("if (tenantOpen === null) continue;");
     expect(s.slice(check, check + 700)).toMatch(/status: "dead", last_error: ORGANISATION_CLOSED/);
+    // and a closed organisation's whole queue is parked in one step before the batch is taken
+    const bulk = at(s, '.eq("tenant_id", w.tenant_id).eq("status", "pending");');
+    expect(bulk).toBeLessThan(at(s, 'const { data: due, error } = await db.from("webhook_deliveries")'));
+    expect(s.slice(bulk - 400, bulk)).toContain('if (openErr || open !== false) continue;');
   });
 
   it("the accounting routes check through their owner resolver", () => {

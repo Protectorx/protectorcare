@@ -82,10 +82,18 @@ pub(crate) async fn handle(
     // SEC6: no orders while the organisation's subscription has ended (read-only or closed). The writes below are
     // the caller's, so the schema's own guard would refuse them too, but part-way and as an error; this answers as
     // the edge function does, before anything is written.
+    // a failed check refuses, as the edge function's does
     let (open,): (Option<bool>,) = sqlx::query_as("select public.caller_access_open()")
         .fetch_one(&mut *tx)
         .await
-        .map_err(internal)?;
+        .map_err(|e| {
+            tracing::error!(error = %e, "auto-reorder: the organisation's access could not be checked");
+            FnError::with_body(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "entitlement_check_failed",
+                        "message": "Could not check your organisation's subscription; try again." }),
+            )
+        })?;
     if open != Some(true) {
         return Err(FnError::with_body(
             StatusCode::FORBIDDEN,

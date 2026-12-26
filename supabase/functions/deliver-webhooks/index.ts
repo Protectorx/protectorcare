@@ -50,6 +50,18 @@ serveWithSentry("deliver-webhooks", async (req) => {
   }
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
+  // SEC6: every pending delivery of an organisation whose access has ended (closed) is parked in one step, before the
+  // batch is taken, so a closed organisation's long queue takes no place in a run (and is never sent). A check that
+  // fails parks nothing here; the check below still sends nothing for it.
+  const { data: ended } = await db.from("tenant_lapse_windows").select("tenant_id").lte("closes_at", new Date().toISOString());
+  for (const w of ended ?? []) {
+    const { data: open, error: openErr } = await db.rpc("tenant_read_open", { _tenant_id: w.tenant_id });
+    if (openErr || open !== false) continue;
+    await db.from("webhook_deliveries").update({
+      status: "dead", last_error: ORGANISATION_CLOSED, last_status_code: null,
+    }).eq("tenant_id", w.tenant_id).eq("status", "pending");
+  }
+
   const { data: due, error } = await db.from("webhook_deliveries")
     .select("id, tenant_id, endpoint_id, event_type, payload, attempts, webhook_endpoints!inner(id, url, secret, is_active, consecutive_failures)")
     .eq("status", "pending")
