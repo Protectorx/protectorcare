@@ -561,6 +561,7 @@ begin
       'user_role_revoked', 'worker_onboarding_approved', 'worker_onboarding_changes_requested', 'funder_payment_recorded', 'subcontractor_claim_reopened', 'ai_connection_unreadable',
       'print_document_opened',               -- the Rust service's print-document (as the service), 20261217100000
       'payroll_run_approved', 'payroll_self_approved',  -- approve_payroll_run, by CASE (20261225195500, SEC7 part d)
+      'attendance_check_out_recorded', 'attendance_voided',  -- fix_attendance_record, by CASE (20261226182900, Q65)
       -- task #23: the literals of definer writers A8 cannot parse, each with its SECURITY DEFINER writer
       'ai_auto_act_mistake',                 -- prtcas_ai_record_mistake
       'auditor_consent_bypass',              -- auditor_open_participant

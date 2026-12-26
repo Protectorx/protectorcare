@@ -691,7 +691,8 @@ begin
   -- it reads a summary or a setting (dashboard_stats, admin_nav_badges, location_rollup, get_income_statement,
   -- verify_payroll_schads, laya_settings_get, create_api_client; invoice_timesheet_entries reads project names for
   -- the invoice lines, and referral_first_contact_report only names referrals in a comment: it reads
-  -- client_referrals), it is the worker app (expiry stops its session), the
+  -- client_referrals; review_manual_timesheet reads payroll_runs only to refuse a manual entry inside a run that is
+  -- no longer a draft, Q65), it is the worker app (expiry stops its session), the
   -- public careers page, platform-only (prtcas_*), or it records a manager rejecting an AI draft (agent_memory).
   -- Definer triggers are listed too, because the write triggers do not hold a write made by another trigger: these
   -- fire on the module's own tables (tg_link_esigned_agreement, tg_payroll_entry_lock, tg_workflow_event) or write
@@ -715,7 +716,8 @@ begin
     'invoice_timesheet_entries,laya_settings_get,laya_update_settings,location_rollup,mark_payroll_run_paid,'
     'payroll_run_status_for_super_batch,prtcas_sales_enquiries,prtcas_set_enquiry_status,public_career_position,'
     'public_careers,receive_purchase_order,recruitment_delete_position,recruitment_save_position,'
-    'referral_first_contact_report,reject_pending_care_plan,reject_pending_hcp_prices,set_payroll_run_notes,'
+    'referral_first_contact_report,reject_pending_care_plan,reject_pending_hcp_prices,review_manual_timesheet,'
+    'set_payroll_run_notes,'
     'tg_demo_request_to_lead,tg_km_reimbursements_guard,tg_link_esigned_agreement,tg_payroll_entry_lock,tg_workflow_event,'
     'verify_payroll_schads,worker_mobile_get_profile,worker_mobile_get_work_board');
   -- every table carrying an entitlement policy still plans for a signed-in login: a gate in a subquery on a table
