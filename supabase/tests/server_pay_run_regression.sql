@@ -752,6 +752,18 @@ begin
     fails := fails || coalesce(format('[W3 the correction''s bills (%s): %s] ', v_txt,
               (select jsonb_agg(jsonb_build_object('n', i.invoice_number, 'total', i.total)) from public.invoices i where i.source_id = v_run6)), '[W3 failure (message had a NULL part)]');
   end if;
+  -- W4 the wage bill issued, a further correction leaves it and reports it, expecting the corrected net pay
+  update public.invoices set status = 'sent' where source_id = v_run6 and source_type = 'payroll';
+  v_txt := pg_temp.try_as(v_admin, format('select public.correct_payroll_entry(%L, %L, %s, %s, %s, %s)', v_pe, 'Another hour missed',
+             (select gross_pay + 36.22 from public.payroll_entries where id = v_pe), (select tax_amount from public.payroll_entries where id = v_pe),
+             (select super_amount from public.payroll_entries where id = v_pe), (select net_pay + 36.22 from public.payroll_entries where id = v_pe)));
+  if v_txt <> ''
+     or (select count(*) from public.payroll_entry_corrections pc, jsonb_array_elements(pc.bill_warnings) b
+          where pc.payroll_entry_id = v_pe and pc.reason = 'Another hour missed' and b->>'bill_type' = 'payroll' and b->>'problem' = 'not_draft'
+            and (b->>'expected_total')::numeric = (select total_net from public.payroll_runs where id = v_run6)) <> 1 then
+    fails := fails || coalesce(format('[W4 an issued wage bill''s report (%s): %s] ', v_txt,
+              (select bill_warnings from public.payroll_entry_corrections where payroll_entry_id = v_pe and reason = 'Another hour missed')), '[W4 failure (message had a NULL part)]');
+  end if;
   update public.employees set voluntary_super_pct = 0 where id = v_e1;
 
   -- ==============================================================================================================
