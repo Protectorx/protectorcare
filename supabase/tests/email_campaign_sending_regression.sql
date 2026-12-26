@@ -108,7 +108,7 @@ begin
   select count(*) into v_n from public.email_campaigns where tenant_id = v_a;
   if v_n <> 0 then fails := fails || coalesce('[A6 another tenant''s admin read tenant A campaigns] ', '[email_campaign_sending_regression.sql:101 failure (message had a NULL part)]'); end if;
   v_raised := false;
-  begin perform public.email_campaign_send_now(v_c1); exception when no_data_found then v_raised := true; end;
+  begin perform public.email_campaign_send_now(v_c1); exception when sqlstate 'PT404' then v_raised := true; end;
   if not v_raised then fails := fails || coalesce('[A7 another tenant''s admin could send tenant A''s campaign] ', '[email_campaign_sending_regression.sql:104 failure (message had a NULL part)]'); end if;
 
   perform set_config('request.jwt.claims', json_build_object('sub', v_emp, 'role', 'authenticated')::text, true);

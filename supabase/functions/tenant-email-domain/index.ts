@@ -76,7 +76,8 @@ function pgStatus(code: string | undefined): number {
   if (code === "42501") return 403;
   if (code === "22023") return 400;
   if (code === "23505") return 409;
-  if (code === "P0002") return 404;
+  // not found: PT404 since Q59 (20261226174200), P0002 before it
+  if (code === "PT404" || code === "P0002") return 404;
   return 500;
 }
 function pgMessage(msg: string): string {
