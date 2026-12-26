@@ -21,7 +21,7 @@ Do not relax a database `_is_aal2()` rule or bypass MFA in the frontend to make 
 
 ## Offline and service-worker gate
 
-Run the existing Dexie suites (`offline-*`, `shift-completion`, shared-device and queue-owner tests) with the Rust auth and REST facades. Add a network test that proves duplicate HTTP retry is idempotent, a different signed-in owner cannot replay queued work, and a permanent refusal stays visible/queued rather than becoming `synced`.
+Run the existing Dexie suites (`offline-*`, `shift-completion`, shared-device and queue-owner tests) with the Rust auth and REST facades. Local network-level tests now cover response loss after a committed insert, exact duplicate read-back, mismatched duplicate refusal and permanent RLS refusal. The live gate still requires a different signed-in owner to be unable to replay queued work, duplicate retry to be idempotent, permanent refusals to stay visible/queued rather than becoming `synced`, and expired sessions to follow the existing reauthentication policy.
 
 The generated service worker must return network/API responses—not `index.html`—for `/auth/v1/*`, `/rest/v1/*`, `/functions/v1/*`, `/storage/v1/*`, `/v1/*`, `/health` and calendar feeds. Verify this against the production build, not just the configuration source.
 
