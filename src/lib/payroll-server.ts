@@ -11,6 +11,11 @@ export type ReviewItem = {
   shift_id: string | null;
   leave_request_id?: string;
   payroll_run_id?: string;
+  /** The attendance record a no_check_out or no_worked_hours item is about (Q65), and its table. */
+  attendance_id?: string;
+  source?: "care" | "hr";
+  /** The sleepover active period with no end (sleepover_period_open). */
+  sleepover_period_id?: string;
 };
 export type LeaveNotPaid = {
   date: string;
@@ -104,6 +109,8 @@ export function reviewReasonLabel(reason: string): string {
     case "leave_dates_invalid": return "leave: the request ends before it starts";
     case "no_check_out": return "a shift with no check-out yet: record its actual check-out time (not now, for an old shift), then generate the run again";
     case "manual_entry_pending": return "a manual time entry waiting for a manager's decision: approve or decline it, then generate the run again";
+    case "no_worked_hours": return "a closed shift with no hours recorded: record its real check-out time, then generate the run again";
+    case "sleepover_period_open": return "a sleepover active period with no end: record its end, then generate the run again";
     default: return reason;
   }
 }
@@ -203,3 +210,17 @@ export async function markPayrollRunPaid(runId: string, paymentDate?: string | n
   return { paymentDate: String(r.payment_date), superDue: String(r.super_due), payslipDeliveryError };
 }
 
+/** A manager records the real check-out time (and hours) of another worker's open record, or one closed with no hours,
+ *  or voids it (entered by mistake). Audited on the server, with the reason (Q65). */
+export async function fixAttendanceRecord(source: "care" | "hr", id: string, action: "check_out" | "void", reason: string,
+                                          checkOut?: string | null, workedHours?: number | null): Promise<{ workedHours: number | null }> {
+  const r = await call<Record<string, unknown>>("fix_attendance_record", {
+    _source: source, _id: id, _action: action, _reason: reason, _check_out: checkOut || null, _worked_hours: workedHours ?? null,
+  });
+  return { workedHours: r.worked_hours == null ? null : num(r.worked_hours) };
+}
+
+/** A manager records the end of a sleepover active period that has none (Q65). Audited on the server, with the reason. */
+export async function recordSleepoverPeriodEnd(periodId: string, endTs: string, reason: string): Promise<void> {
+  await call<Record<string, unknown>>("record_sleepover_period_end", { _period_id: periodId, _end_ts: endTs, _reason: reason });
+}
