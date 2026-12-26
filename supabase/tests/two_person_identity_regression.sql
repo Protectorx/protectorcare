@@ -381,8 +381,8 @@ begin
   if public._is_auditor_account(pg_temp.tpi_id('tcol')) then fails := fails || coalesce('[A2 the service role marked an ordinary login] ', '[two_person_identity_regression.sql:242 failure (message had a NULL part)]'); end if;
   -- trigger : table : function : timing/events (tgtype bits: 1 row, 2 before, 4 insert, 8 delete, 16 update, 32 truncate)
   foreach v_txt in array array[
-      'trg_user_roles_auditor_dedicated:public.user_roles:public.tg_user_roles_auditor_dedicated():23',
-      'trg_user_roles_history:public.user_roles:public.tg_user_roles_history():29',
+      'trg_user_roles_auditor_dedicated:public.user_role_grants:public.tg_user_roles_auditor_dedicated():23',
+      'trg_user_roles_history:public.user_role_grants:public.tg_user_roles_history():29',
       'trg_auditor_assignment_dedicated_login:public.auditor_assignments:public.tg_auditor_assignment_dedicated_login():23',
       'trg_auditor_assignment_notify_prtcas:public.auditor_assignments:public.tg_auditor_assignment_notify_prtcas():21',
       'trg_business_entity_members_auditor_dedicated:public.business_entity_members:public.tg_business_entity_members_auditor_dedicated():23',
@@ -490,10 +490,12 @@ begin
   -- ---- D: 5d ------------------------------------------------------------------------------------------------------
   -- accept_staff_invitation(text): Q05 (20261224235500_staff_invitations), an invitee joining the organisation that invited them
   -- _tenant_purge_apply(uuid,uuid): SEC6 (20261226060400), a purged organisation's logins leave it
+  -- tg_tenant_membership_changed(): MPW1 (20261226124000_tenant_memberships), a login whose membership ended moves to its
+  -- other active membership, or to none
   v_arr := array['_provision_entity_worker(uuid,uuid,text,text,text)', '_tenant_purge_apply(uuid,uuid)', 'accept_staff_invitation(text)', 'auditor_begin_session()', 'claim_auditor_access()',
                  'complete_due_subcontractor_transitions()', 'provision_subcontractor_workspace(uuid)',
                  'prtcas_confirm_audit_result(uuid)', 'prtcas_revoke_auditor(uuid)', 'svc_platform_claim(uuid,text,text)',
-                 'tg_tenant_modules_auditor_unstamp()'];
+                 'tg_tenant_modules_auditor_unstamp()', 'tg_tenant_membership_changed()'];
   if public._reviewed_profile_tenant_writers() is distinct from v_arr then
     fails := fails || coalesce(format('[D1 the reviewed list changed: %s] ', public._reviewed_profile_tenant_writers()::text), '[two_person_identity_regression.sql:341 failure (message had a NULL part)]');
   end if;
@@ -1283,40 +1285,44 @@ begin
     fails := fails || coalesce('[H11c the profile delete was skipped] ', '[two_person_identity_regression.sql H11c failure (message had a NULL part)]');
   end if;
   perform pg_temp.tpi_next_request(v_free);
+  -- (MPW1: the moves already revoked the roles each membership held, in its organisation; the check is about the
+  -- revokes made after the profile was gone)
+  select coalesce(max(h.id), 0) into v_n from public.user_role_history h where h.user_id = v_free;
   delete from public.user_roles where user_id = v_free;
   select string_agg(distinct coalesce((h.tenant_id = v_p)::text, 'null'), ',') into v_txt
-    from public.user_role_history h where h.user_id = v_free and h.op = 'revoke';
+    from public.user_role_history h where h.user_id = v_free and h.op = 'revoke' and h.id > v_n;
   if v_txt is distinct from 'true' then fails := fails || coalesce(format('[H11c revokes after the profile was gone were not recorded in its last organisation (P): %s] ', coalesce(v_txt, 'none')), '[two_person_identity_regression.sql:965 failure (message had a NULL part)]'); end if;
-  -- H15: a former member (no organisation now) losing a role, by the service role: recorded and logged in the
-  -- organisation it last had: the one its profile had when this transaction cleared it (it moved T -> T2 -> none, its
-  -- history says T), else (a later request) the last one its history recorded. Nothing in PRTCAS's log.
+  -- H15: a former member losing its roles: since MPW1 leaving an organisation takes the login's roles there, so moving
+  -- T -> T2 -> none revokes both of T's roles at the move, each recorded and logged in T (the role's organisation),
+  -- and the service role's later delete finds nothing left. Nothing in PRTCAS's log.
   insert into public.tenants (name, slug, plan) values ('TPI Former', 'tpi-former-' || substr(md5(random()::text), 1, 8), 'starter') returning id into v_t2;
   v_free := pg_temp.tpi_login('h15', v_t, '{employee,viewer}');
   update public.profiles set tenant_id = v_t2 where id = v_free;
   update public.profiles set tenant_id = null where id = v_free;
   perform pg_temp.tpi_service();
-  delete from public.user_roles where user_id = v_free and role = 'employee';
+  delete from public.user_role_grants where user_id = v_free and role = 'employee';
   perform pg_temp.tpi_pg();
   select string_agg(coalesce(h.tenant_id::text, 'none'), ',') into v_txt from public.user_role_history h where h.user_id = v_free and h.op = 'revoke';
-  select count(*) filter (where l.tenant_id = v_t2), count(*) filter (where l.tenant_id is distinct from v_t2) into v_n, v_n2
+  select count(*) filter (where l.tenant_id = v_t), count(*) filter (where l.tenant_id is distinct from v_t) into v_n, v_n2
     from public.audit_logs l where l.action = 'user_role_revoked' and l.new_data->>'user_id' = v_free::text;
-  if v_txt is distinct from v_t2::text or v_n <> 1 or v_n2 <> 0 then
-    fails := fails || coalesce(format('[H15 a former member''s revoke in the transaction it left: history %s, logged %s time(s) in its last organisation and %s elsewhere] ', coalesce(v_txt, 'none'), v_n, v_n2), '[two_person_identity_regression.sql H15 failure (message had a NULL part)]');
+  if v_txt is distinct from v_t::text || ',' || v_t::text or v_n <> 2 or v_n2 <> 0 then
+    fails := fails || coalesce(format('[H15 a former member''s revokes in the transaction it left: history %s, logged %s time(s) in the role''s organisation and %s elsewhere] ', coalesce(v_txt, 'none'), v_n, v_n2), '[two_person_identity_regression.sql H15 failure (message had a NULL part)]');
   end if;
   v_free := pg_temp.tpi_login('h15c', v_t, '{viewer}');
   update public.profiles set tenant_id = v_t2 where id = v_free;
   perform pg_temp.tpi_service();
-  delete from public.user_roles where user_id = v_free;
+  delete from public.user_role_grants where user_id = v_free;
   perform pg_temp.tpi_pg();
+  -- (the role was given in T: recorded in T, not in T2 where the login now is)
   if (select string_agg(coalesce(h.tenant_id::text, 'none'), ',') from public.user_role_history h where h.user_id = v_free and h.op = 'revoke')
-     is distinct from v_t2::text then
-    fails := fails || coalesce('[H15c a member who moved organisation in this transaction was not recorded in its current one] ', '[two_person_identity_regression.sql H15c failure (message had a NULL part)]');
+     is distinct from v_t::text then
+    fails := fails || coalesce('[H15c a member who moved organisation in this transaction was not recorded in the role''s organisation] ', '[two_person_identity_regression.sql H15c failure (message had a NULL part)]');
   end if;
   v_free := pg_temp.tpi_login('h15b', v_t, '{viewer}');
   update public.profiles set tenant_id = null where id = v_free;
   perform pg_temp.tpi_next_request(v_free);
   perform pg_temp.tpi_service();
-  delete from public.user_roles where user_id = v_free;
+  delete from public.user_role_grants where user_id = v_free;
   perform pg_temp.tpi_pg();
   select string_agg(coalesce(h.tenant_id::text, 'none'), ',') into v_txt from public.user_role_history h where h.user_id = v_free and h.op = 'revoke';
   select count(*) filter (where l.tenant_id = v_t), count(*) filter (where l.tenant_id is distinct from v_t) into v_n, v_n2
@@ -1362,7 +1368,7 @@ begin
   -- ---- LF5 + H9: service-role grants are recorded (portal-invite style: family role, tenant-less login) ----------------
   v_fam2 := pg_temp.tpi_login('fam2', null, '{}');
   perform pg_temp.tpi_service();
-  insert into public.user_roles (user_id, role) values (v_fam2, 'family') on conflict (user_id, role) do nothing;
+  insert into public.user_roles (user_id, role) values (v_fam2, 'family') on conflict (user_id, role, tenant_id) do nothing;
   perform pg_temp.tpi_pg();
   select * into r from public.user_role_history h where h.user_id = v_fam2 order by h.id desc limit 1;
   if r.via is distinct from 'service_role' or r.actor is not null or r.role is distinct from 'family' or r.op is distinct from 'grant' then
@@ -1537,7 +1543,7 @@ begin
   -- register-business-entity / refer-subcontractor: owner upsert, then the partner role upsert
   fails := fails || coalesce(pg_temp.tpi_ok('EM3 register-business-entity / refer-subcontractor owner',
     format('insert into public.business_entity_members (entity_id, user_id, role, active) values (%L, %L, ''owner'', true) on conflict (entity_id, user_id) do update set role = excluded.role, active = excluded.active', v_ent, v_own)), '[two_person_identity_regression.sql:1110 failure (message had a NULL part)]');
-  fails := fails || coalesce(pg_temp.tpi_ok('EM3 partner role', format('insert into public.user_roles (user_id, role) values (%L, ''partner'') on conflict (user_id, role) do nothing', v_own)), '[two_person_identity_regression.sql:1112 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.tpi_ok('EM3 partner role', format('insert into public.user_roles (user_id, role) values (%L, ''partner'') on conflict (user_id, role, tenant_id) do nothing', v_own)), '[two_person_identity_regression.sql:1112 failure (message had a NULL part)]');
   -- a membership can't be moved onto the auditor login
   fails := fails || coalesce(pg_temp.tpi_expect('EM4 a membership moved onto an auditor login',
     format('update public.business_entity_members set user_id = %L where entity_id = %L and user_id = %L', v_aud, v_ent, v_ord), 'auditor_login_cannot_hold_role'), '[two_person_identity_regression.sql:1114 failure (message had a NULL part)]');
@@ -1659,9 +1665,10 @@ begin
         if v_fwd = 'profile_first' then
           update public.profiles set tenant_id = v_o, full_name = 'TPI ob' where id = v_u;
           perform pg_temp.tpi_next_request(v_u);
-          insert into public.user_roles (user_id, role) values (v_u, 'company_admin');
+          insert into public.user_roles (user_id, role, tenant_id) values (v_u, 'company_admin', v_o);
         else
-          insert into public.user_roles (user_id, role) values (v_u, 'company_admin');
+          -- (atomic-onboard names the organisation on the role since MPW1, so either order gives O's admin role)
+          insert into public.user_roles (user_id, role, tenant_id) values (v_u, 'company_admin', v_o);
           perform pg_temp.tpi_next_request(v_u);
           update public.profiles set tenant_id = v_o, full_name = 'TPI ob' where id = v_u;
         end if;
@@ -1671,7 +1678,7 @@ begin
           begin
             execute case v_step
               when 'M' then format('delete from public.tenant_modules where tenant_id = %L', v_o)
-              when 'R' then format('delete from public.user_roles where user_id = %L', v_u)
+              when 'R' then format('delete from public.user_role_grants where user_id = %L and tenant_id = %L', v_u, v_o)
               when 'P' then format('update public.profiles set tenant_id = null where id = %L', v_u)
               else format('delete from public.tenants where id = %L', v_o) end;
           exception when others then
@@ -1680,7 +1687,7 @@ begin
         end loop;
         perform pg_temp.tpi_pg();
         v_res := format('%s audit_rows_in_O=%s O_left=%s role_left=%s', case when v_err = '' then 'ok' else v_err end, coalesce(v_audit::text, '?'),
-                        exists (select 1 from public.tenants t where t.id = v_o), exists (select 1 from public.user_roles ur where ur.user_id = v_u));
+                        exists (select 1 from public.tenants t where t.id = v_o), exists (select 1 from public.user_role_grants ur where ur.user_id = v_u));
         select string_agg(h.op || ':' || h.via || ':' || coalesce((h.tenant_id = v_o)::text, 'none'), ',' order by h.id) into v_hist
           from public.user_role_history h where h.user_id = v_u;
         select count(*) into v_prt from public.audit_logs l where l.tenant_id = v_p and l.new_data->>'user_id' = v_u::text;
@@ -1695,12 +1702,9 @@ begin
       if v_prt is distinct from 0 then
         fails := fails || coalesce(format('[OB %s %s: %s audit row(s) in PRTCAS''s log] ', v_fwd, v_perm, coalesce(v_prt::text, '?')), '[two_person_identity_regression.sql OB failure (message had a NULL part)]');
       end if;
-      -- the founding grant and its rollback are always in the history: the grant in O when the profile was written
-      -- first; the rollback revoke in O when the profile still had it, or (a later request) its history did
-      v_want := case when v_fwd = 'profile_first' then 'grant:service_role:true,revoke:service_role:true'
-                     when strpos(v_perm, 'R') < strpos(v_perm, 'P') and strpos(v_perm, 'R') < strpos(v_perm, 'T')
-                       then 'grant:service_role:none,revoke:service_role:true'
-                     else 'grant:service_role:none,revoke:service_role:none' end;
+      -- the founding grant and its rollback are always in the history, both in O: since MPW1 the role names its
+      -- organisation, and the history records it (also when the organisation's delete removes the role)
+      v_want := 'grant:service_role:true,revoke:service_role:true';
       if v_hist is distinct from v_want then
         fails := fails || coalesce(format('[OB %s %s history: %s, expected %s] ', v_fwd, v_perm, coalesce(v_hist, 'none'), v_want), '[two_person_identity_regression.sql:1238 failure (message had a NULL part)]');
       end if;

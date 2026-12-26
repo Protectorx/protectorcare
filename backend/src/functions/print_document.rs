@@ -452,10 +452,12 @@ async fn who(
 ) -> Result<Option<Who>, sqlx::Error> {
     type Row = (Option<Uuid>, Option<String>, Option<String>, Option<String>, bool);
     let (tenant, tenant_name, full_name, timezone, auditor): Row = sqlx::query_as(
-        "select p.tenant_id, t.name, p.full_name, t.timezone, public.current_user_is_auditor() \
+        // The caller's organisation while their membership there is active (MPW1), not the bare profile column.
+        "select g.tenant_id, t.name, p.full_name, t.timezone, public.current_user_is_auditor() \
            from (select auth.uid() as uid) me \
+           cross join lateral (select public.get_user_tenant_id(me.uid) as tenant_id) g \
            left join public.profiles p on p.id = me.uid \
-           left join public.tenants t on t.id = p.tenant_id",
+           left join public.tenants t on t.id = g.tenant_id",
     )
     .fetch_one(&mut **tx)
     .await?;

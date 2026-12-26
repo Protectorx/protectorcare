@@ -287,7 +287,8 @@ pub(crate) fn raised(e: &sqlx::Error, code: &str) -> bool {
         .is_some_and(|d| d.code().as_deref() == Some("P0001") && d.message().contains(code))
 }
 
-/// Whether a user holds one of these roles in `user_roles`, in any organisation or none.
+/// Whether a user holds one of these roles in `user_roles`: since MPW1 the roles that apply to them now (their active
+/// organisation's, and the ones that belong to no organisation).
 pub(crate) async fn has_any_role(
     tx: &mut Transaction<'_, Postgres>,
     user: uuid::Uuid,

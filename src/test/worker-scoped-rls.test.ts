@@ -71,7 +71,7 @@ d("Worker-scoped RLS isolation (within a tenant)", () => {
     const uA = await makeUser(admin, ctx.tenant, "Worker A");
     const uB = await makeUser(admin, ctx.tenant, "Worker B");
     const uM = await makeUser(admin, ctx.tenant, "Manager M");
-    await (admin as any).from("user_roles").upsert({ user_id: uM.id, role: "manager" }, { onConflict: "user_id,role", ignoreDuplicates: true });
+    await (admin as any).from("user_roles").upsert({ user_id: uM.id, role: "manager" }, { onConflict: "user_id,role,tenant_id", ignoreDuplicates: true });
 
     const emp = async (u: { id: string; email: string }, name: string) => {
       const { data, error } = await (admin as any).from("employees")

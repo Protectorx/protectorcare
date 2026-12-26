@@ -141,6 +141,8 @@ begin
     values (pg_temp.aa(k), case k when 'mgr' then 'manager'::public.app_role else 'auditor'::public.app_role end);
   end loop;
   update public.profiles set tenant_id = pg_temp.aa('T') where id = pg_temp.aa('mgr');
+  -- (a role belongs to its organisation since MPW1: the manager role, given while the login was in none, is T's)
+  update public.user_role_grants set tenant_id = pg_temp.aa('T') where user_id = pg_temp.aa('mgr') and role = 'manager';
 
   for a in select * from (values
       ('live', 'T', 'active', null::timestamptz), ('future', 'T', 'active', now() + interval '1 day'),

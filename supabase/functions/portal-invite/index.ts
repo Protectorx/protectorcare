@@ -118,7 +118,7 @@ Deno.serve(async (req) => {
     // no other role). This error used to be ignored, so an auditor's email got "invite sent" and a record
     // linked to — and readable by — the auditor login. Check it, and on a refusal put the record back.
     const { error: roleErr } = await admin.from("user_roles")
-      .upsert({ user_id: invitedId, role: cfg.role }, { onConflict: "user_id,role", ignoreDuplicates: true });
+      .upsert({ user_id: invitedId, role: cfg.role }, { onConflict: "user_id,role,tenant_id", ignoreDuplicates: true });
     if (roleErr) {
       const roleMsg = roleErr.message || "unknown error";
       console.error("portal-invite: role grant failed", cfg.role, roleMsg);

@@ -195,7 +195,7 @@ serveWithSentry("register-business-entity", async (req) => {
         // BR-1: the database refuses to make a login from a registered provider's tenancy the owner of a
         // care-provider subcontractor — that applicant is a registered provider.
         if (memberErr?.message?.includes("subcontractor_registered_provider")) registeredContact = true;
-        else await admin.from("user_roles").upsert({ user_id: uid, role: "partner" }, { onConflict: "user_id,role", ignoreDuplicates: true });
+        else await admin.from("user_roles").upsert({ user_id: uid, role: "partner" }, { onConflict: "user_id,role,tenant_id", ignoreDuplicates: true });
       }
     } catch (e) { console.error("[register-business-entity] contact invite", (e as Error).message); }
 
