@@ -46,7 +46,7 @@ d("Worker unavailability + roster conflict", () => {
     ctx.uA = await makeUser(admin, ctx.tenant);
     ctx.uB = await makeUser(admin, ctx.tenant);
     ctx.uM = await makeUser(admin, ctx.tenant);
-    await admin.from("user_roles").upsert({ user_id: ctx.uM.id, role: "manager" }, { onConflict: "user_id,role", ignoreDuplicates: true });
+    await admin.from("user_roles").upsert({ user_id: ctx.uM.id, role: "manager" }, { onConflict: "user_id,role,tenant_id", ignoreDuplicates: true });
     const emp = async (uid: string, email: string) => (await admin.from("employees").insert({ tenant_id: ctx.tenant, user_id: uid, full_name: "W", email, is_active: true }).select("id").single()).data.id;
     ctx.empA = await emp(ctx.uA.id, ctx.uA.email);
     ctx.empB = await emp(ctx.uB.id, ctx.uB.email);

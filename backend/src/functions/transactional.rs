@@ -165,8 +165,8 @@ pub(crate) async fn send(
             sqlx::query_as(
                 "select t.id, t.name, nullif(btrim(s.company_name), ''), nullif(btrim(s.company_email), ''), \
                     nullif(btrim(s.company_phone), '') \
-               from public.profiles p join public.tenants t on t.id = p.tenant_id \
-               left join public.invoice_settings s on s.tenant_id = t.id where p.id = $1",
+               from public.tenants t \
+               left join public.invoice_settings s on s.tenant_id = t.id where t.id = public.get_user_tenant_id($1)",
             )
             .bind(user)
             .fetch_optional(&mut *tx)

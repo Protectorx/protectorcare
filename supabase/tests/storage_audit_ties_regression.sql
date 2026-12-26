@@ -466,7 +466,7 @@ end $$;
 
 -- ---- X: the qualification-documents policies hold on their own --------------------------------------------------
 -- Same personas, shapes and expectations as W (Q rows) and R (qualification rows), with every row of employees,
--- auditor_assignments and user_roles visible to the caller: a permissive read-all policy on each, and every
+-- auditor_assignments and user_roles (its table, user_role_grants, since MPW1) visible to the caller: a permissive read-all policy on each, and every
 -- restrictive read policy's USING relaxed to true (ALTER TABLE ... DISABLE ROW LEVEL SECURITY is refused while the
 -- fixtures' deferred constraint triggers are pending). Both are undone right after the probes.
 create temp table st_x_saved (tbl regclass, pol name, qual text) on commit drop;
@@ -475,7 +475,7 @@ declare
   t regclass;
   r record;
 begin
-  foreach t in array array['public.employees'::regclass, 'public.auditor_assignments'::regclass, 'public.user_roles'::regclass] loop
+  foreach t in array array['public.employees'::regclass, 'public.auditor_assignments'::regclass, 'public.user_role_grants'::regclass] loop
     execute format('create policy st_x_read_all on %s as permissive for select to authenticated using (true)', t);
     for r in select pl.polname, pg_get_expr(pl.polqual, pl.polrelid) as qual from pg_policy pl
               where pl.polrelid = t and not pl.polpermissive and pl.polcmd in ('r', '*') and pl.polqual is not null loop
@@ -548,7 +548,7 @@ begin
   end loop;
   drop policy st_x_read_all on public.employees;
   drop policy st_x_read_all on public.auditor_assignments;
-  drop policy st_x_read_all on public.user_roles;
+  drop policy st_x_read_all on public.user_role_grants;
 end $$;
 
 -- ---- C: catalog --------------------------------------------------------------------------------------------------

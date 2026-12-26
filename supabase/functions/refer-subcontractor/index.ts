@@ -77,7 +77,7 @@ serveWithSentry("refer-subcontractor", async (req) => {
         const { error: memberErr } = await admin.from("business_entity_members").upsert(
           { entity_id: entityId, user_id: uid, role: "owner", active: true }, { onConflict: "entity_id,user_id" });
         if (!memberErr) {
-          await admin.from("user_roles").upsert({ user_id: uid, role: "partner" }, { onConflict: "user_id,role", ignoreDuplicates: true });
+          await admin.from("user_roles").upsert({ user_id: uid, role: "partner" }, { onConflict: "user_id,role,tenant_id", ignoreDuplicates: true });
           contactInvited = true;
         }
       }

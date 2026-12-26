@@ -73,11 +73,11 @@ pub(crate) async fn handle(
     let mut tx = service_transaction(&state, who)
         .await?
         .ok_or_else(FnError::unauthorized)?;
-    let tenant: Option<Uuid> = sqlx::query_scalar("select tenant_id from public.profiles where id = $1")
+    // The caller's organisation while their membership there is active (MPW1), not the bare profile column.
+    let tenant: Option<Uuid> = sqlx::query_scalar("select public.get_user_tenant_id($1)")
         .bind(who.user_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .flatten();
+        .fetch_one(&mut *tx)
+        .await?;
     let Some(tenant) = tenant else {
         return Err(FnError::new(StatusCode::BAD_REQUEST, "No tenant", None));
     };

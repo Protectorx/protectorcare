@@ -199,7 +199,7 @@ pub(crate) async fn generate(
         }
         Asker::Web(user) => {
             let (same_tenant, own): (bool, bool) = sqlx::query_as(
-                "select coalesce((select p.tenant_id = $2 from public.profiles p where p.id = $1), false), \
+                "select coalesce(public.get_user_tenant_id($1) = $2, false), \
                         exists (select 1 from public.employees e where e.id = $3 and e.user_id = $1 and e.tenant_id = $2)",
             )
             .bind(user)

@@ -594,7 +594,11 @@ declare v text; v_n int;
   v_exempt constant text[] := array['profiles','subscriptions','tenant_modules','tenant_capabilities','tenant_settings',
     'billing_grace_notices','notifications','audit_logs','error_logs','security_logs','user_presence','user_role_history',
     'module_sessions','rate_limit_counters','help_conversations','help_guide_feedback','help_guide_misses',
-    'tenant_lapse_windows','print_jobs'];
+    'tenant_lapse_windows','print_jobs',
+    -- MPW1 (20261226124000): a login's memberships and role grants, read to sign in like its profile (user_roles had
+    -- no tenant_id before MPW1, so it was never behind the gate); a worker whose active organisation has closed keeps
+    -- its other memberships
+    'tenant_memberships','user_role_grants'];
 begin
   -- the gate: restrictive, every command, signed-in logins, the table's own modules in both USING and WITH CHECK
   select string_agg(g.tbl, ',' order by g.tbl) into v from me_gated g

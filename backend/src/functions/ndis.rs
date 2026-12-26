@@ -199,8 +199,8 @@ async fn act(tx: &mut Transaction<'_, Postgres>, user: Uuid, body: &Value) -> Re
             let participant = id(body, "participant_id")?;
             // Only a participant of the caller's own organisation: the ones `allocatable_clients` lists.
             let (ours,): (bool,) = sqlx::query_as(
-                "select exists (select 1 from public.clients c join public.profiles p on p.tenant_id = c.tenant_id \
-                                 where c.id = $1 and p.id = $2 and c.deleted_at is null)",
+                "select exists (select 1 from public.clients c \
+                                 where c.id = $1 and c.tenant_id = public.get_user_tenant_id($2) and c.deleted_at is null)",
             )
             .bind(participant)
             .bind(user)
@@ -234,8 +234,7 @@ async fn act(tx: &mut Transaction<'_, Postgres>, user: Uuid, body: &Value) -> Re
                 "select coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name, 'ndis_number', c.ndis_number_mask) \
                                            order by c.name), '[]'::jsonb) \
                    from (select c.id, c.name, c.ndis_number_mask from public.clients c \
-                           join public.profiles p on p.tenant_id = c.tenant_id \
-                          where p.id = $1 and c.deleted_at is null order by c.name limit $2) c",
+                          where c.tenant_id = public.get_user_tenant_id($1) and c.deleted_at is null order by c.name limit $2) c",
             )
             .bind(user)
             .bind(ALLOCATABLE_LIMIT)

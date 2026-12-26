@@ -54,6 +54,8 @@ begin
   declare v_tb uuid; begin
     insert into public.tenants (name, slug, plan) values ('PS B', 'ps-b-' || substr(md5(random()::text),1,8), 'business') returning id into v_tb;
     update public.profiles set tenant_id = v_tb where id = v_b_admin;
+    -- (a role belongs to its organisation since MPW1: the admin role is given in the third tenant)
+    insert into public.user_roles (user_id, role) values (v_b_admin, 'company_admin') on conflict do nothing;
   end;
   insert into public.clients (tenant_id, name, segment, status, user_id) values (v_a, 'PS Client', 'ndis', 'active', v_part) returning id into v_cl;
 
