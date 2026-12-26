@@ -298,16 +298,7 @@ async fn password_grant(state: &AppState, body: TokenBody, headers: &HeaderMap) 
     let factors = crate::mfa::factors_json(&mut tx, account.id, session_id).await?;
     let amr = initial_amr("password", now);
     // Build the answer before committing: if signing fails, no session is left behind.
-    let response = session_response(
-        state,
-        &account,
-        session_id,
-        "aal1",
-        &amr,
-        factors,
-        refresh_token,
-        now,
-    )?;
+    let response = session_response(state, &account, session_id, "aal1", &amr, factors, refresh_token, now)?;
     tx.commit().await?;
     Ok(Json(response))
 }
@@ -431,6 +422,7 @@ async fn refresh_grant(state: &AppState, body: TokenBody) -> Result<Json<Value>,
     let stored: Option<(i64, Option<DateTime<Utc>>)> =
         sqlx::query_as("select id, used_at from auth.refresh_tokens where token_hash = $1 and session_id = $2")
             .bind(&presented_hash)
+            .bind(session_id)
             .fetch_optional(&mut *tx)
             .await?;
     let Some((token_id, used_at)) = stored else {
@@ -729,7 +721,7 @@ mod tests {
         for bad in [
             "",
             "not-a-bcrypt-hash",
-            "$argon2id$v=19$m=65535,t=3,p=4$abc$def",
+            "$argon2id$v=19$m=65536,t=3,p=4$abc$def",
             "$2a$10$short",
         ] {
             assert!(!usable_hash(bad), "{bad}");
