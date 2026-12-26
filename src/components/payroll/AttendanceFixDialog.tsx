@@ -8,16 +8,27 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { fixAttendanceRecord, recordSleepoverPeriodEnd } from "@/lib/payroll-server";
+import { getOrgTimeZone } from "@/lib/org-date";
 
 export type AttendanceFixTarget =
   | { kind: "attendance"; source: "care" | "hr"; id: string; label: string }
   | { kind: "sleepover"; id: string; label: string };
 
-/** A datetime-local value ("2026-12-27T17:30") as an ISO time, read in the browser's zone. */
-export function localInputToIso(v: string): string | null {
-  if (!v) return null;
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+/** A datetime-local value ("2026-12-27T17:30") as an ISO time, read as the organisation's wall-clock time (not the
+ *  browser's: a manager in another zone types the roster's times). */
+export function localInputToIso(v: string, tz: string = getOrgTimeZone()): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(v || "");
+  if (!m) return null;
+  const wall = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+  // the zone's offset at an instant: its wall-clock time there, read as UTC, less the instant
+  const offset = (t: number) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-AU", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit",
+      day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+    return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - t;
+  };
+  let t = wall - offset(wall);
+  t = wall - offset(t); // (again, across a daylight-saving change)
+  return Number.isNaN(t) ? null : new Date(t).toISOString();
 }
 
 export function AttendanceFixDialog({ target, onClose, onDone }: {
@@ -46,6 +57,9 @@ export function AttendanceFixDialog({ target, onClose, onDone }: {
       } else {
         const r = await fixAttendanceRecord(target.source, target.id, action, reason.trim(), action === "check_out" ? iso : null, h);
         toast.success(action === "void" ? "Attendance record voided" : `Check-out recorded (${r.workedHours ?? 0} h)`);
+        if (r.inClosedRun) {
+          toast.warning(`This time is inside pay run ${r.inClosedRun}, which has already worked out its pay: correct that run's entry for the worker (Payroll, Correct).`, { duration: 15000 });
+        }
       }
       reset();
       onDone();
@@ -65,12 +79,12 @@ export function AttendanceFixDialog({ target, onClose, onDone }: {
         <div className="space-y-3">
           <p className="text-sm text-muted-foreground">{target?.label}</p>
           <div className="space-y-1">
-            <Label htmlFor="fix-time">{target?.kind === "sleepover" ? "The period ended at" : "The worker checked out at"}</Label>
+            <Label htmlFor="fix-time">{target?.kind === "sleepover" ? "The period ended at" : "The worker checked out at"} ({getOrgTimeZone()} time)</Label>
             <Input id="fix-time" type="datetime-local" value={time} onChange={(e) => setTime(e.target.value)} />
           </div>
           {target?.kind === "attendance" && (
             <div className="space-y-1">
-              <Label htmlFor="fix-hours">Hours worked (optional: the time from check-in to check-out)</Label>
+              <Label htmlFor="fix-hours">Hours worked (optional: the time from check-in to check-out; needed past 16 hours)</Label>
               <Input id="fix-hours" type="number" min="0" step="0.25" value={hours} onChange={(e) => setHours(e.target.value)} />
             </div>
           )}

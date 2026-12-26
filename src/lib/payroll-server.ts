@@ -11,6 +11,8 @@ export type ReviewItem = {
   shift_id: string | null;
   leave_request_id?: string;
   payroll_run_id?: string;
+  /** The check-in of a no_check_out item. */
+  check_in?: string;
   /** The attendance record a no_check_out or no_worked_hours item is about (Q65), and its table. */
   attendance_id?: string;
   source?: "care" | "hr";
@@ -213,11 +215,11 @@ export async function markPayrollRunPaid(runId: string, paymentDate?: string | n
 /** A manager records the real check-out time (and hours) of another worker's open record, or one closed with no hours,
  *  or voids it (entered by mistake). Audited on the server, with the reason (Q65). */
 export async function fixAttendanceRecord(source: "care" | "hr", id: string, action: "check_out" | "void", reason: string,
-                                          checkOut?: string | null, workedHours?: number | null): Promise<{ workedHours: number | null }> {
+                                          checkOut?: string | null, workedHours?: number | null): Promise<{ workedHours: number | null; inClosedRun: string | null }> {
   const r = await call<Record<string, unknown>>("fix_attendance_record", {
     _source: source, _id: id, _action: action, _reason: reason, _check_out: checkOut || null, _worked_hours: workedHours ?? null,
   });
-  return { workedHours: r.worked_hours == null ? null : num(r.worked_hours) };
+  return { workedHours: r.worked_hours == null ? null : num(r.worked_hours), inClosedRun: typeof r.in_closed_run === "string" ? r.in_closed_run : null };
 }
 
 /** A manager records the end of a sleepover active period that has none (Q65). Audited on the server, with the reason. */
