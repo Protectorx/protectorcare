@@ -85,9 +85,9 @@ describe("filterModulesForUser (mirrors the sidebar)", () => {
     expect(out.map((m) => m.id)).not.toContain("family-portal");
   });
 
-  it("drops modules the tenant has not enabled", () => {
+  it("drops modules the tenant has not enabled (the worker portal excepted: workers always have it, Q70)", () => {
     const out = filterModulesForUser(MODULE_REGISTRY, { ...allEnabled, isModuleEnabled: (id) => id === "payroll" });
-    expect(out.map((m) => m.id)).toEqual(["payroll"]);
+    expect(out.map((m) => m.id).sort()).toEqual(["payroll", "worker-portal"]);
   });
 
   it("a worker-only account sees only the worker portal and settings", () => {

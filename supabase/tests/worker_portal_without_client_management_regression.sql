@@ -14,7 +14,8 @@
 --      employee does not support stays out of reach either way (their client record; notes and care plans are
 --      readable by any member of the organisation today, which Client Management does not change)
 --   W5 with Payroll off, no payslip is listed: payroll stays behind its own module (SEC7E)
---   W6 no table policy and no module write trigger names Client Management or the worker portal
+--   W6 no table policy, trigger or function body ties data to Client Management or the worker portal (a module check
+--      such as module_in_use / module_data_readable, or a tenant_modules read, naming either)
 
 \set ON_ERROR_STOP on
 begin;
@@ -58,17 +59,17 @@ $f$;
 do $$
 declare v_t uuid; v_tz text := 'Australia/Sydney'; v_now timestamptz := now();
 begin
-  insert into wp_ids values ('u_emp', gen_random_uuid()), ('u_mgr', gen_random_uuid());
+  insert into wp_ids values ('u_emp', gen_random_uuid());
   insert into public.tenants (name, slug, plan, timezone)
   values ('WP Sydney', 'wp-' || substr(md5(random()::text), 1, 8), 'enterprise', v_tz) returning id into v_t;
   insert into wp_ids values ('t', v_t);
   insert into auth.users (id, email, encrypted_password, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, aud, role)
   select u, 'wp-' || substr(md5(random()::text), 1, 10) || '@example.test', crypt('x', gen_salt('bf')), now(), '{}'::jsonb,
          '{}'::jsonb, 'authenticated', 'authenticated'
-    from unnest(array[pg_temp.wp('u_emp'), pg_temp.wp('u_mgr')]) u;
-  insert into public.profiles (id, tenant_id, full_name) values (pg_temp.wp('u_emp'), v_t, 'WP Worker'), (pg_temp.wp('u_mgr'), v_t, 'WP Manager')
+    from unnest(array[pg_temp.wp('u_emp')]) u;
+  insert into public.profiles (id, tenant_id, full_name) values (pg_temp.wp('u_emp'), v_t, 'WP Worker')
   on conflict (id) do update set tenant_id = excluded.tenant_id;
-  insert into public.user_roles (user_id, role) values (pg_temp.wp('u_emp'), 'employee'), (pg_temp.wp('u_mgr'), 'manager') on conflict do nothing;
+  insert into public.user_roles (user_id, role) values (pg_temp.wp('u_emp'), 'employee') on conflict do nothing;
   insert into public.employees (tenant_id, full_name, is_active, hire_date, user_id)
   values (v_t, 'WP Worker', true, current_date - 400, pg_temp.wp('u_emp')) returning id into v_t;
   insert into wp_ids values ('e', v_t);
@@ -147,7 +148,8 @@ begin
   insert into wp_res values ('W4');
   -- and it is not everything: the participant the employee does not support stays out of reach (their notes and care
   -- plans are readable by any member of the organisation today, with or without Client Management: not this task's)
-  if v_off is distinct from v_on or v_off like 'error:%' or v_off is null or split_part(v_off, ',', 1)::int >= 2 then
+  v_s := pg_temp.wp_as(format('select count(*)::text from public.clients where id = %L', pg_temp.wp('c')));
+  if v_off is distinct from v_on or v_off like 'error:%' or v_off is null or split_part(v_off, ',', 1) <> '1' or v_s is distinct from '1' then
     insert into wp_fail values (coalesce(format('[W4 the employee sees %s with Client Management off and %s with it on]', v_off, v_on), '[W4 message had a NULL part]'));
   end if;
   -- W5
@@ -172,7 +174,12 @@ begin
   v_bad := concat_ws('; ', v_bad,
     (select string_agg(t.tgname || ' on ' || t.tgrelid::regclass::text, ', ')
        from pg_trigger t
-      where not t.tgisinternal and pg_get_triggerdef(t.oid) ~ '(client-management|worker-portal)'));
+      where not t.tgisinternal and pg_get_triggerdef(t.oid) ~ '(client-management|worker-portal)'),
+    (select string_agg(p.oid::regprocedure::text, ', ')
+       from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.prokind = 'f'
+        and replace(pg_get_functiondef(p.oid), E'\r\n', E'\n')
+            ~* '(module_(in_use|active_for_tenant|data_readable|readable_for_tenant)\s*\([^;]*''(client-management|worker-portal)''|tenant_modules[^;]*''(client-management|worker-portal)'')'));
   insert into wp_res values ('W6');
   if v_bad is distinct from '' then
     insert into wp_fail values (coalesce('[W6 a policy or trigger ties data to Client Management or the worker portal: ' || v_bad || ']', '[W6 message had a NULL part]'));
