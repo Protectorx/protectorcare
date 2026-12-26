@@ -53,7 +53,10 @@ export function AttendanceFixDialog({ target, onClose, onDone }: {
     try {
       if (target.kind === "sleepover") {
         const r = await recordSleepoverPeriodEnd(target.id, iso!, reason.trim());
-        toast.success("Sleepover period end recorded");
+        // (an end after the shift is recorded at the shift's end, Q65B)
+        toast.success(r.endTs && iso && new Date(r.endTs).getTime() !== new Date(iso).getTime()
+          ? `Sleepover period end recorded at the shift's end (${new Date(r.endTs).toLocaleString("en-AU", { timeZone: getOrgTimeZone() })})`
+          : "Sleepover period end recorded");
         if (r.inClosedRun) {
           toast.warning(`This night is inside pay run ${r.inClosedRun}, which has already worked out its pay: correct that run's entry for the worker (Payroll, Correct).`, { duration: 15000 });
         }
