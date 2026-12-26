@@ -308,6 +308,7 @@ jobs:
             qualification_type_enum_regression.sql \
             viewer_read_only_regression.sql \
             workflow_builders_only_regression.sql \
+            notification_links_regression.sql \
             report_care_sources_regression.sql \
             ; do
             echo "Running $t…"
