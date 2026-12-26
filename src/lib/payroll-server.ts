@@ -102,7 +102,8 @@ export function reviewReasonLabel(reason: string): string {
     case "leave_held_by_other_draft": return "leave: another draft run holds this day";
     case "leave_overlapping": return "leave: two approved requests on the same day";
     case "leave_dates_invalid": return "leave: the request ends before it starts";
-    case "no_check_out": return "a shift with no check-out yet: record it, then generate the run again";
+    case "no_check_out": return "a shift with no check-out yet: record its actual check-out time (not now, for an old shift), then generate the run again";
+    case "manual_entry_pending": return "a manual time entry waiting for a manager's decision: approve or decline it, then generate the run again";
     default: return reason;
   }
 }
