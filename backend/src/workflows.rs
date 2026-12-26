@@ -179,8 +179,13 @@ struct Workflow {
 enum End {
     Done,
     Retry(String),
-    Skipped,
+    /// Nothing to run, and why (kept on the event as its last error).
+    Skipped(&'static str),
 }
+
+/// Why an event of an organisation without the workflows module is skipped.
+const MODULE_OFF: &str = "module_not_enabled: the organisation's workflows module is switched off, not in its plan, \
+                          or its subscription has ended";
 
 /// A client's contact preference (clients.contact_channel_preference), in words.
 fn contact_preference_words(preference: &str) -> &str {
@@ -550,6 +555,15 @@ async fn run_event(
 ) -> Result<End, sqlx::Error> {
     let (steps, over, logged, tenant_name) = {
         let mut tx = as_service(state).await?;
+        // SEC6: the workflows module switched on, in the plan and paid up for the event's organisation, before any
+        // workflow is read or run (as execute-workflow asked, for the dispatcher's calls too)
+        let active: Option<bool> = sqlx::query_scalar("select public.module_active_for_tenant($1, 'workflows')")
+            .bind(event.tenant_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if active != Some(true) {
+            return Ok(End::Skipped(MODULE_OFF));
+        }
         // Only what save_workflow keeps is read: so many workflows, their first actions, the address or the
         // recipient of each, and the name cut to save_workflow's length. Whether the author may build workflows
         // (and sign with the endpoints' secret) is asked now, not when the workflow was saved.
@@ -633,7 +647,7 @@ async fn run_event(
         }
     }
     if workflows.is_empty() {
-        return Ok(End::Skipped);
+        return Ok(End::Skipped("no active workflow for this trigger any more"));
     }
 
     // what earlier tries of this event already did
@@ -741,13 +755,13 @@ async fn settle(state: &AppState, event: &Event, end: &End) -> Result<bool, sqlx
                 .execute(&mut *tx)
                 .await?;
         }
-        End::Skipped => {
+        End::Skipped(why) => {
             sqlx::query(
-                "update public.workflow_event_outbox set status = 'skipped', completed_at = now(), \
-                        last_error = 'no active workflow for this trigger any more' \
+                "update public.workflow_event_outbox set status = 'skipped', completed_at = now(), last_error = $2 \
                   where id = $1 and status = 'dispatched'",
             )
             .bind(event.id)
+            .bind(*why)
             .execute(&mut *tx)
             .await?;
         }
@@ -925,7 +939,7 @@ async fn run_tenant(
         match settled {
             Ok(gave_up) => match end {
                 End::Done => tally.ran.done += 1,
-                End::Skipped => tally.ran.skipped += 1,
+                End::Skipped(_) => tally.ran.skipped += 1,
                 End::Retry(_) if gave_up => tally.ran.failed += 1,
                 End::Retry(_) => tally.ran.retrying += 1,
             },

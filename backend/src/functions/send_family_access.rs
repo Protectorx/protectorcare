@@ -48,7 +48,7 @@
 //! address bar and history as soon as it has read it.
 
 use super::family;
-use super::{FAMILY_BODY_BYTES, FnError, has_any_role, service_transaction, signed_in};
+use super::{FAMILY_BODY_BYTES, FnError, has_any_role, service_transaction, signed_in, tenant_writable};
 use crate::auth::{Caller, SignedIn};
 use crate::templates::{FamilyAccess, family_access};
 use crate::tracked_email::{self, Prior, TrackedEmail};
@@ -133,6 +133,8 @@ async fn staff_transaction(state: &AppState, who: SignedIn) -> Result<(Transacti
     let Some(tenant) = tenant else {
         return Err(error(StatusCode::FORBIDDEN, "No tenant"));
     };
+    // SEC6: not while the organisation's subscription has ended (read-only or closed), as the edge function
+    tenant_writable(&mut tx, Some(tenant)).await?;
     Ok((tx, tenant))
 }
 

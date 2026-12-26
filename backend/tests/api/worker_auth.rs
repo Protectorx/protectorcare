@@ -2490,3 +2490,31 @@ async fn a_workers_sessions_end_with_their_employment() {
     assert!(!valid(token.clone()).await, "suspended");
     w.done().await;
 }
+
+#[tokio::test]
+async fn no_invite_is_issued_once_the_workers_organisation_subscription_has_ended() {
+    let w = world().await;
+    let tenant = w.tenant("Harbour Care").await;
+    let admin = w.staff(Some(tenant), &["company_admin"]).await;
+    let email = w.address("lapsed");
+    let employee = w.employee(tenant, "Jamie Smith", Some(&email), None, None).await;
+    // a worker of a subcontractor working in the organisation's space, invited by the subcontractor's owner
+    let owner = w.staff(None, &[]).await;
+    let entity = w.subcontractor(tenant, owner.id, "owner", true, false).await;
+    let sub_email = w.address("lapsed-sub");
+    let sub_worker = w.employee(tenant, "Kai Brown", Some(&sub_email), Some(entity), None).await;
+    for closed in [false, true] {
+        assert_eq!(lapse(&w.admin, tenant, closed).await, if closed { "closed" } else { "read_only" });
+        for (who, worker) in [(&admin, employee), (&owner, sub_worker)] {
+            let (status, out) = w.invite(Some(&who.token), json!({ "employee_id": worker })).await;
+            assert_eq!((status, out), (StatusCode::FORBIDDEN, read_only_refusal()), "closed: {closed}");
+        }
+    }
+    assert!(w.invites(employee).await.is_empty() && w.invites(sub_worker).await.is_empty());
+    assert!(w.queued(&email).await.is_empty() && w.queued(&sub_email).await.is_empty());
+    // renewed: issued again
+    assert_eq!(renew(&w.admin, tenant).await, "open");
+    let (status, out) = w.invite(Some(&admin.token), json!({ "employee_id": employee })).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(w.invites(employee).await.len(), 1);
+}
