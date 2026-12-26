@@ -4,6 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { getInstalledModules } from "@/lib/modules";
+import { moduleOpensFor } from "@/lib/module-visibility";
+import { useTenantModules } from "@/hooks/use-tenant-modules";
+import { useComplianceDocsAccess } from "@/hooks/useComplianceDocsAccess";
+import { isDevBypass } from "@/components/ProtectedRoute";
 import {
   CommandDialog,
   CommandEmpty,
@@ -31,7 +35,9 @@ export function CommandPalette() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const navigate = useNavigate();
-  const { tenant, tenantId } = useAuth();
+  const { tenant, tenantId, roles, isReadOnly } = useAuth();
+  const { isModuleEnabled } = useTenantModules();
+  const { eligible: canSeeComplianceDocs } = useComplianceDocsAccess();
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -44,7 +50,17 @@ export function CommandPalette() {
     return () => document.removeEventListener("keydown", down);
   }, []);
 
-  const modules = useMemo(() => getInstalledModules(), []);
+  // Only modules whose page opens for this login, by the sidebar's rule (Q62): listing every installed module offered a
+  // viewer Payroll, Monitoring and the rest, and choosing one bounced them to the dashboard. PRTCAS-only modules are
+  // for PRTCAS operators (a platform_admin, or an admin of the platform organisation).
+  const devBypass = isDevBypass();
+  const prtcasView = devBypass || roles.includes("platform_admin")
+    || (!!tenant?.is_platform && roles.includes("company_admin"));
+  const modules = useMemo(
+    () => getInstalledModules().filter((m) =>
+      moduleOpensFor(m, { roles, isReadOnly, devBypass, isModuleEnabled, prtcasView, canSeeComplianceDocs: !!canSeeComplianceDocs })),
+    [roles, isReadOnly, devBypass, isModuleEnabled, prtcasView, canSeeComplianceDocs],
+  );
 
   // Global search via RPC
   const debouncedQuery = useDebounce(query, 300);

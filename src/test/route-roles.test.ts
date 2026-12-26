@@ -68,7 +68,10 @@ describe("the sidebar", () => {
   const s = readFileSync(join(process.cwd(), "src/components/AppSidebar.tsx"), "utf8");
   it("checks every kind of link against the route gate (live auditors and the dev bypass excepted)", () => {
     expect(s).toContain("const opensFor = (route: string) => isReadOnly || devBypass || routeAdmits(route, roles);");
-    expect(s).toContain(".filter((m) => opensFor(m.route));");
+    // module links: the shared rule (module-visibility.ts, also the Ctrl+K palette's, Q62) ends in the route gate
+    expect(s).toContain(".filter((m) => moduleOpensFor(m, { roles, isReadOnly, devBypass, isModuleEnabled, prtcasView, canSeeComplianceDocs }));");
+    expect(readFileSync(join(process.cwd(), "src/lib/module-visibility.ts"), "utf8"))
+      .toContain("return v.isReadOnly || v.devBypass || routeAdmits(m.route, v.roles);");
     expect(s).toContain(".filter((l) => opensFor(l.route));");
     expect(s).toContain(".filter((item) => opensFor(item.route))");
   });
