@@ -122,6 +122,7 @@ describe("buildXeroBillCsv (Q54: vendor bills go to Xero as bills, never as sale
 
   it("tells a vendor bill from a sales invoice, and maps the pay-run lines' accounts", () => {
     expect(isVendorBill("vendor_bill")).toBe(true);
+    expect(isVendorBill("payable")).toBe(true);
     expect(isVendorBill("invoice")).toBe(false);
     expect(isVendorBill(null)).toBe(false);
     expect(payrollBillAccount("payroll", 1)).toBe("477");

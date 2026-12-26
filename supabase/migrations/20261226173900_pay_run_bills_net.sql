@@ -21,8 +21,9 @@
 -- SECURITY DEFINER or callable through the API. Patched in place on the live definitions (20261225195500 and Q53's
 -- 20261226152100; 20260929050000): LF-normalised, each text found exactly once, skipped when applied.
 --
--- Bills booked before this (draft or not) keep their amounts: a draft WAGE bill whose total is a run's gross is listed
--- by this query, for a person to correct (or delete and book again):
+-- Bills booked before this that are still drafts are written again from their runs (below): their lines, and a draft
+-- wage bill's total moves from the gross to the net, as a correction would move it. Bills already issued keep their
+-- amounts and have no lines; a wage bill booked at the gross is listed by this query, for a person to correct:
 --   select i.invoice_number, i.status, i.total, r.run_number, r.total_gross, r.total_net from public.invoices i
 --     join public.payroll_runs r on r.id = i.source_id
 --    where i.source_type = 'payroll' and i.deleted_at is null and i.total = r.total_gross and r.total_gross <> r.total_net;
@@ -56,8 +57,9 @@ begin
     raise exception 'payroll_bill_not_draft: % is not a draft pay-run bill', coalesce(v_inv.invoice_number, _invoice_id::text);
   end if;
   delete from public.invoice_line_items where invoice_id = _invoice_id;
-  insert into public.invoice_line_items (tenant_id, invoice_id, description, quantity, unit_price, subtotal, tax_rate, sort_order, gst_treatment)
-  select v_inv.tenant_id, _invoice_id, l.description, 1, l.amount, l.amount, 0, l.sort_order, 'out_of_scope'
+  -- (subtotal is generated: quantity x unit_price)
+  insert into public.invoice_line_items (tenant_id, invoice_id, description, quantity, unit_price, tax_rate, sort_order, gst_treatment)
+  select v_inv.tenant_id, _invoice_id, l.description, 1, l.amount, 0, l.sort_order, 'out_of_scope'
     from public._payroll_run_bill_lines(v_inv.source_id) l
    where l.source_type = v_inv.source_type
    order by l.sort_order;
@@ -137,4 +139,20 @@ $n5$)
     end if;
     execute replace(d, r.old, r.new);
   end loop;
+end $$;
+
+-- The draft pay-run bills booked before this: written again from their runs (lines, and the total from them).
+do $$
+declare v_n int := 0; b record;
+begin
+  for b in select i.id from public.invoices i
+            where i.source_type in ('payroll', 'payroll_tax', 'payroll_super') and i.status = 'draft' and i.deleted_at is null
+              and not coalesce(i.is_locked, false)
+              and exists (select 1 from public.payroll_runs r where r.id = i.source_id)
+              and not exists (select 1 from public.invoice_line_items l where l.invoice_id = i.id)
+  loop
+    perform public._payroll_write_bill_lines(b.id);
+    v_n := v_n + 1;
+  end loop;
+  if v_n > 0 then raise notice 'Q54: % draft pay-run bill(s) written again from their runs', v_n; end if;
 end $$;

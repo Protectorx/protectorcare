@@ -83,9 +83,10 @@ export function xeroTaxType(gst: string | null | undefined, fallback: string, ma
   return { taxType: fallback, mapped: false };
 }
 
-/** A vendor bill is not a sale: it goes to Xero as a bill (Business → Bills to pay → Import), never in the sales file. */
+/** A bill is not a sale: a vendor bill, or a plan manager's payable to a provider, goes to Xero as a bill (Business →
+ *  Bills to pay → Import), never in the sales file. */
 export function isVendorBill(invoiceType: string | null | undefined): boolean {
-  return invoiceType === "vendor_bill";
+  return invoiceType === "vendor_bill" || invoiceType === "payable";
 }
 
 // The pay run's bills (booked by the server when a run is approved, Q54) carry no contact: the accounting sync would
