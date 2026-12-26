@@ -4,7 +4,7 @@ Status is deliberately conservative. Tooling or a fixture is not evidence that t
 
 | Area | Current state | Required to close |
 |---|---|---|
-| MFA | Frontend and SQL rules require AAL2; Rust password sign-in always issues AAL1 and has no factor routes. | Implement Supabase-compatible TOTP enrol, challenge, verify, unenroll and AAL discovery; bind challenges to user/session/factor; rate-limit attempts; upgrade the existing session atomically to AAL2; preserve AMR; revoke sessions when the last factor is removed only according to the existing policy. Add auth-js browser tests and SQL/API tests for replay, expiry, lockout and concurrent verify. |
+| MFA | Rust TOTP enrolment, challenge, verification, unenrolment, factor metadata and AAL2 session/refresh handling are implemented. Challenges are single-use and bound to user/session/factor; failed attempts are counted per factor; AMR is stored and preserved. This is not yet production-validated. | Run the full locked backend build and test suite, the PostgreSQL compatibility build, and the MFA SQL/API tests for invalid codes, replay, expiry, lockout, concurrent verification, refresh and unenrolment policy. Run the repository auth-js tests in their own toolchain. Keep MFA open until those checks pass; do not relax `_is_aal2()` or frontend gates. |
 | Google and enterprise SSO | `sso-lookup` and frontend SSO configuration exist; Rust has no OAuth/OIDC flow. | Port discovery, state/PKCE/nonce, exact redirect allowlists, issuer/audience/signature validation, account linking and error redirects. Test Google and SAML/OIDC tenants separately. Never link by unverified email alone. |
 | Email change | Rust `PUT /auth/v1/user` deliberately permits password only. | Add current-email notification and new-email confirmation, single-use hashed tokens, enumeration-safe responses, verified-address uniqueness and session policy. Keep `email_change` out of password updates. |
 | Admin user management | Deno invite/create-auditor paths remain deployed. | Port list/get/invite/update/ban/delete only after matching platform/company-admin and tenant/entity scope. Use service-only auth DB access, audit every mutation, prevent self-lockout and cross-tenant role grants. |
@@ -12,6 +12,18 @@ Status is deliberately conservative. Tooling or a fixture is not evidence that t
 | Realtime | Presence, system events, notifications, manager dashboard, record messages, Team Chat and secure messaging use bounded polling or foreground React Query refreshes. Dexie already has owner-bound replay tests; Workbox API navigation bypass is explicit and checked in generated-worker text. | Run the full frontend suites and production build, then run offline replay tests against Rust, including owner switch, duplicate retry, refused writes and expired sessions. Any future genuinely interactive socket/SSE replacement needs its own authenticated contract and rollback gate. |
 | Remaining handlers | Wave 0 route inventory is the authority; absence from Rust is not retirement evidence. | Assign every commercially required route an owner and parity pack; port in dependency order. Retire only after deployed caller analysis, source/deployed hash evidence, a no-traffic observation window and a documented rollback owner. |
 | Production cutover | Not approved. | Complete the staging rehearsal and every gate below. |
+
+## MFA implementation evidence
+
+The MFA source and dependency changes through commit `565264bed0d6f72362c5d1514bee13974a9184db` have the following limited local evidence:
+
+- An isolated locked harness compiled the real `backend/src/mfa.rs` with contract-compatible auth/error code and narrow stubs for unrelated infrastructure. `cargo test --locked mfa::tests` passed 3/3 tests for RFC 6238 SHA-1 TOTP, Base32 secrets and authenticator URI encoding. This is not a full-backend build.
+- The exact published `backend/Cargo.lock` blob is `2ebb53f487e7d827723f79afe2dd6415f35739a3`. Removing only the QR dependency entries reproduces the original base blob `6f9820755c9e4f143f13ab9c3188e2ca34f61b25`; the locked isolated test above used that exact published lockfile.
+- Two unique Node/Vitest contract tests using the real auth-js client passed for factor/AAL discovery and enrol/challenge/verify/session replacement/unenrolment. They use a deterministic facade, not a running Rust server or browser.
+- Rustfmt passed for the five corrected Rust files. Independent remote reads matched the reviewed blobs for `account.rs`, `lib.rs`, `mfa.rs`, `signin.rs`, the SQL/API MFA test and the auth-js contract test.
+- At commit `565264bed0d6f72362c5d1514bee13974a9184db`, all five repository path-filtered workflows were skipped. Only the Vercel preview-comment check succeeded; that is not functional test evidence.
+
+No full locked backend suite, PostgreSQL migration build, MFA SQL/API integration test, repository-wide browser suite or production build has passed for this implementation. The SQL/API tests are present but have not run against PostgreSQL.
 
 ## Auth parity acceptance matrix
 
