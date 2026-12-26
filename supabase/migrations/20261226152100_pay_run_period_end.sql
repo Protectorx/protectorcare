@@ -16,6 +16,9 @@
 --     on the worker's entry for review (reason no_check_out). A run with one cannot be approved
 --     (tg_payroll_run_lock: PAYROLL_NEEDS_REVIEW) until the check-out is recorded and the run generated again; a
 --     check-out recorded after the run was generated also makes approval refuse it as stale (its digest changes).
+--   A manual time entry still waiting for a manager's decision (timesheet_manual_entries, pending), whose time falls in
+--     the window, is listed the same way (reason manual_entry_pending): approved after the run, it would become
+--     attendance in a window already paid. Once it is approved or declined, the run is generated again.
 --
 -- Patched in place on the live definitions (20261225195500, SEC7d; 20261226070700, SEC7E left these four alone):
 -- LF-normalised, each text found exactly once, skipped when already applied. SEC7d's server-side writes and SEC7E's
@@ -56,6 +59,13 @@ $o3$      v_date := (r.check_in AT TIME ZONE v_tz)::date;
       -- a. held for its clock times (SEC7A2): not paid until a manager decides them
 $o3$,
 $n3$      v_date := (r.check_in AT TIME ZONE v_tz)::date;
+      -- a00. a manual time entry still to be decided (Q53): approved, it becomes attendance in this window; listed for
+      -- review until a manager approves or declines it
+      IF r.manual THEN
+        v_review := v_review || jsonb_build_array(jsonb_build_object('date', to_char(v_date, 'YYYY-MM-DD'),
+          'hours', coalesce(r.worked_hours, 0), 'reason', 'manual_entry_pending', 'shift_id', r.shift_id));
+        CONTINUE;
+      END IF;
       -- a0. no check-out yet (Q53): its hours are not known. It is listed for review, so the run is not approved
       -- until the check-out is recorded and the run generated again; dropped, it would never be paid (the next run
       -- starts where this one stops)
@@ -104,7 +114,31 @@ $o7$               WHEN 'leave_dates_invalid' THEN 'a leave request that ends be
 $o7$,
 $n7$               WHEN 'leave_dates_invalid' THEN 'a leave request that ends before it starts'
                WHEN 'no_check_out' THEN 'a shift with no check-out recorded'
-$n7$)
+               WHEN 'manual_entry_pending' THEN 'a manual time entry waiting for a manager''s decision'
+$n7$),
+      -- 7. pending manual time entries in the window, as records of their own (src 2)
+      (8, 'public._payroll_run_compute(uuid,date,date,jsonb)',
+$o8$  ), recs AS (
+    SELECT 0 AS src, * FROM hr UNION ALL SELECT 1, * FROM care
+  )$o8$,
+$n8$  ), man AS (
+    -- Q53: a manual time entry still to be decided, at the time it would be checked in once approved
+    SELECT m.id, m.employee_id, m.shift_id, (m.work_date + m.start_time) AT TIME ZONE v_tz AS check_in, NULL::timestamptz AS check_out,
+           m.hours AS worked_hours, NULL::numeric AS recorded_hours, false AS held, false AS sleepover, false AS broken
+      FROM public.timesheet_manual_entries m
+     WHERE m.tenant_id = _tenant AND m.status = 'pending'
+       AND (m.work_date + m.start_time) AT TIME ZONE v_tz >= v_from AND (m.work_date + m.start_time) AT TIME ZONE v_tz < v_to
+  ), recs AS (
+    SELECT 0 AS src, * FROM hr UNION ALL SELECT 1, * FROM care UNION ALL SELECT 2, * FROM man
+  )$n8$),
+      (9, 'public._payroll_run_compute(uuid,date,date,jsonb)',
+$o9$'broken', o.broken, 'care', o.src = 1) ORDER BY o.ord)$o9$,
+$n9$'broken', o.broken, 'care', o.src = 1, 'manual', o.src = 2) ORDER BY o.ord)$n9$),
+      (10, 'public._payroll_run_compute(uuid,date,date,jsonb)',
+$o10$             (x->>'care')::boolean AS care
+        FROM jsonb_array_elements(v_recs) x$o10$,
+$n10$             (x->>'care')::boolean AS care, coalesce((x->>'manual')::boolean, false) AS manual
+        FROM jsonb_array_elements(v_recs) x$n10$)
     ) as t(ord, sig, old, new)
     order by ord
   loop

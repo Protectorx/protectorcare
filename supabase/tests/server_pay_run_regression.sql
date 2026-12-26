@@ -636,6 +636,9 @@ begin
   insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
   values (v_t, v_c, v_ea, v_pe, ((v_q0 + 3) + time '18:00') at time zone v_tz, ((v_q0 + 3) + time '21:00') at time zone v_tz, 3);
   insert into public.attendances (tenant_id, employee_id, check_in) values (v_t, v_ea, ((v_q0 + 5) + time '09:00') at time zone v_tz);
+  -- and a manual time entry still waiting for a manager, for the worker with no classification earlier (classified now)
+  insert into public.timesheet_manual_entries (tenant_id, employee_id, work_date, start_time, end_time, hours, status)
+  values (v_t, v_e0, v_q0 + 6, '09:00', '12:00', 3, 'pending');
   perform pg_temp.as_login(v_mgr1);
   c := public.preview_payroll_run(v_q0, v_q0 + 13, v_today);
   r := public.generate_payroll_run(v_q0, v_q0 + 13, v_today);
@@ -647,18 +650,23 @@ begin
      or (select count(*) from jsonb_array_elements(c->'entries') x, jsonb_array_elements(x->'pay_needs_review') y
           where x->>'employee_id' = v_ea::text and y->>'reason' = 'no_check_out' and y->>'shift_id' is null
             and y->>'date' = to_char(v_q0 + 5, 'YYYY-MM-DD')) <> 1
-     or (c->>'period_ended')::boolean is distinct from true or (r->>'needs_review')::int is distinct from 2
+     or (select count(*) from jsonb_array_elements(c->'entries') x, jsonb_array_elements(x->'pay_needs_review') y
+          where x->>'employee_id' = v_e0::text and y->>'reason' = 'manual_entry_pending' and (y->>'hours')::numeric = 3
+            and y->>'date' = to_char(v_q0 + 6, 'YYYY-MM-DD')) <> 1
+     or (c->>'period_ended')::boolean is distinct from true or (r->>'needs_review')::int is distinct from 3
      or (select count(*) from public.payroll_entries where payroll_run_id = v_run6 and employee_id = v_e1
            and breakdown_json->'pay_needs_review'->0->>'reason' = 'no_check_out') <> 1 then
     fails := fails || coalesce(format('[Q3 the open shift was not listed for review: %s; %s] ', c->'entries', r), '[Q3 failure (message had a NULL part)]');
   end if;
   v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run6));
-  if v_txt not like 'PAYROLL_NEEDS_REVIEW: run % needs review before it is approved: a shift with no check-out recorded%' then
+  if v_txt not like 'PAYROLL_NEEDS_REVIEW: run % needs review before it is approved: %a shift with no check-out recorded%'
+     or v_txt not like '%a manual time entry waiting for a manager''s decision%' then
     fails := fails || coalesce('[Q3 a run with an open shift: ' || v_txt || '] ', '[Q3 failure (message had a NULL part)]');
   end if;
   -- Q4 the check-out recorded: the draft is stale; generated again, the shift is paid and the run approved
   update public.client_attendance set check_out = check_in + interval '8 hours', worked_hours = 8 where shift_id = v_s;
   update public.attendances set check_out = check_in + interval '2 hours', worked_hours = 2 where tenant_id = v_t and employee_id = v_ea and check_out is null;
+  update public.timesheet_manual_entries set status = 'declined', reviewed_by = v_mgr2, reviewed_at = now() where tenant_id = v_t and employee_id = v_e0;
   v_txt := pg_temp.try_as(v_mgr2, format('select public.approve_payroll_run(%L)', v_run6));
   if v_txt not like 'payroll_run_stale: run %SPR Worker%' then
     fails := fails || coalesce('[Q4 the check-out recorded after the run was generated: ' || v_txt || '] ', '[Q4 failure (message had a NULL part)]');
