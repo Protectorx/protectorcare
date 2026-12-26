@@ -2,6 +2,7 @@
 // Ctrl+K command palette (board task Q62), so that both list only modules whose page opens for that login.
 import type { ERPModule } from "@/lib/modules";
 import { routeAdmits } from "@/lib/route-roles";
+import { routeModuleOn } from "@/lib/route-modules";
 
 // Registry modules that are PRTCAS platform operations in the design's restricted list.
 export const PRTCAS_ONLY_MODULE_IDS = new Set(["monitoring"]);
@@ -41,12 +42,13 @@ function tileMatchesRouteGate(id: string, v: ModuleViewer): boolean {
   return true;
 }
 
-/** Whether a module may be offered to this login: installed, switched on for the organisation (live auditors see
- *  every installed module), PRTCAS-only modules in the PRTCAS view, the compliance-docs store for eligible admins,
- *  a worker's own short list, and a page whose route gate admits one of the login's roles (route-roles.ts, Q14). */
+/** Whether a module may be offered to this login: installed; switched on for the organisation, and so is the module
+ *  its route needs (route-modules.ts, Q69; live auditors see every installed module); PRTCAS-only modules in the
+ *  PRTCAS view; the compliance-docs store for eligible admins; a worker's own short list; and a page whose route gate
+ *  admits one of the login's roles (route-roles.ts, Q14). */
 export function moduleOpensFor(m: ERPModule, v: ModuleViewer): boolean {
   if (m.status !== "installed") return false;
-  if (!(v.isReadOnly || v.isModuleEnabled(m.id))) return false;
+  if (!(v.isReadOnly || (v.isModuleEnabled(m.id) && routeModuleOn(m.route, v.isModuleEnabled)))) return false;
   if (PRTCAS_ONLY_MODULE_IDS.has(m.id) && !(v.prtcasView || v.isReadOnly)) return false;
   if (m.id === "compliance-docs" && !(v.canSeeComplianceDocs || v.devBypass)) return false;
   if (isWorkerOnlyLogin(v.roles, v.devBypass) && !WORKER_ALLOWED_IDS.has(m.id)) return false;
