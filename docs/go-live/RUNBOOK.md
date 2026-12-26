@@ -71,6 +71,9 @@ Say each answer out loud in the session; Claude records them.
   `insert into public.app_url_setting (app_url) values ('https://app.prtcas.com.au') on conflict (singleton) do update set app_url = excluded.app_url, updated_at = now();`
   The same origin goes in `VITE_APP_URL` (1.4), `APP_URL` (1.6) and the Rust API's `SITE_URL`:
   if they differ, links from one go to a domain the others' CORS refuses.
+  Until it is set, campaign sends refuse with `app_url_not_configured` (HTTP 409). Staff see only that the app's
+  address isn't set up. The statement (with a placeholder for the origin) is in the Postgres logs as a LOG entry
+  next to the ERROR, and in the function's comment: `select obj_description('public.app_url()'::regprocedure);`.
 - **1.7 [CLAUDE]** Browser smoke on the LIVE domain: marketing page, /login, sign-in,
   dashboard, console clean.
 

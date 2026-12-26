@@ -1,8 +1,11 @@
 -- The app's own address for links the database builds (20261225022500, board task CFG2). CI, rolled back.
 --
 -- Invariants:
---   N  no setting: public.app_url() raises app_url_not_configured (55000), and so does the campaign footer, with
---      or without a token. There is no fallback, least of all the marketing site.
+--   N  no setting: public.app_url() raises app_url_not_configured, and so does the campaign footer, with or without
+--      a token. There is no fallback, least of all the marketing site. The error is PT409 (PostgREST answers 409: not
+--      a 5xx, which monitoring counts as a fault and PostgREST takes for a lost connection), with exactly the plain
+--      message, no hint and no detail: a SECURITY DEFINER caller passes it to the organisation's staff (Q51,
+--      20261226060900). The operator's instruction is in the server log line and the function's comment.
 --   R  the setting refuses the marketing site (prtcas.com.au, www, any scheme or port), anything that is not an
 --      origin (a path, a trailing slash, a query, no scheme, an upper-case host, plain http off a local host), and
 --      a second row.
@@ -19,17 +22,36 @@ begin;
 do $$
 declare
   fails text := '';
-  v_raised boolean; v_state text; v_s text; v_bad text;
+  v_raised boolean; v_state text; v_s text; v_bad text; v_hint text; v_detail text;
 begin
   delete from public.app_url_setting;
 
   -- ─── N: no setting ───
   v_raised := false;
   begin perform public.app_url();
-  exception when others then v_raised := true; v_state := sqlstate; v_s := sqlerrm; end;
+  exception when others then
+    v_raised := true;
+    get stacked diagnostics v_state = returned_sqlstate, v_s = message_text, v_hint = pg_exception_hint, v_detail = pg_exception_detail;
+  end;
   if not v_raised then fails := fails || coalesce('[N1 app_url() returned an address with no setting] ', '[app_url_setting_regression.sql:30 failure (message had a NULL part)]');
-  elsif v_state is distinct from '55000' or v_s not like 'app_url_not_configured%' then
+  elsif v_state is distinct from 'PT409' or v_s not like 'app_url_not_configured%' then
     fails := fails || coalesce(format('[N2 app_url() raised %s %s] ', v_state, v_s), '[app_url_setting_regression.sql:32 failure (message had a NULL part)]');
+  end if;
+  if v_raised and (coalesce(v_hint, '') <> '' or coalesce(v_detail, '') <> ''
+                   or coalesce(v_s, '') is distinct from 'app_url_not_configured: email links can''t be built yet because the app''s address isn''t set up') then
+    fails := fails || coalesce(format('[N2b the error a caller sees carries operator detail: message %s, hint %s, detail %s] ', v_s, v_hint, v_detail), '[app_url_setting_regression.sql:41 failure (message had a NULL part)]');
+  end if;
+  -- The operator's instruction stays, in a LOG line (server log only) and the comment; the raise has no hint or
+  -- detail (comments in the body are left out of that check).
+  select regexp_replace(prosrc, '--[^\n]*', '', 'g') into v_s from pg_proc where oid = 'public.app_url()'::regprocedure;
+  -- the LOG line sits in the no-setting branch, right before the raise (not after it, as dead code, or outside it)
+  if v_s !~ 'if v is null then\s*raise log ''app_url_not_configured: [^\n]*insert into public\.app_url_setting \(app_url\) values [^\n]*on conflict \(singleton\)[^\n]*\n\s*raise exception ''app_url_not_configured'
+     or v_s !~ 'RUNBOOK\.md 1\.6b'
+     or coalesce(obj_description('public.app_url()'::regprocedure, 'pg_proc'), '') !~ 'insert into public\.app_url_setting \(app_url\) values' then
+    fails := fails || coalesce('[N2c app_url() no longer logs the operator''s instruction] ', '[app_url_setting_regression.sql:47 failure (message had a NULL part)]');
+  end if;
+  if v_s ~* 'using[^;]*(hint|detail|message)' or v_s ~* 'raise (notice|warning|info)' then
+    fails := fails || coalesce('[N2d app_url() raises with a hint, detail or message option, or tells the client at notice level] ', '[app_url_setting_regression.sql:50 failure (message had a NULL part)]');
   end if;
   v_raised := false;
   begin perform public._email_campaign_html('<p>x</p>', 'Org', 'tok123');
