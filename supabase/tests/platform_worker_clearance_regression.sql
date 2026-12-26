@@ -852,11 +852,12 @@ declare
   g_new constant text := 'coalesce(public.worker_compliance_gap(w.employee_id, w.shift_date), public._platform_shift_gap(w.id))';
 begin
   -- broadcast_shift_offer, unpatched, stored with CRLF. A later migration's in-place patch of this function
-  -- (20261224112800, banning orders) is undone first, so the body is the one this migration patched, and redone after.
+  -- (20261224112800, banning orders, with its skip line as 20261226045400 left it) is undone first, so the body is the one
+  -- this migration patched, and redone after.
   d0 := pg_get_functiondef(b::regprocedure);
   later := position('v_banned int := 0;' in d0) > 0;
   d := replace(d0, E'    -- a banning order in force (20261224112800): not offered\n'
-                   || E'    if public._banning_order_gap(e, s.shift_date) is not null then v_banned := v_banned + 1; continue; end if;\n', '');
+                   || E'    if coalesce(public._banning_order_gap(e, s.shift_date), public._banning_order_gap(e, (now() at time zone public.tenant_tz(v_tenant))::date)) is not null then v_banned := v_banned + 1; continue; end if;\n', '');
   d := replace(d, 'v_expires timestamptz; v_banned int := 0;', 'v_expires timestamptz;');
   d := replace(d, 'jsonb_build_object(''held_back_banned'', v_banned, ''offered'', v_n, ', 'jsonb_build_object(''offered'', v_n, ');
   d := replace(d, 'v_expires timestamptz; v_held int := 0;', 'v_expires timestamptz;');
@@ -888,13 +889,13 @@ begin
     end if;
     execute replace(d, r.old, r.new);
   end loop;
-  if later then   -- 20261224112800's patch again, as that migration applies it
+  if later then   -- 20261224112800's patch again, with its skip line as 20261226045400 leaves it
     d := replace(pg_get_functiondef(b::regprocedure), E'\r\n', E'\n');
     d := replace(d, 'v_expires timestamptz;', 'v_expires timestamptz; v_banned int := 0;');
     d := replace(d, E'    continue when not exists (select 1 from public.employees emp where emp.id = e and emp.tenant_id = v_tenant);\n',
                     E'    continue when not exists (select 1 from public.employees emp where emp.id = e and emp.tenant_id = v_tenant);\n'
                     || E'    -- a banning order in force (20261224112800): not offered\n'
-                    || E'    if public._banning_order_gap(e, s.shift_date) is not null then v_banned := v_banned + 1; continue; end if;\n');
+                    || E'    if coalesce(public._banning_order_gap(e, s.shift_date), public._banning_order_gap(e, (now() at time zone public.tenant_tz(v_tenant))::date)) is not null then v_banned := v_banned + 1; continue; end if;\n');
     d := replace(d, 'jsonb_build_object(''offered'', v_n, ', 'jsonb_build_object(''held_back_banned'', v_banned, ''offered'', v_n, ');
     execute d;
   end if;
