@@ -802,7 +802,8 @@ async fn open_stored(
             .fetch_one(&mut *tx)
             .await
             .map_err(|e| match e.as_database_error().and_then(|d| d.code()).as_deref() {
-                Some("P0002") | Some("42501") => not_found(),
+                // not found (PT404 since Q59; P0002 before it) or not theirs
+                Some("PT404") | Some("P0002") | Some("42501") => not_found(),
                 _ => internal(e),
             })?;
         if opened.get("tenant_id").and_then(Value::as_str) != Some(who.tenant.to_string().as_str()) {

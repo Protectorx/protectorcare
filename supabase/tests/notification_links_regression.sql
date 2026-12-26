@@ -7,7 +7,7 @@
 --   N2 a support coordinator's chase for a service agreement links to /client-management?tab=agreements, and one for
 --      consent to /client-management?tab=consent (both named /clients)
 --   N3 a support coordinator's release of a shift for payment links to /admin/billing-ops (it named /billing-ops)
---   N4 every page link in a public function that writes notifications (directly, or through a _notify_* helper) names a
+--   N4 every page link in a public function that writes notifications (directly, or through any helper that does) names a
 --      page in the list below, which src/test/notification-links-routes.test.ts holds to src/App.tsx's routes. A new
 --      notification that links to a page the app has: add the page here. A link to a page the app lacks: fix the link.
 --   N5 the three unrouted links are in no function
@@ -114,15 +114,22 @@ end $$;
 
 -- N4: a page link is a literal that starts with '/' and a letter, and is a path with an optional query or fragment; a
 -- storage path (with % or an id glued on) or a lone '/' is not one.
+create temp table nl_defs on commit drop as
+  select p.oid, p.proname::text proname, p.oid::regprocedure::text fn, pg_get_functiondef(p.oid) d
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and p.prokind = 'f';
+
 do $$
 declare v_n int; v_bad text; v_fns int;
 begin
-  with f as (
-    select p.oid::regprocedure::text fn, pg_get_functiondef(p.oid) d
-      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-     where n.nspname = 'public' and p.prokind = 'f'
-       and (pg_get_functiondef(p.oid) ~* 'insert\s+into\s+(public\.)?notifications\M'
-            or pg_get_functiondef(p.oid) ~* '\m_notify_[a-z_]*\s*\(')
+  -- the functions that write notifications, and every function that calls one of them (at any depth), since a helper
+  -- such as _notify_tenant_managers or _so_notify is handed its link by its caller
+  with recursive w as (
+    select x.oid, x.proname from nl_defs x where x.d ~* 'insert\s+into\s+(public\.)?notifications\M'
+    union
+    select c.oid, c.proname from w join nl_defs c on c.d ~ ('\m' || w.proname || '\s*\(')
+  ), f as (
+    select x.fn, x.d from nl_defs x where x.oid in (select oid from w)
   ), l as (
     select f.fn, m[1] lit, m[2] path
       from f, regexp_matches(f.d, '''((/[a-z][a-z0-9/_-]*)(?:[?#][^''[:space:]]*)?)''', 'gi') m

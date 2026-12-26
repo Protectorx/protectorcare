@@ -669,7 +669,7 @@ begin
   begin
     perform public.sah_monthly_statement_html(v_st);
     fails := fails || coalesce('[A3e B opened A''s statement] ', '[sah_contribution_statements_regression.sql:670 failure (message had a NULL part)]');
-  exception when no_data_found then null;
+  exception when sqlstate 'PT404' then null;
   end;
   select count(*) into v_n_int from public.sah_monthly_statements;
   if v_n_int is distinct from 0 then
@@ -689,7 +689,7 @@ begin
   begin
     perform public.mportal_sah_statement_html(v_st_n);
     fails := fails || coalesce('[P3 a participant opened another participant''s statement] ', '[sah_contribution_statements_regression.sql:690 failure (message had a NULL part)]');
-  exception when no_data_found then null;
+  exception when sqlstate 'PT404' then null;
   end;
   perform set_config('role', 'postgres', true);
   reset role;
