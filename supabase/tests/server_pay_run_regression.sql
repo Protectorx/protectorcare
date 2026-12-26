@@ -851,6 +851,8 @@ begin
   -- fixed: the period's end (not by the worker), the record's hours; then nothing is listed
   v_txt := pg_temp.try_as(v_emp_u, format('select public.record_sleepover_period_end(%L, %L, %L)', v_sp, ((v_f0 + 6) + time '02:45') at time zone v_tz, 'Forgot to end it'));
   if v_txt not like 'forbidden%' then fails := fails || coalesce('[F5 the worker ended a period: ' || v_txt || '] ', '[F5 failure (message had a NULL part)]'); end if;
+  v_txt := pg_temp.try_as(v_mgr1, format('select public.record_sleepover_period_end(%L, %L, %L)', v_sp, ((v_f0 + 6) + time '15:30') at time zone v_tz, 'Forgot to end it; confirmed'));
+  if v_txt not like 'sleepover_period_end_invalid%' then fails := fails || coalesce('[F5 a period ended 13 hours after it began: ' || v_txt || '] ', '[F5 failure (message had a NULL part)]'); end if;
   v_txt := pg_temp.try_as(v_mgr1, format('select public.record_sleepover_period_end(%L, %L, %L)', v_sp, ((v_f0 + 6) + time '02:45') at time zone v_tz, 'Forgot to end it; confirmed'));
   v_err_text := pg_temp.try_as(v_mgr1, format('select public.fix_attendance_record(%L, %L, %L, %L, %L, %s)', 'care', v_a4, 'check_out', 'Hours were not recorded', ((v_f0 + 4) + time '12:00') at time zone v_tz, 3));
   perform pg_temp.as_login(v_mgr1);
