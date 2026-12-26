@@ -130,11 +130,17 @@ function auditorWatermark(html: string, lines: string[], tag: string): string {
 
 // ─── Builders ────────────────────────────────────────────────────────
 
-async function invoiceHtml(db: any, id: string, tenantId: string, brand: DocBrand) {
+async function invoiceHtml(db: any, id: string, tenantId: string, brand: DocBrand, userClient: any) {
   const { data: inv, error } = await db.from("invoices")
     .select("*, partners(name, email, phone, city, state)")
     .eq("id", id).eq("tenant_id", tenantId).single();
   if (error || !inv) throw new Error("Invoice not found or access denied");
+  // Q58: a pay run's wage, PAYG and super bills carry its totals: only the organisation's owner and managers (and
+  // platform admins) print them. Asked as the caller, so it is their own roles in their active organisation.
+  if (["payroll", "payroll_tax", "payroll_super"].includes(inv.source_type ?? "")) {
+    const { data: mayRead } = await userClient.rpc("can_read_payroll_totals");
+    if (mayRead !== true) throw new Error("Invoice not found or access denied");
+  }
 
   const { data: items } = await db.from("invoice_line_items").select("*").eq("invoice_id", id);
   const stCss = inv.status === "paid" ? "s-green" : inv.status === "overdue" ? "s-red" : inv.status === "sent" ? "s-blue" : "s-yellow";
@@ -556,7 +562,7 @@ serveWithSentry("print-document", async (req: Request) => {
     };
 
     switch (type) {
-      case "invoice":         result = await invoiceHtml(db, id, profile.tenant_id, brand); break;
+      case "invoice":         result = await invoiceHtml(db, id, profile.tenant_id, brand, anon); break;
       case "care_plan":       result = await carePlanHtml(db, id, profile.tenant_id, brand, mayReadClient); break;
       case "incident_report": result = await incidentHtml(db, id, profile.tenant_id, brand, mayReadClient); break;
       case "shift_report":    result = await shiftReportHtml(db, id, profile.tenant_id, brand, mayReadClient); break;
