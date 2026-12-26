@@ -22,10 +22,10 @@ language sql immutable as $f$
 $f$;
 -- as the public page asks, anonymously: the organisation's name and the ids it lists; and one position's id
 create function pg_temp.cb_board(k text) returns text language plpgsql as $f$
-declare v jsonb; s text;
+declare v jsonb; s text; v_slug text := (select slug from public.tenants where id = pg_temp.cb(k));
 begin
   perform set_config('role', 'anon', true);
-  v := public.public_careers((select slug from public.tenants where id = pg_temp.cb(k)));
+  v := public.public_careers(v_slug);
   perform set_config('role', 'postgres', true);
   reset role;
   select (v -> 'org' ->> 'name') || ':' || coalesce(string_agg(case when e ->> 'id' = pg_temp.cb('p' || k)::text then 'listed' else 'other' end, ','), 'none')
@@ -33,10 +33,10 @@ begin
   return coalesce(s, (v -> 'org' ->> 'name') || ':none');
 end $f$;
 create function pg_temp.cb_page(k text) returns text language plpgsql as $f$
-declare v jsonb;
+declare v jsonb; v_id uuid := pg_temp.cb('p' || k);
 begin
   perform set_config('role', 'anon', true);
-  v := public.public_career_position(pg_temp.cb('p' || k));
+  v := public.public_career_position(v_id);
   perform set_config('role', 'postgres', true);
   reset role;
   return case when v is null then 'none' else 'shown' end;
@@ -118,7 +118,7 @@ begin
   perform pg_temp.cb_state(tA, 'read_only');
   fails := fails || coalesce(pg_temp.cb_eq('B2 read-only: neither shows it (the organisation''s page opens, empty); submit-form still finds it',
     concat_ws(',', public.tenant_access_state(tA), pg_temp.cb_board('A'), pg_temp.cb_page('A'), public.svc_careers_position_tenant(pg_temp.cb('pA')) = tA),
-    'read_only,CB Care A:none,none,true'), '[careers_board_open_only_regression.sql B2 failure (message had a NULL part)]');
+    'read_only,CB Care A:none,none,t'), '[careers_board_open_only_regression.sql B2 failure (message had a NULL part)]');
   perform pg_temp.cb_state(tA, 'closed');
   fails := fails || coalesce(pg_temp.cb_eq('B3 closed: the same',
     concat_ws(',', public.tenant_access_state(tA), pg_temp.cb_board('A'), pg_temp.cb_page('A')),
