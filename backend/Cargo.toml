@@ -14,11 +14,15 @@ futures-util = { version = "0.3.34", default-features = false, features = ["allo
 hex = "0.4.3"
 hmac = "0.13.0"
 jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
+# TOTP enrolment returns a real SVG QR; no image encoder or native library is needed.
+qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
 rand = "0.10.4"
 reqwest = { version = "0.13.5", default-features = false, features = ["stream", "form", "json", "rustls"] }
 rsa = "0.10.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+# RFC 6238's default SHA-1 profile, used only by authenticator TOTP, not for password storage.
+sha1 = "0.11.0"
 sha2 = "0.11.3"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "json", "macros", "chrono"] }
 thiserror = "2.0.21"
@@ -32,7 +36,6 @@ uuid = { version = "1.29.3", features = ["serde", "v4"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
-sha1 = "0.11.0"
 base64 = "0.23.1"
 bcrypt = "0.19.3"
 hex = "0.4.3"

@@ -14,6 +14,7 @@ pub mod functions;
 pub mod holidays;
 pub mod jobs;
 mod mail;
+pub mod mfa;
 mod net;
 mod payslip;
 mod print_html;
@@ -225,8 +226,8 @@ impl AppState {
             .expect("the signed-upload semaphore is never closed")
     }
 
-    /// For tests: every free place of the ones all uploads share (signed or not), held until the permit is dropped,
-    /// as when that many uploads are in progress.
+    /// For tests: every free place of the ones all uploads share (signed or not), held until the permit is
+    /// dropped, as when that many uploads are in progress.
     #[doc(hidden)]
     pub async fn hold_upload_places(&self) -> tokio::sync::OwnedSemaphorePermit {
         let free = u32::try_from(self.uploads.available_permits()).unwrap_or(u32::MAX);
@@ -234,7 +235,7 @@ impl AppState {
             .clone()
             .acquire_many_owned(free)
             .await
-            .expect("the upload semaphore is never closed")
+            .expect("the signed-upload semaphore is never closed")
     }
 
     /// For tests: one batch of the logo sweep (`compliance-business-profile`), run by the background sweep's own
@@ -278,9 +279,9 @@ impl AppState {
     /// longer than that whatever hangs. Waited for: the email `dispatcher`, finishing the message in hand; the job
     /// runner (`jobs`), which starts nothing new once told to stop, gives running jobs a few seconds, then asks the
     /// database to stop them, so each ends rolled back and recorded; and a sweep of old logos
-    /// (compliance-business-profile), which starts nothing new once told to stop: one in progress has already
-    /// removed its rows, and is given the time to remove their bytes too, so none are left in the store with nothing
-    /// pointing at them. Whether all of it finished in time.
+    /// (compliance-business-profile), which starts nothing new once told to stop, gives running jobs a few seconds,
+    /// then asks the database to stop them, so each ends rolled back and recorded. Whether all of it finished in
+    /// time.
     pub async fn background_finished(
         &self,
         deadline: std::time::Duration,
@@ -292,7 +293,7 @@ impl AppState {
         };
         let jobs = async {
             if let Some(jobs) = jobs {
-                let _ = jobs.await;
+                tokio::time::timeout(deadline, jobs).await.ok();
             }
         };
         tokio::time::timeout(deadline, async {
@@ -369,7 +370,7 @@ pub fn app(state: AppState) -> axum::Router {
 pub(crate) fn loggable_path(path: &str) -> std::borrow::Cow<'_, str> {
     const FEED: &str = "/calendar-feed/";
     match path.find(FEED) {
-        Some(i) => format!("{}{}<token>", &path[..i], FEED).into(),
+        Some(i) => format!("{}<token>", &path[..i]).into(),
         None => path.into(),
     }
 }
