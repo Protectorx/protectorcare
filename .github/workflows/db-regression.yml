@@ -270,6 +270,7 @@ jobs:
             forms_capture_answers_regression.sql \
             module_entitlement_regression.sql \
             tenant_lapse_purge_regression.sql \
+            careers_board_open_only_regression.sql \
             demo_data_clear_regression.sql \
             demo_flag_guard_regression.sql \
             legacy_pm_convert_revoked_regression.sql \
