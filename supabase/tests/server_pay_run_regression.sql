@@ -841,6 +841,19 @@ begin
   perform pg_temp.as_owner();
   if r->>'in_closed_run' is distinct from 'PAY-0043 (paid)' then fails := fails || coalesce(format('[F4 a fix inside a paid run: %s] ', r), '[F4 failure (message had a NULL part)]'); end if;
   delete from public.client_attendance where id = v_a5;
+  -- a void there says nothing (that record was never paid); a sleepover period ended there names the run
+  insert into public.client_attendance (tenant_id, client_id, employee_id, check_in) values (v_t, v_c, v_e1, ((v_p0 + 4) + time '07:00') at time zone v_tz) returning id into v_a5;
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, is_sleepover)
+  values (v_t, v_c, v_e1, v_p0 + 4, '22:00', '07:00', 'scheduled', true) returning id into v_s;
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts)
+  values (v_t, v_s, v_e1, ((v_p0 + 5) + time '01:00') at time zone v_tz) returning id into v_sp;
+  perform pg_temp.as_login(v_mgr1);
+  r := public.fix_attendance_record('care', v_a5, 'void', 'Checked in by mistake');
+  c := public.record_sleepover_period_end(v_sp, ((v_p0 + 5) + time '01:30') at time zone v_tz, 'Forgot to end it');
+  perform pg_temp.as_owner();
+  if r->>'in_closed_run' is not null or c->>'in_closed_run' is distinct from 'PAY-0043 (paid)' then
+    fails := fails || coalesce(format('[F4 the closed-run note on a void (%s) or a sleepover end (%s)] ', r, c), '[F4 failure (message had a NULL part)]');
+  end if;
   -- the new audit actions are the server's: a login cannot write one
   v_txt := pg_temp.try_as(v_mgr1, format('insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id) values (%L, %L, %L, %L, %L)', v_t, v_mgr1, 'attendance_voided', 'attendance', v_a3));
   if v_txt = '' then fails := fails || coalesce('[F4 a login forged an attendance_voided audit row] ', '[F4 failure (message had a NULL part)]'); end if;
@@ -913,7 +926,8 @@ begin
                        '_payroll_caller_tenant', '_payroll_overlapping_runs', 'tg_pay_run_inputs_lock', '_payroll_run_compute', '_payroll_settings',
                        '_payroll_staff_admin_count', '_payroll_requires_second_approver', 'tg_tenants_guard_payroll_second_approver',
                        '_payroll_schedules_for', '_payroll_income_year', 'tg_super_records_batch_link', 'apply_payroll_adjustments',
-                       '_payroll_run_bill_lines', '_payroll_write_bill_lines', 'tg_attendances_checkout_window')
+                       '_payroll_run_bill_lines', '_payroll_write_bill_lines', 'tg_attendances_checkout_window',
+                       '_payroll_closed_runs_at')
      and has_function_privilege(r2, p.oid, 'execute');
   if v_txt is not null then fails := fails || coalesce('[G4 executable through the API: ' || v_txt || '] ', '[G4 failure (message had a NULL part)]'); end if;
   select string_agg(f, ', ') into v_txt from unnest(array['public.preview_payroll_run(date,date,date)', 'public.generate_payroll_run(date,date,date,uuid)',

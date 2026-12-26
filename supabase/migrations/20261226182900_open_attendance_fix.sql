@@ -8,7 +8,8 @@
 --    (HR, or care with no shift) takes at most 16 hours, or up to 24 when the manager states the hours; a locked care
 --    record is not voided. When the time is inside a pay run that is no longer a draft, the answer says so
 --    (in_closed_run): that run's entry is corrected for it.
---    record_sleepover_period_end does the same for an active period of a sleepover night with no end.
+--    record_sleepover_period_end does the same for an active period of a sleepover night with no end. Both say when the
+--    time is inside a pay run that is no longer a draft (in_closed_run; not for a void, which was never paid).
 -- 2. HR attendance: a check-out more than 16 hours after the check-in, written through the API, is refused
 --    (attendance_too_long); a manager records a longer one with fix_attendance_record. The Attendances page's Check Out recorded now and paid the whole time since the check-in: on a record left open
 --    three weeks, about 500 hours. A manager records the real time instead (fix_attendance_record).
@@ -29,6 +30,18 @@
 -- Patched in place on the live definitions (Q53's 20261226152100 for the pay run's compute and lock; 20261029130000
 -- for review_manual_timesheet): LF-normalised, each text found exactly once, skipped when applied. SEC7d's server-side
 -- writes and SEC7E's payroll module gate are unchanged.
+
+-- The pay runs, no longer drafts, whose window holds a moment ('PAY-0004 (paid), ...'; null: none): time there is paid
+-- only by correcting that run.
+create or replace function public._payroll_closed_runs_at(_tenant uuid, _at timestamptz)
+returns text language sql stable set search_path to 'public', 'pg_catalog' as $$
+  select string_agg(r.run_number || ' (' || r.status || ')', ', ' order by r.period_start)
+    from public.payroll_runs r
+   where r.tenant_id = _tenant and r.status <> 'draft'
+     and _at >= coalesce(r.covered_from, r.period_start::timestamp at time zone public.tenant_tz(_tenant))
+     and _at < coalesce(r.covered_to, (r.period_end + 1)::timestamp at time zone public.tenant_tz(_tenant))
+$$;
+revoke all on function public._payroll_closed_runs_at(uuid, timestamptz) from public, anon, authenticated;
 
 create or replace function public.fix_attendance_record(_source text, _id uuid, _action text, _reason text,
                                                         _check_out timestamptz default null, _worked_hours numeric default null)
@@ -111,12 +124,11 @@ begin
   values (v_tenant, v_uid, case _action when 'void' then 'attendance_voided' else 'attendance_check_out_recorded' end,
           case _source when 'care' then 'client_attendance' else 'attendance' end, _id, v_old,
           coalesce(v_new, '{}'::jsonb) || jsonb_build_object('reason', v_reason));
-  -- inside a pay run that is no longer a draft: that run's entry is corrected for it (the next run starts after it)
-  select string_agg(r.run_number || ' (' || r.status || ')', ', ' order by r.period_start) into v_closed
-    from public.payroll_runs r
-   where r.tenant_id = v_tenant and r.status <> 'draft'
-     and v_in >= coalesce(r.covered_from, r.period_start::timestamp at time zone public.tenant_tz(v_tenant))
-     and v_in < coalesce(r.covered_to, (r.period_end + 1)::timestamp at time zone public.tenant_tz(v_tenant));
+  -- a check-out recorded inside a pay run that is no longer a draft: that run's entry is corrected for it (the next run
+  -- starts after it); a voided record was never paid, so nothing is said
+  if _action = 'check_out' then
+    v_closed := public._payroll_closed_runs_at(v_tenant, v_in);
+  end if;
   return jsonb_build_object('id', _id, 'action', _action, 'check_out', v_new->'check_out', 'worked_hours', v_new->'worked_hours',
                             'in_closed_run', v_closed);
 end $$;
@@ -155,7 +167,7 @@ begin
   insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, old_data, new_data)
   values (v_tenant, v_uid, 'sleepover_period_end_recorded', 'sleepover_period', _period_id, to_jsonb(p),
           jsonb_build_object('end_ts', _end_ts, 'reason', v_reason));
-  return jsonb_build_object('id', _period_id, 'end_ts', _end_ts);
+  return jsonb_build_object('id', _period_id, 'end_ts', _end_ts, 'in_closed_run', public._payroll_closed_runs_at(v_tenant, p.start_ts));
 end $$;
 
 revoke all on function public.fix_attendance_record(text, uuid, text, text, timestamptz, numeric) from public, anon;

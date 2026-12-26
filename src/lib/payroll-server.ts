@@ -223,6 +223,7 @@ export async function fixAttendanceRecord(source: "care" | "hr", id: string, act
 }
 
 /** A manager records the end of a sleepover active period that has none (Q65). Audited on the server, with the reason. */
-export async function recordSleepoverPeriodEnd(periodId: string, endTs: string, reason: string): Promise<void> {
-  await call<Record<string, unknown>>("record_sleepover_period_end", { _period_id: periodId, _end_ts: endTs, _reason: reason });
+export async function recordSleepoverPeriodEnd(periodId: string, endTs: string, reason: string): Promise<{ inClosedRun: string | null }> {
+  const r = await call<Record<string, unknown>>("record_sleepover_period_end", { _period_id: periodId, _end_ts: endTs, _reason: reason });
+  return { inClosedRun: typeof r?.in_closed_run === "string" ? r.in_closed_run : null };
 }

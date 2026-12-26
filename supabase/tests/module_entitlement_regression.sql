@@ -692,8 +692,7 @@ begin
   -- verify_payroll_schads, laya_settings_get, create_api_client; invoice_timesheet_entries reads project names for
   -- the invoice lines, and referral_first_contact_report only names referrals in a comment: it reads
   -- client_referrals; review_manual_timesheet reads payroll_runs only to refuse a manual entry inside a run that is
-  -- no longer a draft, and fix_attendance_record only to say a fixed record is inside such a run, Q65), it is the
-  -- worker app (expiry stops its session), the
+  -- no longer a draft, Q65), it is the worker app (expiry stops its session), the
   -- public careers page, platform-only (prtcas_*), or it records a manager rejecting an AI draft (agent_memory).
   -- Definer triggers are listed too, because the write triggers do not hold a write made by another trigger: these
   -- fire on the module's own tables (tg_link_esigned_agreement, tg_payroll_entry_lock, tg_workflow_event) or write
@@ -713,7 +712,7 @@ begin
     'create_api_client,dashboard_stats,discard_payroll_run_draft,dismiss_payroll_entry_flag,'
     'email_campaign_audience,email_campaign_delete,email_campaign_list,email_campaign_report,email_campaign_save,'
     'email_campaign_schedule,email_campaign_send_now,email_campaign_send_test,email_campaign_unschedule,'
-    'fix_attendance_record,flag_payroll_entry,generate_payroll_run,get_income_statement,get_my_payslips,hire_applicant,'
+    'flag_payroll_entry,generate_payroll_run,get_income_statement,get_my_payslips,hire_applicant,'
     'invoice_timesheet_entries,laya_settings_get,laya_update_settings,location_rollup,mark_payroll_run_paid,'
     'payroll_run_status_for_super_batch,prtcas_sales_enquiries,prtcas_set_enquiry_status,public_career_position,'
     'public_careers,receive_purchase_order,recruitment_delete_position,recruitment_save_position,'
