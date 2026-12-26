@@ -251,7 +251,8 @@ $n6$),
       (7, 'public.review_manual_timesheet(uuid,boolean,uuid,text)',
 $o7$declare m public.timesheet_manual_entries; v_tz text; v_in timestamptz; v_att uuid; v_client uuid; v_uid uuid;
 $o7$,
-$n7$declare m public.timesheet_manual_entries; v_tz text; v_in timestamptz; v_att uuid; v_client uuid; v_uid uuid; v_run record;
+$n7$declare m public.timesheet_manual_entries; v_tz text; v_in timestamptz; v_att uuid; v_client uuid; v_uid uuid;
+  v_run_id uuid; v_run_number text; v_run_status text;
 $n7$),
       (8, 'public.review_manual_timesheet(uuid,boolean,uuid,text)',
 $o8$    v_in := (m.work_date + m.start_time) at time zone v_tz;
@@ -259,20 +260,20 @@ $o8$,
 $n8$    v_in := (m.work_date + m.start_time) at time zone v_tz;
     -- Q65: a time in the window of a run that is no longer a draft would never be paid (the next run starts where that
     -- one stopped): that run's entry is corrected instead
-    select r.id, r.run_number, r.status into v_run from public.payroll_runs r
+    select r.id, r.run_number, r.status into v_run_id, v_run_number, v_run_status from public.payroll_runs r
      where r.tenant_id = m.tenant_id and r.status <> 'draft'
        and v_in >= coalesce(r.covered_from, r.period_start::timestamp at time zone v_tz)
        and v_in < coalesce(r.covered_to, (r.period_end + 1)::timestamp at time zone v_tz)
      order by r.period_start limit 1;
-    if v_run.run_number is not null
-       and exists (select 1 from public.payroll_entries pe where pe.payroll_run_id = v_run.id and pe.employee_id = m.employee_id) then
+    if v_run_number is not null
+       and exists (select 1 from public.payroll_entries pe where pe.payroll_run_id = v_run_id and pe.employee_id = m.employee_id) then
       raise exception 'manual_entry_in_closed_run: % is in pay run % (%), which has already worked out this time: correct that run''s entry for this worker with the hours (Payroll, Correct), then decline this entry noting the correction',
-        m.work_date, v_run.run_number, v_run.status using errcode = 'check_violation';
+        m.work_date, v_run_number, v_run_status using errcode = 'check_violation';
     end if;
 $n8$),
       (9, 'public.review_manual_timesheet(uuid,boolean,uuid,text)',
 $o9$jsonb_build_object('hours', m.hours, 'work_date', m.work_date, 'attendance_id', v_att)$o9$,
-$n9$jsonb_build_object('hours', m.hours, 'work_date', m.work_date, 'attendance_id', v_att, 'inside_closed_run', v_run.run_number)$n9$)
+$n9$jsonb_build_object('hours', m.hours, 'work_date', m.work_date, 'attendance_id', v_att, 'inside_closed_run', v_run_number)$n9$)
     ) as t(ord, sig, old, new)
     order by ord
   loop
