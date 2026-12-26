@@ -8,6 +8,7 @@ import { captureError, captureMessage } from "@/lib/error-logger";
 // Bootstrap: import registrations so all automations are wired on load
 import "@/lib/automation-registrations";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { createBoundedPoller } from "@/lib/bounded-poll";
 
 type EventHandler = (payload: Record<string, unknown>) => void | Promise<void>;
 
@@ -19,9 +20,7 @@ const WORKFLOW_TRIGGERS = new Set<string>(Constants.public.Enums.workflow_trigge
 
 const handlers: Record<string, EventHandler[]> = {};
 
-/**
- * Register an in-memory handler for a specific event.
- */
+/** Register an in-memory handler for a specific event. */
 export function onEvent(eventName: string, handler: EventHandler) {
   if (!handlers[eventName]) handlers[eventName] = [];
   handlers[eventName].push(handler);
@@ -30,13 +29,7 @@ export function onEvent(eventName: string, handler: EventHandler) {
   };
 }
 
-/**
- * Emit a system event — persists to system_events, triggers workflows,
- * and fires in-memory handlers.
- * 
- * Agent execution is handled SERVER-SIDE via a DB trigger on system_events
- * that invokes the agent-trigger edge function. No client-side agent wiring needed.
- */
+/** Emit a system event, run local automations and trigger its workflow. */
 export async function emitEvent(
   eventName: string,
   payload: Record<string, unknown>,
@@ -46,21 +39,17 @@ export async function emitEvent(
     const ctx = await getUserContext();
     if (!ctx) return;
 
-    // Depth guard: prevent infinite event chains
     const depth = (typeof payload._depth === "number" ? payload._depth : 0) as number;
     if (depth > 3) {
       console.warn(`[EventBus] Max depth (${depth}) exceeded for event ${eventName}, stopping`);
       return;
     }
     const enrichedPayload = { ...payload, _depth: depth + 1 };
-
-    // Generate execution trace ID for this event chain
     const traceId = (payload._execution_trace_id as string) || crypto.randomUUID();
     const tracedPayload = { ...enrichedPayload, _execution_trace_id: traceId };
 
-    // Persist event (triggers server-side agent execution via DB trigger).
-    // This is the critical leg: if it fails, the server-side agent trigger never
-    // fires. Surface it to Sentry rather than dropping it silently.
+    // Agent execution is handled SERVER-SIDE by the database trigger. Surface a
+    // failed insert: without it, neither the server trigger nor workflow runs.
     const { error: insertErr } = await dbUntyped.from("system_events").insert({
       tenant_id: ctx.tenantId,
       event_name: eventName,
@@ -75,9 +64,6 @@ export async function emitEvent(
       });
     }
 
-    // ── RUN ALL REGISTERED AUTOMATIONS ──
-    // runAutomations never throws — it collects per-handler failures. Surface any
-    // so a broken automation isn't invisible (previously the return was ignored).
     const autoResult = await runAutomations(eventName, ctx.tenantId, ctx.userId, tracedPayload);
     if (autoResult.errors.length > 0) {
       captureMessage(`event-bus: ${autoResult.errors.length} automation(s) failed for ${eventName}`, "error", {
@@ -85,9 +71,7 @@ export async function emitEvent(
       });
     }
 
-    // Fire in-memory UI handlers
-    const eventHandlers = handlers[eventName] || [];
-    for (const handler of eventHandlers) {
+    for (const handler of handlers[eventName] || []) {
       try {
         await handler(tracedPayload);
       } catch (e) {
@@ -97,11 +81,6 @@ export async function emitEvent(
       }
     }
 
-    // Trigger workflow engine. Await so a failure is captured, not lost — the
-    // caller doesn't await emitEvent, so this doesn't block the UI.
-    // Only for enum-valid trigger names: module.action telemetry (e.g.
-    // "user.upserted") can never match a workflow row and would only generate
-    // a Postgres enum-cast ERROR per call.
     if (WORKFLOW_TRIGGERS.has(eventName)) {
       await triggerWorkflow(eventName, ctx.tenantId, tracedPayload, ctx.userId);
     }
@@ -113,30 +92,47 @@ export async function emitEvent(
 }
 
 /**
- * Subscribe to realtime system_events for live processing.
+ * Follow new system_events with bounded polling instead of a Realtime socket.
+ * The overlapping cursor and bounded id set prevent duplicate callback delivery
+ * without missing rows that share a timestamp. Each tenant gets one query at a
+ * time; failures back off to two minutes and hidden/offline tabs do not poll.
  */
 export function subscribeToEvents(
   tenantId: string,
   callback: (event: { event_name: string; payload: Record<string, unknown> }) => void
 ) {
-  const channel = supabase
-    .channel("system-events")
-    .on(
-      "postgres_changes",
-      {
-        event: "INSERT",
-        schema: "public",
-        table: "system_events",
-        filter: `tenant_id=eq.${tenantId}`,
-      },
-      (payload) => {
-        const row = payload.new as any;
-        callback({ event_name: row.event_name, payload: row.payload });
-      }
-    )
-    .subscribe();
-
-  return () => {
-    supabase.removeChannel(channel);
-  };
+  let cursor = new Date(Date.now() - 1_000).toISOString();
+  const seen = new Set<string>();
+  const poller = createBoundedPoller(async (signal) => {
+    const { data, error } = await dbUntyped
+      .from("system_events")
+      .select("id,event_name,payload,created_at")
+      .eq("tenant_id", tenantId)
+      .gte("created_at", cursor)
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .limit(100);
+    if (error) {
+      captureMessage("event-bus: polling system_events failed", "error", {
+        component: "event-bus", tenantId, metadata: { error: error.message },
+      });
+      throw new Error(error.message);
+    }
+    if (signal.cancelled) return;
+    for (const row of data || []) {
+      const id = String(row.id);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      cursor = row.created_at;
+      callback({ event_name: row.event_name, payload: row.payload });
+    }
+    // Bound memory even for a long-lived tab. The one-second overlap is much
+    // larger than the expected number of rows sharing a timestamp.
+    if (seen.size > 1_000) {
+      const keep = Array.from(seen).slice(-500);
+      seen.clear();
+      keep.forEach((id) => seen.add(id));
+    }
+  }, { intervalMs: 15_000, maxBackoffMs: 120_000 });
+  return poller.stop;
 }
