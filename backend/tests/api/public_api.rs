@@ -165,6 +165,51 @@ impl World {
             .await
             .unwrap()
     }
+
+    /// SEC6: the organisation's trial ended 40 days ago with no subscription, so it is expired: read-only, or, with
+    /// `closed`, its 30-day read-only window (opened a day after the trial ended) ended 9 days ago.
+    async fn lapse(&self, tenant: Uuid, closed: bool) {
+        sqlx::query("update public.tenants set plan = 'professional', trial_ends_at = now() - interval '40 days' where id = $1")
+            .bind(tenant)
+            .execute(&self.admin)
+            .await
+            .unwrap();
+        if closed {
+            sqlx::query(
+                "insert into public.tenant_lapse_windows (tenant_id, lock_reason, opened_at, closes_at) \
+                 values ($1, 'trial_ended', now() - interval '39 days', now() - interval '9 days')",
+            )
+            .bind(tenant)
+            .execute(&self.admin)
+            .await
+            .unwrap();
+        }
+        let expected = if closed { "closed" } else { "read_only" };
+        assert_eq!(self.access(tenant).await, expected);
+    }
+
+    /// Renewed: a trial running again, and no window.
+    async fn renew(&self, tenant: Uuid) {
+        sqlx::query("delete from public.tenant_lapse_windows where tenant_id = $1")
+            .bind(tenant)
+            .execute(&self.admin)
+            .await
+            .unwrap();
+        sqlx::query("update public.tenants set trial_ends_at = now() + interval '30 days' where id = $1")
+            .bind(tenant)
+            .execute(&self.admin)
+            .await
+            .unwrap();
+        assert_eq!(self.access(tenant).await, "open");
+    }
+
+    async fn access(&self, tenant: Uuid) -> String {
+        sqlx::query_scalar("select public.tenant_access_state($1)")
+            .bind(tenant)
+            .fetch_one(&self.admin)
+            .await
+            .unwrap()
+    }
 }
 
 fn is_problem(a: &Answer, status: StatusCode, title: &str) {
@@ -833,4 +878,144 @@ async fn forged_cursors_are_the_first_page() {
         let a = w.get(&format!("/v1/participants?cursor={c}"), &token).await;
         assert_eq!(a.body["data"].as_array().unwrap().len(), 1, "{c}");
     }
+}
+
+// ---- an organisation whose subscription has ended (SEC6, Q57) -----------------------------------------------------
+
+async fn token_answer(w: &World, i: &Integration, secret: &str) -> Answer {
+    w.request(
+        "POST",
+        "/v1/oauth/token",
+        None,
+        &[],
+        Some(json!({ "client_id": i.client_id, "client_secret": secret })),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_closed_organisation_is_served_nothing_and_gets_no_token() {
+    let w = world().await;
+    let i = w.integration(&ALL_SCOPES, false).await;
+    let token = w.token(&i).await;
+    let client = w.participant(i.tenant, "Pat").await;
+    let reads = ["/v1/provider", "/v1/shifts", "/v1/claims", "/v1/participants"];
+
+    // read-only: every read goes on and a token is still given; a booking is refused, and nothing is kept
+    w.lapse(i.tenant, false).await;
+    for path in reads {
+        assert_eq!(w.get(path, &token).await.status, StatusCode::OK, "read-only: {path}");
+    }
+    let a = w.get("/v1/participants", &token).await;
+    assert_eq!(a.body["data"][0]["id"], json!(client), "{}", a.body);
+    let read_only_token = w.token(&i).await;
+    let key = [("idempotency-key", "lapsed-1")];
+    let a = w
+        .request("POST", "/v1/bookings", Some(&token), &key, Some(booking(client)))
+        .await;
+    is_problem(&a, StatusCode::FORBIDDEN, "organisation_read_only");
+    assert_eq!(
+        a.body["detail"],
+        "the organisation's subscription has ended, so its records can be read but not changed until it renews"
+    );
+    assert!(appointments(&w, i.tenant).await.is_empty());
+
+    // closed: every route, known or not, with any live token, is refused; no new token
+    w.lapse(i.tenant, true).await;
+    for t in [&token, &read_only_token] {
+        for path in reads.iter().chain(["/v1/nowhere"].iter()) {
+            let a = w.get(path, t).await;
+            is_problem(&a, StatusCode::FORBIDDEN, "organisation_closed");
+            assert_eq!(
+                a.body["detail"],
+                "the organisation's access has ended: its subscription lapsed and its read-only period is over. It returns if the organisation renews"
+            );
+        }
+        let a = w
+            .request("POST", "/v1/bookings", Some(t.as_str()), &key, Some(booking(client)))
+            .await;
+        is_problem(&a, StatusCode::FORBIDDEN, "organisation_closed");
+    }
+    assert!(appointments(&w, i.tenant).await.is_empty());
+    let tokens_before: i64 =
+        sqlx::query_scalar("select count(*) from public.api_access_tokens where api_client_id = $1")
+            .bind(i.api_client)
+            .fetch_one(&w.admin)
+            .await
+            .unwrap();
+    is_problem(&token_answer(&w, &i, SECRET_TEXT).await, StatusCode::FORBIDDEN, "organisation_closed");
+    // without the secret, nothing about the organisation: the same answer as any wrong secret
+    let a = token_answer(&w, &i, "wrong").await;
+    is_problem(&a, StatusCode::UNAUTHORIZED, "invalid_client");
+    assert_eq!(a.body["detail"], "client credentials were not accepted");
+    let tokens_after: i64 =
+        sqlx::query_scalar("select count(*) from public.api_access_tokens where api_client_id = $1")
+            .bind(i.api_client)
+            .fetch_one(&w.admin)
+            .await
+            .unwrap();
+    assert_eq!(tokens_after, tokens_before, "no token was made while closed");
+    // each refused request is logged with its outcome, as any other
+    let log = w.logged(&i).await;
+    assert_eq!(log.iter().filter(|(_, _, s)| *s == Some(403)).count(), 1 + 2 * 6, "{log:?}");
+
+    // renewed before the purge: served again, and the refused key can be used now
+    w.renew(i.tenant).await;
+    assert_eq!(w.get("/v1/participants", &token).await.status, StatusCode::OK);
+    let a = w
+        .request("POST", "/v1/bookings", Some(&token), &key, Some(booking(client)))
+        .await;
+    assert_eq!(a.status, StatusCode::CREATED, "{}", a.body);
+    assert_eq!(appointments(&w, i.tenant).await.len(), 1);
+    assert_eq!(token_answer(&w, &i, SECRET_TEXT).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn while_read_only_a_sandbox_booking_gets_the_real_answer_and_a_replay_its_original() {
+    let w = world().await;
+    let sandbox = w.integration(&ALL_SCOPES, true).await;
+    let live = w.integration(&ALL_SCOPES, false).await;
+    let (sandbox_token, live_token) = (w.token(&sandbox).await, w.token(&live).await);
+    let (s_client, l_client) = (
+        w.participant(sandbox.tenant, "Pat").await,
+        w.participant(live.tenant, "Sam").await,
+    );
+    // a booking made while open
+    let made = [("idempotency-key", "before-the-lapse")];
+    let original = w
+        .request("POST", "/v1/bookings", Some(&live_token), &made, Some(booking(l_client)))
+        .await;
+    assert_eq!(original.status, StatusCode::CREATED, "{}", original.body);
+
+    w.lapse(sandbox.tenant, false).await;
+    w.lapse(live.tenant, false).await;
+    let a = w
+        .request(
+            "POST",
+            "/v1/bookings",
+            Some(&sandbox_token),
+            &[("idempotency-key", "sandbox-lapsed")],
+            Some(booking(s_client)),
+        )
+        .await;
+    is_problem(&a, StatusCode::FORBIDDEN, "organisation_read_only");
+    // the same key again is the booking it made, not a refusal (nothing new is written)
+    let again = w
+        .request("POST", "/v1/bookings", Some(&live_token), &made, Some(booking(l_client)))
+        .await;
+    assert_eq!((again.status, &again.body), (StatusCode::CREATED, &original.body));
+    assert_eq!(again.headers.get("idempotent-replay").unwrap(), "true");
+    assert_eq!(appointments(&w, live.tenant).await.len(), 1);
+    // a new key is refused
+    let a = w
+        .request(
+            "POST",
+            "/v1/bookings",
+            Some(&live_token),
+            &[("idempotency-key", "after-the-lapse")],
+            Some(booking(l_client)),
+        )
+        .await;
+    is_problem(&a, StatusCode::FORBIDDEN, "organisation_read_only");
+    assert_eq!(appointments(&w, live.tenant).await.len(), 1);
 }

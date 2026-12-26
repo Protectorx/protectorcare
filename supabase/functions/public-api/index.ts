@@ -66,6 +66,13 @@ const decodeCursor = (c: string | null): Record<string, string> | null => {
 
 const RATE_LIMIT_PER_MIN = 60;
 
+// SEC6 (Q57): an organisation whose subscription has ended is read-only for 30 days, then closed. Closed: every route
+// is refused and no new token is given (issue_api_token). Read-only: reads go on, a booking is refused.
+const CLOSED_DETAIL =
+  "the organisation's access has ended: its subscription lapsed and its read-only period is over. It returns if the organisation renews";
+const READ_ONLY_DETAIL =
+  "the organisation's subscription has ended, so its records can be read but not changed until it renews";
+
 serveWithSentry("public-api", async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
   const db = admin();
@@ -85,6 +92,9 @@ serveWithSentry("public-api", async (req) => {
       _client_id: clientId, _client_secret: clientSecret,
     });
     if (error) return problem(500, "server_error", error.message);
+    if ((data as { error?: string })?.error === "organisation_closed") {
+      return problem(403, "organisation_closed", CLOSED_DETAIL);
+    }
     if ((data as { error?: string })?.error) {
       return problem(401, "invalid_client", "client credentials were not accepted");
     }
@@ -102,6 +112,9 @@ serveWithSentry("public-api", async (req) => {
   if (ctxErr) return problem(500, "server_error", ctxErr.message);
   if (!ctxData) return problem(401, "unauthorized", "the token is invalid or expired");
   const ctx = ctxData as unknown as ApiCtx;
+  // The organisation's access (SEC6), asked on every request. Fails closed: a failed check refuses.
+  const { data: access, error: accessErr } = await db.rpc("tenant_access_state", { _tenant_id: ctx.tenant_id });
+  if (accessErr) return problem(500, "server_error", "could not check the organisation's access");
 
   const needScope = (scope: string): Response | null =>
     ctx.scopes.includes(scope) ? null
@@ -123,6 +136,12 @@ serveWithSentry("public-api", async (req) => {
       api_client_id: ctx.api_client_id, tenant_id: ctx.tenant_id,
       method: req.method, path, status,
     }).then(() => {});
+
+  // Closed (or an unknown state): nothing is served, on any route.
+  if (access !== "open" && access !== "read_only") {
+    await log(403);
+    return problem(403, "organisation_closed", CLOSED_DETAIL);
+  }
 
   const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 25, 1), 100);
   const cursor = decodeCursor(url.searchParams.get("cursor"));
@@ -238,6 +257,12 @@ serveWithSentry("public-api", async (req) => {
     if (prior) {
       await log(prior.response_status);
       return ok(prior.response_status, prior.response_body, { "Idempotent-Replay": "true" });
+    }
+    // A booking is a write: none unless the organisation is open (a sandbox gets the answer the real call would).
+    // Nothing is kept under the key, so it can be sent again after the organisation renews.
+    if (access !== "open") {
+      await log(403);
+      return problem(403, "organisation_read_only", READ_ONLY_DETAIL);
     }
 
     const body = await req.json().catch(() => null);
