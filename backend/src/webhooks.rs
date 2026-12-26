@@ -532,7 +532,8 @@ async fn park(state: &AppState, delivery: &Due, why: &str, counts_as_attempt: bo
 /// organisation's, and everything of an organisation whose access has ended (SEC6: its read-only window is over;
 /// nothing more of its records goes to its integrations, and on renewal an administrator can send any of them again
 /// from the console). The read-only window still sends. None of it takes a place in a run. Returns how many were
-/// parked.
+/// parked. (Which organisations are closed is worked out once a statement, from the windows that have ended, never
+/// once a delivery: a closed organisation's queue can be long.)
 async fn park_what_cannot_go(state: &AppState, only_tenant: Option<Uuid>) -> Result<u64, sqlx::Error> {
     let mut tx = as_service(state).await?;
     let off = sqlx::query(
@@ -558,8 +559,8 @@ async fn park_what_cannot_go(state: &AppState, only_tenant: Option<Uuid>) -> Res
     let closed = sqlx::query(
         "update public.webhook_deliveries d set status = 'dead', last_status_code = null, last_error = $2 \
           where d.status = 'pending' and ($1::uuid is null or d.tenant_id = $1) \
-            and d.tenant_id in (select w.tenant_id from public.tenant_lapse_windows w where w.closes_at <= now()) \
-            and not public.tenant_read_open(d.tenant_id)",
+            and d.tenant_id = any(array(select w.tenant_id from public.tenant_lapse_windows w \
+                                         where w.closes_at <= now() and not public.tenant_read_open(w.tenant_id)))",
     )
     .bind(only_tenant)
     .bind(ORGANISATION_CLOSED)
@@ -657,7 +658,9 @@ async fn run(state: &AppState, only_tenant: Option<Uuid>, network: Option<TestNe
                    join public.webhook_endpoints e \
                      on e.id = d.endpoint_id and e.tenant_id = d.tenant_id and e.is_active \
                   where d.status = 'pending' and d.next_attempt_at <= now() \
-                    and ($2::uuid is null or d.tenant_id = $2) and public.tenant_read_open(d.tenant_id) \
+                    and ($2::uuid is null or d.tenant_id = $2) \
+                    and d.tenant_id <> all(array(select w.tenant_id from public.tenant_lapse_windows w \
+                                                  where w.closes_at <= now() and not public.tenant_read_open(w.tenant_id))) \
                ) by_endpoint where of_endpoint <= $4 \
              ) by_tenant \
              where of_tenant <= $5 \
