@@ -68,6 +68,9 @@ export default function ComplianceDocs() {
       if (error) throw error;
       return data ?? [];
     },
+    // A signed-out visitor is sent to sign-in below; asking first failed as anon and put the query-error toast
+    // ("permission denied for table compliance_documents") over the login page (Q60).
+    enabled: !!user,
   });
 
   const { data: entitlements = [], error: entitlementsError, refetch: refetchEntitlements } = useQuery({

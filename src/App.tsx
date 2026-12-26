@@ -15,6 +15,7 @@ import { WorkerSessionProvider } from "@/contexts/WorkerSessionContext";
 import { MobileLayout } from "@/components/mobile/MobileLayout";
 import { I18nProvider } from "@/lib/i18n";
 import { ProtectedRoute, isDevBypass } from "@/components/ProtectedRoute";
+import { SignedIn } from "@/components/SignedIn";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AppLayout } from "@/components/AppLayout";
 import { ScrollToTop } from "@/components/ScrollToTop";
@@ -656,19 +657,19 @@ const App = () => (
                   <Route path="/auditor-portal" element={<Navigate to="/auditor" replace />} />
                   <Route path="/provider-portal" element={<PortalMfaGate><LP><ProviderPortal /></LP></PortalMfaGate>} />
                   {/* Subcontractor workspace sections (post-approval, own tenant) — same gate as the portal. */}
-                  <Route path="/provider-portal/clients" element={<PortalMfaGate><LP><SubClients /></LP></PortalMfaGate>} />
-                  <Route path="/provider-portal/shifts" element={<PortalMfaGate><LP><SubShifts /></LP></PortalMfaGate>} />
-                  <Route path="/provider-portal/invoices" element={<PortalMfaGate><LP><SubInvoices /></LP></PortalMfaGate>} />
-                  <Route path="/provider-portal/remittance" element={<PortalMfaGate><LP><SubRemittance /></LP></PortalMfaGate>} />
-                  <Route path="/provider-portal/care-notes" element={<PortalMfaGate><LP><SubCareNotes /></LP></PortalMfaGate>} />
-                  <Route path="/provider-portal/compliance" element={<PortalMfaGate><LP><SubCompliance /></LP></PortalMfaGate>} />
-                  <Route path="/provider-portal/workers" element={<PortalMfaGate><LP><SubWorkers /></LP></PortalMfaGate>} />
-                  <Route path="/provider-portal/portals" element={<PortalMfaGate><LP><SubPortals /></LP></PortalMfaGate>} />
-                  <Route path="/provider-portal/jobs" element={<PortalMfaGate><LP><SubJobs /></LP></PortalMfaGate>} />
-                  <Route path="/provider-portal/messages" element={<PortalMfaGate><LP><SubMessages /></LP></PortalMfaGate>} />
-                  <Route path="/provider-portal/accounting" element={<PortalMfaGate><LP><SubAccounting /></LP></PortalMfaGate>} />
-                  <Route path="/provider-portal/api" element={<PortalMfaGate><LP><SubApi /></LP></PortalMfaGate>} />
-                  <Route path="/provider-portal/coordination" element={<PortalMfaGate><LP><SubCoordination /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/clients" element={<PortalMfaGate><SignedIn><LP><SubClients /></LP></SignedIn></PortalMfaGate>} />
+                  <Route path="/provider-portal/shifts" element={<PortalMfaGate><SignedIn><LP><SubShifts /></LP></SignedIn></PortalMfaGate>} />
+                  <Route path="/provider-portal/invoices" element={<PortalMfaGate><SignedIn><LP><SubInvoices /></LP></SignedIn></PortalMfaGate>} />
+                  <Route path="/provider-portal/remittance" element={<PortalMfaGate><SignedIn><LP><SubRemittance /></LP></SignedIn></PortalMfaGate>} />
+                  <Route path="/provider-portal/care-notes" element={<PortalMfaGate><SignedIn><LP><SubCareNotes /></LP></SignedIn></PortalMfaGate>} />
+                  <Route path="/provider-portal/compliance" element={<PortalMfaGate><SignedIn><LP><SubCompliance /></LP></SignedIn></PortalMfaGate>} />
+                  <Route path="/provider-portal/workers" element={<PortalMfaGate><SignedIn><LP><SubWorkers /></LP></SignedIn></PortalMfaGate>} />
+                  <Route path="/provider-portal/portals" element={<PortalMfaGate><SignedIn><LP><SubPortals /></LP></SignedIn></PortalMfaGate>} />
+                  <Route path="/provider-portal/jobs" element={<PortalMfaGate><SignedIn><LP><SubJobs /></LP></SignedIn></PortalMfaGate>} />
+                  <Route path="/provider-portal/messages" element={<PortalMfaGate><SignedIn><LP><SubMessages /></LP></SignedIn></PortalMfaGate>} />
+                  <Route path="/provider-portal/accounting" element={<PortalMfaGate><SignedIn><LP><SubAccounting /></LP></SignedIn></PortalMfaGate>} />
+                  <Route path="/provider-portal/api" element={<PortalMfaGate><SignedIn><LP><SubApi /></LP></SignedIn></PortalMfaGate>} />
+                  <Route path="/provider-portal/coordination" element={<PortalMfaGate><SignedIn><LP><SubCoordination /></LP></SignedIn></PortalMfaGate>} />
                   <Route path="/admin/ndis-providers" element={<ProtectedRoute requiredRoles={["platform_admin"]}><LP><NdisProviderAdmin /></LP></ProtectedRoute>} />
                   <Route path="/admin/submissions" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><SubmissionsInbox /></ModuleRoute>} />
                   <Route path="/admin/billing-ops" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><BillingOps /></ModuleRoute>} />
