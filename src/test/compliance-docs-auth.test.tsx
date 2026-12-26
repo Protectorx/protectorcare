@@ -18,6 +18,7 @@ vi.mock("@/hooks/useComplianceDocCheckout", () => ({ useComplianceDocCheckout: (
 vi.mock("@/components/PaymentTestModeBanner", () => ({ PaymentTestModeBanner: () => null }));
 
 let docsResult: { data: unknown[] | null; error: { message: string } | null };
+const fromCalls = vi.hoisted(() => ({ n: 0 }));
 vi.mock("@/integrations/supabase/client", () => {
   const chain = (): Record<string, unknown> => {
     const c: Record<string, unknown> = {};
@@ -25,7 +26,7 @@ vi.mock("@/integrations/supabase/client", () => {
     c.then = (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve(docsResult).then(res, rej);
     return c;
   };
-  return { supabase: { from: () => chain(), functions: { invoke: vi.fn() } } };
+  return { supabase: { from: () => { fromCalls.n += 1; return chain(); }, functions: { invoke: vi.fn() } } };
 });
 
 import ComplianceDocs from "@/pages/ComplianceDocs";
@@ -74,6 +75,18 @@ describe("Compliance Docs auth guard (bug #4)", () => {
     auth = { user: null, tenant: null, isLoading: false };
     renderAt();
     expect(screen.getByText("LOGIN PAGE /login?next=/compliance-docs")).toBeInTheDocument();
+  });
+
+  it("asks the database for nothing before a session exists (Q60: no anon call, so no permission-denied toast)", () => {
+    fromCalls.n = 0;
+    auth = { user: null, tenant: null, isLoading: true };
+    renderAt();
+    auth = { user: null, tenant: null, isLoading: false };
+    renderAt();
+    expect(fromCalls.n).toBe(0);
+    auth = { user: { id: "u1", email: "a@example.test" }, tenant: { id: "t1" }, isLoading: false };
+    renderAt();
+    expect(fromCalls.n).toBeGreaterThan(0);
   });
 
   it("a failed access check is an error with a retry, not 'not available on your account'", () => {

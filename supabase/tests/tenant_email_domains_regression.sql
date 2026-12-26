@@ -474,7 +474,7 @@ begin
   if public.resolve_email_sender(v_f, 'crm')->>'reason' is distinct from 'no_custom_domain' then fails := fails || coalesce('[E21 expired claim still selected as sender] ', '[tenant_email_domains_regression.sql:474 failure (message had a NULL part)]'); end if;
   v_raised := false;
   begin perform public.expire_tenant_email_domain(v_dom_f);
-  exception when no_data_found then v_raised := true; end;
+  exception when sqlstate 'PT404' then v_raised := true; end;
   if not v_raised then fails := fails || coalesce('[E22 an expired claim expired twice] ', '[tenant_email_domains_regression.sql:478 failure (message had a NULL part)]'); end if;
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin_f, 'role', 'authenticated')::text, true);
   select count(*) into v_n from jsonb_array_elements(public.get_tenant_email_domain()->'history') h where h->>'expired_at' is not null;

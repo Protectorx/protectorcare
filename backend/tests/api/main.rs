@@ -27,6 +27,7 @@ files!(
     // the tests
     account,
     auto_reorder,
+    calendar_feed,
     compliance_buyer,
     demo_request,
     family_portal,

@@ -31,6 +31,8 @@ export interface ServerPayEntry {
   taxAmount: number;
   superAmount: number;
   netPay: number;
+  /** Travel claims the run pays this worker, untaxed and already in netPay (Q52). */
+  kmTravel: number;
   leaveHours: number;
   breakdownJson: Record<string, unknown>;
   payNeedsReview: ReviewItem[];
@@ -67,6 +69,7 @@ function toEntry(e: Record<string, unknown>): ServerPayEntry {
     taxAmount: num(e.tax_amount),
     superAmount: num(e.super_amount),
     netPay: num(e.net_pay),
+    kmTravel: num(e.km_travel),
     leaveHours: num(e.leave_hours),
     breakdownJson: (e.breakdown_json ?? {}) as Record<string, unknown>,
     payNeedsReview: ((e.pay_needs_review ?? []) as ReviewItem[]).map((x) => ({ ...x, hours: num(x.hours) })),

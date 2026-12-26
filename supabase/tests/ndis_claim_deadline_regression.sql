@@ -340,8 +340,10 @@ begin
   end if;
   -- exported yesterday, but only 4 days left: listed at once, so the deadline cannot pass unseen
   insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total, claim_date, supports_delivered_from, status, payment_status)
-  values (v_t, v_pa, v_item, 1, 50, 50, v_today - 1, v_today - 1, 'draft', 'pending') returning id into c_exp_late;
-  update public.ndis_claims set claim_date = v_today - 86, supports_delivered_from = v_today - 86 where id = c_exp_late;
+  values (v_t, v_pa, v_item, 1, 50, 50, v_today - 1, v_today - 1, 'draft', null) returning id into c_exp_late;
+  -- backdated before it is lodged: a lodged claim's dates are locked (20261224094900_ndis_claim_money_server_side)
+  update public.ndis_claims set claim_date = v_today - 86, supports_delivered_from = v_today - 86, payment_status = 'pending'
+   where id = c_exp_late;
   insert into public.ndis_claim_events (tenant_id, claim_id, to_status, event_type, created_at)
   values (v_t, c_exp_late, 'exported', 'exported', now() - interval '1 day');
   select * into r from public.ndis_claim_ageing where source_id = c_exp_late;

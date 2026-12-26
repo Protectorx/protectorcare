@@ -25,7 +25,7 @@
 //! carries the database's own words (they are logged); the request is read up to 4 KB (413 beyond); `POST` only.
 
 use super::demo_seed::{self, Load};
-use super::{FnError, SMALL_REQUEST_BYTES, has_any_role, read_body, service_transaction, signed_in};
+use super::{FnError, SMALL_REQUEST_BYTES, has_any_role, read_body, service_transaction, signed_in, tenant_writable};
 use crate::{AppState, auth::Caller, error::ApiError};
 use axum::Json;
 use axum::extract::{Request, State};
@@ -73,14 +73,16 @@ pub(crate) async fn handle(
     let mut tx = service_transaction(&state, who)
         .await?
         .ok_or_else(FnError::unauthorized)?;
-    let tenant: Option<Uuid> = sqlx::query_scalar("select tenant_id from public.profiles where id = $1")
+    // The caller's organisation while their membership there is active (MPW1), not the bare profile column.
+    let tenant: Option<Uuid> = sqlx::query_scalar("select public.get_user_tenant_id($1)")
         .bind(who.user_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .flatten();
+        .fetch_one(&mut *tx)
+        .await?;
     let Some(tenant) = tenant else {
         return Err(FnError::new(StatusCode::BAD_REQUEST, "No tenant", None));
     };
+    // SEC6: not while the organisation's subscription has ended (read-only or closed), as the edge function
+    tenant_writable(&mut tx, Some(tenant)).await?;
     // Loading and clearing are destructive enough to be an administrator's call, even outside production.
     if !has_any_role(&mut tx, who.user_id, &["company_admin", "platform_admin"]).await? {
         return Err(FnError::new(StatusCode::FORBIDDEN, "forbidden", None));

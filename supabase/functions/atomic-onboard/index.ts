@@ -223,8 +223,10 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
     // and NO entity membership yet (company_admin is granted below, AFTER this check). Anyone who
     // already carries a role or is an entity member is a provisioned actor and is refused. This is the
     // authoritative server-side backstop to the per-role ProtectedRoute redirects (which are UX only).
+    // Roles in any organisation: since MPW1 the user_roles view shows only the roles that apply now, so the
+    // table itself (user_role_grants) is read.
     const [rolesCheck, memberCheck] = await Promise.all([
-      supabase.from("user_roles").select("role").eq("user_id", userId).limit(1),
+      supabase.from("user_role_grants").select("role").eq("user_id", userId).limit(1),
       supabase.from("business_entity_members").select("id").eq("user_id", userId).limit(1),
     ]);
     if ((rolesCheck.data && rolesCheck.data.length > 0) || (memberCheck.data && memberCheck.data.length > 0)) {
@@ -293,7 +295,8 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
     // Link profile, assign role, enable modules
     const [profileRes, roleRes, modulesRes] = await Promise.all([
       supabase.from("profiles").update({ tenant_id: tenant.id, full_name: full_name || null }).eq("id", userId),
-      supabase.from("user_roles").insert({ user_id: userId, role: "company_admin" }),
+      // The role belongs to the new organisation (MPW1: organisation roles carry their tenant_id).
+      supabase.from("user_roles").insert({ user_id: userId, role: "company_admin", tenant_id: tenant.id }),
       // Upsert (ignore duplicates): the tenant_plan_sync_modules trigger fires AFTER INSERT
       // on tenants and already seeds this plan's default modules, so a plain insert here
       // collides on UNIQUE(tenant_id, module_id). Upsert lets us additionally enable any
@@ -309,7 +312,7 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
     if (errors.length > 0) {
       await Promise.all([
         supabase.from("tenant_modules").delete().eq("tenant_id", tenant.id),
-        supabase.from("user_roles").delete().eq("user_id", userId),
+        supabase.from("user_role_grants").delete().eq("user_id", userId).eq("tenant_id", tenant.id),
         supabase.from("profiles").update({ tenant_id: null }).eq("id", userId),
         supabase.from("tenants").delete().eq("id", tenant.id),
       ]);

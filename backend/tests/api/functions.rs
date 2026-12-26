@@ -390,7 +390,7 @@ async fn onboarding_is_all_or_nothing() {
         &format!(
             "create function public.{fn_name}() returns trigger language plpgsql as $$ begin \
            if new.user_id = '{}' then raise exception 'forced failure for a test'; end if; return new; end $$; \
-         create trigger {fn_name} before insert on public.user_roles for each row execute function public.{fn_name}();",
+         create trigger {fn_name} before insert on public.user_role_grants for each row execute function public.{fn_name}();",
             a.id
         ),
     )
@@ -399,7 +399,7 @@ async fn onboarding_is_all_or_nothing() {
     let (status, out) = onboard(&state, Some(&bearer), json!({ "company_name": name })).await;
     ddl(
         &admin,
-        &format!("drop trigger {fn_name} on public.user_roles; drop function public.{fn_name}();"),
+        &format!("drop trigger {fn_name} on public.user_role_grants; drop function public.{fn_name}();"),
     )
     .await;
     assert_eq!(

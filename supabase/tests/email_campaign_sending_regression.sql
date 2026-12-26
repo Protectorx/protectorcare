@@ -18,7 +18,8 @@
 --   M  SMS drafts ("[SMS] …") are never sent as email and are not listed.
 --   X  the unsubscribe link is the app's own page, from public.app_url_setting (board task CFG2); with no
 --      setting a send, a test send or a schedule is refused and a due scheduled campaign is marked failed; nothing
---      is queued.
+--      is queued. A manager's refused send, test send or schedule is PT409 (HTTP 409, not a 5xx) with exactly the
+--      plain message and no hint or detail, and the failed campaign's stored error is the same plain message (Q51).
 --   V  hygiene: SECURITY DEFINER search_path pinned, writers VOLATILE, internals closed to users,
 --      auditor write block on the new table.
 
@@ -34,6 +35,7 @@ declare
   v_admin_email text := 'ecs-admin-' || substr(md5(random()::text), 1, 8) || '@example.test';
   v_c1 uuid; v_c2 uuid; v_sms uuid; v_empty uuid; v_sched uuid; v_sched2 uuid; v_x uuid; v_x2 uuid; v_x3 uuid;
   v_j jsonb; v_n int; v_s text; v_raised boolean; v_msg text; v_tok text; v_row record;
+  v_q51_state text; v_q51_hint text; v_q51_detail text;
 begin
   -- The app's address for the unsubscribe link (20261225022500).
   delete from public.app_url_setting;
@@ -106,7 +108,7 @@ begin
   select count(*) into v_n from public.email_campaigns where tenant_id = v_a;
   if v_n <> 0 then fails := fails || coalesce('[A6 another tenant''s admin read tenant A campaigns] ', '[email_campaign_sending_regression.sql:101 failure (message had a NULL part)]'); end if;
   v_raised := false;
-  begin perform public.email_campaign_send_now(v_c1); exception when no_data_found then v_raised := true; end;
+  begin perform public.email_campaign_send_now(v_c1); exception when sqlstate 'PT404' then v_raised := true; end;
   if not v_raised then fails := fails || coalesce('[A7 another tenant''s admin could send tenant A''s campaign] ', '[email_campaign_sending_regression.sql:104 failure (message had a NULL part)]'); end if;
 
   perform set_config('request.jwt.claims', json_build_object('sub', v_emp, 'role', 'authenticated')::text, true);
@@ -261,19 +263,46 @@ begin
   delete from public.app_url_setting;
   perform set_config('role', 'authenticated', true);
   v_raised := false;
-  begin perform public.email_campaign_send_now(v_x); exception when others then v_raised := (sqlerrm like 'app_url_not_configured%'); end;
+  v_q51_state := null; v_msg := null; v_q51_hint := null; v_q51_detail := null;
+  begin perform public.email_campaign_send_now(v_x);
+  exception when others then
+    v_raised := (sqlerrm like 'app_url_not_configured%');
+    get stacked diagnostics v_q51_state = returned_sqlstate, v_msg = message_text, v_q51_hint = pg_exception_hint, v_q51_detail = pg_exception_detail;
+  end;
   perform set_config('role', 'postgres', true); reset role;
   if not v_raised then fails := fails || coalesce('[X1 a campaign was sent, or refused for another reason, with no app address] ', '[email_campaign_sending_regression.sql:260 failure (message had a NULL part)]'); end if;
+  if v_q51_state is distinct from 'PT409' or coalesce(v_q51_hint, '') <> '' or coalesce(v_q51_detail, '') <> ''
+     or coalesce(v_msg, '') is distinct from 'app_url_not_configured: email links can''t be built yet because the app''s address isn''t set up' then
+    fails := fails || coalesce(format('[X1b a manager''s refused send now is not the plain PT409 refusal: %s, message %s, hint %s, detail %s] ', v_q51_state, v_msg, v_q51_hint, v_q51_detail), '[email_campaign_sending_regression.sql:270 failure (message had a NULL part)]');
+  end if;
   perform set_config('role', 'authenticated', true);
   v_raised := false;
-  begin perform public.email_campaign_send_test(v_x); exception when others then v_raised := (sqlerrm like 'app_url_not_configured%'); end;
+  v_q51_state := null; v_msg := null; v_q51_hint := null; v_q51_detail := null;
+  begin perform public.email_campaign_send_test(v_x);
+  exception when others then
+    v_raised := (sqlerrm like 'app_url_not_configured%');
+    get stacked diagnostics v_q51_state = returned_sqlstate, v_msg = message_text, v_q51_hint = pg_exception_hint, v_q51_detail = pg_exception_detail;
+  end;
   perform set_config('role', 'postgres', true); reset role;
   if not v_raised then fails := fails || coalesce('[X6 a test send went out, or was refused for another reason, with no app address] ', '[email_campaign_sending_regression.sql:265 failure (message had a NULL part)]'); end if;
+  if v_q51_state is distinct from 'PT409' or coalesce(v_q51_hint, '') <> '' or coalesce(v_q51_detail, '') <> ''
+     or coalesce(v_msg, '') is distinct from 'app_url_not_configured: email links can''t be built yet because the app''s address isn''t set up' then
+    fails := fails || coalesce(format('[X6b a manager''s refused test send is not the plain PT409 refusal: %s, message %s, hint %s, detail %s] ', v_q51_state, v_msg, v_q51_hint, v_q51_detail), '[email_campaign_sending_regression.sql:284 failure (message had a NULL part)]');
+  end if;
   perform set_config('role', 'authenticated', true);
   v_raised := false;
-  begin perform public.email_campaign_schedule(v_x3, now() + interval '1 hour'); exception when others then v_raised := (sqlerrm like 'app_url_not_configured%'); end;
+  v_q51_state := null; v_msg := null; v_q51_hint := null; v_q51_detail := null;
+  begin perform public.email_campaign_schedule(v_x3, now() + interval '1 hour');
+  exception when others then
+    v_raised := (sqlerrm like 'app_url_not_configured%');
+    get stacked diagnostics v_q51_state = returned_sqlstate, v_msg = message_text, v_q51_hint = pg_exception_hint, v_q51_detail = pg_exception_detail;
+  end;
   perform set_config('role', 'postgres', true); reset role;
   if not v_raised then fails := fails || coalesce('[X7 a campaign was scheduled, or refused for another reason, with no app address] ', '[email_campaign_sending_regression.sql:270 failure (message had a NULL part)]'); end if;
+  if v_q51_state is distinct from 'PT409' or coalesce(v_q51_hint, '') <> '' or coalesce(v_q51_detail, '') <> ''
+     or coalesce(v_msg, '') is distinct from 'app_url_not_configured: email links can''t be built yet because the app''s address isn''t set up' then
+    fails := fails || coalesce(format('[X7b a manager''s refused schedule is not the plain PT409 refusal: %s, message %s, hint %s, detail %s] ', v_q51_state, v_msg, v_q51_hint, v_q51_detail), '[email_campaign_sending_regression.sql:298 failure (message had a NULL part)]');
+  end if;
   select status into v_s from public.email_campaigns where id = v_x3;
   if v_s is distinct from 'draft' then fails := fails || coalesce(format('[X8 a refused schedule left the campaign %s] ', v_s), '[email_campaign_sending_regression.sql:272 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from pgmq.q_transactional_emails where message->>'campaign_id' in (v_x::text, v_x2::text);
@@ -287,6 +316,8 @@ begin
   select status, last_error into v_row from public.email_campaigns where id = v_x2;
   if v_row.status is distinct from 'failed' or v_row.last_error is null or v_row.last_error not like 'app_url_not_configured%' then
     fails := fails || coalesce(format('[X4 a due campaign with no app address was not marked failed: %s] ', v_row), '[email_campaign_sending_regression.sql:283 failure (message had a NULL part)]'); end if;
+  if coalesce(v_row.last_error, '') is distinct from 'app_url_not_configured: email links can''t be built yet because the app''s address isn''t set up' then
+    fails := fails || coalesce(format('[X4b the failed campaign''s stored error is not the plain message: %s] ', v_row.last_error), '[email_campaign_sending_regression.sql:314 failure (message had a NULL part)]'); end if;
   select count(*) into v_n from public.email_campaign_recipients where campaign_id in (v_x, v_x2);
   if v_n <> 0 then fails := fails || coalesce(format('[X5 %s recipients recorded with no app address] ', v_n), '[email_campaign_sending_regression.sql:285 failure (message had a NULL part)]'); end if;
   insert into public.app_url_setting (app_url) values ('https://app.example.test');

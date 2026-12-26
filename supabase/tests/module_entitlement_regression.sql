@@ -594,7 +594,11 @@ declare v text; v_n int;
   v_exempt constant text[] := array['profiles','subscriptions','tenant_modules','tenant_capabilities','tenant_settings',
     'billing_grace_notices','notifications','audit_logs','error_logs','security_logs','user_presence','user_role_history',
     'module_sessions','rate_limit_counters','help_conversations','help_guide_feedback','help_guide_misses',
-    'tenant_lapse_windows','print_jobs'];
+    'tenant_lapse_windows','print_jobs',
+    -- MPW1 (20261226124000): a login's memberships and role grants, read to sign in like its profile (user_roles had
+    -- no tenant_id before MPW1, so it was never behind the gate); a worker whose active organisation has closed keeps
+    -- its other memberships
+    'tenant_memberships','user_role_grants'];
 begin
   -- the gate: restrictive, every command, signed-in logins, the table's own modules in both USING and WITH CHECK
   select string_agg(g.tbl, ',' order by g.tbl) into v from me_gated g
@@ -691,7 +695,9 @@ begin
   -- public careers page, platform-only (prtcas_*), or it records a manager rejecting an AI draft (agent_memory).
   -- Definer triggers are listed too, because the write triggers do not hold a write made by another trigger: these
   -- fire on the module's own tables (tg_link_esigned_agreement, tg_payroll_entry_lock, tg_workflow_event) or write
-  -- the platform's leads from anonymous demo requests (tg_demo_request_to_lead). Functions anon may call are listed
+  -- the platform's leads from anonymous demo requests (tg_demo_request_to_lead); one only reads the status of the
+  -- row's own pay run, to refuse changes to an approved or paid run's travel reimbursement, and writes nothing
+  -- (tg_km_reimbursements_guard, SEC2; reviewed 2026-12-25). Functions anon may call are listed
   -- as well (no signed-in login, so the write triggers do not hold them).
   -- A new one fails this probe until it is reviewed and added.
   select string_agg(distinct p.proname, ',' order by p.proname) into v
@@ -710,7 +716,7 @@ begin
     'payroll_run_status_for_super_batch,prtcas_sales_enquiries,prtcas_set_enquiry_status,public_career_position,'
     'public_careers,receive_purchase_order,recruitment_delete_position,recruitment_save_position,'
     'referral_first_contact_report,reject_pending_care_plan,reject_pending_hcp_prices,set_payroll_run_notes,'
-    'tg_demo_request_to_lead,tg_link_esigned_agreement,tg_payroll_entry_lock,tg_workflow_event,'
+    'tg_demo_request_to_lead,tg_km_reimbursements_guard,tg_link_esigned_agreement,tg_payroll_entry_lock,tg_workflow_event,'
     'verify_payroll_schads,worker_mobile_get_profile,worker_mobile_get_work_board');
   -- every table carrying an entitlement policy still plans for a signed-in login: a gate in a subquery on a table
   -- whose own policies read it again makes Postgres refuse the query as recursive (42P17)

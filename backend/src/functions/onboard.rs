@@ -236,9 +236,10 @@ pub(crate) async fn handle(
 
     // A login that already holds a role, or belongs to a business, is a provisioned account (a family, client,
     // partner or provider portal login, or a subcontractor's member). It must not be able to make itself the
-    // admin of a new organisation. A genuinely new sign-up has neither yet.
+    // admin of a new organisation. A genuinely new sign-up has neither yet. (Roles in any organisation: MPW1's
+    // user_roles view shows only the roles that apply now, so the table itself is read.)
     let (provisioned,): (bool,) = sqlx::query_as(
-        "select exists (select 1 from public.user_roles where user_id = $1) \
+        "select exists (select 1 from public.user_role_grants where user_id = $1) \
              or exists (select 1 from public.business_entity_members where user_id = $1) \
              or public._is_auditor_account($1)",
     )
@@ -319,8 +320,10 @@ pub(crate) async fn handle(
         .bind(&full_name)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("insert into public.user_roles (user_id, role) values ($1, 'company_admin')")
+    // The role belongs to the new organisation (MPW1).
+    sqlx::query("insert into public.user_roles (user_id, role, tenant_id) values ($1, 'company_admin', $2)")
         .bind(who.user_id)
+        .bind(tenant_id)
         .execute(&mut *tx)
         .await?;
 

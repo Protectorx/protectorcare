@@ -2638,7 +2638,7 @@ end $$;
 -- must list every probe, with allowed_reason NULL everywhere but on ndis_claims, where it must be #10's reason
 -- exactly. So an exemption naming any other table - a dropped one put back, a new one, or #10's widened - fails here
 -- even while no real row matches it. The tables the dropped #4 / #5 / #7 exemptions named are also checked by name:
--- audit_section_reviews (matched by LIKE), user_roles, user_role_history, auditor_accounts and auditor_assignments
+-- audit_section_reviews (matched by LIKE), user_role_grants (user_roles' table since MPW1), user_role_history, auditor_accounts and auditor_assignments
 -- (auditor_* by LIKE), subcontractor_shift_claims, shift_authorized_amounts, help_guide_misses,
 -- platform_support_tickets. Planted here, rolled back with the suite.
 do $$
@@ -2648,7 +2648,7 @@ declare
   v_txt text;
   v_n int;
   c_reason constant text := 'task #10 owns the ndis_claims policies (reported in #12, fixed there)';
-  v_tables text[] := array['audit_section_reviews', 'user_roles', 'user_role_history', 'auditor_accounts',
+  v_tables text[] := array['audit_section_reviews', 'user_role_grants', 'user_role_history', 'auditor_accounts',
     'auditor_assignments', 'subcontractor_shift_claims', 'shift_authorized_amounts', 'help_guide_misses',
     'platform_support_tickets'];
 begin

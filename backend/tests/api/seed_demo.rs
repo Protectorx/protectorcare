@@ -1081,3 +1081,26 @@ async fn a_demo_incident_is_never_reported_to_a_regulator() {
     remove_real_incidents(&w.admin, tenant).await;
     w.clean().await;
 }
+
+#[tokio::test]
+async fn nothing_is_loaded_or_cleared_once_the_subscription_has_ended() {
+    let w = world().await;
+    let (tenant, admin) = w.organisation().await;
+    let (status, out) = w.load(&admin.token).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let loaded = w.demo_rows(tenant).await;
+    // read-only, then closed: the edge function's answer, and the demo rows stay as they were
+    for closed in [false, true] {
+        assert_eq!(lapse(&w.admin, tenant, closed).await, if closed { "closed" } else { "read_only" });
+        for action in ["clear", "load"] {
+            let (status, out) = w.ask(Some(&admin.token), json!({ "action": action })).await;
+            assert_eq!((status, out), (StatusCode::FORBIDDEN, read_only_refusal()), "{action}, closed: {closed}");
+        }
+        assert_eq!(w.demo_rows(tenant).await, loaded);
+    }
+    // renewed: cleared again
+    assert_eq!(renew(&w.admin, tenant).await, "open");
+    let (status, out) = w.clear(&admin.token).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    w.clean().await;
+}

@@ -43,6 +43,7 @@
 
 use super::{
     FnError, SMALL_REQUEST_BYTES, has_any_role, hyphenated_uuid, read_body, service_transaction, session_live,
+    tenant_writable,
 };
 use crate::tracked_email::{self, Sender, TrackedEmail};
 use crate::{AppState, auth::Caller, email_dispatch, error::ApiError, templates, worker_auth};
@@ -177,6 +178,8 @@ pub(crate) async fn handle(
             (None, tenant_id, admin)
         }
     };
+    // SEC6: not while the worker's organisation's subscription has ended (read-only or closed), as the edge function
+    tenant_writable(&mut tx, Some(tenant_id)).await?;
     // as the edge function did, the organisation's own name when the subcontractor has none
     let organisation = match label {
         Some(label) => label,

@@ -452,10 +452,12 @@ async fn who(
 ) -> Result<Option<Who>, sqlx::Error> {
     type Row = (Option<Uuid>, Option<String>, Option<String>, Option<String>, bool);
     let (tenant, tenant_name, full_name, timezone, auditor): Row = sqlx::query_as(
-        "select p.tenant_id, t.name, p.full_name, t.timezone, public.current_user_is_auditor() \
+        // The caller's organisation while their membership there is active (MPW1), not the bare profile column.
+        "select g.tenant_id, t.name, p.full_name, t.timezone, public.current_user_is_auditor() \
            from (select auth.uid() as uid) me \
+           cross join lateral (select public.get_user_tenant_id(me.uid) as tenant_id) g \
            left join public.profiles p on p.id = me.uid \
-           left join public.tenants t on t.id = p.tenant_id",
+           left join public.tenants t on t.id = g.tenant_id",
     )
     .fetch_one(&mut **tx)
     .await?;
@@ -800,7 +802,8 @@ async fn open_stored(
             .fetch_one(&mut *tx)
             .await
             .map_err(|e| match e.as_database_error().and_then(|d| d.code()).as_deref() {
-                Some("P0002") | Some("42501") => not_found(),
+                // not found (PT404 since Q59; P0002 before it) or not theirs
+                Some("PT404") | Some("P0002") | Some("42501") => not_found(),
                 _ => internal(e),
             })?;
         if opened.get("tenant_id").and_then(Value::as_str) != Some(who.tenant.to_string().as_str()) {

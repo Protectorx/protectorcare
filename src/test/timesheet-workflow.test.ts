@@ -52,7 +52,7 @@ d("Timesheet submit→approve workflow", () => {
     ctx.uA = await makeUser(admin, ctx.tenant, "Worker A");
     ctx.uB = await makeUser(admin, ctx.tenant, "Worker B");
     ctx.uM = await makeUser(admin, ctx.tenant, "Manager M");
-    await admin.from("user_roles").upsert({ user_id: ctx.uM.id, role: "manager" }, { onConflict: "user_id,role", ignoreDuplicates: true });
+    await admin.from("user_roles").upsert({ user_id: ctx.uM.id, role: "manager" }, { onConflict: "user_id,role,tenant_id", ignoreDuplicates: true });
 
     const emp = async (uid: string, email: string) => {
       const { data } = await admin.from("employees").insert({ tenant_id: ctx.tenant, user_id: uid, full_name: "W", email, is_active: true }).select("id").single();

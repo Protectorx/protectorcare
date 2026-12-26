@@ -266,3 +266,55 @@ pub async fn store_stub(shelf: Arc<Shelf>) -> String {
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     address
 }
+
+/// SEC6: the organisation's trial ended 40 days ago with no subscription, so it is expired: read-only, or, with
+/// `closed`, its 30-day read-only window (opened a day after the trial ended) ended 9 days ago. Returns the state.
+pub async fn lapse(admin: &PgPool, tenant: Uuid, closed: bool) -> String {
+    sqlx::query(
+        "update public.tenants set plan = 'professional', trial_ends_at = now() - interval '40 days' where id = $1",
+    )
+    .bind(tenant)
+    .execute(admin)
+    .await
+    .unwrap();
+    if closed {
+        sqlx::query(
+            "insert into public.tenant_lapse_windows (tenant_id, lock_reason, opened_at, closes_at) \
+             values ($1, 'trial_ended', now() - interval '39 days', now() - interval '9 days')",
+        )
+        .bind(tenant)
+        .execute(admin)
+        .await
+        .unwrap();
+    }
+    sqlx::query_scalar("select public.tenant_access_state($1)")
+        .bind(tenant)
+        .fetch_one(admin)
+        .await
+        .unwrap()
+}
+
+/// Renewed: a trial running again, and no window. Returns the state (`open`).
+pub async fn renew(admin: &PgPool, tenant: Uuid) -> String {
+    sqlx::query("delete from public.tenant_lapse_windows where tenant_id = $1")
+        .bind(tenant)
+        .execute(admin)
+        .await
+        .unwrap();
+    sqlx::query("update public.tenants set trial_ends_at = now() + interval '30 days' where id = $1")
+        .bind(tenant)
+        .execute(admin)
+        .await
+        .unwrap();
+    sqlx::query_scalar("select public.tenant_access_state($1)")
+        .bind(tenant)
+        .fetch_one(admin)
+        .await
+        .unwrap()
+}
+
+/// What SEC6's functions answer while the organisation's subscription has ended.
+pub fn read_only_refusal() -> Value {
+    serde_json::json!({ "error": "organisation_read_only",
+        "message": "Your organisation's subscription has ended, so its records can be viewed and downloaded but not changed. Renew in Settings > Subscription." })
+}

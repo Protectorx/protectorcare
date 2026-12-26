@@ -126,6 +126,11 @@ jobs:
             ndia_claiming_toggle_regression.sql \
             change_request_regression.sql \
             claiming_gates_regression.sql \
+            ndis_claim_money_regression.sql \
+            km_reimbursement_regression.sql \
+            sleepover_period_guard_regression.sql \
+            incident_closure_regression.sql \
+            restrictive_practice_approval_regression.sql \
             ndis_claim_deadline_regression.sql \
             ndis_claims_mark_exported_regression.sql \
             ndis_claims_export_once_regression.sql \
@@ -148,6 +153,7 @@ jobs:
             shift_segment_follows_client_regression.sql \
             register_checks_regression.sql \
             platform_banning_orders_regression.sql \
+            banning_gap_organisation_day_regression.sql \
             platform_worker_credentials_regression.sql \
             incident_clocks_regression.sql \
             rp_bsp_regression.sql \
@@ -163,6 +169,7 @@ jobs:
             fix_first_hardening_regression.sql \
             roster_flags_regression.sql \
             calendar_feeds_regression.sql \
+            closed_org_api_and_feeds_regression.sql \
             missed_checkin_sick_call_regression.sql \
             postgrest_embed_ambiguity_regression.sql \
             shift_completion_rpc_regression.sql \
@@ -234,6 +241,8 @@ jobs:
             payg_parity_regression.sql \
             payrun_parity_regression.sql \
             server_pay_run_regression.sql \
+            pay_run_travel_regression.sql \
+            pay_run_totals_scope_regression.sql \
             worker_payroll_id_regression.sql \
             timesheet_weeks_tenant_time_regression.sql \
             worker_mobile_submit_timesheet_regression.sql \
@@ -286,6 +295,7 @@ jobs:
             two_person_identity_regression.sql \
             provider_portal_data_regression.sql \
             staff_invitations_regression.sql \
+            tenant_memberships_regression.sql \
             platform_tenants_regression.sql \
             shift_authorisation_guard_regression.sql \
             subcontractor_claim_two_legs_regression.sql \
@@ -298,6 +308,8 @@ jobs:
             qualification_type_enum_regression.sql \
             viewer_read_only_regression.sql \
             workflow_builders_only_regression.sql \
+            notification_links_regression.sql \
+            not_found_is_404_regression.sql \
             report_care_sources_regression.sql \
             ; do
             echo "Running $t…"
