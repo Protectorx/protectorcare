@@ -296,6 +296,7 @@ jobs:
             provider_portal_data_regression.sql \
             staff_invitations_regression.sql \
             tenant_memberships_regression.sql \
+            participant_notes_care_plans_scope_regression.sql \
             platform_tenants_regression.sql \
             shift_authorisation_guard_regression.sql \
             subcontractor_claim_two_legs_regression.sql \
