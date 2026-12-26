@@ -11,6 +11,10 @@
 --   * refuses an end that makes the period overlap another on the same shift, open or closed, whoever logged it,
 --     under SEC2's per-shift lock. The lock and the overlap rule move out of tg_sleepover_period_worker_guard into
 --     _sleepover_period_overlaps, which the guard and this function both call: one copy of the rule.
+-- A period whose worker is no longer the shift's rostered one (the shift was reassigned) is bounded by the shift itself.
+-- And the pay run no longer lists an open period whose start lies within a closed period on the same shift: that time
+-- is logged (and paid) by the closed one, and the open one can never be closed without overlapping it, so it would
+-- hold up the run for good (_sleepover_period_covered).
 -- The 12-hour limit goes: the shift's end bounds the period. Patched in place (LF-normalised, each text once, skipped
 -- when applied). Lands with Q65, right after it.
 
@@ -29,6 +33,17 @@ begin
                     and coalesce(p.end_ts, 'infinity'::timestamptz) > _p.start_ts);
 end $$;
 revoke all on function public._sleepover_period_overlaps(public.sleepover_periods) from public, anon, authenticated;
+
+-- An open period whose start lies within a closed period on the same shift: a duplicate of time already logged.
+create or replace function public._sleepover_period_covered(_p public.sleepover_periods)
+returns boolean language sql stable set search_path to 'public', 'pg_catalog' as $$
+  select exists (select 1 from public.sleepover_periods q
+                  where q.id <> _p.id
+                    and q.shift_id is not distinct from _p.shift_id
+                    and q.coverage_shift_id is not distinct from _p.coverage_shift_id
+                    and q.end_ts is not null and q.start_ts <= _p.start_ts and q.end_ts > _p.start_ts)
+$$;
+revoke all on function public._sleepover_period_covered(public.sleepover_periods) from public, anon, authenticated;
 
 do $$
 declare r record; d text; n int; m int;
@@ -65,8 +80,17 @@ $o3$  if _end_ts is null or _end_ts <= p.start_ts or _end_ts > now() or _end_ts 
 $o3$,
 $n3$  -- Q65B: within the shift, as SEC2 keeps a worker's period: an end after the shift's end is recorded at the shift's end
   select s.lo, s.hi into v_lo, v_hi from public._sleepover_period_own_span(p, p.employee_id) s;
+  -- (a shift since given to another worker: the shift's own span)
   if v_hi is null then
-    raise exception 'sleepover_period_not_on_shift: this period is not on a sleepover shift rostered to its worker' using errcode = 'check_violation';
+    select upper(public.shift_span(cs.shift_date, cs.start_time, cs.end_time)) at time zone public.tenant_tz(p.tenant_id) into v_hi
+      from public.client_shifts cs where cs.id = p.shift_id and cs.tenant_id = p.tenant_id and coalesce(cs.is_sleepover, false);
+  end if;
+  if v_hi is null then
+    select upper(public.shift_span(sc.shift_date, sc.start_time, sc.end_time)) at time zone public.tenant_tz(p.tenant_id) into v_hi
+      from public.sil_coverage_shifts sc where sc.id = p.coverage_shift_id and sc.tenant_id = p.tenant_id and sc.coverage_type = 'sleepover';
+  end if;
+  if v_hi is null then
+    raise exception 'sleepover_period_not_on_shift: this period is not on a sleepover shift' using errcode = 'check_violation';
   end if;
   v_end := least(_end_ts, v_hi);
   if _end_ts is null or v_end <= p.start_ts or _end_ts > now() then
@@ -78,7 +102,10 @@ $n3$  -- Q65B: within the shift, as SEC2 keeps a worker's period: an end after t
   v_closed := p;
   v_closed.end_ts := v_end;
   if public._sleepover_period_overlaps(v_closed) then
-    raise exception 'sleepover_period_overlaps: this active time overlaps another period on the shift (or one still open): end that one first; a period logged twice is not closed (ask support to remove it)'
+    raise exception 'sleepover_period_overlaps: this active time overlaps another period on the shift (or one still open)%',
+      coalesce(': end it no later than ' || to_char((select min(q.start_ts) from public.sleepover_periods q
+                 where q.id <> p.id and q.shift_id is not distinct from p.shift_id and q.coverage_shift_id is not distinct from p.coverage_shift_id
+                   and q.start_ts > p.start_ts) at time zone public.tenant_tz(p.tenant_id), 'DD Mon HH24:MI'), '')
       using errcode = 'check_violation';
   end if;
 $n3$),
@@ -92,7 +119,18 @@ $o5$jsonb_build_object('end_ts', _end_ts, 'reason', v_reason));$o5$,
 $n5$jsonb_build_object('end_ts', v_end, 'end_asked', _end_ts, 'reason', v_reason));$n5$),
       (6, 'public.record_sleepover_period_end(uuid,timestamptz,text)',
 $o6$return jsonb_build_object('id', _period_id, 'end_ts', _end_ts, 'in_closed_run'$o6$,
-$n6$return jsonb_build_object('id', _period_id, 'end_ts', v_end, 'in_closed_run'$n6$)
+$n6$return jsonb_build_object('id', _period_id, 'end_ts', v_end, 'in_closed_run'$n6$),
+      -- 3. the pay run does not list an open period a closed one already covers
+      (7, 'public._payroll_run_compute(uuid,date,date,jsonb)',
+$o7$           WHERE sp.tenant_id = _tenant AND sp.shift_id = r.shift_id AND sp.end_ts IS NULL) THEN$o7$,
+$n7$           WHERE sp.tenant_id = _tenant AND sp.shift_id = r.shift_id AND sp.end_ts IS NULL
+             AND NOT public._sleepover_period_covered(sp)) THEN$n7$),
+      (8, 'public._payroll_run_compute(uuid,date,date,jsonb)',
+$o8$                                   WHERE sp.tenant_id = _tenant AND sp.shift_id = r.shift_id AND sp.end_ts IS NULL
+$o8$,
+$n8$                                   WHERE sp.tenant_id = _tenant AND sp.shift_id = r.shift_id AND sp.end_ts IS NULL
+                                     AND NOT public._sleepover_period_covered(sp)
+$n8$)
     ) as t(ord, sig, old, new)
     order by ord
   loop
