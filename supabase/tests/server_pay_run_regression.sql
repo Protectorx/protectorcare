@@ -927,7 +927,7 @@ begin
   insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts)
   values (v_t, v_s, v_e1, ((v_f0 + 9) + time '04:20') at time zone v_tz);
   v_txt := pg_temp.try_as(v_mgr1, format('select public.record_sleepover_period_end(%L, %L, %L)', v_sp, ((v_f0 + 9) + time '04:30') at time zone v_tz, 'Forgot to end it'));
-  if v_txt not like 'sleepover_period_overlaps%' then fails := fails || coalesce('[F7b an end over an open period: ' || v_txt || '] ', '[F7b failure (message had a NULL part)]'); end if;
+  if v_txt not like 'sleepover_period_overlaps%: end it no later than %04:20%' then fails := fails || coalesce('[F7b an end over an open period: ' || v_txt || '] ', '[F7b failure (message had a NULL part)]'); end if;
   -- (c) and one that overlaps a closed period; an end before it is recorded
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, is_sleepover)
   values (v_t, v_c, v_e1, v_f0 + 10, '22:00', '07:00', 'scheduled', true) returning id into v_s;
@@ -948,6 +948,39 @@ begin
   v_txt := pg_temp.try_as(v_mgr1, format('select public.record_sleepover_period_end(%L, %L, %L)', v_sp, ((v_f0 + 11) + time '03:45') at time zone v_tz, 'Forgot to end it'));
   if v_txt not like 'sleepover_period_overlaps%' or (select end_ts from public.sleepover_periods where id = v_sp) is not null then
     fails := fails || coalesce('[F7d a stale open period already covered was closed: ' || v_txt || '] ', '[F7d failure (message had a NULL part)]');
+  end if;
+  -- (e) and the pay run does not list it (the closed one logs that time): the night is not held up for good
+  insert into public.client_attendance (tenant_id, client_id, employee_id, shift_id, check_in, check_out, worked_hours)
+  values (v_t, v_c, v_e1, v_s, ((v_f0 + 10) + time '22:00') at time zone v_tz, ((v_f0 + 11) + time '07:00') at time zone v_tz, 9) returning id into v_a5;
+  perform pg_temp.as_login(v_mgr1);
+  c := public.preview_payroll_run(v_f0, v_f0 + 13, v_today);
+  perform pg_temp.as_owner();
+  if exists (select 1 from jsonb_array_elements(c->'entries') x, jsonb_array_elements(x->'pay_needs_review') y
+              where y->>'reason' = 'sleepover_period_open' and y->>'shift_id' = v_s::text) then
+    fails := fails || coalesce(format('[F7e a covered stale period still holds up the night: %s] ', c->'entries'), '[F7e failure (message had a NULL part)]');
+  end if;
+  -- an open one that nothing covers is still listed
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts)
+  values (v_t, v_s, v_e1, ((v_f0 + 11) + time '05:00') at time zone v_tz) returning id into v_sp;
+  perform pg_temp.as_login(v_mgr1);
+  c := public.preview_payroll_run(v_f0, v_f0 + 13, v_today);
+  perform pg_temp.as_owner();
+  if (select count(*) from jsonb_array_elements(c->'entries') x, jsonb_array_elements(x->'pay_needs_review') y
+       where y->>'reason' = 'sleepover_period_open' and y->>'sleepover_period_id' = v_sp::text) <> 1 then
+    fails := fails || coalesce(format('[F7e an uncovered open period not listed: %s] ', c->'entries'), '[F7e failure (message had a NULL part)]');
+  end if;
+  delete from public.client_attendance where id = v_a5;
+  -- (f) a shift since given to another worker: its period is still bounded by the shift, and closed
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, is_sleepover)
+  values (v_t, v_c, v_e1, v_f0 + 12, '22:00', '07:00', 'scheduled', true) returning id into v_s;
+  insert into public.sleepover_periods (tenant_id, shift_id, employee_id, start_ts)
+  values (v_t, v_s, v_e1, ((v_f0 + 13) + time '06:00') at time zone v_tz) returning id into v_sp;
+  update public.client_shifts set employee_id = v_e0 where id = v_s;
+  perform pg_temp.as_login(v_mgr1);
+  r := public.record_sleepover_period_end(v_sp, ((v_f0 + 13) + time '09:00') at time zone v_tz, 'Forgot to end it');
+  perform pg_temp.as_owner();
+  if (r->>'end_ts')::timestamptz is distinct from ((v_f0 + 13) + time '07:00') at time zone v_tz then
+    fails := fails || coalesce(format('[F7f a reassigned shift''s period: %s] ', r), '[F7f failure (message had a NULL part)]');
   end if;
 
   -- F6 a manual entry inside a paid run's window for a worker that run pays is not approved (their entry is corrected);
