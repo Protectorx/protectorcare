@@ -622,7 +622,7 @@ const App = () => (
 
                   {/* ── Care Operations ── */}
                   <Route path="/client-management" element={<ModuleRoute moduleId="client-management" roles={MANAGER_ROLES}><ClientManagement /></ModuleRoute>} />
-                  <Route path="/worker" element={<ProtectedRoute requiredRoles={["employee", "company_admin", "platform_admin"]} moduleId="client-management"><LP><WorkerPortal /></LP></ProtectedRoute>} />
+                  <Route path="/worker" element={<ProtectedRoute requiredRoles={["employee", "company_admin", "platform_admin"]}><LP><WorkerPortal /></LP></ProtectedRoute>} />
                   <Route path="/worker-portal" element={<Navigate to="/worker" replace />} />
                   <Route path="/manager-dashboard" element={<ModuleRoute moduleId="manager-dashboard" roles={["platform_admin", "company_admin", "manager"]}><ManagerDashboard /></ModuleRoute>} />
                   <Route path="/audit-reports" element={<ModuleRoute moduleId="manager-dashboard" roles={["platform_admin", "company_admin", "manager"]}><AuditReports /></ModuleRoute>} />

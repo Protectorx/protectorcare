@@ -310,6 +310,7 @@ jobs:
             workflow_builders_only_regression.sql \
             notification_links_regression.sql \
             not_found_is_404_regression.sql \
+            worker_portal_without_client_management_regression.sql \
             report_care_sources_regression.sql \
             ; do
             echo "Running $t…"
