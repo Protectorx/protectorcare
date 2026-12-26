@@ -17,8 +17,9 @@
 --
 -- _payroll_run_bill_lines states the lines once; _payroll_write_bill_lines writes them, and the bill's total from them,
 -- on a draft pay-run bill. approve_payroll_run writes them on the bills it books; correct_payroll_entry writes them
--- again on the draft bills of the run it corrects (a bill already issued is reported, as before). Neither helper is
--- SECURITY DEFINER or callable through the API. Patched in place on the live definitions (20261225195500 and Q53's
+-- again on the draft bills of the run it corrects (a bill already issued is reported, as before). The writer is
+-- SECURITY DEFINER, as every writer of the invoice tables is (audit_money_security V2); neither helper is callable
+-- through the API. Patched in place on the live definitions (20261225195500 and Q53's
 -- 20261226152100; 20260929050000): LF-normalised, each text found exactly once, skipped when applied.
 --
 -- Bills booked before this that are still drafts are written again from their runs (below): their lines, and a draft
@@ -49,7 +50,7 @@ language sql stable set search_path to 'public', 'pg_catalog' as $$
 $$;
 
 create or replace function public._payroll_write_bill_lines(_invoice_id uuid)
-returns void language plpgsql volatile set search_path to 'public', 'pg_catalog' as $$
+returns void language plpgsql volatile security definer set search_path to 'public', 'pg_catalog' as $$
 declare v_inv public.invoices; v_total numeric;
 begin
   select * into v_inv from public.invoices where id = _invoice_id for update;
