@@ -1,6 +1,14 @@
--- 20261226034800_banning_gap_organisation_day (Q35) and 20261226045400_banning_gap_followups (Q35B): the banning order
--- gate judges a support on its own day, "now" is the organisation's today, and an offer is always judged as now. Runs in
--- CI against a database built from migrations; everything is rolled back.
+-- 20261226034800_banning_gap_organisation_day (Q35), 20261226045400_banning_gap_followups (Q35B) and
+-- 20261226060100_banning_gap_final (Q35C): the banning order gate judges a support on its own day, "now" is the
+-- organisation's today, and an offer is always judged as now. Runs in CI against a database built from migrations;
+-- everything is rolled back.
+--
+-- The attendance rule (Q35C): the days a record covers run from its own day (the later of its shift's day and its
+-- check-in's day where the organisation is) to its check-out's day, or are just its own day while it is open. A check-out
+-- of an open record that leaves its check-in alone and is not in the future always goes through. An insert, a reopen, or
+-- a change of worker or shift is refused if the worker is barred on any day the record covers or, while it is open,
+-- today. A correction or extension is refused if it adds to the days the record covers any day on which the worker is
+-- barred; removing barred days, or keeping the same days, is allowed.
 --
 -- The clock: the session's time zone is UTC-12 and the organisation's UTC+12, exactly a day apart, so the
 -- organisation's date is always current_date + 1. That is the situation in Australia every morning before 10 or 11 am,
@@ -15,16 +23,19 @@
 --   T  the gates: a shift recorded as delivered, a rostering (shifts and SIL house shifts) and an attendance entered
 --      afterwards with its own times, on yesterday's shift, are not refused for a ban recorded today; on today's shift
 --      they are; a live start or check-in, and any offer, are judged on today, whatever the shift's day
---   U  corrections (Q35B): a check-out, a correction of a record's times within the day already judged and a whole-row
---      save go through for a banned worker; reopening, moving to another shift or moving the judged day later do not
+--   U  corrections (Q35B, Q35C): a check-out, a correction within the days already covered, a whole-row save, a shrink
+--      and a move onto a clear day go through for a banned worker; reopening, moving to another worker or shift, and any
+--      correction or extension that adds a barred day (later, earlier, or across an earlier order period) do not
 --   O  offers (Q35B): broadcast_shift_offer holds back a worker banned today from a shift dated yesterday, and the
 --      client portal's re-offer picks someone else
 --   N  "now" callers: the worker app's alerts and check-in, and the capacity week, see a ban recorded today
 --   P  the patches of both migrations, in order: each function holds each final text once and the texts replaced
 --      nowhere; both migrations' patches, run in order on a CRLF copy of the old body, give the same definition; run
 --      again, they change nothing
---   S  catalogue: _employee_today is closed to anon, authenticated and PUBLIC; _banning_order_gap and
---      worker_compliance_gap stay SECURITY DEFINER with a fixed search_path, executable by service_role only
+--   S  catalogue: _employee_today and _banning_order_last_barred_day are closed to anon, authenticated and PUBLIC;
+--      _banning_order_gap and worker_compliance_gap stay SECURITY DEFINER with a fixed search_path, executable by
+--      service_role only; the attendance banning order trigger fires after every BEFORE trigger that sets the record's
+--      times, worker or shift (by name, the order Postgres fires them in)
 
 \set ON_ERROR_STOP on
 begin;
@@ -177,6 +188,30 @@ begin
   insert into public.client_shifts (id, tenant_id, client_id, employee_id, shift_date, start_time, end_time, status) values
     (pg_temp.id('s_cd'), t, pg_temp.id('c'), pg_temp.id('w_clean'), pg_temp.d() - 2, '11:00', '12:00', 'completed'),
     (pg_temp.id('s_lp'), t, pg_temp.id('c'), pg_temp.id('w_lift'), pg_temp.d(), '08:00', '09:00', 'in_progress');
+  -- Yan's visit today with no shift, closed (U18 moves it to yesterday); Bo's running shift dated today by mistake (T22)
+  insert into bg_ids values ('att_y2', gen_random_uuid()), ('s_bor', gen_random_uuid()), ('w_ovn', gen_random_uuid()),
+                            ('w_multi', gen_random_uuid());
+  -- Mo: an order found 20 days ago, a clean check 10 days ago, and another order found 5 days ago (H3); checked in six
+  -- days ago at 22:00, a clear day, and still open (U23 to U26)
+  insert into public.employees (id, tenant_id, full_name, is_active, schads_employment_type)
+  values (pg_temp.id('w_multi'), t, 'Mo Multi', true, 'casual');
+  insert into bg_ids values ('att_mo', gen_random_uuid()), ('att_bo_d', gen_random_uuid()), ('att_lou1', gen_random_uuid());
+  -- Bo's visit early today, recorded before his order (U27); Lou's visit yesterday, recorded then (U28)
+  insert into public.client_attendance (id, tenant_id, client_id, employee_id, check_in, check_out) values
+    (pg_temp.id('att_bo_d'), t, pg_temp.id('c'), pg_temp.id('w_ban'), (pg_temp.d() + time '00:00') at time zone 'Etc/GMT-12', now()),
+    (pg_temp.id('att_lou1'), t, pg_temp.id('c'), pg_temp.id('w_lift'),
+     ((pg_temp.d() - 1) + time '20:00') at time zone 'Etc/GMT-12', ((pg_temp.d() - 1) + time '21:00') at time zone 'Etc/GMT-12');
+  insert into public.client_attendance (id, tenant_id, client_id, employee_id, check_in)
+  values (pg_temp.id('att_mo'), t, pg_temp.id('c'), pg_temp.id('w_multi'), ((pg_temp.d() - 6) + time '22:00') at time zone 'Etc/GMT-12');
+  -- Ovi: checked in last night with no shift; a banning order found today, during the visit (U19)
+  insert into public.employees (id, tenant_id, full_name, is_active, schads_employment_type)
+  values (pg_temp.id('w_ovn'), t, 'Ovi Overnight', true, 'casual');
+  insert into public.client_attendance (tenant_id, client_id, employee_id, check_in)
+  values (t, pg_temp.id('c'), pg_temp.id('w_ovn'), ((pg_temp.d() - 1) + time '22:00') at time zone 'Etc/GMT-12');
+  insert into public.client_attendance (id, tenant_id, client_id, employee_id, check_in, check_out)
+  values (pg_temp.id('att_y2'), t, pg_temp.id('c'), pg_temp.id('w_yday'), (pg_temp.d() + time '00:00') at time zone 'Etc/GMT-12', now());
+  insert into public.client_shifts (id, tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (pg_temp.id('s_bor'), t, pg_temp.id('c'), pg_temp.id('w_ban'), pg_temp.d(), '01:00', '02:00', 'in_progress');
   -- Bo's shift delivered yesterday (T19 re-dates it), and an open shift 10 days ago (O3)
   insert into bg_ids values ('s_rd', gen_random_uuid()), ('s_lo', gen_random_uuid());
   insert into public.client_shifts (id, tenant_id, client_id, employee_id, shift_date, start_time, end_time, status) values
@@ -196,6 +231,12 @@ begin
      'Order found on the register', pg_temp.d() + 89, pg_temp.id('mgr'), 'ndis_act', true),
     (t, 'worker', pg_temp.id('w_lift'), 'Lou Lifted', pg_temp.d() - 30, 'record_found', '{banning_order}',
      'Order found on the register', pg_temp.d() + 60, pg_temp.id('mgr'), 'ndis_act', true),
+    (t, 'worker', pg_temp.id('w_ovn'), 'Ovi Overnight', pg_temp.d(), 'record_found', '{banning_order}',
+     'Order found on the register', pg_temp.d() + 90, pg_temp.id('mgr'), 'ndis_act', true),
+    (t, 'worker', pg_temp.id('w_multi'), 'Mo Multi', pg_temp.d() - 20, 'record_found', '{banning_order}',
+     'Order found on the register', pg_temp.d() + 70, pg_temp.id('mgr'), 'ndis_act', true),
+    (t, 'worker', pg_temp.id('w_multi'), 'Mo Multi', pg_temp.d() - 5, 'record_found', '{banning_order}',
+     'Order found on the register', pg_temp.d() + 85, pg_temp.id('mgr'), 'ndis_act', true),
     (t, 'worker', pg_temp.id('w_night'), 'Nia Nightshift', pg_temp.d() - 1, 'record_found', '{banning_order}',
      'Order found on the register', pg_temp.d() + 89, pg_temp.id('mgr'), 'ndis_act', true),
     (t, 'worker', pg_temp.id('w_old2'), 'Ola Openrecord', pg_temp.d() - 2, 'record_found', '{banning_order}',
@@ -205,7 +246,8 @@ begin
   insert into public.register_checks (tenant_id, subject_kind, employee_id, searched_name, checked_on, result, action_types,
                                       next_check_due, recorded_by, register) values
     (t, 'worker', pg_temp.id('w_lift'), 'Lou Lifted', pg_temp.d(), 'no_record', '{}', pg_temp.d() + 90, pg_temp.id('mgr'), 'ndis_act'),
-    (t, 'worker', pg_temp.id('w_nl'), 'Noe Nightlifted', pg_temp.d(), 'no_record', '{}', pg_temp.d() + 90, pg_temp.id('mgr'), 'ndis_act');
+    (t, 'worker', pg_temp.id('w_nl'), 'Noe Nightlifted', pg_temp.d(), 'no_record', '{}', pg_temp.d() + 90, pg_temp.id('mgr'), 'ndis_act'),
+    (t, 'worker', pg_temp.id('w_multi'), 'Mo Multi', pg_temp.d() - 10, 'no_record', '{}', pg_temp.d() + 80, pg_temp.id('mgr'), 'ndis_act');
   set local session_replication_role = origin;
 end $$;
 
@@ -332,6 +374,10 @@ begin
     ((pg_temp.d() - 2) + time '09:00') at time zone public.tenant_tz(pg_temp.id('t')),
     ((pg_temp.d() - 2) + time '17:00') at time zone public.tenant_tz(pg_temp.id('t')),
     pg_temp.id('w_old2'))), 'err:23514:Cannot record this attendance: a banning order is in force');
+  perform pg_temp.expect('U21 a check-out in the future is not a check-out: Ola''s open record stretched a month ahead is refused', pg_temp.try(format(
+    'update public.client_attendance set check_out = %L where employee_id = %L and check_out is null',
+    ((pg_temp.d() + 30) + time '17:00') at time zone public.tenant_tz(pg_temp.id('t')), pg_temp.id('w_old2'))),
+    'err:23514:Cannot record this attendance: a banning order is in force');
   -- a check-out goes through whatever the register says now: Noe's order, recorded during her visit, lifted today
   perform pg_temp.expect('U13 Noe''s check-out of last night''s visit goes through', pg_temp.try(format(
     'update public.client_attendance set check_out = %L where employee_id = %L and check_out is null',
@@ -341,6 +387,76 @@ begin
     'insert into public.client_attendance (tenant_id, client_id, employee_id, check_in) values (%L, %L, %L, %L)',
     pg_temp.id('t'), pg_temp.id('c'), pg_temp.id('w_lift'),
     ((pg_temp.d() - 10) + time '09:00') at time zone public.tenant_tz(pg_temp.id('t')))), 'err:23514:Cannot check in: a banning order is in force');
+  perform pg_temp.expect('T22 Bo''s running shift, dated today by mistake, put back on yesterday goes through', pg_temp.try(format(
+    'update public.client_shifts set shift_date = %L where id = %L', pg_temp.d() - 1, pg_temp.id('s_bor'))), 'rows:1');
+  perform pg_temp.expect('U22 a closed record entered for Bo from last night into today is refused', pg_temp.try(format(
+    'insert into public.client_attendance (tenant_id, client_id, employee_id, check_in, check_out) values (%L, %L, %L, %L, %L)',
+    pg_temp.id('t'), pg_temp.id('c'), pg_temp.id('w_ban'),
+    ((pg_temp.d() - 1) + time '22:00') at time zone public.tenant_tz(pg_temp.id('t')),
+    (pg_temp.d() + time '00:00') at time zone public.tenant_tz(pg_temp.id('t')))), 'err:23514:Cannot check in: a banning order is in force');
+  perform pg_temp.expect('T23 starting yesterday''s shift and re-dating it to a clear day in one change is refused', pg_temp.try(format(
+    'update public.client_shifts set status = ''in_progress'', shift_date = %L where id = %L', pg_temp.d() - 2, pg_temp.id('s_y'))),
+    'err:23514:Cannot start this shift: a banning order is in force');
+  perform pg_temp.expect('T24 handing Lou''s running shift to Bo while re-dating it is refused', pg_temp.try(format(
+    'update public.client_shifts set employee_id = %L, shift_date = %L where id = %L', pg_temp.id('w_ban'), pg_temp.d() - 2, pg_temp.id('s_lp'))),
+    'err:23514:Cannot start this shift: a banning order is in force');
+  -- from one barred day to a later one (Q35C)
+  perform pg_temp.expect('U15 Yan''s closed visit yesterday moved to today is refused', pg_temp.try(format(
+    'update public.client_attendance set check_in = %L, check_out = %L where id = %L',
+    (pg_temp.d() + time '00:00') at time zone public.tenant_tz(pg_temp.id('t')), now(), pg_temp.id('att_ydm'))),
+    'err:23514:Cannot record this attendance: a banning order is in force');
+  perform pg_temp.expect('U15b and moved three days ahead is refused', pg_temp.try(format(
+    'update public.client_attendance set check_in = %L, check_out = %L where id = %L',
+    ((pg_temp.d() + 3) + time '09:00') at time zone public.tenant_tz(pg_temp.id('t')),
+    ((pg_temp.d() + 3) + time '10:00') at time zone public.tenant_tz(pg_temp.id('t')), pg_temp.id('att_ydm'))),
+    'err:23514:Cannot record this attendance: a banning order is in force');
+  -- a check-out moved into later barred days (Q35C)
+  perform pg_temp.expect('U16 Bo''s closed record yesterday with its check-out moved into today is refused', pg_temp.try(format(
+    'update public.client_attendance set check_out = %L where employee_id = %L and shift_id = %L',
+    (pg_temp.d() + time '23:00') at time zone public.tenant_tz(pg_temp.id('t')), pg_temp.id('w_ban'), pg_temp.id('s_y'))),
+    'err:23514:Cannot record this attendance: a banning order is in force');
+  perform pg_temp.expect('U17 Yan''s closed visit yesterday with its check-out moved into today is refused', pg_temp.try(format(
+    'update public.client_attendance set check_out = %L where id = %L',
+    (pg_temp.d() + time '00:30') at time zone public.tenant_tz(pg_temp.id('t')), pg_temp.id('att_ydm'))),
+    'err:23514:Cannot record this attendance: a banning order is in force');
+  -- a check-out goes through even when it carries the visit into a barred day (Q35C)
+  perform pg_temp.expect('U19 Ovi''s check-out this morning of last night''s visit goes through', pg_temp.try(format(
+    'update public.client_attendance set check_out = now() where employee_id = %L and check_out is null', pg_temp.id('w_ovn'))), 'rows:1');
+  perform pg_temp.expect('U20 then moving its check-in onto today, a day it already covers, goes through (a shrink)', pg_temp.try(format(
+    'update public.client_attendance set check_in = %L where employee_id = %L',
+    (pg_temp.d() + time '00:00') at time zone public.tenant_tz(pg_temp.id('t')), pg_temp.id('w_ovn'))), 'rows:1');
+  -- Mo: checked out now, then moved or stretched over the earlier order period (Q35C)
+  perform pg_temp.expect('U23 Mo''s check-out now of the visit he began six days ago goes through', pg_temp.try(format(
+    'update public.client_attendance set check_out = now() where id = %L', pg_temp.id('att_mo'))), 'rows:1');
+  perform pg_temp.expect('U23b moving it back into his first order (15 days ago) is refused', pg_temp.try(format(
+    'update public.client_attendance set check_in = %L, check_out = %L where id = %L',
+    ((pg_temp.d() - 15) + time '09:00') at time zone public.tenant_tz(pg_temp.id('t')),
+    ((pg_temp.d() - 15) + time '10:00') at time zone public.tenant_tz(pg_temp.id('t')), pg_temp.id('att_mo'))),
+    'err:23514:Cannot record this attendance: a banning order is in force');
+  perform pg_temp.expect('U24 stretching its check-in back over the first order (21 days ago) is refused', pg_temp.try(format(
+    'update public.client_attendance set check_in = %L where id = %L',
+    ((pg_temp.d() - 21) + time '09:00') at time zone public.tenant_tz(pg_temp.id('t')), pg_temp.id('att_mo'))),
+    'err:23514:Cannot record this attendance: a banning order is in force');
+  perform pg_temp.expect('U26 shrinking it to its first day, dropping the barred days, goes through', pg_temp.try(format(
+    'update public.client_attendance set check_out = %L where id = %L',
+    ((pg_temp.d() - 6) + time '23:00') at time zone public.tenant_tz(pg_temp.id('t')), pg_temp.id('att_mo'))), 'rows:1');
+  -- adding clear days next to barred ones the record already covers goes through (Q35C)
+  perform pg_temp.expect('U27 Bo''s visit early today stretched back to yesterday evening, a clear day, goes through', pg_temp.try(format(
+    'update public.client_attendance set check_in = %L where id = %L',
+    ((pg_temp.d() - 1) + time '20:00') at time zone public.tenant_tz(pg_temp.id('t')), pg_temp.id('att_bo_d'))), 'rows:1');
+  perform pg_temp.expect('U28 Lou''s visit yesterday with its check-out moved into today, his clear day, goes through', pg_temp.try(format(
+    'update public.client_attendance set check_out = %L where id = %L',
+    (pg_temp.d() + time '00:00') at time zone public.tenant_tz(pg_temp.id('t')), pg_temp.id('att_lou1'))), 'rows:1');
+  perform pg_temp.expect('U25 moving it onto a clear day (8 days ago) goes through', pg_temp.try(format(
+    'update public.client_attendance set check_in = %L, check_out = %L where id = %L',
+    ((pg_temp.d() - 8) + time '09:00') at time zone public.tenant_tz(pg_temp.id('t')),
+    ((pg_temp.d() - 8) + time '10:00') at time zone public.tenant_tz(pg_temp.id('t')), pg_temp.id('att_mo'))), 'rows:1');
+  -- a barred day it did not cover is added, even an earlier one (Q35C: staff void such a record and record it again)
+  perform pg_temp.expect('U18 Yan''s visit today moved to yesterday, also barred, is refused', pg_temp.try(format(
+    'update public.client_attendance set check_in = %L, check_out = %L where id = %L',
+    ((pg_temp.d() - 1) + time '20:00') at time zone public.tenant_tz(pg_temp.id('t')),
+    ((pg_temp.d() - 1) + time '21:00') at time zone public.tenant_tz(pg_temp.id('t')), pg_temp.id('att_y2'))),
+    'err:23514:Cannot record this attendance: a banning order is in force');
   perform pg_temp.expect('U5 a correction moving yesterday''s closed record to today is refused', pg_temp.try(format(
     'update public.client_attendance set check_in = %L, check_out = %L where employee_id = %L and shift_id = %L',
     (pg_temp.d() + time '13:00') at time zone public.tenant_tz(pg_temp.id('t')),
@@ -380,8 +496,8 @@ begin
     'update public.client_attendance set check_out = null where id = %L', pg_temp.id('att_yday'))), 'err:23514:Cannot check in: a banning order is in force');
 end $$;
 
--- T15: Bo's own login, posting a check-in with yesterday's device time (the server stamps its own time only after the
--- banning order trigger)
+-- T15: Bo's own login, posting a check-in with yesterday's device time (the server stamps its own time first, and the
+-- banning order trigger, after the clock triggers since Q35C, judges that)
 do $$
 declare v text;
 begin
@@ -477,10 +593,10 @@ insert into bg_patch values
              E'  if new.employee_id is null then return new; end if;\n  -- a check-out alone is never refused: a worker banned mid-visit can still leave (Q35)\n  if tg_op = ''UPDATE'' and new.check_out is not null and new.employee_id is not distinct from old.employee_id\n     and new.shift_id is not distinct from old.shift_id and new.check_in is not distinct from old.check_in then\n    return new;\n  end if;\n  select s.shift_date into v_day from public.client_shifts s where s.id = new.shift_id;\n  -- an open record is judged as now, whatever time it carries (a worker''s own check-in is stamped with the server''s\n  -- time only after this trigger); a closed one, entered afterwards, on the later of the shift''s day and its\n  -- check-in''s day where the organisation is (Q35)\n  v_day := greatest(v_day, ((case when new.check_out is null then now() else coalesce(new.check_in, now()) end)\n                            at time zone public.tenant_tz(new.tenant_id))::date);', false, true),
       (9, 'Q35B-1', 'public.tg_attendance_banning_order()',
              E'declare v_day date; v_reason text;',
-             E'declare v_day date; v_old_day date; v_reason text;', true, true),
+             E'declare v_day date; v_old_day date; v_reason text;', false, true),
       (10, 'Q35B-2', 'public.tg_attendance_banning_order()',
              E'  if new.employee_id is null then return new; end if;\n  -- a check-out alone is never refused: a worker banned mid-visit can still leave (Q35)\n  if tg_op = ''UPDATE'' and new.check_out is not null and new.employee_id is not distinct from old.employee_id\n     and new.shift_id is not distinct from old.shift_id and new.check_in is not distinct from old.check_in then\n    return new;\n  end if;\n  select s.shift_date into v_day from public.client_shifts s where s.id = new.shift_id;\n  -- an open record is judged as now, whatever time it carries (a worker''s own check-in is stamped with the server''s\n  -- time only after this trigger); a closed one, entered afterwards, on the later of the shift''s day and its\n  -- check-in''s day where the organisation is (Q35)\n  v_day := greatest(v_day, ((case when new.check_out is null then now() else coalesce(new.check_in, now()) end)\n                            at time zone public.tenant_tz(new.tenant_id))::date);\n  v_reason := public._banning_order_gap(new.employee_id, v_day);\n  if v_reason is not null then\n    raise exception ''Cannot check in: % (no role may override)'', v_reason using errcode = ''23514'';\n  end if;\n',
-             E'  if new.employee_id is null then return new; end if;\n  select s.shift_date into v_day from public.client_shifts s where s.id = new.shift_id;\n  -- the support''s own day: the later of the shift''s day and the check-in''s day where the organisation is (Q35)\n  v_day := greatest(v_day, (coalesce(new.check_in, now()) at time zone public.tenant_tz(new.tenant_id))::date);\n  if tg_op = ''UPDATE'' and new.employee_id is not distinct from old.employee_id and new.shift_id is not distinct from old.shift_id then\n    -- a check-out goes through: a worker banned mid-visit can still leave, whatever the register says now (Q35B)\n    if old.check_out is null and new.check_out is not null and new.check_in is not distinct from old.check_in then\n      return new;\n    end if;\n    -- a correction of the times is refused only when it moves the record from a day no banning order covered onto one\n    -- an order covers, both days being the support''s own (Q35B); a reopened record is judged below as a check-in now\n    if not (old.check_out is not null and new.check_out is null) then\n      select s.shift_date into v_old_day from public.client_shifts s where s.id = old.shift_id;\n      v_old_day := greatest(v_old_day, (coalesce(old.check_in, now()) at time zone public.tenant_tz(old.tenant_id))::date);\n      v_reason := public._banning_order_gap(new.employee_id, v_day);\n      if v_reason is null or public._banning_order_gap(old.employee_id, v_old_day) is not null then\n        return new;\n      end if;\n      raise exception ''Cannot record this attendance: % (no role may override)'', v_reason using errcode = ''23514'';\n    end if;\n  end if;\n  -- a record still open is a check-in now: judged on today and on its own day (a worker''s own check-in carries the\n  -- device''s time until a later trigger stamps the server''s; an open record entered with a past time is judged on that\n  -- day too); a closed one, entered afterwards, on its own day (Q35, Q35B)\n  if new.check_out is null then\n    v_reason := coalesce(public._banning_order_gap(new.employee_id, (now() at time zone public.tenant_tz(new.tenant_id))::date),\n                         public._banning_order_gap(new.employee_id, v_day));\n  else\n    v_reason := public._banning_order_gap(new.employee_id, v_day);\n  end if;\n  if v_reason is not null then\n    raise exception ''Cannot check in: % (no role may override)'', v_reason using errcode = ''23514'';\n  end if;\n', true, true),
+             E'  if new.employee_id is null then return new; end if;\n  select s.shift_date into v_day from public.client_shifts s where s.id = new.shift_id;\n  -- the support''s own day: the later of the shift''s day and the check-in''s day where the organisation is (Q35)\n  v_day := greatest(v_day, (coalesce(new.check_in, now()) at time zone public.tenant_tz(new.tenant_id))::date);\n  if tg_op = ''UPDATE'' and new.employee_id is not distinct from old.employee_id and new.shift_id is not distinct from old.shift_id then\n    -- a check-out goes through: a worker banned mid-visit can still leave, whatever the register says now (Q35B)\n    if old.check_out is null and new.check_out is not null and new.check_in is not distinct from old.check_in then\n      return new;\n    end if;\n    -- a correction of the times is refused only when it moves the record from a day no banning order covered onto one\n    -- an order covers, both days being the support''s own (Q35B); a reopened record is judged below as a check-in now\n    if not (old.check_out is not null and new.check_out is null) then\n      select s.shift_date into v_old_day from public.client_shifts s where s.id = old.shift_id;\n      v_old_day := greatest(v_old_day, (coalesce(old.check_in, now()) at time zone public.tenant_tz(old.tenant_id))::date);\n      v_reason := public._banning_order_gap(new.employee_id, v_day);\n      if v_reason is null or public._banning_order_gap(old.employee_id, v_old_day) is not null then\n        return new;\n      end if;\n      raise exception ''Cannot record this attendance: % (no role may override)'', v_reason using errcode = ''23514'';\n    end if;\n  end if;\n  -- a record still open is a check-in now: judged on today and on its own day (a worker''s own check-in carries the\n  -- device''s time until a later trigger stamps the server''s; an open record entered with a past time is judged on that\n  -- day too); a closed one, entered afterwards, on its own day (Q35, Q35B)\n  if new.check_out is null then\n    v_reason := coalesce(public._banning_order_gap(new.employee_id, (now() at time zone public.tenant_tz(new.tenant_id))::date),\n                         public._banning_order_gap(new.employee_id, v_day));\n  else\n    v_reason := public._banning_order_gap(new.employee_id, v_day);\n  end if;\n  if v_reason is not null then\n    raise exception ''Cannot check in: % (no role may override)'', v_reason using errcode = ''23514'';\n  end if;\n', false, true),
       (11, 'Q35B-3', 'public.tg_shift_offers_banning_order()',
              E'public._banning_order_gap(new.offered_to_employee_id, v_day)',
              E'coalesce(public._banning_order_gap(new.offered_to_employee_id, v_day), public._banning_order_gap(new.offered_to_employee_id, (now() at time zone public.tenant_tz(new.tenant_id))::date))', true, false),
@@ -495,7 +611,16 @@ insert into bg_patch values
              E'          or (new.status = ''completed'' and coalesce(old.status, '''') not in (''in_progress'', ''completed''))\n          or new.shift_date is distinct from old.shift_date) then\n', true, true),
       (15, 'Q35B-7', 'public.tg_shift_start_banning_order()',
              E'public._banning_order_gap(new.employee_id, case when new.status = ''in_progress'' then greatest(new.shift_date, (now() at time zone public.tenant_tz(new.tenant_id))::date) else new.shift_date end)',
-             E'coalesce(public._banning_order_gap(new.employee_id, case when new.status = ''in_progress'' then greatest(new.shift_date, (now() at time zone public.tenant_tz(new.tenant_id))::date) else new.shift_date end),\n                                 case when tg_op = ''UPDATE'' and new.shift_date is distinct from old.shift_date\n                                      then public._banning_order_gap(new.employee_id, new.shift_date) end)', true, false);
+             E'coalesce(public._banning_order_gap(new.employee_id, case when new.status = ''in_progress'' then greatest(new.shift_date, (now() at time zone public.tenant_tz(new.tenant_id))::date) else new.shift_date end),\n                                 case when tg_op = ''UPDATE'' and new.shift_date is distinct from old.shift_date\n                                      then public._banning_order_gap(new.employee_id, new.shift_date) end)', true, false),
+      (16, 'Q35C-1', 'public.tg_attendance_banning_order()',
+             E'declare v_day date; v_old_day date; v_reason text;',
+             E'declare v_day date; v_old_day date; v_end date; v_old_end date; v_barred date; v_reason text;', true, true),
+      (17, 'Q35C-2', 'public.tg_attendance_banning_order()',
+             E'  if new.employee_id is null then return new; end if;\n  select s.shift_date into v_day from public.client_shifts s where s.id = new.shift_id;\n  -- the support''s own day: the later of the shift''s day and the check-in''s day where the organisation is (Q35)\n  v_day := greatest(v_day, (coalesce(new.check_in, now()) at time zone public.tenant_tz(new.tenant_id))::date);\n  if tg_op = ''UPDATE'' and new.employee_id is not distinct from old.employee_id and new.shift_id is not distinct from old.shift_id then\n    -- a check-out goes through: a worker banned mid-visit can still leave, whatever the register says now (Q35B)\n    if old.check_out is null and new.check_out is not null and new.check_in is not distinct from old.check_in then\n      return new;\n    end if;\n    -- a correction of the times is refused only when it moves the record from a day no banning order covered onto one\n    -- an order covers, both days being the support''s own (Q35B); a reopened record is judged below as a check-in now\n    if not (old.check_out is not null and new.check_out is null) then\n      select s.shift_date into v_old_day from public.client_shifts s where s.id = old.shift_id;\n      v_old_day := greatest(v_old_day, (coalesce(old.check_in, now()) at time zone public.tenant_tz(old.tenant_id))::date);\n      v_reason := public._banning_order_gap(new.employee_id, v_day);\n      if v_reason is null or public._banning_order_gap(old.employee_id, v_old_day) is not null then\n        return new;\n      end if;\n      raise exception ''Cannot record this attendance: % (no role may override)'', v_reason using errcode = ''23514'';\n    end if;\n  end if;\n  -- a record still open is a check-in now: judged on today and on its own day (a worker''s own check-in carries the\n  -- device''s time until a later trigger stamps the server''s; an open record entered with a past time is judged on that\n  -- day too); a closed one, entered afterwards, on its own day (Q35, Q35B)\n  if new.check_out is null then\n    v_reason := coalesce(public._banning_order_gap(new.employee_id, (now() at time zone public.tenant_tz(new.tenant_id))::date),\n                         public._banning_order_gap(new.employee_id, v_day));\n  else\n    v_reason := public._banning_order_gap(new.employee_id, v_day);\n  end if;\n  if v_reason is not null then\n    raise exception ''Cannot check in: % (no role may override)'', v_reason using errcode = ''23514'';\n  end if;\n',
+             E'  if new.employee_id is null then return new; end if;\n  -- The days a record covers run from its own day (the later of its shift''s day and its check-in''s day where the\n  -- organisation is) to its check-out''s day, or are just its own day while it is open. A check-out of an open record\n  -- that leaves its check-in alone and is not in the future always goes through. An insert, a reopen, or a change of\n  -- worker or shift is refused if the worker is barred on any day the record covers or, while it is open, today. A\n  -- correction or extension is refused if it adds to the days the record covers any day on which the worker is barred\n  -- (Q35C).\n  select s.shift_date into v_day from public.client_shifts s where s.id = new.shift_id;\n  v_day := greatest(v_day, (coalesce(new.check_in, now()) at time zone public.tenant_tz(new.tenant_id))::date);\n  v_end := case when new.check_out is null then v_day\n                else greatest(v_day, (new.check_out at time zone public.tenant_tz(new.tenant_id))::date) end;\n  if tg_op = ''UPDATE'' and new.employee_id is not distinct from old.employee_id and new.shift_id is not distinct from old.shift_id\n     and not (old.check_out is not null and new.check_out is null) then\n    if old.check_out is null and new.check_out is not null and new.check_in is not distinct from old.check_in\n       and new.check_out <= now() + interval ''5 minutes'' then\n      return new;\n    end if;\n    select s.shift_date into v_old_day from public.client_shifts s where s.id = old.shift_id;\n    v_old_day := greatest(v_old_day, (coalesce(old.check_in, now()) at time zone public.tenant_tz(old.tenant_id))::date);\n    v_old_end := case when old.check_out is null then v_old_day\n                      else greatest(v_old_day, (old.check_out at time zone public.tenant_tz(old.tenant_id))::date) end;\n    -- the days it adds: those before the old own day, and those after the old last day\n    v_barred := coalesce(case when v_day < v_old_day\n                              then public._banning_order_last_barred_day(new.employee_id, v_day, least(v_end, v_old_day - 1)) end,\n                         case when v_end > v_old_end\n                              then public._banning_order_last_barred_day(new.employee_id, greatest(v_day, v_old_end + 1), v_end) end);\n    if v_barred is null then\n      return new;\n    end if;\n    raise exception ''Cannot record this attendance: % (no role may override)'', public._banning_order_gap(new.employee_id, v_barred)\n      using errcode = ''23514'';\n  end if;\n  v_barred := public._banning_order_last_barred_day(new.employee_id, v_day, v_end);\n  v_reason := case when v_barred is not null then public._banning_order_gap(new.employee_id, v_barred) end;\n  if new.check_out is null then\n    v_reason := coalesce(public._banning_order_gap(new.employee_id, (now() at time zone public.tenant_tz(new.tenant_id))::date),\n                         v_reason);\n  end if;\n  if v_reason is not null then\n    raise exception ''Cannot check in: % (no role may override)'', v_reason using errcode = ''23514'';\n  end if;\n', true, true),
+      (18, 'Q35C-3', 'public.tg_shift_start_banning_order()',
+             E'coalesce(public._banning_order_gap(new.employee_id, case when new.status = ''in_progress'' then greatest(new.shift_date, (now() at time zone public.tenant_tz(new.tenant_id))::date) else new.shift_date end),\n                                 case when tg_op = ''UPDATE'' and new.shift_date is distinct from old.shift_date\n                                      then public._banning_order_gap(new.employee_id, new.shift_date) end)',
+             E'case when tg_op = ''UPDATE'' and new.shift_date is distinct from old.shift_date\n                     and new.status is not distinct from old.status and new.employee_id is not distinct from old.employee_id\n                then public._banning_order_gap(new.employee_id, new.shift_date)\n                else coalesce(public._banning_order_gap(new.employee_id, case when new.status = ''in_progress'' then greatest(new.shift_date, (now() at time zone public.tenant_tz(new.tenant_id))::date) else new.shift_date end),\n                                 case when tg_op = ''UPDATE'' and new.shift_date is distinct from old.shift_date\n                                      then public._banning_order_gap(new.employee_id, new.shift_date) end) end', true, false);
 
 do $$
 declare f text; st record; d_now text; d text; d_again text; n int;
@@ -541,11 +666,38 @@ begin
   end loop;
 end $$;
 
+-- ---- H: _banning_order_last_barred_day ---------------------------------------------------------------------------
+do $$
+declare v text;
+begin
+  perform pg_temp.check('H1 Lou''s latest barred day over the last month is yesterday (his order lifted today)',
+                        public._banning_order_last_barred_day(pg_temp.id('w_lift'), pg_temp.d() - 31, pg_temp.d() + 5) = pg_temp.d() - 1);
+  perform pg_temp.check('H1b none before his order', public._banning_order_last_barred_day(pg_temp.id('w_lift'), pg_temp.d() - 60, pg_temp.d() - 31) is null);
+  perform set_config('statement_timeout', '5s', true);
+  v := pg_temp.try(format('select public._banning_order_last_barred_day(%L, %L, ''infinity''::date)', pg_temp.id('w_ban'), pg_temp.d() - 1));
+  perform set_config('statement_timeout', '0', true);
+  perform pg_temp.expect('H2 an endless span is answered at once', v, 'rows:1');
+  begin
+    perform set_config('statement_timeout', '5s', true);
+    v := public._banning_order_last_barred_day(pg_temp.id('w_ban'), pg_temp.d() - 1, 'infinity'::date)::text;
+    perform set_config('statement_timeout', '0', true);
+  exception when others then
+    perform set_config('statement_timeout', '0', true);
+    v := 'err:' || sqlerrm;
+  end;
+  perform pg_temp.check('H2b and its latest barred day is the end of it', v = 'infinity', coalesce(v, 'null'));
+  perform pg_temp.check('H3 Mo''s latest barred day over the last 25 days is today',
+                        public._banning_order_last_barred_day(pg_temp.id('w_multi'), pg_temp.d() - 25, pg_temp.d()) = pg_temp.d());
+  perform pg_temp.check('H3b and up to a week ago, the day before his clean check',
+                        public._banning_order_last_barred_day(pg_temp.id('w_multi'), pg_temp.d() - 25, pg_temp.d() - 7) = pg_temp.d() - 11);
+end $$;
+
 -- ---- S: catalogue -------------------------------------------------------------------------------------------------
 do $$
 declare f text;
 begin
-  foreach f in array array['public._employee_today(uuid)', 'public._banning_order_gap(uuid,date)', 'public.worker_compliance_gap(uuid,date)'] loop
+  foreach f in array array['public._employee_today(uuid)', 'public._banning_order_last_barred_day(uuid,date,date)',
+                           'public._banning_order_gap(uuid,date)', 'public.worker_compliance_gap(uuid,date)'] loop
     perform pg_temp.check('S1 anon cannot execute ' || f, not has_function_privilege('anon', f, 'execute'));
     perform pg_temp.check('S2 authenticated cannot execute ' || f, not has_function_privilege('authenticated', f, 'execute'));
     perform pg_temp.check('S3 PUBLIC has no grant on ' || f,
@@ -559,6 +711,28 @@ begin
   end loop;
   perform pg_temp.check('S6 _employee_today is not SECURITY DEFINER',
                         not (select p.prosecdef from pg_proc p where p.oid = 'public._employee_today(uuid)'::regprocedure));
+  perform pg_temp.check('S6b _banning_order_last_barred_day is not SECURITY DEFINER',
+                        not (select p.prosecdef from pg_proc p where p.oid = 'public._banning_order_last_barred_day(uuid,date,date)'::regprocedure));
+  -- BEFORE row triggers fire in name order: the gate comes after every one that sets the times, worker or shift
+  perform pg_temp.check('S7 the attendance banning order trigger is named attendance_clocked_banning_order, the old name gone',
+                        exists (select 1 from pg_trigger t where t.tgrelid = 'public.client_attendance'::regclass
+                                   and t.tgname = 'attendance_clocked_banning_order'
+                                   and t.tgfoid = 'public.tg_attendance_banning_order()'::regprocedure)
+                        and not exists (select 1 from pg_trigger t where t.tgrelid = 'public.client_attendance'::regclass
+                                           and t.tgname = 'attendance_banning_order'));
+  perform pg_temp.check('S8 it sorts after every BEFORE row trigger that sets check_in, check_out, shift_id or employee_id',
+                        not exists (select 1 from pg_trigger t join pg_proc p on p.oid = t.tgfoid
+                                     where t.tgrelid = 'public.client_attendance'::regclass and not t.tgisinternal
+                                       and t.tgtype & 3 = 3   -- row level, before
+                                       and p.prosrc ~* 'new\.(check_in|check_out|shift_id|employee_id)\s*:='
+                                       and t.tgname >= (select g.tgname from pg_trigger g
+                                                         where g.tgrelid = 'public.client_attendance'::regclass
+                                                           and g.tgfoid = 'public.tg_attendance_banning_order()'::regprocedure))
+                        and (select count(*) from pg_trigger t join pg_proc p on p.oid = t.tgfoid
+                              where t.tgrelid = 'public.client_attendance'::regclass and not t.tgisinternal and t.tgtype & 3 = 3
+                                and p.prosrc ~* 'new\.(check_in|check_out|shift_id|employee_id)\s*:=') >= 2,
+                        (select string_agg(t.tgname, ',' order by t.tgname) from pg_trigger t
+                          where t.tgrelid = 'public.client_attendance'::regclass and not t.tgisinternal and t.tgtype & 3 = 3));
 end $$;
 
 -- ---- result -------------------------------------------------------------------------------------------------------
@@ -569,7 +743,7 @@ begin
     fails := fails || coalesce(r.msg || ' ', '[banning_gap_organisation_day_regression.sql: failure (message had a NULL part)]');
   end loop;
   select count(*) into n from bg_res;
-  if n < 133 then
+  if n < 168 then
     fails := fails || coalesce('[only ' || n || ' probes ran]', '[banning_gap_organisation_day_regression.sql: probe count (message had a NULL part)]');
   end if;
   if fails is distinct from '' then
