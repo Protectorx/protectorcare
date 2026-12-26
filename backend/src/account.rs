@@ -924,7 +924,9 @@ mod tests {
             "ada@exam..ple.test",
             "a@b@example.test",
             "ada @example.test",
-            "ada@exa mple.test\nBcc: x@example.test",
+            "ada@exa mple.test",
+            "ada@example.test
+Bcc: x@example.test",
             "adä@example.test",
             // forms a mail system could read as a display name or a second recipient
             "x<victim@example.test>",
