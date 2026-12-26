@@ -12,9 +12,13 @@
 --   S3 the client portal login of P1 reads P1's care plan (its own policy) and no note
 --   S4 the same rule as the participant's record: for every one of those logins, the participants whose notes, and
 --      whose care plans, it reads are exactly the participants (clients) it reads, the portal login aside
---   S5 both read policies call public._can_read_client(client_id); the old tenant-wide care plan policy is gone
+--   S5 the rule is in one place: clients_select, client_notes_select and care_plans_select each read
+--      (select _reads_every_client()) or _is_client_coordinator(<client>) or is_my_client(<client>), and
+--      _can_read_client is the same three; the old tenant-wide care plan policy is gone
 --   S6 writes are as before: client_notes' insert, update and delete policies, and care plans' three write policies,
---      check only the organisation; a manager still updates a care plan and a rostered worker still adds a note
+--      check only the organisation; a manager still updates a care plan
+--   S7 a rostered worker adds a note for their participant and reads it back (insert ... returning, as the offline
+--      sync does) and edits it; a worker with no care relationship edits none of that participant's notes
 
 \set ON_ERROR_STOP on
 begin;
@@ -124,19 +128,24 @@ end $$;
 do $$
 declare v_bad text; v_n int;
 begin
+  -- every permissive read policy of the three tables, the portals' own aside, is the rule's three parts
   select string_agg(c.relname || '.' || p.polname, ', ') into v_bad
     from pg_policy p join pg_class c on c.oid = p.polrelid
-   where c.relname in ('client_notes', 'care_plans') and p.polpermissive and p.polcmd in ('r', '*')
-     and 'authenticated'::regrole::oid = any(p.polroles)
-     and p.polname <> 'Client reads own care plans'
-     and coalesce(pg_get_expr(p.polqual, p.polrelid), '') !~ '_can_read_client\(client_id\)';
+   where c.relname in ('clients', 'client_notes', 'care_plans') and c.relnamespace = 'public'::regnamespace
+     and p.polpermissive and p.polcmd in ('r', '*')
+     and p.polname not in ('Client reads own care plans', 'Client reads own record')
+     and not (pg_get_expr(p.polqual, p.polrelid) like '%( SELECT _reads_every_client() AS _reads_every_client)%'
+              and pg_get_expr(p.polqual, p.polrelid) like '%_is_client_coordinator(' || case when c.relname = 'clients' then 'id' else 'client_id' end || ')%'
+              and pg_get_expr(p.polqual, p.polrelid) like '%is_my_client(' || case when c.relname = 'clients' then 'id' else 'client_id' end || ')%');
   select count(*) into v_n from pg_policy p join pg_class c on c.oid = p.polrelid
-   where c.relname in ('client_notes', 'care_plans') and p.polname in ('client_notes_select', 'care_plans_select')
-     and pg_get_expr(p.polqual, p.polrelid) ~ '_can_read_client\(client_id\)';
+   where c.relnamespace = 'public'::regnamespace
+     and (c.relname, p.polname) in (('clients', 'clients_select'), ('client_notes', 'client_notes_select'), ('care_plans', 'care_plans_select'));
   insert into sc_res values ('S5');
-  if v_bad is not null or v_n is distinct from 2
-     or exists (select 1 from pg_policy where polrelid = 'public.care_plans'::regclass and polname = 'Tenant isolation for care_plans') then
-    insert into sc_fail values (coalesce(format('[S5 read policies not going through _can_read_client: %s; %s of 2 do]', coalesce(v_bad, '-'), v_n),
+  if v_bad is not null or v_n is distinct from 3
+     or exists (select 1 from pg_policy where polrelid = 'public.care_plans'::regclass and polname = 'Tenant isolation for care_plans')
+     or replace(pg_get_functiondef('public._can_read_client(uuid)'::regprocedure), E'\r\n', E'\n')
+        !~ 'select public\._reads_every_client\(\)\s+or public\._is_client_coordinator\(_client_id\)\s+or public\.is_my_client\(_client_id\)' then
+    insert into sc_fail values (coalesce(format('[S5 read policies not the rule''s three parts: %s; %s of 3 present; or _can_read_client changed]', coalesce(v_bad, '-'), v_n),
                                          '[participant_notes_care_plans_scope_regression.sql: the S5 message had a NULL part]'));
   end if;
   select string_agg(c.relname || '.' || p.polname || '=' || coalesce(pg_get_expr(p.polqual, p.polrelid), '') || '/' || coalesce(pg_get_expr(p.polwithcheck, p.polrelid), ''), '; ')
@@ -170,17 +179,31 @@ begin
   if v_s is distinct from '1' then
     insert into sc_fail values (coalesce('[S6 the manager updated ' || v_s || ' care plan(s)]', '[S6 message had a NULL part]'));
   end if;
+  -- S7
   perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.sc('u_emp_a'), 'role', 'authenticated')::text, true);
   perform set_config('role', 'authenticated', true);
   begin
-    insert into public.client_notes (tenant_id, client_id, content) values (pg_temp.sc('t'), pg_temp.sc('P1'), 'SC worker note');
-    v_s := 'ok';
+    with n as (insert into public.client_notes (tenant_id, client_id, content) values (pg_temp.sc('t'), pg_temp.sc('P1'), 'SC worker note')
+               returning content)
+    select content into v_s from n;
+    with u as (update public.client_notes set content = 'SC worker note, edited' where content = 'SC worker note' returning 1)
+    select v_s || ',' || count(*)::text into v_s from u;
+  exception when others then v_s := 'error: ' || sqlerrm; end;
+  perform set_config('role', 'postgres', true);
+  insert into sc_res values ('S7 rostered worker');
+  if v_s is distinct from 'SC worker note,1' then
+    insert into sc_fail values (coalesce('[S7 the rostered worker''s note, read back and edited: ' || v_s || ', wanted SC worker note,1]', '[S7 message had a NULL part]'));
+  end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.sc('u_emp_c'), 'role', 'authenticated')::text, true);
+  perform set_config('role', 'authenticated', true);
+  begin
+    with u as (update public.client_notes set content = content where client_id = pg_temp.sc('P1') returning 1) select count(*)::text into v_s from u;
   exception when others then v_s := 'error: ' || sqlerrm; end;
   perform set_config('role', 'postgres', true);
   perform set_config('request.jwt.claims', '', true);
-  insert into sc_res values ('S6 worker note');
-  if v_s is distinct from 'ok' then
-    insert into sc_fail values (coalesce('[S6 the rostered worker''s note: ' || v_s || ']', '[S6 message had a NULL part]'));
+  insert into sc_res values ('S7 stranger');
+  if v_s is distinct from '0' then
+    insert into sc_fail values (coalesce('[S7 a worker with no care relationship edited ' || v_s || ' of P1''s notes]', '[S7 message had a NULL part]'));
   end if;
 end $$;
 
@@ -191,14 +214,14 @@ begin
   for r in select msg from sc_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 22 then
+  if v_n is null or v_n < 24 then
     fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)),
                                '[participant_notes_care_plans_scope_regression.sql: the probe count message had a NULL part]');
   end if;
   if fails is distinct from '' then
     raise exception 'participant notes care plans scope regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
-  raise notice 'participant notes care plans scope regression PASS (% probes: S1-S6)', v_n;
+  raise notice 'participant notes care plans scope regression PASS (% probes: S1-S7)', v_n;
 end $$;
 
 rollback;
