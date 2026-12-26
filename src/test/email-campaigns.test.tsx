@@ -56,6 +56,8 @@ describe("email campaign helpers", () => {
     expect(campaignError("not_authorised: only …")).toMatch(/admins and managers/);
     expect(campaignError("audience_empty: nobody")).toMatch(/Nobody in the chosen audiences/);
     expect(campaignError("app_url_not_configured: the app's address is not set")).toMatch(/web address isn't set up/);
+    // Q51: the database's plain refusal (PT409, no hint) gets the same words
+    expect(campaignError("app_url_not_configured: email links can't be built yet because the app's address isn't set up")).toMatch(/web address isn't set up/);
     expect(campaignError("schedule_too_soon: x")).toMatch(/5 minutes/);
     expect(campaignError("boom")).toBe("boom");
     expect(campaignError(null)).toMatch(/try again/);
