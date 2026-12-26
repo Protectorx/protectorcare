@@ -24,6 +24,11 @@
 --      shift's link only; the portal lists the coming video calls for the participant and full-access family only
 --   H  (P11B) a staff login with no organisation is refused on every staff path (no fail-open on a null tenant); the
 --      ICS helpers are the server's only (anon and authenticated cannot run them)
+--   S  (CAL1, 20261225220100) where the support happens: a shift held at a service location (#182) names that place
+--      (suburb and postcode) in both feeds, as the phone does, and nothing of the participant's address; a postcode
+--      alone; escaped text; a video call still says so; the reason is never sent; a home shift keeps the suburb; a
+--      place the office clears goes back to the suburb; the migration's patch applies once to a CRLF copy of the
+--      function as it was, ends exactly as the migration left it, and again is a no-op
 --   A  the audit actions are server-only
 
 \set ON_ERROR_STOP on
@@ -85,6 +90,39 @@ language sql stable as $f$
            (select id from public.calendar_feeds where token_hash = encode(digest(p_token, 'sha256'), 'hex')), pg_temp.cf(p_key))
          in e) > 0
 $f$;
+
+-- (S) 20261225220100's patch of _calendar_feed_body, as that migration runs it (a change there is made here too).
+-- Returns 'applied' or 'already'.
+create function pg_temp.cf_cal1_patch() returns text
+language plpgsql as $f$
+declare
+  v_fn constant regprocedure := 'public._calendar_feed_body(uuid)'::regprocedure;
+  v_old constant text := E'           nullif(btrim(c.city), \'\') as suburb\n';
+  v_new constant text :=
+       E'           -- where the support happens, as the phone shows it (20261225094200): the shift\'s service location\n'
+    || E'           -- (suburb and postcode) when it has one, otherwise the participant\'s suburb\n'
+    || E'           coalesce(case when s.service_postcode is not null\n'
+    || E'                         then nullif(concat_ws(\' \', nullif(btrim(s.service_locality), \'\'), s.service_postcode), \'\') end,\n'
+    || E'                    nullif(btrim(c.city), \'\')) as suburb\n';
+  v_def text;
+  v_n int;
+begin
+  v_def := replace(pg_get_functiondef(v_fn), E'\r\n', E'\n');
+  if position(v_new in v_def) > 0 then
+    return 'already';
+  end if;
+  v_n := (length(v_def) - length(replace(v_def, v_old, ''))) / length(v_old);
+  if v_n <> 1 then
+    raise exception 'CAL1: _calendar_feed_body holds the participant''s-suburb line % time(s), expected 1; nothing was changed', v_n;
+  end if;
+  execute replace(v_def, v_old, v_new);
+  v_def := replace(pg_get_functiondef(v_fn), E'\r\n', E'\n');
+  if position(v_new in v_def) = 0 or position(v_old in v_def) > 0 then
+    raise exception 'CAL1: _calendar_feed_body did not read back as patched; nothing was changed';
+  end if;
+  perform public._calendar_feed_body(gen_random_uuid());
+  return 'applied';
+end $f$;
 
 -- a fixture change, written as the owner with triggers off (as the fixtures are)
 create function pg_temp.cf_fixture(p_sql text) returns void
@@ -152,7 +190,8 @@ begin
 
   v_today := (now() at time zone 'Australia/Sydney')::date;
   insert into cf_ids select x, gen_random_uuid() from unnest(array['s_tomorrow', 's_past', 's_cancel', 's_far', 's_other',
-    's_e2', 's_tele', 's_b', 's_cross', 's_draft', 's_cxl_noted', 'appt_ok', 'appt_draft', 'appt_cross']) x;
+    's_e2', 's_tele', 's_b', 's_cross', 's_draft', 's_cxl_noted', 'appt_ok', 'appt_draft', 'appt_cross',
+    's_away', 's_away_pc', 's_away_esc', 's_away_tele']) x;
   insert into public.client_shifts (id, tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, telehealth_url) values
     (pg_temp.cf('s_tomorrow'), tA, pg_temp.cf('cA'), pg_temp.cf('e1'), v_today + 1, '09:00', '11:00', 'scheduled', null),
     (pg_temp.cf('s_past'), tA, pg_temp.cf('cA'), pg_temp.cf('e1'), v_today - 5, '13:00', '15:00', 'completed', null),
@@ -166,6 +205,17 @@ begin
     (pg_temp.cf('s_cross'), tB, pg_temp.cf('cB'), pg_temp.cf('e1'), v_today + 1, '11:00', '12:00', 'scheduled', null),
     (pg_temp.cf('s_draft'), tA, pg_temp.cf('cA'), pg_temp.cf('e1'), v_today + 5, '09:00', '10:00', 'draft', 'https://meet.example.com/draft'),
     (pg_temp.cf('s_cxl_noted'), tA, pg_temp.cf('cA'), pg_temp.cf('e1'), v_today + 6, '09:00', '10:00', 'cancelled', null);
+  -- (S) shifts held at a service location (#182)
+  insert into public.client_shifts (id, tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, telehealth_url,
+                                    service_postcode, service_locality, service_location_reason) values
+    (pg_temp.cf('s_away'), tA, pg_temp.cf('cA'), pg_temp.cf('e1'), v_today + 7, '09:00', '10:00', 'scheduled', null,
+     '4825', 'Mount Isa', 'Participant is on a family visit in Mount Isa this week'),
+    (pg_temp.cf('s_away_pc'), tA, pg_temp.cf('cA'), pg_temp.cf('e1'), v_today + 8, '09:00', '10:00', 'scheduled', null, '2000', '  ', null),
+    (pg_temp.cf('s_away_esc'), tA, pg_temp.cf('cA2'), pg_temp.cf('e1'), v_today + 9, '09:00', '10:00', 'scheduled', null,
+     '4825', 'Isa; North, East', null),
+    -- (another participant's, so the T checks' list of cA's video calls is unchanged)
+    (pg_temp.cf('s_away_tele'), tA, pg_temp.cf('cA2'), pg_temp.cf('e1'), v_today + 10, '09:00', '10:00', 'scheduled',
+     'https://meet.example.com/room-2', '4825', 'Mount Isa', 'Video call with family in Mount Isa');
   -- the portal shows a cancelled visit when its cancellation is recorded
   insert into public.shift_cancellations (tenant_id, shift_id, worker_pay_outcome, worker_pay_window_hours, claim_outcome)
   values (tA, pg_temp.cf('s_cxl_noted'), 'not_payable', 0, 'not_claimable');
@@ -312,6 +362,61 @@ begin
   fails := fails || coalesce(pg_temp.cf_eq('I4c the same visit has a different UID in each feed',
     (pg_temp.cf_event(v_body, pg_temp.ct('pA'), 's_tomorrow') is not null
      and not pg_temp.cf_in(v_body, v_tok, 's_tomorrow'))::text, 'true'), '[calendar_feeds_regression.sql I4c failure (message had a NULL part)]');
+
+  -- ===================================================================== S: (CAL1) where the support happens
+  v_body := pg_temp.cf_serve(v_tok)->>'body';
+  v_ev := pg_temp.cf_event(v_body, v_tok, 's_away');
+  fails := fails || coalesce(pg_temp.cf_eq('S1 a shift held at a service location names that place, not the participant''s suburb',
+    concat_ws(',', (position(E'\r\nLOCATION:Mount Isa 4825\r\n' in coalesce(v_ev, '')) > 0), (position('Newtown' in coalesce(v_ev, '')) > 0),
+                   (position('Secret Street' in coalesce(v_ev, '')) > 0)),
+    't,f,f'), '[calendar_feeds_regression.sql S1 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.cf_eq('S2 a postcode alone; text escaped; a video call still says so',
+    concat_ws(',', (position(E'\r\nLOCATION:2000\r\n' in coalesce(pg_temp.cf_event(v_body, v_tok, 's_away_pc'), '')) > 0),
+                   (position(E'\r\nLOCATION:Isa\\; North\\, East 4825\r\n' in coalesce(pg_temp.cf_event(v_body, v_tok, 's_away_esc'), '')) > 0),
+                   (position(E'\r\nLOCATION:Video call\r\n' in coalesce(pg_temp.cf_event(v_body, v_tok, 's_away_tele'), '')) > 0),
+                   (position('Mount Isa' in coalesce(pg_temp.cf_event(v_body, v_tok, 's_away_tele'), '')) > 0)),
+    't,t,t,f'), '[calendar_feeds_regression.sql S2 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.cf_eq('S3 a home shift keeps the participant''s suburb',
+    (position(E'\r\nLOCATION:Newtown\r\n' in coalesce(pg_temp.cf_event(v_body, v_tok, 's_tomorrow'), '')) > 0)::text, 'true'), '[calendar_feeds_regression.sql S3 failure (message had a NULL part)]');
+  v := pg_temp.cf_serve(pg_temp.ct('pA'))->>'body';
+  v_ev := pg_temp.cf_event(v, pg_temp.ct('pA'), 's_away');
+  fails := fails || coalesce(pg_temp.cf_eq('S4 the participant''s feed names the place too',
+    concat_ws(',', (position(E'\r\nLOCATION:Mount Isa 4825\r\n' in coalesce(v_ev, '')) > 0), (position('Newtown' in coalesce(v_ev, '')) > 0),
+                   (position('Secret Street' in v) > 0)),
+    't,f,f'), '[calendar_feeds_regression.sql S4 failure (message had a NULL part)]');
+  fails := fails || coalesce(pg_temp.cf_eq('S5 the reason for the place is never sent',
+    concat_ws(',', (position('family visit' in v_body) > 0), (position('family visit' in v) > 0),
+                   (position('Video call with family' in v_body) > 0), (position('Video call with family' in v) > 0)),
+    'f,f,f,f'), '[calendar_feeds_regression.sql S5 failure (message had a NULL part)]');
+  -- S6: the migration's patch on a CRLF copy of the function as it was before it (production stores many bodies with CRLF)
+  declare
+    v_def text := replace(pg_get_functiondef('public._calendar_feed_body(uuid)'::regprocedure), E'\r\n', E'\n');
+    v_old text := E'           nullif(btrim(c.city), \'\') as suburb\n';
+    v_anchor text := E'           -- where the support happens, as the phone shows it (20261225094200)';
+    v_md5 text;
+    v_d0 text := pg_get_functiondef('public._calendar_feed_body(uuid)'::regprocedure);  -- as the migration left it
+  begin
+    fails := fails || coalesce(pg_temp.cf_eq('S6a the patch finds the migration''s result already applied',
+      pg_temp.cf_cal1_patch(), 'already'), '[calendar_feeds_regression.sql S6a failure (message had a NULL part)]');
+    v_def := regexp_replace(v_def, E'           -- where the support happens, as the phone shows it \\(20261225094200\\).*?\\) as suburb\n', v_old);
+    execute replace(v_def, E'\n', E'\r\n');
+    v_def := pg_get_functiondef('public._calendar_feed_body(uuid)'::regprocedure);
+    fails := fails || coalesce(pg_temp.cf_eq('S6 the probe stored the function as it was, with CRLF',
+      concat_ws(',', (position(E'\r\n' in v_def) > 0), (position(v_anchor in v_def) > 0),
+                     (position(E'\r\nLOCATION:Newtown\r\n' in coalesce(pg_temp.cf_event(pg_temp.cf_serve(v_tok)->>'body', v_tok, 's_away'), '')) > 0)),
+      't,f,t'), '[calendar_feeds_regression.sql S6 failure (message had a NULL part)]');
+    fails := fails || coalesce(pg_temp.cf_eq('S6b the patch applies to it once, and the feed names the place again',
+      concat_ws(',', pg_temp.cf_cal1_patch(),
+                     (position(E'\r\nLOCATION:Mount Isa 4825\r\n' in coalesce(pg_temp.cf_event(pg_temp.cf_serve(v_tok)->>'body', v_tok, 's_away'), '')) > 0)),
+      'applied,t'), '[calendar_feeds_regression.sql S6b failure (message had a NULL part)]');
+    -- the CRLF copy, patched, is exactly what the migration left (so the copy here is the migration's patch)
+    select md5(pg_get_functiondef('public._calendar_feed_body(uuid)'::regprocedure)) into v_md5;
+    fails := fails || coalesce(pg_temp.cf_eq('S6c it ends exactly as the migration left it, and again changes nothing',
+      concat_ws(',', (v_md5 = md5(v_d0)), pg_temp.cf_cal1_patch()), 't,already'), '[calendar_feeds_regression.sql S6c failure (message had a NULL part)]');
+  end;
+  perform pg_temp.cf_fixture(format('update public.client_shifts set service_postcode = null, service_locality = null, service_location_reason = null where id = %L', pg_temp.cf('s_away')));
+  fails := fails || coalesce(pg_temp.cf_eq('S7 a place the office clears goes back to the participant''s suburb',
+    (position(E'\r\nLOCATION:Newtown\r\n' in coalesce(pg_temp.cf_event(pg_temp.cf_serve(v_tok)->>'body', v_tok, 's_away'), '')) > 0)::text, 'true'), '[calendar_feeds_regression.sql S7 failure (message had a NULL part)]');
 
   -- ===================================================================== P: the participant owns their calendar's links
   select id into v_id from public.calendar_feeds where token_hash = encode(digest(pg_temp.ct('pA'), 'sha256'), 'hex');
