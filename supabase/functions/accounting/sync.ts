@@ -3,6 +3,7 @@ import { getAdapter } from "../_shared/accounting/registry.ts";
 import { ownerColumns, ownerFilter, resolveAccountingOwner } from "../_shared/accounting/owner.ts";
 import { getValidAccessToken } from "../_shared/accounting/core.ts";
 import { postRemittances, type RemittanceSummary } from "../_shared/accounting/remittances.ts";
+import { BILL_INVOICE_TYPES, BILL_INVOICE_TYPES_FILTER, BILLS_LEFT_OUT_REASON, isBillInvoiceType } from "../_shared/accounting/sales-only.ts";
 
 // Two-way sync for one accounting provider (staff-only): PUSH unsynced local invoices, PULL status back.
 const corsHeaders = {
@@ -47,18 +48,26 @@ export async function handler(req: Request): Promise<Response> {
 
     // ── PUSH ── unsynced local invoices → provider. An OPEN weekly participant invoice (source_type
     // participant_week, still draft) is excluded: it is still collecting the week's shifts and has no
-    // real number yet. It is pushed once the week is issued (status approved).
+    // real number yet. It is pushed once the week is issued (status approved). A bill (a vendor bill, or a plan
+    // manager's payable) is never pushed: pushInvoice creates a sales invoice, and a bill pushed as one is booked as
+    // income (Q64). The summary says how many were left out.
     // A space has no tenant invoices of its own — only its invoices to PRTCAS (below).
     const { data: toPush, error: toPushErr } = tenantId === null ? { data: [], error: null } : await admin.from("invoices")
-      .select("id, invoice_number, reference, issued_date, due_date, partners(name)")
+      .select("id, invoice_number, invoice_type, reference, issued_date, due_date, partners(name)")
       .eq("tenant_id", tenantId).is("deleted_at", null).is("external_id", null)
+      .not("invoice_type", "in", BILL_INVOICE_TYPES_FILTER)
       .in("status", ["draft", "sent", "approved", "overdue"])
       .or("source_type.is.null,source_type.neq.participant_week,status.neq.draft")
       .limit(PUSH_CAP);
     if (toPushErr) throw new Error(`invoice query failed: ${toPushErr.message}`);
     let pushed = 0, pushSkipped = 0;
     const pushErrors: string[] = [];
+    const { count: billsLeftOut } = tenantId === null ? { count: 0 } : await admin.from("invoices")
+      .select("id", { count: "exact", head: true })
+      .eq("tenant_id", tenantId).is("deleted_at", null).is("external_id", null)
+      .in("invoice_type", [...BILL_INVOICE_TYPES]).in("status", ["draft", "sent", "approved", "overdue"]);
     for (const inv of (toPush ?? []) as any[]) {
+      if (isBillInvoiceType(inv.invoice_type)) continue; // (the query leaves them out; never pushed as a sale)
       const contactName = inv.partners?.name;
       if (!contactName) { pushSkipped++; continue; }
       // invoice_line_items has no account_code column (selecting it failed the query, so every invoice
@@ -123,10 +132,11 @@ export async function handler(req: Request): Promise<Response> {
       }
     }
 
-    // ── PULL ── status for already-synced invoices from this provider.
+    // ── PULL ── status for already-synced invoices from this provider. Not a bill pushed as a sales invoice before
+    // Q64: its "paid" would record a payment on the bill for a sale that never happened (the owner corrects those).
     const { data: synced } = tenantId === null ? { data: [] as any[] } : await admin.from("invoices")
       .select("id, external_id, status").eq("tenant_id", tenantId).eq("external_provider", adapter.provider)
-      .is("deleted_at", null).not("external_id", "is", null).limit(PULL_CAP);
+      .is("deleted_at", null).not("external_id", "is", null).not("invoice_type", "in", BILL_INVOICE_TYPES_FILTER).limit(PULL_CAP);
     let pulled = 0;
     if (synced && synced.length) {
       let statuses: Record<string, string> = {};
@@ -164,6 +174,7 @@ export async function handler(req: Request): Promise<Response> {
 
     const summary = {
       provider: adapter.provider, pushed, pushSkipped, pushErrors, pulled,
+      billsLeftOut: billsLeftOut ?? 0, ...(billsLeftOut ? { billsLeftOutReason: BILLS_LEFT_OUT_REASON } : {}),
       remittancesPosted: remittances.posted, remittancesFailed: remittances.failed,
       remittancesNeedMapping: remittances.needsMapping, remittancesNeedManual: remittances.needsManual,
       at: new Date().toISOString(),
