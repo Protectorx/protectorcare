@@ -1273,14 +1273,14 @@ async fn a_participant_the_organisation_removed_is_still_named_on_their_records(
     let (_, out) = w.print(&o.worker.token, "incident_report", o.incident_mine).await;
     let html = out["html"].as_str().unwrap();
     assert!(html.contains("Sam Participant") && html.contains(NDIS_MASK) && !html.contains(NDIS));
-    // a support worker who never cared for them prints the care plan (care plans are the organisation's) without
-    // the participant: they could not read the participant before the removal either (clients_select, Q23)
+    // a support worker who never cared for them does not print the care plan: since Q72 a care plan is read only by
+    // whoever may read its participant (care_plans_select), so it is not found for them
     let stranger = w.person(Some(o.tenant), &["employee"]).await;
     w.employee(o.tenant, Some(stranger.id), "Sally Stranger").await;
-    let (status, out) = w.print(&stranger.token, "care_plan", o.care_plan).await;
-    assert_eq!(status, StatusCode::OK, "{out}");
-    assert_eq!(out["title"], "Care Plan — ");
-    assert!(!out["html"].as_str().unwrap().contains("Sam Participant"));
+    assert_eq!(
+        w.print(&stranger.token, "care_plan", o.care_plan).await,
+        (StatusCode::NOT_FOUND, not_found())
+    );
     // the removed participant's own profile is not printed: no screen lists them any more
     assert_eq!(
         w.print(&o.manager.token, "client_profile", o.client).await,

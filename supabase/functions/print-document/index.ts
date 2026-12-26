@@ -198,7 +198,10 @@ async function carePlanHtml(db: any, id: string, tenantId: string, brand: DocBra
     .eq("id", id).eq("tenant_id", tenantId).single();
   if (error || !plan) throw new Error("Care plan not found or access denied");
 
+  // Q72: a care plan is read only by whoever may read its participant (care_plans_select), so one the caller may not
+  // read is refused like one that does not exist, not printed without the participant
   const shown = await mayRead(plan.client_id);
+  if (!shown) throw new Error("Care plan not found or access denied");
   const c = shown ? (plan.clients || {}) : {};
   const pii = shown ? await clientPii(db, plan.client_id) : NO_PII; // ndis_number decrypted at render
   const goals = plan.care_plan_goals || [];
