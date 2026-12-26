@@ -233,13 +233,18 @@ begin
   if public._banning_order_gap(pg_temp.id('w_recheck'), current_date - 10) is null then
     insert into bo_fail values ('[G10c a day between the two checks is not blocked]');
   end if;
-  -- G11 a check made today (the organisation's day) counts for "today" as callers pass it (current_date, UTC)
+  -- G11 a check made today (the organisation's day) counts for "today", which callers now ask for with no day (Q35:
+  -- current_date is the UTC date, still yesterday in Australia until 10 or 11 am); it does not count for yesterday
   perform pg_temp.expect('G11 an order found today', pg_temp.bo('admin', format(
     'select public.record_register_check(''worker'', %L::uuid, ''Tom Today'', (now() at time zone public.tenant_tz(%L::uuid))::date, ''record_found'', (now() at time zone public.tenant_tz(%L::uuid))::date + 90, ''{banning_order}''::text[], false, ''Found today'', null, ''ndis_act'', true)::text',
     pg_temp.id('w_today'), pg_temp.id('t'), pg_temp.id('t'))), 'ok:');
   insert into bo_res values ('G11b');
-  if public._banning_order_gap(pg_temp.id('w_today'), current_date) is null then
+  if public._banning_order_gap(pg_temp.id('w_today')) is null then
     insert into bo_fail values ('[G11b an order found today does not block today]');
+  end if;
+  insert into bo_res values ('G11c');
+  if public._banning_order_gap(pg_temp.id('w_today'), (now() at time zone public.tenant_tz(pg_temp.id('t')))::date - 1) is not null then
+    insert into bo_fail values ('[G11c an order found today blocks yesterday]');
   end if;
   -- G12 a correction (same register, same day) that finds nothing replaces the order
   v := pg_temp.bo('admin', pg_temp.chk('w_corrected', 'aged_care_act_2024', 'record_found', '{banning_order}'));
@@ -520,7 +525,7 @@ begin
     fails := fails || coalesce(r.msg || ' ', '[platform_banning_orders_regression.sql: failure (message had a NULL part)]');
   end loop;
   select count(*) into n from bo_res;
-  if n < 75 then
+  if n < 76 then
     fails := fails || coalesce('[only ' || n || ' probes ran]', '[platform_banning_orders_regression.sql: probe count (message had a NULL part)]');
   end if;
   if fails is distinct from '' then
