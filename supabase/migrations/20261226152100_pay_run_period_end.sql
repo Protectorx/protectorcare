@@ -20,7 +20,8 @@
 --     the window, is listed the same way (reason manual_entry_pending): approved after the run, it would become
 --     attendance in a window already paid. Once it is approved or declined, the run is generated again.
 --
--- Patched in place on the live definitions (20261225195500, SEC7d; 20261226070700, SEC7E left these four alone):
+-- Patched in place on the live definitions (20261225195500, SEC7d, and Q52's 20261226151900 for preview, generate and
+-- approve; 20261226070700, SEC7E left these alone):
 -- LF-normalised, each text found exactly once, skipped when already applied. SEC7d's server-side writes and SEC7E's
 -- payroll module gate (_payroll_caller_tenant) are unchanged.
 --
@@ -99,15 +100,13 @@ $n5$  -- Q53: only once the period has ended where the organisation is; before t
 $n5$),
       -- 5. so does approve (a draft generated before this migration), before it works the run out again
       (6, 'public.approve_payroll_run(uuid,numeric)',
-$o6$  -- worked out again: attendance, leave, rates, cancellations or an earlier run may have changed since it was generated
-$o6$,
+$o6$  -- worked out again: attendance, leave, rates, cancellations$o6$,
 $n6$  -- Q53: only once its period has ended where the organisation is
   IF now() < (v_run.period_end + 1)::timestamp AT TIME ZONE public.tenant_tz(v_tenant) THEN
     RAISE EXCEPTION 'payroll_period_not_ended: run %''s period (% to %) has not ended yet (it ends at midnight after %, the organisation''s time): generate it again once it has, so every shift in it is paid',
       v_run.run_number, v_run.period_start, v_run.period_end, v_run.period_end USING errcode = 'check_violation';
   END IF;
-  -- worked out again: attendance, leave, rates, cancellations or an earlier run may have changed since it was generated
-$n6$),
+  -- worked out again: attendance, leave, rates, cancellations$n6$),
       -- 6. the approval refusal names the open shift
       (7, 'public.tg_payroll_run_lock()',
 $o7$               WHEN 'leave_dates_invalid' THEN 'a leave request that ends before it starts'
