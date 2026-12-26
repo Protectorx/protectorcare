@@ -336,8 +336,8 @@ begin
      or exists (select 1 from public.invoices i where i.source_id = v_run2
                   and i.total is distinct from (select sum(l.subtotal) from public.invoice_line_items l where l.invoice_id = i.id))
      or (select count(*) from public.invoice_line_items l join public.invoices i on i.id = l.invoice_id
-          where i.source_id = v_run2 and i.source_type = 'payroll' and l.sort_order = 2 and l.subtotal = 25.50 and l.quantity = 1
-            and l.unit_price = 25.50 and l.gst_treatment = 'out_of_scope') <> 1 then
+          where i.source_id = v_run2 and i.source_type = 'payroll' and l.sort_order = 2 and l.subtotal = round(v_km_amt, 2) and l.quantity = 1
+            and l.unit_price = round(v_km_amt, 2) and l.gst_treatment = 'out_of_scope') <> 1 then
     fails := fails || coalesce(format('[A4b the bills are not the money paid out: %s] ', (select jsonb_agg(jsonb_build_object('n', i.invoice_number, 'total', i.total))
               from public.invoices i where i.source_id = v_run2)), '[A4b failure (message had a NULL part)]');
   end if;
