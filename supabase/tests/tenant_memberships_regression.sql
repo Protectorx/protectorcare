@@ -771,6 +771,14 @@ begin
   if v_txt is not null then
     fails := fails || coalesce(format('[G8 own-row policies that do not check the row''s organisation: %s (add _own_row_tenant_ok, or review and list it here)] ', v_txt), '[tenant_memberships_regression.sql:772 failure (message had a NULL part)]');
   end if;
+  -- G9 (Q63): the coordinator eligibility check runs on every change of a role row, tenant_id included (a role's
+  -- organisation decides where it applies). 20261226123900 narrows it for MPW1's backfill on a database that still
+  -- held its role rows; 20261226152000 puts it back.
+  select string_agg(regexp_replace(pg_get_triggerdef(t.oid), 'EXECUTE FUNCTION (public\.)?', 'EXECUTE FUNCTION '), ' | ') into v_txt from pg_trigger t
+   where t.tgrelid = 'public.user_role_grants'::regclass and t.tgname = 'trg_coordinator_eligibility_roles' and t.tgenabled = 'O';
+  if v_txt is distinct from 'CREATE CONSTRAINT TRIGGER trg_coordinator_eligibility_roles AFTER INSERT OR DELETE OR UPDATE ON public.user_role_grants DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION tg_coordinator_eligibility_changed()' then
+    fails := fails || coalesce(format('[G9 the coordinator eligibility trigger on role rows is %s] ', v_txt), '[tenant_memberships_regression.sql:780 failure (message had a NULL part)]');
+  end if;
 
   if fails is distinct from '' then
     raise exception 'TENANT MEMBERSHIPS REGRESSION FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
@@ -850,18 +858,18 @@ begin
     (select p.tenant_id = v_tp from public.profiles p where p.id = v_pa),
     (select string_agg(case m.tenant_id when v_tq then 'Q' else 'other' end || ':' || m.status, ',') from public.tenant_memberships m where m.user_id = v_pa)) into v_txt;
   if v_txt is distinct from 'P:active,Q:active|t|P:active,Q:ended|employee@none|P2:active|none|t|Q:active' then
-    fails := fails || coalesce(format('[P0 the fixture is not as described: %s] ', v_txt), '[tenant_memberships_regression.sql:853 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P0 the fixture is not as described: %s] ', v_txt), '[tenant_memberships_regression.sql:861 failure (message had a NULL part)]');
   end if;
 
   -- P1: _login_has_other_access counts an active membership of another organisation, not an ended one.
   if not public._login_has_other_access(v_pm) then
-    fails := fails || coalesce('[P1 an active membership of another organisation is not access elsewhere] ', '[tenant_memberships_regression.sql:858 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P1 an active membership of another organisation is not access elsewhere] ', '[tenant_memberships_regression.sql:866 failure (message had a NULL part)]');
   end if;
   set local session_replication_role = replica;
   update public.tenant_memberships set status = 'ended', ended_at = now() where user_id = v_pm;
   set local session_replication_role = origin;
   if public._login_has_other_access(v_pm) then
-    fails := fails || coalesce('[P1b an ended membership counts as access elsewhere] ', '[tenant_memberships_regression.sql:864 failure (message had a NULL part)]');
+    fails := fails || coalesce('[P1b an ended membership counts as access elsewhere] ', '[tenant_memberships_regression.sql:872 failure (message had a NULL part)]');
   end if;
 
   -- P2: purging P.
@@ -870,12 +878,12 @@ begin
   begin
     v_res := public._tenant_purge_apply(v_tp, v_pid);
   exception when others then
-    fails := fails || coalesce(format('[P2 purging P failed: %s] ', sqlerrm), '[tenant_memberships_regression.sql:873 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P2 purging P failed: %s] ', sqlerrm), '[tenant_memberships_regression.sql:881 failure (message had a NULL part)]');
   end;
   if exists (select 1 from public.tenants where id = v_tp)
      or (v_res ->> 'logins_detached') || '/' || (v_res ->> 'logins_deleted') || '/' || (v_res ->> 'logins_kept') is distinct from '4/1/4' then
     fails := fails || coalesce(format('[P2 P was not purged as expected (detached/deleted/kept %s)] ',
-      (v_res ->> 'logins_detached') || '/' || (v_res ->> 'logins_deleted') || '/' || (v_res ->> 'logins_kept')), '[tenant_memberships_regression.sql:878 failure (message had a NULL part)]');
+      (v_res ->> 'logins_detached') || '/' || (v_res ->> 'logins_deleted') || '/' || (v_res ->> 'logins_kept')), '[tenant_memberships_regression.sql:886 failure (message had a NULL part)]');
   end if;
   -- P3: the workers in P and Q keep their login, their Q membership and their Q role, in Q.
   v_want := 'kept|t|t|Q:active|employee@Q|t';
@@ -890,14 +898,14 @@ begin
       public.has_role(v_pid, 'employee')) into v_txt;
     if v_txt is distinct from v_want then
       fails := fails || coalesce(format('[P3 %s after P''s purge: %s, wanted %s] ', case v_pid when v_pw then 'the worker in P' else 'the worker in Q' end,
-        v_txt, v_want), '[tenant_memberships_regression.sql:893 failure (message had a NULL part)]');
+        v_txt, v_want), '[tenant_memberships_regression.sql:901 failure (message had a NULL part)]');
     end if;
   end loop;
   -- P4: a login in P only is deleted, its memberships and roles with it.
   select concat_ws('|', (select count(*) from auth.users u where u.id = v_ps), (select count(*) from public.tenant_memberships m where m.user_id = v_ps),
                    (select count(*) from public.user_role_grants g where g.user_id = v_ps)) into v_txt;
   if v_txt is distinct from '0|0|0' then
-    fails := fails || coalesce(format('[P4 P''s admin (in P only) after the purge: login|memberships|roles %s] ', v_txt), '[tenant_memberships_regression.sql:900 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P4 P''s admin (in P only) after the purge: login|memberships|roles %s] ', v_txt), '[tenant_memberships_regression.sql:908 failure (message had a NULL part)]');
   end if;
   -- P5: a login with an ended membership of Q is kept: Q's record of that membership names it.
   select concat_ws('|', (select count(*) from auth.users u where u.id = v_pe),
@@ -905,13 +913,13 @@ begin
     (select coalesce(p.tenant_id::text, 'none') from public.profiles p where p.id = v_pe),
     (select count(*) from public.user_role_grants g where g.user_id = v_pe)) into v_txt;
   if v_txt is distinct from '1|Q:ended|none|0' then
-    fails := fails || coalesce(format('[P5 a former member of Q after P''s purge: %s] ', v_txt), '[tenant_memberships_regression.sql:908 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P5 a former member of Q after P''s purge: %s] ', v_txt), '[tenant_memberships_regression.sql:916 failure (message had a NULL part)]');
   end if;
 
   -- P5b: the auditor is kept, its stamp cleared, not moved to its membership.
   select concat_ws('|', (select count(*) from auth.users u where u.id = v_pa), (select coalesce(p.tenant_id::text, 'none') from public.profiles p where p.id = v_pa)) into v_txt;
   if v_txt is distinct from '1|none' then
-    fails := fails || coalesce(format('[P5b the auditor stamped in P after the purge: login|profile %s] ', v_txt), '[tenant_memberships_regression.sql:914 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P5b the auditor stamped in P after the purge: login|profile %s] ', v_txt), '[tenant_memberships_regression.sql:922 failure (message had a NULL part)]');
   end if;
 
   -- P6: purging P2, which holds no role of its own: the late joiner's role with no organisation goes too, with no
@@ -921,7 +929,7 @@ begin
   begin
     v_res := public._tenant_purge_apply(v_tp2, v_pid);
   exception when others then
-    fails := fails || coalesce(format('[P6 purging P2 failed: %s] ', sqlerrm), '[tenant_memberships_regression.sql:924 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P6 purging P2 failed: %s] ', sqlerrm), '[tenant_memberships_regression.sql:932 failure (message had a NULL part)]');
   end;
   select concat_ws('|', exists (select 1 from public.tenants where id = v_tp2), (select count(*) from auth.users u where u.id = v_pl),
     (select coalesce(p.tenant_id::text, 'none') from public.profiles p where p.id = v_pl),
@@ -929,7 +937,7 @@ begin
     (select count(*) from public.tenant_memberships m where m.user_id = v_pl),
     (select count(*) from public.user_role_history h where h.user_id = v_pl and h.op = 'revoke')) into v_txt;
   if v_txt is distinct from 'f|1|none|0|0|0' then
-    fails := fails || coalesce(format('[P6 the late joiner after P2''s purge: organisation left|login|profile|roles|memberships|role revokes recorded %s] ', v_txt), '[tenant_memberships_regression.sql:932 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P6 the late joiner after P2''s purge: organisation left|login|profile|roles|memberships|role revokes recorded %s] ', v_txt), '[tenant_memberships_regression.sql:940 failure (message had a NULL part)]');
   end if;
 
   -- P7: purging Q as well.
@@ -938,13 +946,13 @@ begin
   begin
     v_res := public._tenant_purge_apply(v_tq, v_pid);
   exception when others then
-    fails := fails || coalesce(format('[P7 purging Q failed: %s] ', sqlerrm), '[tenant_memberships_regression.sql:941 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P7 purging Q failed: %s] ', sqlerrm), '[tenant_memberships_regression.sql:949 failure (message had a NULL part)]');
   end;
   select concat_ws('|', exists (select 1 from public.tenants where id = v_tq), (select count(*) from auth.users u where u.id = v_pe),
     (select count(*) from public.tenant_memberships m where m.user_id = v_pe), (select count(*) from auth.users u where u.id = v_pw),
     (select count(*) from auth.users u where u.id = v_pa), (select coalesce(p.tenant_id::text, 'none') from public.profiles p where p.id = v_pa)) into v_txt;
   if v_txt is distinct from 'f|0|0|0|1|none' then
-    fails := fails || coalesce(format('[P7 after Q''s purge: Q left|former member|its memberships|worker left in Q only|auditor|auditor''s profile %s] ', v_txt), '[tenant_memberships_regression.sql:947 failure (message had a NULL part)]');
+    fails := fails || coalesce(format('[P7 after Q''s purge: Q left|former member|its memberships|worker left in Q only|auditor|auditor''s profile %s] ', v_txt), '[tenant_memberships_regression.sql:955 failure (message had a NULL part)]');
   end if;
 
   if fails is distinct from '' then
