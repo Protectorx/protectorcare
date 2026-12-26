@@ -7,7 +7,7 @@ use crate::forms_world;
 
 use axum::body::{Body, Bytes};
 use axum::http::{Request, StatusCode};
-use common::{ANON_KEY, Shelf, store_stub};
+use common::{ANON_KEY, Shelf, lapse_paid, pay, store_stub};
 use forms_world::{Arg, PLATFORM, Person, World};
 use futures_util::Stream;
 use http_body_util::BodyExt;
@@ -2507,5 +2507,33 @@ async fn a_full_household_or_subscriber_refuses_any_submission_and_counts_nothin
     assert_eq!(status, StatusCode::OK, "{out}");
     sf.submissions.lock().unwrap().push(id_of(&out));
     drop(at);
+    sf.done().await;
+}
+
+#[tokio::test]
+async fn an_application_to_an_organisation_whose_subscription_has_ended_is_refused_and_nothing_is_kept() {
+    let sf = world().await;
+    let (org, position) = sf.employer("open").await;
+    let name = format!("Applicant {}", Uuid::new_v4().simple());
+    let body = payload(
+        "job_application",
+        json!({ "position_id": position, "name": name, "email": "jo@example.test", "message": "Hire me" }),
+    );
+    let network = sf.network();
+    let refusal = json!({ "error": "organisation_read_only",
+        "message": "This organisation isn't taking submissions through ProtectorCare at the moment." });
+    for closed in [false, true] {
+        assert_eq!(lapse_paid(&sf.admin, org, closed).await, if closed { "closed" } else { "read_only" });
+        let (status, out) = sf.post(Some(&network), None, &body).await;
+        assert_eq!((status, out), (StatusCode::FORBIDDEN, refusal.clone()), "closed: {closed}");
+    }
+    // nothing saved, and the refusals were not counted against the network
+    assert_eq!(sf.stored_with(org, "name", &name).await, 0);
+    assert_eq!(sf.counted(&network).await, 0);
+    // paid again: received
+    assert_eq!(pay(&sf.admin, org).await, "open");
+    let (status, out) = sf.post(Some(&network), None, &body).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(sf.stored_with(org, "name", &name).await, 1);
     sf.done().await;
 }

@@ -2,6 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { callerIsAuditor, AUDITOR_READ_ONLY_ERROR } from "../_shared/auditor-guard.ts";
+import { checkTenantWritable } from "../_shared/tenant-access.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -54,6 +55,14 @@ serveWithSentry("auto-reorder", async (req) => {
     if (!profile?.tenant_id) {
       return new Response(JSON.stringify({ error: "Forbidden: no tenant" }), {
         status: 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    // SEC6: no orders while the organisation's subscription has ended (read-only or closed)
+    const writable = await checkTenantWritable(supabase, profile.tenant_id);
+    if (!writable.ok) {
+      return new Response(JSON.stringify(writable.body), {
+        status: writable.status,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }

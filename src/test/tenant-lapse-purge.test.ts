@@ -208,6 +208,8 @@ describe("edge functions that write with the service role ask whether the organi
   const fns = [
     "invite-entity-member", "portal-invite", "send-family-access", "seed-demo-data", "worker-mobile-issue-invite",
     "create-auditor", "basiq-connect", "proda-activate-device", "tenant-email-domain", "invite-entity-worker",
+    // SEC6F
+    "auto-reorder", "submit-form", "participant-reports",
   ];
   it.each(fns)("%s checks before its first write", (fn) => {
     const s = src(`supabase/functions/${fn}/index.ts`);
@@ -217,6 +219,16 @@ describe("edge functions that write with the service role ask whether the organi
     const firstWrite = fn === "seed-demo-data" ? s.search(/\.rpc\("clear_demo_data"/) : s.search(WRITE);
     expect(firstWrite).toBeGreaterThan(check);
     expect(s.slice(check, check + 400)).toMatch(/if \(!writable\.ok\)/);
+  });
+
+  it("deliver-webhooks parks a closed organisation's deliveries before sending any (SEC6F)", () => {
+    const s = src("supabase/functions/deliver-webhooks/index.ts");
+    const check = at(s, 'db.rpc("tenant_read_open", { _tenant_id: d.tenant_id })');
+    expect(check).toBeLessThan(at(s, "await fetch("));
+    // a failed check sends nothing now; closed is parked with its reason
+    expect(s).toContain("readOpen.set(d.tenant_id, openErr ? null : open === true);");
+    expect(s).toContain("if (tenantOpen === null) continue;");
+    expect(s.slice(check, check + 700)).toMatch(/status: "dead", last_error: ORGANISATION_CLOSED/);
   });
 
   it("the accounting routes check through their owner resolver", () => {

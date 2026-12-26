@@ -9,6 +9,10 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { invokeInternalFunction } from "../_shared/service-auth.ts";
+import { checkTenantWritable } from "../_shared/tenant-access.ts";
+
+// SEC6: what a member of the public is told when the organisation a form files into has had its subscription end.
+const NOT_TAKING = "This organisation isn't taking submissions through ProtectorCare at the moment.";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -168,6 +172,12 @@ Deno.serve(async (req) => {
       tenantId = tenantRow?.id as string | undefined;
     }
     if (!tenantId) { console.error("[submit-form] no platform tenant flagged"); return json({ error: "server_error" }, 500); }
+    // SEC6: nothing is filed into an organisation whose subscription has ended (read-only or closed), before
+    // anything is counted, stored or saved (the platform organisation never lapses)
+    const writable = await checkTenantWritable(supabase, tenantId);
+    if (!writable.ok) {
+      return json(writable.status === 403 ? { error: "organisation_read_only", message: NOT_TAKING } : writable.body, writable.status);
+    }
 
     const ipHeader = req.headers.get("x-forwarded-for") || "";
     const ip = ipHeader.split(",")[0].trim() || null;
