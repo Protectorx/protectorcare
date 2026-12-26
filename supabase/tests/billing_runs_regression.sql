@@ -28,8 +28,9 @@ begin
   insert into public.clients (tenant_id, name, segment, status) values (v_t, 'BR PM Two', 'ndis', 'active') returning id into v_pm2;  -- plan_managed by default
 
   -- NDIA: a draft claim (and one for the plan-managed client, which an NDIA run must not take)
-  insert into public.ndis_claims (tenant_id, client_id, support_item_number, total, claim_date, status)
-  values (v_t, v_ndia, '01_011_0107_1_1', 100, v_d, 'draft'), (v_t, v_pm, '01_011_0107_1_1', 999, v_d, 'draft');
+  -- (a draft's total is quantity x unit price, set by the server: 20261224094900_ndis_claim_money_server_side)
+  insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price, total, claim_date, status)
+  values (v_t, v_ndia, '01_011_0107_1_1', 1, 100, 100, v_d, 'draft'), (v_t, v_pm, '01_011_0107_1_1', 1, 999, 999, v_d, 'draft');
   -- plan-managed: draft invoice from a shift; self-managed: one draft + one overdue
   insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status) values (v_t, v_pm, v_d, '09:00', '11:00', 'completed') returning id into v_s1;
   insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status) values (v_t, v_sm, v_d, '09:00', '10:00', 'completed') returning id into v_s2;

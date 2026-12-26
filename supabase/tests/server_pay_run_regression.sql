@@ -58,7 +58,7 @@ declare
   v_t uuid; v_t2 uuid; v_mgr1 uuid := gen_random_uuid(); v_mgr2 uuid := gen_random_uuid(); v_admin uuid := gen_random_uuid();
   v_emp_u uuid := gen_random_uuid(); v_aud uuid := gen_random_uuid(); v_other uuid := gen_random_uuid();
   v_e1 uuid; v_e0 uuid; v_ea uuid; v_c uuid; v_s uuid; v_tz text; v_d date; v_p0 date; v_p1 date; v_today date; v_plan date;
-  v_run uuid; v_run2 uuid; v_run3 uuid; v_run4 uuid; v_run5 uuid; v_jun1 uuid; v_jun2 uuid; v_item uuid; v_item2 uuid; v_km uuid; v_leave uuid; v_batch uuid; v_batch2 uuid; v_batch3 uuid;
+  v_run uuid; v_run2 uuid; v_run3 uuid; v_run4 uuid; v_run5 uuid; v_jun1 uuid; v_jun2 uuid; v_item uuid; v_item2 uuid; v_km uuid; v_km_amt numeric; v_leave uuid; v_batch uuid; v_batch2 uuid; v_batch3 uuid;
   r jsonb; c jsonb; v_n int; v_txt text; v_err_text text; v_pe uuid; v_case int;
   fails text := '';
 begin
@@ -122,8 +122,9 @@ begin
   values (v_t, v_c, v_e1, v_p0 + 10, '09:00', '12:00', 'cancelled') returning id into v_s;
   insert into public.cancellation_pay_items (tenant_id, employee_id, shift_id, shift_date, window_start, window_end, hours, amount_estimate, status)
   values (v_t, v_e1, v_s, v_p0 + 10, '09:00', '12:00', 3, 108.66, 'pending') returning id into v_item;
+  -- (SEC2 F2: the server prices it at the ATO rate, whatever the amount sent; read back)
   insert into public.km_reimbursements (tenant_id, employee_id, distance_km, rate_per_km, total_amount)
-  values (v_t, v_e1, 30, 0.85, 25.50) returning id into v_km;
+  values (v_t, v_e1, 30, 0.85, 25.50) returning id, total_amount into v_km, v_km_amt;
   -- a run made before the server numbered runs: the numbers carry on from it
   perform set_config('session_replication_role', 'replica', true);
   insert into public.payroll_runs (tenant_id, run_number, period_start, period_end, status) values (v_t, 'PAY-0041', '2025-03-03', '2025-03-16', 'paid');
@@ -197,8 +198,8 @@ begin
   select count(*) into v_n from public.payroll_entries pe, jsonb_array_elements(c->'entries') x
    where pe.payroll_run_id = v_run and pe.employee_id = v_e1 and x->>'employee_id' = v_e1::text
      and pe.gross_pay = (x->>'gross_pay')::numeric and pe.tax_amount = (x->>'tax_amount')::numeric
-     and pe.super_amount = (x->>'super_amount')::numeric and pe.net_pay = round((x->>'net_pay')::numeric + 25.50, 2)
-     and pe.breakdown_json->'reimbursements'->>'km_travel' = '25.50' and pe.leave_hours = 7.6;
+     and pe.super_amount = (x->>'super_amount')::numeric and pe.net_pay = round((x->>'net_pay')::numeric + v_km_amt, 2)
+     and (pe.breakdown_json->'reimbursements'->>'km_travel')::numeric = round(v_km_amt, 2) and pe.leave_hours = 7.6;
   if v_n <> 1 then
     fails := fails || coalesce(format('[C2 the entry is not as computed: %s] ', (select to_jsonb(pe) - 'breakdown_json' from public.payroll_entries pe where pe.payroll_run_id = v_run and pe.employee_id = v_e1)), '[C2 failure (message had a NULL part)]');
   end if;
@@ -491,15 +492,21 @@ begin
       format('delete from public.km_reimbursements where id = %L', v_km),
       format('insert into public.km_reimbursements (tenant_id, employee_id, distance_km, total_amount, added_to_payroll) values (%L, %L, 1, 1, true)', v_t, v_e1)] loop
     v_err_text := pg_temp.try_as(v_emp_u, v_txt);
-    if (select count(*) from public.km_reimbursements where id = v_km and added_to_payroll and total_amount = 25.50) <> 1
+    if (select count(*) from public.km_reimbursements where id = v_km and added_to_payroll and total_amount = v_km_amt) <> 1
        or (v_txt like 'insert%' and v_err_text = '') then
       fails := fails || coalesce(format('[I1 the worker changed a paid travel claim (%s): %s] ', v_err_text, v_txt), '[I1 failure (message had a NULL part)]');
     end if;
   end loop;
   v_txt := pg_temp.try_as(v_mgr1, format('delete from public.km_reimbursements where id = %L', v_km));
   if v_txt not like 'pay_run_inputs_locked%' then fails := fails || coalesce('[I1 staff deleted a paid travel claim: ' || v_txt || '] ', '[I1 failure (message had a NULL part)]'); end if;
+  -- (SEC2's worker guard refuses the worker's writes above too, so staff pin this lock's update branch)
+  v_txt := pg_temp.try_as(v_mgr1, format('update public.km_reimbursements set added_to_payroll = false where id = %L', v_km));
+  if v_txt not like 'pay_run_inputs_locked%' then fails := fails || coalesce('[I1 staff released a paid travel claim: ' || v_txt || '] ', '[I1 failure (message had a NULL part)]'); end if;
   -- the ordinary writes still work: the worker's new claim; staff's new and edited pending cancellation item
-  v_txt := pg_temp.try_as(v_emp_u, format('insert into public.km_reimbursements (tenant_id, employee_id, distance_km, rate_per_km, total_amount) values (%L, %L, 10, 0.85, 8.50)', v_t, v_e1));
+  -- (SEC2 F2: a worker claims for a shift rostered to them, at its recorded mileage, once, with the key km_<shift>)
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, mileage_km)
+  values (v_t, v_c, v_e1, v_p1 + 15, '09:00', '12:00', 'scheduled', 10) returning id into v_s;
+  v_txt := pg_temp.try_as(v_emp_u, format('insert into public.km_reimbursements (tenant_id, employee_id, shift_id, distance_km, rate_per_km, total_amount, idempotency_key) values (%L, %L, %L, 10, 0.85, 8.50, %L)', v_t, v_e1, v_s, 'km_' || v_s::text));
   if v_txt <> '' then fails := fails || coalesce('[I3 the worker could not record a travel claim: ' || v_txt || '] ', '[I3 failure (message had a NULL part)]'); end if;
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
   values (v_t, v_c, v_e1, v_p1 + 20, '09:00', '12:00', 'cancelled') returning id into v_s;
