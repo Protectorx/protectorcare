@@ -526,7 +526,9 @@ begin
   perform pg_temp.lw_check('C4 the BEFORE INSERT row triggers fire the clock, then the duplicate check (name order)',
     (select string_agg(t.tgname, ',' order by t.tgname) from pg_trigger t
       where t.tgrelid = 'public.attendances'::regclass and not t.tgisinternal
-        and t.tgtype & 1 = 1 and t.tgtype & 2 = 2 and t.tgtype & 4 = 4), 'attendances_worker_clock,trg_attendances_dedupe,trg_tenant_read_only_guard');
+        and t.tgtype & 1 = 1 and t.tgtype & 2 = 2 and t.tgtype & 4 = 4),
+    -- (Q65's 16-hour check-out window fires after the clock, on the stamped times)
+    'attendances_worker_clock,attendances_zz_checkout_window,trg_attendances_dedupe,trg_tenant_read_only_guard');
   perform pg_temp.lw_check('C5 tg_attendances_worker_clock is SECURITY INVOKER with a pinned search_path',
     coalesce((select (not p.prosecdef)::text || ':' || coalesce(array_to_string(p.proconfig, ','), '<none>') from pg_proc p
                where p.oid = to_regprocedure('public.tg_attendances_worker_clock()')), '<missing>'), 'true:search_path=public, pg_catalog');
