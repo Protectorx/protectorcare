@@ -6,6 +6,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { ALLOWED_VITE, scanName, scanText, viteReads, wholeEnvUses } from "./bundle-check-lib.mjs";
+import { serviceWorkerBypassFindings } from "./service-worker-paths.mjs";
 
 const root = process.cwd();
 const dist = join(root, process.argv[2] ?? "dist");
@@ -36,6 +37,20 @@ for (const path of distFiles) {
   if (TEXT.test(name)) findings.push(...scanText(name, readFileSync(path, "utf8")));
 }
 
+// Source configuration alone is not enough: prove the generated navigation
+// route contains every API denylist expression before shipping the worker.
+let swText;
+try {
+  swText = readFileSync(join(dist, "sw.js"), "utf8");
+} catch {
+  findings.push({ file: "sw.js", kind: "service worker missing", detail: "run the production VitePWA build" });
+}
+if (swText !== undefined) {
+  for (const pattern of serviceWorkerBypassFindings(swText)) {
+    findings.push({ file: "sw.js", kind: "service-worker API navigation bypass missing", detail: pattern });
+  }
+}
+
 const srcFiles = walk(join(root, "src"))
   .filter((p) => /\.(?:ts|tsx|js|jsx|mjs)$/.test(p) && !p.split(sep).includes("test") && !/\.test\.[jt]sx?$/.test(p))
   .map((p) => [relative(root, p).split(sep).join("/"), readFileSync(p, "utf8")]);
@@ -52,4 +67,4 @@ if (findings.length > 0) {
   if (findings.length > 50) console.error(`  … and ${findings.length - 50} more`);
   process.exit(1);
 }
-console.log(`check-bundle: ${distFiles.length} files in ${relative(root, dist) || "."} checked; no source maps, secrets, unlisted VITE_ settings, console calls or private addresses.`);
+console.log(`check-bundle: ${distFiles.length} files in ${relative(root, dist) || "."} checked; no source maps, secrets, unlisted VITE_ settings, console calls, private addresses or missing API navigation bypasses.`);

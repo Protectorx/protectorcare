@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import { VitePWA } from "vite-plugin-pwa";
 import { resolveAppUrl } from "./scripts/app-url.mjs";
+import { NAVIGATION_FALLBACK_DENYLIST } from "./scripts/service-worker-paths.mjs";
 
 /**
  * Script files Vite copies into the build without bundling them (the pdf.js worker, imported with `?url`) keep their
@@ -98,7 +99,8 @@ export default defineConfig(({ mode, command }) => {
           // fallback would otherwise answer it with the app's index.html.
           // A calendar feed link (/calendar/<token>.ics, rewritten to the feed function in vercel.json) must reach the
           // feed, not the app, when opened in a browser that has the app installed (P11B).
-          navigateFallbackDenylist: [/^\/~oauth/, /^\/(auth|rest|functions|storage)\/v1\//, /^\/calendar\//],
+          // The shared list also covers Rust /v1/* and /health and is checked in the generated production worker.
+          navigateFallbackDenylist: NAVIGATION_FALLBACK_DENYLIST,
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -121,7 +123,7 @@ export default defineConfig(({ mode, command }) => {
           start_url: "/dashboard",
           scope: "/",
           icons: [
-            { src: "/icon-192x192.png", sizes: "192x192", type: "image/png" },
+            { src: "/icon-192x192.png", sizes: "192x192", type: "image/png", purpose: "any maskable" },
             { src: "/icon-512x512.png", sizes: "512x512", type: "image/png", purpose: "any maskable" },
           ],
         },
