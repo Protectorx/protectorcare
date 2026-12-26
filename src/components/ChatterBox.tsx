@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -8,6 +8,7 @@ import { MessageSquare, Send, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { useBoundedPolling } from "@/lib/bounded-poll";
 
 interface ChatterBoxProps {
   entityType: string;
@@ -20,7 +21,7 @@ export function ChatterBox({ entityType, entityId }: ChatterBoxProps) {
   const queryClient = useQueryClient();
   const queryKey = ["record_messages", entityType, entityId];
 
-  const { data: messages = [], isLoading } = useQuery({
+  const { data: messages = [], isLoading, refetch } = useQuery({
     queryKey,
     queryFn: async () => {
       const { data, error } = await supabase
@@ -35,23 +36,10 @@ export function ChatterBox({ entityType, entityId }: ChatterBoxProps) {
     enabled: !!tenant,
   });
 
-  // Realtime subscription
-  useEffect(() => {
-    if (!tenant) return;
-    const channel = supabase
-      .channel(`messages-${entityType}-${entityId}`)
-      .on("postgres_changes", {
-        event: "INSERT",
-        schema: "public",
-        table: "record_messages",
-        filter: `entity_id=eq.${entityId}`,
-      }, () => {
-        queryClient.invalidateQueries({ queryKey });
-      })
-      .subscribe();
-
-    return () => { supabase.removeChannel(channel); };
-  }, [tenant, entityType, entityId]);
+  useBoundedPolling(async () => {
+    const result = await refetch();
+    if (result.error) throw result.error;
+  }, { enabled: !!tenant, intervalMs: 15_000, maxBackoffMs: 60_000, immediate: false });
 
   const sendMutation = useMutation({
     mutationFn: async () => {
