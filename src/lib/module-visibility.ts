@@ -47,7 +47,8 @@ function tileMatchesRouteGate(id: string, v: ModuleViewer): boolean {
 }
 
 /** Whether a module may be offered to this login: installed; switched on for the organisation, and so is the module
- *  its route needs (route-modules.ts, Q69; live auditors see every installed module); PRTCAS-only modules in the
+ *  its route needs (route-modules.ts, Q69; live auditors see every installed module, and ALWAYS_OFFERED_MODULE_IDS
+ *  need no switch, Q70); PRTCAS-only modules in the
  *  PRTCAS view; the compliance-docs store for eligible admins; a worker's own short list; and a page whose route gate
  *  admits one of the login's roles (route-roles.ts, Q14). */
 export function moduleOpensFor(m: ERPModule, v: ModuleViewer): boolean {
