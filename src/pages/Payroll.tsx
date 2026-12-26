@@ -404,7 +404,7 @@ export default function Payroll() {
                     )}
                     <div className="max-h-64 overflow-auto">
                       <table className="w-full text-xs">
-                        <thead className="text-muted-foreground"><tr className="text-left"><th className="py-1">Worker</th><th className="text-right">Hrs</th><th className="text-right">Leave</th><th className="text-right">Gross</th><th className="text-right">Tax</th><th className="text-right">Super</th><th className="text-right">Net</th></tr></thead>
+                        <thead className="text-muted-foreground"><tr className="text-left"><th className="py-1">Worker</th><th className="text-right">Hrs</th><th className="text-right">Leave</th><th className="text-right">Gross</th><th className="text-right">Tax</th><th className="text-right">Super</th><th className="text-right">Travel</th><th className="text-right">Net</th></tr></thead>
                         <tbody>
                           {dryRunResult.entries.map((e) => (
                             <tr key={e.employeeId} className="border-t border-border/50">
@@ -427,10 +427,11 @@ export default function Payroll() {
                               <td className="text-right tabular-nums">${e.grossPay.toFixed(2)}</td>
                               <td className="text-right tabular-nums">${e.taxAmount.toFixed(2)}</td>
                               <td className="text-right tabular-nums">${e.superAmount.toFixed(2)}</td>
+                              <td className="text-right tabular-nums">{e.kmTravel > 0 ? `$${e.kmTravel.toFixed(2)}` : "-"}</td>
                               <td className="text-right tabular-nums font-medium">${e.netPay.toFixed(2)}</td>
                             </tr>
                           ))}
-                          {dryRunResult.entries.length === 0 && <tr><td colSpan={7} className="py-2 text-center text-muted-foreground">No payable attendance or leave in this period.</td></tr>}
+                          {dryRunResult.entries.length === 0 && <tr><td colSpan={8} className="py-2 text-center text-muted-foreground">No payable attendance or leave in this period.</td></tr>}
                         </tbody>
                         <tfoot className="border-t border-border font-medium">
                           <tr>
@@ -438,6 +439,7 @@ export default function Payroll() {
                             <td className="text-right tabular-nums">${dryRunResult.entries.reduce((s, e) => s + e.grossPay, 0).toFixed(2)}</td>
                             <td className="text-right tabular-nums">${dryRunResult.entries.reduce((s, e) => s + e.taxAmount, 0).toFixed(2)}</td>
                             <td className="text-right tabular-nums">${dryRunResult.entries.reduce((s, e) => s + e.superAmount, 0).toFixed(2)}</td>
+                            <td className="text-right tabular-nums">${dryRunResult.entries.reduce((s, e) => s + e.kmTravel, 0).toFixed(2)}</td>
                             <td className="text-right tabular-nums">${dryRunResult.entries.reduce((s, e) => s + e.netPay, 0).toFixed(2)}</td>
                           </tr>
                         </tfoot>

@@ -37,6 +37,20 @@ describe("the pay run through the server", () => {
     expect(p.leaveNotPaid[0].reason).toBe("casual");
   });
 
+  it("previews: reads each worker's travel, which the server has already put in the net (Q52)", async () => {
+    const { previewPayrollRun } = await import("@/lib/payroll-server");
+    st.rpc.mockResolvedValueOnce({ data: {
+      entries: [
+        { employee_id: "e1", employee_name: "Ann", gross_pay: 100, tax_amount: 10, super_amount: 12, net_pay: 115.4, km_travel: "25.40", km_claim_ids: ["k1"] },
+        { employee_id: "e2", employee_name: "Bo", gross_pay: 100, tax_amount: 10, super_amount: 12, net_pay: 90 },
+      ],
+      pay_date: "2026-07-12T02:00:00+00:00", periods_per_year: 52, overlapping_runs: [],
+    }, error: null });
+    const p = await previewPayrollRun("2026-07-06", "2026-07-12");
+    expect(p.entries[0]).toMatchObject({ employeeId: "e1", kmTravel: 25.4, netPay: 115.4 });
+    expect(p.entries[1]).toMatchObject({ employeeId: "e2", kmTravel: 0, netPay: 90 });
+  });
+
   it("generates: a draft of the same period is replaced only when its id is sent", async () => {
     const { generatePayrollRunOnServer } = await import("@/lib/payroll-server");
     st.rpc.mockResolvedValueOnce({ data: { run_id: "r2", run_number: "PAY-0004", entries: 3, needs_review: 1, pay_date_is_period_end: false,
