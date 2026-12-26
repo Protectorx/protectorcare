@@ -972,3 +972,30 @@ async fn the_body_is_read_only_for_staff_and_only_up_to_64_kb() {
     assert_eq!((status, &out["status"]), (StatusCode::OK, &json!("queued")), "{out}");
     w.clean().await;
 }
+
+#[tokio::test]
+async fn no_link_is_issued_or_emailed_once_the_subscription_has_ended() {
+    let w = world().await;
+    let tenant = w.tenant("Harbour Care").await;
+    let manager = w.staff(Some(tenant), &["manager"]).await;
+    let f = w.family(tenant).await;
+    let (before, _) = w.stored(f.id).await;
+    for closed in [false, true] {
+        assert_eq!(lapse(&w.admin, tenant, closed).await, if closed { "closed" } else { "read_only" });
+        for body in [json!({ "family_user_id": f.id }), json!({ "family_user_id": f.id, "resend": true })] {
+            let (status, out) = w.send(&w.state, Some(&manager.token), body.clone()).await;
+            assert_eq!((status, out), (StatusCode::FORBIDDEN, read_only_refusal()), "{body}, closed: {closed}");
+        }
+    }
+    // the link is as it was, and nothing was queued
+    assert_eq!(w.stored(f.id).await.0, before);
+    assert!(w.queued(&f).await.is_empty());
+    // renewed: sent again
+    assert_eq!(renew(&w.admin, tenant).await, "open");
+    let (status, out) = w
+        .send(&w.state, Some(&manager.token), json!({ "family_user_id": f.id }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(w.queued(&f).await.len(), 1);
+    w.clean().await;
+}

@@ -65,6 +65,15 @@ async fn flows() -> Flows {
     .await;
     let tenant = w.tenant("Jobs Care <Co>").await;
     let other = w.tenant("Jobs Elsewhere").await;
+    // On Enterprise, which includes workflows: an organisation's events run only while the module is switched on, in
+    // its plan and paid up (SEC6)
+    for t in [tenant, other] {
+        sqlx::query("update public.tenants set plan = 'enterprise' where id = $1")
+            .bind(t)
+            .execute(&w.admin)
+            .await
+            .unwrap();
+    }
     let author = w.person(Some(tenant), &["manager"]).await.id;
     let admin_author = w.person(Some(tenant), &["company_admin"]).await.id;
     let member = w.person(Some(tenant), &["employee"]).await.id;
@@ -1376,5 +1385,82 @@ async fn a_slow_organisation_holds_one_place_for_its_time_and_no_longer() {
     .unwrap();
     assert!(last < 2.5, "the second organisation's last event ran {last} s into the run");
     f.site.slow.lock().unwrap().clear();
+    f.done().await;
+}
+
+#[tokio::test]
+async fn an_organisation_that_may_not_use_workflows_has_its_events_skipped() {
+    let _turn = TURN.lock().await;
+    let f = flows().await;
+    let (wf, _) = f
+        .workflow("Follow up", "deal_created", Some(f.author), &[("create_task", json!({}))])
+        .await;
+    let record = |title: &str| json!({ "id": Uuid::new_v4(), "title": title, "assigned_to": f.member });
+    let tasks = || async {
+        sqlx::query_scalar::<_, i64>("select count(*) from public.tasks where tenant_id = $1")
+            .bind(f.tenant)
+            .fetch_one(&f.admin)
+            .await
+            .unwrap()
+    };
+    let before = tasks().await;
+    let skipped = |why: Option<String>| {
+        assert_eq!(
+            why.as_deref(),
+            Some(
+                "module_not_enabled: the organisation's workflows module is switched off, not in its plan, \
+                 or its subscription has ended"
+            )
+        )
+    };
+
+    // switched off
+    sqlx::query("update public.tenant_modules set is_enabled = false where tenant_id = $1 and module_id = 'workflows'")
+        .bind(f.tenant)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    let off = f.event("deal_created", record("Off"), None).await;
+    let ran = f.run(QUICK).await;
+    assert_eq!((ran.skipped, ran.done, ran.retrying), (1, 0, 0), "{ran:?}");
+    let (status, _, why, results) = f.outbox(off).await;
+    assert_eq!((status.as_str(), &results), ("skipped", &json!({})));
+    skipped(why);
+
+    // switched on again, but the subscription's payment failed and its grace ran out: the read-only window
+    sqlx::query("update public.tenant_modules set is_enabled = true where tenant_id = $1 and module_id = 'workflows'")
+        .bind(f.tenant)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into public.subscriptions (tenant_id, name, status, is_platform_billing, stripe_subscription_id, past_due_since) \
+         values ($1, 'Platform', 'past_due', true, 'sub_q55_' || $1::text, now() - interval '15 days')",
+    )
+    .bind(f.tenant)
+    .execute(&f.admin)
+    .await
+    .unwrap();
+    let lapsed = f.event("deal_created", record("Lapsed"), None).await;
+    let ran = f.run(QUICK).await;
+    assert_eq!((ran.skipped, ran.done), (1, 0), "{ran:?}");
+    let (status, _, why, _) = f.outbox(lapsed).await;
+    assert_eq!(status, "skipped");
+    skipped(why);
+    // nothing was run or logged for either
+    assert_eq!(tasks().await, before);
+    assert!(f.logs(wf, off).await.is_empty() && f.logs(wf, lapsed).await.is_empty());
+
+    // paid again: the next event runs
+    sqlx::query("delete from public.subscriptions where tenant_id = $1")
+        .bind(f.tenant)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    let paid = f.event("deal_created", record("Paid"), None).await;
+    let ran = f.run(QUICK).await;
+    assert_eq!(ran.done, 1, "{ran:?}");
+    assert_eq!(f.outbox(paid).await.0, "done");
+    assert_eq!(tasks().await, before + 1);
     f.done().await;
 }

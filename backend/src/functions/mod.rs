@@ -193,6 +193,42 @@ pub(crate) async fn service_transaction(
     Ok(Some(tx))
 }
 
+/// What SEC6's edge functions say when the organisation's subscription has ended (`_shared/tenant-access.ts`).
+pub(crate) const READ_ONLY_MESSAGE: &str = "Your organisation's subscription has ended, so its records can be viewed and downloaded but not changed. Renew in Settings > Subscription.";
+
+/// SEC6: an organisation whose subscription has ended (read-only for 30 days, then closed) creates and changes no
+/// records. The schema holds a signed-in login to that (`tg_tenant_read_only_guard`), but a function that acts as
+/// the service has no signed-in login in the database, so it asks here before it writes for the organisation, with
+/// the edge functions' answer (`checkTenantWritable`): 403 `organisation_read_only`. No organisation: nothing to
+/// hold. Fails closed: a check that fails refuses, 500 `entitlement_check_failed`.
+pub(crate) async fn tenant_writable(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Option<uuid::Uuid>,
+) -> Result<(), FnError> {
+    let Some(tenant) = tenant else {
+        return Ok(());
+    };
+    match sqlx::query_scalar::<_, Option<bool>>("select public.tenant_access_open($1)")
+        .bind(tenant)
+        .fetch_one(&mut **tx)
+        .await
+    {
+        Ok(Some(true)) => Ok(()),
+        Ok(_) => Err(FnError::with_body(
+            StatusCode::FORBIDDEN,
+            json!({ "error": "organisation_read_only", "message": READ_ONLY_MESSAGE }),
+        )),
+        Err(e) => {
+            tracing::error!(error = %e, tenant = %tenant, "the organisation's access could not be checked");
+            Err(FnError::with_body(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "entitlement_check_failed",
+                        "message": "Could not check your organisation's subscription; try again." }),
+            ))
+        }
+    }
+}
+
 /// Make an open transaction the service's (`service_role`), with the service's time limits, for work that has
 /// already established who may ask for it.
 pub(crate) async fn as_service(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
