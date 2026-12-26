@@ -697,8 +697,7 @@ pub(crate) async fn exchange_code(
     }
     let factors = crate::mfa::factors_json(&mut tx, user_id, session_id).await?;
     let amr = signin::initial_amr("recovery", now);
-    let session =
-        signin::session_response(state, &account, session_id, "aal1", &amr, factors, refresh_token, now)?;
+    let session = signin::session_response(state, &account, session_id, "aal1", &amr, factors, refresh_token, now)?;
     tx.commit().await?;
     Ok(Json(session))
 }
