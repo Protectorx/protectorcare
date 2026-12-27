@@ -456,6 +456,8 @@ begin
     (select concat_ws('|', status, (client_id = pg_temp.rf('c1'))::text, decision_note, (decided_by = m)::text, (responded_at = v_first)::text)
        from public.client_referrals where id = l1), 'accepted|true|Starts Monday|true|true');
   perform pg_temp.rf_expect('F a decided referral is not decided again', pg_temp.rf_try(m, format(q_decide, l1, 'withdrawn', null, 'Changed mind', null, null)), 'err:55000');
+  perform pg_temp.rf_expect('F Q49 a decided referral''s details are not edited (accepted)',
+    pg_temp.rf_try(m, format($q$select public.referral_save(%L, '{"person_name": "Edited after decision"}')$q$, l1)), 'err:55000');
   perform pg_temp.rf_expect('F ... nor contacted', pg_temp.rf_try(m, format(q_contact, l1, null, 'phone', 'Called again')), 'err:55000');
   perform pg_temp.rf_expect('F reopening needs a reason', pg_temp.rf_try(m, format('select public.referral_reopen(%L, %L)', l1, '')), 'err:22023');
   perform pg_temp.rf_do(m, format('select public.referral_reopen(%L, %L)', l1, 'Client changed their mind'));
@@ -479,12 +481,19 @@ begin
   perform pg_temp.rf_expect('F reopening it puts it back to new, the timer running again and the reminder re-armed',
     (select concat_ws('|', status, coalesce(decline_reason, '-'), coalesce(responded_at::text, '-'), coalesce(responded_on::text, '-'), coalesce(last_alert, '-'))
        from public.client_referrals where id = l2), 'new|-|-|-|-');
+  perform pg_temp.rf_do(m, format($q$select public.referral_save(%L, '{"notes": "A place came up, called the family"}')::text$q$, l2));
+  perform pg_temp.rf_expect('F Q49 an undecided (reopened) referral''s details still change',
+    (select notes from public.client_referrals where id = l2), 'A place came up, called the family');
   perform pg_temp.rf_expect('F withdrawing needs a note', pg_temp.rf_try(m, format(q_decide, l2, 'withdrawn', null, null, null, null)), 'err:22023');
   perform pg_temp.rf_do(m, format(q_decide, l2, 'withdrawn', null, 'Family found another provider', null, null));
   perform pg_temp.rf_expect('F withdrawn: the timer did not answer it',
     (select status || '|' || coalesce(responded_at::text, '-') from public.client_referrals where id = l2), 'withdrawn|-');
+  perform pg_temp.rf_expect('F Q49 a decided referral''s details are not edited (withdrawn)',
+    pg_temp.rf_try(m, format($q$select public.referral_save(%L, '{"notes": "Rewritten after withdrawal"}')$q$, l2)), 'err:55000');
+  perform pg_temp.rf_expect('F Q49 the withdrawal left the details alone',
+    (select notes from public.client_referrals where id = l2), 'A place came up, called the family');
   perform pg_temp.rf_expect('F the whole history of the declined one',
-    (select string_agg(kind, ',' order by created_at, kind) from public.client_referral_events where referral_id = l2), 'declined,received,reopened,withdrawn');
+    (select string_agg(kind, ',' order by created_at, kind) from public.client_referral_events where referral_id = l2), 'declined,received,reopened,updated,withdrawn');
   perform pg_temp.rf_expect('F the history keeps the decline reason',
     (select decline_reason from public.client_referral_events where referral_id = l2 and kind = 'declined'), 'no_capacity');
   -- a decline after contact keeps the contact as what answered it
@@ -493,6 +502,10 @@ begin
   perform pg_temp.rf_do(m, format(q_decide, l3, 'declined', 'outside_service_area', null, null, null));
   perform pg_temp.rf_expect('F a decline after contact: the contact answered it',
     (select status || '|' || (responded_at = first_contact_at)::text from public.client_referrals where id = l3), 'declined|true');
+  perform pg_temp.rf_expect('F Q49 a decided referral''s details are not edited (declined)',
+    pg_temp.rf_try(m, format($q$select public.referral_save(%L, '{"person_name": "Edited after decision", "notes": "Rewritten"}')$q$, l3)), 'err:55000');
+  perform pg_temp.rf_expect('F Q49 the decline left the person''s name alone',
+    (select person_name from public.client_referrals where id = l3), 'Cal Contacted');
 end $$;
 
 -- ---- G: the guards (as the owner, past RLS, triggers on) ------------------------------------------------------------
