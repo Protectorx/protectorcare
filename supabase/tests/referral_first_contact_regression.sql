@@ -401,17 +401,18 @@ begin
     (select (r.received_on = public._referral_local_day(t, now() - interval '10 days') and r.due_on = public._referral_due_on(t, r.received_on)
              and r.received_at = now() - interval '10 days')::text
        from public.client_referrals r where r.id = v::uuid), 'true');
-  -- a contact recorded later that happened earlier becomes the first contact and the answer
+  -- a contact recorded later that happened earlier becomes the first contact and the answer (the referral is not
+  -- overdue, so Q77's lock does not apply; the locked case is pinned in referral_backdate_regression.sql)
   v := pg_temp.rf_do(m, format($q$select public.referral_save(null, jsonb_build_object('source', 'hospital_health', 'person_name', 'Earlier Contact',
-         'received_at', %L))::text$q$, now() - interval '10 days'));
+         'received_at', %L))::text$q$, now() - interval '2 hours'));
   perform pg_temp.rf_do(m, format(q_contact, v::uuid, null, 'email', 'Emailed the hospital social worker'));
-  perform pg_temp.rf_do(m, format(q_contact, v::uuid, now() - interval '9 days', 'phone', 'Rang the person the day after it arrived'));
+  perform pg_temp.rf_do(m, format(q_contact, v::uuid, now() - interval '1 hour', 'phone', 'Rang the person an hour before the email'));
   perform pg_temp.rf_expect('F an earlier contact recorded later becomes the first contact and the answer',
-    (select concat_ws('|', first_contact_method, (first_contact_at = now() - interval '9 days')::text, (responded_at = first_contact_at)::text,
-            (responded_on = public._referral_local_day(t, now() - interval '9 days'))::text,
+    (select concat_ws('|', first_contact_method, (first_contact_at = now() - interval '1 hour')::text, (responded_at = first_contact_at)::text,
+            (responded_on = public._referral_local_day(t, now() - interval '1 hour'))::text,
             (select string_agg(kind, ',' order by kind) from public.client_referral_events e where e.referral_id = v::uuid and kind like '%contact'))
        from public.client_referrals where id = v::uuid), 'phone|true|true|true|first_contact,first_contact');
-  perform pg_temp.rf_do(m, format(q_contact, v::uuid, now() - interval '2 days', 'sms', 'Texted a reminder'));
+  perform pg_temp.rf_do(m, format(q_contact, v::uuid, now() - interval '30 minutes', 'sms', 'Texted a reminder'));
   perform pg_temp.rf_expect('F ... and a later one stays a contact', (select first_contact_method || '|' ||
      (select count(*) from public.client_referral_events e where e.referral_id = v::uuid and kind = 'contact') from public.client_referrals where id = v::uuid), 'phone|1');
   perform pg_temp.rf_expect('F the source is not changed later', pg_temp.rf_try(m, format($q$select public.referral_save(%L, '{"source": "self"}')$q$, l1)), 'err:22023');
