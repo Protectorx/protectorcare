@@ -154,13 +154,13 @@ end $$;
 
 -- S3: the report shows the late bucket, the on-time bucket and the backdated counter
 do $$
-declare v_rep jsonb;
+declare v_rep jsonb; v_from date; v_to date;
 begin
+  v_to := public._referral_local_day(pg_temp.rb('t'), now());
+  v_from := v_to - 30;
   perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.rb('u_mgr'), 'role', 'authenticated')::text, true);
   perform set_config('role', 'authenticated', true);
-  select public.referral_first_contact_report(
-           (public._referral_local_day(pg_temp.rb('t'), now()) - 30),
-           public._referral_local_day(pg_temp.rb('t'), now())) into v_rep;
+  select public.referral_first_contact_report(v_from, v_to) into v_rep;
   perform set_config('role', 'postgres', true);
   perform set_config('request.jwt.claims', '', true);
   insert into rb_res values ('S3 report');
