@@ -298,6 +298,7 @@ jobs:
             staff_invitations_regression.sql \
             tenant_memberships_regression.sql \
             participant_notes_care_plans_scope_regression.sql \
+            budget_invoice_lines_scope_regression.sql \
             platform_tenants_regression.sql \
             shift_authorisation_guard_regression.sql \
             subcontractor_claim_two_legs_regression.sql \
