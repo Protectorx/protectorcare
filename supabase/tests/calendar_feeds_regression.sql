@@ -12,6 +12,8 @@
 --      "Cancelled:"; no meeting link and no clinic details; a client's feed has its visits and confirmed appointments
 --   R  revocation and not-found: a replaced, revoked, unknown or malformed token all answer exactly not_found; who may
 --      stop a feed; the server function is the service role's only
+--   R0 (Q45) the first call of the session with a malformed token answers not_found and counts as a miss (in a fresh
+--      session the old unassigned-record error answered 503 and rolled the miss back)
 --   L  rate limits: a live feed per feed; misses per network, after the lookup (a busy network still gets live feeds);
 --      making links per person
 --   M  a feed lives only while its maker may keep it: a family member withdrawn, inactive, unapproved, expired, moved to
@@ -144,6 +146,21 @@ language sql immutable as $f$
   select case when coalesce(p_got, '') ~ p_re then ''
               else format('[%s: got %s, expected to match %s] ', p_label, coalesce(left(p_got, 300), '<null>'), p_re) end
 $f$;
+
+-- Q45: the FIRST call of this session is a malformed token ('pcf_' with the wrong length). It must answer not_found
+-- and count as a miss — the unassigned-record error only surfaced in a fresh session (PL/pgSQL plans the record's
+-- fields when the statement first runs), so this probe must sit before any live feed is served below.
+do $$
+declare v jsonb;
+begin
+  v := pg_temp.cf_serve('pcf_notarealtoken', 'net-q45');
+  if v is distinct from '{"status": "not_found"}'::jsonb then
+    raise exception 'Q45: a malformed token answered %, expected not_found', coalesce(v::text, '<null>');
+  end if;
+  if not exists (select 1 from public.rate_limit_log where identifier = 'net-q45' and endpoint = 'calendar_feed_miss') then
+    raise exception 'Q45: the malformed token was not counted as a miss';
+  end if;
+end $$;
 
 -- fixtures, written as the owner with triggers off
 do $$
