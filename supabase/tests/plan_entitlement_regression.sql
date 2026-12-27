@@ -188,13 +188,13 @@ begin
     v_fail := v_fail || coalesce(' [E12 a premium add-on leaked into the business tier]', '[plan_entitlement_regression.sql:188 failure (message had a NULL part)]'); end if;
 
   -- The billing table must agree with the published sheet — PER-WORKER since pricing v4
-  -- (2026-09-23): A$7 / A$12 / A$18 per worker per month, minimum 5 workers, unlimited clients.
+  -- (2026-12-17, v5): A$9 / A$15 / A$22 per worker per month, minimum 5 workers, unlimited clients.
   if not exists (select 1 from public.subscription_plans
-                  where code='starter' and monthly_price_cents=700 and annual_price_cents=7000
+                  where code='starter' and monthly_price_cents=900 and annual_price_cents=9000
                     and billing_unit='worker' and min_seats=5) then
-    v_fail := v_fail || coalesce(' [E13 starter is not priced A$7 / A$70 per worker with a 5-worker minimum]', '[plan_entitlement_regression.sql:195 failure (message had a NULL part)]'); end if;
+    v_fail := v_fail || coalesce(' [E13 starter is not priced A$9 / A$90 per worker with a 5-worker minimum]', '[plan_entitlement_regression.sql:195 failure (message had a NULL part)]'); end if;
   if not exists (select 1 from public.subscription_plans
-                  where code='business' and monthly_price_cents=1800 and annual_price_cents=18000
+                  where code='business' and monthly_price_cents=2200 and annual_price_cents=22000
                     and billing_unit='worker' and min_seats=5 and is_public) then
     v_fail := v_fail || coalesce(' [E14 the business tier is missing or mispriced]', '[plan_entitlement_regression.sql:199 failure (message had a NULL part)]'); end if;
   -- E17: every public tier bills per worker with the same 5-worker floor. A flat-priced public

@@ -25,7 +25,7 @@ export const PLATFORM_MODULES = ["dashboard", "settings", "app-store", "admin", 
 // Modules included in the free (unpaid / beta) plan
 export const FREE_MODULES = ["client-management", "worker-portal", "discuss", "documents"];
 
-// Modules included in the PAID Starter tier (A$7 per worker per month, min 5). Scoped to what Starter is advertised as
+// Modules included in the PAID Starter tier (A$9 per worker per month, min 5). Scoped to what Starter is advertised as
 // including — "Core operations", "Compliance docs", "In-platform claiming", "Family Portal" —
 // because the published ladder is capacity-based ("Everything in Starter" + more clients), not a
 // module ladder. Must stay a subset of PROFESSIONAL_MODULES so that claim holds literally.
@@ -92,7 +92,7 @@ export function canAccessPremium(plan: PlanTier): boolean {
 
 export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
   free: {
-    // NOT called "Starter" — Starter is the paid A$7/worker/mo tier below. This tier previously carried
+    // NOT called "Starter" — Starter is the paid A$9/worker/mo tier below. This tier previously carried
     // that name at A$0, so the in-app plan card and the public pricing page showed the same tier
     // name at two different prices.
     name: "Free",
@@ -115,7 +115,7 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
   starter: {
     name: "Starter",
     // Pricing v4 (2026-09-23): per worker, minimum 5 billable workers, unlimited clients.
-    price: "A$7",
+    price: "A$9",
     period: "worker / month",
     description: "For small care teams delivering, documenting and claiming — minimum 5 workers",
     maxModules: 14,
@@ -137,7 +137,7 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
   },
   professional: {
     name: "Growth",
-    price: "A$12",
+    price: "A$15",
     period: "worker / month",
     description: "For growing providers hiring, reporting and scaling their roster",
     // 24 since the SIL Homes & Roster of Care module joined Growth+ (handoff program, Sep 2026).
@@ -161,7 +161,7 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
   },
   business: {
     name: "Business",
-    price: "A$18",
+    price: "A$22",
     period: "worker / month",
     description: "For established providers running the full commercial operation",
     maxModules: -1,

@@ -59,7 +59,7 @@ const FAQS: Array<{ q: string; a: string }> = [
   },
   {
     q: "How does this compare with ShiftCare?",
-    a: "ShiftCare Essentials is $8 per user per month for scheduling and timesheets, with claiming, the family portal and compliance sold separately or on higher tiers. ProtectorCare Starter is A$7 per worker with in-platform claiming, the family portal, compliance docs and AI onboarding included — and unlimited participants on every tier, so a growing caseload never changes your bill.",
+    a: "ShiftCare charges per user, office staff included: its Basic plan is $8 to $9 per user per month, and PRODA claiming, the family portal and incident management sit on Premium at $20 to $25, with Support at Home a further $5 per client. ProtectorCare Starter is A$9 per worker with in-platform claiming, the family portal, compliance docs and AI onboarding included. Office admins who aren't rostered don't count, and every tier has unlimited participants, so a growing caseload never changes your bill.",
   },
   {
     q: "Is there a setup fee or contract minimum?",
@@ -117,12 +117,12 @@ export default function Pricing() {
         <title>Pricing — ProtectorCare</title>
         <meta
           name="description"
-          content="Simple per-worker pricing for ProtectorCare. From A$7 per worker per month, minimum 5 workers, unlimited participants. 30-day free trial, no card to start."
+          content="Simple per-worker pricing for ProtectorCare. From A$9 per worker per month (ex GST), minimum 5 workers, unlimited participants. 30-day free trial, no card to start."
         />
         <meta property="og:title" content="Pricing — ProtectorCare" />
         <meta
           property="og:description"
-          content="NDIS and aged care operations software. From A$7 per worker per month. Unlimited participants, no per-claim fees."
+          content="NDIS and aged care operations software. From A$9 per worker per month. Unlimited participants, no per-claim fees."
         />
         <link rel="canonical" href="https://prtcas.com.au/pricing" />
       </Helmet>
@@ -176,7 +176,8 @@ export default function Pricing() {
             Simple per-worker pricing.
           </h1>
           <p className="mt-5 text-lg text-muted-foreground">
-            From A$7 per worker per month, minimum 5 workers. Unlimited participants. No per-claim fees.
+            From A$9 per worker per month, minimum 5 workers. Unlimited participants. No per-claim fees.
+            All prices are in AUD and exclude GST.
             Built for Australian NDIS and aged care providers.
           </p>
           {fromJoin && (
