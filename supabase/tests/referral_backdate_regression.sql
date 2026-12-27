@@ -148,8 +148,8 @@ begin
                                   pg_temp.rb('B'), v_earlier)) is distinct from 'ok' then
     insert into rb_fail values ('[S2 the earlier correction on B was not accepted]');
   end if;
-  select coalesce((select 'moved' from public.client_referrals where id = pg_temp.rb('B') and first_contact_at = v_earlier
-                   union all select 'not'), '-')
+  select case when exists (select 1 from public.client_referrals where id = pg_temp.rb('B') and first_contact_at = v_earlier)
+              then 'moved' else 'not' end
     into v_flag;
   if v_flag is distinct from 'moved' then
     insert into rb_fail values ('[S2 the earlier correction did not replace the first contact while B was on time]');
