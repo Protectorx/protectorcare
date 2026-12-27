@@ -9,7 +9,7 @@
 --   client_referral_events gains `backdated`: true when the claimed contact time is more than 24 h before the
 --     moment it is recorded (the short grace for an honest "I forgot to log it"). Shown in the referral history.
 --   referral_record_contact: once a referral is overdue (responded_on is past due_on), a contact recorded later
---     can no longer move responded_on back before the day it is recorded on — the first-contact row is not
+--     can no longer move responded_on back before the day it is recorded on â€” the first-contact row is not
 --     rewritten; the contact is still logged (flagged backdated when it claims an old time), so the history shows
 --     what was typed. Before the referral is overdue, correcting the first contact is unchanged.
 --   referral_first_contact_report: gains backdated_events / backdated_first_contacts counts for the period, so a
