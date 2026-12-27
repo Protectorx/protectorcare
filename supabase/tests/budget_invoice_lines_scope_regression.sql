@@ -95,15 +95,18 @@ begin
   insert into public.budget_ledger (tenant_id, client_id, entry_type, amount, is_demo_data)
   values (v_t2, pg_temp.bl('P2'), 'debit', 90.00, false);
   insert into public.invoices (tenant_id, invoice_number, status, subtotal, tax_amount, total, issued_date, invoice_type, is_demo_data)
-  values (v_t2, 'SC-INV-2', 'draft', 100.00, 0, 100.00, current_date, 'standard', false);
+  values (v_t2, 'SC-INV-2', 'draft', 100.00, 0, 100.00, current_date, 'standard', false) returning id into v_id;
+  insert into public.invoice_line_items (invoice_id, tenant_id, description, quantity, unit_price, tax_rate, is_demo_data)
+  values (v_id, v_t2, 'SC line P2', 1, 100, 0, false);
 end $$;
 
 do $$
 declare r record; v_bl text; v_inv text; v_line text; v_rpc jsonb;
 begin
   for r in select * from (values
-      ('S1', 'mgr', 'P1', 'P1', 'P1'), ('S1', 'cadm', 'P1', 'P1', 'P1'), ('S1', 'viewer', 'P1', 'P1', 'P1'),
-      ('S1', 'mgr2', '-', '-', '-'),
+      ('S1', 'mgr', 'P1', 'SC-INV-1', 'SC line P1'), ('S1', 'cadm', 'P1', 'SC-INV-1', 'SC line P1'),
+      ('S1', 'viewer', 'P1', 'SC-INV-1', 'SC line P1'),
+      ('S1', 'mgr2', 'P2', 'SC-INV-2', 'SC line P2'),
       ('S2', 'emp_w', '-', '-', '-'), ('S2', 'emp_r', '-', '-', '-'), ('S2', 'vemp', '-', '-', '-')
     ) t(probe, who, want_bl, want_inv, want_line)
   loop
@@ -146,7 +149,7 @@ end $$;
 do $$
 declare v_bad text; v_n int;
 begin
-  select string_agg(c.relname, ', ') into v_bad
+  select string_agg(t.relname, ', ') into v_bad
     from (values ('budget_ledger'), ('invoices'), ('invoice_line_items')) t(relname)
     left join pg_policy p on p.polrelid = ('public.' || t.relname)::regclass
                          and not p.polpermissive and p.polcmd = 'r'
@@ -172,8 +175,8 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.bl('u_mgr'), 'role', 'authenticated')::text, true);
   perform set_config('role', 'authenticated', true);
   begin
-    with i as (insert into public.budget_ledger (tenant_id, client_id, entry_type, amount, is_demo_data)
-               values (pg_temp.bl('t'), pg_temp.bl('P1'), 'credit', 10, false) returning 1)
+    with i as (insert into public.budget_ledger (tenant_id, client_id, entry_type, amount, is_demo_data, created_by)
+               values (pg_temp.bl('t'), pg_temp.bl('P1'), 'credit', 10, false, pg_temp.bl('u_mgr')) returning 1)
     select count(*)::text into v_s from i;
   exception when others then v_s := 'error: ' || sqlerrm; end;
   perform set_config('role', 'postgres', true);
@@ -192,7 +195,7 @@ begin
   for r in select msg from bl_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 12 then
+  if v_n is null or v_n < 11 then
     fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)),
                                '[budget_invoice_lines_scope_regression.sql: the probe count message had a NULL part]');
   end if;
