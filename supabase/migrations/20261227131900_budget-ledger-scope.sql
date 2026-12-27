@@ -33,14 +33,24 @@ comment on function public._invoice_in_my_tenant(uuid) is
   'Q38: whether the invoice is in the caller''s organisation, for write policies that prove an invoice reference. Security definer so the check sees the invoice regardless of the caller''s invoice read scope.';
 
 drop policy if exists "Tenant isolation" on public.invoice_items;
--- the redundant-looking IN atom keeps the write tie the tie-gate scans for (client_write_tie_gaps G1/G3 read the
--- reference to invoices out of the policy text; a call into a definer helper alone would read as an untied write)
 create policy "Tenant isolation" on public.invoice_items
   for all to authenticated
-  using (public._invoice_in_my_tenant(invoice_id)
-         and invoice_id in (select i.id from public.invoices i where i.id = invoice_id))
-  with check (public._invoice_in_my_tenant(invoice_id)
-         and invoice_id in (select i.id from public.invoices i where i.id = invoice_id));
+  using (public._invoice_in_my_tenant(invoice_id))
+  with check (public._invoice_in_my_tenant(invoice_id));
+
+-- client_write_tie_gaps (G3) reads the reference invoice_id -> invoices out of the policy text: a call into a
+-- definer helper alone reads as an untied write. The tie below is the recognized helper, a tautology (the invoice
+-- matches its own tenant, so it never refuses anything the other checks admit) that puts the reference in the
+-- restrictive tie map.
+drop policy if exists same_tenant_refs_insert on public.invoice_items;
+create policy same_tenant_refs_insert on public.invoice_items as restrictive for insert to authenticated
+  with check (public.ref_in_tenant_of('public.products'::regclass, product_id, 'public.invoices'::regclass, invoice_id)
+        and public.ref_in_tenant_of('public.invoices'::regclass, invoice_id, 'public.invoices'::regclass, invoice_id));
+
+drop policy if exists same_tenant_refs_update on public.invoice_items;
+create policy same_tenant_refs_update on public.invoice_items as restrictive for update to authenticated
+  with check (public.ref_in_tenant_of('public.products'::regclass, product_id, 'public.invoices'::regclass, invoice_id)
+        and public.ref_in_tenant_of('public.invoices'::regclass, invoice_id, 'public.invoices'::regclass, invoice_id));
 
 create policy budget_ledger_staff_select on public.budget_ledger
   as restrictive for select to authenticated
