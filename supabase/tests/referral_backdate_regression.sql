@@ -80,12 +80,15 @@ begin
   perform set_config('role', 'postgres', true);
   insert into rb_ids values ('B', v_id);
   perform set_config('request.jwt.claims', '', true);
-  -- backdate A ten days, with a due day five calendar days after it (long past); written as the owner
+  -- backdate A ten days, with a due day five calendar days after it (long past); triggers off, the arrival guard
+  -- refuses a live write
+  set local session_replication_role = replica;
   update public.client_referrals
      set received_at = now() - interval '10 days',
          received_on = public._referral_local_day(pg_temp.rb('t'), now() - interval '10 days'),
          due_on = public._referral_local_day(pg_temp.rb('t'), now() - interval '10 days') + 5
    where id = pg_temp.rb('A');
+  set local session_replication_role = origin;
 end $$;
 
 -- S1: the late referral stays late when a backdated contact is recorded on it
