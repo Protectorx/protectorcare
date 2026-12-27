@@ -12,6 +12,7 @@
 --   S3 the shift's own staff still get the rows, and a made-up id answers 'not found or not authorised' (42501)
 --   S4 the client's own participant login still gets the rows; a made-up id is refused like any outsider
 --   S5 anon is unauthenticated
+--   S6 an auditor login is refused before the lookup, a real shift and a made-up id alike
 
 \set ON_ERROR_STOP on
 begin;
@@ -71,7 +72,7 @@ begin
   insert into np_ids values ('t', t), ('o', o);
   insert into public.tenants (id, name, slug) values (t, 'NP One', 'np-' || substr(md5(random()::text), 1, 10)),
                                                       (o, 'NP Elsewhere', 'np-o-' || substr(md5(random()::text), 1, 10));
-  foreach k in array array['mgr', 'w', 'part', 'admin_o', 'noorg']
+  foreach k in array array['mgr', 'w', 'part', 'admin_o', 'noorg', 'auditor']
   loop
     insert into np_ids values (k, gen_random_uuid());
     insert into auth.users (id, aud, role, email, created_at, updated_at)
@@ -81,7 +82,8 @@ begin
     on conflict (id) do update set tenant_id = excluded.tenant_id;
   end loop;
   insert into public.user_roles (user_id, role) values
-    (pg_temp.np('mgr'), 'manager'), (pg_temp.np('part'), 'client'), (pg_temp.np('admin_o'), 'company_admin');
+    (pg_temp.np('mgr'), 'manager'), (pg_temp.np('part'), 'client'), (pg_temp.np('admin_o'), 'company_admin'),
+    (pg_temp.np('auditor'), 'auditor');
   insert into public.employees (id, tenant_id, full_name, is_active) values (pg_temp.np('w'), t, 'Wes Worker', true);
   insert into np_ids values ('c', gen_random_uuid()), ('s', gen_random_uuid());
   insert into public.clients (id, tenant_id, name, segment, status, user_id)
@@ -123,34 +125,24 @@ end $$;
 do $$
 declare v_random text := gen_random_uuid()::text; v_got text;
 begin
-  insert into np_res values ('S3 mgr, banning, real shift');
-  v_got := pg_temp.np_call('mgr', 'worker_banning_order_checks', pg_temp.np('s')::text);
-  if v_got is null or left(v_got, 3) is distinct from 'ok:' then
-    insert into np_fail values (coalesce('[S3 the manager no longer reads the banning checks: ' || v_got || ']',
-                                         '[worker_shift_rpc_no_probe_regression.sql: S3 message had a NULL part]'));
-  end if;
+  -- banning checks always return the three registers; credentials always return the clearance row for a worker
+  -- with no qualifications or credential documents
+  perform pg_temp.np_expect('S3 mgr, banning, real shift',
+    pg_temp.np_call('mgr', 'worker_banning_order_checks', pg_temp.np('s')::text), 'ok:3');
   perform pg_temp.np_expect('S3 mgr, banning, made-up id',
     pg_temp.np_call('mgr', 'worker_banning_order_checks', v_random), 'err:42501:not found or not authorised');
-  insert into np_res values ('S3 mgr, credentials, real shift');
-  v_got := pg_temp.np_call('mgr', 'worker_credentials', pg_temp.np('s')::text);
-  if v_got is null or left(v_got, 3) is distinct from 'ok:' then
-    insert into np_fail values (coalesce('[S3 the manager no longer reads the credentials: ' || v_got || ']',
-                                         '[worker_shift_rpc_no_probe_regression.sql: S3 message had a NULL part]'));
-  end if;
+  perform pg_temp.np_expect('S3 mgr, credentials, real shift',
+    pg_temp.np_call('mgr', 'worker_credentials', pg_temp.np('s')::text), 'ok:1');
   perform pg_temp.np_expect('S3 mgr, credentials, made-up id',
     pg_temp.np_call('mgr', 'worker_credentials', v_random), 'err:42501:not found or not authorised');
 end $$;
 
 -- ---- S4: the client's own participant still gets the rows; a made-up id is refused like any outsider --------------
 do $$
-declare v_random text := gen_random_uuid()::text; v_got text;
+declare v_random text := gen_random_uuid()::text;
 begin
-  insert into np_res values ('S4 participant, banning, real shift');
-  v_got := pg_temp.np_call('part', 'worker_banning_order_checks', pg_temp.np('s')::text);
-  if v_got is null or left(v_got, 3) is distinct from 'ok:' then
-    insert into np_fail values (coalesce('[S4 the participant no longer reads the banning checks: ' || v_got || ']',
-                                         '[worker_shift_rpc_no_probe_regression.sql: S4 message had a NULL part]'));
-  end if;
+  perform pg_temp.np_expect('S4 participant, banning, real shift',
+    pg_temp.np_call('part', 'worker_banning_order_checks', pg_temp.np('s')::text), 'ok:3');
   perform pg_temp.np_expect('S4 participant, banning, made-up id',
     pg_temp.np_call('part', 'worker_banning_order_checks', v_random), 'err:42501:not found or not authorised');
 end $$;
@@ -164,6 +156,16 @@ begin
     pg_temp.np_call(null, 'worker_credentials', pg_temp.np('s')::text), 'err:42501:unauthenticated');
 end $$;
 
+-- ---- S6: an auditor is refused before the lookup, a real shift and a made-up id alike ----------------------------
+do $$
+declare v_random text := gen_random_uuid()::text;
+begin
+  perform pg_temp.np_expect('S6 auditor, banning, real shift',
+    pg_temp.np_call('auditor', 'worker_banning_order_checks', pg_temp.np('s')::text), 'err:42501:not authorised');
+  perform pg_temp.np_expect('S6 auditor, banning, made-up id',
+    pg_temp.np_call('auditor', 'worker_banning_order_checks', v_random), 'err:42501:not authorised');
+end $$;
+
 do $$
 declare r record; fails text := ''; v_n int;
 begin
@@ -171,14 +173,14 @@ begin
   for r in select msg from np_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 15 then
+  if v_n is null or v_n < 18 then
     fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)),
                                '[worker_shift_rpc_no_probe_regression.sql: the probe count message had a NULL part]');
   end if;
   if fails is distinct from '' then
     raise exception 'worker shift rpc no-probe regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
   end if;
-  raise notice 'worker shift rpc no-probe regression PASS (% probes: S1-S5)', v_n;
+  raise notice 'worker shift rpc no-probe regression PASS (% probes: S1-S6)', v_n;
 end $$;
 
 rollback;
