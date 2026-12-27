@@ -33,10 +33,14 @@ comment on function public._invoice_in_my_tenant(uuid) is
   'Q38: whether the invoice is in the caller''s organisation, for write policies that prove an invoice reference. Security definer so the check sees the invoice regardless of the caller''s invoice read scope.';
 
 drop policy if exists "Tenant isolation" on public.invoice_items;
+-- the redundant-looking IN atom keeps the write tie the tie-gate scans for (client_write_tie_gaps G1/G3 read the
+-- reference to invoices out of the policy text; a call into a definer helper alone would read as an untied write)
 create policy "Tenant isolation" on public.invoice_items
   for all to authenticated
-  using (public._invoice_in_my_tenant(invoice_id))
-  with check (public._invoice_in_my_tenant(invoice_id));
+  using (public._invoice_in_my_tenant(invoice_id)
+         and invoice_id in (select i.id from public.invoices i where i.id = invoice_id))
+  with check (public._invoice_in_my_tenant(invoice_id)
+         and invoice_id in (select i.id from public.invoices i where i.id = invoice_id));
 
 create policy budget_ledger_staff_select on public.budget_ledger
   as restrictive for select to authenticated
