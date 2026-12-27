@@ -8,10 +8,11 @@
 -- What changes:
 --   client_referral_events gains `backdated`: true when the claimed contact time is more than 24 h before the
 --     moment it is recorded (the short grace for an honest "I forgot to log it"). Shown in the referral history.
---   referral_record_contact: once a referral is overdue (responded_on is past due_on), a contact recorded later
---     can no longer move responded_on back before the day it is recorded on — the first-contact row is not
---     rewritten; the contact is still logged (flagged backdated when it claims an old time), so the history shows
---     what was typed. Before the referral is overdue, correcting the first contact is unchanged.
+--   referral_record_contact: once a referral is overdue — answered late, or never answered and its due day has
+--     passed — a contact recorded later can no longer move responded_on back before the day it is recorded on:
+--     the first-contact row is not rewritten; the contact is still logged (flagged backdated when it claims an
+--     old time), so the history shows what was typed. Before the referral is overdue, and for a contact recorded
+--     on its own day, correcting the first contact is unchanged.
 --   referral_first_contact_report: gains backdated_events / backdated_first_contacts counts for the period, so a
 --     backdating pattern is visible in the report itself.
 
@@ -52,9 +53,11 @@ begin
   -- the first contact, or one recorded later that happened earlier than the first: it is the first contact and the
   -- answer (a new or contacted referral has no decline answering it)
   v_first := r.first_contact_at is null or v_at < r.first_contact_at;
-  -- Q77: once the referral is overdue, a contact recorded later cannot move responded_on back before the day it is
-  -- recorded on (an honest "yesterday's call" stays within the 24-hour flag, not a rewritten answer)
-  v_locked := r.responded_on is not null and r.responded_on > r.due_on
+  -- Q77: once the referral is overdue — answered late, or never answered and its due day has passed — a contact
+  -- recorded later cannot move responded_on back before the day it is recorded on (an honest "yesterday's call"
+  -- stays within the 24-hour flag, not a rewritten answer; a first contact recorded on its own day is never locked)
+  v_locked := (r.responded_on is not null and r.responded_on > r.due_on
+               or r.responded_on is null and r.due_on < public._referral_local_day(v_tenant, now()))
               and public._referral_local_day(v_tenant, v_at) < public._referral_local_day(v_tenant, now());
   if v_first and not v_locked then
     update public.client_referrals
@@ -150,4 +153,19 @@ begin
                'median_business_days', null, 'on_time_rate', null));
   end if;
   return v_out;
+end $$;
+
+-- structural self-check: the flag column exists and the overdue lock is in place (normalise CRLF first)
+do $$
+declare v_def text;
+begin
+  if not exists (select 1 from information_schema.columns
+                  where table_schema = 'public' and table_name = 'client_referral_events'
+                    and column_name = 'backdated' and is_nullable = 'NO' and data_type = 'boolean') then
+    raise exception 'Q77: client_referral_events.backdated is missing';
+  end if;
+  v_def := replace(pg_get_functiondef('public.referral_record_contact(uuid,timestamptz,text,text)'::regprocedure), E'\r\n', E'\n');
+  if v_def not like '%r.responded_on is null and r.due_on <%' then
+    raise exception 'Q77: referral_record_contact does not lock a never-answered overdue referral';
+  end if;
 end $$;

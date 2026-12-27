@@ -548,7 +548,7 @@ export default function ReferralsTab() {
               <li key={x.id}><span className="font-medium">{REFERRAL_EVENT_LABEL[x.kind] ?? x.kind}</span>
                 <span className="text-muted-foreground"> · {x.who} · {fmtStamp(x.contacted_at ?? x.created_at)}</span>
                 {x.contact_method && <span className="text-muted-foreground"> · {CONTACT_METHOD_LABEL[x.contact_method]}</span>}
-                {x.backdated && <span className="text-muted-foreground italic"> · backdated</span>}
+                {x.backdated && <span className="text-muted-foreground italic" title="Typed more than 24 hours after the contact claims to have happened"> · backdated</span>}
                 {x.decline_reason && <div className="text-muted-foreground">{DECLINE_REASON_LABEL[x.decline_reason].replace(" (say why)", "")}</div>}
                 {(x.kind === "accepted" || x.kind === "linked") && (x.client_id ? <div className="text-muted-foreground">Linked to a client record</div> : x.waitlist_id ? <div className="text-muted-foreground">Linked to a waitlist entry</div> : null)}
                 {x.note && <div>{x.note}</div>}</li>

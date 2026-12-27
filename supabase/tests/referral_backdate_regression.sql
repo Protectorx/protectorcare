@@ -12,6 +12,8 @@
 --   S3 the report: backdated_events counts the flagged contact, backdated_first_contacts stays 0, the buckets are
 --      A late and B on time
 --   S4 the bounds: a contact in the future or before the referral arrived is still refused
+--   S5 a referral that went overdue with no contact at all cannot be made on time by one backdated contact;
+--      its genuine first contact recorded on its own day still answers it as late
 
 \set ON_ERROR_STOP on
 begin;
@@ -199,6 +201,77 @@ begin
   end if;
 end $$;
 
+-- S5: a referral that went overdue with no contact at all cannot be made on time by one backdated contact,
+-- and its genuine first contact, recorded on its own day, still answers it as late
+do $$
+declare v_id uuid; v_resp date; v_due date; v_n int; v_flag bool; v_kind bool; v_rep jsonb; v_from date; v_to date;
+begin
+  insert into rb_res values ('S5 fixture');
+  perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.rb('u_mgr'), 'role', 'authenticated')::text, true);
+  perform set_config('role', 'authenticated', true);
+  v_id := public.referral_save(null, jsonb_build_object('source', 'self', 'person_name', 'Una Referral', 'notes', 'RB QA'));
+  perform set_config('role', 'postgres', true);
+  perform set_config('request.jwt.claims', '', true);
+  -- backdate C ten days with a due day long past, exactly like A; triggers off, as in the fixture
+  set local session_replication_role = replica;
+  update public.client_referrals
+     set received_at = now() - interval '10 days',
+         received_on = public._referral_local_day(pg_temp.rb('t'), now() - interval '10 days'),
+         due_on = public._referral_local_day(pg_temp.rb('t'), now() - interval '10 days') + 5
+   where id = v_id;
+  set local session_replication_role = origin;
+
+  insert into rb_res values ('S5 backdated first');
+  if pg_temp.rb_try('mgr', format($q$select public.referral_record_contact(%L, %L, 'phone', 'QA backdated first call')$q$,
+                                  v_id, now() - interval '10 days' + interval '1 minute')) is distinct from 'ok' then
+    insert into rb_fail values ('[S5 the backdated first contact on the never-answered overdue referral was refused instead of logged]');
+  end if;
+  select responded_on into v_resp from public.client_referrals where id = v_id;
+  if v_resp is not null then
+    insert into rb_fail values ('[S5 one backdated contact answered the never-answered overdue referral]');
+  end if;
+  -- but the history shows what was typed, flagged and not a first_contact
+  select count(*), bool_or(e.backdated), bool_or(e.kind = 'contact') into v_n, v_flag, v_kind
+    from public.client_referral_events e where e.referral_id = v_id and e.note = 'QA backdated first call';
+  insert into rb_res values ('S5 flag');
+  if v_n is distinct from 1 or coalesce(v_flag, true) is distinct from true or coalesce(v_kind, false) is distinct from true then
+    insert into rb_fail values (coalesce(format('[S5 the backdated first contact in history: %s rows, flagged %s, kind-contact %s]',
+                                                coalesce(v_n, 0), coalesce(v_flag::text, 'NULL'), coalesce(v_kind::text, 'NULL')),
+                                         '[referral_backdate_regression.sql: the S5 history message had a NULL part]'));
+  end if;
+
+  insert into rb_res values ('S5 same-day first');
+  if pg_temp.rb_try('mgr', format($q$select public.referral_record_contact(%L, null, 'phone', 'QA real first call today')$q$, v_id)) is distinct from 'ok' then
+    insert into rb_fail values ('[S5 the genuine first contact on the overdue referral was not accepted]');
+  end if;
+  select responded_on, due_on into v_resp, v_due from public.client_referrals where id = v_id;
+  if v_resp is null then
+    insert into rb_fail values ('[S5 the genuine first contact on the overdue referral did not record responded_on]');
+  elsif v_resp <= v_due then
+    insert into rb_fail values ('[S5 the genuine first contact on the overdue referral was counted on time]');
+  end if;
+
+  insert into rb_res values ('S5 report');
+  v_to := public._referral_local_day(pg_temp.rb('t'), now());
+  v_from := v_to - 30;
+  perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.rb('u_mgr'), 'role', 'authenticated')::text, true);
+  perform set_config('role', 'authenticated', true);
+  select public.referral_first_contact_report(v_from, v_to) into v_rep;
+  perform set_config('role', 'postgres', true);
+  perform set_config('request.jwt.claims', '', true);
+  if v_rep -> 'totals' ->> 'received' is distinct from '3'
+     or v_rep -> 'totals' ->> 'contacted_late' is distinct from '2'
+     or v_rep -> 'totals' ->> 'contacted_on_time' is distinct from '1'
+     or v_rep ->> 'backdated_events' is distinct from '2'
+     or v_rep ->> 'backdated_first_contacts' is distinct from '0' then
+    insert into rb_fail values (coalesce(format('[S5 report totals: received %s, late %s, on time %s, backdated %s / first %s]',
+        coalesce(v_rep -> 'totals' ->> 'received', 'NULL'), coalesce(v_rep -> 'totals' ->> 'contacted_late', 'NULL'),
+        coalesce(v_rep -> 'totals' ->> 'contacted_on_time', 'NULL'), coalesce(v_rep ->> 'backdated_events', 'NULL'),
+        coalesce(v_rep ->> 'backdated_first_contacts', 'NULL')),
+        '[referral_backdate_regression.sql: the S5 message had a NULL part]'));
+  end if;
+end $$;
+
 do $$
 declare r record; fails text := ''; v_n int;
 begin
@@ -206,7 +279,7 @@ begin
   for r in select msg from rb_fail order by msg loop
     fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
   end loop;
-  if v_n is null or v_n < 8 then
+  if v_n is null or v_n < 13 then
     fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)),
                                '[referral_backdate_regression.sql: the probe count message had a NULL part]');
   end if;

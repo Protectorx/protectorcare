@@ -1,0 +1,417 @@
+diff --git a/.github/workflows/db-regression.yml b/.github/workflows/db-regression.yml
+index 82b0528d..a6923225 100644
+--- a/.github/workflows/db-regression.yml
++++ b/.github/workflows/db-regression.yml
+@@ -122,6 +122,7 @@ jobs:
+             client_observations_regression.sql \
+             waitlist_and_coordination_risks_regression.sql \
+             referral_first_contact_regression.sql \
++            referral_backdate_regression.sql \
+             history_cascade_order_regression.sql \
+             ndia_claiming_toggle_regression.sql \
+             change_request_regression.sql \
+diff --git a/src/components/client-management/ReferralsTab.tsx b/src/components/client-management/ReferralsTab.tsx
+index 4bb4327e..546e4e39 100644
+--- a/src/components/client-management/ReferralsTab.tsx
++++ b/src/components/client-management/ReferralsTab.tsx
+@@ -154,7 +154,7 @@ export default function ReferralsTab() {
+       const { data, error } = await dbUntyped.from("client_referral_events").select("*").eq("referral_id", historyOf!.id).order("created_at");
+       if (error) throw error;
+       const list = (data ?? []) as { id: string; kind: string; note: string | null; contact_method: ContactMethod | null; contacted_at: string | null;
+-        decline_reason: DeclineReason | null; client_id: string | null; waitlist_id: string | null; created_by: string | null; created_at: string }[];
++        decline_reason: DeclineReason | null; client_id: string | null; waitlist_id: string | null; created_by: string | null; created_at: string; backdated?: boolean }[];
+       const ids = [...new Set(list.map((x) => x.created_by).filter(Boolean))] as string[];
+       const names: Record<string, string> = {};
+       if (ids.length) {
+@@ -548,6 +548,7 @@ export default function ReferralsTab() {
+               <li key={x.id}><span className="font-medium">{REFERRAL_EVENT_LABEL[x.kind] ?? x.kind}</span>
+                 <span className="text-muted-foreground"> · {x.who} · {fmtStamp(x.contacted_at ?? x.created_at)}</span>
+                 {x.contact_method && <span className="text-muted-foreground"> · {CONTACT_METHOD_LABEL[x.contact_method]}</span>}
++                {x.backdated && <span className="text-muted-foreground italic"> · backdated</span>}
+                 {x.decline_reason && <div className="text-muted-foreground">{DECLINE_REASON_LABEL[x.decline_reason].replace(" (say why)", "")}</div>}
+                 {(x.kind === "accepted" || x.kind === "linked") && (x.client_id ? <div className="text-muted-foreground">Linked to a client record</div> : x.waitlist_id ? <div className="text-muted-foreground">Linked to a waitlist entry</div> : null)}
+                 {x.note && <div>{x.note}</div>}</li>
+diff --git a/supabase/migrations/20261227151800_referral-backdate-flag.sql b/supabase/migrations/20261227151800_referral-backdate-flag.sql
+new file mode 100644
+index 00000000..31e1fab1
+--- /dev/null
++++ b/supabase/migrations/20261227151800_referral-backdate-flag.sql
+@@ -0,0 +1,153 @@
++-- Q77: a late referral cannot be made "on time" afterwards by recording a contact backdated to its arrival
++--
++-- referral_record_contact accepted any contacted_at from the referral's arrival up to now, and a contact recorded
++-- later but dated earlier than the first contact REPLACED it: responded_on (which the on-time report compares with
++-- due_on) moved back with it. So after a referral went overdue, a manager could record a second "contact" dated on
++-- the arrival day and the referral counted as on time in referral_first_contact_report, without trace.
++--
++-- What changes:
++--   client_referral_events gains `backdated`: true when the claimed contact time is more than 24 h before the
++--     moment it is recorded (the short grace for an honest "I forgot to log it"). Shown in the referral history.
++--   referral_record_contact: once a referral is overdue (responded_on is past due_on), a contact recorded later
++--     can no longer move responded_on back before the day it is recorded on — the first-contact row is not
++--     rewritten; the contact is still logged (flagged backdated when it claims an old time), so the history shows
++--     what was typed. Before the referral is overdue, correcting the first contact is unchanged.
++--   referral_first_contact_report: gains backdated_events / backdated_first_contacts counts for the period, so a
++--     backdating pattern is visible in the report itself.
++
++set lock_timeout = '10s';
++
++alter table public.client_referral_events
++  add column if not exists backdated boolean not null default false;
++comment on column public.client_referral_events.backdated is
++  'Q77: the claimed contact time was more than 24 hours before the moment the contact was recorded.';
++
++create or replace function public.referral_record_contact(_id uuid, _contacted_at timestamptz, _method text, _note text)
++returns void
++language plpgsql
++volatile
++security definer
++set search_path to 'public', 'pg_catalog'
++as $$
++declare v_tenant uuid; r public.client_referrals; v_at timestamptz := coalesce(_contacted_at, now());
++        v_backdated boolean; v_first boolean; v_locked boolean;
++begin
++  v_tenant := public._referral_gate();
++  r := public._referral_load(v_tenant, _id);
++  if r.status not in ('new', 'contacted') then
++    raise exception 'reopen the referral before recording a contact' using errcode = '55000';
++  end if;
++  if _method is null or _method not in ('phone', 'sms', 'email', 'in_person', 'video', 'other') then
++    raise exception 'say how the person was contacted' using errcode = '22023';
++  end if;
++  if length(btrim(coalesce(_note, ''))) < 3 or length(_note) > 2000 then
++    raise exception 'say what happened (3 to 2000 characters)' using errcode = '22023';
++  end if;
++  -- (to the minute: a screen gives the time without seconds)
++  if v_at > now() + interval '5 minutes' or v_at < date_trunc('minute', r.received_at) then
++    raise exception 'a contact is after the referral arrived and not in the future' using errcode = '22023';
++  end if;
++  -- Q77: a claimed time more than a day before it is typed is flagged, in the history and in the report
++  v_backdated := v_at < now() - interval '24 hours';
++  -- the first contact, or one recorded later that happened earlier than the first: it is the first contact and the
++  -- answer (a new or contacted referral has no decline answering it)
++  v_first := r.first_contact_at is null or v_at < r.first_contact_at;
++  -- Q77: once the referral is overdue, a contact recorded later cannot move responded_on back before the day it is
++  -- recorded on (an honest "yesterday's call" stays within the 24-hour flag, not a rewritten answer)
++  v_locked := r.responded_on is not null and r.responded_on > r.due_on
++              and public._referral_local_day(v_tenant, v_at) < public._referral_local_day(v_tenant, now());
++  if v_first and not v_locked then
++    update public.client_referrals
++       set status = 'contacted', first_contact_at = v_at, first_contact_method = _method, first_contact_by = auth.uid(),
++           first_contact_note = btrim(_note),
++           responded_at = v_at,
++           responded_on = public._referral_local_day(v_tenant, v_at),
++           updated_by = auth.uid()
++     where id = r.id;
++  end if;
++  insert into public.client_referral_events (tenant_id, referral_id, kind, note, contact_method, contacted_at, created_by, backdated)
++  values (v_tenant, r.id, case when v_first and not v_locked then 'first_contact' else 'contact' end,
++          btrim(_note), _method, v_at, auth.uid(), v_backdated);
++end $$;
++
++create or replace function public.referral_first_contact_report(_from date, _to date)
++returns jsonb
++language plpgsql
++stable
++security definer
++set search_path to 'public', 'pg_catalog'
++as $$
++declare v_tenant uuid; v_today date; v_out jsonb; v_holidays date[];
++declare v_backdated_events int; v_backdated_first int;
++begin
++  if auth.uid() is null then
++    raise exception 'sign in first' using errcode = '42501';
++  end if;
++  v_tenant := public.get_user_tenant_id(auth.uid());
++  if v_tenant is null or not (public.is_tenant_staff(auth.uid()) or public._worker_scope_office_reader()) then
++    raise exception 'only the organisation''s managers, administrators and office readers see the referral report' using errcode = '42501';
++  end if;
++  if _from is null or _to is null or _to < _from or _to - _from > 366 then
++    raise exception 'choose a period of at most a year' using errcode = '22023';
++  end if;
++  v_today := public._p10_today(v_tenant);
++  -- the organisation's holidays from the period's start to today, looked up once
++  v_holidays := public.tenant_holiday_dates(v_tenant, _from, greatest(v_today, _to) + 1);
++  -- Q77: how many contacts were typed more than a day after they claim to have happened, this period
++  select count(*), count(*) filter (where e.kind = 'first_contact') into v_backdated_events, v_backdated_first
++    from public.client_referral_events e
++   where e.tenant_id = v_tenant and e.backdated and public._referral_local_day(v_tenant, e.created_at) between _from and _to;
++  with b as (
++    select x.source,
++           case
++             when x.responded_at is not null and x.first_contact_at is not null and x.first_contact_at = x.responded_at
++               then case when x.responded_on <= x.due_on then 'contacted_on_time' else 'contacted_late' end
++             when x.responded_at is not null
++               then case when x.responded_on <= x.due_on then 'declined_on_time' else 'declined_late' end
++             when x.status = 'declined' and x.decline_reason = 'rejected_in_inbox' then 'rejected_in_inbox'
++             when x.status = 'withdrawn' and public._referral_local_day(v_tenant, x.decided_at) <= x.due_on then 'withdrawn_before_contact'
++             when x.status = 'withdrawn' then 'withdrawn_after_due'
++             when x.due_on >= v_today then 'open_in_time'
++             else 'open_overdue'
++           end as bucket,
++           case when x.responded_on is not null then public._referral_business_days(v_holidays, x.received_on, x.responded_on) end as bdays
++      from public.client_referrals x
++     where x.tenant_id = v_tenant and x.received_on between _from and _to
++  ), g as (
++    select coalesce(source, 'all') as source,
++           count(*) as received,
++           count(*) filter (where bucket = 'contacted_on_time') as contacted_on_time,
++           count(*) filter (where bucket = 'contacted_late') as contacted_late,
++           count(*) filter (where bucket = 'declined_on_time') as declined_on_time,
++           count(*) filter (where bucket = 'declined_late') as declined_late,
++           count(*) filter (where bucket = 'withdrawn_before_contact') as withdrawn_before_contact,
++           count(*) filter (where bucket = 'withdrawn_after_due') as withdrawn_after_due,
++           count(*) filter (where bucket = 'rejected_in_inbox') as rejected_in_inbox,
++           count(*) filter (where bucket = 'open_in_time') as open_in_time,
++           count(*) filter (where bucket = 'open_overdue') as open_overdue,
++           round((percentile_cont(0.5) within group (order by bdays) filter (where bdays is not null))::numeric, 1) as median_business_days
++      from b
++     group by grouping sets ((source), ())
++  )
++  select jsonb_build_object(
++           'from', _from, 'to', _to, 'today', v_today,
++           'backdated_events', v_backdated_events,
++           'backdated_first_contacts', v_backdated_first,
++           'totals', (select to_jsonb(g) - 'source' || jsonb_build_object('on_time_rate',
++                        round((g.contacted_on_time + g.declined_on_time)::numeric
++                              / nullif(g.contacted_on_time + g.declined_on_time + g.contacted_late + g.declined_late + g.open_overdue + g.withdrawn_after_due, 0), 3))
++                        from g where g.source = 'all'),
++           'by_source', coalesce((select jsonb_agg(to_jsonb(g) || jsonb_build_object('on_time_rate',
++                        round((g.contacted_on_time + g.declined_on_time)::numeric
++                              / nullif(g.contacted_on_time + g.declined_on_time + g.contacted_late + g.declined_late + g.open_overdue + g.withdrawn_after_due, 0), 3))
++                        order by g.received desc, g.source)
++                        from g where g.source <> 'all'), '[]'::jsonb))
++    into v_out;
++  -- a period with no referrals still has totals
++  if v_out->'totals' is null or v_out->'totals' = 'null'::jsonb then
++    v_out := jsonb_set(v_out, '{totals}', jsonb_build_object('received', 0, 'contacted_on_time', 0, 'contacted_late', 0,
++               'declined_on_time', 0, 'declined_late', 0, 'withdrawn_before_contact', 0, 'withdrawn_after_due', 0, 'rejected_in_inbox', 0, 'open_in_time', 0, 'open_overdue', 0,
++               'median_business_days', null, 'on_time_rate', null));
++  end if;
++  return v_out;
++end $$;
+diff --git a/supabase/tests/referral_backdate_regression.sql b/supabase/tests/referral_backdate_regression.sql
+new file mode 100644
+index 00000000..139f978b
+--- /dev/null
++++ b/supabase/tests/referral_backdate_regression.sql
+@@ -0,0 +1,219 @@
++-- Q77: a late referral cannot be made "on time" afterwards by recording a contact backdated to its arrival
++-- (20261227151800_referral-backdate-flag). Runs in CI against a database built from migrations; everything is
++-- rolled back.
++--
++-- One organisation, one manager. Referral A arrived 10 days ago (its due day long past); referral B arrived today.
++-- Pins:
++--   S1 the bug: A's first contact recorded late makes it overdue; a contact then recorded but dated on A's arrival
++--      day is logged (flagged backdated) yet leaves first_contact_at and responded_on untouched — the report still
++--      counts A as contacted late
++--   S2 no regression: while B is not overdue, an earlier correction within the grace still replaces the first
++--      contact, and nothing is flagged backdated
++--   S3 the report: backdated_events counts the flagged contact, backdated_first_contacts stays 0, the buckets are
++--      A late and B on time
++--   S4 the bounds: a contact in the future or before the referral arrived is still refused
++
++\set ON_ERROR_STOP on
++begin;
++
++create temp table rb_fail (msg text) on commit drop;
++create temp table rb_res (probe text) on commit drop;
++create temp table rb_ids (k text primary key, v uuid) on commit drop;
++grant select on rb_ids to authenticated;
++
++create function pg_temp.rb(k text) returns uuid language sql stable as $f$ select v from rb_ids where rb_ids.k = $1 $f$;
++
++-- run one statement as the user; 'ok' or 'err:<sqlstate>'
++create function pg_temp.rb_try(p_user text, p_sql text) returns text
++language plpgsql as $f$
++begin
++  perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.rb('u_' || p_user), 'role', 'authenticated')::text, true);
++  perform set_config('role', 'authenticated', true);
++  begin
++    execute p_sql;
++    perform set_config('role', 'postgres', true);
++    perform set_config('request.jwt.claims', '', true);
++    return 'ok';
++  exception when others then
++    perform set_config('role', 'postgres', true);
++    perform set_config('request.jwt.claims', '', true);
++    return 'err:' || sqlstate;
++  end;
++end $f$;
++
++-- a scalar query as the user; the value as text, or 'error: ...'
++create function pg_temp.rb_seen(p_user text, p_sql text) returns text
++language plpgsql as $f$
++declare v text;
++begin
++  perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.rb('u_' || p_user), 'role', 'authenticated')::text, true);
++  perform set_config('role', 'authenticated', true);
++  begin
++    execute p_sql into v;
++  exception when others then
++    v := 'error: ' || sqlerrm;
++  end;
++  perform set_config('role', 'postgres', true);
++  perform set_config('request.jwt.claims', '', true);
++  return v;
++end $f$;
++
++-- fixtures: the organisation, the manager, referral A arrived 10 days ago (due day long past), referral B today
++do $$
++declare t uuid; v_id uuid;
++begin
++  insert into rb_ids values ('t', gen_random_uuid()), ('u_mgr', gen_random_uuid());
++  insert into public.tenants (id, name, slug, timezone) values (pg_temp.rb('t'), 'RB Care', 'rb-' || substr(md5(random()::text), 1, 10), 'Australia/Sydney');
++  insert into auth.users (id, aud, role, email, created_at, updated_at)
++  values (pg_temp.rb('u_mgr'), 'authenticated', 'authenticated', 'rb-mgr-' || substr(md5(random()::text), 1, 8) || '@rb.test', now(), now());
++  insert into public.profiles (id, tenant_id, full_name) values (pg_temp.rb('u_mgr'), pg_temp.rb('t'), 'RB Manager')
++  on conflict (id) do update set tenant_id = excluded.tenant_id;
++  insert into public.user_roles (user_id, role) values (pg_temp.rb('u_mgr'), 'manager');
++
++  perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.rb('u_mgr'), 'role', 'authenticated')::text, true);
++  perform set_config('role', 'authenticated', true);
++  v_id := public.referral_save(null, jsonb_build_object('source', 'self', 'person_name', 'Ray Referral', 'notes', 'RB QA'));
++  perform set_config('role', 'postgres', true);
++  insert into rb_ids values ('A', v_id);
++  perform set_config('role', 'authenticated', true);
++  v_id := public.referral_save(null, jsonb_build_object('source', 'self', 'person_name', 'Rita Referral', 'notes', 'RB QA'));
++  perform set_config('role', 'postgres', true);
++  insert into rb_ids values ('B', v_id);
++  perform set_config('request.jwt.claims', '', true);
++  -- backdate A ten days, with a due day five calendar days after it (long past); triggers off, the arrival guard
++  -- refuses a live write
++  set local session_replication_role = replica;
++  update public.client_referrals
++     set received_at = now() - interval '10 days',
++         received_on = public._referral_local_day(pg_temp.rb('t'), now() - interval '10 days'),
++         due_on = public._referral_local_day(pg_temp.rb('t'), now() - interval '10 days') + 5
++   where id = pg_temp.rb('A');
++  -- B arrived three hours ago (same day, or just before midnight at worst), so its due day is still days away and
++  -- contacts an hour or two old are legitimately after it
++  update public.client_referrals
++     set received_at = now() - interval '3 hours',
++         received_on = public._referral_local_day(pg_temp.rb('t'), now() - interval '3 hours'),
++         due_on = public._referral_local_day(pg_temp.rb('t'), now() - interval '3 hours') + 5
++   where id = pg_temp.rb('B');
++  set local session_replication_role = origin;
++end $$;
++
++-- S1: the late referral stays late when a backdated contact is recorded on it
++do $$
++declare v_first timestamptz; v_resp date; v_n int; v_flag bool; v_kind bool;
++begin
++  insert into rb_res values ('S1 late contact');
++  if pg_temp.rb_try('mgr', format($q$select public.referral_record_contact(%L, null, 'phone', 'QA called after the due day')$q$, pg_temp.rb('A'))) is distinct from 'ok' then
++    insert into rb_fail values ('[S1 the late first contact was not accepted]');
++  end if;
++  select first_contact_at, responded_on into v_first, v_resp from public.client_referrals where id = pg_temp.rb('A');
++  if v_resp is null or v_resp <= (select due_on from public.client_referrals where id = pg_temp.rb('A')) then
++    insert into rb_fail values ('[S1 the late first contact did not make the referral overdue]');
++  end if;
++
++  insert into rb_res values ('S1 backdated contact');
++  if pg_temp.rb_try('mgr', format($q$select public.referral_record_contact(%L, %L, 'phone', 'QA backdated call to the arrival day')$q$,
++                                  pg_temp.rb('A'), (select received_at + interval '1 minute' from public.client_referrals where id = pg_temp.rb('A')))) is distinct from 'ok' then
++    insert into rb_fail values ('[S1 the backdated contact was refused instead of logged]');
++  end if;
++  -- the answer must not have moved back
++  if exists (select 1 from public.client_referrals where id = pg_temp.rb('A')
++             and (first_contact_at is distinct from v_first or responded_on is distinct from v_resp)) then
++    insert into rb_fail values ('[S1 the backdated contact moved the first contact or responded_on back]');
++  end if;
++  -- but the history shows what was typed, flagged
++  select count(*), bool_or(e.backdated), bool_or(e.kind = 'contact') into v_n, v_flag, v_kind
++    from public.client_referral_events e where e.referral_id = pg_temp.rb('A') and e.note = 'QA backdated call to the arrival day';
++  insert into rb_res values ('S1 flag');
++  if v_n is distinct from 1 or coalesce(v_flag, true) is distinct from true or coalesce(v_kind, false) is distinct from true then
++    insert into rb_fail values (coalesce(format('[S1 the backdated contact in history: %s rows, flagged %s, kind %s]',
++                                                coalesce(v_n, 0), coalesce(v_flag::text, 'NULL'), coalesce(v_kind::text, 'NULL')),
++                                         '[referral_backdate_regression.sql: the S1 history message had a NULL part]'));
++  end if;
++end $$;
++
++-- S2: an on-time referral still takes an earlier correction within the grace
++do $$
++declare v_first timestamptz; v_earlier timestamptz; v_flag text;
++begin
++  insert into rb_res values ('S2 first contact');
++  if pg_temp.rb_try('mgr', format($q$select public.referral_record_contact(%L, %L, 'phone', 'QA first call')$q$,
++                                  pg_temp.rb('B'), now() - interval '1 hour')) is distinct from 'ok' then
++    insert into rb_fail values ('[S2 the first contact on B was not accepted]');
++  end if;
++  select first_contact_at into v_first from public.client_referrals where id = pg_temp.rb('B');
++  v_earlier := now() - interval '2 hours';
++  insert into rb_res values ('S2 earlier correction');
++  if pg_temp.rb_try('mgr', format($q$select public.referral_record_contact(%L, %L, 'phone', 'QA earlier call')$q$,
++                                  pg_temp.rb('B'), v_earlier)) is distinct from 'ok' then
++    insert into rb_fail values ('[S2 the earlier correction on B was not accepted]');
++  end if;
++  select case when exists (select 1 from public.client_referrals where id = pg_temp.rb('B') and first_contact_at = v_earlier)
++              then 'moved' else 'not' end
++    into v_flag;
++  if v_flag is distinct from 'moved' then
++    insert into rb_fail values ('[S2 the earlier correction did not replace the first contact while B was on time]');
++  end if;
++  if exists (select 1 from public.client_referral_events e where e.referral_id = pg_temp.rb('B') and e.backdated) then
++    insert into rb_fail values ('[S2 a within-grace correction on B was flagged backdated]');
++  end if;
++end $$;
++
++-- S3: the report shows the late bucket, the on-time bucket and the backdated counter
++do $$
++declare v_rep jsonb; v_from date; v_to date;
++begin
++  v_to := public._referral_local_day(pg_temp.rb('t'), now());
++  v_from := v_to - 30;
++  perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.rb('u_mgr'), 'role', 'authenticated')::text, true);
++  perform set_config('role', 'authenticated', true);
++  select public.referral_first_contact_report(v_from, v_to) into v_rep;
++  perform set_config('role', 'postgres', true);
++  perform set_config('request.jwt.claims', '', true);
++  insert into rb_res values ('S3 report');
++  if v_rep -> 'totals' ->> 'received' is distinct from '2'
++     or v_rep -> 'totals' ->> 'contacted_late' is distinct from '1'
++     or v_rep -> 'totals' ->> 'contacted_on_time' is distinct from '1'
++     or v_rep ->> 'backdated_events' is distinct from '1'
++     or v_rep ->> 'backdated_first_contacts' is distinct from '0' then
++    insert into rb_fail values (coalesce(format('[S3 report totals: received %s, late %s, on time %s, backdated %s / first %s]',
++        coalesce(v_rep -> 'totals' ->> 'received', 'NULL'), coalesce(v_rep -> 'totals' ->> 'contacted_late', 'NULL'),
++        coalesce(v_rep -> 'totals' ->> 'contacted_on_time', 'NULL'), coalesce(v_rep ->> 'backdated_events', 'NULL'),
++        coalesce(v_rep ->> 'backdated_first_contacts', 'NULL')),
++        '[referral_backdate_regression.sql: the S3 message had a NULL part]'));
++  end if;
++end $$;
++
++-- S4: the time bounds still refuse
++do $$
++begin
++  insert into rb_res values ('S4 future');
++  if pg_temp.rb_try('mgr', format($q$select public.referral_record_contact(%L, %L, 'phone', 'QA call from tomorrow')$q$,
++                                  pg_temp.rb('B'), now() + interval '2 hours')) not like 'err:22023%' then
++    insert into rb_fail values ('[S4 a contact two hours in the future was not refused 22023]');
++  end if;
++  insert into rb_res values ('S4 before arrival');
++  if pg_temp.rb_try('mgr', format($q$select public.referral_record_contact(%L, %L, 'phone', 'QA call before arrival')$q$,
++                                  pg_temp.rb('B'), now() - interval '11 days')) not like 'err:22023%' then
++    insert into rb_fail values ('[S4 a contact before B arrived was not refused 22023]');
++  end if;
++end $$;
++
++do $$
++declare r record; fails text := ''; v_n int;
++begin
++  select count(*) into v_n from rb_res;
++  for r in select msg from rb_fail order by msg loop
++    fails := fails || coalesce(r.msg || ' ', '[a failure message had a NULL part] ');
++  end loop;
++  if v_n is null or v_n < 8 then
++    fails := fails || coalesce(format('[only %s probes ran] ', coalesce(v_n, 0)),
++                               '[referral_backdate_regression.sql: the probe count message had a NULL part]');
++  end if;
++  if fails is distinct from '' then
++    raise exception 'referral backdate regression FAILED: %', coalesce(fails, '<a failure message contained NULL; see the suite>');
++  end if;
++  raise notice 'referral backdate regression PASS (% probes: S1-S4)', v_n;
++end $$;
++
++rollback;
