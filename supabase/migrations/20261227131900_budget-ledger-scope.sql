@@ -49,3 +49,12 @@ create policy invoices_staff_select on public.invoices
 create policy invoice_line_items_staff_select on public.invoice_line_items
   as restrictive for select to authenticated
   using (public._reads_every_client());
+
+-- invoice_items is the legacy mirror every billing path writes next to invoice_line_items (same description,
+-- quantity and prices); without this the gross a worker is refused above reads back out of the mirror. A SELECT
+-- restrictive cannot touch writes, and the permissive policy is now definer-safe, so this breaks no write path.
+-- (Side effect of the definer helper, accepted: a viewer who cannot READ a payroll bill can still write rows tied
+-- to it, as before Q38; the tenant test is unchanged.)
+create policy invoice_items_staff_select on public.invoice_items
+  as restrictive for select to authenticated
+  using (public._reads_every_client());

@@ -25,6 +25,7 @@ create function pg_temp.bl(k text) returns uuid language sql stable as $f$ selec
 
 -- the labels (P1, P2) or fixed texts the login `p_user` sees in `p_table` ('budget_ledger', 'invoices',
 -- 'invoice_line_items'), or 'error: ...'
+-- invoice_items: the legacy mirror table, labelled by its description like the structured lines
 create function pg_temp.bl_seen(p_user text, p_table text) returns text
 language plpgsql as $f$
 declare v text; expr text;
@@ -36,6 +37,8 @@ begin
                                   from public.budget_ledger x join bl_ids k on k.v = x.client_id and k.k in ('P1', 'P2')$q$
     when 'invoices' then $q$select coalesce(string_agg(distinct x.invoice_number, ',' order by x.invoice_number), '-')
                               from public.invoices x where x.invoice_number in ('SC-INV-1', 'SC-INV-2')$q$
+    when 'invoice_items' then $q$select coalesce(string_agg(distinct x.description, ',' order by x.description), '-')
+                                from public.invoice_items x where x.description like 'SC line%'$q$
     else $q$select coalesce(string_agg(distinct x.description, ',' order by x.description), '-')
               from public.invoice_line_items x where x.description like 'SC line%'$q$
   end;
@@ -91,6 +94,9 @@ begin
   insert into bl_ids values ('inv1', v_id);
   insert into public.invoice_line_items (invoice_id, tenant_id, description, quantity, unit_price, tax_rate, is_demo_data)
   values (v_id, v_t, 'SC line P1', 2, 70, 0, false);
+  -- and the legacy mirror row the billing paths write next to it
+  insert into public.invoice_items (invoice_id, description, quantity, unit_price, total)
+  values (v_id, 'SC line P1', 2, 70, 140);
   -- P2's money rows in the other organisation
   insert into public.budget_ledger (tenant_id, client_id, entry_type, amount, is_demo_data)
   values (v_t2, pg_temp.bl('P2'), 'debit', 90.00, false);
@@ -98,25 +104,29 @@ begin
   values (v_t2, 'SC-INV-2', 'draft', 100.00, 0, 100.00, current_date, 'standard', false) returning id into v_id;
   insert into public.invoice_line_items (invoice_id, tenant_id, description, quantity, unit_price, tax_rate, is_demo_data)
   values (v_id, v_t2, 'SC line P2', 1, 100, 0, false);
+  insert into public.invoice_items (invoice_id, description, quantity, unit_price, total)
+  values (v_id, 'SC line P2', 1, 100, 100);
 end $$;
 
 do $$
-declare r record; v_bl text; v_inv text; v_line text; v_rpc jsonb;
+declare r record; v_bl text; v_inv text; v_line text; v_items text; v_rpc jsonb;
 begin
   for r in select * from (values
-      ('S1', 'mgr', 'P1', 'SC-INV-1', 'SC line P1'), ('S1', 'cadm', 'P1', 'SC-INV-1', 'SC line P1'),
-      ('S1', 'viewer', 'P1', 'SC-INV-1', 'SC line P1'),
-      ('S1', 'mgr2', 'P2', 'SC-INV-2', 'SC line P2'),
-      ('S2', 'emp_w', '-', '-', '-'), ('S2', 'emp_r', '-', '-', '-'), ('S2', 'vemp', '-', '-', '-')
-    ) t(probe, who, want_bl, want_inv, want_line)
+      ('S1', 'mgr', 'P1', 'SC-INV-1', 'SC line P1', 'SC line P1'), ('S1', 'cadm', 'P1', 'SC-INV-1', 'SC line P1', 'SC line P1'),
+      ('S1', 'viewer', 'P1', 'SC-INV-1', 'SC line P1', 'SC line P1'),
+      ('S1', 'mgr2', 'P2', 'SC-INV-2', 'SC line P2', 'SC line P2'),
+      ('S2', 'emp_w', '-', '-', '-', '-'), ('S2', 'emp_r', '-', '-', '-', '-'), ('S2', 'vemp', '-', '-', '-', '-')
+    ) t(probe, who, want_bl, want_inv, want_line, want_items)
   loop
     v_bl := pg_temp.bl_seen(r.who, 'budget_ledger');
     v_inv := pg_temp.bl_seen(r.who, 'invoices');
     v_line := pg_temp.bl_seen(r.who, 'invoice_line_items');
+    v_items := pg_temp.bl_seen(r.who, 'invoice_items');
     insert into bl_res values (r.probe || ' ' || r.who);
-    if v_bl is distinct from r.want_bl or v_inv is distinct from r.want_inv or v_line is distinct from r.want_line then
-      insert into bl_fail values (coalesce(format('[%s %s reads budget of %s, invoices of %s, lines of %s, wanted %s, %s and %s]',
-                                                  r.probe, r.who, v_bl, v_inv, v_line, r.want_bl, r.want_inv, r.want_line),
+    if v_bl is distinct from r.want_bl or v_inv is distinct from r.want_inv or v_line is distinct from r.want_line
+       or v_items is distinct from r.want_items then
+      insert into bl_fail values (coalesce(format('[%s %s reads budget of %s, invoices of %s, lines of %s, mirror of %s, wanted %s, %s, %s and %s]',
+                                                  r.probe, r.who, v_bl, v_inv, v_line, v_items, r.want_bl, r.want_inv, r.want_line, r.want_items),
                                            '[budget_invoice_lines_scope_regression.sql: an S1/S2 message had a NULL part]'));
     end if;
   end loop;
@@ -124,9 +134,10 @@ begin
   v_bl := pg_temp.bl_seen('portal', 'budget_ledger');
   v_inv := pg_temp.bl_seen('portal', 'invoices');
   v_line := pg_temp.bl_seen('portal', 'invoice_line_items');
+  v_items := pg_temp.bl_seen('portal', 'invoice_items');
   insert into bl_res values ('S3 portal');
-  if v_bl is distinct from '-' or v_inv is distinct from '-' or v_line is distinct from '-' then
-    insert into bl_fail values (coalesce(format('[S3 the participant portal login read budget of %s, invoices of %s, lines of %s directly]', v_bl, v_inv, v_line),
+  if v_bl is distinct from '-' or v_inv is distinct from '-' or v_line is distinct from '-' or v_items is distinct from '-' then
+    insert into bl_fail values (coalesce(format('[S3 the participant portal login read budget of %s, invoices of %s, lines of %s, mirror of %s directly]', v_bl, v_inv, v_line, v_items),
                                          '[budget_invoice_lines_scope_regression.sql: the S3 message had a NULL part]'));
   end if;
   perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.bl('u_portal'), 'role', 'authenticated')::text, true);
@@ -146,11 +157,12 @@ begin
 end $$;
 
 -- S4: the restrictive policy is Q72's office-readers test on each table; the tenant-wide permissive selects are unchanged
+-- (invoice_items' permissive runs the same tenant test through _invoice_in_my_tenant, so it is checked by name)
 do $$
 declare v_bad text; v_n int;
 begin
   select string_agg(t.relname, ', ') into v_bad
-    from (values ('budget_ledger'), ('invoices'), ('invoice_line_items')) t(relname)
+    from (values ('budget_ledger'), ('invoices'), ('invoice_line_items'), ('invoice_items')) t(relname)
     left join pg_policy p on p.polrelid = ('public.' || t.relname)::regclass
                          and not p.polpermissive and p.polcmd = 'r'
                          and pg_get_expr(p.polqual, p.polrelid) like '%_reads_every_client()%'
@@ -161,8 +173,10 @@ begin
      and c.relname in ('budget_ledger', 'invoices', 'invoice_line_items')
      and not pg_get_expr(p.polqual, p.polrelid) like '%get_user_tenant_id%';
   insert into bl_res values ('S4');
-  if v_bad is not null or v_n is distinct from 0 then
-    insert into bl_fail values (coalesce(format('[S4 %s lack the restrictive office-readers select policy, or %s permissive selects lost the tenant test]',
+  if v_bad is not null or v_n is distinct from 0
+     or not exists (select 1 from pg_policy where polrelid = 'public.invoice_items'::regclass and polpermissive
+                    and coalesce(pg_get_expr(polqual, polrelid), '') like '%_invoice_in_my_tenant%') then
+    insert into bl_fail values (coalesce(format('[S4 %s lack the restrictive office-readers select policy, or %s permissive selects lost the tenant test, or invoice_items lost its definer tenant test]',
                                                 coalesce(v_bad, '-'), coalesce(v_n, 0)),
                                          '[budget_invoice_lines_scope_regression.sql: the S4 message had a NULL part]'));
   end if;
