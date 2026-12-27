@@ -19,6 +19,7 @@ begin;
 create temp table rb_fail (msg text) on commit drop;
 create temp table rb_res (probe text) on commit drop;
 create temp table rb_ids (k text primary key, v uuid) on commit drop;
+grant select on rb_ids to authenticated;
 
 create function pg_temp.rb(k text) returns uuid language sql stable as $f$ select v from rb_ids where rb_ids.k = $1 $f$;
 
