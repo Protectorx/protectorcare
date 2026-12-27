@@ -9,8 +9,34 @@
 -- Q72's office-readers test (_reads_every_client: staff, office readers, auditors) into every read. Workers see none
 -- (no worker screen reads these tables; portals read through their own security-definer RPCs, RLS-free).
 -- Writes are untouched.
+--
+-- One second-order effect repaired here: invoice_items' permissive policy proves its invoice reference by selecting
+-- public.invoices as the caller. Under the new invoice read scope a worker's write would lose sight of the invoice
+-- and be refused for the wrong reason. The check now runs through _invoice_in_my_tenant, a security-definer helper
+-- with the same test, so invoice_items' write behaviour is exactly as before.
 
 set lock_timeout = '10s';
+
+create or replace function public._invoice_in_my_tenant(_invoice_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+  select exists (select 1 from public.invoices i
+                  where i.id = _invoice_id and i.tenant_id = public.get_user_tenant_id(auth.uid()))
+$$;
+revoke all on function public._invoice_in_my_tenant(uuid) from public, anon;
+grant execute on function public._invoice_in_my_tenant(uuid) to authenticated, service_role;
+comment on function public._invoice_in_my_tenant(uuid) is
+  'Q38: whether the invoice is in the caller''s organisation, for write policies that prove an invoice reference. Security definer so the check sees the invoice regardless of the caller''s invoice read scope.';
+
+drop policy if exists "Tenant isolation" on public.invoice_items;
+create policy "Tenant isolation" on public.invoice_items
+  for all to authenticated
+  using (public._invoice_in_my_tenant(invoice_id))
+  with check (public._invoice_in_my_tenant(invoice_id));
 
 create policy budget_ledger_staff_select on public.budget_ledger
   as restrictive for select to authenticated

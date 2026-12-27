@@ -83,9 +83,12 @@ begin
       (select count(*) from public.payments y where y.tenant_id = v_ta and y.amount = 99)) into v_txt;
     perform set_config('role', 'postgres', true);
     perform set_config('request.jwt.claims', '', true);
+    -- Q38 scoped invoices to office staff and office readers: viewers and the assigned auditor still read the
+    -- ordinary invoice; workers (A's, and the one with a manager role in B) read none. payments are as Q58 left them.
     v_want := case when v_who in (v_adm, v_mgr, v_plat) then '1:3000|3|1|1|1|1|1|1'
                    when v_who = v_mgrb then '0:0|0|0|0|0|0|0|0'
-                   else '0:0|0|1|0|0|0|0|1' end;
+                   when v_who in (v_view, v_aud) then '0:0|0|1|0|0|0|0|1'
+                   else '0:0|0|0|0|0|0|0|1' end;
     if v_txt is distinct from v_want then
       fails := fails || coalesce(format('[R1 %s reads run:gross|payroll bills|other invoice|super batch|payment batch|QFR|payroll bill payment|other payment as %s, wanted %s] ',
         case v_who when v_adm then 'A''s company admin' when v_mgr then 'A''s manager' when v_plat then 'the platform admin'
