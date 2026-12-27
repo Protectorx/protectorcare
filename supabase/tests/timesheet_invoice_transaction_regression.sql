@@ -24,7 +24,8 @@
 --       project sorts before it; a deleted invoice, another source type's or another organisation's does not (T9)
 --   T9  a TS number a live invoice already has (typed by hand) is skipped, not reused or failed on
 --   T10 (Q44) a draft's due date is the organisation's own date + 30 (the database runs in UTC; with the TSI tenant
---       at UTC+14 the old current_date + 30 fails here on almost any run)
+--       at UTC+14 the local and UTC dates differ for 14 of the 24 UTC hours, so the old current_date + 30 code fails
+--       here on most runs; the migration's structural self-check is the deterministic guard)
 -- Two runs at once are pinned in backend/tests/api/timesheet_invoices.rs (two connections): the second waits for
 -- the first's row locks and is then refused.
 
