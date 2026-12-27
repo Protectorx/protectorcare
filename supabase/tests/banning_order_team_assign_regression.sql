@@ -8,9 +8,11 @@
 --      order in force is not refused (the Q22 warn-only rule); a clean worker is added and named; once an order is
 --      recorded, taking the worker off the team still works, while adding them or naming them key worker is refused;
 --      after a clean recheck lifts the order they can join again
---   A  client_assignments: an active assignment of a banned worker is refused on insert, on re-activation and on a row
---      given to them, and the key worker role is not named on their active row; ending the assignment always goes
---      through; a clean worker is assigned, removed and assigned again; a lifted order allows it again
+--   A  client_assignments: an active assignment of a banned worker is refused on insert, on re-activation, on a row
+--      given to them, on their row re-pointed at another participant, on a discipline set on their active row (the
+--      early childhood link), and on the key worker role named on their active row; ending the assignment always goes
+--      through, and so does an unrelated column update on an active row; a clean worker is assigned, removed and
+--      assigned again; a lifted order allows it again
 --   N  recording the order tells the managers how many active assignments and early childhood team rows the worker
 --      has, to reassign, the way C18 counts rostered shifts
 --   K  the new trigger function is closed to anon and authenticated
@@ -101,11 +103,12 @@ begin
     (pg_temp.bt('eWarn'), t, 'Noticed Worker', true),
     (pg_temp.bt('eClean'), t, 'Clean Worker', true);
   d := (now() at time zone 'Australia/Sydney')::date;
-  insert into bt_ids select x.k, gen_random_uuid() from unnest(array['kid', 'kid2', 'cAdult']) as x(k);
+  insert into bt_ids select x.k, gen_random_uuid() from unnest(array['kid', 'kid2', 'cAdult', 'cOther']) as x(k);
   insert into public.clients (id, tenant_id, name, segment, date_of_birth) values
     (pg_temp.bt('kid'), t, 'Kid One', 'ndis', d - interval '4 years'),
     (pg_temp.bt('kid2'), t, 'Kid Two', 'ndis', d - interval '3 years'),
-    (pg_temp.bt('cAdult'), t, 'Ada Adult', 'ndis', d - interval '40 years');
+    (pg_temp.bt('cAdult'), t, 'Ada Adult', 'ndis', d - interval '40 years'),
+    (pg_temp.bt('cOther'), t, 'Olive Other', 'ndis', d - interval '35 years');
   set local session_replication_role = origin;
 end $$;
 
@@ -193,6 +196,19 @@ begin
   v := pg_temp.bt_as(mgrA, format('update public.client_assignments set is_key_worker = true where client_id = %L and employee_id = %L returning id',
                                   pg_temp.bt('kid2'), pg_temp.bt('eMid')));
   fails := fails || coalesce(pg_temp.bt_re('A7 the key worker role is not named on their row', v, '^err:Cannot assign this worker'), '[banning_order_team_assign_regression.sql A7 failure (message had a NULL part)]');
+  -- the trigger fires on every update, so the hand-crafted paths are closed too: the row is not re-pointed at another
+  -- participant, nor given a discipline (the early childhood link); an unrelated column update still passes
+  v := pg_temp.bt_as(mgrA, format('update public.client_assignments set client_id = %L where client_id = %L and employee_id = %L returning id',
+                                  pg_temp.bt('cOther'), pg_temp.bt('kid2'), pg_temp.bt('eMid')));
+  fails := fails || coalesce(pg_temp.bt_re('A7b moving their active row to another participant is refused', v, '^err:Cannot assign this worker'), '[banning_order_team_assign_regression.sql A7b failure (message had a NULL part)]');
+  select count(*)::text into v from public.client_assignments where client_id = pg_temp.bt('cOther') and employee_id = pg_temp.bt('eMid');
+  fails := fails || coalesce(pg_temp.bt_eq('A7c the row did not move', v, '0'), '[banning_order_team_assign_regression.sql A7c failure (message had a NULL part)]');
+  v := pg_temp.bt_as(mgrA, format('update public.client_assignments set discipline = %L where client_id = %L and employee_id = %L returning id',
+                                  'psychology', pg_temp.bt('kid'), pg_temp.bt('eMid')));
+  fails := fails || coalesce(pg_temp.bt_re('A7d giving their active row a discipline is refused', v, '^err:Cannot assign this worker'), '[banning_order_team_assign_regression.sql A7d failure (message had a NULL part)]');
+  v := pg_temp.bt_as(mgrA, format('update public.client_assignments set updated_at = now() where client_id = %L and employee_id = %L returning id',
+                                  pg_temp.bt('kid2'), pg_temp.bt('eMid')));
+  fails := fails || coalesce(pg_temp.bt_re('A7e an unrelated column update still goes through', v, '^ok:[0-9a-f-]{36}$'), '[banning_order_team_assign_regression.sql A7e failure (message had a NULL part)]');
   -- a correction that finds nothing lifts the order: everything works again
   v := pg_temp.bt_as(admA, pg_temp.bt_chk('eMid', '{}', null, v_day, pg_temp.bt('chkMid')));
   fails := fails || coalesce(pg_temp.bt_re('A8 the recheck is recorded', v, '^ok:[0-9a-f-]{36}$'), '[banning_order_team_assign_regression.sql A8 failure (message had a NULL part)]');
