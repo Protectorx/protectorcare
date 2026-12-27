@@ -88,6 +88,13 @@ begin
          received_on = public._referral_local_day(pg_temp.rb('t'), now() - interval '10 days'),
          due_on = public._referral_local_day(pg_temp.rb('t'), now() - interval '10 days') + 5
    where id = pg_temp.rb('A');
+  -- B arrived three hours ago (same day, or just before midnight at worst), so its due day is still days away and
+  -- contacts an hour or two old are legitimately after it
+  update public.client_referrals
+     set received_at = now() - interval '3 hours',
+         received_on = public._referral_local_day(pg_temp.rb('t'), now() - interval '3 hours'),
+         due_on = public._referral_local_day(pg_temp.rb('t'), now() - interval '3 hours') + 5
+   where id = pg_temp.rb('B');
   set local session_replication_role = origin;
 end $$;
 
