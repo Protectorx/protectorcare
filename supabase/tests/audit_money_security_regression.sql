@@ -154,7 +154,7 @@ begin
 
     -- reads: Q38 scoped invoices to office staff and office readers — a worker reads none, a viewer still reads
     select count(*) into v_n from public.invoices where id = v_inv;
-    if v_n <> case when v_role_id = v_emp then 0 else 1 end then
+    if v_n <> (case when v_role_id = v_emp then 0 else 1 end) then
       fails := fails || coalesce('[W10 ' || case when v_role_id = v_emp then 'the worker' else 'the viewer' end
                                         || ' read ' || v_n || ' invoice(s), wanted ' || case when v_role_id = v_emp then '0 (Q38)' else '1' end || '] ',
                                '[audit_money_security_regression.sql:145 failure (message had a NULL part)]');
