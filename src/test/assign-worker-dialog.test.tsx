@@ -9,7 +9,10 @@ vi.mock("sonner", () => ({ toast }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ tenantId: "t1", user: { id: "u-mgr" } }) }));
 
 type Row = { id: string; client_id: string; employee_id: string; is_active: boolean };
-const db = vi.hoisted(() => ({ rows: [] as Row[], inserts: 0, updates: [] as { id: string; payload: Record<string, unknown>; match?: Record<string, unknown> }[], refuseUpdates: false }));
+type RegCheck = { id: string; subject_kind: string; employee_id: string | null; supersedes: string | null;
+  checked_on: string; recorded_at: string; result: string; action_types: string[]; register: string;
+  banning_order_in_force: boolean | null };
+const db = vi.hoisted(() => ({ rows: [] as Row[], inserts: 0, updates: [] as { id: string; payload: Record<string, unknown>; match?: Record<string, unknown> }[], refuseUpdates: false, regChecks: [] as RegCheck[] }));
 const EMPLOYEES = [{ id: "e1", full_name: "Erin Employee" }, { id: "e2", full_name: "Sam Other" }];
 
 // a tiny stand-in for the PostgREST builder: filters by eq(), ends in maybeSingle() or await
@@ -18,6 +21,10 @@ vi.mock("@/integrations/supabase/client", () => {
     const filters: Record<string, unknown> = {};
     const result = () => {
       if (table === "employees") return { data: EMPLOYEES, error: null };
+      if (table === "register_checks") {
+        const rows = db.regChecks.filter((r) => Object.entries(filters).every(([k, v]) => (r as Record<string, unknown>)[k] === v));
+        return { data: rows, error: null };
+      }
       const rows = db.rows.filter((r) => Object.entries(filters).every(([k, v]) => (r as Record<string, unknown>)[k] === v))
         .map((r) => ({ ...r, employees: { full_name: EMPLOYEES.find((e) => e.id === r.employee_id)?.full_name } }));
       return { data: rows, error: null };
@@ -25,6 +32,8 @@ vi.mock("@/integrations/supabase/client", () => {
     const b: Record<string, unknown> = {
       select: () => b,
       eq: (k: string, v: unknown) => { filters[k] = v; return b; },
+      order: () => b,
+      range: () => b,
       maybeSingle: async () => { const r = result(); return { data: r.data[0] ?? null, error: null }; },
       then: (ok: (v: unknown) => unknown) => Promise.resolve(result()).then(ok),
     };
@@ -69,7 +78,7 @@ async function assign(name: string) {
 
 describe("Assign Workers dialog", () => {
   beforeEach(() => {
-    db.rows = []; db.inserts = 0; db.updates = []; db.refuseUpdates = false;
+    db.rows = []; db.inserts = 0; db.updates = []; db.refuseUpdates = false; db.regChecks = [];
     toast.success.mockReset(); toast.error.mockReset(); toast.info.mockReset();
   });
 
@@ -97,5 +106,34 @@ describe("Assign Workers dialog", () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     expect(toast.success).not.toHaveBeenCalledWith("Worker removed");
     expect(String(toast.error.mock.calls[0][0])).not.toMatch(/duplicate key|constraint/);
+  });
+
+  it("Q41: shows the ban and does not assign a worker with a banning order in force", async () => {
+    db.regChecks = [{ id: "rc1", subject_kind: "worker", employee_id: "e1", supersedes: null,
+      checked_on: "2026-12-24", recorded_at: "2026-12-24T01:00:00Z", result: "record_found",
+      action_types: ["banning_order"], register: "ndis_act", banning_order_in_force: true }];
+    renderDialog();
+    const trigger = await screen.findByRole("combobox", { name: "Worker to assign" });
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    fireEvent.keyDown(await screen.findByRole("option", { name: "Erin Employee" }), { key: "Enter" });
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "This worker can't be assigned: Banning order in force (NDIS Act 2013, checked 24 Dec 2026). Choose another worker.");
+    expect(screen.getByRole("button", { name: "Assign" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Assign" })).toBeDisabled());
+    expect(db.inserts).toBe(0);
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("Q41: a register record that is not a banning order in force only warns, and assigning still works", async () => {
+    db.regChecks = [{ id: "rc1", subject_kind: "worker", employee_id: "e1", supersedes: null,
+      checked_on: "2026-12-24", recorded_at: "2026-12-24T01:00:00Z", result: "record_found",
+      action_types: ["compliance_notice"], register: "ndis_act", banning_order_in_force: null }];
+    renderDialog();
+    await assign("Erin Employee");
+    expect(screen.getByRole("status").textContent).toMatch(/A register check found a record: Compliance notice/);
+    expect(screen.getByRole("button", { name: "Assign" })).toBeEnabled();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Worker assigned"));
   });
 });

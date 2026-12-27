@@ -175,6 +175,7 @@ jobs:
             shift_completion_rpc_regression.sql \
             care_plan_intake_regression.sql \
             early_childhood_key_worker_regression.sql \
+            banning_order_team_assign_regression.sql \
             service_agreement_register_regression.sql \
             plan_reviews_regression.sql \
             provider_reports_regression.sql \

@@ -13,6 +13,9 @@ import { toast } from "sonner";
 import {
   EC_DISCIPLINES, disciplineLabel, ecApi, type EcTeamMember, type EcWorkspace,
 } from "@/lib/early-childhood";
+import RegisterFindingNotice from "@/components/schedule/RegisterFindingNotice";
+import { useRegisterFindings } from "@/hooks/use-register-findings";
+import type { RegisterFinding } from "@/lib/register-findings";
 
 const NONE = "__none__";
 
@@ -20,6 +23,9 @@ export function EcTeamSection({ ws }: { ws: EcWorkspace }) {
   const team = ws.team.filter((m) => m.discipline);
   const others = ws.team.filter((m) => !m.discipline);
   const keyWorker = team.find((m) => m.is_key_worker);
+  // Q41: why a practitioner with a banning order in force is refused (the server refuses them, 20261228033300),
+  // or a warning for any other record a register check found.
+  const registerFindings = useRegisterFindings();
   // The editor rows remount when the server's values change, so they never show a stale discipline or qualification.
   const rowKey = (m: EcTeamMember) => `${m.assignment_id}:${m.discipline ?? ""}:${m.qualification ?? ""}:${m.is_key_worker}`;
 
@@ -41,7 +47,7 @@ export function EcTeamSection({ ws }: { ws: EcWorkspace }) {
         <ul className="space-y-2">
           {team.map((m) => (
             <li key={rowKey(m)}>
-              {ws.can_manage_team ? <MemberEditor ws={ws} member={m} /> : <MemberLine member={m} />}
+              {ws.can_manage_team ? <MemberEditor ws={ws} member={m} findings={registerFindings.get(m.employee_id) ?? []} /> : <MemberLine member={m} />}
             </li>
           ))}
         </ul>
@@ -52,13 +58,13 @@ export function EcTeamSection({ ws }: { ws: EcWorkspace }) {
           <ul className="space-y-2">
             {others.map((m) => (
               <li key={rowKey(m)}>
-                {ws.can_manage_team ? <MemberEditor ws={ws} member={m} /> : <MemberLine member={m} />}
+                {ws.can_manage_team ? <MemberEditor ws={ws} member={m} findings={registerFindings.get(m.employee_id) ?? []} /> : <MemberLine member={m} />}
               </li>
             ))}
           </ul>
         </div>
       )}
-      {ws.can_manage_team && <AddMember ws={ws} />}
+      {ws.can_manage_team && <AddMember ws={ws} registerFindings={registerFindings} />}
     </section>
   );
 }
@@ -88,7 +94,7 @@ function useSaveMember(clientId: string) {
   });
 }
 
-function MemberEditor({ ws, member }: { ws: EcWorkspace; member: EcTeamMember }) {
+function MemberEditor({ ws, member, findings }: { ws: EcWorkspace; member: EcTeamMember; findings: RegisterFinding[] }) {
   const [discipline, setDiscipline] = useState(member.discipline ?? NONE);
   const [qualification, setQualification] = useState(member.qualification ?? "");
   const save = useSaveMember(ws.client_id);
@@ -99,6 +105,9 @@ function MemberEditor({ ws, member }: { ws: EcWorkspace; member: EcTeamMember })
       clientId: ws.client_id, employeeId: member.employee_id, discipline: disc,
       qualification: qualification.trim() || null, keyWorker,
     });
+  // A banning order in force: the server refuses adding them, a new discipline or the key worker role, but taking
+  // them off the team stays possible, so Save is left to the server and only naming them key worker is hidden.
+  const banned = findings.some((f) => f.blocks);
 
   return (
     <div className="flex flex-wrap items-end gap-2 rounded-md border p-2">
@@ -124,13 +133,18 @@ function MemberEditor({ ws, member }: { ws: EcWorkspace; member: EcTeamMember })
       <Button size="sm" variant="outline" disabled={!changed || save.isPending} onClick={() => send(member.is_key_worker && !!disc)}>
         Save
       </Button>
-      {ws.eligible && disc && !member.is_key_worker && member.employee_active !== false && (
+      {ws.eligible && disc && !member.is_key_worker && member.employee_active !== false && !banned && (
         qualification.trim()
           ? <Button size="sm" disabled={save.isPending} onClick={() => send(true)}>Make key worker</Button>
           : <span className="text-xs text-muted-foreground">Add their qualification to make them key worker.</span>
       )}
       {member.is_key_worker && (
         <Button size="sm" variant="ghost" disabled={save.isPending} onClick={() => send(false)}>Stop being key worker</Button>
+      )}
+      {findings.length > 0 && (
+        <div className="w-full">
+          <RegisterFindingNotice findings={findings} past="added to this child's early childhood team" base="add" />
+        </div>
       )}
       {member.employee_active === false && (
         <span className="w-full text-xs text-muted-foreground">
@@ -141,7 +155,7 @@ function MemberEditor({ ws, member }: { ws: EcWorkspace; member: EcTeamMember })
   );
 }
 
-function AddMember({ ws }: { ws: EcWorkspace }) {
+function AddMember({ ws, registerFindings }: { ws: EcWorkspace; registerFindings: Map<string, RegisterFinding[]> }) {
   const [employeeId, setEmployeeId] = useState("");
   const [discipline, setDiscipline] = useState("");
   const save = useSaveMember(ws.client_id);
@@ -155,7 +169,11 @@ function AddMember({ ws }: { ws: EcWorkspace }) {
     },
   });
   const available = employees.filter((e) => !onTeam.has(e.id));
-  const blocked = !employeeId ? "Choose a practitioner first." : !discipline ? "Choose their discipline first." : null;
+  const findings = employeeId ? (registerFindings.get(employeeId) ?? []) : [];
+  const banned = findings.some((f) => f.blocks);
+  const blocked = !employeeId ? "Choose a practitioner first."
+    : banned ? "A banning order is in force against this worker. Choose another practitioner."
+    : !discipline ? "Choose their discipline first." : null;
 
   return (
     <div className="flex flex-wrap items-end gap-2">
@@ -186,6 +204,11 @@ function AddMember({ ws }: { ws: EcWorkspace }) {
           Add to team
         </Button>
       </span>
+      {employeeId && (
+        <div className="w-full">
+          <RegisterFindingNotice findings={findings} past="added to this child's early childhood team" base="add" />
+        </div>
+      )}
     </div>
   );
 }

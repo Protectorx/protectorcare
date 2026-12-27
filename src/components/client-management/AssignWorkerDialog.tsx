@@ -11,6 +11,8 @@ import { X } from "lucide-react";
 import { insertMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { assignWorker, checkRemoved } from "@/lib/client-assignments";
 import { reportSaveError } from "@/lib/form-feedback";
+import RegisterFindingNotice from "@/components/schedule/RegisterFindingNotice";
+import { useRegisterFindings } from "@/hooks/use-register-findings";
 
 interface Props {
   open: boolean;
@@ -97,6 +99,11 @@ export default function AssignWorkerDialog({ open, onOpenChange, clientId }: Pro
   const assignedIds = currentAssignments.map((a: any) => a.employee_id);
   const availableEmployees = employees.filter((e: any) => !assignedIds.includes(e.id));
 
+  // Q41: why a worker with a banning order in force is refused here too (the database refuses them,
+  // 20261228033400), or a warning for any other record a register check found.
+  const registerFindings = useRegisterFindings();
+  const registerBlocks = !!selectedEmployee && (registerFindings.get(selectedEmployee) ?? []).some((f) => f.blocks);
+
   // Say why Assign is unavailable instead of a dead button (QA 2026-09-24: clicking it with
   // nothing chosen was a silent no-op). The reason also drives the tooltip on the wrapper — a
   // disabled <button> swallows hover, so the title has to sit on an enabled element around it.
@@ -109,7 +116,9 @@ export default function AssignWorkerDialog({ open, onOpenChange, clientId }: Pro
         ? "Every active worker is already assigned to this client."
         : !selectedEmployee
           ? "Choose a worker from the list first."
-          : null;
+          : registerBlocks
+            ? "This worker can't be assigned: a banning order is in force. Choose another worker."
+            : null;
 
   const handleAssign = () => {
     if (assignBlockedReason) {
@@ -144,6 +153,9 @@ export default function AssignWorkerDialog({ open, onOpenChange, clientId }: Pro
             </div>
             {assignBlockedReason && (
               <p className="text-xs text-muted-foreground">{assignBlockedReason}</p>
+            )}
+            {selectedEmployee && (
+              <RegisterFindingNotice findings={registerFindings.get(selectedEmployee) ?? []} past="assigned" base="assign" />
             )}
           </div>
 

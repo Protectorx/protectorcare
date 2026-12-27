@@ -40,16 +40,33 @@ export function findingText(f: RegisterFinding): string {
   return `${what} (${registerAct(f.register)}, checked ${day(f.checkedOn)})`;
 }
 
-/** What the add-shift dialog says for the chosen worker, if anything. */
-export function rosterNotice(findings: RegisterFinding[]): { kind: "block" | "warn"; text: string } | null {
+/** What a worker picker says for the chosen worker, if anything: `past` is what they cannot be ("rostered"),
+ *  `base` the verb for what staff can still do ("roster"). Q22 (the roster) and Q41 (the Assign Workers dialog and
+ *  the early childhood team picker) share it. */
+export function workerNotice(findings: RegisterFinding[], past: string, base: string): { kind: "block" | "warn"; text: string } | null {
   const blocking = findings.filter((f) => f.blocks);
   if (blocking.length > 0) {
-    return { kind: "block", text: `This worker can't be rostered: ${blocking.map(findingText).join("; ")}. Choose another worker.` };
+    return { kind: "block", text: `This worker can't be ${past}: ${blocking.map(findingText).join("; ")}. Choose another worker.` };
   }
   if (findings.length > 0) {
-    return { kind: "warn", text: `A register check found a record: ${findings.map(findingText).join("; ")}. You can still roster them; review it first.` };
+    return { kind: "warn", text: `A register check found a record: ${findings.map(findingText).join("; ")}. You can still ${base} them; review it first.` };
   }
   return null;
+}
+
+/** What the add-shift dialog says for the chosen worker, if anything. */
+export function rosterNotice(findings: RegisterFinding[]): { kind: "block" | "warn"; text: string } | null {
+  return workerNotice(findings, "rostered", "roster");
+}
+
+/** Q41: what the Assign Workers dialog says for the chosen worker. */
+export function assignmentNotice(findings: RegisterFinding[]): { kind: "block" | "warn"; text: string } | null {
+  return workerNotice(findings, "assigned", "assign");
+}
+
+/** Q41: what the early childhood team's add-practitioner picker says for the chosen worker. */
+export function ecTeamNotice(findings: RegisterFinding[]): { kind: "block" | "warn"; text: string } | null {
+  return workerNotice(findings, "added to this child's early childhood team", "add");
 }
 
 /** Warnings on shifts already rostered to a worker with a record found that does not block. A banning order in force is
