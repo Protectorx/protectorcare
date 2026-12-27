@@ -72,10 +72,10 @@ begin
           || E'    select count(*) into v_team from public.client_assignments ca\n'
           || E'     where ca.employee_id = _subject_id and ca.is_active and ca.discipline is not null;\n', 1),
       (3, 'public.record_register_check(text,uuid,text,date,text,date,text[],boolean,text,uuid,text,boolean)',
-          E'                || case when v_upcoming > 0 then \' \' || v_upcoming || \' upcoming shift\' || case when v_upcoming = 1 then \' is\' else \'s are\' end\n'
-          || E'                        || \' rostered to them: reassign \' || case when v_upcoming = 1 then \'it\' else \'them\' end || \'.\' else \'\' end,\n',
-          E'                || case when v_upcoming > 0 then \' \' || v_upcoming || \' upcoming shift\' || case when v_upcoming = 1 then \' is\' else \'s are\' end\n'
-          || E'                        || \' rostered to them: reassign \' || case when v_upcoming = 1 then \'it\' else \'them\' end || \'.\' else \'\' end\n'
+          E'        || case when v_upcoming > 0 then \' \' || v_upcoming || \' upcoming shift\' || case when v_upcoming = 1 then \' is\' else \'s are\' end\n'
+          || E'                || \' rostered to them: reassign \' || case when v_upcoming = 1 then \'it\' else \'them\' end || \'.\' else \'\' end,\n',
+          E'        || case when v_upcoming > 0 then \' \' || v_upcoming || \' upcoming shift\' || case when v_upcoming = 1 then \' is\' else \'s are\' end\n'
+          || E'                || \' rostered to them: reassign \' || case when v_upcoming = 1 then \'it\' else \'them\' end || \'.\' else \'\' end\n'
           || E'        || case when v_assign > 0 then \' They have \' || v_assign || \' active client assignment\' || case when v_assign = 1 then \'\' else \'s\' end\n'
           || E'                || case when v_team > 0 then \' (\' || v_team || \' on a child\'\'s early childhood team)\' else \'\' end\n'
           || E'                || \': reassign \' || case when v_assign = 1 then \'it\' else \'them\' end || \'.\' else \'\' end,\n', 1)
