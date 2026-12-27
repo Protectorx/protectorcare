@@ -306,6 +306,7 @@ jobs:
             close_unused_definer_grants_regression.sql \
             auditor_logins_buyer_profiles_regression.sql \
             worker_scope_exempt_regression.sql \
+            worker_shift_rpc_no_probe_regression.sql \
             auditor_access_live_regression.sql \
             qualification_type_enum_regression.sql \
             viewer_read_only_regression.sql \
